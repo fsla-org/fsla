@@ -113,6 +113,7 @@ stamped_library(
     library = ":library",
     visibility = [
         "//csrc/fsla/src:__subpackages__",
+        "//measure:__pkg__",
     ],
 )
 

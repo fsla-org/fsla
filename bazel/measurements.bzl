@@ -1,23 +1,40 @@
 """A KERNEL'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements), declared next to the kernel by one macro: `:time` (the
 iterative run and the canonical time: a devtools timing session over the kernel's timing entry, printed by `bazel build`,
-stored by `.store`), `:inspect` (one warpline session over the plain and the coarse-stamped library, for debugging and
-inspection) and `:floor` (the gate on the stored `:time`). Each of `:time` and `:inspect` is a target a clock of `clocks`:
-the card's own clock (`None`: the unsuffixed target, served anywhere, Modal for the fast loop) and each locked level
-(`.<mhz>`: `gpu_clock_lock` at that level, served where a lock is), `.clocks` building them all."""
+stored by `.store`), `:inspect` (warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection) and `:floor`
+(the gate on the stored `:time`). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
+the unsuffixed target, served anywhere, Modal for the fast loop) and each locked level (`.<mhz>`: `gpu_clock_lock` at that
+level, served where a lock is), `.clocks` building them all.
 
-load("//bazel:defs.bzl", "device_session", "instrument")
+`:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools'
+harness over a timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action):
+`inspect.plain` (the shipped build profiled: its source page in the kernel's regions, its time-sampled series),
+`inspect.coarse` (the coarse-stamped build's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
+build outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
+(their affinity key)."""
+
+load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
+load("@fsla_env//:flags.bzl", "VENV")
+load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
+load("//bazel:defs.bzl", "device_session")
 load("//bazel:floor.bzl", "kernel_time_floor")
 load("//bazel:lines.bzl", "library_lines")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
-#: what its inspection needs beside them: the profiler's counters
+#: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
+#: what the plain session's profile collects: the source page the regions group, and the time-sampled series; the profiler locks
+#: no clock of its own (`clock-control=none`): the clock is the card's own, or the one the router locked for the target
+PLAIN_PROFILE = "SourceCounters,WarpStateStats,PmSampling,clock-control=none"
+#: what the coarse session's profile collects: its time-sampled series, overlaid with the plain one's
+SAMPLED = "PmSampling,clock-control=none"
+#: the pinned profiler, a profiled session's
+NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
 
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30, data = []):
+def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30):
     """`:time`, `:inspect` (a target a clock each) and `:floor` of the kernel `arm` on the central cell `cell`.
 
     Args:
@@ -28,47 +45,73 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
-      reps: the call's repetitions in each `:inspect` variant.
-      data: what the kernel's library reads beside its own (its arm table).
+      reps: the call's repetitions in each `:inspect` session.
     """
+    entry = "//measure:%s_%s" % (arm, cell)
     library_lines(name = "lines", library = "//:library")
+
+    #: THE STAMPED TWIN ENTRY: the timing entry on the stamped build's bundle, the build the stamped sessions run
+    devtools_timing_entry(
+        name = "entry_stamped",
+        bundle = "//measure:bundle_stamped",
+        cells = ["@fsla_cells//:" + cell],
+        executor = "measure.provider:timed",
+        params = {"arm": arm, "stamped": True},
+        tags = ["manual"],
+    )
     for clock in clocks:
         locked = [] if clock == None else ["gpu_clock_lock"]
+        suffix = _suffix(clock)
         device_session(
-            name = "time" + _suffix(clock),
+            name = "time" + suffix,
             clock = "//measure:clock",
             claim = "" if clock == None else "locked",
             clock_mhz = clock,
-            entries = ["//measure:%s_%s" % (arm, cell)],
+            entries = [entry],
             needs = TIME_NEEDS + locked,
             split_store = True,
         )
-        instrument(
-            name = "inspect" + _suffix(clock),
-            timeout_s = 1800,
-            arguments = [arm, cell, "--kernel", kernel, "--regions", "$(rootpath %s)" % regions, "--lines", "$(rootpath :lines)",
-                         "--reps", str(reps)],
-            clock_mhz = clock,
-            data = [
-                regions,
-                ":lines",
-                "//:library",
-                "//:library_stamped",
-                "//measure:bundle_code",
-                "//measure:inspect_task.py",
-                "@nsight_compute//:files",
-                "@nsight_compute//:ncu",
-                "@warpline//:checker",
-                "@warpline//:facts",
-                "@warpline//:facts_files",
-                "@warpline//:recorder",
-                "@warpline//:shared",
-                "@warpline//:warpline/_pricing.so",
-            ] + data,
-            keep_dir = True,
+        common = {
+            "affinity": "%s:inspect%s" % (native.package_name(), suffix),
+            "clock_mhz": clock,
+            "kernel": kernel,
+            "reps": reps,
+            "tags": ["manual"],
+            "venv": VENV,
+        }
+        warpline_session(
+            name = "inspect%s.plain" % suffix,
+            entry = entry,
+            launch = 0,
+            lines = ":lines",
+            ncu = NCU,
             needs = INSPECT_NEEDS + locked,
+            plain = True,
+            profile = [PLAIN_PROFILE],
+            regions = regions,
+            **common
+        )
+        warpline_session(
+            name = "inspect%s.coarse" % suffix,
+            entry = ":entry_stamped",
+            ncu = NCU,
+            needs = INSPECT_NEEDS + locked,
+            profile = [SAMPLED],
+            stamps = True,
+            **common
+        )
+        warpline_session(
+            name = "inspect%s.coarse_bare" % suffix,
+            entry = ":entry_stamped",
+            flush = True,
+            needs = TIME_NEEDS + locked,
+            stamps = True,
+            **common
+        )
+        warpline_overlap(
+            name = "inspect" + suffix,
+            sessions = [":inspect%s.%s" % (suffix, s) for s in ("plain", "coarse", "coarse_bare")],
             tags = ["manual"],
-            tool = "//measure:kernel_inspect.py",
         )
     native.filegroup(name = "time.clocks", srcs = [":time" + _suffix(c) for c in clocks], tags = ["manual"])
     native.filegroup(name = "inspect.clocks", srcs = [":inspect" + _suffix(c) for c in clocks], tags = ["manual"])
