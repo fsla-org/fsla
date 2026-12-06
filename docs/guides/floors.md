@@ -35,18 +35,20 @@ whole call, and has no warpline run.
 data (`stored_time`: its median and the clock it ran at), and the kernel's work function priced by warpline's floor at that
 clock (`warpline floor --time`): within the project's factor (`FACTOR`) of the floor and not under it. A kernel known to be
 over its bound has an OWED gate (`owed = "<why>"`): it passes while the kernel is over and fails once it is within, so a
-kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: one warpline session over the
-kernel's call on its cell (`measure/kernel_inspect.py`, an instrument on a card that keeps its directory, `inspect.dir`),
-the plain library profiled -- its samples grouped into the kernel's regions file beside it, its time-sampled series -- and
-the coarse-stamped library's records, each build running the call `reps` times back to back, overlapped into one view
-(warpline's set: each build's cost against plain, the samples folded over each build's segments -- its whole call where it
-stamps none -- beside every record's phases). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
+kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
+call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
+(a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
+`inspect.plain` (the shipped build profiled: its samples grouped into the kernel's regions file beside it, its time-sampled
+series), `inspect.coarse` (the coarse-stamped build's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.coarse_bare` (the stamped build outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
+a real run), overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
+segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
 `clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
 
     bazel build //csrc/fsla/src/carry_plan:time          # the planning launch, timed and printed
     bazel build //csrc/fsla/src/carry_plan:time.store    # the same, stored at @fsla//csrc/fsla/src/carry_plan:time
     bazel test //csrc/fsla/src/carry_plan:floor          # the stored time against the floor
-    bazel build //csrc/fsla/src/carry_plan:inspect       # the session, kept in .bazel/bin/.../inspect.dir
+    bazel build //csrc/fsla/src/carry_plan:inspect       # the sessions and their overlap, in .bazel/bin/.../inspect
 
 ## <a id="the-stored-record"></a>The stored record
 

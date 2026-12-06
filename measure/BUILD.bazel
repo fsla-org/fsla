@@ -45,14 +45,6 @@ exports_files(
     visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
 )
 
-#: a kernel's `:inspect`'s tool and the task each of its variants runs (csrc/fsla/src/<kernel>/BUILD.bazel)
-exports_files(
-    [
-        "kernel_inspect.py",
-        "inspect_task.py",
-    ],
-    visibility = ["//csrc/fsla/src:__subpackages__"],
-)
 
 
 #: the Python a timing entry's executor imports, beside the library its bundle carries: this package, the `fsla` package,
@@ -86,6 +78,23 @@ timing_bundle(
         ":bundle_code",
         "//:library",
     ],
+)
+
+#: THE STAMPED TWIN'S BUNDLE: the same, and the stamped variant's library (`//:library_stamped`, laid out as `library_stamped/`),
+#: which a stamped entry puts first on its import path (`measure.provider.timed`): the bundle a kernel's `:inspect` runs its
+#: stamped sessions' entry in (bazel/measurements.bzl)
+timing_bundle(
+    name = "bundle_stamped",
+    binds = [
+        "fsla",
+        "fsla_cu13._C",
+    ],
+    data = [
+        ":bundle_code",
+        "//:library",
+        "//:library_stamped",
+    ],
+    visibility = ["//csrc/fsla/src:__subpackages__"],
 )
 
 #: THE SIDES' BUNDLE: the same, and the oracle's sides with what they import (`tests/oracle/`); a side proves `fsla` is

@@ -28,7 +28,9 @@ the SM clock read when the arm was built (docs/guides/measurement.md).
 """
 from __future__ import annotations
 
+import dataclasses
 import os
+import sys
 from functools import partial
 from pathlib import Path
 
@@ -37,17 +39,75 @@ from pathlib import Path
 CHECKOUT = Path(os.path.abspath(__file__)).parents[1]
 
 
+#: THE STAMPED BUILD'S LIBRARY in a stamped entry's bundle (`//:library_stamped`'s layout, `//measure:bundle_stamped`): put
+#: first on the import path, so `fsla_cu13` is the stamped variant's
+STAMPED_LIBRARY = "library_stamped"
+#: a warp's row: warpline's head and the entries its kernel declares (`common/stamp_rows.cuh`'s `entries_for`)
+ROW_HEAD = 16
+#: the scratch rows a stamped build's first launch is bound to, before its call's own are sized
+SCRATCH_ROWS = 1 << 25
+
+
 def timed(cell, params):
     """A TIMING ENTRY'S EXECUTOR: the arm `params["arm"]` names, on the cell; a cell this tree runs no such arm on is
-    refused, naming the arms it runs there. `params["stamped"]`, true only in an inspection's stamped task
-    (`measure/inspect_task.py`), asks for the stamped variant's binary, and refuses every other: a timing entry never sets it.
+    refused, naming the arms it runs there. `params["stamped"]`, true only in a kernel's stamped twin entry (its `:inspect`'s
+    stamped sessions, bazel/measurements.bzl), asks for the stamped variant's binary -- the bundle's `library_stamped` first
+    on the import path, its scratch rows bound before the build launches, and the entry's `ready`, `prepare` and `collect` its
+    rows and records (`_stamped`) -- and refuses every other: a timing entry never sets it.
     `params["decode_eight_warps"]`, true only in the 8-against-16-warps comparison's entries, asks for decode's
     measurement-only eight-warps build (`--//:decode_eight_warps`) the same way."""
-    offered = arms(cell, stamped=bool(params.get("stamped", False)),
-                   decode_eight_warps=bool(params.get("decode_eight_warps", False)))
+    stamped = bool(params.get("stamped", False))
+    held = []
+    if stamped:
+        sys.path.insert(0, str(CHECKOUT / STAMPED_LIBRARY))
+        held.append(_bind_scratch())
+    offered = arms(cell, stamped=stamped, decode_eight_warps=bool(params.get("decode_eight_warps", False)))
     if params["arm"] not in offered:
         raise LookupError(f"{cell.name}: this tree runs no arm {params['arm']} there; it runs {sorted(offered)}")
-    return offered[params["arm"]]()
+    built = offered[params["arm"]]()
+    return _stamped(built, held) if stamped else built
+
+
+def _bind_scratch():
+    """The stamped build's scratch rows, bound before its first launch (the build's own may launch): its call's rows are sized
+    from what it launched."""
+    import torch
+
+    from fsla.ops._ext import extension
+
+    extension()  # loading the extension registers `torch.ops.fsla`
+    rows = torch.zeros((SCRATCH_ROWS, 2), dtype=torch.int32, device="cuda")
+    torch.ops.fsla.fsla_trace_bind(rows)
+    return rows
+
+
+def _stamped(built, held):
+    """A stamped entry's hooks for an instrumented run of its reps (`fsla_devtools.timing.reps`): `ready(reps)` sizes a rep's
+    rows from the launches its warm-up made and allocates every rep's before the profiler's region; `prepare(i)` binds rep
+    `i`'s; `collect` writes each rep's record of each launch where `warpline run --stamps` reads it (`fsla_trace_write`)."""
+    import torch
+
+    rows: list = []
+
+    def launches() -> list[list[str]]:
+        return [line.split() for line in torch.ops.fsla.fsla_trace_launches().splitlines()]
+
+    def allocate(reps: int) -> None:
+        size = sum(int(blocks) * int(warps) * (ROW_HEAD + int(cap)) for _, _, blocks, warps, cap in launches())
+        rows[:] = [torch.zeros((size, 2), dtype=torch.int32, device="cuda") for _ in range(reps)]
+
+    def bind(i: int) -> None:
+        torch.ops.fsla.fsla_trace_bind(rows[i])
+
+    def write_records(_out: str) -> None:
+        for i, rep in enumerate(rows):
+            host = rep.cpu()
+            for j, _ in enumerate(launches()):
+                if not torch.ops.fsla.fsla_trace_write(host, j, f"rep{i:03d}.launch{j}", 0.0, 0.0):
+                    raise RuntimeError("a stamped rep wrote no record: its reps run under `warpline run --stamps`")
+        held.clear()
+
+    return dataclasses.replace(built, ready=allocate, prepare=bind, collect=write_records)
 
 
 def read_clock() -> float | None:
@@ -201,7 +261,7 @@ def _build(name: str, spec):
             "sm": registry.device_arch(props.major, props.minor),
             "torch": torch.__version__, "sm_ghz_at_build": carry_ops.sm_clock_ghz()}
     return Timed(call=call, built=cell, instrument=instrument, reset=launch.reset,
-                 outside_allocator=launch.outside_allocator)
+                 outside_allocator=launch.outside_allocator, launch=launch.call)
 
 
 def _layer_fixture(spec):
