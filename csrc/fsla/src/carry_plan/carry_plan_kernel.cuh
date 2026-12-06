@@ -316,31 +316,44 @@ __device__ inline void batch_of(const CarryCell& cell, const CarryCard& hw, cons
   __syncthreads();
 }
 
-//: THE ENTRIES of a side: a thread a code, priced at its key's share and binomial
+//: A SIDE'S ENTRIES on one warp: a lane a code (`in`: the lane holds one of this side's), priced at its key's share and binomial
 template <int SIDE>
+__device__ inline void entries_side(const CarryCell& cell, const CarryForm& form,
+                                    const CarryCodes& codes, const CarryCard& hw, const Sizes& z,
+                                    const Layout& s, int code, bool in) {
+  const CarryItem it = carry_item(cell, form, codes, s.factors + SIDE * kFactorSide, SIDE, code);
+  const double P = it.p;
+  //: a key with a sum has its binomial at its slot, a whole key its side's one value
+  const int slot = s.key_slot[SIDE * z.codes + it.key];
+  const double joined = s.key_e[slot >= 0 ? slot : 0];
+  const double whole = carry_e_ceil_whole(carry_side_n(cell, hw, SIDE), carry_side_k_bits(SIDE));
+  const double E = slot >= 0 ? joined : whole;
+  const CarryWork w = SIDE == kCarryFold ? carry_fold_at(cell, hw, form, it.t, P, E)
+                                         : carry_read_at(cell, hw, it.t, P, E);
+  const bool priced = in & it.priced;
+#pragma unroll
+  for (int k = 0; k < kCarryStreams; ++k) {
+    *or_spare(priced, &s.rows[carry_table_at(z.codes, SIDE, code, k)], s) = w.cost[k];
+  }
+}
+
+//: THE ENTRIES of both sides at once: a side's codes on its own warps -- the fold's `ceil(codes / 32)` warps first, the readout's the next -- so a warp
+//: prices one side and the two sides' entries are priced side by side, a pass of 16 warps at a time (one pass where both sides' warps fit the CTA)
 __device__ inline void entries_of(const CarryCell& cell, const CarryForm& form,
                                   const CarryCodes& codes, const CarryCard& hw, const Sizes& z,
                                   const Layout& s, int tid) {
+  const int lane = tid & 31, warp = tid >> 5;
+  const int side_warps = (z.codes + 31) >> 5;
 #pragma unroll 1
-  for (int pass = 0; pass < z.side_passes; ++pass) {
-    const int at = pass * kThreads + tid;
-    const bool in = at < z.codes;
+  for (int base = 0; base < 2 * side_warps; base += kWarps) {
+    //: the warp's side and its lanes' codes in this pass: a warp's lanes are one side's (the vote below is the warp's branch)
+    const int slot = base + warp;
+    const bool read = slot >= side_warps;
+    const int at = (slot - (read ? side_warps : 0)) * 32 + lane;
+    const bool in = (slot < 2 * side_warps) & (at < z.codes);
     const int code = in ? at : 0;
-    if (!ops::lane_any(in)) continue;
-    const CarryItem it = carry_item(cell, form, codes, s.factors + SIDE * kFactorSide, SIDE, code);
-    const double P = it.p;
-    //: a key with a sum has its binomial at its slot, a whole key its side's one value
-    const int slot = s.key_slot[SIDE * z.codes + it.key];
-    const double joined = s.key_e[slot >= 0 ? slot : 0];
-    const double whole = carry_e_ceil_whole(carry_side_n(cell, hw, SIDE), carry_side_k_bits(SIDE));
-    const double E = slot >= 0 ? joined : whole;
-    const CarryWork w = SIDE == kCarryFold ? carry_fold_at(cell, hw, form, it.t, P, E)
-                                           : carry_read_at(cell, hw, it.t, P, E);
-    const bool priced = in & it.priced;
-#pragma unroll
-    for (int k = 0; k < kCarryStreams; ++k) {
-      *or_spare(priced, &s.rows[carry_table_at(z.codes, SIDE, code, k)], s) = w.cost[k];
-    }
+    if (ops::lane_any(in & !read)) entries_side<kCarryFold>(cell, form, codes, hw, z, s, code, in);
+    if (ops::lane_any(in & read)) entries_side<kCarryRead>(cell, form, codes, hw, z, s, code, in);
   }
 }
 
@@ -491,8 +504,7 @@ __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
 
   //: THE ENTRIES
   phase_after_barrier(stamps, sites::kEntries);
-  entries_of<kCarryFold>(cell, form, codes, hw, z, s, tid);
-  entries_of<kCarryRead>(cell, form, codes, hw, z, s, tid);
+  entries_of(cell, form, codes, hw, z, s, tid);
   __syncthreads();
 
   //: THE BOXES' TILES: a warp a box -- its free tiles (the readout's prefixes tested a lane each), its two sides' tiles -- then where each box's pairs
