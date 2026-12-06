@@ -24,7 +24,10 @@ WRITERS = ("stage", "wait", "write")
 def test_every_phase_is_marked_once_through_the_one_cursor_and_the_shipped_cursor_stamps_nothing():
     kernel = (SRC / "carry_plan_kernel.cuh").read_text()
     for name in SEARCH + WRITERS:
-        assert kernel.count(f"phase(stamps, sites::k{name.capitalize()});") == 1, name
+        marks = [f"{form}(stamps, sites::k{name.capitalize()});" for form in ("phase", "phase_after_barrier")]
+        assert sum(kernel.count(m) for m in marks) == 1, name
+    #: a mark after a CTA's barrier waits for the barrier first (warpline's `after_wait`): its clock reads the warp's exit
+    assert "warpline::after_wait();" in kernel
     assert "stamps.mark(warpline::id(warpline::kPhaseBegin, site));" in kernel
     assert "stamps.stamp(" not in kernel, "the coarse set is marks: a phase's start and the launch's edges"
     switch = kernel[kernel.index("#if FSLA_STAMPED\nusing Stamps"):]

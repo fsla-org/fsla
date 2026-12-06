@@ -17,7 +17,7 @@ The writers' staging runs beside the search (on other SMs), the writing after th
 
 THE INSTRUCTIONS are the budget's (tools/budgets/carry_plan.json): a component's warp instructions a trip of one warp by class,
 read from the arm's SASS, times its trips on the cell -- the search's from its counts (`plan_tool --carry-carve`'s `search`:
-the codes, the keys with a sum, the chunks, the boxes, the grows and their lattices' nodes), the writers' from the workspace's
+the codes, the keys with a sum, the chunks, the boxes and their pairs), the writers' from the workspace's
 items and the plan's tiles (a level's share of digits a warp, its range's extent: the ORs' runs). The spin on the search's
 flag and a walk's crossing of a batch-head are not counted (a few hundred instructions a call).
 
@@ -49,6 +49,8 @@ RECORD = 128
 #: FIXED by the launch's CTA (`kWarps`): 16 warps of 32 lanes; a writer's item is 32 token words of a batch-head
 WARPS = 16
 LANES = 32
+#: the search CTA's threads, a pass of the boxes' scan and of the pairs
+THREADS = WARPS * LANES
 #: FIXED by the writers' split (`kWarpBits`): an item's digits a share a warp, 16 warps
 WARP_BITS = 4
 #: the budget's lines (docs/guides/budgets.md)
@@ -73,7 +75,7 @@ def _ceil(n: float, d: int) -> int:
 
 def search_trips(search: dict) -> dict:
     """The search's trips a component on a call (the budget's `trips`), from the carve's counts: one batch of keys at a central
-    cell, and every grow's lattice at the most nodes a lattice holds (an upper bound)."""
+    cell, a warp a box, and every box's pairs over the CTA's threads."""
     codes, sums, chunks, boxes = search["codes"], search["sums"], search["chunks"], search["boxes"]
     steps = max(sums, 1).bit_length()
     return {"search_head": WARPS, "densities": 1, "between": WARPS, "tail": 1,
@@ -81,8 +83,10 @@ def search_trips(search: dict) -> dict:
             "chunks": _ceil(chunks, LANES), "chunk_step": _ceil(chunks, LANES) * steps,
             "joins": _ceil(sums, LANES), "join_trip": _ceil(sums, LANES) * _ceil(search["most_chunks"], 4),
             "entries_fold": _ceil(codes, LANES), "entries_read": _ceil(codes, LANES),
-            "box": boxes, "grow": search["grows"], "grow_slot": search["grows"] * _ceil(search["most_nodes"], LANES),
-            "least": _ceil(boxes, LANES)}
+            "box": boxes, "box_scan": WARPS * _ceil(boxes, THREADS),
+            "pair": WARPS * _ceil(search["pairs"], THREADS),
+            "pair_step": WARPS * _ceil(search["pairs"], THREADS) * max(boxes, 1).bit_length(),
+            "least": WARPS + 1}
 
 
 def or_trips(width: int, extent: int) -> dict:
@@ -158,7 +162,7 @@ def work(descriptor: dict, cell: dict) -> dict:
          {"issue": lines_of("between", "batch", "batch_step", "chunks", "chunk_step", "joins", "join_trip")}),
         ("entries", {"shared": {"write": search["entries"] * ENTRY * DOUBLE},
                      "issue": lines_of("entries_fold", "entries_read")}),
-        ("boxes", {"issue": lines_of("box", "grow", "grow_slot")}),
+        ("boxes", {"issue": lines_of("box", "box_scan", "pair", "pair_step")}),
         ("least", {"hbm": {"write": RECORD}, "issue": lines_of("least", "tail")})]
     writer = [
         ("stage", {"hbm": {"read": first}, "shared": {"write": first},
@@ -170,7 +174,7 @@ def work(descriptor: dict, cell: dict) -> dict:
     return {"format": "warpline-work/1", "kernel": r"carry_plan_kernel<",
             "about": f"the planning launch on {call['widths']}, {call['tokens']} tokens: {search['boxes']} boxes of "
                      f"{search['codes']} codes, {search['entries']} entries, {search['chunks']} chunks, "
-                     f"{search['grows']} grows; {items} writer items on {writers} writers "
+                     f"{search['pairs']} pairs; {items} writer items on {writers} writers "
                      "(measure/floors/carry_plan_work.py, tools/budgets/carry_plan.json)",
             "ctas_per_sm": 1,
             "classes": [

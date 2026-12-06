@@ -25,10 +25,11 @@
   "entries_fold": "entries_of",
   "entries_read": "entries_of",
   "box": "search_cta",
-  "grow": "warp_grow",
-  "grow_slot": "warp_grow",
   "least": "search_cta",
-  "tail": "search_cta"
+  "tail": "search_cta",
+  "box_scan": "search_cta",
+  "pair": "search_cta",
+  "pair_step": "search_cta"
  },
  "trips": {
   "writer_head": "a writer's 16 warps once: its walk's start, its first item staged (load_item, store_item), the flag's hand-on and the plan's tiles, its exit",
@@ -53,11 +54,12 @@
   "join_trip": "a warp holding a key with a sum, four chunks of its longest key (`ceil(most_chunks / 4)`)",
   "entries_fold": "a warp holding a code, a pass of the fold's entries (`ceil(codes / 512)`)",
   "entries_read": "a warp holding a code, a pass of the readout's entries",
-  "box": "a warp holding a box, its box: the free tiles, the solve's start and end, the box's stores (a trip of 16 boxes)",
-  "grow": "a warp holding a box, a grow its solve takes (the six unrolled grows' mean), its lattice's slots out",
-  "grow_slot": "a warp holding a box, a slot of 32 nodes of a grow's lattice (its bindings and its nexts; `ceil(nodes / 32)` a grow, at most three)",
-  "least": "the search's warp 0, 32 boxes",
-  "tail": "the search's warp 0 once: the least's shuffles and the record"
+  "box": "a warp holding a box, its box: its free tiles (the readout's prefixes tested a lane each), its two sides' tiles, their words stored (a trip of 16 boxes)",
+  "least": "the search's 16 warps, each's least by shuffles, then warp 0's over the warps' (the shuffles counted at 15 a reduction)",
+  "tail": "the search's warp 0 once: the least's shuffles and the record",
+  "box_scan": "the search's 16 warps, a pass of the boxes' pair counts' scan (`ceil(boxes / 512)` passes)",
+  "pair": "the search's 16 warps, a pass of 512 pairs (`ceil(pairs / 512)` passes): a thread a pair, its box found and both tiles priced from the table, its least kept",
+  "pair_step": "the search's 16 warps, a step of a pass's box search (`floor(log2(boxes)) + 1` a pass)"
  },
  "arms": {
   "1": {
@@ -231,38 +233,22 @@
     "shared_store": 5
    },
    "box": {
-    "select_compare": 65,
-    "control": 11,
-    "other": 74,
-    "integer_address": 173,
-    "conversion_unit": 17,
-    "shared_load": 12,
+    "shared_load": 1,
+    "shared_store": 57,
+    "control": 2,
+    "conversion_unit": 12,
     "float": 4,
-    "pack": 2,
-    "shared_store": 10
-   },
-   "grow": {
-    "control": 6,
-    "integer_address": 43,
-    "other": 4,
-    "pack": 0,
-    "select_compare": 43,
-    "shared_load": 14,
-    "shared_store": 9
-   },
-   "grow_slot": {
-    "integer_address": 52,
-    "other": 12,
-    "select_compare": 16,
-    "shared_load": 7,
-    "shared_store": 2
+    "select_compare": 119,
+    "integer_address": 134,
+    "other": 91
    },
    "least": {
-    "select_compare": 12,
-    "integer_address": 5,
-    "shared_load": 2,
-    "other": 3,
-    "control": 1
+    "integer_address": 54,
+    "select_compare": 125,
+    "other": 28,
+    "control": 5,
+    "shared_load": 3,
+    "shuffle": 15
    },
    "tail": {
     "shuffle": 20,
@@ -273,6 +259,31 @@
     "control": 4,
     "shared_load": 12,
     "global": 20
+   },
+   "box_scan": {
+    "shared_load": 2,
+    "shared_store": 2,
+    "control": 3,
+    "shuffle": 16,
+    "select_compare": 25,
+    "integer_address": 26,
+    "other": 2
+   },
+   "pair": {
+    "shared_load": 39,
+    "control": 2,
+    "conversion_unit": 4,
+    "float": 2,
+    "select_compare": 28,
+    "integer_address": 81,
+    "other": 31
+   },
+   "pair_step": {
+    "shared_load": 1,
+    "control": 1,
+    "select_compare": 5,
+    "integer_address": 3,
+    "other": 1
    }
   },
   "2": {
@@ -446,38 +457,22 @@
     "shared_store": 5
    },
    "box": {
-    "select_compare": 91,
-    "control": 11,
-    "integer_address": 211,
-    "other": 86,
-    "conversion_unit": 23,
-    "shared_load": 12,
+    "shared_load": 1,
+    "shared_store": 57,
+    "control": 2,
+    "conversion_unit": 18,
     "float": 6,
-    "pack": 2,
-    "shared_store": 10
-   },
-   "grow": {
-    "control": 6,
-    "integer_address": 43,
-    "other": 4,
-    "pack": 0,
-    "select_compare": 44,
-    "shared_load": 14,
-    "shared_store": 9
-   },
-   "grow_slot": {
-    "integer_address": 57,
-    "other": 13,
-    "select_compare": 20,
-    "shared_load": 8,
-    "shared_store": 2
+    "select_compare": 171,
+    "integer_address": 168,
+    "other": 116
    },
    "least": {
-    "select_compare": 12,
-    "integer_address": 5,
-    "shared_load": 2,
-    "other": 3,
-    "control": 1
+    "integer_address": 60,
+    "select_compare": 125,
+    "other": 28,
+    "control": 5,
+    "shared_load": 3,
+    "shuffle": 15
    },
    "tail": {
     "shuffle": 20,
@@ -488,6 +483,31 @@
     "control": 4,
     "shared_load": 12,
     "global": 20
+   },
+   "box_scan": {
+    "shared_load": 2,
+    "shared_store": 2,
+    "control": 3,
+    "shuffle": 16,
+    "select_compare": 25,
+    "integer_address": 26,
+    "other": 2
+   },
+   "pair": {
+    "shared_load": 39,
+    "control": 2,
+    "conversion_unit": 4,
+    "float": 2,
+    "select_compare": 28,
+    "integer_address": 81,
+    "other": 31
+   },
+   "pair_step": {
+    "shared_load": 1,
+    "control": 1,
+    "select_compare": 5,
+    "integer_address": 3,
+    "other": 1
    }
   },
   "3": {
@@ -661,38 +681,22 @@
     "shared_store": 5
    },
    "box": {
-    "select_compare": 124,
-    "control": 11,
-    "integer_address": 265,
-    "other": 101,
-    "conversion_unit": 29,
-    "shared_load": 12,
+    "shared_load": 1,
+    "shared_store": 57,
+    "control": 2,
+    "conversion_unit": 24,
     "float": 8,
-    "pack": 2,
-    "shared_store": 10
-   },
-   "grow": {
-    "control": 6,
-    "integer_address": 45,
-    "other": 5,
-    "pack": 0,
-    "select_compare": 44,
-    "shared_load": 14,
-    "shared_store": 9
-   },
-   "grow_slot": {
-    "integer_address": 63,
-    "other": 15,
-    "select_compare": 25,
-    "shared_load": 9,
-    "shared_store": 2
+    "select_compare": 234,
+    "integer_address": 217,
+    "other": 144
    },
    "least": {
-    "select_compare": 12,
-    "integer_address": 5,
-    "shared_load": 2,
-    "other": 3,
-    "control": 1
+    "integer_address": 60,
+    "select_compare": 125,
+    "other": 28,
+    "control": 5,
+    "shared_load": 3,
+    "shuffle": 15
    },
    "tail": {
     "shuffle": 20,
@@ -703,6 +707,31 @@
     "control": 4,
     "shared_load": 12,
     "global": 20
+   },
+   "box_scan": {
+    "shared_load": 2,
+    "shared_store": 2,
+    "control": 3,
+    "shuffle": 16,
+    "select_compare": 25,
+    "integer_address": 26,
+    "other": 2
+   },
+   "pair": {
+    "shared_load": 39,
+    "control": 2,
+    "conversion_unit": 4,
+    "float": 2,
+    "select_compare": 28,
+    "integer_address": 81,
+    "other": 31
+   },
+   "pair_step": {
+    "shared_load": 1,
+    "control": 1,
+    "select_compare": 5,
+    "integer_address": 3,
+    "other": 1
    }
   },
   "4": {
@@ -876,38 +905,22 @@
     "shared_store": 5
    },
    "box": {
-    "select_compare": 184,
-    "control": 11,
-    "integer_address": 338,
-    "other": 120,
-    "shared_load": 12,
-    "conversion_unit": 29,
+    "shared_load": 1,
+    "shared_store": 57,
+    "control": 2,
+    "conversion_unit": 24,
     "float": 8,
-    "pack": 2,
-    "shared_store": 10
-   },
-   "grow": {
-    "control": 6,
-    "integer_address": 44,
-    "other": 5,
-    "pack": 0,
-    "select_compare": 43,
-    "shared_load": 14,
-    "shared_store": 9
-   },
-   "grow_slot": {
-    "integer_address": 66,
-    "other": 17,
-    "select_compare": 30,
-    "shared_load": 10,
-    "shared_store": 2
+    "select_compare": 304,
+    "integer_address": 269,
+    "other": 181
    },
    "least": {
-    "select_compare": 12,
-    "integer_address": 5,
-    "shared_load": 2,
-    "other": 3,
-    "control": 1
+    "integer_address": 62,
+    "select_compare": 125,
+    "other": 28,
+    "control": 5,
+    "shared_load": 3,
+    "shuffle": 15
    },
    "tail": {
     "shuffle": 20,
@@ -918,6 +931,31 @@
     "control": 4,
     "shared_load": 12,
     "global": 20
+   },
+   "box_scan": {
+    "shared_load": 2,
+    "shared_store": 2,
+    "control": 3,
+    "shuffle": 16,
+    "select_compare": 25,
+    "integer_address": 26,
+    "other": 2
+   },
+   "pair": {
+    "shared_load": 39,
+    "control": 2,
+    "conversion_unit": 4,
+    "float": 2,
+    "select_compare": 28,
+    "integer_address": 80,
+    "other": 32
+   },
+   "pair_step": {
+    "shared_load": 1,
+    "control": 1,
+    "select_compare": 5,
+    "integer_address": 3,
+    "other": 1
    }
   }
  }

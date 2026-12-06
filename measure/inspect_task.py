@@ -39,6 +39,8 @@ def main() -> int:
     ap.add_argument("arm")
     ap.add_argument("cell")
     ap.add_argument("--library", type=Path, help="the library directory put first on the import path (the stamped build's)")
+    ap.add_argument("--flush", action="store_true",
+                    help="flush the L2 before each rep (devtools' `flush_l2`): a rep run outside the profiler, which flushes its own")
     ap.add_argument("--stamped", action="store_true", help="the stamped variant: rows bound, each launch's record written")
     ap.add_argument("--reps", type=int, default=1,
                     help="the call's repetitions inside the profiler's region, back to back (the session's `reps`)")
@@ -49,6 +51,8 @@ def main() -> int:
     from fsla_devtools.cells import build, central
 
     from fsla.ops._ext import extension
+    from fsla_devtools.timing.stopwatch import flush_l2
+
     from measure.provider import timed
 
     held = []
@@ -57,7 +61,10 @@ def main() -> int:
         held.append(_rows(SCRATCH_ROWS))
         torch.ops.fsla.fsla_trace_bind(held[-1])
     entry = timed(build(central().cell(a.cell)), {"arm": a.arm, "stamped": a.stamped})
-    entry.call()
+    #: THE LAUNCH ITSELF, never the entry's stopwatch: the stopwatch traces with CUPTI, which the profiler holds
+    #: (one subscriber)
+    launch = entry.call.call
+    launch()
     #: a rep's own rows: bound before its call, read after the region, one record a rep
     launches = _launches() if a.stamped else []
     size = sum(int(blocks) * int(warps) * (ROW_HEAD + int(cap)) for _, _, blocks, warps, cap in launches)
@@ -71,7 +78,9 @@ def main() -> int:
             entry.reset()
         if a.stamped:
             torch.ops.fsla.fsla_trace_bind(reps[i])
-        entry.call()
+        if a.flush:
+            flush_l2()
+        launch()
     torch.cuda.synchronize()
     torch.cuda.profiler.stop()
     for i, rows in enumerate(reps):

@@ -45,6 +45,8 @@ def spec(arm: str, cell: str, kernel: str, regions: str, lines: str, reps: int =
         {"name": "plain", "plain": True, "command": task, "profile": [PLAIN_PROFILE], "regions": regions, "lines": lines,
          "launch": 0},
         {"name": "coarse", "command": [*task, "--library", STAMPED, "--stamped"], "stamps": True, "profile": [SAMPLED]},
+        #: the stamped build OUTSIDE the profiler: a real run's timeline (no replay), its L2 flushed before each rep as `:time`'s
+        {"name": "coarse_bare", "command": [*task, "--library", STAMPED, "--stamped", "--flush"], "stamps": True},
     ]}
 
 
