@@ -49,7 +49,4 @@ CARRY_PLAN_STAMPED_DECLARATIONS = [
     arm_declaration("expansion_wide_integer", 12, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials), the stamped " +
                                                   "variant's at three and four levels (docs/specs/measurement/stamps.md)",
                     where = {"levels": [3, 4]}, arch = "sm_90a"),
-    arm_declaration("expansion_wide_integer", 2, "the work function's 64-bit counts (carry_product's leaves), the stamped variant's at two levels " +
-                                                 "(docs/specs/measurement/stamps.md)",
-                    where = {"levels": [2]}, arch = "sm_90a"),
 ]
