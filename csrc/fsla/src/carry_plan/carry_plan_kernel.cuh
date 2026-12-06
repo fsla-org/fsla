@@ -545,6 +545,8 @@ __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
   for (int base = 0; base < pairs; base += kThreads) {
     const int at = base + tid;
     const bool in = at < pairs;
+    //: a warp with no pair skips the pass (a vote: the warp's branch, no join)
+    if (!ops::lane_any(in)) continue;
     //: the pair's box: the last whose first pair is at or below it, a search of the boxes' bits (the same steps in every thread)
     int lo = 0;
 #pragma unroll 1
@@ -574,7 +576,8 @@ __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
       i = better ? wi : i;
     }
   };
-  least(best, best_x, best_i);
+  //: a warp none of whose lanes kept a pair has no least to take (a vote)
+  if (ops::lane_any(best_x >= 0)) least(best, best_x, best_i);
   store_if(&s.best_cycles[warp], best, lane == 0);
   store_if(&s.best_at[2 * warp], best_x, lane == 0);
   store_if(&s.best_at[2 * warp + 1], best_i, lane == 0);

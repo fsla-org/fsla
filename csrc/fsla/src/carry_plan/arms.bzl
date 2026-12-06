@@ -39,9 +39,6 @@ CARRY_PLAN_DECLARATIONS = [
     arm_declaration("expansion_wide_integer", 9, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials): one text with the " +
                                                  "host's search, a few a box, not a step (docs/specs/kernels/planning-launch.md)",
                     where = {"levels": [3, 4]}, arch = "sm_90a"),
-    arm_declaration("expansion_wide_integer", 2, "the work function's 64-bit counts (carry_product's leaves): one text with the host's search, a few a " +
-                                                 "box's tiles, not a pair (docs/specs/kernels/planning-launch.md)",
-                    where = {"levels": [2]}, arch = "sm_90a"),
     arm_declaration("load_in_trip", 1, "a writer's one thread spins on the search's flag (ld.acquire.gpu, a nanosleep a trip): the load is the wait " +
                                        "(docs/specs/kernels/planning-launch.md)", arch = "sm_90a"),
 ]
@@ -49,7 +46,10 @@ CARRY_PLAN_DECLARATIONS = [
 #: THE STAMPED VARIANT'S, each in place of the shipped one of the same rule and arms (docs/specs/measurement/stamps.md): its warps' phase stamps change
 #: the compiler's code; the work function's counts keep no 64-bit expansion at one and two levels, the three- and four-level arms' kept
 CARRY_PLAN_STAMPED_DECLARATIONS = [
-    arm_declaration("expansion_wide_integer", 9, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials), the stamped " +
-                                                 "variant's at three and four levels (docs/specs/measurement/stamps.md)",
+    arm_declaration("expansion_wide_integer", 10, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials), the stamped " +
+                                                  "variant's at three and four levels (docs/specs/measurement/stamps.md)",
                     where = {"levels": [3, 4]}, arch = "sm_90a"),
+    arm_declaration("expansion_wide_integer", 1, "the work function's 64-bit counts (carry_product's leaves), the stamped variant's at two levels " +
+                                                 "(docs/specs/measurement/stamps.md)",
+                    where = {"levels": [2]}, arch = "sm_90a"),
 ]
