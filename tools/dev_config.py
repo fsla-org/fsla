@@ -5,14 +5,15 @@
 The directory is `~/.config/fsla/`, or the directory `FSLA_DEV_CONFIG` names (a test). It holds one JSON
 file a section; every file and every key is declared in `SCHEMA` below with its type, default and meaning, and
 anything undeclared is refused, so a typo fails loudly instead of silently taking a default. A missing file or key
-takes the declared default. `bazel run //:init` writes the files for this machine, `bazel run //:show`
+takes the declared default. `bazel --machine init` writes the files for this machine, `bazel --machine show`
 prints every resolved value with the file it came from.
 
-The reader and the machine's own sections -- `machine`, `agent`, `front_door` (one file each, in `readers/`) and `clock` -- are
-fsla-devtools' (`fsla_devtools.config`), shared with the locks (`fsla_devtools.locks`) and every repository on the
-host; the sections below them are fsla's. fsla-devtools is a development dependency, pinned in MODULE.bazel: the
-graph's environment installs it from the module's source, and `bazel run //:init` links into each checkout's venv the
-checkout that checkout's front door runs: its pin's, under the build cache (`workspace.devtools` overrides it).
+The reader and every section -- `machine`, `agent`, `front_door` (one file each, in `readers/`), `clock`, `store` and
+`workspace` -- are fsla-devtools' (`fsla_devtools.config`), shared with the locks (`fsla_devtools.locks`), the machine's
+commands (`fsla_devtools.machine`, run as `bazel --machine ...`) and every repository on the host; this repository declares
+none of its own. fsla-devtools is a development dependency, pinned in MODULE.bazel: the graph's environment installs it from
+the module's source, and `bazel --machine init` links into each checkout's venv the checkout that checkout's front door runs:
+its pin's, under the build cache (`workspace.devtools` overrides it).
 
 A setting is never read from the process environment. The environment variables the tree still uses are listed in
 `HANDOFFS`, each a value one of the tree's own processes passes to a child it starts (a build's parameters are the
@@ -43,55 +44,9 @@ except ImportError as missing:
     ) from missing
 
 ROOT = Path(__file__).resolve().parents[1]
-#: THE DIRECTORY THE CHECKOUTS SHARE: a worktree's checkout sits in the worktrees folder, beside the others' parent
-SIBLINGS = (ROOT.parent if ROOT.parent.name == "worktrees" else ROOT).parent
-
-SCHEMA: dict[str, dict[str, Key]] = {
-    "toolchain": {
-        "cuda_home": Key("path?", None,
-                         "a CUDA toolkit the machine's toolchain file may name, for the checkouts on this machine that "
-                         "read it; this tree uses the pinned one (`cuda_home()`). A loader refuses a key it does not "
-                         "declare, so it stays declared while machine files carry it"),
-        "ncu": Key("path?", None,
-                   "a Nsight Compute CLI the machine's toolchain file may name, for the checkouts on this machine that "
-                   "read it; this tree finds the pinned one by its pin (`ncu()`). A loader refuses a key it does not "
-                   "declare, so it stays declared while machine files carry it"),
-        "mold": Key("path?", None,
-                    "a mold the machine's toolchain file may name, for the checkouts on this machine that read it; this "
-                    "tree links with the graph's (@mold). A loader refuses a key it does not declare, so it stays "
-                    "declared while machine files carry it"),
-        "clang_tidy": Key("path?", None, "a clang-tidy the machine's toolchain file may name, for the checkouts on this "
-                          "machine whose commit hooks run it; this tree's unit lints run the graph's (@clang_tidy). A "
-                          "loader refuses a key it does not declare, so it stays declared while machine files carry it"),
-    },
-    #: every machine file but the router's, which is its owner's alone to read (fsla-devtools' `config`, T406): this
-    #: loader, at any pin, never reads a file that holds keys a later commit declares
-    **{section: keys for section, keys in MACHINE.items() if section != "router"},
-    "workspace": {
-        "suite": Key("path?", None,
-                     "a fsla-bench checkout the machine's workspace file may name, for the checkouts on this machine that "
-                     "read it; fsla-bench consumes this tree and nothing here runs it. A loader refuses a key it does "
-                     "not declare, so it stays declared while machine files carry it"),
-        "devtools": Key("path?", None,
-                        "the fsla-devtools checkout every front door runs and every venv links in place of its checkout's "
-                        "pin (bazel/front_door.py's `devtools`), for developing fsla-devtools; unset in a dev config, "
-                        "each checkout runs and links its pin's checkout under the build cache"),
-        "worktrees": Key("path", str(ROOT.parent / "worktrees") if ROOT.parent.name != "worktrees" else str(ROOT.parent),
-                         "the one folder every worktree and its venv live in"),
-        "hook_roots": Key("argv?", None,
-                          "the folders under which the action-hook dispatcher (`.claude/hooks/repo_hooks.py`) runs a "
-                          "checkout's tracked hooks; `init` writes them to the user's `~/.claude/repo_hooks_roots.json`, "
-                          "which is derived and rewritten on every `init`. Null: this repository's checkouts and "
-                          "workspace.worktrees"),
-        "base_venv": Key("path?", None,
-                         "a venv the machine's workspace file may name, for the checkouts on this machine whose hooks "
-                         "run from it; this tree reads none. A loader refuses a key it does not declare, so it stays "
-                         "declared while machine files carry it"),
-    },
-}
-
-#: where WSL puts the driver's Linux libraries (`front_door.wsl_lib`), which a device test's sandbox mounts at the same path
-WSL_LIB = "/usr/lib/wsl/lib"
+#: every machine file but the router's, which is its owner's alone to read (fsla-devtools' `config`): this loader, at any pin,
+#: never reads a file that holds keys a later commit declares
+SCHEMA: dict[str, dict[str, Key]] = {section: keys for section, keys in MACHINE.items() if section != "router"}
 
 #: Environment variables one of the tree's processes sets for a child it starts. Never a setting: the parent resolved
 #: the value (from this config or from its own state) and the child must use exactly that value.
@@ -99,7 +54,6 @@ HANDOFFS = {
     POINTER: "which config directory a child reads (set by a check of the commit from the checkout's "
     "`.bazel/dev-config`, the front door's link; by a test tier to the machine's or its platform's backend's "
     "config, an input; or by a test; never by a setting)",
-    "USER": "the login name printed into the sudoers rule `bazel run //:clock` suggests",
     "FSLA_SCRATCH": "the agent harness's campaign directory (.claude/settings.json), outside the repository",
     "FSLA_CUDA_HOME": "the graph's copy of the pinned CUDA toolkit, which a test tier hands its tests (fsla-devtools' "
                       "pytest_tier)",
@@ -170,33 +124,9 @@ def host_toolchain() -> str | None:
     return os.environ.get("FSLA_HOST_TOOLCHAIN")
 
 
-def cuda_bin(tool: str) -> str:
-    return str(Path(cuda_home()) / "bin" / tool)
-
-
 def scratch(name: str) -> Path:
     """A tool's scratch directory, this checkout's own: `machine.scratch` / a short digest of the checkout's root path /
     `name`, so two checkouts on one machine never write the same intermediate (docs/guides/tools/dev_config.md)."""
     path = Path(get("machine.scratch")) / hashlib.sha256(str(ROOT).encode()).hexdigest()[:12] / name
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def windows_tool(rel: str) -> Path | None:
-    system32 = get("front_door.windows_system32")
-    return Path(system32) / rel if system32 else None
-
-
-def detect() -> dict[str, dict[str, Any]]:
-    """This machine's values where they differ from the declared defaults: what `bazel run //:init` writes."""
-    found: dict[str, dict[str, Any]] = {"toolchain": {}, "front_door": {}, "store": {}, "workspace": {}}
-    #: the measurements store (fsla-devtools' `store.root`, which names no default): the data repository's checkout beside
-    #: the checkouts
-    found["store"]["root"] = str(SIBLINGS / "fsla-results")
-    system32 = Path("/mnt/c/Windows/System32")
-    if system32.exists():
-        found["front_door"]["windows_system32"] = str(system32)
-    wsl_lib = Path(WSL_LIB)
-    if (wsl_lib / "libdxcore.so").exists():
-        found["front_door"]["wsl_lib"] = str(wsl_lib)
-    return {k: v for k, v in found.items() if v}

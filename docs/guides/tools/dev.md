@@ -1,86 +1,42 @@
-# `tools/dev.py` — the dev environment, set up and checked by one command
+# The dev environment, set up and checked by fsla-devtools' machine commands
 
-`docs/rules/structure/self-contained.md`. One command sets up a machine for this tree, checks it and
-describes it. It
-replaced tools/build/new_worktree.sh, tools/setup_clock_lock.py and tools/build/build_lock.sh. The
-settings it writes and reads are the dev config ([dev_config.md](dev_config.md)).
+`docs/rules/structure/self-contained.md`. The commands that set a machine up for this tree, check it and describe it are
+fsla-devtools', for every repository: the front door's `bazel --machine init|check|show|get|clock`, and `bazel run //:dev_env`
+for this checkout's venv, which needs the graph's environment (fsla-devtools' guide to the machine's commands). The settings they
+write and read are the dev config ([dev_config.md](dev_config.md)).
 
     python3 bazel/bazel --bootstrap          # the pinned bazelisk and `bazel` (fsla-devtools' bootstrap), before any target
-    bazel run //:init [-- --force]
-    bazel run //:check
-    bazel run //:show
-    bazel run //:get -- <section.key>
-    bazel run //:clock -- --mhz 1665
+    bazel --machine init [--force]
+    bazel --machine check
+    bazel --machine show
+    bazel --machine get <section.key>
+    bazel --machine clock --mhz 1665
     bazel run //:dev_env                     # dev-env, given the checkout and the graph's environment
     bazel --worktree remove                  # this worktree, its output base first (fsla-devtools' worktree tool)
 
-Each target is this file's command of the same name (`bazel/defs.bzl`'s `tool_run`): run in the checkout on the
-graph's environment interpreter, its arguments after `--`.
-
-**`init`** writes this machine's config:
-- No CUDA toolkit: it is the graph's (`@cuda_tools`, fsla-devtools' `pins/cuda_toolkit_pin.json`), which every compile, disassembly and
-  assembler check outside the graph's own rules reads through `dev_config.cuda_home()`; init fetches none and `check` holds
-  the graph's nvcc to the pin.
-- The developer's pinned tools (`DEV_TOOLS`: Nsight Systems), each where it is missing or does not report its pin's version
-  (fsla-devtools' `fsla_devtools.pinned.ensure`); Nsight Compute is the graph's (`@nsight_compute`), which a kernel's `:inspect` is
-  handed.
-- The Windows System32 mount under WSL.
-- The action-hook dispatcher, on a machine that has `~/.claude` ([below](#action-hooks)).
-
-A key already in a file is kept unless `--force`. A pinned tool that is missing, or does not report its pin's
-version, is installed by fsla-devtools (`fsla_devtools.pinned`, its README's "The bootstrap"; the developer's tools' pins by
-init, `pins/bazelisk_pin.json` by the bootstrap): downloaded from the pin's release URL or its `mirror_urls`, asked
-again after a server error or a dropped connection (github.com's release downloads returned gateway timeouts from its
-own edge for hours on 2026-11-08 while the API served the same assets), its release sha256 verified, which fixes every
-byte the release unpacks, and the whole release landed under `machine.tools_dir` in its pin's folder, because the layout
-is part of the tool. A pinned tool is found by its pin (`pinned.installed`), never recorded in the machine's files --
-every checkout loads them, and an older loader refuses a key it does not declare. The bootstrap links `front_door.bazel`
-(`~/.local/bin/bazel`) to the pinned bazelisk -- a link it made to another pinned release is replaced, anything else at
-the path refused. `init` wires this checkout's commit hooks (the git-config keys `core.hooksPath` per worktree, whose pre-commit hook runs the content checks -- the gate is `bazel test --config=gate //...` -- and fsla.venv naming the checkout's own `bazel run //:dev_env` venv, which the graph's dev runs read; a checkout with no venv of its own is named and left as it is) in every worktree of the repository that carries the tracked hook, turns the repository's shared hook into a refusal (a checkout reaches it only unwired), and runs `check`. The
-clock is not set by `init`, because locking it asks for administrator consent once.
-
-**`check`** prints one row per dependency and exits 1 on any red:
-- The config parses.
-- The graph's toolkit's nvcc (`@cuda_tools`) reports the toolkit pin's version.
-- Each of the developer's pinned tools reports its pin's version (Nsight Compute among them).
-- The commit hooks are wired (the content checks).
-- The action-hook dispatcher is installed and current, wired into the user's settings and a listed root holds this checkout (green where there is no `~/.claude`).
-- The scratch directory is writable.
-- The host agent answers (started where none does), with what it offers and whether its installed root copy is current (fsla-devtools' `agent` rows): every lock is its.
-- This checkout's own scratch directory (`machine.scratch`, one folder a checkout) is printed, green by itself.
-- The build's limit holds (fsla-devtools' `build_limit` rows).
-- `machine.devices` names exactly the devices nvidia-smi names (fsla-devtools' `devices` row, [`setup.md`](../setup.md#the-devices)); red prints the line to set.
-- The clock is set, or the host is marked unlocked.
-- The worktrees folder exists; `fsla_devtools` imports in the checkout's own venv from the devtools its front door runs (`devtools`: its pin's
-  checkout under the build cache, or the dev config's `workspace.devtools` override).
+**This tree's part** is its declaration, `.github/machine.json`, which the commands read: the tracked hooks' directory
+(`tools/git-hooks`: each checkout's `core.hooksPath` and its pre-commit hook, which runs the content checks -- the gate is
+`bazel test --config=gate //...`), the developer's pinned tools (Nsight Systems), the toolkit the graph fetches (`@cuda_tools`: `check`
+holds its nvcc to fsla-devtools' `pins/cuda_toolkit_pin.json`; Nsight Compute is the graph's, `@nsight_compute`, which a kernel's `:inspect`
+is handed), where the build leaves its output (`.bazel/bin`, whose `fsla_cu13` a checkout's venv finds) and the packages the venv must
+import (`fsla` from the checkout, `torch` from the graph's environment). `//:dev_env` is a `tool_run` of fsla-devtools'
+`fsla_devtools.machine` module, handed the checkout, the environment and its interpreter and uv.
 
 <a id="action-hooks"></a>
-**The action-hook dispatcher** (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`; an action hook; the hooks, the manifest and what the dispatcher trusts: [`lint.md`](lint.md#action-hooks)). A rule enforced by a hook holds only in a session that fires it, and a session may start in any checkout, so `init` installs the one generic dispatcher at the user level and `check` has a row that it is current, wired and rooted. The roots it may run code under are the machine-dependent value `workspace.hook_roots` (null: this repository's checkouts and `workspace.worktrees`); `~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited (`docs/rules/structure/self-contained.md`: one location). `init` does nothing where `~/.claude` is absent.
+**The action-hook dispatcher** (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`; an
+action hook; the hooks, the manifest and what the dispatcher trusts: [`lint.md`](lint.md#action-hooks)). A rule enforced by a hook holds only
+in a session that fires it, and a session may start in any checkout, so `init` installs the one generic dispatcher at the user level and
+`check` has a row that it is current, wired and rooted. The roots it may run code under are `workspace.hook_roots` (null: this
+repository's checkouts and `workspace.worktrees`); `~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited
+(`docs/rules/structure/self-contained.md`: one location). `init` does nothing where `~/.claude` is absent.
 
-**`clock --mhz N`** locks the SM clock, reads the driver's clock under the lock, and releases it: the round trip
-a worker makes for an action that declares `gpu_clock_lock` ([sm_clock.md](../../specs/measurement/stamps.md)). Only after the lock is proven
-does it write `clock.json`.
-- **Under WSL:** it registers two elevated scheduled tasks, `gpu-lock` and `gpu-unlock`. Each runs a hidden
-  `wscript` launcher that calls `nvidia-smi.exe` and exits with its code, and registering them asks for administrator
-  consent once. The lock and unlock commands start the task and return when it has finished, failing with its result:
-  `schtasks /run` returns before the task runs, so a proof read raced the lock, and a driver's refusal read as success.
-- **On Linux:** it writes `sudo -n nvidia-smi -lgc` commands and prints the sudoers rule they need.
+**Making a worktree** is fsla-devtools' worktree tool, through the front door: `bazel --worktree add <path> <ref>`
+(`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16, across every
+FSLA repository), naming the clean, merged ones to remove. Run `bazel run //:dev_env` in it when an interactive Python session is wanted
+(its venv and commit hooks). Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
 
-**`dev-env`** is `bazel run //:dev_env`'s implementation, which passes the checkout and the graph's environment
-(its directory in the run's runfiles, the interpreter and uv). It writes the checkout's venv, `venv-<checkout>` beside it, on the environment's
-interpreter. Its site holds five `.pth` files, read in name order: the checkout's root (`aa_fsla_<name>.pth`), the
-graph's output (`ab_fsla_<name>_built.pth`), the fsla-devtools checkout its front door runs (`fsla_devtools.pth`, `devtools`: the pin's), the environment's site-packages
-(`zz_fsla_env.pth`, the venv's marker) and the bytecode prefix (`zz_fsla_pycache.pth`: `sys.pycache_prefix` under
-`machine.build_cache`, so no `__pycache__` lands in the checkout). An activated venv is a developer's shell, so its bin
-carries every command a developer uses: the environment's (ruff, pytest, ast-grep, clangd, py-spy, ...), run by the
-venv's interpreter so they import what its site names, and the developer's pinned tools (ncu, nsys),
-linked from their folders under `machine.tools_dir`, one install a machine whichever checkout links it. It refuses
-until init has installed them. It replaces only a venv it wrote, wires the checkout's commit hooks and names the venv for the graph's dev runs, and refuses unless `fsla`, `fsla_devtools` and `torch` each import from
-where those files say.
-
-**Making a worktree** is fsla-devtools' worktree tool, through the front door: `bazel --worktree add <path> <ref>` (`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16, across every FSLA repository), naming the clean, merged ones to remove. Run `bazel run //:dev_env` in it when an interactive Python session is wanted (its venv and commit hooks). Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
-
-A worktree is never made or removed with a `git worktree` typed by hand: the action hook (`.claude/hooks/graph_only.py`) refuses it and names this tool. **Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
+A worktree is never made or removed with a `git worktree` typed by hand: the action hook (`.claude/hooks/graph_only.py`) refuses it and names
+this tool. **Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
 worktree removes that one -- its Bazel output base expunged first (`bazel clean --expunge`), then the checkout
 (`git worktree remove`) -- and `bazel --worktree remove <path>` another; it refuses a dirty or unmerged worktree unless
 named with `--force`, and never removes a main checkout. It starts no Bazel build, so the free-space floor never refuses
@@ -89,16 +45,10 @@ worktree's venv (`venv-<name>`) is left beside it; a worktree made again under t
 `bazel run //:dev_env`, as any venv that tool wrote.
 
 **The measurements store** (`store.root`, a checkout of the data repository, fsla-results, which `init` names: the
-sibling `fsla-results`; read, and checked, by the commands that store -- a row's store step -- never by
-`check`, which reads only what every developer needs) is data, which nothing imports; its code is fsla-devtools' (`fsla_devtools.results`), which
-`init` links into each checkout's own venv (it names the environment's site-packages as a plain path, which reads none
-of its `.pth` files) by a one-line `fsla_devtools.pth` naming the checkout's own pin's devtools, and `dev-env` links
-each venv it writes. The store's own command
-line is `bazel run //:results` (`commit -m` commits the records).
-
-Every command runs from whichever python starts it (`dev-env`'s is the environment's, through its run target); the host's own python carries nothing of this project. The sibling repositories gate through their own graphs (`bazel test --config=gate //...`), from no venv of this tree's.
-
-**`get`** prints one value, for a person or a shell.
+sibling `fsla-results`; read, and checked, by the commands that store -- a row's store step -- never by `check`, which reads only
+what every developer needs) is data, which nothing imports; its code is fsla-devtools' (`fsla_devtools.results`), which `init` links
+into each checkout's own venv by a one-line `fsla_devtools.pth` naming the checkout's own pin's devtools, and `dev-env` links each
+venv it writes. The store's own command line is `bazel run //:results` (`commit -m` commits the records).
 
 **Running a CPU-heavy command as an action runs** is `python -m fsla_devtools.locks.host [--exclusive] -- <cmd>`:
 under the quiet lock shared (never beside a quiet measurement), niced per `agent.nice`, inside the build's slice under

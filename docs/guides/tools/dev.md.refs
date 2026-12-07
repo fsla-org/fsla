@@ -1,11 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": ".claude/hooks/graph_only.py"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "", "target": ".github/machine.json"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "ff3fc4b2b579a2eb", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "bd6595e99eae", "reviewed": true, "sha256": "446b7c17583c3843", "target": "docs/guides/setup.md#the-build-limit"}
-{"pinned_at": "e02d7e54b5c7", "reviewed": true, "sha256": "d98cf5a01638220d", "target": "docs/guides/setup.md#the-devices"}
-{"pinned_at": "bd6595e99eae", "reviewed": true, "sha256": "66fa245d856d9716", "target": "docs/guides/tools/dev.md#action-hooks"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev_config.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "4265aface93df7f0", "target": "docs/guides/tools/lint.md#action-hooks"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/structure/self-contained.md"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/dev.py"}

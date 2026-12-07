@@ -174,19 +174,6 @@ filegroup(
     visibility = ["//csrc/fsla:__pkg__", "//measure:__subpackages__"],
 )
 
-#: THE MACHINE'S SETUP AS RUN TARGETS: each a tools/dev.py command, its arguments after `--` (docs/guides/build-graph.md#use)
-[tool_run(
-    name = name,
-    tool = "tools/dev.py",
-    args_ = [command],
-) for name, command in [
-    ("init", "init"),
-    ("check", "check"),
-    ("clock", "clock"),
-    ("show", "show"),
-    ("get", "get"),
-]]
-
 #: THE ENVIRONMENT'S LOCK (docs/guides/build-graph.md#environment): `bazel run //:lock_update` compiles requirements.in into
 #: requirements.lock with the pinned uv
 lock_update(name = "lock_update")
@@ -194,7 +181,7 @@ lock_update(name = "lock_update")
 #: THE CHECKOUT'S VENV over the graph's environment, which its commit hooks then run from (docs/guides/build-graph.md#use)
 tool_run(
     name = "dev_env",
-    tool = "tools/dev.py",
+    module = "fsla_devtools.machine",
     args_ = ["dev-env"],
     checkout = True,
     env = True,
@@ -601,7 +588,7 @@ repo_checks(
         "**/*.refs": "the doc references' pins, read by the docrefs check",
         "docs/**": "docs/ is the repository's documentation",
         "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
-        "tools/git-hooks/*": "the git hooks `tools/dev.py init` wires into each checkout",
+        "tools/git-hooks/*": "the git hooks `bazel --machine init` wires into each checkout",
         "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
         "tools/lint/baselines/**": "each ratchet's baseline (fsla-devtools' `ratchet_test`), read by its ratchet test through the tree",
         "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
@@ -611,21 +598,16 @@ repo_checks(
     },
     hermetic = {"allowlist": "//tools:hermetic.json", "sandbox": True},
     targets = [
-        ":check",
-        ":clock",
         ":commit_checks",
         ":dev_env",
         ":flags_update",
         ":full_contract",
-        ":get",
-        ":init",
         ":library",
         ":lints",
         ":listing",
         ":lock_update",
         ":readme_update",
         ":shipped_decode_warps",
-        ":show",
         ":static_manifest",
         ":support_update",
         "//measure:memory.program",

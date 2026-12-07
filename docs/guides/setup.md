@@ -12,30 +12,30 @@ exactly the kind of silent drift the rest of this repository refuses, so every o
 installs: a machine supplies only what §1 lists, and an action runs in the one action image, the pinned devbox_base
 (fsla-devtools' `pins/devbox_base_pin.json`).
 
-## 0. The dev environment: `tools/dev.py`
+## 0. The dev environment: `bazel --machine`
 
 Everything this tree needs from a machine -- the CUDA toolkit, Nsight Compute,
 the build's limit, the lock files, the SM
 clock, the measurements store and the worktrees folder -- is one
 directory of JSON files, the dev config (`~/.config/fsla/`,
 `docs/guides/tools/dev_config.md`, `docs/rules/structure/self-contained.md`). One command sets a
-machine up and checks it (`docs/guides/tools/dev.md`):
+machine up and checks it (fsla-devtools' machine commands, `docs/guides/tools/dev.md`):
 
-Every setup command is a `bazel run` target but one: `python3 bazel/bazel --bootstrap`, by the machine's own python3,
-installs the pinned bazelisk and links `bazel` to it, since nothing can `bazel run` before `bazel` exists (fsla-devtools'
+Every setup command is the front door's (`bazel --machine ...`) but `//:dev_env`, which needs the graph's environment: `python3 bazel/bazel --bootstrap`, by the machine's own python3,
+installs the pinned bazelisk and links `bazel` to it, since nothing can run before `bazel` exists (fsla-devtools'
 bootstrap, run by this tree's front door stub). The bootstrap and the
 graph's front door import the dev config's reader (`fsla_devtools.config`, which also holds the machine's locks) from
 the fsla-devtools commit `MODULE.bazel` pins, which the stub fetches once under the build cache (`devtools/<commit>`;
 the dev config's `workspace.devtools` the explicit override, for developing fsla-devtools): nothing to clone first. The
-targets run on the graph environment's interpreter, which carries fsla-devtools from its module (`MODULE.bazel`'s pin, or
+`//:dev_env` target runs on the graph environment's interpreter, which carries fsla-devtools from its module (`MODULE.bazel`'s pin, or
 the checkout the front door overrides it with). A
 fresh machine runs on the reader's defaults until `init` writes its config.
 
 ```bash
 python3 bazel/bazel --bootstrap         # the one step outside the graph: the pinned bazelisk, `bazel` linked to it
-bazel run //:init                       # detect, install pinned tools, wire the commit hooks, check
-bazel run //:clock -- --mhz 1665        # once per host: lock the SM clock (one administrator prompt under WSL)
-bazel run //:check                      # every dependency, one row each; exit 1 on a red
+bazel --machine init                       # detect, install pinned tools, wire the commit hooks, check
+bazel --machine clock --mhz 1665        # once per host: lock the SM clock (one administrator prompt under WSL)
+bazel --machine check                      # every dependency, one row each; exit 1 on a red
 bazel --slice                           # machine.build_limit "machine" only: the build's slice, sized from the machine
 bazel run //:dev_env                    # this checkout's venv, which the graph's dev runs read
 bazel --worktree add <path> <ref>       # a worktree under the machine's cap (fsla-devtools' worktree tool)
@@ -100,15 +100,15 @@ past 75 % of it and a process killed only past 87.5 %, the rest kept for the she
 
   Then `"build_limit": "machine"` in `readers/machine.json` and `bazel --slice` (the front door's command), which writes
   `~/.config/systemd/user/fsla-build.slice` from the machine's budget, reloads the user's manager and starts the slice.
-  `bazel run //:check` holds every piece -- systemd running, the user manager answering, the controllers delegated, the
+  `bazel --machine check` holds every piece -- systemd running, the user manager answering, the controllers delegated, the
   slice installed with its limits in force, every live Bazel server inside it -- and names the fix of each that is
   missing. The front door starts each workspace's server in a scope of the slice and restarts one it finds outside.
 ### <a id="the-devices"></a>The machine's devices: chosen, never detected
 
 What every device tier, lane and device instrument run on this machine is keyed on (its execution platform's
 `gpu_devices`) is `machine.devices` in the dev config's `readers/machine.json`: each GPU's `name`, `uuid`, `driver`, `compute_cap` and `memory_mib`, as nvidia-smi names them. The graph
-never runs nvidia-smi (the front door writes the identity into this machine's platform from the config alone); `bazel run
-//:check` holds the config to the driver and, on a mismatch, prints the exact `"devices": [...]` line to set. A desk
+never runs nvidia-smi (the front door writes the identity into this machine's platform from the config alone); `bazel --machine
+check` holds the config to the driver and, on a mismatch, prints the exact `"devices": [...]` line to set. A desk
 sets it once and again when its driver moves; a rented box's image or provisioning writes it from the
 instance's GPU. A machine with no GPU leaves it unset, and a device tier there is skipped (refused, asked for by name).
 
@@ -178,7 +178,7 @@ a session measures.
 ## <a id="the-tools"></a>The developer's tools, and why
 
 Every tool a developer needs is pinned, and every tool outside the graph is a pin of the dev setup. The developer's own
-tools (`tools/dev.py`'s `DEV_TOOLS`) are one pin each, which init installs into its own versioned folder under
+tools (`.github/machine.json`'s `tools`) are one pin each, which init installs into its own versioned folder under
 `machine.tools_dir`, one copy a machine; each checkout's venv
 links them (`bazel run //:dev_env`), so an activated venv has them first on PATH and the system's own tools are
 untouched. The environment's developer commands come with

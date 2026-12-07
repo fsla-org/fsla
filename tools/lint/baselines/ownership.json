@@ -164,24 +164,6 @@
    "count": 1
   },
   {
-   "path": "tools/dev_config.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "124dfbfa97cea84b",
-   "count": 1
-  },
-  {
-   "path": "tools/dev_config.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "188e6cef89d8be81",
-   "count": 1
-  },
-  {
-   "path": "tools/dev_config.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "9ac52bb9801c1599",
-   "count": 1
-  },
-  {
    "path": "tools/toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "2113642584d451f5",

@@ -1,10 +1,7 @@
-# THE NIGHTLY REPRODUCIBILITY BUILD (docs/guides/build-graph.md#checks): the gate's targets (`bazel build --config=gate //...`: the whole CPU graph, the gate's own command) built twice on a fresh public
-# runner, each on a fresh output base with no disk or remote cache, and every executed spawn's outputs compared by path
-# and digest (fsla-devtools' `fsla_devtools.graph.repro`): a difference names the mnemonic and the path, and fails the
-# run. Every input of the two builds is public and pinned by the graph (its toolchain, its downloads by digest); the
-# runner image and the actions' major-version tags are GitHub's and move, which both builds of one run share. The run
-# needs no secret, only the default token, read-only. The first build's output base and log are deleted once its
-# outputs are read, so the runner holds one build's disk at a time.
+# THE NIGHTLY REPRODUCIBILITY BUILD (docs/guides/build-graph.md#checks): fsla-devtools' reusable `repro.yml` -- the gate's targets
+# (`bazel build --config=gate //...`) built twice on a fresh public runner, each on a fresh output base with no disk or remote cache,
+# and every executed spawn's outputs compared by path and digest (`bazel --repro`): a difference names the mnemonic and the path, and
+# fails the run -- pinned by an exact fsla-devtools commit. The run needs no secret, only the default token, read-only.
 name: nightly-repro
 
 on:
@@ -21,43 +18,6 @@ concurrency:
 
 jobs:
   repro:
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/graph
-      # the pinned fsla-devtools, where the stub fetched it (bazel/front_door.py's `devtools`): the repro tool's checkout
-      - name: the pinned fsla-devtools checkout the stub fetched
-        run: echo "FSLA_DEVTOOLS=$(python3 -c 'import sys; sys.path.insert(0, "bazel"); import front_door; print(front_door.devtools())')" >> "$GITHUB_ENV"
-      # the gate's own command, built and not tested (`bazel build --config=gate //...`), on a fresh output base with no cache; its
-      # executed outputs are read before the output base is deleted: one build's disk at a time
-      - name: build 1 of 2, the gate's targets on a fresh output base with no cache
-        run: >-
-          bazel --output_base="$RUNNER_TEMP/ob1" build --config=gate --disk_cache= --remote_cache= --noremote_accept_cached
-          --execution_log_json_file="$RUNNER_TEMP/exec1.json" //...
-      - name: build 1 of 2, its executed outputs read and its output base deleted
-        run: |
-          PYTHONPATH="$FSLA_DEVTOOLS" python3 -m fsla_devtools.graph.repro digests "$RUNNER_TEMP/exec1.json" "$RUNNER_TEMP/outputs1.json"
-          bazel --output_base="$RUNNER_TEMP/ob1" clean --expunge
-          rm -f "$RUNNER_TEMP/exec1.json"
-      # the gate's own command, built and not tested (`bazel build --config=gate //...`), on a fresh output base with no cache; its
-      # executed outputs are read before the output base is deleted: one build's disk at a time
-      - name: build 2 of 2, the gate's targets on a fresh output base with no cache
-        run: >-
-          bazel --output_base="$RUNNER_TEMP/ob2" build --config=gate --disk_cache= --remote_cache= --noremote_accept_cached
-          --execution_log_json_file="$RUNNER_TEMP/exec2.json" //...
-      - name: build 2 of 2, its executed outputs read and its output base deleted
-        run: |
-          PYTHONPATH="$FSLA_DEVTOOLS" python3 -m fsla_devtools.graph.repro digests "$RUNNER_TEMP/exec2.json" "$RUNNER_TEMP/outputs2.json"
-          bazel --output_base="$RUNNER_TEMP/ob2" clean --expunge
-          rm -f "$RUNNER_TEMP/exec2.json"
-      - name: every executed spawn's outputs, compared by path and digest
-        run: >-
-          PYTHONPATH="$FSLA_DEVTOOLS" python3 -m fsla_devtools.graph.repro compare
-          "$RUNNER_TEMP/outputs1.json" "$RUNNER_TEMP/outputs2.json"
-      - name: both builds' outputs, kept for a difference's reading
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: repro-outputs
-          path: ${{ runner.temp }}/outputs*.json
+    uses: fsla-org/fsla-devtools/.github/workflows/repro.yml@c48b4869446a35dfcac3ccdffe70c490dcee2189
+    with:
+      timeout_minutes: 360
