@@ -44,7 +44,8 @@ inline constexpr int kThreads = (kSecondWarp + (kWriteCopiers - 1) * 2) * kLanes
 inline constexpr int kRings = 4, kSideRings = 2;
 
 //: FIXED by the lister's look-ahead: a ring's list entries -- the one its copier closes, the one held until the window's next is known, the one being listed
-inline constexpr int kListDepth = 3;
+inline constexpr int kListDepth =
+    4;  // a power of two: an entry's buffer and round are a mask and a shift
 //: a list entry's head before its tokens: its listed count, its tile's table row, its flags (`kWindowEnds`)
 inline constexpr int kListHead = 16;
 
@@ -518,17 +519,20 @@ __device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, std::ui
     constexpr int kStores = 4;
 #pragma unroll 1
     for (int k = 0; k < most; k += kStores) {
-      std::uint32_t found[kStores];
+      //: a lane's store is on while it has a token left: its vector before the token is taken, tested once -- no count compared, no index formed
+      std::uint32_t found[kStores], had[kStores];
 #pragma unroll
       for (int j = 0; j < kStores; ++j) {
-        found[j] = token + static_cast<std::uint32_t>(ops::first_set(live));
+        had[j] = live;
+        //: the bit's index kept to five bits: an empty vector's -1 would make a token past 2^31, which `after_values` reads as a carry into the place
+        found[j] = token | (static_cast<std::uint32_t>(ops::lowest_set_raw(live)) & 31u);
         live &= live - 1u;
       }
 #pragma unroll
       for (int j = 0; j < kStores; ++j) {
         ops::store_shared_u16_if(j == 0 ? ops::after_values(at, found[1], found[2], found[3])
                                         : at + static_cast<SmemAddr>(j * 2),
-                                 found[j], k + j < count);
+                                 found[j], had[j] != 0u);
       }
       at += kStores * 2;
     }
