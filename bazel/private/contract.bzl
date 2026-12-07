@@ -105,6 +105,37 @@ stamped_library = rule(
           "the stamped build's static manifests.",
 )
 
+def _distributed_transition_impl(_settings, _attr):
+    return {str(Label("//:distributed")): True}
+
+_distributed_transition = transition(
+    implementation = _distributed_transition_impl,
+    inputs = [],
+    outputs = [str(Label("//:distributed"))],
+)
+
+def _distributed_library_impl(ctx):
+    outs = []
+    for f in ctx.attr.library[0][DefaultInfo].files.to_list():
+        out = ctx.actions.declare_file("%s/fsla_cu13/%s" % (ctx.label.name, f.basename))
+        ctx.actions.run_shell(inputs = [f], outputs = [out], command = "cp -p \"$1\" \"$2\"", arguments = [f.path, out.path], mnemonic = "FslaDistributed")
+        outs.append(out)
+    return [
+        DefaultInfo(files = depset(outs), runfiles = ctx.runfiles(files = outs)),
+        _output_groups(ctx.attr.library[0]),
+    ]
+
+distributed_library = rule(
+    implementation = _distributed_library_impl,
+    attrs = {
+        "library": attr.label(mandatory = True, cfg = _distributed_transition, doc = "the library (`//:library`), built under `--//:distributed`"),
+    },
+    doc = "THE DISTRIBUTED LIBRARY beside the tree's own (docs/guides/build-graph.md#arms): the library as `--//:distributed` builds it -- " +
+          "the contract without the internal descriptors, so the arms the distributed descriptors reach and no other, out of the " +
+          "objects the tree's own library compiled -- laid out as the plugin's package (`<name>/fsla_cu13/`); what the wheels " +
+          "package, with its own checks' output groups.",
+)
+
 #: THE BUILD VARIANTS a kernel's measurements may name, each a measurement-only switch no shipped build carries: the name a
 #: measurement calls it by, and the switch's flag
 VARIANT_SWITCHES = {"decode_eight_warps": "//:decode_eight_warps"}

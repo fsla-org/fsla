@@ -56,3 +56,15 @@ def host_toolchain_export(ctx):
         fail("%s: @host_toolchain//:binaries holds %d `bin/c++filt`, not one" % (ctx.label, len(demangler)))
     line = 'export FSLA_HOST_TOOLCHAIN="$(dirname "$(dirname "$(readlink -f %s)")")"\n' % demangler[0].short_path
     return line, files
+
+def _tree_transition_impl(_settings, _attr):
+    return {str(Label("//:distributed")): False}
+
+#: THE TREE'S OWN SCOPE on an edge of the distributed library (`--//:distributed`): what does not read the contract or a selection
+#: header -- every arm's compile, every other unit -- is the tree's own library's target in its configuration, so one action serves
+#: both libraries (docs/guides/build-graph.md#arms). On the tree's own library the edge changes nothing
+tree_transition = transition(
+    implementation = _tree_transition_impl,
+    inputs = [],
+    outputs = [str(Label("//:distributed"))],
+)

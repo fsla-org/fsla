@@ -485,6 +485,36 @@ def _owe(tree: Path) -> Path:
     return path
 
 
+def _stamped(tree: Path, name: str = "hopper_prefill_stamped_d1") -> None:
+    """The tree with an internal prefill descriptor `name`: depth 1 at the stamp level coarse."""
+    part = {"name": "stamped", "doc": "a test's stamped call",
+            "facts": {"stamp": {"value": 1, "declared_by": "a test"}}}
+    _write(tree / "kernels" / "prefill" / "parts" / "stamped.json", part)
+    _write(tree / "kernels" / "prefill" / "descriptors" / "internal" / f"{name}.json",
+           {"name": name, "gpus": "H100", "compose": ["device/hopper_sm90a", "call", "depth1", "stamped"]})
+
+
+def test_an_internal_descriptor_is_in_the_trees_own_contract_and_never_in_the_distributed_one(tree):
+    """`descriptors/internal/`: a call the tree builds for its own measurements. The tree's own contract (`internal`) holds
+    its contexts after the built ones'; the distributed contract, which the README's table and the support page read, is the
+    built descriptors' alone, so it is the same with the descriptor and without."""
+    distributed = registry.contexts("prefill", tree)
+    _stamped(tree)
+    registry.check(tree)
+    assert registry.contexts("prefill", tree) == distributed
+    own = registry.contexts("prefill", tree, internal=True)
+    assert own[:len(distributed)] == distributed
+    added = own[len(distributed):]
+    assert added and {c.descriptor for c in added} == {"hopper_prefill_stamped_d1"}
+    assert {c.facts["stamp"] for c in added} == {(1, 1)} and {c.facts["stamp"] for c in distributed} == {(0, 0)}
+
+
+def test_a_name_that_is_a_built_descriptor_and_an_internal_one_is_refused(tree):
+    _stamped(tree, "hopper_prefill_d1")
+    with pytest.raises(registry.RegistryError, match="name a built descriptor and an internal one"):
+        registry.check(tree)
+
+
 def test_the_owed_contexts_are_held_apart_from_the_contract_and_in_its_header_beside_the_kernel_they_wait_on(tree):
     _owe(tree)
     registry.check(tree)

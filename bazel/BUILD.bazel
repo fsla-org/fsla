@@ -42,6 +42,7 @@ exports_files([
     "cuda_compile.py",
     "arm_emit.py",
     "arm_sources.py",
+    "arm_subset.py",
     "arms.bzl",
     "arms.py",
     "flags.bzl",

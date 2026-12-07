@@ -26,8 +26,10 @@ parameters are made for each of them, and a family joins by being named there on
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load(":cuda.bzl", "CudaUnitInfo", "cuda_arm_units", "declaration", "kernel_pattern")
+load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
+load(":cuda.bzl", "CudaUnitInfo", "arm_subset", "cuda_arm_units", "declaration", "kernel_pattern")
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
+load("//bazel/private:common.bzl", "tree_transition")
 
 #: THE FAMILIES A BUILD SHIPS, each `arm_family`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its kernel
 #: (`csrc/fsla/src/<family>/arms.bzl`): the build rules read this list and no other. The planning launch's alone is built: every other
@@ -216,6 +218,22 @@ def _arm_set_impl(ctx):
         at = json.decode(where)
         if at["arch"] in archs:
             chosen.append(unit)
+    if ctx.attr.distributed_flag[BuildSettingInfo].value:
+        #: THE DISTRIBUTED LIBRARY'S: of each architecture's units, compiled once in the tree's own scope, the arms its own rows name
+        parts = [arm_subset(
+            ctx,
+            "%s.%s" % (ctx.label.name, unit.label.name),
+            unit,
+            ctx.file.rows,
+            ctx.files.all_rows[0],
+            ctx.file._subset,
+            ctx.attr._python,
+        ) for unit in chosen]
+        return [
+            DefaultInfo(files = depset([directories.objects for directories, _ in parts])),
+            cc_common.merge_cc_infos(cc_infos = [info for _, info in parts]),
+            CudaUnitInfo(units = depset(), directories = depset([directories for directories, _ in parts]), declarations = depset(), declaration_files = depset()),
+        ]
     return [
         DefaultInfo(files = depset(transitive = [unit[DefaultInfo].files for unit in chosen])),
         cc_common.merge_cc_infos(cc_infos = [unit[CcInfo] for unit in chosen]),
@@ -231,10 +249,20 @@ _arm_set = rule(
     implementation = _arm_set_impl,
     attrs = {
         "family": attr.string(mandatory = True),
-        "units": attr.label_keyed_string_dict(providers = [CcInfo, CudaUnitInfo], doc = "each unit, and its architecture (JSON)"),
+        "units": attr.label_keyed_string_dict(providers = [CcInfo, CudaUnitInfo], cfg = tree_transition, doc = "each architecture's units (`cuda_arm_units`), in the tree's own scope, and its architecture (JSON)"),
+        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file in the build's scope: the arms this library links"),
+        "all_rows": attr.label(mandatory = True, allow_single_file = True, cfg = tree_transition, doc = "the family's rows file in the tree's own scope: the arms the units compile"),
         "archs_flag": attr.label(default = "//:archs", providers = [BuildSettingInfo]),
+        "distributed_flag": attr.label(default = "//:distributed", providers = [BuildSettingInfo]),
+        "_subset": attr.label(default = "//bazel:arm_subset.py", allow_single_file = True),
+        "_python": attr.label(default = "@fsla_env//:python", allow_single_file = True, cfg = "exec"),
+        "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
+        "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),
     },
-    doc = "The arm units the build's architectures name: an architecture the build does not want is a unit it never compiles.",
+    fragments = ["cpp"],
+    toolchains = use_cc_toolchain(),
+    doc = "The arm units the build's architectures name: an architecture the build does not want is a unit it never compiles. Under " +
+          "`--//:distributed`, of those units -- compiled once, for every descriptor -- the arms the distributed descriptors reach.",
 )
 
 def arm_family(name, key, includer, built_archs, arms = None, domains = None, arms_file = None, unit = None, kernel = None, declarations = [], stamped_declarations = [], eight_warps_declarations = [], spellings = {}, built = True):
@@ -314,4 +342,4 @@ def arm_family(name, key, includer, built_archs, arms = None, domains = None, ar
             deps = unit["deps"],
         )
         units[":" + target] = json.encode({"arch": arch})
-    _arm_set(name = name + "_arm_set", family = name, units = units)
+    _arm_set(name = name + "_arm_set", family = name, units = units, rows = rows, all_rows = rows)

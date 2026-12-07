@@ -12,7 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "stamped_library", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "stamped_library", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
@@ -47,6 +47,17 @@ string_flag(
 #: library kernel's launch edges in (`csrc/fsla/src/common/trace.cuh`), for measurement alone (a kernel's `:inspect`); the
 #: default, the shipped build, carries none, and its clock gate refuses any clock read but the clock kernel's
 #: (docs/specs/measurement/stamps.md)
+#: THE DISTRIBUTED LIBRARY (`--//:distributed`, set by `//:library_distributed` alone): the contract without the INTERNAL descriptors
+#: (`hardware/kernels/<kernel>/descriptors/internal/`, the calls the tree builds for its own measurements), so a library that
+#: links the arms the distributed descriptors reach and no other. Off, the tree's own library: every descriptor's arms, what
+#: the tests, the lints and the measurements use. Every arm and every unit that reads neither the contract nor a selection
+#: header is compiled once and linked by both (docs/guides/build-graph.md#arms)
+bool_flag(
+    name = "distributed",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 bool_flag(
     name = "stamped",
     build_setting_default = False,
@@ -91,20 +102,33 @@ fsla_extension(
         "//tests/oracle:__pkg__",
         "//tests/unit:__pkg__",
     ],
-    deps = [
+    #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's declarations and arm set, and the units that read the contract
+    #: or a selection header -- a family's dispatch unit, the planner's environment unit (tests/unit/test_scoped_units.py holds the list)
+    scoped_deps = [
         "//csrc/fsla:%s_declarations" % family
         for family in ARM_FAMILIES
     ] + [
         "//csrc/fsla:%s_arm_set" % family
         for family in ARM_FAMILIES
     ] + [
-        "//csrc/fsla:registration",
         "//csrc/fsla/src/carry_plan:units",
+        "//csrc/fsla/src/common/plan:runtime",
+    ],
+    #: every other unit, compiled once for both libraries
+    deps = [
+        "//csrc/fsla:registration",
         "//csrc/fsla/src/common:runtime",
         "//csrc/fsla/src/common:stamp_unit",
         "//csrc/fsla/src/common:units",
-        "//csrc/fsla/src/common/plan:runtime",
     ],
+)
+
+#: THE DISTRIBUTED LIBRARY (`bazel build //:library_distributed`): `//:library` under `--//:distributed` -- the contract without the
+#: internal descriptors, the arms the distributed descriptors reach linked out of the objects `//:library` compiled, the units of
+#: `scoped_deps` compiled against its own contract -- what the wheels package (docs/guides/build-graph.md#arms)
+distributed_library(
+    name = "library_distributed",
+    library = ":library",
 )
 
 #: THE STAMPED VARIANT beside the shipped build (`bazel build //:library_stamped`): `//:library` under `--//:stamped`, laid out as the
@@ -154,7 +178,7 @@ stamped_library(
 [library_checks(
     name = name,
     library = ":" + name,
-) for name in ["library", "library_stamped"] + [prefix + variant for variant in VARIANT_SWITCHES for prefix in ("library_", "library_stamped_")]]
+) for name in ["library", "library_distributed", "library_stamped"] + [prefix + variant for variant in VARIANT_SWITCHES for prefix in ("library_", "library_stamped_")]]
 
 #: the `fsla` package and the plugin package's source half (`fsla_cu13/__init__.py`; the library is its built half), as
 #: a timing entry's bundle carries them (`//measure:bundle`)
@@ -316,7 +340,7 @@ committed_file(
 #: `bazel run //:wheels` writes dist/
 fsla_wheels(
     name = "wheels",
-    library = ":library",
+    library = ":library_distributed",
 )
 
 #: THE MEASUREMENTS' RECORD (docs/guides/measurement.md): the store's own command line, in the checkout on its own venv

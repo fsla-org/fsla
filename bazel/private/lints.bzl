@@ -51,9 +51,9 @@ UnitLintInfo = provider(
 #: the compiles the library links: the graph's CUDA units' (bazel/cuda.bzl), and rules_cc's
 _COMPILES = ("CudaCompile", "CppCompile")
 
-#: the attributes through which a target carries units: the library's and a unit's deps, the carry arm set's units --
+#: the attributes through which a target carries units: the library's (`deps`, `scoped_deps`) and a unit's deps, an arm set's units --
 #: so the lints read exactly the units the library links
-_CARRIERS = ("deps", "units")
+_CARRIERS = ("deps", "scoped_deps", "units")
 
 def _lint_each_arm(template_ctx, *, input_directories, output_directories, tools, additional_inputs, additional_params):
     """An arm unit's clang command and its device verdict, as a unit's (`_unit_lints_impl`): an arm family's compiles are declared
