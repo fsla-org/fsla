@@ -10,7 +10,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 VENV_ATTRS = {"_venv": attr.label(default = VENV)}
 
 #: the build's parameters (the root package's settings), as every rule here reads them
-SETTINGS = {"_archs": "//:archs", "_contract": "//:contract", "_stamped": "//:stamped", "_decode_eight_warps": "//:decode_eight_warps"}
+SETTINGS = {"_archs": "//:archs", "_contract": "//:contract", "_distributed": "//:distributed", "_decode_eight_warps": "//:decode_eight_warps"}
 
 def setting_attrs():
     return {name: attr.label(default = label) for name, label in SETTINGS.items()}
@@ -21,7 +21,7 @@ def setting_value(ctx, name):
 def parameters(ctx, args):
     args.add("--archs", ",".join(setting_value(ctx, "_archs")))
     args.add("--contract", setting_value(ctx, "_contract"))
-    args.add("--stamped", str(setting_value(ctx, "_stamped")))
+    args.add("--distributed", str(setting_value(ctx, "_distributed")))
     args.add("--decode-eight-warps", str(setting_value(ctx, "_decode_eight_warps")))
 
 #: the build's architectures as the compile's (`//bazel:cuda_archs`): the units carry the runtime's headers alone, the library links

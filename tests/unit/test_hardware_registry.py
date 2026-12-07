@@ -499,14 +499,15 @@ def test_an_internal_descriptor_is_in_the_trees_own_contract_and_never_in_the_di
     its contexts after the built ones'; the distributed contract, which the README's table and the support page read, is the
     built descriptors' alone, so it is the same with the descriptor and without."""
     distributed = registry.contexts("prefill", tree)
+    held = {c.descriptor for c in registry.contexts("prefill", tree, internal=True)}
     _stamped(tree)
     registry.check(tree)
     assert registry.contexts("prefill", tree) == distributed
     own = registry.contexts("prefill", tree, internal=True)
     assert own[:len(distributed)] == distributed
-    added = own[len(distributed):]
-    assert added and {c.descriptor for c in added} == {"hopper_prefill_stamped_d1"}
-    assert {c.facts["stamp"] for c in added} == {(1, 1)} and {c.facts["stamp"] for c in distributed} == {(0, 0)}
+    internal = own[len(distributed):]
+    assert {c.descriptor for c in internal} - held == {"hopper_prefill_stamped_d1"}
+    assert {c.facts["stamp"] for c in internal} == {(1, 1)} and {c.facts["stamp"] for c in distributed} == {(0, 0)}
 
 
 def test_a_name_that_is_a_built_descriptor_and_an_internal_one_is_refused(tree):

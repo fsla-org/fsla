@@ -105,18 +105,23 @@ def rule_arm_axes(files=None) -> list[str]:
     `k`) are not axes and are not reported.
 
     THE KEY GOVERNS THE FAMILY THAT DECLARES IT: each family's kernels (`<family>*_kernel`) are read against that
-    family's `<FAMILY>_KEY`, in every family an `arms.bzl` declares. The producer's solves key on their own axes,
+    family's `<FAMILY>_KEY`, in every family an `arms.bzl` declares; a kernel two families' names match is the longer
+    name's (`carry_plan_kernel` is the planning launch's, never the carry's). The producer's solves key on their own axes,
     and whether those fold into a family's key is not a finding here.
     """
     findings = []
-    for family, declared in arm_keys().items():
-        findings += _arm_axes_of(family, declared, files)
+    keys = arm_keys()
+    for family, declared in keys.items():
+        longer = [other for other in keys if other != family and other.startswith(family)]
+        findings += _arm_axes_of(family, declared, files, longer)
     return findings
 
 
-def _arm_axes_of(family: str, declared: tuple[str, ...], files) -> list[str]:
-    """One family's kernels against its declared key (`rule_arm_axes`)."""
+def _arm_axes_of(family: str, declared: tuple[str, ...], files, longer=()) -> list[str]:
+    """One family's kernels against its declared key (`rule_arm_axes`); `longer`, the families whose name begins with this
+    one's, whose kernels are their own."""
     key = {k.lower() for k in declared}
+    others = [re.compile(rf"\b{re.escape(other)}\w*_kernel\b") for other in longer]
     family = re.compile(rf"\b{re.escape(family)}\w*_kernel\b")
     findings = []
     for path in (cuda_files() if files is None else files):
@@ -126,7 +131,7 @@ def _arm_axes_of(family: str, declared: tuple[str, ...], files) -> list[str]:
             if not m:
                 continue
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if "__global__" not in nxt or not family.search(nxt):
+            if "__global__" not in nxt or not family.search(nxt) or any(other.search(nxt) for other in others):
                 continue
             for param in m.group(1).split(","):
                 pm = re.match(r"\s*(?:int|bool|unsigned)\s+(\w+)\s*$", param)

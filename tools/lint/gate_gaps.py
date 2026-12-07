@@ -285,19 +285,21 @@ def rule_shipped_arm_keeps_local_memory(files=None) -> list[str]:  #: reserved: 
     only way one ships, and it is the place to refuse it.
 
     Heuristic: in each family's `arms.bzl`, a call naming `stack_memory`, `register_spill` or `local_memory_used`
-    (`arm_declaration(...)`, `_by_depth(...)`, `_by_arm(...)` with its counts a literal dict) in a declaration list that is
-    not a measurement-only variant's (a name holding `STAMPED` or `EIGHT_WARPS`),
+    (`arm_declaration(...)`, `_by_depth(...)`, `_by_arm(...)` with its counts a literal dict) that is not a measurement's: a
+    declaration list of a measurement-only variant (a name holding `EIGHT_WARPS`), or a call that selects a stamp level (its
+    `where` names `"stamp"`: a stamped arm's, an internal descriptor's alone, docs/specs/measurement/stamps.md),
     unless every count it states is 0 (a tightening). It reads the rule's name in the call, so a rule named through a variable
     is missed.
     """
     findings = []
     for path in (sorted((dg.CSRC / "src").glob("*/arms.bzl")) if files is None else files):
         owner = ""
-        for i, line in enumerate(path.read_text().splitlines()):
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
             top = re.match(r"^(\w+)\s*=", line)
             if top:
                 owner = top.group(1)
-            if any(v in owner for v in ("STAMPED", "EIGHT_WARPS")):
+            if "EIGHT_WARPS" in owner:
                 continue
             for rule in LOCAL_MEMORY_RULES:
                 #: the counts: a tuple, a literal dict (its first line), or a number
@@ -305,10 +307,25 @@ def rule_shipped_arm_keeps_local_memory(files=None) -> list[str]:  #: reserved: 
                 for m in re.finditer(rf"\(\s*[\"']{rule}[\"']\s*,\s*" + counts, line):
                     if all(int(c) == 0 for c in re.findall(r"\d+", m.group(1))):
                         continue
+                    if re.search(r"where\s*=\s*\{[^}]*[\"']stamp[\"']", _call(lines, i, m.start())):
+                        continue
                     findings.append(f"{_rel(path)}:{i + 1}: a shipped arm declares `{rule}`: a stack frame or a "
                             f"spill in a shipped "
                                     f"function is refused, not declared (docs/rules/kernels/linting.md)")
     return findings
+
+
+def _call(lines: list[str], i: int, at: int) -> str:
+    """The text of the call whose opening parenthesis is at column `at` of line `i`, to its closing one: a call spans
+    lines."""
+    depth, text = 0, []
+    for line in [lines[i][at:], *lines[i + 1:]]:
+        for j, c in enumerate(line):
+            depth += (c == "(") - (c == ")")
+            if depth == 0:
+                return "\n".join([*text, line[:j + 1]])
+        text.append(line)
+    return "\n".join(text)
 
 
 def _front(path: Path) -> tuple[str, list[str]]:
@@ -428,8 +445,9 @@ inline bool wide(const Card& card) { return card.cc >= 90; }
 """, 3, """CARRY_DECLARATIONS = [
     arm_declaration("loop_convergence", 188, _LOOPS, arch = "sm_90a"),
     arm_declaration("stack_memory", 0, "tightened", arch = "sm_90a"),
+    arm_declaration("stack_memory", 224, _STATE,
+                    where = {"stamp": [1]}, arch = "sm_90a"),
 ]
-CARRY_STAMPED_DECLARATIONS = _by_depth("stack_memory", (224, 240, 240, 256), _STATE, 1)
 """),
 }
 

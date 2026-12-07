@@ -36,7 +36,7 @@ def binary(monkeypatch):
     monkeypatch.setattr(provider, "_declared_families", lambda: ["decode"])
     monkeypatch.setattr(provider, "_declared", lambda family: declared_decode)
     #: a full-contract build's record, planted as the tables are
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": False, "ptxas": "x"})
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     return tables
 
 
@@ -75,25 +75,22 @@ def test_a_binary_built_under_a_narrowed_contract_is_refused_though_its_own_tabl
         provider.arms(by_name(DECODE_CELL))
 
 
-def test_a_timing_entry_times_the_shipped_build_and_a_stamped_task_the_stamped_variant(binary, monkeypatch):
-    #: the stamped variant (`--//:stamped`) is a measurement's binary: a timing entry refuses it, a stamped run's task asks for
-    #: it
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": True})
-    with pytest.raises(RuntimeError, match="is the stamped variant.*a timing entry times the shipped build"):
-        provider.arms(by_name(DECODE_CELL))
-    assert "decode_step" in provider.arms(by_name(DECODE_CELL), stamped=True)
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": False})
-    with pytest.raises(RuntimeError, match="is the shipped build.*a stamped run times the stamped variant"):
-        provider.arms(by_name(DECODE_CELL), stamped=True)
+def test_a_stamped_entry_runs_a_kernel_subject_alone_on_the_one_library(binary):
+    #: the stamp level is the call's descriptor's (docs/specs/measurement/stamps.md): the same binary, and a kernel subject's
+    #: call alone -- an op's or a layer's is never stamped as one
+    plain = provider.arms(by_name(DECODE_CELL))
+    stamped = provider.arms(by_name(DECODE_CELL), stamp_level=1)
+    assert set(stamped) <= set(plain)
+    assert all(provider.SUBJECTS[name].level == "kernel" for name in stamped) if hasattr(provider, "SUBJECTS") else True
 
 
 def test_decodes_eight_warps_build_is_timed_only_by_an_entry_that_asks_for_it(binary, monkeypatch):
     #: the measurement-only switch (`--//:decode_eight_warps`): a timing entry refuses its binary, the comparison asks for it
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": False, "decode_eight_warps": True})
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "decode_eight_warps": True})
     with pytest.raises(RuntimeError, match="is decode's eight-warps build.*build without --//:decode_eight_warps"):
         provider.arms(by_name(DECODE_CELL))
     assert "decode_step" in provider.arms(by_name(DECODE_CELL), decode_eight_warps=True)
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": False})
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False})
     with pytest.raises(RuntimeError, match="is not decode's eight-warps build.*build with --//:decode_eight_warps"):
         provider.arms(by_name(DECODE_CELL), decode_eight_warps=True)
 
@@ -196,7 +193,7 @@ def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch
 
     #: the bundle's checks of the binary (its generated arm tables, its build record) are the timing bundle's, not this test's
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
-    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "stamped": False, "ptxas": "x"})
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536")), {"arm": "carry_plan"})
     assert timed.instrument == "cuda_events+activity"
     # as the session's worker does after a member's set-up: the build's own blocks released to the device

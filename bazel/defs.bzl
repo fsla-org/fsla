@@ -3,13 +3,13 @@
 (`headers.bzl`), the library with its SASS and arm gates (`extension.bzl`, docs/guides/build-graph.md#compile), ratify's census
 and run (`ratify.bzl`), the wheels (`wheels.bzl`), the committed files (`committed.bzl`), the checkout's run targets
 (`dev.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
-and the stamped variant (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers, the timing
+and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers, the timing
 entries and sessions, the instruments and the records' stores, docs/guides/measurement.md). The CUDA rule (`cuda.bzl`), the arm
 families (`arms.bzl`), the floor (`floor.bzl`) and a kernel's measurements (`measurements.bzl`) are their own files beside this one."""
 
 load("//bazel/private:committed.bzl", _committed_file = "committed_file", _lock_update = "lock_update")
 load("//bazel/private:common.bzl", _warpline_root = "warpline_root")
-load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _stamped_library = "stamped_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
+load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
 load("//bazel/private:dev.bzl", _checker_run = "checker_run", _dev_run = "dev_run")
 load("//bazel/private:extension.bzl", _fsla_extension = "fsla_extension")
 load(
@@ -82,7 +82,6 @@ unit_lints = _unit_lints
 full_contract_test = _full_contract_test
 measurement_switch_test = _measurement_switch_test
 with_contract = _with_contract
-stamped_library = _stamped_library
 distributed_library = _distributed_library
 variant_library = _variant_library
 VARIANT_SWITCHES = _VARIANT_SWITCHES

@@ -71,17 +71,18 @@ def vendored_pin(root: Path, check: bool = True) -> dict:
     return pin
 
 
-def config(*, version: str, archs: list[str], iteration: bool, stamped: bool, toolchain: str, ptxas: str, torch: str,
+def config(*, version: str, archs: list[str], iteration: bool, distributed: bool, toolchain: str, ptxas: str, torch: str,
            cxx11_abi: bool, cutlass_pin: dict, decode_eight_warps: bool) -> dict:
-    """The record's fields. `iteration`: an arm or architecture set other than the declared one, never a wheel. `stamped`:
-    the stamped variant (`--//:stamped`), for measurement alone: never a wheel, never a timing session's binary.
+    """The record's fields. `iteration`: an arm or architecture set other than the declared one, never a wheel. `distributed`:
+    the distributed library (`--//:distributed`: the contract without the internal descriptors, so no stamped arm), the one a
+    wheel packages; the tree's own library, which the tests and the measurements use, is never a wheel.
     `decode_eight_warps`: decode's measurement-only switch (`--//:decode_eight_warps`), every decode arm at eight warps:
     never a wheel, timed only by an entry that asks for it."""
     return {
         "version": version,
         "archs": [f"sm_{a}" for a in archs],
         "iteration": iteration,
-        "stamped": stamped,
+        "distributed": distributed,
         "decode_eight_warps": decode_eight_warps,
         "toolchain": toolchain,
         "ptxas": ptxas,

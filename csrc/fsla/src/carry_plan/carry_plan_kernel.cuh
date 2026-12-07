@@ -365,6 +365,7 @@ inline constexpr std::uint32_t kStampCap = 4 + 2 * sites::kSearchPhases;
 struct Unstamped {
   __device__ void mark(std::uint32_t) const {}
 };
+
 template <int STAMP>
 using Stamps = std::conditional_t<(STAMP > 0), warpline::Cursor<kStampCap>, Unstamped>;
 

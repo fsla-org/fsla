@@ -44,10 +44,10 @@ def main() -> int:
     ap.add_argument("--table", action="append", default=[], metavar="FAMILY=PATH", help="a family's generated table")
     ap.add_argument("--contract", default="full", help="the build's contract: `full`, or the narrowed contract it names")
     ap.add_argument(
-        "--stamped",
+        "--distributed",
         required=True,
         choices=("True", "False"),
-        help="the stamped variant (`--//:stamped`): the library kernels' launch edges compiled in, for measurement alone",
+        help="the distributed library (`--//:distributed`): the contract without the internal descriptors, a wheel's",
     )
     ap.add_argument("--decode-eight-warps", required=True, choices=("True", "False"),
                     help="decode's measurement-only switch (`--//:decode_eight_warps`): every decode arm at eight warps")
@@ -66,7 +66,7 @@ def main() -> int:
     a.out.write_text(build_record.render(build_record.config(
         version=build_record.version(ROOT / "fsla" / "__init__.py"), archs=archs,
         iteration=arms.is_iteration(a.contract, archs, built),
-        stamped=a.stamped == "True",
+        distributed=a.distributed == "True",
         decode_eight_warps=a.decode_eight_warps == "True",
         toolchain=toolchain.name,
         #: the assembler the build ran, as it names itself: rule 1 holds it to the pin's

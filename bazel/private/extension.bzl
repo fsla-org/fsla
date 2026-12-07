@@ -247,9 +247,8 @@ def _extension_impl(ctx):
     )
 
     #: THE CHECKS OF THE BINARY, none of them the build's: the static manifest a test compares (warpline's), and three captured
-    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each variant
-    #: has its own: the stamped variant's manifest is judged by its own declarations (`--//:stamped`: the arm families'
-    #: `stamped_declarations` in place of the shipped counts its fence moves, docs/specs/measurement/stamps.md)
+    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each library
+    #: has its own, judged by its own declarations: a stamped arm's are its family's, selected on the key's stamp level
     manifests, declared, reports = _static_manifests(ctx, "fsla_cu13/sass_gate")
     ptx_verdict = _closed_world(ctx, "fsla_cu13/checks/closed_world")
     headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in ARM_FAMILIES}

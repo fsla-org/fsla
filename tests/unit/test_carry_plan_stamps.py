@@ -21,7 +21,7 @@ SEARCH = ("cell", "keys", "chunks", "entries", "boxes", "least")
 WRITERS = ("stage", "wait", "write")
 
 
-def test_every_phase_is_marked_once_through_the_one_cursor_and_the_shipped_cursor_stamps_nothing():
+def test_every_phase_is_marked_once_through_the_one_cursor_and_the_unstamped_cursor_stamps_nothing():
     kernel = (SRC / "carry_plan_kernel.cuh").read_text()
     for name in SEARCH + WRITERS:
         marks = [f"{form}(stamps, sites::k{name.capitalize()});" for form in ("phase", "phase_after_barrier")]
@@ -30,10 +30,11 @@ def test_every_phase_is_marked_once_through_the_one_cursor_and_the_shipped_curso
     assert "warpline::after_wait();" in kernel
     assert "stamps.mark(warpline::id(warpline::kPhaseBegin, site));" in kernel
     assert "stamps.stamp(" not in kernel, "the coarse set is marks: a phase's start and the launch's edges"
-    switch = kernel[kernel.index("#if FSLA_STAMPED\nusing Stamps"):]
-    assert switch.index("using Stamps = warpline::Cursor<kStampCap>;") < switch.index("#else") < switch.index(
-        "using Stamps = Unstamped;") < switch.index("#endif")
+    #: the cursor is the arm's stamp level's: warpline's above none, one that stamps nothing at none -- no compile switch
+    assert ("template <int STAMP>\nusing Stamps = std::conditional_t<(STAMP > 0), warpline::Cursor<kStampCap>, Unstamped>;"
+            in kernel)
     assert "struct Unstamped {\n  __device__ void mark(std::uint32_t) const {}\n};" in kernel
+    assert "FSLA_STAMPED" not in kernel
 
 
 def test_the_declared_row_holds_the_launch_edges_and_the_searchs_phase_marks():

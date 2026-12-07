@@ -44,7 +44,7 @@ tree_part()
 kernel_measurements(
     arm = "carry_plan",
     cell = "carry-alt-k4-256x256-T65536",
-    kernel = "void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2>" +
+    kernel = "void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
              "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)",
     owed = "the planning launch was restored from the archive as it was, 7x its floor",
     regions = ":carry_plan.regions.json",

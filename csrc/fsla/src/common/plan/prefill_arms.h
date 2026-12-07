@@ -61,7 +61,8 @@ struct CarryPlanArm {
   constexpr bool operator==(const CarryPlanArm&) const = default;
 
   constexpr bool operator<(const CarryPlanArm& o) const {
-    return levels != o.levels ? levels < o.levels : stamp < o.stamp;
+    if (levels != o.levels) return levels < o.levels;
+    return stamp < o.stamp;
   }
 };
 

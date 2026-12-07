@@ -12,7 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "stamped_library", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
@@ -43,10 +43,6 @@ string_flag(
     visibility = ["//visibility:public"],
 )
 
-#: THE STAMPED VARIANT (a compile-time switch, never a run-time branch): `--//:stamped` compiles each
-#: library kernel's launch edges in (`csrc/fsla/src/common/trace.cuh`), for measurement alone (a kernel's `:inspect`); the
-#: default, the shipped build, carries none, and its clock gate refuses any clock read but the clock kernel's
-#: (docs/specs/measurement/stamps.md)
 #: THE DISTRIBUTED LIBRARY (`--//:distributed`, set by `//:library_distributed` alone): the contract without the INTERNAL descriptors
 #: (`hardware/kernels/<kernel>/descriptors/internal/`, the calls the tree builds for its own measurements), so a library that
 #: links the arms the distributed descriptors reach and no other. Off, the tree's own library: every descriptor's arms, what
@@ -61,18 +57,6 @@ bool_flag(
 config_setting(
     name = "distributed_build",
     flag_values = {":distributed": "true"},
-    visibility = ["//visibility:public"],
-)
-
-bool_flag(
-    name = "stamped",
-    build_setting_default = False,
-    visibility = ["//visibility:public"],
-)
-
-config_setting(
-    name = "stamped_build",
-    flag_values = {":stamped": "true"},
     visibility = ["//visibility:public"],
 )
 
@@ -141,20 +125,9 @@ distributed_library(
     library = ":library",
 )
 
-#: THE STAMPED VARIANT beside the shipped build (`bazel build //:library_stamped`): `//:library` under `--//:stamped`, laid out as the
-#: plugin's package, the binary of a kernel's `:inspect` stamped build (bazel/measurements.bzl, docs/guides/floors.md#a-kernels-measurements)
-stamped_library(
-    name = "library_stamped",
-    library = ":library",
-    visibility = [
-        "//csrc/fsla/src:__subpackages__",
-        "//measure:__pkg__",
-    ],
-)
-
-#: THE BUILD VARIANTS a kernel's measurements may name beside the shipped build and the stamped variant: `//:library` as a
-#: measurement-only switch builds it, plain and stamped, laid out as the plugin's package each, and the static manifests of each
-#: (judged by the SASS gate under the switch's own declarations)
+#: THE BUILD VARIANTS a kernel's measurements may name beside the tree's own library: `//:library` as a measurement-only switch
+#: builds it, laid out as the plugin's package, and its static manifests (judged by the SASS gate under the switch's own
+#: declarations)
 [(
     variant_library(
         name = "library_" + variant,
@@ -162,22 +135,9 @@ stamped_library(
         variant = variant,
         visibility = ["//csrc/fsla/src:__subpackages__"],
     ),
-    variant_library(
-        name = "library_stamped_" + variant,
-        library = ":library",
-        stamped = True,
-        variant = variant,
-        visibility = ["//csrc/fsla/src:__subpackages__"],
-    ),
     filegroup(
         name = "static_manifest_" + variant,
         srcs = [":library_" + variant],
-        output_group = "manifest",
-        visibility = ["//measure:__subpackages__"],
-    ),
-    filegroup(
-        name = "static_manifest_stamped_" + variant,
-        srcs = [":library_stamped_" + variant],
         output_group = "manifest",
         visibility = ["//measure:__subpackages__"],
     ),
@@ -188,7 +148,7 @@ stamped_library(
 [library_checks(
     name = name,
     library = ":" + name,
-) for name in ["library", "library_distributed", "library_stamped"] + [prefix + variant for variant in VARIANT_SWITCHES for prefix in ("library_", "library_stamped_")]]
+) for name in ["library", "library_distributed"] + ["library_" + variant for variant in VARIANT_SWITCHES]]
 
 #: the `fsla` package and the plugin package's source half (`fsla_cu13/__init__.py`; the library is its built half), as
 #: a timing entry's bundle carries them (`//measure:bundle`)
@@ -209,15 +169,6 @@ filegroup(
 filegroup(
     name = "static_manifest",
     srcs = [":library"],
-    output_group = "manifest",
-    visibility = ["//measure:__subpackages__"],
-)
-
-#: the stamped variant's static manifests (`--//:stamped`'s, judged by its own declarations: docs/specs/measurement/stamps.md),
-#: beside the shipped build's
-filegroup(
-    name = "static_manifest_stamped",
-    srcs = [":library_stamped"],
     output_group = "manifest",
     visibility = ["//measure:__subpackages__"],
 )

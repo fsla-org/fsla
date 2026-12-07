@@ -53,7 +53,7 @@ include_root(
     ],
     deps = [
         ":hardware",
-        ":trace_switch",
+        ":stamp_headers",
     ],
 )
 
@@ -82,15 +82,10 @@ cc_library(
     includes = ["stamp"],
 )
 
-#: THE STAMPED VARIANT'S SWITCH (`--//:stamped`, the root package's flag): every unit compiles with `FSLA_STAMPED` 1 or 0, which
-#: each kernel's `#if FSLA_STAMPED` turns into its warpline stamps (launch edges, regions) or into nothing, and warpline's in-kernel and host
-#: headers they are written with (docs/specs/measurement/stamps.md)
+#: WARPLINE'S STAMP HEADERS, in-kernel and host, which a kernel's stamped arm is written with (an arm at a stamp level above none, the
+#: call's descriptor's `stamp`: docs/specs/measurement/stamps.md); no build switch, an unstamped arm instantiates none of it
 cc_library(
-    name = "trace_switch",
-    defines = select({
-        "//:stamped_build": ["FSLA_STAMPED=1"],
-        "//conditions:default": ["FSLA_STAMPED=0"],
-    }),
+    name = "stamp_headers",
     deps = [
         "@warpline//:host",
         "@warpline//:stamp",
