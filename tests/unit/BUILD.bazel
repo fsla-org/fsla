@@ -832,26 +832,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_life_ranges",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests:life_ranges_probe",
-        "//tests/oracle:tolerances.py",
-        "//tools:checked.py",
-        "//tools:dev_config.py",
-        "//tools:life_ranges.py",
-        "//tools:source_functions.py",
-        "@warpline//:checker",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//:recorder",
-        "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
-    ],
-)
-
-cpu_test(
     name = "test_lint_ratchet",
     data = [
         "//:pyproject.toml",
@@ -1242,16 +1222,6 @@ cpu_test(
         "//measure/floors:readout_work.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_source_functions",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:source_functions.py",
     ],
 )
 
@@ -1802,7 +1772,6 @@ test_suite(
         ":test_kernel_list",
         ":test_l2_grain",
         ":test_leaf_mass_decay_properties",
-        ":test_life_ranges",
         ":test_lint_ratchet",
         ":test_measure_entries",
         ":test_narrowed_contract",
@@ -1822,7 +1791,6 @@ test_suite(
         ":test_ratify_argv",
         ":test_ratify_graph",
         ":test_readout",
-        ":test_source_functions",
         ":test_requires_kernel",
         ":test_routing_types",
         ":test_sanitize_oracle",

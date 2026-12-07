@@ -12,7 +12,6 @@ settings it writes and reads are the dev config ([dev_config.md](dev_config.md))
     bazel run //:get -- <section.key>
     bazel run //:clock -- --mhz 1665
     bazel run //:dev_env                     # dev-env, given the checkout and the graph's environment
-    bazel run //:worktree -- <name> <sha>
     bazel --worktree remove                  # this worktree, its output base first (fsla-devtools' worktree tool)
 
 Each target is this file's command of the same name (`bazel/defs.bzl`'s `dev_run`): run in the checkout on the
@@ -79,20 +78,15 @@ linked from their folders under `machine.tools_dir`, one install a machine which
 until init has installed them. It replaces only a venv it wrote, wires the checkout's commit hooks and names the venv for the graph's dev runs, and refuses unless `fsla`, `fsla_devtools` and `torch` each import from
 where those files say.
 
-**`worktree <name> <sha>`** creates the worktree in `workspace.worktrees` through fsla-devtools' worktree tool
-(`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16,
-across every FSLA repository), naming the clean, merged ones to remove; then it runs `bazel run //:dev_env` and
-`bazel run //:library` in it: its venv and commit hooks, then its extension, which the graph serves from its shared
-cache when any checkout built that commit's library. It imports `fsla` and the extension from inside the worktree.
-Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
+**Making a worktree** is fsla-devtools' worktree tool, through the front door: `bazel --worktree add <path> <ref>` (`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16, across every FSLA repository), naming the clean, merged ones to remove. Run `bazel run //:dev_env` in it when an interactive Python session is wanted (its venv and commit hooks). Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
 
 A worktree is never made or removed with a `git worktree` typed by hand: the action hook (`.claude/hooks/graph_only.py`) refuses it and names this tool. **Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
 worktree removes that one -- its Bazel output base expunged first (`bazel clean --expunge`), then the checkout
 (`git worktree remove`) -- and `bazel --worktree remove <path>` another; it refuses a dirty or unmerged worktree unless
 named with `--force`, and never removes a main checkout. It starts no Bazel build, so the free-space floor never refuses
 it ([`build-graph.md`](../build-graph.md#front-door)); `bazel --worktree list` shows every worktree's state. The
-worktree's venv (`venv-<name>`) is left beside it; a worktree made again under that name gets it replaced by the
-`//:dev_env` that `//:worktree` runs, as any venv that tool wrote.
+worktree's venv (`venv-<name>`) is left beside it; a worktree made again under that name gets it replaced by its
+`bazel run //:dev_env`, as any venv that tool wrote.
 
 **The measurements store** (`store.root`, a checkout of the data repository, fsla-results, which `init` names: the
 sibling `fsla-results`; read, and checked, by the commands that store -- a row's store step -- never by

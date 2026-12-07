@@ -12,7 +12,6 @@ run as the graph's target of the same name (`bazel/defs.bzl`'s `dev_run`), its a
     setting and the file it came from bazel run //:get -- <section.key>            # one value, for a person or a shell bazel
     run //:clock -- --mhz 1665             # lock this host's SM clock once, prove the round trip, record it bazel run
     //:dev_env                         # this checkout's venv over the graph's environment, its hooks' venv bazel run
-    //:worktree -- <name> <sha>        # a worktree under the machine's cap, its venv and gate, its extension
 
 The settings live in the dev config directory (`tools/dev_config.py`). Docs: docs/guides/tools/dev.md.
 """
@@ -500,29 +499,6 @@ def cmd_dev_env(a) -> int:
     return 0
 
 
-def cmd_worktree(a) -> int:
-    """A worktree in `workspace.worktrees` at `sha`, created through fsla-devtools' worktree tool (the machine's cap
-    on live worktrees, `fsla_devtools.disk.worktrees`), then its venv and commit hooks (`bazel run //:dev_env`) and its
-    extension (`bazel run //:library`) from the graph, which serves a commit's library from its cache when any
-    checkout built it."""
-    from fsla_devtools.disk import worktrees
-
-    worktree = Path(dev_config.get("workspace.worktrees")) / a.name
-    if worktree.exists():
-        raise SystemExit(f"refusing: {worktree} already exists")
-    worktrees.add(ROOT, worktree, a.sha)
-    if not os.access(worktree / "tools" / "git-hooks" / "pre-commit", os.X_OK):
-        raise SystemExit(f"refusing: {worktree}/tools/git-hooks/pre-commit is missing or not executable")
-    for target in ("//:dev_env", "//:library"):
-        subprocess.run(["bazel", "run", target], cwd=worktree, check=True)
-    venv = dev_venv(worktree)
-    subprocess.run([str(venv / "bin" / "python"), "-c", "import importlib, fsla; from fsla.ops._ext import PLUGIN, extension; "
-                    "extension(); print('fsla:', fsla.__file__, 'archs:', "
-                    "importlib.import_module(PLUGIN + '._build_config').BUILD_CONFIG['archs'])"], cwd=worktree, check=True)
-    print(f"worktree {worktree}  venv {venv}")
-    return 0
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -544,10 +520,6 @@ def main() -> int:
     p.add_argument("--python", required=True, help="the environment's interpreter")
     p.add_argument("--uv", required=True, help="the environment's uv")
     p.set_defaults(fn=cmd_dev_env)
-    p = sub.add_parser("worktree", help="a worktree with its venv, commit hooks and extension, from the graph")
-    p.add_argument("name")
-    p.add_argument("sha")
-    p.set_defaults(fn=cmd_worktree)
 
     a = ap.parse_args()
     return a.fn(a)

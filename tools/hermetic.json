@@ -13,7 +13,6 @@
     "//:clock": "THE HOST'S CLOCK LOCK SETUP: registers the elevated scheduled tasks (WSL) or prints the sudoers rule that the host agent locks the clock through -- the machine's own configuration; the clock is locked for an action by its worker",
     "//:show": "THE DEV CONFIG: prints it",
     "//:get": "THE DEV CONFIG: prints one value",
-    "//:worktree": "A WORKTREE: adds one through the front door's worktree tool and runs its own setup -- the checkout's git state",
     "//:lock_update": "THE ENVIRONMENT'S LOCK: compiles requirements.in into requirements.lock with the pinned uv -- the checkout's own file",
     "//:dev_slice": "THE BUILD'S SLICE: writes and starts the user's systemd slice sized from the machine -- the machine's own configuration",
     "//:results": "THE STORE'S RECORDS: reads the stored records (the index, the dashboard, a verdict); it measures nothing",

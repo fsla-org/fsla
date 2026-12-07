@@ -53,7 +53,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 - THE IN-KERNEL STAMP, THE CHECKER AND THE HARDWARE FACTS ARE WARPLINE'S MODULE: `MODULE.bazel` pins it at a public commit
   (`git_override`, the one pin of warpline). The library's SASS gate runs its checker (`warpline.checker`) for every hazard one of
   its rules computes; a tool that reads compiled code through it is a run target (bazel/defs.bzl's `checker_run`: `bazel run
-  //tools:life_ranges`, `sass_bodies`) handed the directory of the `warpline` Python package as
+  //tools:sass_bodies`) handed the directory of the `warpline` Python package as
   `FSLA_WARPLINE_PYTHON` (the CPU test tier and `unit_cuda` carry the same target as data). The stamp's headers
   (`@warpline//:stamp`) are a stamped arm's compile dependencies, compile-time only: an unstamped arm, and so the distributed
   library, carries nothing of warpline. The front door
@@ -273,7 +273,7 @@ workers can serve (`--keep_going` among its options)
 with no device need served (a unit built on its own compiling for the build's architectures, `//:archs`; a device
 target skipped, since it runs in a GPU session), and CI runs it on each push to master (`.github/workflows/gate.yml`).
 At a commit only the
-content checks run: `tools/git-hooks/pre-commit` over the staged diff, `bazel run //:tripwire -- --staged` (the tree
+content checks run: `tools/git-hooks/pre-commit` over the staged diff, `bazel/bazel --tripwire --staged` (the tree
 the commit's index, `GIT_INDEX_FILE`), and `tools/git-hooks/pre-push` over every commit pushed, `-- --range`: the full
 history is public, so a home path, another person's email, an IPv4 address, a credential format, a provider id or a
 ledger event id is refused before it is history.
@@ -494,16 +494,16 @@ names one).
     bazel test //:lane                                              # every test tier
     bazel run //:library                                            # the shipped build, in .bazel/bin/fsla_cu13/
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
-    bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout on its own venv
+    bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //tools/lint:ratchet -- <lint> --shrink               # a ratchet's baseline, shrunk with its fixes
     bazel run //:docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
     bazel build //measure:session_entmax                              # a timing session, measured and stored
     bazel build //measure:store_oracle_tier                         # an instrument on the device, run and recorded
     bazel build //measure:store_static_manifest                     # a build output recorded, unless the store holds it
     bazel run //:results -- show|history|latest|verdict|commit      # the measurements store
-    bazel run //:tripwire -- --tree                                 # the content checks over every tracked file of HEAD
+    bazel/bazel --tripwire --tree                                  # the content checks over every tracked file of HEAD
 
 Never pass `--jobs` or a cache path: the front door sets both. Nothing the graph builds lands in the checkout but what a
 run target writes there -- the library `bazel run //:library` copies in, with the build's generated headers into
-`build/generated` (where the tools that compile the tree's units read them: `tools/life_ranges.py`;
+`build/generated` (where the tools that compile the tree's units read them;
 a header only when its text changed), and nothing else: the editor's compile database is a build output (`bazel build //:compile_commands`, `.bazel/bin/compile_commands.json`), reached through Bazel's output links, all under one ignored directory (`--symlink_prefix=.bazel/`: `.bazel/bin`, `.bazel/out`, `.bazel/testlogs`; `/.bazel/` ignored), so the root holds no `bazel-*`; a committed generated file is a `committed_file()`. The tools' caches (`.ruff_cache`, `.pytest_cache`, `.hypothesis`, `__pycache__`) are never written there either: `.bazelrc` sets `PYTHONDONTWRITEBYTECODE` and `RUFF_NO_CACHE` for every run and test, pyproject's `addopts` turns pytest's cache provider off, and the tests' conftest turns hypothesis's example database off.

@@ -184,7 +184,6 @@ filegroup(
     ("clock", "clock"),
     ("show", "show"),
     ("get", "get"),
-    ("worktree", "worktree"),
 ]]
 
 #: THE ENVIRONMENT'S LOCK (docs/guides/build-graph.md#environment): `bazel run //:lock_update` compiles requirements.in into
@@ -305,18 +304,12 @@ fsla_wheels(
     library = ":library_distributed",
 )
 
-#: THE MEASUREMENTS' RECORD (docs/guides/measurement.md): the store's own command line, in the checkout on its own venv
+#: THE MEASUREMENTS' RECORD (docs/guides/measurement.md): the store's own command line, in the
+#: checkout on the graph's environment (it imports the standard library and `fsla_devtools` alone)
 tool_run(
     name = "results",
-    module = "fsla_devtools.results",
-)
-
-#: the content checks over a staged diff or a pushed range (`--staged`, `--range A..B`): the pre-commit and pre-push
-#: hooks run it, so a line a public repository must not carry never enters history (docs/guides/build-graph.md#checks)
-tool_run(
-    name = "tripwire",
     environment = True,
-    module = "fsla_devtools.tripwire",
+    module = "fsla_devtools.results",
 )
 
 ratify_run(
@@ -702,7 +695,6 @@ hermetic_test(
         ":show",
         ":static_manifest",
         ":support_update",
-        ":worktree",
         "//measure:memory.program",
         "//measure:session_entmax.program",
         "//measure:side_oracle",

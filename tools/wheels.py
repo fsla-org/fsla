@@ -174,7 +174,7 @@ except ImportError as e:
 """
 
 
-def check(wheels: Path) -> int:
+def check(wheels: Path, uv: Path) -> int:
     """A scratch venv over this interpreter's torch: `fsla` alone refuses a kernel naming the extra, and with
     `fsla-cu13` beside it the binary loads and names the decode kernel's call facts."""
     (core,) = wheels.glob("fsla-*-py3-none-any.whl")
@@ -183,7 +183,7 @@ def check(wheels: Path) -> int:
                                       ".parents[1])"], capture_output=True, text=True, check=True).stdout.strip())
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
-        subprocess.run(["uv", "venv", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", "--seed",
+        subprocess.run([str(uv), "venv", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", "--seed",
                         str(venv)], check=True, capture_output=True)
         py = str(venv / "bin" / "python")
         site = Path(subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
@@ -204,11 +204,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=ROOT / "dist")
     ap.add_argument("--check", type=Path, metavar="DIR", help="check the wheels in DIR instead of building")
+    ap.add_argument("--uv", type=Path, help="the graph's pinned uv, which `--check` makes its scratch venv with")
     ap.add_argument("--library", type=Path, help="the graph's library (`bazel run //:wheels` passes it)")
     ap.add_argument("--record", type=Path, help="the graph's build record")
     a = ap.parse_args()
     if a.check:
-        return check(a.check)
+        if not a.uv:
+            raise SystemExit("--check makes its venv with the graph's pinned uv: `bazel run //tools:wheels -- --check DIR`")
+        return check(a.check, a.uv)
     if not (a.library and a.record):
         raise SystemExit("the wheels package the graph's build: `bazel run //:wheels`")
     sha = _clean_commit()

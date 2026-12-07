@@ -30,7 +30,7 @@ _INSTALL = """\
 # the graph's library stays a build output (`.bazel/bin/fsla_cu13/`, which the checkout's venv imports from, and which
 # the wheels, the tools and the box's copy read): nothing a commit does not hold is written into the source tree. What
 # is written is the build's generated headers, where the tools that compile the tree's units read them (build/generated,
-# ignored: tools/life_ranges.py): copies, never links into Bazel's output tree, each through a temporary file renamed
+# ignored): copies, never links into Bazel's output tree, each through a temporary file renamed
 # into place, so a reader never sees half a header
 set -euo pipefail
 : "${{BUILD_WORKSPACE_DIRECTORY:?run through bazel run}}"

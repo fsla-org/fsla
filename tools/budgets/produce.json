@@ -231,33 +231,6 @@
     "column_bits": "a ballot's 8 column bits, ~4 a ballot, 2 a slot: ~67 a warp a masked job, 2 jobs x 8",
     "row_tile": "a level-side's tile address (64-bit, the head's and tile's products): ~37 a warp a job for the own row and lo plane, 4 x 8 (a tied head's again a head)"
   },
-  "registers": {
-    "glue": 40,
-    "load_role": 40,
-    "math_role": 232,
-    "epilogue": 40,
-    "store_values": 232,
-    "tickets": 32,
-    "entmax": 232,
-    "softmax": 160,
-    "project": 232,
-    "pad": 232,
-    "issue": 232,
-    "release": 232,
-    "add_bias": 232,
-    "run_job": 232,
-    "gain_part": 232,
-    "form_gain": 232,
-    "save_gain": 232,
-    "bias_pair": 232,
-    "store_scales": 232,
-    "format": 232,
-    "level_bytes": 232,
-    "pack4": 232,
-    "line_word": 232,
-    "column_bits": 232,
-    "row_tile": 232
-  },
   "phase_cycles": {
     "layer-alt-entmax1.5-256x256-T65536-h4": {
       "window": 18800,
