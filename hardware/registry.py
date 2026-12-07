@@ -35,9 +35,9 @@ FULL = "full"
 #: contracts' and the OWED ones'. An INTERNAL descriptor (`descriptors/internal/<name>.json`) is a call the tree builds for
 #: its own measurements and never distributes (a stamp level above none, docs/specs/measurement/stamps.md): it is in the
 #: contract the tree's library compiles against (`contexts(internal=True)`), and never in the distributed library's
-#: contract, the README's table or the support page. An OWED descriptor (`descriptors/owed/<name>.json`) is a call the contract does not guarantee yet because the kernels
-#: it waits on are not built. It composes parts and is validated as any descriptor is, and is never in the full contract, a
-#: narrowed one, the README's table or the arms a build compiles
+#: contract, the README's table or the support page. An OWED descriptor (`descriptors/owed/<name>.json`) is a call the
+#: contract does not guarantee yet because the kernels it waits on are not built. It composes parts and is validated as
+#: any descriptor is, and is never in the full contract, a narrowed one, the README's table or the arms a build compiles
 BUILT = "descriptors"
 INTERNAL = "descriptors/internal"
 DEV = "descriptors/dev"
@@ -602,8 +602,8 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: boo
 
 def check(root: Path = ROOT) -> None:
     """The shared table, every kernel's schema, every part (composed or not), every architecture a device part states and every
-    descriptor (each kernel's full contract, internal, narrowed and owed ones), the contracts' duplicates, the owed contexts' overlap
-    with their kernel's contract and the narrowed contracts' names, or a RegistryError."""
+    descriptor (each kernel's full contract, internal, narrowed and owed ones), the contracts' duplicates, the owed contexts'
+    overlap with their kernel's contract and the narrowed contracts' names, or a RegistryError."""
     device = schema(root)
     for name in parts(root):
         for fname in part(name, root)["facts"]:
