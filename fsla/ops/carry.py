@@ -17,8 +17,9 @@ window and its state's form), refusing operands of another form. The output line
 the same plane for an update in place) the box each stores at exit: planes of the dense state's page format in its leaf
 order (:mod:`fsla._state`); a call with neither runs from a zero state and stores none.
 
-THE KERNEL IS NOT BUILT: :func:`carry` refuses every call by name (:class:`fsla.ops._ext.KernelNotBuilt`, naming the carry; the
-planning launch its one extension call runs is built, :func:`fsla.ops.carry_plan.plan_carry`).
+BUILT SO FAR: the skeleton and the supply. The folds and the readout are stubs that take each slot the supply lands and
+release it, so ``num`` and ``den`` come back zero and a call with a state is refused by name; ``dump`` (the supply's test
+alone) takes each ring's slots as its first consumer saw them.
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -26,13 +27,14 @@ from __future__ import annotations
 
 import torch
 
-from fsla.ops._ext import extension, not_built
+from fsla.ops._ext import call_passes, extension
+from fsla.ops.carry_plan import plan_workspace, present_masks
 
 __all__ = ["carry", "sm_clock_ghz"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
-          workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
+          workspace=None, dump=None) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's reader factor
     ``r`` (:func:`fsla.ops.readout.readout` applies it), from ``state_in`` or a zero state. ``routes`` is the
     bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales head-major), ``values``
@@ -41,8 +43,24 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     page bytes]`` uint8 or None: the stateful prefill's plane (`fsla.engine.prefill_call`), or the oracle's carried
     cells'. ``workspace`` is the planning launch's, zeroed (:func:`fsla.ops.carry_plan.plan_workspace`, the prefill's
     call builds it); None makes one. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's:
-    `fsla.engine.prefill_call.descriptor_of`), whose arm the planning launch's and the carry's matchers pick."""
-    not_built("carry")
+    `fsla.engine.prefill_call.descriptor_of`), whose arm the planning launch's and the carry's matchers pick. ``dump`` is
+    the supply's test's record, uint8 ``[CTAs, 4, bytes]`` or None."""
+    from fsla._state import level_order
+
+    B, T, H, H_w = routes.batch, routes.tokens, routes.heads, routes.write_heads
+    widths = [int(w) for w in routes.aligned_topology.widths]  # the data format the kernel reads
+    values = values.contiguous()
+    num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
+    den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
+    tensors, slots, masked = present_masks(masks)
+    if workspace is None:
+        workspace = plan_workspace(widths, masked, (B * H, B * H_w), T, values.device)
+    order = list(level_order(routes.topology))
+    for _ in call_passes():
+        extension().carry(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
+                          [block.scale for block in routes.write], widths, values, density, order[-1], order, state_in,
+                          state_out, workspace, num, den, list(descriptor.words), dump)
+    return num, den
 
 
 def sm_clock_ghz() -> float | None:

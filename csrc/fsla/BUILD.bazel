@@ -5,7 +5,7 @@ load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
 load("//bazel:defs.bzl", "census_test", "committed_file", "include_root", "fsla_headers", "tool_test", "tree_part", "tree_test", "unit_lint_test", "unit_sass", "with_contract")
-load("//csrc/fsla/src/carry:arms.bzl", "CARRY_KEY")
+load("//csrc/fsla/src/carry:arms.bzl", "CARRY_DECLARATIONS", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_DECLARATIONS", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode:arms.bzl", "DECODE_KEY")
 load("//csrc/fsla/src/produce:arms.bzl", "PRODUCE_KEY")
@@ -198,10 +198,17 @@ arm_family(
 arm_family(
     name = "carry",
     arms_file = ":carry_plan/carry_arm_rows.json",
-    built = False,
     built_archs = BUILT_ARCHS,
-    includer = "the carry family's host half, not built",
+    declarations = CARRY_DECLARATIONS,
+    includer = "csrc/fsla/src/carry/carry.cu",
+    kernel = CARRY_KERNEL,
     key = CARRY_KEY,
+    unit = {
+        "arm_header": "carry/carry_arm.cuh",
+        "copts": NVCC_FLAGS,
+        "define": "FSLA_CARRY_ARM_DEFINE",
+        "deps": UNIT_DEPS,
+    },
 )
 
 #: THE PRODUCER'S ARMS (csrc/fsla/src/produce/arms.bzl)

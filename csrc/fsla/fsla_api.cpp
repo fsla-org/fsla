@@ -20,6 +20,7 @@
 #include "common/select.cuh"
 #include "common/torch_seam.cuh"
 #include "plan/prefill_launch.h"
+#include "src/carry/carry.cuh"
 #include "src/carry_plan/carry_plan.cuh"
 #include "src/common/plan/plan_api.cuh"
 
@@ -53,6 +54,14 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "carry_plan(Tensor[] masks, int[] slots, int[] widths, int[] heads, int tokens, int inner, "
       "int dv, int writers, Tensor density, Tensor(a!) workspace, int[] descriptor) -> ()");
   m.def("fsla_carry_plan_arms() -> int[][]");
+
+  // ---- the carry: the planning launch, then the carry dependent on it ------------------------------------------
+  m.def(
+      "carry(Tensor[] masks, int[] slots, Tensor[] read_rows, Tensor[] write_rows, "
+      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int inner, int[] order, Tensor? state_in, "
+      "Tensor(d!)? state_out, Tensor(a!) workspace, Tensor(b!) num, Tensor(c!) den, int[] descriptor, "
+      "Tensor(e!)? dump) -> ()");
+  m.def("fsla_carry_arms() -> int[][]");
 
   // ---- the planner: the descriptors, the segments, the steps' bytes and the launch queries (host only) ------------
   m.def("carry_plan_bytes(int[] widths, int[] masked, int[] heads, int tokens, int device) -> int");
@@ -88,6 +97,8 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("set_l2_fetch_grain", TORCH_BOX(&fsla::set_l2_fetch_grain));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::carry_plan));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::fsla_carry_plan_arms));
+  m.impl("carry", TORCH_BOX(&fsla::carry::carry));
+  m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::fsla_carry_arms));
 }
 
 // THE MODULE OBJECT: importing `fsla_cu13._C` loads this library, whose static registrations above run on load. The module

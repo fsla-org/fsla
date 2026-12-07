@@ -1,11 +1,13 @@
-"""THE `src/carry` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
-header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
+"""THE `src/carry` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand unit and its headers' self-check
+units (csrc/fsla/src.bzl)."""
 
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_measurements")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]))
+exports_files(glob(["*"]))
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -13,5 +15,35 @@ filegroup(
     srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: the directory's headers, under the include roots `//csrc/fsla:headers` names
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: the dispatch unit; the family's arms are the units `//csrc/fsla:carry_arm_set` builds
+cuda_src_units(
+    name = "units",
+    srcs = glob(["*.cu"]),
+)
+
+header_units(
+    headers = glob(["*.cuh"], allow_empty = True),
+)
+
 #: this package's part of the tree the checks read
 tree_part()
+
+#: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
+#: `:floor` on the stored time -- an owed gate: the folds and the readout are stubs, so the time is the supply's alone
+kernel_measurements(
+    arm = "carry",
+    cell = "carry-alt-k4-256x256-T65536",
+    kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
+             "(int)1024, (int)1>(fsla::carry::detail::Args)",
+    owed = "the folds and the readout are stubs: the supply is measured alone",
+    regions = ":carry.regions.json",
+    #: five reps while the supply is climbed: a profiled launch costs the profiler about 13 seconds whatever its kernel, and a call is five kernels
+    reps = 5,
+    work = "carry_work:work",
+)

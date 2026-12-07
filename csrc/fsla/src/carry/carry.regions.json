@@ -1,0 +1,26 @@
+{
+  "format": "warpline-regions/1",
+  "regions": {
+    "supply.table": [
+      "carry/carry_kernel.cuh:272-361"
+    ],
+    "supply.words": [
+      "carry/carry_kernel.cuh:362-384"
+    ],
+    "supply.list": [
+      "carry/carry_kernel.cuh:385-418"
+    ],
+    "supply.close": [
+      "carry/carry_kernel.cuh:419-525"
+    ],
+    "supply.loop": [
+      "carry/carry_kernel.cuh:526-599"
+    ],
+    "consumers": [
+      "carry/carry_kernel.cuh:600-653"
+    ],
+    "entry": [
+      "carry/carry_kernel.cuh:654-716"
+    ]
+  }
+}
