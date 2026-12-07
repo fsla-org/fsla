@@ -687,6 +687,7 @@ __device__ inline void stub_consumer(const Args& a, const Geometry& g, int first
     bool ended[kSideRings] = {false, rings < kSideRings};
 #pragma unroll 1
     while (!(ended[0] && ended[1])) {
+#pragma unroll 1
       for (int r = 0; r < rings; ++r) {
         if (ended[r]) continue;
         const int ring = first + r;

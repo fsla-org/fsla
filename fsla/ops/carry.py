@@ -18,8 +18,8 @@ the same plane for an update in place) the box each stores at exit: planes of th
 order (:mod:`fsla._state`); a call with neither runs from a zero state and stores none.
 
 BUILT SO FAR: the skeleton and the supply. The folds and the readout are stubs that take each slot the supply lands and
-release it, so ``num`` and ``den`` come back zero and a call with a state is refused by name; ``dump`` (the supply's test
-alone) takes each ring's slots as its first consumer saw them.
+release it, so ``num`` and ``den`` come back zero and a state's planes are checked and left as they are (the supply's
+test reads each ring's slots through the extension's own ``dump`` operand).
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -34,7 +34,7 @@ __all__ = ["carry", "carry_launch", "sm_clock_ghz"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
-          workspace=None, dump=None) -> tuple[torch.Tensor, torch.Tensor]:
+          workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's reader factor
     ``r`` (:func:`fsla.ops.readout.readout` applies it), from ``state_in`` or a zero state. ``routes`` is the
     bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales head-major), ``values``
@@ -43,8 +43,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     page bytes]`` uint8 or None: the stateful prefill's plane (`fsla.engine.prefill_call`), or the oracle's carried
     cells'. ``workspace`` is the planning launch's, zeroed (:func:`fsla.ops.carry_plan.plan_workspace`, the prefill's
     call builds it); None makes one. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's:
-    `fsla.engine.prefill_call.descriptor_of`), whose arm the planning launch's and the carry's matchers pick. ``dump`` is
-    the supply's test's record, uint8 ``[CTAs, 4, bytes]`` or None."""
+    `fsla.engine.prefill_call.descriptor_of`), whose arm the planning launch's and the carry's matchers pick."""
     from fsla._state import level_order
 
     B, T, H, H_w = routes.batch, routes.tokens, routes.heads, routes.write_heads
@@ -59,7 +58,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     for _ in call_passes(descriptor):
         extension().carry(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
                           [block.scale for block in routes.write], widths, values, density, order[-1], order, state_in,
-                          state_out, workspace, num, den, list(descriptor.words), dump)
+                          state_out, workspace, num, den, list(descriptor.words), None)
     return num, den
 
 

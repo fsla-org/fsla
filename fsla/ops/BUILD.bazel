@@ -35,7 +35,9 @@ filegroup(
     name = "carry",
     srcs = [
         "carry.py",
+        "//fsla:_state",
         ":_ext",
+        ":carry_plan",
         ":init",
     ],
 )

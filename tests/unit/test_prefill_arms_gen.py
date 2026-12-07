@@ -29,7 +29,7 @@ TOOL = ROOT / "csrc" / "fsla" / "arms_gen"
 #: stamp level none: a level above it is an internal descriptor's, docs/specs/measurement/stamps.md)
 REACHED = {
     "carry_plan": [[levels, 0] for levels in (1, 2, 3, 4)],
-    "carry": [[levels, share, 1024, state] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
+    "carry": [[levels, share, 1024, state, 0] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
     "intra": [[channels, 1024] for channels in (32, 64, 96, 128)],
     "readout": [[levels] for levels in (1, 2, 3, 4)],
 }
