@@ -23,12 +23,14 @@ UNIT_DEPS = [
     "//bazel:torch_headers",
 ]
 
-def cuda_src_units(name, srcs, extra_deps = []):
-    """The directory's hand units, one action a source (`bazel/cuda.bzl`'s `cuda_unit`)."""
+def cuda_src_units(name, srcs, extra_deps = [], declarations = []):
+    """The directory's hand units, one action a source (`bazel/cuda.bzl`'s `cuda_unit`), and the declarations stated beside
+    their kernels (`declaration`)."""
     cuda_unit(
         name = name,
         srcs = srcs,
         copts = NVCC_FLAGS,
+        declarations = declarations,
         deps = UNIT_DEPS + extra_deps,
     )
 

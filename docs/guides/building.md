@@ -40,11 +40,12 @@ declares its size, a cicc at the [ledger](#compile-ledger)'s peak and a CPU an a
 
 ## What the build checks
 
-The library's record action and gates ([`build-graph.md`](build-graph.md#gates)) refuse a build that breaks a
+The library's checks ([`build-graph.md`](build-graph.md#gates): ordinary tests, none an action of the library's build, each held
+by the gate) refuse a landing that breaks a
 closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
 
 1. **R2 — cubins only.** Each architecture is compiled `code=sm_XX` alone (the library's transition writes the compile's
-   spec `compute_XX:sm_XX`, `//bazel:cuda_archs`), and the SASS gate refuses a library carrying a PTX image. A `code=compute_XX` entry would
+   spec `compute_XX:sm_XX`, `//bazel:cuda_archs`), and `//:library_closed_world` refuses a library carrying a PTX image. A `code=compute_XX` entry would
    embed PTX and let the driver just-in-time compile for an architecture whose register and spill behaviour was never
    measured.
 2. **R3 — built archs.** Every arch being built must be a built one: a device part of `hardware/parts/device` states it
@@ -60,9 +61,9 @@ closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
 4. **The arm table.** The selection header names exactly the arms this build selected, of the table the graph generated
    from the declaration, and the built `_C` carries exactly those
    ([`ratification.md#arm-switch`](census.md#arm-switch)).
-5. **The SASS gate.** warpline's check on the linked library (`docs/guides/ptxas-signatures.md`, `bazel/private/extension.bzl`'s `_sass_gate`): local memory, convergence
-   subroutines, predicated HMMA, the step lints, a PTX image (R2 on the binary itself), and a kernel the source
-   defines that no function carries. It runs on every build, iteration builds included, and its manifest is a build output
+5. **The SASS gate.** warpline's check of the library's units (`docs/guides/ptxas-signatures.md`; `//:library_sass`): local memory, convergence
+   subroutines, predicated HMMA, the step lints, a clock read nobody declared, and a kernel the source
+   defines that no function carries. Its comparison is a test, every variant's own, and its manifest is a build output
    (`//:static_manifest`, [`internals/tools/sass_gate.md`](ptxas-signatures.md)).
 6. **`fsla_cu13/_build_config.py`**, the record: the archs, the assembler, the torch version and ABI flag, the
    vendored pin, whether it is an iteration build, and
@@ -207,7 +208,7 @@ bazel run //:ratify -- --census                        # its registers and spill
 ```
 
 The shipped `.so` carries one ELF image per (translation unit, architecture) and **0 PTX images**. That is not a
-side effect; it is R2, checked by the SASS gate on every build (`cuobjdump --list-ptx` lists nothing).
+side effect; it is R2, checked by `//:library_closed_world` (`cuobjdump --list-ptx` lists nothing).
 
 ## <a id="stable-abi"></a>The binary targets torch's stable ABI
 

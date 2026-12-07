@@ -1,5 +1,6 @@
 """THE `src/common` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand units and its headers' self-check units (csrc/fsla/src.bzl)."""
 
+load("//bazel:cuda.bzl", "declaration")
 load("//bazel:defs.bzl", "tree_part")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 load("//csrc/fsla:units.bzl", "RUNTIME_UNITS")
@@ -32,6 +33,16 @@ cuda_src_units(
         ["*.cu"],
         exclude = [unit.removeprefix("src/common/") for unit in RUNTIME_UNITS] + ["build_stamp.cu"],
     ),
+    declarations = [
+        #: THE CLOCK INSTRUMENT (sm_clock.cu), the one kernel that reads a clock in the shipped build: any other read is refused
+        #: (warpline's `clock_read`)
+        declaration(
+            "fsla::clockdet::sm_clock_kernel\\(",
+            "clock_read",
+            4,
+            "the clock instrument: it measures the SM's clock rate, so it reads the cycle counter and the global timer at its span's two edges",
+        ),
+    ],
 )
 
 #: the one unit that reads the device stamp, the digest of every source: only it depends on the stamp, so an edit to one source recompiles that source's unit and this one, not every unit

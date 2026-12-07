@@ -147,7 +147,7 @@ bazel run //:library         # every built architecture, every arm: the shipped 
 bazel run //:ratify -- --census    # its registers and spills, read from the build's own compiles
 ```
 
-The library's gates run on every build (`docs/guides/build-graph.md#gates`): the toolkit's tools the pin's (rule 1), every
+The library's checks are tests the gate runs (`docs/guides/build-graph.md#gates`): the toolkit's tools the pin's (rule 1), every
 architecture a built one (rule 3), the vendored CUTLASS its pin's (rule 5), the SASS gate
 and the arm gate. The census is a report on demand (`docs/guides/build-graph.md#census`); it reads the build's own compiles, so
 it needs the toolchain and no GPU.
@@ -169,7 +169,7 @@ bazel build //measure:store_static_manifest
 bazel build //measure:session_entmax
 ```
 
-The first builds the graph's library (whose build runs the SASS gate) and records its static manifests. The session builds the entmax solve's timing entry on its layer cell
+The first builds the graph's library and records its static manifests. The session builds the entmax solve's timing entry on its layer cell
 (`measure/BUILD.bazel`) and times it as a device action, its worker holding the card, at the card's own clocks, stored as one sample at its label, `@fsla//measure:session_entmax`. A member
 this binary cannot run is recorded as that member's failure in the session's output, not skipped, and a session in
 which nothing set up fails -- which is the check this step stands in for: that the graph's build carries the subjects

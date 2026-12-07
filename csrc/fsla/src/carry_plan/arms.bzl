@@ -29,6 +29,10 @@ CARRY_PLAN_DECLARATIONS = [
 #: THE STAMPED VARIANT'S, each in place of the shipped one of the same rule and arms (docs/specs/measurement/stamps.md): its warps' phase stamps change
 #: the compiler's code; the work function's counts keep no 64-bit expansion at one and two levels, the three- and four-level arms' kept
 CARRY_PLAN_STAMPED_DECLARATIONS = [
+    #: THE STAMPS THEMSELVES: a mark reads the SM's cycle counter and the global timer (warpline's `clock_read`, which the shipped build
+    #: refuses and this declaration, strict, requires: a stamped variant whose switch did not reach the kernel is red)
+    arm_declaration("clock_read", 64, "the kernel's coarse stamps, its launch's edges and its phases': each mark reads the cycle counter " +
+                                      "and the global timer (docs/specs/measurement/stamps.md)"),
     arm_declaration("expansion_wide_integer", 12, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials), the stamped " +
                                                   "variant's at three and four levels (docs/specs/measurement/stamps.md)",
                     where = {"levels": [3, 4]}, arch = "sm_90a"),

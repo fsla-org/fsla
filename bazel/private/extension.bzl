@@ -1,6 +1,7 @@
 """THE LIBRARY: `fsla_cu13/_C.abi3.so` linked by the pinned mold for the architectures `--//:archs` names
-(`archs_transition`), beside its build record, SASS-gated (warpline's check, closed-world rule 2) and arm-gated
-(`fsla_extension`, docs/guides/build-graph.md#compile)."""
+(`archs_transition`), beside its build record and its static manifest (`fsla_extension`, docs/guides/build-graph.md#compile). ITS
+CHECKS ARE TESTS, none an action of its build (bazel/checks.bzl's `library_checks`, docs/guides/build-graph.md#gates): the rule
+makes what each reads -- the manifest and the declarations warpline's comparison judges, and three captured verdicts."""
 
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:cuda.bzl", "CudaUnitInfo")
@@ -104,19 +105,21 @@ def _gated(ctx):
     )
     return declared, reports
 
-def _sass_gate(ctx, stem):
-    """THE SASS GATE (docs/guides/ptxas-signatures.md) on the library's units: warpline's check (`warpline_check_actions`, its manifest
-    and its comparison) once a built architecture, on the graph's disassemblers. THE MANIFEST IS READ A UNIT AT A TIME: each unit's
-    object is an action of its own (`binaries`, its own ptxas report its notices), the units in parallel and a change to one unit re-reading
-    that unit alone; the comparison is the one cheap merge, judging every unit's manifest as one against the architecture's declarations file
-    (`_gated`: fsla's declarations, its arms and source kernels as presences, its notes, strict). A refusal fails its action, so the
-    library's build. Returns the verdicts (each check's comparison text, `<stem>.<arch>.check.txt`) and the static manifests
-    (`<stem>.<arch>.manifest.json`, the units' merged)."""
+def _static_manifests(ctx, stem):
+    """THE STATIC MANIFEST (docs/guides/ptxas-signatures.md) of the library's units: warpline's (`warpline_check_actions`) once a
+    built architecture, on the graph's disassemblers. IT IS READ A UNIT AT A TIME: each unit's object is an
+    action of its own (`binaries`, its own ptxas report its notices; an arm family's directory a manifest a file,
+    `binary_directories`), the units in parallel and a change to one unit re-reading that unit alone, then the one cheap merge. THE
+    COMPARISON IS A TEST, not the build's (`library_checks`' `<library>_sass`: warpline's `warpline_compare_test` over this manifest and the
+    architecture's declarations file, `_gated`: fsla's declarations, its arms and source kernels as presences, its notes, strict),
+    so the library builds whatever the checker finds. warpline's own comparison action stands beside it, an output of nothing the
+    library hands over: only what ships asks for its report (`passed`, the wheels'). Returns the manifests
+    (`<stem>.<arch>.manifest.json`) and the declarations files, each by its architecture, and the comparisons' reports."""
     declared, _ = _gated(ctx)
     toolkit = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt]
     units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
     directories = _directories(ctx)
-    checks = [warpline_check_actions(
+    checks = {arch: warpline_check_actions(
         ctx,
         name = "%s.%s" % (stem, arch),
         binaries = [unit.object for unit in units],
@@ -126,8 +129,8 @@ def _sass_gate(ctx, stem):
         declarations = declared[arch],
         arch = arch,
         toolkit = toolkit,
-    ) for arch in sorted(declared)]
-    return [c.report for c in checks], [c.manifest for c in checks]
+    ) for arch in sorted(declared)}
+    return {arch: c.manifest for arch, c in checks.items()}, declared, [c.report for c in checks.values()]
 
 def _directories(ctx):
     """The arm families' units the library links, each struct(family, sources, reports, objects, sass) of directories (bazel/cuda.bzl's
@@ -138,120 +141,50 @@ def _units(ctx):
     """The units the library links, each struct(source, report, object, sass) (bazel/cuda.bzl)."""
     return depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
 
-#: CLOSED-WORLD RULE 2 on one unit's object: no PTX image in it (its verdict is an empty file)
-_PTX_UNIT = """\
-set -euo pipefail
-listed="$("$1" --list-ptx "$2" 2>/dev/null || true)"
-if printf '%s\\n' "$listed" | grep '^PTX file'; then
-  echo "RED  rule 2: $2 carries the PTX image(s) above -- a binary carries cubins alone (docs/guides/building.md#what-the-build-checks)" >&2
-  exit 1
-fi
-: > "$3"
-"""
+#: A CHECK'S VERDICT, CAPTURED: the command's output and its exit status (the last line, `exit <status>`) written to the verdict's
+#: file, the action succeeding whatever the check found. A check of the library is judged by a test that reads its verdict
+#: (`bazel/verdicts.py`, `library_checks`), never by the library's build: the library builds whenever its code compiles
+_CAPTURE = 'out="$1"; shift; "$@" > "$out" 2>&1; echo "exit $?" >> "$out"'
 
-#: the same on a directory of units (an arm family's objects), each file of it
-_PTX_DIRECTORY = """\
-set -euo pipefail
-for unit in "$2"/*; do
-  listed="$("$1" --list-ptx "$unit" 2>/dev/null || true)"
-  if printf '%s\\n' "$listed" | grep '^PTX file'; then
-    echo "RED  rule 2: $unit carries the PTX image(s) above -- a binary carries cubins alone (docs/guides/building.md#what-the-build-checks)" >&2
-    exit 1
-  fi
+def _captured(ctx, out, command, **kwargs):
+    """The action that runs `command` (words and Files) and captures its verdict in `out` (`_CAPTURE`)."""
+    args = ctx.actions.args()
+    args.add(out)
+    args.add_all(command)
+    ctx.actions.run_shell(outputs = [out], arguments = [args], command = _CAPTURE, **kwargs)
+    return out
+
+#: CLOSED-WORLD RULE 2 on the library's units: no PTX image in any (each unit's object, each file of an arm family's directory)
+_PTX = """\
+cuobjdump="$1"; shift
+status=0; units=0
+for held in "$@"; do
+  if [ -d "$held" ]; then set -- "$held"/*; else set -- "$held"; fi
+  for unit in "$@"; do
+    units=$((units + 1))
+    listed="$("$cuobjdump" --list-ptx "$unit" 2>/dev/null || true)"
+    if printf '%s\\n' "$listed" | grep '^PTX file'; then
+      echo "RED  rule 2: $unit carries the PTX image(s) above -- a binary carries cubins alone (docs/guides/building.md#what-the-build-checks)"
+      status=1
+    fi
+  done
 done
-: > "$3"
+[ $status -eq 0 ] && echo "rule 2: no PTX image in any of the $units units, the binary carries cubins alone"
+exit $status
 """
 
-def _ptx_gate(ctx, stem):
-    """CLOSED-WORLD RULE 2 (no PTX image a driver could just-in-time compile for an architecture nobody measured: `cuobjdump --list-ptx` lists none) a unit at a time (each unit's object an action of its own), on every build of the library, either
-    variant, and the one cheap merge that is its verdict, `<stem>.ptx.txt`."""
-    checked = []
-    for unit in _units(ctx):
-        out = ctx.actions.declare_file("%s.units/%s.ptx" % (stem, unit.object.basename.rsplit(".", 1)[0]))
-        ctx.actions.run_shell(
-            inputs = [unit.object, ctx.file._cuobjdump],
-            outputs = [out],
-            arguments = [ctx.file._cuobjdump.path, unit.object.path, out.path],
-            command = _PTX_UNIT,
-            mnemonic = "FslaPtxUnit",
-            progress_message = "Closed-world rule 2 on %s: no PTX image" % unit.source,
-        )
-        checked.append(out)
-    for held in _directories(ctx):
-        out = ctx.actions.declare_file("%s.units/%s.ptx" % (stem, held.objects.basename))
-        ctx.actions.run_shell(
-            inputs = [held.objects, ctx.file._cuobjdump],
-            outputs = [out],
-            arguments = [ctx.file._cuobjdump.path, held.objects.path, out.path],
-            command = _PTX_DIRECTORY,
-            mnemonic = "FslaPtxUnit",
-            progress_message = "Closed-world rule 2 on the %s arms: no PTX image" % held.family,
-        )
-        checked.append(out)
-    ptx = ctx.actions.declare_file(stem + ".ptx.txt")
-    ctx.actions.run_shell(
-        inputs = checked,
-        outputs = [ptx],
-        arguments = [ptx.path],
-        command = 'echo "rule 2: no PTX image in any of the %d units, the binary carries cubins alone" > "$1"' % len(checked),
-        mnemonic = "FslaPtxGate",
+def _closed_world(ctx, stem):
+    """CLOSED-WORLD RULE 2 (no PTX image a driver could just-in-time compile for an architecture nobody measured: `cuobjdump --list-ptx`
+    lists none) on every unit the library links, its verdict captured (`<stem>.txt`)."""
+    held = [unit.object for unit in _units(ctx)] + [d.objects for d in _directories(ctx)]
+    return _captured(
+        ctx,
+        ctx.actions.declare_file(stem + ".txt"),
+        ["bash", "-c", _PTX, "rule2", ctx.file._cuobjdump] + held,
+        inputs = held + [ctx.file._cuobjdump],
+        mnemonic = "FslaClosedWorld",
         progress_message = "Closed-world rule 2 on %{label}'s units",
     )
-    return ptx
-
-def _clock_gate(ctx, stem):
-    """THE CLOCK GATE (`bazel/clock_gate.py`, docs/specs/measurement/stamps.md) a unit at a time: each unit's object is an action reading its functions'
-    clock reads, and the verdict is the one cheap merge of them: the shipped build reads no clock but the clock instrument's, and the
-    stamped variant (`--//:stamped`) reads both clocks in each stamped kernel. A refusal fails the merge's action, so the library's
-    build. Returns the verdict (`<stem>.txt`)."""
-    reads = []
-    for unit in _units(ctx):
-        out = ctx.actions.declare_file("%s.units/%s.json" % (stem, unit.object.basename.rsplit(".", 1)[0]))
-        args = ctx.actions.args()
-        args.add(ctx.file._clock_gate)
-        args.add("--cuobjdump", ctx.file._cuobjdump)
-        args.add("--nvdisasm", ctx.file._nvdisasm)
-        args.add("--cuxxfilt", ctx.file._cuxxfilt)
-        args.add("--unit", unit.object)
-        args.add("--out", out)
-        ctx.actions.run(
-            executable = ctx.file._python,
-            arguments = [args],
-            inputs = python_inputs(ctx.attr._python, [unit.object, ctx.file._clock_gate] + ctx.files._gate_sources),
-            tools = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt],
-            outputs = [out],
-            mnemonic = "FslaClockReads",
-            progress_message = "The clock reads of %s" % unit.source,
-        )
-        reads.append(out)
-    for held in _directories(ctx):
-        out = ctx.actions.declare_directory("%s.units/%s.reads" % (stem, held.objects.basename))
-        ctx.actions.run_shell(
-            inputs = python_inputs(ctx.attr._python, [held.objects, ctx.file._clock_gate] + ctx.files._gate_sources),
-            tools = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt],
-            outputs = [out],
-            arguments = [ctx.file._python.path, ctx.file._clock_gate.path, ctx.file._cuobjdump.path, ctx.file._nvdisasm.path, ctx.file._cuxxfilt.path, held.objects.path, out.path],
-            command = 'set -euo pipefail; mkdir -p "$7"; for unit in "$6"/*; do "$1" "$2" --cuobjdump "$3" --nvdisasm "$4" --cuxxfilt "$5" --unit "$unit" --out "$7/$(basename "$unit").json"; done',
-            mnemonic = "FslaClockReads",
-            progress_message = "The clock reads of the %s arms" % held.family,
-        )
-        reads.append(out)
-    verdict = ctx.actions.declare_file(stem + ".txt")
-    args = ctx.actions.args()
-    args.add(ctx.file._clock_gate)
-    args.add("--merge")
-    args.add_all(reads)
-    args.add("--stamped", str(setting_value(ctx, "_stamped")))
-    args.add("--out", verdict)
-    ctx.actions.run(
-        executable = ctx.file._python,
-        arguments = [args],
-        inputs = python_inputs(ctx.attr._python, reads + [ctx.file._clock_gate] + ctx.files._gate_sources),
-        outputs = [verdict],
-        mnemonic = "FslaClockGate",
-        progress_message = "The clock gate on %{label}'s units",
-    )
-    return verdict
 
 #: the SASS gate's inputs, every library rule's: warpline's check (`WARPLINE_CHECK_ATTRS`), the graph's disassemblers, and what the
 #: declarations are written from
@@ -269,87 +202,103 @@ def _extension_impl(ctx):
     so = ctx.actions.declare_file("fsla_cu13/_C.abi3.so")
     _link(ctx, so)
 
-    #: THE BUILD GATES AND THE RECORD: rules 1, 3 and 5, then the record (bazel/record.py)
+    #: THE RECORD (bazel/record.py), and THE BUILD'S RULES 1, 3 AND 5 on the same statements, their verdict captured
     record = ctx.actions.declare_file("fsla_cu13/_build_config.py")
     tables = {f.basename.removesuffix("_arms.py"): f for f in ctx.files._headers if f.basename.endswith("_arms.py")}
     ptxas = ctx.file._ptxas
-    args = ctx.actions.args()
-    args.add(ctx.file._record)
-    args.add("--out", record)
-    args.add("--pin", ctx.file._toolkit_pin)
-    args.add("--ptxas", ptxas)
-    args.add("--cuobjdump", ctx.file._cuobjdump)
-    args.add("--nvdisasm", ctx.file._nvdisasm)
-    args.add("--torch", ctx.attr.torch)
-    args.add("--torch-cuda", ctx.attr.torch_cuda)
-    args.add("--cxx11-abi", str(ctx.attr.cxx11_abi))
-    for family in ARM_FAMILIES:
-        args.add("--table", "%s=%s" % (family, tables[family].path))
-    parameters(ctx, args)
+
+    def stated(mode, out):
+        args = ctx.actions.args()
+        args.add(ctx.file._record)
+        args.add(mode, out)
+        args.add("--pin", ctx.file._toolkit_pin)
+        args.add("--ptxas", ptxas)
+        args.add("--cuobjdump", ctx.file._cuobjdump)
+        args.add("--nvdisasm", ctx.file._nvdisasm)
+        args.add("--torch", ctx.attr.torch)
+        args.add("--torch-cuda", ctx.attr.torch_cuda)
+        args.add("--cxx11-abi", str(ctx.attr.cxx11_abi))
+        for family in ARM_FAMILIES:
+            args.add("--table", "%s=%s" % (family, tables[family].path))
+        parameters(ctx, args)
+        return args
+
+    record_inputs = python_inputs(ctx.attr._python, ctx.files._record_sources + ctx.files._sources + tables.values() + [ctx.file._record, ctx.file._toolkit_pin, ptxas, ctx.file._cuobjdump, ctx.file._nvdisasm])
     ctx.actions.run(
         executable = ctx.file._python,
-        arguments = [args],
-        inputs = python_inputs(ctx.attr._python, ctx.files._record_sources + ctx.files._sources + tables.values() + [ctx.file._record, ctx.file._toolkit_pin, ptxas, ctx.file._cuobjdump, ctx.file._nvdisasm]),
+        arguments = [stated("--out", record)],
+        inputs = record_inputs,
         outputs = [record],
         mnemonic = "FslaRecord",
-        progress_message = "Gating the build (rules 1, 3, 5) and writing its record",
+        progress_message = "Writing the build's record",
+    )
+    rules_verdict = ctx.actions.declare_file("fsla_cu13/checks/build_rules.txt")
+    ctx.actions.run(
+        executable = ctx.file._python,
+        arguments = [stated("--rules", rules_verdict)],
+        inputs = record_inputs,
+        outputs = [rules_verdict],
+        mnemonic = "FslaBuildRules",
+        progress_message = "The build's rules 1, 3 and 5 on %{label}",
     )
 
-    #: THE BINARY GATES, on the linked library: the SASS gate (with rule 2), and the arm table with its coverage sweep (the binary
-    #: asked what it carries)
-    #: warpline's check holds both variants, each to its own declarations: the stamped variant's (`--//:stamped`) are the arm families'
-    #: `stamped_declarations` in place of the shipped counts its fence moves (docs/specs/measurement/stamps.md)
-    sass_verdicts, manifests = _sass_gate(ctx, "fsla_cu13/sass_gate")
-    ptx_verdict = _ptx_gate(ctx, "fsla_cu13/sass_gate")
-    clock_verdict = _clock_gate(ctx, "fsla_cu13/clock_gate")
-    arm_verdict = ctx.actions.declare_file("fsla_cu13/arm_gate.txt")
+    #: THE CHECKS OF THE BINARY, none of them the build's: the static manifest a test compares (warpline's), and three captured
+    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each variant
+    #: has its own: the stamped variant's manifest is judged by its own declarations (`--//:stamped`: the arm families'
+    #: `stamped_declarations` in place of the shipped counts its fence moves, docs/specs/measurement/stamps.md)
+    manifests, declared, reports = _static_manifests(ctx, "fsla_cu13/sass_gate")
+    ptx_verdict = _closed_world(ctx, "fsla_cu13/checks/closed_world")
     headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in ARM_FAMILIES}
     stub = [f for f in ctx.files._runtime_libs if f.path.endswith("stubs/libcuda.so")][0]
     #: the environment's interpreter: its launcher, a tool of the action, its runfiles staged beside it
     env = _environment(ctx, ctx.attr._venv)
-    family_verdicts = []
-    for family in ARM_FAMILIES:
-        verdict = ctx.actions.declare_file("fsla_cu13/arm_gate.families/%s.txt" % family)
-        arm_args = ctx.actions.args()
-        arm_args.add(ctx.file._arm_gate)
-        arm_args.add("--so", so)
-        arm_args.add("--family", family)
-        arm_args.add("--header", headers[family])
-        arm_args.add("--table", tables[family])
-        arm_args.add("--python", env.launcher)
-        arm_args.add("--driver-stub", stub)
-        arm_args.add("--out", verdict)
-        ctx.actions.run(
-            executable = ctx.file._python,
-            arguments = [arm_args],
-            inputs = python_inputs(ctx.attr._python, ctx.files._sources + [so, stub, ctx.file._arm_gate, headers[family], tables[family], env.key]),
-            tools = [env.tool],
-            outputs = [verdict],
-            mnemonic = "FslaArmGate",
-            progress_message = "The %s arm table and its coverage sweep on %%{label}'s library" % family,
-        )
-        family_verdicts.append(verdict)
+    arm_verdicts = [_captured(
+        ctx,
+        ctx.actions.declare_file("fsla_cu13/checks/arms.%s.txt" % family),
+        [ctx.file._python, ctx.file._arm_gate, "--so", so, "--family", family, "--header", headers[family], "--table", tables[family], "--python", env.launcher, "--driver-stub", stub],
+        inputs = python_inputs(ctx.attr._python, ctx.files._sources + [so, stub, ctx.file._arm_gate, headers[family], tables[family], env.key]),
+        tools = [env.tool],
+        mnemonic = "FslaArmGate",
+        progress_message = "The %s arm table and its coverage sweep on %%{label}'s library" % family,
+    ) for family in ARM_FAMILIES]
 
-    #: the families' verdicts, the one cheap merge (`arm_gate.txt`), in the families' order
+    #: WHAT SHIPS ASKS FOR EVERY CHECK (the wheels', bazel/private/wheels.bzl): one file that exists only where each captured verdict
+    #: held and warpline's comparison of each architecture refused nothing -- an output the library's own build never asks for
+    captured = [ptx_verdict, rules_verdict] + arm_verdicts
+    passed = ctx.actions.declare_file("fsla_cu13/checks/passed.txt")
+    held = ctx.actions.args()
+    held.add(passed)
+    held.add(ctx.file._python)
+    held.add(ctx.file._verdicts)
+    held.add_all(captured)
     ctx.actions.run_shell(
-        inputs = family_verdicts,
-        outputs = [arm_verdict],
-        arguments = [arm_verdict.path] + [v.path for v in family_verdicts],
-        command = 'out="$1"; shift; cat "$@" > "$out"',
-        mnemonic = "FslaArmGateMerge",
-        progress_message = "The arm gate's verdicts on %{label}'s library",
+        inputs = python_inputs(ctx.attr._python, [ctx.file._verdicts] + captured + reports),
+        outputs = [passed],
+        arguments = [held],
+        command = 'out="$1"; shift; "$@" > "$out" || { cat "$out"; exit 1; }',
+        mnemonic = "FslaChecksPassed",
+        progress_message = "Every check of %{label} held",
     )
 
-    verdicts = sass_verdicts + [ptx_verdict, clock_verdict, arm_verdict]
     install = ctx.actions.declare_file(ctx.label.name + "_install.sh")
     installed = [f for f in ctx.files._headers if f.extension in ("inc", "py")]
     ctx.actions.write(install, _INSTALL.format(headers = " ".join([f.short_path for f in installed])), is_executable = True)
-    #: the verdicts are runfiles too: `bazel run` installs nothing a gate has not passed
-    return [
-        DefaultInfo(files = depset([so, record] + verdicts), executable = install,
-                    runfiles = ctx.runfiles(files = [so, record] + verdicts + installed)),
+    groups = {
         #: THE STATIC MANIFEST of each built architecture (warpline's, docs/guides/ptxas-signatures.md): `//:static_manifest`
-        OutputGroupInfo(manifest = depset(manifests)),
+        "manifest": depset(manifests.values()),
+        #: what `library_checks`' tests read: each captured verdict, and an architecture's manifest and declarations
+        "closed_world": depset([ptx_verdict]),
+        "arms": depset(arm_verdicts),
+        "build_rules": depset([rules_verdict]),
+        "passed": depset([passed]),
+    }
+    for arch in manifests:
+        groups["manifest_" + arch] = depset([manifests[arch]])
+        groups["declarations_" + arch] = depset([declared[arch]])
+    return [
+        DefaultInfo(files = depset([so, record]), executable = install,
+                    runfiles = ctx.runfiles(files = [so, record] + installed)),
+        OutputGroupInfo(**groups),
         #: the units it links, for the census (`ratify_census`)
         CudaUnitInfo(
             units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]),
@@ -380,7 +329,7 @@ fsla_extension = rule(
         "_toolkit_pin": attr.label(default = "@fsla_devtools//pins:cuda_toolkit_pin.json", allow_single_file = True),
         "_sources": attr.label(default = "//bazel:generator_sources"),
         "_arm_gate": attr.label(default = "//bazel:gates.py", allow_single_file = True),
-        "_clock_gate": attr.label(default = "//bazel:clock_gate.py", allow_single_file = True),
+        "_verdicts": attr.label(default = "//bazel:verdicts.py", allow_single_file = True),
         "_headers": attr.label(default = "//csrc/fsla:generated"),
         "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
         "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),

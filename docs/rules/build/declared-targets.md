@@ -5,7 +5,7 @@ applies-to:
   - "csrc/fsla/**"
   - "bazel/**"
   - "hardware/**"
-enforced-by: the library's closed-world gates (`bazel/gates.py`, `bazel/record.py`)
+enforced-by: the library's checks (`//:library_arms`, `//:library_build_rules`, `//:library_closed_world`: `bazel/checks.bzl`)
 ---
 ## Good
 

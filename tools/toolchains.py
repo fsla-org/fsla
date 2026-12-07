@@ -65,18 +65,14 @@ def version_text(binary: str) -> str:
     return subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout
 
 
-def sass(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path, *, stream: bool = False):
+def sass(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path) -> str:
     """`cuobjdump -sass obj` with the graph's `nvdisasm` first on the search path: cuobjdump runs the disassembler it finds
-    there, so the listing is the pinned toolkit's, never the machine's. The listing's text; with `stream`, the running
-    `Popen` (its `stdout` a text pipe the caller reads and waits on)."""
+    there, so the listing is the pinned toolkit's, never the machine's. The listing's text."""
     import os
     import subprocess
 
     env = {**os.environ, "PATH": f"{Path(nvdisasm).absolute().parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-    argv = [str(cuobjdump), "-sass", str(obj)]
-    if stream:
-        return subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, env=env)
-    return subprocess.run(argv, capture_output=True, text=True, check=True, env=env).stdout
+    return subprocess.run([str(cuobjdump), "-sass", str(obj)], capture_output=True, text=True, check=True, env=env).stdout
 
 
 #: THE ARCHITECTURE a line listing is of: the floor rows' (the library's one timed architecture)

@@ -50,14 +50,17 @@ def vendored_tree_sha256(root: Path) -> tuple[str, int]:
     return digest.hexdigest(), len(files)
 
 
-def vendored_pin(root: Path) -> dict:
+def vendored_pin(root: Path, check: bool = True) -> dict:
     """RULE 5: the vendored tree at `root` is the one its `PIN.json` records -- a vendored header is code ptxas
-    assembles, so a drift is a codegen change, not a packaging one. Returns the pin."""
+    assembles, so a drift is a codegen change, not a packaging one. Returns the pin; `check=False` returns it as the file
+    states it, the tree unread (the record's statement, which the rule's own run judges)."""
     pin_path = root / "PIN.json"
     if not pin_path.exists():
         raise RuntimeError(f"CLOSED-WORLD RULE 5: {pin_path} is missing. A vendored library with no pin is an "
                            "unmeasured codegen input; restore the pin or remove the vendored tree.")
     pin = json.loads(pin_path.read_text())
+    if not check:
+        return pin
     here, count = vendored_tree_sha256(root)
     if here != pin["tree_sha256"]:
         raise RuntimeError(f"CLOSED-WORLD RULE 5: the vendored tree {root.name} does not match its pin.\n  PIN.json: "

@@ -20,7 +20,10 @@ def _wheels_impl(ctx):
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     env = _environment(ctx, ctx.attr._venv)
     ctx.actions.write(script, _WHEELS.format(venv = _venv_line(env), so = so.short_path, record = record.short_path), is_executable = True)
-    return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = [so, record]).merge(env.runfiles))]
+    #: A WHEEL SHIPS, SO IT ASKS FOR EVERY CHECK: the library's `passed` output exists only where each of its checks held
+    #: (bazel/private/extension.bzl), so this target does not build -- and no wheel is written -- from a library a check refuses
+    passed = ctx.attr.library[OutputGroupInfo].passed
+    return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = [so, record], transitive_files = passed).merge(env.runfiles))]
 
 fsla_wheels = rule(
     implementation = _wheels_impl,

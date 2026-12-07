@@ -1,15 +1,17 @@
 # ptxas signatures and the SASS gate
 
-What the library's SASS gate reads in every build, the cause behind each signature, and how a kernel declares what it
+What the library's SASS gate reads, the cause behind each signature, and how a kernel declares what it
 keeps. The rule is [`rules/kernels/linting.md`](../rules/kernels/linting.md).
 
 ## The gate
 
-The library's SASS gate is warpline's check on the linked library, run by the library rule itself
-(`bazel/private/extension.bzl`'s `_sass_gate`, warpline's `warpline_check_actions` once a built architecture): the
-checker's MANIFEST of the binary (every rule of its registry on every function, and the build's ptxas notices counted
-under the notice ledger's rules), then its COMPARISON with fsla's declarations. A refusal fails the comparison's action,
-so `bazel build //:library` fails, printing it: the kernel, the rule, the count found and declared, the declaration's
+The library's SASS gate is warpline's check of the library's units, in two halves: the checker's MANIFEST of the binary,
+a build output of the library's rule (`bazel/private/extension.bzl`'s `_static_manifests`, warpline's `warpline_check_actions`,
+once a built architecture: every rule of its registry on every function, and the build's ptxas
+notices counted under the notice ledger's rules), then its COMPARISON with fsla's declarations, a TEST (`//:library_sass`, and
+each variant's: warpline's `warpline_compare_test`, [`build-graph.md`](build-graph.md#gates)). The library builds whatever
+the checker finds, so a kernel is measured while a rule is red; a refusal fails the test, and so the gate
+(`bazel test --config=gate //...`) and a landing, printing it: the kernel, the rule, the count found and declared, the declaration's
 reason or `undeclared`, the sites, the fix and fsla's note (`bazel/checker_guidance.json`). The rules, their counts and
 the one judgment (`warpline.declare.compare`) are warpline's; fsla's are the declarations, the notice ledger and the
 notes. Each architecture's manifest (`warpline-manifest/1`: every kernel's instructions, registers, stack, shared bytes,

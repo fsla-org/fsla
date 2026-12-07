@@ -5,7 +5,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/arm_emit.py"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "", "target": "bazel/arm_sources.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/arms.py"}
-{"pinned_at": "d1e803ee7a96", "reviewed": true, "sha256": "", "target": "bazel/clock_gate.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/cuda_compile.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/front_door.py"}
@@ -13,15 +12,15 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/gates.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/headers.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/private"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/record.py"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "88292e473cdbc49e", "target": "docs/guides/build-graph.md#arms"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "95b1b5a882b04edb", "target": "docs/guides/build-graph.md#census"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "be6e404902276b6e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "39e431b1f9ca4a84", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "e8bdaf59385f8ff5", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "9e232e881a51d81c", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "009b72be4e1f237d", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "1d4ab31ea07d", "reviewed": true, "sha256": "fe999284cab09835", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "4e0a0e1be60950c0", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "2461c12d81c4", "reviewed": true, "sha256": "02a42f14aacfb2df", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "98760c57406f774b", "target": "docs/guides/building.md#narrowed"}
@@ -39,6 +38,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "45713d1eeb8a8894", "target": "docs/guides/tools/lint.md#unit-lints"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/hardware-facts.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/support.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla"}
@@ -56,6 +56,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_record.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "185bf90e60ccc831", "target": "tools/build_record.py::rule3"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "83974cf240f37e2a", "target": "tools/build_record.py::vendored_pin"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/committed_file.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/csrc_stamp.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
