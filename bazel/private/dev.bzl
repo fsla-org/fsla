@@ -7,11 +7,11 @@ load(":common.bzl", "HOST_TOOLCHAIN_ATTRS", "VENV_ATTRS", "host_toolchain_export
 
 _DEV_RUN = """\
 #!/bin/bash
-# a tools/dev.py command as a run target (bazel/defs.bzl's dev_run): in the checkout, on the environment's interpreter,
+# a tools/dev.py command (or another tree script) as a run target (bazel/defs.bzl's dev_run): in the checkout, on the environment's interpreter,
 # the environment's tools named by their resolved paths (the runfiles' links do not outlive the run)
 set -euo pipefail
 {venv}{resolve}cd "${{BUILD_WORKSPACE_DIRECTORY:?run through bazel run}}"
-exec "$venv/bin/python3" tools/dev.py {command} "$@"
+exec "$venv/bin/python3" {script} {command} "$@"
 """
 
 def _dev_run_impl(ctx):
@@ -30,14 +30,15 @@ def _dev_run_impl(ctx):
         words += [flag, '"$tool%d"' % i]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     env = _environment(ctx, ctx.attr._venv)
-    ctx.actions.write(script, _DEV_RUN.format(resolve = "".join(resolve), venv = _venv_line(env), command = " ".join(words)), is_executable = True)
+    ctx.actions.write(script, _DEV_RUN.format(script = shell.quote(ctx.attr.script), resolve = "".join(resolve), venv = _venv_line(env), command = " ".join(words)), is_executable = True)
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = tools).merge(env.runfiles))]
 
 dev_run = rule(
     implementation = _dev_run_impl,
     executable = True,
     attrs = VENV_ATTRS | {
-        "command": attr.string_list(mandatory = True, doc = "the dev.py command and its fixed arguments"),
+        "script": attr.string(default = "tools/dev.py", doc = "the tree's script the command runs"),
+        "command": attr.string_list(default = [], doc = "the script's command and its fixed arguments"),
         "checkout": attr.bool(doc = "pass the checkout (`--checkout`, $BUILD_WORKSPACE_DIRECTORY)"),
         "env": attr.bool(doc = "pass the graph's environment, its directory in the runfiles (`--env`)"),
         "tools": attr.label_keyed_string_dict(allow_files = True, doc = "each tool and the flag that names its path"),
@@ -48,17 +49,12 @@ dev_run = rule(
 _CHECKER_RUN = """\
 #!/bin/bash
 # a tool that reads compiled code through warpline, as a run target (bazel/defs.bzl's checker_run): {tool} in the checkout, on the
-# checkout's own venv, handed the pinned data's root (`FSLA_DATA`, measure/data.py) and the directory that holds the `warpline`
+# graph's environment, handed the pinned data's root (`FSLA_DATA`, measure/data.py) and the directory that holds the `warpline`
 # package (its checker), each by its resolved path (the runfiles' links do not outlive the run)
 set -euo pipefail
 checkout="${{BUILD_WORKSPACE_DIRECTORY:?run through bazel run}}"
 data="$(dirname "$(readlink -f {data})")"
-{package}{toolchain}venv="$(git -C "$checkout" config --get fsla.venv || true)"
-if [ ! -x "$venv/bin/python" ]; then
-  echo "$checkout has no venv of its own (git config fsla.venv)" >&2
-  exit 1
-fi
-cd "$checkout"
+{venv}{package}{toolchain}cd "$checkout"
 export FSLA_DATA="$data"
 {warpline}exec "$venv/bin/python" {tool} "$@"
 """
@@ -68,24 +64,26 @@ def _checker_run_impl(ctx):
     toolchain, toolchain_files = host_toolchain_export(ctx)
     files = files + toolchain_files
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    env = _environment(ctx, ctx.attr._venv)
     ctx.actions.write(script, _CHECKER_RUN.format(
+        venv = _venv_line(env),
         toolchain = toolchain,
         tool = shell.quote(ctx.attr.tool),
         data = shell.quote(ctx.file.data.short_path),
         package = 'package="$(readlink -f %s)"\n' % shell.quote(package.short_path),
         warpline = 'export FSLA_WARPLINE_PYTHON="$(dirname "$(dirname "$package")")"\n',
     ), is_executable = True)
-    return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = files + [ctx.file.data]))]
+    return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = files + [ctx.file.data]).merge(env.runfiles))]
 
 checker_run = rule(
     implementation = _checker_run_impl,
     executable = True,
-    attrs = HOST_TOOLCHAIN_ATTRS | {
+    attrs = HOST_TOOLCHAIN_ATTRS | VENV_ATTRS | {
         "library": attr.label(doc = "warpline's modules the tool reads (`@warpline//:checker`)", mandatory = True),
         "data": attr.label(default = "@fsla_data//:root", allow_single_file = True, doc = "the pinned data, by its root's BUILD file (MODULE.bazel's `environment.data`)"),
         "tool": attr.string(mandatory = True, doc = "the tree's tool that reads compiled code through the checker"),
     },
-    doc = "A tree tool that reads compiled code through warpline's checker, run by `bazel run` in the checkout, handed the " +
+    doc = "A tree tool that reads compiled code through warpline's checker, run by `bazel run` in the checkout on the graph's environment, handed the " +
           "pinned data's root as `FSLA_DATA`, the directory of warpline's `warpline` package as `FSLA_WARPLINE_PYTHON` and " +
           "the pinned toolchain's root (its `c++filt`) as `FSLA_HOST_TOOLCHAIN`: its arguments follow `--`.",
 )
