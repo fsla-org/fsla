@@ -1,0 +1,14 @@
+{"declarations": [
+  {"kernel": "^census_mul_bf16x2$", "check": "present", "exactly": 1, "reason": "the probe of mul_bf16x2 (tools/lint/primitives_census_probe.cu)"},
+  {"kernel": "^census_mul_bf16x2$", "check": "sum", "figure": "kernel/forms/HFMA2(\\..*)?", "exactly": 1, "reason": "the FMA route: one fma.rn.bf16x2 with a -0.0 addend lowers to one HFMA2"},
+  {"kernel": "^census_mul_bf16x2$", "check": "sum", "figure": "kernel/forms/FMUL(\\..*)?", "exactly": 0, "reason": "no fp32 multiply: the wider-type emulation this census exists to catch shows FMUL"},
+  {"kernel": "^census_mul_bf16x2$", "check": "sum", "figure": "kernel/forms/F2FP(\\..*)?", "exactly": 0, "reason": "no repack: the emulation's pack traffic"},
+  {"kernel": "^census_pack_bf16x2$", "check": "present", "exactly": 1, "reason": "the probe of pack_bf16x2"},
+  {"kernel": "^census_pack_bf16x2$", "check": "sum", "figure": "kernel/forms/F2FP(\\..*)?", "exactly": 1, "reason": "__floats2bfloat162_rn: one packed fp32 to bf16x2 convert, the F2FP family on every architecture"},
+  {"kernel": "^census_pack_bf16x2$", "check": "sum", "figure": "kernel/forms/FMUL(\\..*)?", "exactly": 0, "reason": "no fp32 arithmetic in a pack"},
+  {"kernel": "^census_pack_bf16x2$", "check": "sum", "figure": "kernel/forms/FADD(\\..*)?", "exactly": 0, "reason": "no fp32 arithmetic in a pack"},
+  {"kernel": "^census_hi_bf16x2$", "check": "present", "exactly": 1, "reason": "the probe of hi_bf16x2"},
+  {"kernel": "^census_hi_bf16x2$", "check": "sum", "figure": "kernel/forms/PRMT(\\..*)?", "exactly": 1, "reason": "a byte-select PRMT, on every built architecture"},
+  {"kernel": "^census_hi_bf16x2$", "check": "sum", "figure": "kernel/forms/FMUL(\\..*)?", "exactly": 0, "reason": "an emulation would show FMUL where one PRMT suffices"},
+  {"kernel": "^census_hi_bf16x2$", "check": "sum", "figure": "kernel/forms/F2FP(\\..*)?", "exactly": 0, "reason": "an emulation would show F2FP where one PRMT suffices"}
+]}

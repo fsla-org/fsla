@@ -10,22 +10,42 @@ stamp ties a loaded binary to the source it was built from.
 ## The census: every shipped instantiation's registers and spills, on demand
 
 ```bash
-bazel run //:ratify -- --census              # the per-kernel, per-architecture table of the build's instantiations
-bazel run //:ratify -- --census --json PATH  # the raw per-instantiation record, for arm-versus-arm diffing
+bazel build //:static_manifest      # the library's static manifests, warpline's, one a built architecture
+bazel run @warpline//:checker_cli -- census "$PWD"/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json \
+    --card h100-80gb-hbm3 --threads 256    # the per-kernel table of the build's instantiations
 ```
 
-The census reads the static manifests of the graph's library (`//:census`, `bazel/defs.bzl`'s `ratify_census`): the
-SASS gate's own reading of the binary, warpline's, with the spill bytes of the build's `ptxas -v` reports -- one compile,
-one reading, never a recompile with a flag list of its own. Per kernel and architecture it prints the instantiations, their registers, the register-side CTAs
-an SM, the spill stores and loads, and the local accesses inside a loop; the scope is the build's parameters
-(`--//:archs` and `--//:contract`), so an iteration build's census is the measurement of its subset.
+The census is warpline's VIEW of the graph's static manifests (`warpline census`, warpline's docs/guides/checking.md#the-census):
+the SASS gate's own reading of the binary, with the spill bytes of the build's `ptxas -v` reports -- one compile, one reading,
+never a recompile with a flag list of its own. Per kernel it prints the instantiations, their registers, the register-side CTAs
+an SM (on the card's facts, at the CTA's threads), the spill stores and loads, and the local accesses inside a loop; the scope is
+the build's parameters (`--//:archs` and `--//:contract`), so an iteration build's census is the measurement of its subset. The
+manifest itself is the raw per-instantiation record, for arm-versus-arm diffing.
 A spill is admissible when it is priced and worse than every alternative in hand, not when it is absent: the census
 makes it a number to read, and a change that moves one is read in the census before and after.
 
 It exits 1 on one thing, a launch bound the assembler discarded: `ptxas` reported *"Value of threads per SM … is out of
 range"* (the checker counts it under `launch_bound_discarded`, which the SASS gate refuses too), so that entry compiled
-with no launch bound at all and the assembler was free to spend registers as it liked, whatever its spill count. The
-manifests' readers are the toolkit pin's, checked before the first read.
+with no launch bound at all and the assembler was free to spend registers as it liked, whatever its spill count.
+
+<a id="the-same-code"></a>
+## The same code: two builds' manifests
+
+A change that claims to be a restructure and not a codegen change is held to each kernel's ASSEMBLED CODE, never its name
+or its register count: the static manifest holds each kernel's `code`, the digest of its instructions and their encoding
+words (warpline's docs/specs/checker/manifest.md#the-same-code). Build the library in both worktrees (`bazel build
+//:static_manifest` in each) and judge the change's manifest against the base's with one `hash` over `code`:
+
+```bash
+echo '{"declarations": [{"kernel": "^(?!fsla::stampdet::csrc_stamp_kernel)", "check": "hash", "fields": "code", "hash": "-",
+       "reason": "a restructure: every kernel holds the base code"}]}' > same.json
+bazel run @warpline//:checker_cli -- compare <base>/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json --declare "$PWD"/same.json
+#   refused: it prints each kernel's code and the hash to write; write it into same.json, then
+bazel run @warpline//:checker_cli -- compare <change>/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json --declare "$PWD"/same.json
+```
+
+The device stamp's kernel (`csrc_stamp_kernel`) is left out: its body is the source's content hash and moves with every
+edit by design. The hash is of the values, not the names, so a kernel renamed with its code unchanged moves nothing.
 
 <a id="arm-switch"></a>
 ## `arm_switch`, and what the arm gate proves about it
@@ -89,8 +109,7 @@ There is no environment variable that turns any of these off.
 ## The readers fail where they must
 
 A reader whose green run is unfalsifiable says nothing. The census reads warpline's manifest, whose figures (the local
-accesses a loop holds, the spill bytes) and notice rows (the discarded bound) are warpline's tests'; the body hash
-separates changed code and ignores listing padding (`tests/unit/test_sass_bodies.py`, in the CPU tier).
+accesses a loop holds, the spill bytes, a kernel's code) and notice rows (the discarded bound) are warpline's tests'.
 
 ## Where the record lives after the build
 

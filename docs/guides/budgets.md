@@ -31,7 +31,7 @@ phase it composes is at its floor, sparse and dense.
 3. Each trip's instructions by warpline's opcode classes (`warpline.checker.model.INSTRUCTION_CLASSES`: tensor, shared
    load, shared store, shared atomic, global, shuffle, pack, conversion unit, float, select/compare, integer/address,
    control), read from a build's SASS where the form is new (`bazel run @warpline//:cli -- manifest <binary> --text
-   --kernel REGEX`, or `bazel build //csrc/fsla:<unit>_sass`).
+   --kernel REGEX`, or the library's SASS, `bazel build //:listing --output_groups=+sass`).
 4. The line is trips x instructions by class, per step plus each per-digit and per-window cost over the steps it
    amortizes across; the budget states it, its `wavefronts` line and each component's peak live registers
    before the code.

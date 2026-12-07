@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/arch_runtime.cu"}
+{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/toolchains.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}

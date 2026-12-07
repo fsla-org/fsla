@@ -7,6 +7,8 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "arm_family", "arm_selection")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "device_lane", "pytest_tier", "tool_test", "tree_part")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@warpline//:defs.bzl", "warpline_check", "warpline_listing")
 
 #: the root package's hermetic check (`//:hermetic`) reads this package's targets whole
 package(default_visibility = [
@@ -46,6 +48,14 @@ _DEVICE_NEEDS = ["sm_%s" % arch for arch in BUILT_ARCHS]
     copts = _PROBE_COPTS,
     deps = ["//csrc/fsla:headers"],
 ) for name in ["sass_gate"]]
+
+#: the SASS probe's line listing, warpline's (`warpline_listing`: each instruction under its source line and the lines it was
+#: inlined at), which tests/unit/test_sass_gate.py reads for its slow-path call and its architecture
+warpline_listing(
+    name = "sass_gate_probe_listing",
+    library = ":sass_gate_probe",
+    toolkit = "@cuda_tools//:toolkit",
+)
 
 cuda_unit(
     name = "structure_switch_unit",
@@ -113,6 +123,29 @@ arm_family(
         "define": "FSLA_FIXTURE_ARM_DEFINE",
         "deps": [":fixture_headers"],
     },
+)
+
+#: THE FIXTURE'S ARMS AS WARPLINE READS THEM: each built architecture's static manifest of the arms' objects (warpline's
+#: `warpline_check`, a manifest an arm merged into `fixture_arms_check_sm_<arch>.manifest.json`; its comparison is no output asked
+#: for), whose kernels tests/unit/test_arm_family.py reads: each arm carried once, its own
+write_file(
+    name = "fixture_arms_declarations",
+    out = "fixture_arms.declarations.json",
+    content = ['{"declarations": []}'],
+)
+
+[warpline_check(
+    name = "fixture_arms_check_sm_%s" % arch,
+    arch = "sm_%s" % arch,
+    binary_directories = [":fixture_arms_sm_%s" % arch],
+    declarations = [":fixture_arms_declarations"],
+    toolkit = "@cuda_tools//:toolkit",
+) for arch in BUILT_ARCHS]
+
+filegroup(
+    name = "fixture_arms_manifests",
+    srcs = [":fixture_arms_check_sm_%s" % arch for arch in BUILT_ARCHS],
+    output_group = "manifest",
 )
 
 #: the host arm switch's probe over a synthetic selection header: one binary each for a build carrying two of the fixture's

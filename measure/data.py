@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PINNED DATA: the data repository (fsla-results) at the ONE commit this tree pins (MODULE.bazel's `environment.data`, the
 repository `@fsla_data`), where every record a doc cites (`data:records/...`) and a tool reads lives. The graph hands its root
-to what reads it as `FSLA_DATA`: the run targets of the tools that read compiled code (bazel/defs.bzl's `checker_run`), and the
-checks and tiers that read a record (`repos`). docs/guides/measurement.md#the-data.
+to what reads it as `FSLA_DATA`: the checks and tiers that read a record (`repos`). docs/guides/measurement.md#the-data.
 """
 from __future__ import annotations
 

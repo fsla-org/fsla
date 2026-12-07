@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -24,21 +25,34 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "bazel"))
 
-import checked  # noqa: E402
 import dev_config  # noqa: E402
 import gate_declarations  # noqa: E402
 import kernels  # noqa: E402
 
-#: the probe, compiled by the graph's CUDA rule (tests/BUILD.bazel's `sass_gate_probe`): its one cubin
+#: the probe, compiled by the graph's CUDA rule (tests/BUILD.bazel's `sass_gate_probe`), and its listing, warpline's
+#: (`sass_gate_probe_listing`: each instruction under its source line and the lines it was inlined at)
 PROBE = ROOT / "tests" / "_objs" / "sass_gate_probe" / "sass_gate_probe.pic.o"
+LISTING = ROOT / "tests" / "sass_gate_probe_listing.lines"
 RULES = json.loads((ROOT / "bazel" / "checker_guidance.json").read_text())
+#: warpline's package, the pinned module's in the tier's runfiles (the tier's `@warpline//:checker`)
+WARPLINE = Path(os.environ["TEST_SRCDIR"]) / "warpline+"
+#: what a declaration of a PERMIT allows: the signature a probe means to keep, whatever its count (no bound)
+PERMIT = 10**9
+
+
+def _on_path():
+    """warpline's package on the path, the runfiles' (`WARPLINE`)."""
+    if str(WARPLINE) not in sys.path:
+        sys.path.insert(0, str(WARPLINE))
 
 
 @pytest.fixture(scope="module")
-def cubin(tmp_path_factory):
-    found = checked.checker().runner.cubins(PROBE, tmp_path_factory.mktemp("cubins"), dev_config.cuda_home())
+def cubin():
+    """The probe's image of its one architecture, as the listing names it (`.target sm_90a`): the object and the architecture
+    `warpline check` reads it at."""
+    found = sorted(set(re.findall(r"\.target\s+(sm_\w+)", LISTING.read_text())))
     assert len(found) == 1, found
-    return found[0]
+    return PROBE, found[0]
 
 
 def declare(kernel, rule, allow, reason="the cost the probe measures"):
@@ -48,8 +62,7 @@ def declare(kernel, rule, allow, reason="the cost the probe measures"):
 def written(cubin, *stated, arms=(), source=()):
     """The probe architecture's declarations file as the library rule writes it: the stated entries, the arms (`(family, arm,
     pattern)`) as an arm family's file, the source kernels (none: a library of probes), fsla's notes, strict."""
-    #: the image's architecture, as `cuobjdump -xelf` names the cubin it writes (`<object>.<n>.sm_90a.cubin`)
-    arch = re.search(r"sm_\d+a?", cubin.name).group()
+    _, arch = cubin
     files = [{"declarations": [], "arms": [{"arch": arch, "family": f, "arm": i, "kernel": k} for f, i, k in arms]}]
     return gate_declarations.declarations({"architectures": {arch: list(stated)}}, files, RULES, not source, list(source))[
         arch
@@ -59,13 +72,13 @@ def written(cubin, *stated, arms=(), source=()):
 def check(cubin, tmp_path, doc, notices=""):
     """`warpline check` on the cubin, as the gate's actions run it (the graph's toolkit, the build's notices):
     its exit, its printed text and the manifest it wrote."""
-    checked.checker()
-    from warpline.checker import cli  # noqa: PLC0415 -- `checked.checker()` puts the pinned checker on the path
+    _on_path()
+    from warpline.checker import cli  # noqa: PLC0415 -- `_on_path()` puts the runfiles' warpline on the path
 
     decl, manifest, log = tmp_path / "d.json", tmp_path / "m.json", tmp_path / "ptxas.txt"
     decl.write_text(json.dumps(doc))
     log.write_text(notices)
-    argv = ["check", str(cubin), "--toolkit", dev_config.cuda_home(), "--declare", str(decl),
+    argv = ["check", str(cubin[0]), "--arch", cubin[1], "--toolkit", dev_config.cuda_home(), "--declare", str(decl),
             "--notices", str(log), "--manifest", str(manifest)]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -117,7 +130,7 @@ def test_a_slow_path_call_is_not_refused(cubin, tmp_path):
     """The division's slow path is a `CALL` the listing holds and the checker does not count: it is no convergence
     subroutine."""
     _, text, manifest = check(cubin, tmp_path, written(cubin))
-    assert "slowpath" in checked.inline_listing(cubin), (
+    assert "slowpath" in LISTING.read_text(), (
         "the probe's division has no slow-path call: it no longer has the shape it tests"
     )
     assert counts(manifest, "divide_probe")["convergence_call"] == 0 and ("divide_probe", "convergence_call") not in refused(
@@ -129,7 +142,7 @@ def test_a_declaration_permits_the_step_signature_it_names(cubin, tmp_path):
     """A probe keeps a step signature on purpose where its declaration names it (docs/guides/ptxas-signatures.md): the
     conversion probe is clean, the global-memory probe, undeclared, stays refused, and the permit, shown, is no strict
     refusal."""
-    _, text, _ = check(cubin, tmp_path, written(cubin, declare("step_xu_probe", "step_conversion", checked.PERMIT)))
+    _, text, _ = check(cubin, tmp_path, written(cubin, declare("step_xu_probe", "step_conversion", PERMIT)))
     found = refused(text)
     assert not any(k == "step_xu_probe" for k, _ in found) and ("step_global_probe", "step_global") in found
     assert ": strict: " not in text

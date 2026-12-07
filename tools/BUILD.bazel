@@ -1,7 +1,7 @@
 """THE TREE'S TOOLS AS THE GRAPH'S INPUTS: the pins and records the graph's repositories read, and the generators its
 actions run."""
 
-load("//bazel:defs.bzl", "checker_run", "dev_run", "tool_run", "tree_part", "tree_test")
+load("//bazel:defs.bzl", "dev_run", "tool_run", "tree_part", "tree_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -19,17 +19,6 @@ filegroup(
 
 #: this package's part of the tree the checks read
 tree_part()
-
-#: THE TOOLS THAT READ COMPILED CODE THROUGH WARPLINE (`tools/checked.py`, the seam): each a run target handed the directory of
-#: warpline's package, its readers, model and flow (`FSLA_WARPLINE_PYTHON`): the codegen-equivalence hashes (a profile's
-#: samples are grouped by warpline itself: `warpline regions`; the registers each loop holds are `warpline held`)
-[checker_run(
-    name = name,
-    library = "@warpline//:checker",
-    tool = "tools/%s.py" % name,
-) for name in [
-    "sass_bodies",
-]]
 
 #: THE TREE'S TOOLS, each a run target (bazel/defs.bzl's `tool_run`): `bazel run //tools:<name> -- <its arguments>`, in
 #: the checkout on the graph's environment (docs/guides/build-graph.md#use)

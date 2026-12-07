@@ -445,10 +445,6 @@ _SANITIZER = clause(
     "a",
     "THE SANITIZER LANE'S PAIR: the lane is the graph's target (`//tests:sanitizer`, which hands the tool the toolkit's own",
 )
-_RATIFY = rule(
-    "//:ratify (`ratify_run`) and the census tests (`census_test`), on the graph's ptxas (`ratify.cuda_bin`)",
-    "ONE toolchain location for ptxas and the readers, the build's own",
-)
 _ORACLE_TIER = rule(
     "//measure:oracle_tier (`instrument`), a device action its store target `//measure:store_oracle_tier` records",
     "THE ORACLE TIER ON THE DEVICE (`oracle_tier.py`)",
@@ -459,17 +455,6 @@ _ORACLE_TIER = rule(
 ALLOWLIST: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("bazel/cuda_compile.py", "main", "nvcc"): _CUDA_UNIT,
     ("bazel/cuda_compile.py", "main", "temporary directory"): _CUDA_UNIT,
-    ("tools/toolchains.py", "sass", "cuobjdump"): rule(
-        "`toolchains.sass`, the one reading of a SASS text, run by the graph's actions (bazel/cuda.bzl `CudaSass`, "
-        "bazel/cuda.bzl `CudaArmCompile`) and //tools/lint:primitives_census, on the graph's cuobjdump and nvdisasm",
-        "the one helper reads `cuobjdump -sass` with the graph's nvdisasm first on the search path (census, unit "
-        "SASS text)",
-    ),
-    ("tools/sass_bodies.py", "bodies", "cuobjdump"): rule(
-        "//tools:sass_bodies, on the graph's cuobjdump (`dev_config.cuda_bin`)",
-        "PER-INSTANTIATION SASS BODY HASHES -- the codegen-equivalence instrument",
-    ),
-    ("tools/ratify.py", "ptxas_version", "ptxas"): _RATIFY,
     ("tools/sanitize_oracle.py", "main", "compute-sanitizer"): _SANITIZER,
     ("tools/sanitize_oracle.py", "run_one", "compute-sanitizer"): _SANITIZER,
     ("tools/sanitize_oracle.py", "run_absent", "pytest"): _SANITIZER,

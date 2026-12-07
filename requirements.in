@@ -41,6 +41,6 @@ pytest==9.1.1
 pytest-timeout==2.4.0
 hypothesis==6.165.10
 
-# --- torch.utils.cpp_extension's imports (ratify's compile path, the header self-check) ---
+# --- torch.utils.cpp_extension's imports (the header self-check) ---
 setuptools>=61
 packaging

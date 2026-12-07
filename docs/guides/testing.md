@@ -286,7 +286,7 @@ bazel test //tests:oracle --test_filter=carry_fold --test_output=streamed   # so
 A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is the suite of `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`): an oracle or integration row needs the device whatever its marker (with none
 visible, such rows fail rather than skip), so the oracle tier runs `tests/oracle` whole. A unit row marked `cuda` is one that needs the driver, a kernel launch or not: a row that reads the loaded extension (`fsla.ops._ext.extension()`) carries the mark, because the extension links `libcuda.so.1`, which a machine with no device lacks.
 
-**The commit lane is the whole battery above, inside five minutes.** The build-shape gates and `tools/ratify.py` run
+**The commit lane is the whole battery above, inside five minutes.** The build-shape gates and the census run
 additionally at a batch tip (and always when csrc or codegen flags moved); the latency gate and the sanitizer
 lane run on their own cadence, never per-commit. **Never `pytest tests/` unscoped.**
 
@@ -322,7 +322,7 @@ subject of review as the kernel. The timing system's and the store's own non-vac
 fsla-devtools; this repository's is `tests/unit/test_bench_provider.py`, which plants an
 iteration build of a declared arm family and another library's data, and requires each refusal by name, and
 requires that the `prefill` arm is offered on every carry cell the intra reads and on no other.
-The body hash's tests (`tests/unit/test_sass_bodies.py`) are the same discipline on the codegen side ([`ratification.md`](census.md#the-readers-fail-where-they-must)).
+A kernel's code digest is warpline's, tested there: the same discipline on the codegen side ([`census.md`](census.md#the-readers-fail-where-they-must)).
 
 ### Triaging a suspected stream-ordering bug
 
@@ -376,7 +376,7 @@ with a timeout, its worker holding the card's GPU lock; `--test_arg=--tool --tes
 `manual`: no suite holds it. It declares a large memory need (`memory_gb = 4`, its `EstimatedMemory`: an estimate until
 its first run's peak is read), which the router places on and the card's worker holds against its part of the
 machine's memory budget, so the lane runs beside only what fits.
-It runs **when a component lands, before a ratify, and on a schedule, never per commit**
+It runs **when a component lands, before a census, and on a schedule, never per commit**
 (`docs/rules/testing/sanitizer.md`) — the tools cost one to two orders of magnitude, and a gate that takes an hour
 gets disabled — with `--error-exitcode=1`, an explicit skip-list whose entries carry their
 reason, and an `ASSERTED` table for an adjudicated idiom that still runs and passes only if every record is that idiom.

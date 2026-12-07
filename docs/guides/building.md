@@ -68,8 +68,8 @@ closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
    vendored pin, whether it is an iteration build, and
    `ptx_jit_fallback: False`.
 
-The census (every instantiation's registers and spills) is not among them: it is a report on demand,
-`bazel run //:ratify -- --census` ([`build-graph.md`](build-graph.md#census)).
+The census (every instantiation's registers and spills) is not among them: it is a report on demand, warpline's view of
+the static manifests ([`build-graph.md`](build-graph.md#census), [`census.md`](census.md)).
 
 <a id="generated-headers"></a>The build's GENERATED HEADERS (the arm selections and tables, the builds, the
 csrc stamp) are actions over their generators, and `bazel run //:library` copies them into `build/generated/`, where
@@ -103,7 +103,7 @@ reaches (`decode_d32_l2`: 2 of the full contract's 16). There is no index into a
 **AND NOTHING THAT CERTIFIES NUMBERS MAY READ A SCOPE THE BUILD DID NOT HAVE.** The incident: a decode subset that was a
 `-D` on a compile's command line reached a record that was not the build's, so the record held 393 entries carrying ONE
 decode arm while the library carried all sixteen, and nothing asked the library which arms it carried. A record of
-numbers no shipped binary has is worse than none. The census (`bazel run //:ratify -- --census`) reads the units the
+numbers no shipped binary has is worse than none. The census (warpline's, [`census.md`](census.md)) reads the units the
 graph compiled for the build's own parameters (its record names them), so an iteration build's census is the measurement of its
 subset; the arm gate asks the BUILT binary which arms it carries and compares the answer with the declaration
 ([`build-graph.md#gates`](build-graph.md#gates)); and no arm subset is a compile flag: each family's selection is a
@@ -153,9 +153,9 @@ input its compile read (nvcc's dependency file, [`build-graph.md`](build-graph.m
 on the machine, so a hit is the object a cold compile of the same inputs makes. The graph compiles with no other
 compiler cache.
 
-**A written hash map carries the hasher's version and is comparable only with its own.** What goes into a digest is a
-property of `tools/sass_bodies.py`, not of the binary, so maps are stamped with `HASH_VERSION` and `--compare` refuses
-a mismatched or unstamped pair rather than reporting the whole matrix as differing.
+**Two builds' code is compared by their static manifests.** Each kernel's `code` is warpline's digest of its assembled
+instructions and their encoding words, and two worktrees' manifests are the same code where one `hash` over `code` holds
+([`census.md`](census.md#the-same-code)): the digest is warpline's, so both sides are read by one pinned reader.
 
 **Worktree builds and cross-path SASS comparison are ordinary operations.** Every kernel lives in a named namespace,
 so a kernel's name is a function of source content and toolchain only: an anonymous-namespace kernel's mangled name
@@ -203,7 +203,7 @@ codegen-affecting flag change is one edit in one file ([`ratification.md`'s clos
 ```bash
 python -c "from fsla_cu13 import _build_config; print(_build_config.show())"
 bazel build //:static_manifest                         # its signatures: every rule's count at every kernel, the gate's manifest
-bazel run //:ratify -- --census                        # its registers and spills
+bazel run @warpline//:checker_cli -- census <manifest> --card h100-80gb-hbm3 --threads 256   # its registers and spills
 ```
 
 The shipped `.so` carries one ELF image per (translation unit, architecture) and **0 PTX images**. That is not a
