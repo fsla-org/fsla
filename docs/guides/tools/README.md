@@ -14,12 +14,11 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`dev.py`](dev.md) | the one command that sets up, checks and describes a machine | a person, through its run targets | the dev config (`init`), each checkout's venv (`dev-env`) |
 | [`dev_config.py`](dev_config.md) | every machine-dependent value, read from one directory of JSON files | every tool here, the tests | — |
 | [`build_flags.py`](../building.md) | THE ONE SOURCE of the nvcc flag list | the graph (`bazel/flags.py`) | — |
 | `build_record.py` | the build record `_build_config.py`, rule 3 (every architecture a built one) and rule 5 (the vendored tree's pin) | the graph (`bazel/record.py`), `wheels.py` | the record |
 | `csrc_stamp.py` | the csrc content hash and the header that compiles it into the binary as the device stamp | the graph's stamp action, `tests/unit/test_build_stamp.py` | the stamp header |
-| [`toolchains.py`](toolchains.md) | each toolchain as a named record of the assembler a fatbin is built under | `dev.py`, the graph's flags and record (`bazel/flags.py`, `bazel/record.py`) | — |
+| [`toolchains.py`](toolchains.md) | each toolchain as a named record of the assembler a fatbin is built under | the graph's flags and record (`bazel/flags.py`, `bazel/record.py`) | — |
 | [`wheels.py`](wheels.md) | the graph's library of a clean commit, packaged as the pure-Python wheel and the binary plugin | a person, at a release (`bazel run //:wheels`) | the wheels |
 | `no_source_build.py` | `pyproject.toml`'s build backend, which refuses a source install by name | pip | — |
 | `host_abi.py` | the library's ABI: every symbol version `_C.abi3.so` needs, under the floors of torch's manylinux_2_28 build (glibc 2.28); the pinned GCC's version and sysroot are fsla-devtools' `host_toolchain_test` (`//tests:host_toolchain`) | the graph's `//tests:host_abi` | — |

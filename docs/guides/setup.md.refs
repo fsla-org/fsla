@@ -1,12 +1,11 @@
 {"python": "3.11"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "", "target": ".github/machine.json::tools"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/building.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/testing.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev.md"}
-{"pinned_at": "bd6595e99eae", "reviewed": true, "sha256": "66fa245d856d9716", "target": "docs/guides/tools/dev.md#action-hooks"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "4dde848e1611b356", "target": "docs/guides/tools/dev.md#action-hooks"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev_config.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/structure/self-contained.md"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/dev.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "f64e871376d582b0", "target": "tools/dev.py::DEV_TOOLS"}

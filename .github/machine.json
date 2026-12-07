@@ -1,0 +1,8 @@
+{
+  "hooks": "tools/git-hooks",
+  "tools": ["nsight_systems"],
+  "toolkit": {"pin": "cuda_toolkit", "label": "@cuda_tools//:bin/nvcc"},
+  "built": ".bazel/bin",
+  "checkout_packages": ["fsla"],
+  "env_packages": ["torch"]
+}

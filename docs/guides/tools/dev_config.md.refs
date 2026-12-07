@@ -2,9 +2,9 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/front_door.py"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "19f4aa996bdbb072", "target": "docs/guides/build-graph.md#compile"}
-{"pinned_at": "bd6595e99eae", "reviewed": true, "sha256": "446b7c17583c3843", "target": "docs/guides/setup.md#the-build-limit"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev.md"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "5315c3abb331db04", "target": "docs/guides/tools/dev_config.md#bootstrap"}
+{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "765e2f2e7e9249e3", "target": "docs/guides/tools/dev_config.md#bootstrap"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/structure/self-contained.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/dev_config.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "48f58e5655db92e8", "target": "tools/kernels.py::demangle"}
