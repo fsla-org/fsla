@@ -118,16 +118,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_bank_model",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:bank_model.py",
-    ],
-)
-
-cpu_test(
     name = "test_bench_provider",
     data = [
         "//fsla/engine:decode_step",
@@ -750,30 +740,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_intra_work",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:init",
-        "//fsla/ops:intra",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//csrc/fsla:intra_plan",
-        "//csrc/fsla:sources",
-        "//measure/floors:intra_work.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_kernel_list",
     data = [
         "//:pyproject.toml",
@@ -1091,72 +1057,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_produce_solve",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//measure/floors:produce_solve.py",
-        "//measure/floors:produce_work.py",
-        "//measure:__init__.py",
-        "//measure:cells/__init__.py",
-        "//measure:cells/layer.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_produce_work",
-    data = [
-        "//fsla/engine:decode_step",
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:carry_plan",
-        "//fsla/ops:decode",
-        "//fsla/ops:init",
-        "//fsla/ops:intra",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:factors",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:interface",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//measure/floors:produce_solve.py",
-        "//measure/floors:produce_work.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
-        "@warpline//:checker",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//:recorder",
-        "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
-    ],
-)
-
-cpu_test(
     name = "test_ratify_argv",
     data = [
         "@warpline//:checker",
@@ -1219,7 +1119,6 @@ cpu_test(
         "//:pyproject.toml",
         "//csrc/fsla:readout_plan",
         "//csrc/fsla/src/readout:sources",
-        "//measure/floors:readout_work.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],
@@ -1703,7 +1602,6 @@ test_suite(
         ":test_arm_subset",
         ":test_arm_switch",
         ":test_arm_units_generated",
-        ":test_bank_model",
         ":test_bench_provider",
         ":test_carry_plan",
         ":test_carry_plan_stamps",
@@ -1737,7 +1635,6 @@ test_suite(
         ":test_hardware_registry",
         ":test_inference_copy",
         ":test_interface",
-        ":test_intra_work",
         ":test_kernel_list",
         ":test_l2_grain",
         ":test_leaf_mass_decay_properties",
@@ -1755,8 +1652,6 @@ test_suite(
         ":test_produce_descriptor",
         ":test_produce_oracle_compare",
         ":test_produce_plan_facts",
-        ":test_produce_solve",
-        ":test_produce_work",
         ":test_ratify_argv",
         ":test_ratify_graph",
         ":test_readout",

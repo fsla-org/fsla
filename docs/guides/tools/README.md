@@ -42,7 +42,6 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 | tool | what it is | called by | writes |
 |---|---|---|---|
 | [`budgets.md`](../budgets.md) | the budget's method: an instruction budget by class, per MMA; a kernel's budget file is `tools/budgets/<kernel>.json` | a kernel's `:inspect` regions ([`floors.md`](../floors.md#a-kernels-measurements)) | — |
-| [`bank_model.py`](../bank-conflicts.md) | the shared-memory wavefronts a warp instruction costs, from its lanes' byte addresses (§30) | a person, before a GPU run | — |
 
 ## The oracle's own gates
 

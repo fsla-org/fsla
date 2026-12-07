@@ -1,13 +1,9 @@
 """THE WORK FUNCTIONS (docs/specs/kernels/work-function.md, docs/guides/floors.md#a-kernels-measurements): every kernel's
 `<name>_work.py`, `work(cell)`: a cell's facts to its `warpline-work/1` work, which warpline's floor prices. A kernel's `:floor`
-next to it (bazel/measurements.bzl's `kernel_measurements`) names its work function here (`<stem>_work:work`); the producer's
-solve passes (`produce_solve.py`) are written on its design cell by `:produce_passes`."""
+next to it (bazel/measurements.bzl's `kernel_measurements`) names its work function here (`<stem>_work:work`)."""
 
-load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_python//python:defs.bzl", "py_library")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:floor.bzl", "cell_facts")
-load("@fsla_env//:flags.bzl", "VENV")
 
 tree_part()
 
@@ -17,11 +13,6 @@ exports_files(
         "carry_plan_work.py",
         "carry_work.py",
         "decode_step_work.py",
-        "intra_work.py",
-        "prefill_work.py",
-        "produce_solve.py",
-        "produce_work.py",
-        "readout_work.py",
     ],
     visibility = ["//tests/unit:__pkg__"],
 )
@@ -30,30 +21,10 @@ py_library(
     name = "works",
     srcs = glob(["*_work.py"]),
     data = [
-        ":produce_passes",
         "//csrc/fsla:plan_tool",
         "//tools:budgets/carry_plan.json",
         "//tools:budgets/decode.json",
     ],
     imports = ["."],
     visibility = ["//visibility:public"],
-)
-
-#: the producer's design cell's facts, which its solve passes are written on
-write_file(
-    name = "produce_cell",
-    out = "produce.cell.json",
-    content = [json.encode(cell_facts("layer-alt-entmax1.5-256x256-T65536-h4"))],
-)
-
-genrule(
-    name = "produce_passes",
-    srcs = [
-        ":produce_cell",
-        "produce_solve.py",
-        "produce_work.py",
-    ],
-    outs = ["produce.passes.json"],
-    cmd = "$(execpath %s) $(execpath produce_solve.py) --cell $(execpath :produce_cell) --out $@" % VENV,
-    tools = [VENV],
 )

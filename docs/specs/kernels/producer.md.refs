@@ -3,5 +3,3 @@
 {"pinned_at": "7a31bfc10332", "reviewed": true, "sha256": "1119f90e2be44b68", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "003ff3ea56f81ba0", "target": "fsla/ops/produce.py::launch"}
 {"pinned_at": "dd3ebbcb3668", "reviewed": true, "sha256": "b579b1f90bfccae7", "target": "fsla/ops/produce.py::produce_prefill"}
-{"pinned_at": "139e8518df16", "reviewed": true, "sha256": "", "target": "measure/floors/produce_solve.py"}
-{"pinned_at": "59c478b38ec6", "reviewed": true, "sha256": "", "target": "measure/floors/produce_work.py"}

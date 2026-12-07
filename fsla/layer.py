@@ -363,11 +363,6 @@ class FSLA(nn.Module):
         v_W = self._v_copy(v_W, torch.bfloat16) if reads_copy(v_W) else self._value_rows(v_W.to(torch.bfloat16))
         return ProducerWeights(route_W=route_W, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=v_W)
 
-    @staticmethod
-    def _bf16(W: torch.Tensor, copy: InferenceCopy) -> torch.Tensor:
-        """A projection weight in bf16: the reused copy when no gradient flows, else the cast in the graph."""
-        return copy(W, torch.bfloat16) if reads_copy(W) else W.to(torch.bfloat16)
-
     def _prefill(self, x: torch.Tensor, state, decay):
         """THE PREFILL (docs/specs/interface/segments.md). A call the plan does not cut is one op call: the producer's one call
         and :func:`fsla.prefill`, which builds its own descriptor and workspace. Else the plan is made once
