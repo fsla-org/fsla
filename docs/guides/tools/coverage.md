@@ -1,4 +1,4 @@
-# `tools/lint/coverage.py` + `tools/coverage.json` — every kernel, every obligation
+# `tools/lint/coverage.py` + each kernel's `kernel_obligations` — every kernel, every obligation
 
 THE QUESTION A GATE CANNOT ASK OF ITSELF: which kernels does it cover? Each gate is written against the kernels its
 author had in mind, and the inventory that preceded this lint found most of the kernel gates had narrowed to one family
@@ -7,13 +7,14 @@ asks the question across all of them, and the ratchet makes the answer hold.
 
 ## <a id="declaration"></a>The declaration
 
-`tools/coverage.json` names every kernel the source defines ([`kernels.md`](kernels.md)) and, per OBLIGATION, how it is
-met:
+Each kernel the source defines ([`kernels.md`](kernels.md)) declares, beside itself, a `kernel_obligations` call in its source package's
+`BUILD.bazel` (`bazel/measurements.bzl`, next to `kernel_measurements`: the macro's parameters are the obligations, so one left out is Bazel's
+refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
 | `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) |
-| `sanitizer` | a row of `tools/sanitize_oracle.py`'s family table, present, whose test launches the kernel |
+| `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `budget` | a budget line in the kernel's budget file (`docs/rules/kernels/development-order.md`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
 | `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |
@@ -26,11 +27,11 @@ met:
 | `first_run` | `//tests:<tier>`, the `pytest_tier` whose Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
 | `layout` | the swizzle's round-trip test, `file::test` with `round_trip` in its name (docs/rules/kernels/memory-layout.md); exempt where the kernel has no shared-memory tile |
 
-An `owed` entry whose artifact exists (a sanitizer row of the kernel's family that launches a real test, its budget file, a unit or integration
+An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, its budget file, a unit or integration
 test file named for its family) is stale and a finding: the entry is replaced by the pointer, or says what the artifact lacks.
 
-A value is a POINTER (a file, or `file::test`, whose `def` must exist; a sanitizer row name; for `time`, `stored` and `floor`, a
-target of a source package whose BUILD.bazel calls `kernel_measurements`; for `manifest` and `stamps`, the root package's target), `{"exempt": reason}` -- a
+A value is a POINTER (a file, or `file::test`, whose `def` must exist; for `sanitizer`, `time`, `stored` and `floor`, a
+target of a source package whose BUILD.bazel calls `kernel_measurements` (for `sanitizer`, one that states `sanitize = [...]`); for `manifest` and `stamps`, the root package's target), `{"exempt": reason}` -- a
 stamp kernel has no budget -- or `{"owed": reason}`.
 
 <a id="warpline-setup"></a>**The warpline setup is five of them** (Blake, 2026-11-29: "each kernel, not just lab kernels, should
@@ -42,16 +43,13 @@ three that need a device are owed until a card has run and the data pin holds th
 
 ## <a id="findings"></a>The findings, and the ratchet
 
-One finding per UNDECLARED gap: a kernel the declaration does not name (at the kernel's own `file:line`), a declared
-kernel the source no longer defines, an obligation left blank, a pointer that resolves to nothing -- a deleted test,
-a renamed test in a sanitizer row, a budget file that is gone, a kernel's measurements that are not declared --, an `owed` entry of a
+One finding per UNDECLARED gap: a kernel no `kernel_obligations` names (at the kernel's own `file:line`), a declared
+kernel the source no longer defines, a pointer that resolves to nothing -- a deleted test,
+a `:sanitize` its package does not declare, a budget file that is gone, a kernel's measurements that are not declared --, an `owed` entry of a
 `NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
 does which the declaration does not point at the tree's own library. `tools/lint/ratchet.py coverage` gates them, so a new kernel fails the gate until it is declared and a
 pointer that breaks fails it. OWED entries are the backlog: printed with their reasons and counted, never findings,
 because a new kernel necessarily lands owing (no budget yet) and each owed line is a
 reviewed line of the declaration. Paying one replaces it with a pointer.
 
-The first run found one pointer that had already broken: the sanitizer's decode row named a test the work queue's
-commit had renamed, so the lane would have failed to launch its cell.
-
-The lint reads the sanitizer table by AST and imports nothing of fsla's, so it runs where the other commit hooks run.
+The lint reads the `kernel_obligations` calls and the macro's parameters by AST and imports nothing of fsla's, so it runs where the other commit hooks run.

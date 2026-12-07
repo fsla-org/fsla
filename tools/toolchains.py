@@ -1,4 +1,4 @@
-"""THE TOOLCHAIN: the exact assembler, disassemblers and sanitizer a fatbin is built and read under -- fsla-devtools'
+"""THE TOOLCHAIN: the exact assembler and disassemblers a fatbin is built and read under -- fsla-devtools'
 CUDA toolkit pin (`pins/cuda_toolkit_pin.json`, `@fsla_devtools//pins:cuda_toolkit_pin.json`), whose `version_texts`
 are each tool's whole `--version` output, `cuda_major` the CUDA release torch must be built for and `torch_index` the
 index that serves it. The build takes no toolchain parameter: rule 1 holds the graph's tools to the pin byte for byte
@@ -26,8 +26,6 @@ class Toolchain:
     name: str
     ptxas: str
     readers: tuple[tuple[str, str], ...]
-    #: compute-sanitizer's whole `--version` text: the sanitizer lane reads a binary with the toolkit that built it
-    sanitizer: str
     cuda_major: int
     torch_index: str
 
@@ -41,7 +39,7 @@ def of_pin(pin: dict) -> Toolchain:
     texts = pin["version_texts"]
     return Toolchain(name=f"cu{pin['cuda_major']}", ptxas=normalize(texts["ptxas"]),
                      readers=tuple(sorted((tool, normalize(texts[tool])) for tool in READERS)),
-                     sanitizer=normalize(texts["compute-sanitizer"]), cuda_major=pin["cuda_major"],
+                     cuda_major=pin["cuda_major"],
                      torch_index=pin["torch_index"])
 
 

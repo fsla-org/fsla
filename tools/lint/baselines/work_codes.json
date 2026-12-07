@@ -234,24 +234,6 @@
    "message": "names the work code 'K46'",
    "line_sha256": "e66b21ab56e3a671",
    "count": 1
-  },
-  {
-   "path": "tools/sanitize_oracle.py",
-   "message": "names the work code 'K39'",
-   "line_sha256": "6cbe638aaff87b66",
-   "count": 1
-  },
-  {
-   "path": "tools/sanitize_oracle.py",
-   "message": "names the work code 'K47'",
-   "line_sha256": "1be500190fc544e6",
-   "count": 1
-  },
-  {
-   "path": "tools/sanitize_oracle.py",
-   "message": "names the work code 'K47'",
-   "line_sha256": "4d53f395a6dbb674",
-   "count": 1
   }
  ]
 }

@@ -78,7 +78,7 @@ install or `pytest`, or makes a temporary directory a build would stage in (`tem
 that runs a tool; `mktemp -d`): a Python call of `subprocess`/`os`/`asyncio` or a tool's own runner (`run`, `_run`, `sh`) whose command is
 a list or shell string headed by the tool, a shell command word, a `genrule`'s `cmd`. A tool named in a comment, a docstring or a string no call runs
 is text and passes. There is no baseline: `ALLOWLIST` holds one entry a call site (file, function, tool), each citing the graph rule whose action runs
-it or the clause of `docs/rules/build/graph-only.md` that keeps it outside ((a) the sanitizer lane's pair, (b) what runs on a rented box), with its words quoted; an entry that matches no site fails, so the list is the sites. A new step belongs in a
+it or the clause of `docs/rules/build/graph-only.md` that keeps it outside ((a) what runs on a rented box), with its words quoted; an entry that matches no site fails, so the list is the sites. A new step belongs in a
 graph rule; `GRAPH_OVERRIDE` is the hook's exception for a typed command, never the lint's.
 
 <a id="ratchets"></a>
@@ -107,14 +107,14 @@ tell a real finding from a false one, so a human decides each, and the decision 
 
 | lint | baseline (2026-09-14) | what burns it down |
 |---|---|---|
-| `work_codes.py` | 558; 75 (2026-11-28) | prose: the test and tool docstrings |
+| `lint_standards.check_no_campaign_work_codes` (`ratchet.py work_codes`) | 558; 75 (2026-11-28) | prose: the test and tool docstrings |
 | `constant_parameters.py` | 134; 63 (2026-09-29) | a ruling per finding: inline the constant, or mark the parameter `reserved:` with its reason. The tests count as callers of the public surface (the names `fsla` exports), and a constructor's parameters are keyed by its class -- keyed `__init__`, they matched no call and every class shared one key, which filed 17 exercised options as dead. Callers outside the tree and positional calls are invisible, so it over-reports |
 | `run_vulture.sh` | 60 | a ruling per finding: delete the dead code, or whitelist a demonstrated dynamic use (name-dispatched methods, fixtures, a library's reads) |
 | `device_discipline.py` | `strong_types` 1 (2026-12-02: the atoms' `SmemAddr` alias, a carry-wide design change); `inline_ptx`, `launch_bounds`, `warp_primitives`, `named_tiles` and `index_at_entry` are hard, at zero | each kernel's conversion to the rules: [the device-discipline lints](#device-discipline) |
 | `drift_guards.py` | 0 (2026-11-28) | nothing: the table below is the inventory at 2026-09-14; the baseline is empty |
 | `facts_in_template.py` | 38 over 3 rules (2026-11-28) | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
 | `r9_enforcement.py` | 0 (2026-11-28) | nothing: no `switch` on a runtime value stands in a device function |
-| `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel not in `tools/coverage.json`, a pointer to nothing); the owed obligations -- budgets, phase ledgers, sanitizer rows and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
+| `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel no `kernel_obligations` names, a pointer to nothing); the owed obligations -- budgets, phase ledgers, sanitizers and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
 | `burst_tier.py` | 0 (2026-11-09) | `docs/guides/ilp.md`: an MMA issued outside a `//: @burst` function or a vote, sync, barrier, `while`, data `if` or `unroll 1` inside one, over every device function (a `static` or `__host__` one among them); `//: @burst-exempt <reason>` names a debt (the dense fold's and the dense readout's loops over a chunk's slots, `steps_dense`, `read_dense`, `dense_den`). It reads only a function that issues an MMA itself: a loop above a burst function that hand-rolls what `Burst` units do is a debt it cannot see, named on that kernel's page (owed with the kernel) |
 
 <a id="device-discipline"></a>
@@ -318,7 +318,7 @@ bazel test --config=gate //...      # the whole roster: every check the gate run
 bazel test //:lints                 # the checks over files alone
 
 bazel test //:ratchet_work_codes    # a ratchet's gate
-bazel run //tools/lint:work_codes   # the lint alone: its inventory
+bazel run //tools/lint:ratchet -- work_codes   # the lint alone: its inventory
 bazel run //tools/lint:drift_guards
 bazel run //tools/lint:constant_parameters
 bazel run //tools/lint:r9_enforcement

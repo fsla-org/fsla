@@ -441,10 +441,6 @@ _CUDA_UNIT = rule(
     "bazel/cuda.bzl `cuda_unit`, whose action is this script",
     "THE GRAPH'S CUDA COMPILE ACTION (`bazel/cuda.bzl`'s `cuda_unit`)",
 )
-_SANITIZER = clause(
-    "a",
-    "THE SANITIZER LANE'S PAIR: the lane is the graph's target (`//tests:sanitizer`, which hands the tool the toolkit's own",
-)
 _ORACLE_TIER = rule(
     "//measure:oracle_tier (`instrument`), a device action its store target `//measure:store_oracle_tier` records",
     "THE ORACLE TIER ON THE DEVICE (`oracle_tier.py`)",
@@ -455,9 +451,6 @@ _ORACLE_TIER = rule(
 ALLOWLIST: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("bazel/cuda_compile.py", "main", "nvcc"): _CUDA_UNIT,
     ("bazel/cuda_compile.py", "main", "temporary directory"): _CUDA_UNIT,
-    ("tools/sanitize_oracle.py", "main", "compute-sanitizer"): _SANITIZER,
-    ("tools/sanitize_oracle.py", "run_one", "compute-sanitizer"): _SANITIZER,
-    ("tools/sanitize_oracle.py", "run_absent", "pytest"): _SANITIZER,
     ("measure/oracle_tier.py", "tier", "pytest"): _ORACLE_TIER,
     ("measure/oracle_tier.py", "tier", "temporary directory"): _ORACLE_TIER,
     ("tools/wheels.py", "check", "pip install"): rule(

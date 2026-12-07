@@ -8,7 +8,7 @@ enforced-by: //:ratchet_coverage (the oracle, unit, integration and sanitizer po
 ---
 ## Good
 
-A component lands with its unit test, its oracle cells and its row in the sanitizer lane.
+A component lands with its unit test, its oracle cells and its `:sanitize` tests.
 
 ## Bad
 

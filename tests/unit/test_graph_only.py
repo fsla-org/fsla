@@ -24,7 +24,7 @@ def run(command):
     ("nvdisasm f.cubin", "//:static_manifest"),
     ("ncu --metric m ./x", "//csrc/fsla/src/<kernel>:inspect"),
     ("nsys profile ./x", "//csrc/fsla/src/<kernel>:time"),
-    ("compute-sanitizer ./x", "//tests:sanitizer"),
+    ("compute-sanitizer ./x", "//csrc/fsla/src/<kernel>:sanitize"),
     ("cmake -B build", "//:library"),
     ("cd build && make -j8", "//:library"),
     ("ninja -C build", "//:library"),
@@ -53,7 +53,7 @@ def test_a_toolchain_or_install_command_is_refused_with_its_target(command, targ
 @pytest.mark.parametrize("command", [
     "bazel run //tools:kernels -- nvcc",
     "bazel build //csrc/fsla/src/carry_plan:inspect",
-    "bazelisk test //tests:sanitizer -- nvcc",
+    "bazelisk test //csrc/fsla/src/carry_plan:sanitize -- nvcc",
     'echo "nvcc is a compiler"',
     "git log | grep nvcc",
     "grep -rn 'pip install' docs",

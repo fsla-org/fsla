@@ -4,14 +4,15 @@
 """THE COVERAGE GATE: every kernel the source defines meets every obligation, or says why not. Gated by
 `tools/lint/ratchet.py coverage`.
 
-`tools/kernels.py` derives the kernels; `tools/coverage.json` declares, per kernel and obligation, the artifact that
-meets it, an exemption with its reason, or an owed entry with its reason. The FINDINGS (the ratchet gates them) are
-the gaps nobody declared:
+`tools/kernels.py` derives the kernels; each kernel's package declares, beside the kernel, a `kernel_obligations` call
+(bazel/measurements.bzl: per obligation the artifact that meets it, an exemption with its reason, or an owed entry with its
+reason), which this lint reads from the BUILD file by AST. The FINDINGS (the ratchet gates them) are the gaps nobody declared:
 
 - a kernel the declaration does not name: a kernel lands declared, never silently uncovered;
-- a pointer to nothing (a deleted test, a renamed sanitizer row, a `file::test` whose test is gone);
-- an obligation left blank, a declared kernel the source no longer defines;
-- an `owed` entry whose artifact exists (a sanitizer row, a budget file, a unit or integration test file of the kernel's
+- a pointer to nothing (a deleted test, a `:sanitize` its package does not declare, a `file::test` whose test is gone);
+- a declared kernel the source no longer defines (an obligation a call leaves out is Bazel's refusal of the call);
+- an `owed` entry whose artifact exists (a package's `:sanitize`, a budget file, a unit or integration test file of the
+  kernel's
   family): a stale backlog line, which stands forever unless the gate refuses it;
 - a pointer of the test obligations of docs/rules/kernels/testing.md and memory-layout.md that is not of its kind: a `unit`
   test outside `tests/unit`, an `integration` test outside `tests/integration`, a `layout` test whose name is no round trip, a
@@ -22,7 +23,7 @@ the gaps nobody declared:
   that the declaration does not point at.
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
-owing (no budget yet, no sanitizer row, no stored run), and each owed line is a reviewed line
+owing (no budget yet, no sanitizer, no stored run), and each owed line is a reviewed line
 of the declaration.
 
 Usage:
@@ -33,7 +34,6 @@ Docs: docs/guides/tools/coverage.md
 from __future__ import annotations
 
 import ast
-import json
 import re
 import sys
 from pathlib import Path
@@ -42,22 +42,32 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import kernels  # noqa: E402 -- path insert must precede this import
 
-DECLARATION = ROOT / "tools" / "coverage.json"
-SANITIZER = ROOT / "tools" / "sanitize_oracle.py"
-REL = DECLARATION.relative_to(ROOT)
+#: THE KERNELS' DECLARATIONS: `kernel_obligations` calls in the BUILD files of the kernels' source packages, and the macro
+#: whose
+#: signature names the obligations
+SOURCES = "csrc/fsla/src"
+MACROS = ROOT / "bazel" / "measurements.bzl"
+CALL = "kernel_obligations"
 
 
-def sanitizer_rows(path: Path = SANITIZER) -> dict[str, tuple[str, bool]]:
-    """`{row: (test node, present)}` off `_FAMILIES`, read by AST so the lint imports nothing of the tool's."""
-    tree = ast.parse(path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "_FAMILIES" for t in node.targets):
-            rows = {}
-            for key, call in zip(node.value.keys, node.value.values):
-                kw = {k.arg: ast.literal_eval(k.value) for k in call.keywords if k.arg in ("test", "present")}
-                rows[ast.literal_eval(key)] = (kw["test"], kw["present"])
-            return rows
-    raise SystemExit(f"coverage: {path.relative_to(ROOT)} has no `_FAMILIES` table to read")
+def obligations(path: Path = MACROS) -> tuple[str, ...]:
+    """The obligations a kernel meets: the parameters of `kernel_obligations` after the kernel's name, read by AST."""
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.FunctionDef) and node.name == CALL:
+            return tuple(a.arg for a in node.args.args[1:])
+    raise SystemExit(f"coverage: {path.relative_to(ROOT)} defines no `{CALL}`")
+
+
+def declarations() -> dict[str, tuple[dict, str]]:
+    """`{kernel: (its obligations, "<BUILD file>:<line>")}` off every `kernel_obligations` call of the source packages' BUILD
+    files, the arguments literals read by AST."""
+    found: dict[str, tuple[dict, str]] = {}
+    for build in sorted((ROOT / SOURCES).glob("*/BUILD.bazel")):
+        for node in ast.walk(ast.parse(build.read_text())):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == CALL:
+                entry = {k.arg: ast.literal_eval(k.value) for k in node.keywords}
+                found[entry.pop("kernel")] = (entry, f"{build.relative_to(ROOT)}:{node.lineno}")
+    return found
 
 
 def test_node_exists(node: str) -> bool:
@@ -70,9 +80,6 @@ def test_node_exists(node: str) -> bool:
                                  re.M) is not None
 
 
-#: THE KERNELS' SOURCE: a kernel's measurements live next to it (bazel/measurements.bzl's `kernel_measurements` in
-#: `csrc/fsla/src/<package>/BUILD.bazel`: its `:time`, `:inspect` and `:floor`)
-SOURCES = "csrc/fsla/src"
 #: THE OBLIGATIONS A KERNEL LANDS WITH: no `owed` entry, a pointer or an exemption with its reason (warpline's setup, Blake
 #: 2026-11-29: "each kernel, not just lab kernels, should have warpline setup")
 NEVER_OWED = ("manifest", "stamps")
@@ -91,10 +98,13 @@ STAMP_FIELD = "stamp"
 
 def measured(label: str, target: str, workspace: str = "") -> bool:
     """`label` is `<workspace>//csrc/fsla/src/<package>:<target>` of a package whose BUILD.bazel declares its kernel's
-    measurements (a `kernel_measurements(` call, which makes `:time`, `:inspect` and `:floor`)."""
+    measurements (a `kernel_measurements(` call, which makes `:time`, `:inspect` and `:floor`, and `:sanitize` when it
+    states the tests to sanitize)."""
     found = re.fullmatch(rf"{re.escape(workspace)}//{SOURCES}/([\w/-]+):{re.escape(target)}", label)
     build = ROOT / SOURCES / found.group(1) / "BUILD.bazel" if found else None
-    return build is not None and build.is_file() and "kernel_measurements(" in build.read_text()
+    if build is None or not build.is_file() or "kernel_measurements(" not in build.read_text():
+        return False
+    return target != "sanitize" or re.search(r"\bsanitize = \[\s*[\"#]", build.read_text()) is not None
 
 
 def root_target_exists(label: str) -> bool:
@@ -137,27 +147,21 @@ def line_of(text: str, kernel: str) -> int:
 
 
 def findings() -> list[str]:
-    text = DECLARATION.read_text()
-    blob = json.loads(text)
-    obligations, declared = blob["obligations"], blob["kernels"]
+    declared, wanted = declarations(), obligations()
     source = {k.name: k for k in kernels.kernels()}
-    out = [f"{k.where()}: `{name}` ({k.family}) is not declared in {REL} -- declare how it meets {sorted(obligations)}"
-           for name, k in sorted(source.items()) if name not in declared]
-
-    rows = {"sanitizer": sanitizer_rows()}
-    for name, entry in sorted(declared.items()):
-        at = f"{REL}:{line_of(text, name)}"
+    out = [f"{k.where()}: `{name}` ({k.family}) is not declared -- a `{CALL}` beside it in its package's BUILD.bazel "
+           f"states how it meets {list(wanted)}" for name, k in sorted(source.items()) if name not in declared]
+    for name, (entry, at) in sorted(declared.items()):
         if name not in source:
             out.append(f"{at}: `{name}` is declared but no source defines it -- stale")
             continue
-        for obligation in sorted(obligations):
-            out += _check(name, obligation, entry.get(obligation), at, rows, source[name].family)
-        out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation"
-                for extra in sorted(set(entry) - set(obligations))]
-    pointed = {name for name, entry in declared.items() if entry.get("stamps") == STAMPED_ARMS}
+        for obligation in wanted:
+            out += _check(name, obligation, entry.get(obligation), at, source[name].family)
+        out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation" for extra in sorted(set(entry) - set(wanted))]
+    pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()
     out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose declarations declare its stamped arm's stamps "
-            f"(`{CLOCK_RULE}`), that {REL} does not point at `{STAMPED_ARMS}`"
+            f"(`{CLOCK_RULE}`), that its `{CALL}` does not point at `{STAMPED_ARMS}`"
             for name, k in sorted(source.items()) if k.family in stamped and name not in pointed]
     return out
 
@@ -177,16 +181,14 @@ def tier_exists(label: str) -> bool:
 TEST_KINDS = {"unit": ("tests/unit/", ""), "integration": ("tests/integration/", ""), "layout": ("tests/", "round_trip")}
 
 
-def stale_owed(name: str, obligation: str, family: str, rows=None) -> str | None:
-    """Why an `owed` obligation is stale -- its artifact exists -- or None: a sanitizer row of the kernel's family that
-    launches a real test, its budget file, a unit or integration test file named for its family (a family `common` holds the
+def stale_owed(name: str, obligation: str, family: str) -> str | None:
+    """Why an `owed` obligation is stale -- its artifact exists -- or None: the `:sanitize` of the kernel's package, its budget
+    file, a unit or integration test file named for its family (a family `common` holds the
     shared kernels and has none)."""
     if family == "common":
         return None
-    if obligation == "sanitizer":
-        for row, (test, present) in (rows or {"sanitizer": sanitizer_rows()})["sanitizer"].items():
-            if row in (family, f"{family}_call") and present and test_node_exists(test):
-                return f"the sanitizer row `{row}` exists and launches {test.split('::')[0]}"
+    if obligation == "sanitizer" and measured(f"//{SOURCES}/{family}:sanitize", "sanitize"):
+        return f"//{SOURCES}/{family}:sanitize exists"
     if obligation == "budget" and (ROOT / "tools" / "budgets" / f"{family}.json").is_file():
         return f"tools/budgets/{family}.json exists"
     #: a family's own kernel (`<family>_kernel`): a family's stamp kernel is not covered by the tests named for the family
@@ -197,13 +199,13 @@ def stale_owed(name: str, obligation: str, family: str, rows=None) -> str | None
     return None
 
 
-def _check(name: str, obligation: str, value, at: str, rows, family: str = "") -> list[str]:  #: reserved: tests
+def _check(name: str, obligation: str, value, at: str, family: str = "") -> list[str]:  #: reserved: tests
     """The findings of one kernel's one obligation: none when it is owed (and not stale), exempt, or a pointer that
     resolves."""
     if value is None:
         return [f"{at}: `{name}` declares nothing for `{obligation}`"]
     if isinstance(value, dict) and "owed" in value:
-        why = stale_owed(name, obligation, family, rows)
+        why = stale_owed(name, obligation, family)
         if why:
             return [f"{at}: `{name}` owes `{obligation}`, but {why}: point at it, or say what it lacks"]
     if isinstance(value, dict) and "owed" in value and obligation in NEVER_OWED:
@@ -211,7 +213,7 @@ def _check(name: str, obligation: str, value, at: str, rows, family: str = "") -
     if isinstance(value, dict) and ("owed" in value or value.get("exempt")):
         return []
     if obligation in SETUP:
-        return _setup(name, obligation, value, at, rows, family)
+        return _setup(name, obligation, value, at, family)
     if obligation == "first_run":
         if isinstance(value, str) and tier_exists(value):
             return []
@@ -233,12 +235,12 @@ def _check(name: str, obligation: str, value, at: str, rows, family: str = "") -
         return [f"{at}: `{name}`'s floor points at {value!r}, which is no kernel's `:floor` (`//{SOURCES}/<package>:floor`, "
                 "a package declaring `kernel_measurements`)"]
     if obligation == "sanitizer":
-        row = rows["sanitizer"].get(value)
-        if row is None:
-            return [f"{at}: `{name}`'s sanitizer row `{value}` is not in tools/sanitize_oracle.py"]
-        if not row[1] or not test_node_exists(row[0]):
-            return [f"{at}: `{name}`'s sanitizer row `{value}` launches nothing (present={row[1]}, test {row[0]!r})"]
-        return []
+        #: THE SANITIZER'S POINTER IS THE KERNEL'S `:sanitize`, next to it: a package whose `kernel_measurements` states
+        #: the tests
+        if isinstance(value, str) and measured(value, "sanitize"):
+            return []
+        return [f"{at}: `{name}`'s sanitizer points at {value!r}, which is no kernel's `:sanitize` "
+                f"(`//{SOURCES}/<package>:sanitize`, a package whose `kernel_measurements` states the tests to sanitize)"]
     if not isinstance(value, str) or not test_node_exists(value):
         return [f"{at}: `{name}`'s `{obligation}` points at {value!r}, which does not exist"]
     return []
@@ -248,7 +250,7 @@ def _check(name: str, obligation: str, value, at: str, rows, family: str = "") -
 SETUP = ("manifest", "stamps", "time", "stored")
 
 
-def _setup(name: str, obligation: str, value, at: str, rows, family: str = "") -> list[str]:
+def _setup(name: str, obligation: str, value, at: str, family: str = "") -> list[str]:
     """The findings of a kernel's pointer for one obligation of its warpline setup: none when it resolves."""
     if obligation == "manifest":
         #: THE STATIC MANIFEST (docs/guides/ptxas-signatures.md): every kernel of the source is a presence of the SASS
@@ -283,8 +285,7 @@ def _setup(name: str, obligation: str, value, at: str, rows, family: str = "") -
 
 def owed() -> list[str]:
     """Every owed obligation, with its reason: the backlog."""
-    blob = json.loads(DECLARATION.read_text())
-    return [f"{name}: {obligation} -- {value['owed']}" for name, entry in sorted(blob["kernels"].items())
+    return [f"{name}: {obligation} -- {value['owed']}" for name, (entry, _) in sorted(declarations().items())
             for obligation, value in sorted(entry.items()) if isinstance(value, dict) and "owed" in value]
 
 

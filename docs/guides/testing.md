@@ -296,12 +296,12 @@ every other action (the worker's entrypoint takes it), and its dev config is an 
 device tier runs on a card's worker on every provider (the desk's cards, a box, Modal): its step's entrypoint takes the
 host agent's GPU lock of its card beside every other holder -- shared for a correctness run, exclusive where its needs
 ask the card to itself (`gpu_exclusive`) -- and the quiet lock shared, so none runs beside a quiet measurement
-(`host_quiet`). `tools/sanitize_oracle.py` is such a test's program, and takes no lock either. A device tier reads no
+(`host_quiet`). A device tier reads no
 path of the checkout.
 
 **A device tier declares what it needs, never where** (`needs`, fsla-devtools' README.md#gpu-routing): the build's
 architecture, `sm_90a` (`tests/BUILD.bazel`'s `_DEVICE_NEEDS`, from `BUILT_ARCHS`), for `unit_cuda`, `oracle`,
-`integration` and the sanitizer lane. Each runs on the first of the machine's execution
+`integration` and a kernel's sanitizer lane. Each runs on the first of the machine's execution
 platforms that has it: this machine's own device (`machine.devices`) first, then a remote GPU pool the dev config declares
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
@@ -365,22 +365,19 @@ publication read before its join, an inner join standing in for an outer one, a 
 
 ### The sanitizer lane
 
-`bazel test //tests:sanitizer` runs `tools/sanitize_oracle.py`, passing it the toolkit's own `compute-sanitizer`
-(`@cuda_tools`, the release the library is built by; the script refuses any whose `--version` is not the toolchain
-record's `sanitizer`, and takes none from PATH) and the built library's extension (`//:library`'s `_C.abi3.so`, an
-input, whose toolchain the script holds to the pin's, and which it refuses to run without: never the checkout's
-`.bazel/bin`, which a remote executor's input root has not) over ONE named oracle cell per family (the carry's whole call, the planning launch's design cell with one writer, the decode step's, the producer's launch), each pair in its own process;
-a family declared ABSENT (a kernel not built on this line) runs its cell bare and must still
-fail, so the row flips the day its kernel lands,
-with a timeout, its worker holding the card's GPU lock; `--test_arg=--tool --test_arg=racecheck` or `--family` narrows or widens it. It is
-`manual`: no suite holds it. It declares a large memory need (`memory_gb = 4`, its `EstimatedMemory`: an estimate until
-its first run's peak is read), which the router places on and the card's worker holds against its part of the
-machine's memory budget, so the lane runs beside only what fits.
+A kernel's `:sanitize` (`bazel test //csrc/fsla/src/<kernel>:sanitize`, declared beside it by `kernel_measurements(sanitize = [...])`,
+bazel/measurements.bzl) runs fsla-devtools' sanitizer primitive (`fsla_devtools.sanitize`, `device_sanitize`) over the tests the kernel
+names, each (test, tool) pair in its own process under a kill timeout, with the toolkit's own `compute-sanitizer` (`@cuda_tools`, the
+release the library is built by; the primitive refuses any whose `--version` is not the toolkit pin's, and takes none from PATH), its
+worker holding the card's GPU lock. A kernel with no such test declares its exemption in its `kernel_obligations`
+([`coverage.md`](tools/coverage.md)). The lane is `manual`: no suite holds it. It declares a large memory need (`memory_gb = 4`, its
+`EstimatedMemory`: an estimate until its first run's peak is read), which the router places on and the card's worker holds against its
+part of the machine's memory budget, so the lane runs beside only what fits.
 It runs **when a component lands, before a census, and on a schedule, never per commit**
-(`docs/rules/testing/sanitizer.md`) — the tools cost one to two orders of magnitude, and a gate that takes an hour
-gets disabled — with `--error-exitcode=1`, an explicit skip-list whose entries carry their
-reason, and an `ASSERTED` table for an adjudicated idiom that still runs and passes only if every record is that idiom.
-Both are empty, which is the standard.
+(`docs/rules/testing/sanitizer.md`) -- the tools cost one to two orders of magnitude, and a gate that takes an hour
+gets disabled -- with `--error-exitcode=1`, and the kernel's exceptions declared beside it (`sanitize_exceptions`): `allowed_api`
+(below) and `asserted`, an adjudicated idiom that still runs and passes only if every record is that idiom. Both are empty, which is
+the standard.
 
 **It reads the whole report and classifies each record.** compute-sanitizer prints one record a finding and an
 `ERROR SUMMARY: N errors`; a passing test can still carry errors, and the lane keeps the whole report, never its tail.
@@ -388,12 +385,11 @@ A record is one of two classes. A **kernel error** (an invalid or misaligned acc
 read, a race) is refused, whatever else the report holds. A **CUDA API-call error** (`Program hit <error> (error N) due
 to "..." on CUDA [Driver] API call to <call>`, and the `CUDA API Error:` diagnostics that ride with one: a probe's error
 return from torch's startup, a runtime's feature query, an entry-point lookup) touches no memory a kernel reads or writes,
-and is **decided by rule, never silently**: `ALLOWED_API_ERRORS` in `tools/sanitize_oracle.py` is the allow-list, each
+and is **decided by rule, never silently**: the kernel's `allowed_api` is the allow-list, each
 entry one (error name, call) pair with the reason it is not a finding (which probe returns it, and why its result is
 handled). An allowed error passes and is printed with its reason; one not on the list fails its pair, printed by name with
 the whole report, until a reason is written or the call is fixed. A report whose `ERROR SUMMARY` counts records the lane
-did not parse is refused as unparsed. The list is empty until a measured run names the producer's and the decode step's
-three errors each (T288).
+did not parse is refused as unparsed.
 
 **RACECHECK IS DEFERRED for every kernel** (Blake, 2026-10-01). The lane runs synccheck and initcheck by default;
 racecheck runs only by an explicit `--tool racecheck`, and nothing waits on it: it does not finish on the mbarrier

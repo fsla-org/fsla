@@ -5,7 +5,7 @@ load("//bazel:arms.bzl", "ARM_FAMILIES")
 load(
     "@fsla_devtools//bazel:defs.bzl",
     _checkout_test = "checkout_test",
-    _device_lane = "device_lane",
+    _device_sanitize = "device_sanitize",
     _device_session = "device_session",
     _diff_side = "diff_side",
     _docrefs_test = "docrefs_test",
@@ -127,7 +127,13 @@ def pytest_tier(name, needs = [], **kwargs):
     and a machine none of whose platforms has it skips it."""
     _pytest_tier(name = name, venv = VENV, needs = needs, **(_TIER_TOOLKIT | (_DEVICE if needs else {}) | kwargs))
 
-def device_lane(name, cmd, needs, **kwargs):
-    """A device lane: a command over the tree and the library on a device, as a device tier runs (routed by its `needs`,
-    keyed on its platform), never part of a suite a commit runs (`manual`)."""
-    _device_lane(name = name, cmd = cmd, venv = VENV, needs = needs, **(_TIER_TOOLKIT | _DEVICE | kwargs))
+def device_sanitize(name, **kwargs):
+    """A kernel's sanitizer lane (fsla-devtools' `device_sanitize`): the pinned toolkit's own compute-sanitizer, held to the
+    toolkit pin's version text."""
+    _device_sanitize(
+        name = name,
+        venv = VENV,
+        sanitizer = Label("@cuda_tools//:compute_sanitizer"),
+        pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json"),
+        **(_TIER_TOOLKIT | _DEVICE | kwargs)
+    )
