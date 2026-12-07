@@ -37,7 +37,6 @@ tree_part()
     name = name,
     tool = "tools/%s.py" % name,
 ) for name in [
-    "bank_model",
     "kernels",
     "py_targets",
     "supported",

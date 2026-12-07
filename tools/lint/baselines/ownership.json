@@ -206,30 +206,6 @@
    "count": 1
   },
   {
-   "path": "measure/floors/prefill_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "b9a10753c2a3d331",
-   "count": 1
-  },
-  {
-   "path": "measure/floors/prefill_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "c1cb21b5cc4dbf29",
-   "count": 1
-  },
-  {
-   "path": "measure/floors/produce_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "c1cb21b5cc4dbf29",
-   "count": 1
-  },
-  {
-   "path": "measure/floors/produce_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "fd80a9f9b265adcc",
-   "count": 1
-  },
-  {
    "path": "tests/unit/test_graph_only.py",
    "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "63cf8390e232fd66",
@@ -257,18 +233,6 @@
    "path": "tests/unit/test_graph_only.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "aa0456e8c31c9d2e",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_produce_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "7ee6bc48758d15d2",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_produce_work.py",
-   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
-   "line_sha256": "e0a7810a43179ddc",
    "count": 1
   },
   {
