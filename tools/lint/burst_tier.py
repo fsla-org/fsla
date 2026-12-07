@@ -2,7 +2,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE BURST TIER LINT (docs/guides/ilp.md: decide coarsely, burst statically). Gated by
-`tools/lint/ratchet.py burst_tier`.
+`//:ratchet_burst_tier`.
 
 A function that issues an MMA belongs to the burst tier and says so: a `//: @burst` line in its
 declaration block (the `//:` comments directly above its signature). A burst function contains

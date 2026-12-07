@@ -35,7 +35,7 @@ results mount) the one host directory it writes.
 | the lints' analyzer | clang-tidy at fsla-devtools' `pins/clang_tidy_pin.json`'s wheel, by the wheel's digest (`@clang_tidy`) | the shared repository cache |
 | the profiler | Nsight Compute at fsla-devtools' `pins/nsight_compute_pin.json`'s archive, by its digest (`@nsight_compute`: its CLI's target directory and section files), an input of every profiled run (a kernel's `:inspect`) | the shared repository cache |
 | the pinned toolkit, the one CUDA toolkit (the graph's compile takes nvcc, its headers and the runtime from it) | fsla-devtools' `pins/cuda_toolkit_pin.json`: NVIDIA's redistributable manifest by its digest, every component it names unpacked into one tree, `@cuda_tools` -- what the compile reads and every tool too, through `dev_config.cuda_home()` (`tests/unit/test_cuda_toolkit_pin.py` holds the manifest and the declared toolchain to the pin): the disassemblers the SASS gate reads with (cuobjdump, nvdisasm), compute-sanitizer (the sanitizer lane's) and the whole toolkit the test tiers hand their tests (`FSLA_CUDA_HOME`); beside it cuRAND's headers, the graph's alone (clang's CUDA front end includes one) | the shared repository cache |
-| the host C++ toolchain, the one C++ toolchain (every rules_cc action's, and nvcc's host compiler, `-ccbin`) | PyTorch's own: the gcc-toolset of its CUDA 13 manylinux_2_28 builder (GCC 13.3.1 and binutils 2.40) on that builder's AlmaLinux 8 sysroot (glibc 2.28, the floor torch's wheels are built to; the toolset's libstdc++ links the system's GCC 8 `libstdc++.so.6` and the newer symbols statically), fsla-devtools' `host_toolchain` tag over `pins/host_toolchain_pin.json`'s RPMs by digest (`MODULE.bazel`), registered as the C++ toolchain; rules_cc never detects the machine's compiler (`.bazelrc`'s `BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`); its files key every compile whole; `//tests:host_abi` reads its version and sysroot through a probe it compiled and holds every symbol version `_C.abi3.so` needs to its floor (torch's `manylinux_2_28`: glibc 2.28, `GLIBCXX_3.4.25`) | the shared repository cache |
+| the host C++ toolchain, the one C++ toolchain (every rules_cc action's, and nvcc's host compiler, `-ccbin`) | PyTorch's own: the gcc-toolset of its CUDA 13 manylinux_2_28 builder (GCC 13.3.1 and binutils 2.40) on that builder's AlmaLinux 8 sysroot (glibc 2.28, the floor torch's wheels are built to; the toolset's libstdc++ links the system's GCC 8 `libstdc++.so.6` and the newer symbols statically), fsla-devtools' `host_toolchain` tag over `pins/host_toolchain_pin.json`'s RPMs by digest (`MODULE.bazel`), registered as the C++ toolchain; rules_cc never detects the machine's compiler (`.bazelrc`'s `BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`); its files key every compile whole; `//tests:host_toolchain` (fsla-devtools' `host_toolchain_test`) holds the version and sysroot a probe it compiled names to the pin's, and `//tests:host_abi` holds every symbol version `_C.abi3.so` needs to its floor (torch's `manylinux_2_28`: glibc 2.28, `GLIBCXX_3.4.25`) | the shared repository cache |
 | the devices' identity | each device's name, UUID, driver and compute capability from the dev config's `machine.devices` (never detected; `//:check` holds the config to nvidia-smi, [`setup.md`](setup.md#the-devices); a machine that names no device refuses), an input of no target: a device tier, an instrument on the device and a timing session are keyed on their execution platform, this machine's (`local`) carrying the devices as its `gpu_devices` | the output base | the output base |
 
 ## <a id="front-door"></a>The front door
@@ -301,10 +301,9 @@ and a remote executor's one equal, which a local and a remote build's logs compa
 - THE LINTS live beside what they check, and the linters in `tools/lint` (its package: the scripts, their
   configuration, the modes a person runs by hand and each linter's self-test on its fixtures). `//csrc/fsla:lints` are
   the kernel tree's own: clang-format, ast-grep (`tools/lint/ast_grep_gate.py`), the template kernels no unit instantiates and the
-  unit lints below. `//:lints` adds the repo's policies over the whole tree: ruff and its blank-line spacing, the
-  standards lint (`tools/lint/lint_standards.py`), the readability spacing, the agent files' portability
-  (`tools/lint/portable_claude.py`), the path declarations (`fsla_devtools.mirror --check`), and each ratchet
-  (`tools/lint/ratchet.py <lint>`: the lint's findings against its baseline, a new finding and a fixed one each red).
+  unit lints below. `//:lints` adds the repo's policies over the whole tree: ruff (one run: the rules, the line length and the blank-line spacing), the
+  standards lint (`tools/lint/lint_standards.py`), the readability spacing, the path declarations and the agent files' portability
+  (`fsla_devtools.mirror --check`), and each ratchet (fsla-devtools' `ratchet_test`: the lint's findings against its baseline, a new finding and a fixed one each red).
 - THE UNIT LINTS (`//csrc/fsla:clang_tidy_device`, `clang_tidy_host`, `host_warnings`; `bazel/defs.bzl`'s `unit_lints`
   aspect and `unit_lint_test`): clang-tidy's two profiles and the host warnings, each run on one unit's own compile
   action -- its command line and its inputs -- so a lint reads what the build compiled
@@ -329,7 +328,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   `bazel/defs.bzl`'s `device_sanitize`, `manual`) runs as a device tier does, passing the toolkit's own compute-sanitizer
   and the toolkit pin by their paths, both inputs ([`testing.md`](testing.md#the-sanitizer-lane)).
 - THE CHECKS OF THE COMMIT (`//:commit_checks`, `bazel/defs.bzl`'s `checkout_test` and `docrefs_test`): what git
-  knows rather than a file set -- no ratchet's baseline grown against HEAD's (`tools/lint/ratchet.py --grown`), every
+  knows rather than a file set -- no ratchet's baseline grown against HEAD's (`fsla_devtools.ratchet --grown`), every
   doc reference pinned, read, current and resolving (`//:docrefs`, fsla-devtools' `fsla_devtools.docrefs`: nothing
   pending, unread or broken). Each runs in the
   checkout, outside the sandbox and never cached, its input the repository's state.
@@ -337,9 +336,9 @@ and a remote executor's one equal, which a local and a remote build's logs compa
 ## <a id="committed-files"></a>Committed files the graph writes
 
 A file the repository commits that a tool writes (a generated block, a record of a measurement the graph's own build makes, a name) is ONE
-pattern, `bazel/defs.bzl`'s `committed_file(name, committed, generated)`: the file is the output of a graph action (`generated`), and the
+pattern, fsla-devtools' `committed_file(name, committed, generated)` (`bazel/defs.bzl`): the file is the output of a graph action (`generated`), and the
 pattern makes two targets from it. `bazel run //:<name>_update` writes the committed file from that output; the test
-`//:<name>` (`tools/committed_file.py`, in `//:commit_checks`, so the gate) fails when the committed file differs from what the graph would
+`//:<name>` (fsla-devtools' `committed_file`, in `//:commit_checks`, so the gate) fails when the committed file differs from what the graph would
 write, showing the difference and the update command. No tool writes a committed file by a mode of its own, and the file carries no
 date or host, so the same tree writes the same bytes.
 
@@ -379,7 +378,7 @@ run first): a module depends on its package's, and a cycle of modules through th
 imports nothing when it loads and gives each public name when it is first asked for (PEP 562: asking for `prefill` imports `fsla/interface.py`), which
 keeps the package's root out of every module's imports; the table is its `_EXPORTS`, and the imports under `TYPE_CHECKING` are the type
 checkers' view and what a doc's citation of a public name follows to its definition. The BUILD files are written from the imports
-(`bazel run //tools:py_targets`) and `//tools:py_targets_check` fails when one differs. `//fsla:package` is every module, for what carries or
+(fsla-devtools' `py_targets`: `bazel run //tools:py_targets`) and `//tools:py_targets_check` (its `py_targets_test`) fails when one differs. `//fsla:package` is every module, for what carries or
 reads the whole package (a timing entry's bundle, `//:package`; a test that walks the source). No target globs recursively and no test's `data` is
 the umbrella unless it reads the whole.
 
@@ -494,7 +493,7 @@ names one).
     bazel run //:library                                            # the shipped build, in .bazel/bin/fsla_cu13/
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
-    bazel run //tools/lint:ratchet -- <lint> --shrink               # a ratchet's baseline, shrunk with its fixes
+    bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
     bazel run //:docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
     bazel build //measure:session_entmax                              # a timing session, measured and stored
     bazel build //measure:store_oracle_tier                         # an instrument on the device, run and recorded

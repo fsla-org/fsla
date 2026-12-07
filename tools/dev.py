@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev_config  # noqa: E402 -- path insert must precede this import
 from fsla_devtools import pinned  # noqa: E402 -- importable once dev_config is
 from fsla_devtools.config import OWNERS, SPLIT_DIR  # noqa: E402
+from fsla_devtools.hooks import install as hooks_install  # noqa: E402
 from toolchains import BUILT  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,62 +128,13 @@ def checkout_venv(checkout: Path) -> Path | None:
     return own if list(own.glob(f"lib/python*/site-packages/{ENV_PTH}")) else None
 
 
-#: THE ACTION-HOOK DISPATCHER (an action hook of `.claude/action-hooks.json`): the user-level script that
-#: fires the touched checkout's own `.claude/action-hooks.json` from a session started anywhere -- the repo's copy installed
-#: as the user's, its PreToolUse entry in their settings, and the roots it may run code under
-DISPATCHER = ROOT / ".claude" / "hooks" / "repo_hooks.py"
-DISPATCHER_ENTRY = {"matcher": "", "hooks": [
-    {"type": "command", "command": 'python3 "$HOME/.claude/hooks/repo_hooks.py"', "timeout": 10}]}
-DISPATCHER_ROOTS = "repo_hooks_roots.json"
-
-
-def dispatcher_state() -> tuple[bool, bool, bool]:
-    """(the user's dispatcher is this checkout's, the user's settings run it, a listed root holds this checkout)."""
-    home = Path.home() / ".claude"
-    installed = home / "hooks" / "repo_hooks.py"
-    try:
-        settings = json.loads((home / "settings.json").read_text())
-    except (OSError, ValueError):
-        settings = {}
-    wired = any("repo_hooks.py" in hook.get("command", "")
-                for group in settings.get("hooks", {}).get("PreToolUse", []) for hook in group.get("hooks", []))
-    try:
-        roots = [Path(r).resolve() for r in json.loads((home / DISPATCHER_ROOTS).read_text())]
-    except (OSError, ValueError, TypeError):
-        roots = []
-    rooted = any(r == ROOT or r in ROOT.parents for r in roots)
-    return installed.is_file() and installed.read_bytes() == DISPATCHER.read_bytes(), wired, rooted
-
-
+#: THE ACTION-HOOK DISPATCHER (fsla-devtools' `fsla_devtools.hooks.install`): the user-level script that fires the touched
+#: checkout's own `.claude/action-hooks.json` from a session started anywhere; this repository's part is the roots it may run
+#: code under (`dispatcher_roots`)
 def install_dispatcher() -> None:
-    """The dispatcher installed where it differs, its hook entry added where it is absent and the roots file rewritten
-    from `workspace.hook_roots` where it differs (the file is derived; the dev config is the one place to edit), on a
-    machine where Claude Code keeps a user configuration (`~/.claude`); every other user setting is
-    kept, and a settings file that does not parse is refused, never rewritten."""
-    home = Path.home() / ".claude"
-    if not home.is_dir():
-        print("action-hook dispatcher: no Claude Code configuration here, nothing to install")
-        return
-    path = home / "settings.json"
-    try:
-        settings = json.loads(path.read_text()) if path.is_file() else {}
-    except ValueError as ex:
-        raise SystemExit(f"{path} does not parse ({ex}); fix it, then rerun init") from ex
-    current, wired, _ = dispatcher_state()
-    if not current:
-        (home / "hooks").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(DISPATCHER, home / "hooks" / "repo_hooks.py")
-        print(f"action-hook dispatcher: installed {home / 'hooks' / 'repo_hooks.py'}")
-    if not wired:
-        settings.setdefault("hooks", {}).setdefault("PreToolUse", []).append(DISPATCHER_ENTRY)
-        path.write_text(json.dumps(settings, indent=2) + "\n")
-        print(f"action-hook dispatcher: wired into {path}")
-    roots = home / DISPATCHER_ROOTS
-    listed = dispatcher_roots()
-    text = json.dumps(listed, indent=1) + "\n"
-    if not roots.is_file() or roots.read_text() != text:
-        roots.write_text(text)
-        print(f"action-hook dispatcher: wrote {roots} from workspace.hook_roots ({len(listed)} roots)")
+    """The dispatcher installed where it differs, wired where it is absent and its roots (`dispatcher_roots`) rewritten
+    where they differ, on a machine where Claude Code keeps a user configuration."""
+    hooks_install.install(dispatcher_roots())
 
 
 def dispatcher_roots() -> list[str]:
@@ -292,14 +244,14 @@ def cmd_check(a) -> int:
         f"{ROOT}: no git repository visible here; commits are made where it is",
         "bazel run //:dev_env" if readable and own is None else "bazel run //:init")
     if (Path.home() / ".claude").is_dir():
-        current, wired, rooted = dispatcher_state()
+        current, wired, rooted = hooks_install.state(ROOT)
         row(
             current and wired and rooted,
             "action-hook dispatcher: "
             + ("installed and current" if current else "missing or stale")
             + ("" if wired else ", not in the user's settings")
             + ("" if rooted else f", no listed root holds {ROOT}"),
-            f"bazel run //:init (it rewrites ~/.claude/{DISPATCHER_ROOTS} from workspace.hook_roots; set that key to cover "
+            f"bazel run //:init (it rewrites ~/.claude/{hooks_install.ROOTS} from workspace.hook_roots; set that key to cover "
             f"{ROOT})",
         )
     else:

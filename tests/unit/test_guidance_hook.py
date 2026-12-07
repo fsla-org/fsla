@@ -1,18 +1,19 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """Fsla's guidance on the checker's rules (bazel/checker_guidance.json: an entry a checker rule, with `guidance`, `triggers`,
-`rules`): the edit hook (.claude/hooks/guidance.py) injects the lines whose triggers an edit's new text matches into a kernel
-source. The two-way lint of the table against the checker's rules is tools/lint/rules_table.py's, with its own fixtures; these
-tests cover the hook."""
+`rules`): the edit hook (fsla-devtools' `fsla_devtools.hooks.guidance`, run by .claude/hooks/guidance.py) injects the lines
+whose triggers an edit's new text matches into a kernel source. The two-way lint of the table against the checker's rules is
+tools/lint/rules_table.py's, with its own fixtures; these tests cover the table through the hook."""
+import contextlib
+import io
 import json
-import subprocess
-import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from fsla_devtools.hooks import guidance
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / ".claude" / "hooks" / "guidance.py"
 
 #: a line of kernel source for each checker rule that its row's triggers must match: a trigger no source shows is dead
 SAMPLES = {
@@ -48,9 +49,10 @@ def hook(path, **args):
         "cwd": str(ROOT),
         "tool_input": {"file_path": str(ROOT / path), **args},
     }
-    ran = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(call), capture_output=True, text=True, cwd=ROOT,
-                         env={"PATH": ""}, check=True)
-    return json.loads(ran.stdout)["hookSpecificOutput"] if ran.stdout.strip() else None
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(json.dumps(call))):
+        guidance.main(ROOT, "bazel/checker_guidance.json")
+    return json.loads(out.getvalue())["hookSpecificOutput"] if out.getvalue().strip() else None
 
 
 def test_an_edit_that_adds_a_branch_around_a_tensor_step_is_given_the_step_rules_guidance():

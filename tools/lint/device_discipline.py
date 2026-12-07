@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE DEVICE-CODE DISCIPLINE LINTS (docs/rules/style/cuda.md, docs/rules/kernels/memory-layout.md,
 docs/rules/kernels/facts-in-template.md): source lints over `csrc/fsla`. `inline_ptx` and `launch_bounds` are hard (zero
-findings, no baseline, a finding exits 1); the rest are ratchets (`tools/lint/ratchet.py`, docs/rules/linting/ratchets.md)
-with their own baselines of today's findings, which only shrink.
+findings, no baseline, a finding exits 1); the rest are ratchets (fsla-devtools' `ratchet_test`,
+docs/rules/linting/ratchets.md) with their own baselines of today's findings, which only shrink.
 
     python3 tools/lint/device_discipline.py LINT       # LINT's findings, `path:line: message`, for the ratchet
     python3 tools/lint/device_discipline.py --test-fixtures
@@ -36,7 +36,7 @@ The lints, and the form each refuses:
 
 Comments and string literals are text and pass. A finding is a place the rule refuses; the baseline holds the ones the
 tree carried when the lint began gating, and a kernel's conversion to the rule removes its entries in the same commit
-(`bazel run //tools/lint:ratchet -- <lint> --shrink`). Docs: docs/guides/tools/lint.md#device-discipline.
+(`bazel run //:ratchet_<lint>_baseline -- --shrink`). Docs: docs/guides/tools/lint.md#device-discipline.
 """
 from __future__ import annotations
 

@@ -2,7 +2,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE COVERAGE GATE: every kernel the source defines meets every obligation, or says why not. Gated by
-`tools/lint/ratchet.py coverage`.
+`//:ratchet_coverage`.
 
 `tools/kernels.py` derives the kernels; each kernel's package declares, beside the kernel, a `kernel_obligations` call
 (bazel/measurements.bzl: per obligation the artifact that meets it, an exemption with its reason, or an owed entry with its

@@ -12,7 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "hermetic_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "graph_only_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "hermetic_test", "ratchet_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
@@ -344,17 +344,6 @@ tree_test(
 )
 
 tree_test(
-    name = "ruff_e3",
-    size = "small",
-    cmd = ["tools/lint/run_ruff_e3.sh"],
-    data = [
-        "//tools/lint:tracked",
-        ":pyproject.toml",
-        ":tree_python",
-    ],
-)
-
-tree_test(
     name = "lint_standards",
     size = "small",
     cmd = ["python3", "tools/lint/lint_standards.py"],
@@ -364,13 +353,13 @@ tree_test(
 )
 
 #: THE GRAPH RUNS THE TOOLCHAIN (docs/rules/build/graph-only.md): no tracked code runs a toolkit tool, a build tool, an install or a
-#: pytest child, nor makes a build directory, that is not in the lint's allowlist with its rule or ruling
-tree_test(
+#: pytest child, nor makes a build directory, that is not in the declaration's allowlist (`tools/lint/graph_only.json`, which
+#: the editor hook reads for its redirects) with its rule or ruling
+graph_only_test(
     name = "graph_only",
     size = "small",
-    cmd = ["python3", "tools/lint/graph_only.py"],
+    declaration = "tools/lint/graph_only.json",
     data = [":tree"],
-    git = True,
 )
 
 tree_test(
@@ -393,14 +382,6 @@ tree_test(
         "//tools/lint:tracked",
         "//csrc/fsla:tracked_tree",
     ],
-)
-
-tree_test(
-    name = "portable_agent_files",
-    size = "small",
-    cmd = ["python3", "tools/lint/portable_claude.py"],
-    data = [":tree"],
-    git = True,
 )
 
 tree_test(
@@ -448,13 +429,6 @@ tree_test(
     data = [":tree"],
 )
 
-tree_test(
-    name = "line_length",
-    size = "small",
-    cmd = ["python3", "tools/lint/line_length.py"],
-    data = [":tree"],
-)
-
 #: THE STRAY-FILE CHECK (fsla-devtools' `stray_files_test`, docs/rules/structure/layout.md): every tracked file is named by a Bazel
 #: target or listed here with its reason
 stray_files_test(
@@ -481,7 +455,7 @@ stray_files_test(
         "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
         "tools/git-hooks/*": "the git hooks `tools/dev.py init` wires into each checkout",
         "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
-        "tools/lint/baselines/**": "each ratchet's baseline (tools/lint/ratchet.py), read by its ratchet test through the tree",
+        "tools/lint/baselines/**": "each ratchet's baseline (fsla-devtools' `ratchet_test`), read by its ratchet test through the tree",
         "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
         "CLAUDE.md": "the agent files",
         ".claude/**": "the agent files",
@@ -489,100 +463,100 @@ stray_files_test(
     },
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_burst_tier",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "burst_tier"],
+    baseline = "tools/lint/baselines/burst_tier.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/burst_tier.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_constant_parameters",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "constant_parameters"],
+    baseline = "tools/lint/baselines/constant_parameters.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/constant_parameters.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_coverage",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "coverage"],
+    baseline = "tools/lint/baselines/coverage.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/coverage.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_drift_guards",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "drift_guards"],
+    baseline = "tools/lint/baselines/drift_guards.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/drift_guards.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_gate_gaps",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "gate_gaps"],
+    baseline = "tools/lint/baselines/gate_gaps.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/gate_gaps.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_facts_in_template",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "facts_in_template"],
+    baseline = "tools/lint/baselines/facts_in_template.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/facts_in_template.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_r9_enforcement",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "r9_enforcement"],
+    baseline = "tools/lint/baselines/r9_enforcement.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/r9_enforcement.py"],
 )
 
 #: THE OWNERSHIP CHECK (docs/rules/structure/ownership.md): no code that runs or reads a disassembler, a profiler or SASS text, and no
 #: `import warpline` outside a Bazel rule helper; a ratchet over its baseline
-tree_test(
+ratchet_test(
     name = "ratchet_ownership",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "ownership"],
+    baseline = "tools/lint/baselines/ownership.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/ownership.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_vulture",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "vulture"],
+    baseline = "tools/lint/baselines/vulture.json",
     data = [":tree"],
-    git = True,
+    lint = ["bash", "tools/lint/run_vulture.sh"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_work_codes",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "work_codes"],
+    baseline = "tools/lint/baselines/work_codes.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/lint_standards.py", "work_codes"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_strong_types",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "strong_types"],
+    baseline = "tools/lint/baselines/strong_types.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/device_discipline.py", "strong_types"],
 )
 
 checkout_test(
     name = "ratchet_baselines",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "--grown"],
+    cmd = ["python3", "-m", "fsla_devtools.ratchet", "--grown", "tools/lint/baselines"],
 )
 
 #: every doc reference pinned and read, under this tree's configuration -- see docs/guides/testing.md (the doc references)
@@ -630,12 +604,10 @@ test_suite(
         ":bazelversion",
         ":stub",
         ":ruff",
-        ":ruff_e3",
         ":lint_standards",
         ":graph_only",
         ":readability_spacing",
         ":wgmma_width",
-        ":portable_agent_files",
         ":declarations",
         ":ratchet_burst_tier",
         ":ratchet_constant_parameters",
@@ -647,7 +619,6 @@ test_suite(
         ":inline_ptx",
         ":index_at_entry",
         ":launch_bounds",
-        ":line_length",
         ":ratchet_strong_types",
         ":named_tiles",
         ":warp_primitives",

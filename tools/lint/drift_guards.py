@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""THE DRIFT GUARDS, gated by `tools/lint/ratchet.py drift_guards`.
+"""THE DRIFT GUARDS, gated by `//:ratchet_drift_guards`.
 
 Each law below was ratified with a stage that removed a mechanism, and each one is a
 law precisely because the removed mechanism is CHEAP TO REINTRODUCE: a template axis
