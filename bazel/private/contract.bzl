@@ -74,6 +74,12 @@ _stamped_transition = transition(
     outputs = [str(Label("//:stamped"))],
 )
 
+def _output_groups(library):
+    """The library's output groups, a variant's own: the static manifests, and what each of its checks reads (bazel/checks.bzl's
+    `library_checks`: an architecture's manifest and declarations, each captured verdict), made in the variant's configuration."""
+    groups = library[OutputGroupInfo]
+    return OutputGroupInfo(**{name: getattr(groups, name) for name in dir(groups) if type(getattr(groups, name)) == "depset"})
+
 def _stamped_library_impl(ctx):
     outs = []
     for f in ctx.attr.library[0][DefaultInfo].files.to_list():
@@ -81,11 +87,11 @@ def _stamped_library_impl(ctx):
         ctx.actions.run_shell(inputs = [f], outputs = [out], command = "cp -p \"$1\" \"$2\"", arguments = [f.path, out.path], mnemonic = "FslaStamped")
         outs.append(out)
 
-    #: its STATIC MANIFESTS, the stamped build's own (its SASS gate's, docs/specs/measurement/stamps.md), beside the shipped
-    #: build's (`//:static_manifest_stamped`)
+    #: its STATIC MANIFESTS, the stamped build's own (docs/specs/measurement/stamps.md), beside the shipped build's
+    #: (`//:static_manifest_stamped`), and what its checks read (`library_checks`)
     return [
         DefaultInfo(files = depset(outs), runfiles = ctx.runfiles(files = outs)),
-        OutputGroupInfo(manifest = ctx.attr.library[0][OutputGroupInfo].manifest),
+        _output_groups(ctx.attr.library[0]),
     ]
 
 stamped_library = rule(
@@ -125,7 +131,7 @@ def _variant_library_impl(ctx):
         outs.append(out)
     return [
         DefaultInfo(files = depset(outs), runfiles = ctx.runfiles(files = outs)),
-        OutputGroupInfo(manifest = ctx.attr.library[0][OutputGroupInfo].manifest),
+        _output_groups(ctx.attr.library[0]),
     ]
 
 variant_library = rule(

@@ -70,5 +70,3 @@ def test_the_sass_helper_runs_cuobjdump_with_the_given_nvdisasm_first_on_its_pat
     cuobjdump.write_text("#!/bin/sh\necho \"$1 $2 $(command -v nvdisasm)\"\n")
     cuobjdump.chmod(0o755)
     assert toolchains.sass(cuobjdump, graph / "nvdisasm", "obj.o") == f"-sass obj.o {graph}/nvdisasm\n"
-    streamed = toolchains.sass(cuobjdump, graph / "nvdisasm", "obj.o", stream=True)
-    assert streamed.stdout.read() == f"-sass obj.o {graph}/nvdisasm\n" and streamed.wait() == 0

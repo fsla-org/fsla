@@ -461,8 +461,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("bazel/cuda_compile.py", "main", "temporary directory"): _CUDA_UNIT,
     ("tools/toolchains.py", "sass", "cuobjdump"): rule(
         "`toolchains.sass`, the one reading of a SASS text, run by the graph's actions (bazel/cuda.bzl `CudaSass`, "
-        "bazel/private/extension.bzl `_clock_gate`) and //tools/lint:primitives_census, on the graph's cuobjdump and nvdisasm",
-        "the one helper reads `cuobjdump -sass` with the graph's nvdisasm first on the search path (clock gate, census, unit "
+        "bazel/cuda.bzl `CudaArmCompile`) and //tools/lint:primitives_census, on the graph's cuobjdump and nvdisasm",
+        "the one helper reads `cuobjdump -sass` with the graph's nvdisasm first on the search path (census, unit "
         "SASS text)",
     ),
     ("tools/sass_bodies.py", "bodies", "cuobjdump"): rule(

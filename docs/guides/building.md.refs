@@ -7,14 +7,14 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/build-graph.md"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "88292e473cdbc49e", "target": "docs/guides/build-graph.md#arms"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "95b1b5a882b04edb", "target": "docs/guides/build-graph.md#census"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "be6e404902276b6e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "e8bdaf59385f8ff5", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "009b72be4e1f237d", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "1d4ab31ea07d", "reviewed": true, "sha256": "fe999284cab09835", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "4e0a0e1be60950c0", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "2cdab0d33b32afc1", "target": "docs/guides/census.md#arm-switch"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "f3a2f65d3dfb2fd7", "target": "docs/guides/census.md#the-closed-world-rules"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "cfdaf720181fadfa", "target": "docs/guides/census.md#the-closed-world-rules"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "e02d7e54b5c7", "reviewed": true, "sha256": "540d5913e44a1cf3", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "3140bd6aad72", "reviewed": true, "sha256": "45c825816ccc482c", "target": "docs/guides/testing.md#the-sanitizer-lane"}

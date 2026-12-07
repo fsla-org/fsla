@@ -4,13 +4,16 @@ spec: A library kernel carries warpline's stamps only in the stamped variant, a 
 applies-to:
   - "csrc/fsla/src/common/stamp_rows.cuh"
   - "csrc/fsla/src/*/*_stamps.cuh"
-  - "bazel/clock_gate.py"
+  - "csrc/fsla/src/*/arms.bzl"
 ---
 ## What
 
 The STAMPED VARIANT (`--//:stamped`; `//:library_stamped` builds it beside the shipped one) compiles in each library
 kernel's launch edges and its components' regions through `FSLA_STAMPED`, which every unit compiles with; the shipped
-build has none, and its clock gate refuses any clock read but the clock instrument's. The switch is the build's, never a
+build has none: warpline's clock rule (`clock_read`, in `//:library_sass`) refuses any clock read but the clock instrument's,
+declared beside it, and a stamped kernel's family declares its stamps' reads among its stamped declarations
+(`<FAMILY>_STAMPED_DECLARATIONS`), which the stamped variant's comparison (`//:library_stamped_sass`, strict) requires in the
+binary, so a variant whose switch did not reach the kernel is red. No list names the stamped kernels. The switch is the build's, never a
 run-time flag: a stamp switched off by a run-time branch costs more than the stamp. The stamped variant is for measurement
 alone -- a kernel's `:inspect` stamped build, run beside the shipped build in the same session; wheels and timing entries
 refuse it. <a id="own-declarations"></a>Each variant is gated against its own declarations.

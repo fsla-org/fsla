@@ -73,24 +73,38 @@ def test_the_static_manifest_and_the_stamps_are_never_owed():
     assert coverage._check("k", "manifest", "//:library", "at", {}) != []
 
 
-def test_a_kernels_stamps_are_its_place_in_the_stamped_variants_clock_gate(tmp_path, monkeypatch):
-    monkeypatch.setattr(coverage, "stamped_kernels", lambda path=coverage.CLOCK_GATE: ("decode_step_kernel",))
-    assert coverage._check("decode_step_kernel", "stamps", "//:library_stamped", "at", {}) == []
-    assert coverage._check("sm_clock_kernel", "stamps", "//:library_stamped", "at", {}) != []
-    #: a listed kernel the declaration does not point at is refused, so is a stamped kernel the clock gate does not list
-    monkeypatch.setattr(coverage, "stamped_kernels", lambda path=coverage.CLOCK_GATE: ("sm_clock_kernel",))
-    assert any("`sm_clock_kernel` is a stamped kernel of the clock gate" in f for f in coverage.findings())
-    monkeypatch.setattr(coverage, "stamped_kernels", lambda path=coverage.CLOCK_GATE: ())
+def test_a_kernels_stamps_are_its_familys_stamped_declarations(tmp_path, monkeypatch):
+    monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("decode",))
+    assert coverage._check("decode_step_kernel", "stamps", "//:library_stamped", "at", {}, "decode") == []
+    assert coverage._check("sm_clock_kernel", "stamps", "//:library_stamped", "at", {}, "common") != []
+    #: a kernel of a family that declares its stamps is refused when the declaration does not point at the stamped variant,
+    #: and so is a pointer at it from a kernel whose family declares none
+    monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("common",))
+    found = coverage.findings()
+    assert any("`sm_clock_kernel` is a kernel of common, whose stamped declarations declare its stamps" in f for f in found)
+    monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ())
     _declared(tmp_path, monkeypatch, "sm_clock_kernel", stamps="//:library_stamped")
     assert any("`sm_clock_kernel`'s stamps point at the stamped variant" in f for f in coverage.findings())
 
 
-def test_the_clock_gates_stamped_kernels_are_the_declarations_stamped_kernels():
+def test_the_stamped_families_are_those_whose_stamped_declarations_declare_the_clocks_reads(tmp_path):
+    for family, text in (
+        ("stamped", 'STAMPED_STAMPED_DECLARATIONS = [arm_declaration("clock_read", 64, "its stamps")]\n'),
+        ("other_rule", 'OTHER_RULE_STAMPED_DECLARATIONS = [arm_declaration("expansion_wide_integer", 12, "counts")]\n'),
+        ("shipped_only", 'SHIPPED_ONLY_DECLARATIONS = [arm_declaration("clock_read", 4, "not the stamped list")]\n'),
+    ):
+        (tmp_path / family).mkdir()
+        (tmp_path / family / "arms.bzl").write_text(text)
+    assert coverage.stamped_families(tmp_path) == ("stamped",)
+
+
+def test_the_stamped_families_kernels_are_the_declarations_stamped_kernels():
     import json
 
     declared = json.loads(coverage.DECLARATION.read_text())["kernels"]
     pointed = {name for name, entry in declared.items() if entry["stamps"] == coverage.STAMPED_VARIANT}
-    assert pointed == set(coverage.stamped_kernels())
+    stamped = coverage.stamped_families()
+    assert pointed == {k.name for k in kernels.kernels() if k.family in stamped}
 
 
 def test_a_time_pointer_is_a_kernels_time_and_a_stored_pointer_its_records_label():

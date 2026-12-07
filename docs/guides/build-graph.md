@@ -4,7 +4,7 @@ The build graph is Bazel, run through bazelisk and the graph's front door. Its w
 sets and the hermetic CUDA toolkit), `.bazelrc` (the graph's settings), `.bazelversion` and `.bazeliskrc` (Bazel's
 release and its digest), `bazel/` (the graph's machinery: its rules, the environment, the platform and the scripts its
 actions run) and `bazel/bazel` (the front door); each `BUILD.bazel` sits beside what it describes. The graph builds the
-extension (`//:library`, [below](#compile)), gates it ([below](#gates)) and runs the checks ([below](#checks)).
+extension (`//:library`, [below](#compile)), checks it with tests of its own ([below](#gates)) and runs the tree's checks ([below](#checks)).
 The gate is the whole graph less what needs a device (`bazel test --config=gate //...`, CI's on each push to master), and the
 test tiers are the graph's targets too (`//:lane`, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`build.md`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
@@ -195,28 +195,42 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   and the SASS gate's check of that architecture reads it with the units' ptxas reports and the checker's notice ledger: [`internals/tools/sass_gate.md`](ptxas-signatures.md).
 - A UNIT'S SASS AS TEXT: `bazel build //csrc/fsla:<unit>_sass` ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
 
-## <a id="gates"></a>The library's gates
+## <a id="gates"></a>The library's checks
 
-Building `//:library` runs the gates below; their verdicts are its outputs and its runfiles, so neither a build nor
-`bazel run` hands over a library one of them has not passed. Each reruns only when its inputs change. The census is not
-among them: it is a report, on demand ([below](#census)).
+NONE OF THE LIBRARY'S CHECKS IS AN ACTION OF ITS BUILD (Blake, 2026-12-07): `//:library`, the stamped variant and each measurement
+switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red. Each check is an ordinary
+test (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own configuration), a refusal a
+test's failure named for its rule, and `bazel test --config=gate //...`, which the merge queue runs, holds every one: nothing
+lands on a red check. The census is not among them: it is a report, on demand ([below](#census)).
 
-- THE BUILD GATES AND THE RECORD (`bazel/record.py`): rule 1 (`tools/toolchains.py`'s `rule1`) -- the
-  graph's ptxas, cuobjdump and nvdisasm are fsla-devtools' toolkit pin's `version_texts` byte for byte (the tie between
-  the tools `@cuda_tools` unpacked and the pin that names them, an input of the action), and the environment's torch is the toolchain's CUDA major --; rule 3, every architecture a built one
-  (`tools/build_record.py`'s `rule3`); rule 5, the vendored tree its `PIN.json`'s (`tools/build_record.py`'s
-  `vendored_pin`); then the record, `tools/build_record.py`'s writer.
-- THE BINARY GATES RUN A UNIT AT A TIME, each unit's compiled object an action of its own (the units in parallel, and an edit to one unit re-checking that
-  unit alone) and the verdict a cheap merge of them: THE SASS GATE (`docs/guides/ptxas-signatures.md`, `bazel/private/extension.bzl`'s `_sass_gate`):
-  warpline's check (`@warpline//:defs.bzl`'s `warpline_check_actions` with `binaries`) once a built architecture, with the graph's `cuobjdump`,
-  `nvdisasm` and `cu++filt` (`@cuda_tools`, the pinned toolkit): a manifest of every function of each unit and of the unit's own ptxas notices, merged into the
-  library's (`warpline merge-manifests`, a build output, `//:static_manifest`), then its comparison with the declarations ([above](#declarations)),
-  whose text is the whole library's; THE CLOCK GATE (`bazel/clock_gate.py`'s `--unit`, then `--merge`); and closed-world rule 2, a PTX image
-  refused in any unit ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
-- THE ARM GATE (`bazel/gates.py`, `bazel/arms.py`), ONE FAMILY AT A TIME (the families in parallel, their verdicts one cheap merge): the family's built arm table against its declared arms, and the coverage sweep -- the binary asked
-  what it carries, loaded by the environment's interpreter against the toolkit's driver stub, so the answer is the
-  binary's on any machine. It runs on the environment's launcher, a tool of the action (its runfiles staged beside it, in
-  the sandbox or on an executor), the environment's key an input.
+- `//:library_sass` (and `//:library_stamped_sass`, each variant's), WARPLINE'S COMPARISON (`docs/guides/ptxas-signatures.md`), once a built
+  architecture (`<library>_sass_sm_<arch>`, `@warpline//:defs.bzl`'s `warpline_compare_test`): the library's static manifest against
+  the architecture's declarations ([above](#declarations)). THE MANIFEST IS THE BUILD'S (`bazel/private/extension.bzl`'s
+  `_static_manifests`: `warpline_check_actions`), read a unit at a time with the graph's `cuobjdump`,
+  `nvdisasm` and `cu++filt` (`@cuda_tools`, the pinned toolkit) -- each unit's compiled object an action of its own, an arm family's
+  directory a manifest a file, the units in parallel and an edit to one unit re-reading that unit alone --, every function of
+  each unit and the unit's own ptxas notices, merged into the library's (`warpline merge-manifests`, `//:static_manifest`). THE
+  CLOCK RULE is one of the checker's (`clock_read`, [`measurement/stamps.md`](../specs/measurement/stamps.md)): a shipped kernel
+  reads no clock but the instrument's, declared beside it, and a stamped variant's kernel declares its stamps' reads among its
+  family's stamped declarations, which the comparison, strict, requires in the binary. There is no list of stamped kernels.
+- THREE CAPTURED VERDICTS, each a test that reads it (`bazel/verdicts.py`): the library's rule runs the check as an action
+  whose one output is its text and its exit status (`_captured`), built only for its test and cached with the library.
+  - `//:library_closed_world`: closed-world rule 2, a PTX image refused in any unit
+    ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
+  - `//:library_arms` (`bazel/gates.py`, `bazel/arms.py`), one family at a time, the families in parallel: the family's built arm
+    table against its declared arms, and the coverage sweep -- the binary asked what it carries, loaded by the environment's
+    interpreter against the toolkit's driver stub, so the answer is the binary's on any machine. It runs on the environment's
+    launcher, a tool of the action (its runfiles staged beside it, in the sandbox or on an executor), the environment's key an input.
+  - `//:library_build_rules` (`bazel/record.py --rules`): rule 1 (`tools/toolchains.py`'s `rule1`) -- the graph's ptxas, cuobjdump
+    and nvdisasm are fsla-devtools' toolkit pin's `version_texts` byte for byte (the tie between the tools `@cuda_tools` unpacked
+    and the pin that names them, an input of the action), and the environment's torch is the toolchain's CUDA major --; rule 3,
+    every architecture a built one (`tools/build_record.py`'s `rule3`); rule 5, the vendored tree its `PIN.json`'s
+    (`tools/build_record.py`'s `vendored_pin`).
+- THE RECORD (`bazel/record.py --out`, `tools/build_record.py`'s writer) is the library's output beside the binary: it states what
+  the build used, whatever the rules find.
+- WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held and warpline's
+  comparison of each architecture refused nothing. Nothing the library hands a measurement asks for it; `//:wheels` does, so no
+  wheel is written from a library a check refuses.
 
 ## <a id="census"></a>The census
 
@@ -227,9 +241,9 @@ record. The census (`//:census`, `bazel/defs.bzl`'s `ratify_census`) is each uni
 the build's parameters. `bazel test //csrc/fsla:unused_instantiations` reads the census for
 the template kernels no unit instantiates.
 
-THE CLOSED WORLD IS THE DECLARED TARGETS AND THE GATES EVERY BUILD RUNS: a kernel's arms (`arms.bzl`), the built
-architectures (`BUILT_ARCHS`) and the pinned toolchain are the set; rules 1, 3 and 5, the SASS gate and the arm gate
-are what refuses a build outside it. No committed record stands beside them, and a wheel is a clean commit's build
+THE CLOSED WORLD IS THE DECLARED TARGETS AND THE CHECKS THE GATE RUNS: a kernel's arms (its matcher's over its descriptors), the built
+architectures (`BUILT_ARCHS`) and the pinned toolchain are the set; rules 1, 3 and 5, warpline's comparison and the arm sweep
+are what refuses a landing outside it. No committed record stands beside them, and a wheel is a clean commit's build
 whose record is no iteration build.
 
 ## <a id="checks"></a>The checks

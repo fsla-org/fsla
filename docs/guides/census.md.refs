@@ -9,7 +9,7 @@
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "88292e473cdbc49e", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "e8bdaf59385f8ff5", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "b8dfd0eaf0b4ab53", "target": "docs/guides/building.md#wheels"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "f3a2f65d3dfb2fd7", "target": "docs/guides/census.md#the-closed-world-rules"}
+{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "cfdaf720181fadfa", "target": "docs/guides/census.md#the-closed-world-rules"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/uniform-switch.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/hardware-facts.md"}

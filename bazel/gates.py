@@ -4,8 +4,9 @@
 """THE ARM GATE FOR THE GRAPH'S LIBRARY, ONE FAMILY AT A TIME: the family's built arm table against its declared arms, and
 the coverage sweep (`bazel/arms.py`'s `check_built_arm_table` and `sweep_binary`) -- the binary asked
 what it carries, loaded by the environment's interpreter against the toolkit's driver stub, so the answer is the
-binary's on any machine, GPU or none. Run by `bazel/defs.bzl`'s `fsla_extension` once a family, the families in parallel and
-their verdicts merged; writes its verdict to `--out`.
+binary's on any machine, GPU or none. Run by `bazel/defs.bzl`'s `fsla_extension` once a family, the families in parallel; it
+prints its verdict and exits 1 on a refusal, and the rule captures both: a test reads them (`//:library_arms`,
+bazel/verdicts.py), so the library builds whatever this finds.
 Docs: docs/guides/build-graph.md#gates.
 """
 from __future__ import annotations
@@ -29,10 +30,8 @@ def main() -> int:
     ap.add_argument("--table", type=Path, required=True, help="the family's generated table")
     ap.add_argument("--python", required=True, help="the environment's interpreter, torch beside it")
     ap.add_argument("--driver-stub", type=Path, required=True, help="the toolkit's libcuda.so stub")
-    ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     family = a.family
-    report = []
     with tempfile.TemporaryDirectory(prefix="fsla_arm_gate_") as tmp:
         #: the stub under its soname, the one the binary's NEEDED names
         (Path(tmp) / "libcuda.so.1").symlink_to(a.driver_stub.absolute())
@@ -40,11 +39,15 @@ def main() -> int:
         want = list(range(len(table.arms)))
         bad = arms.check_built_arm_table(a.header.read_text(), want, table, family)
         if bad:
-            raise SystemExit(f"the built {family} arm table:\n" + "\n".join(bad))
-        swept = arms.sweep_binary(str(Path(a.python).absolute()), a.so.absolute(), family, want, table, cwd=Path(tmp),
-                                  env={"LD_LIBRARY_PATH": tmp, "PATH": "/usr/bin:/bin"})
-        report.append(f"arm table OK  {family}: {len(want)} arms the build's contract reaches; {swept} arm(s) swept\n")
-    a.out.write_text("".join(report))
+            print(f"RED  the built {family} arm table:\n" + "\n".join(bad))
+            return 1
+        try:
+            swept = arms.sweep_binary(str(Path(a.python).absolute()), a.so.absolute(), family, want, table, cwd=Path(tmp),
+                                      env={"LD_LIBRARY_PATH": tmp, "PATH": "/usr/bin:/bin"})
+        except RuntimeError as refused:
+            print(f"RED  the {family} arm sweep: {refused}")
+            return 1
+        print(f"arm table OK  {family}: {len(want)} arms the build's contract reaches; {swept} arm(s) swept")
     return 0
 
 

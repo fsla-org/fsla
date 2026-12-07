@@ -272,6 +272,16 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_verdicts",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:verdicts.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
     name = "test_coverage_gate",
     data = [
         "//tests:BUILD.bazel",
@@ -280,7 +290,6 @@ cpu_test(
         "//tests/oracle:files",
         "//:BUILD.bazel",
         "//:pyproject.toml",
-        "//bazel:clock_gate.py",
         "//csrc/fsla:sources",
         "//csrc/fsla/src/carry_plan:BUILD.bazel",
         "//tests/unit:test_carry_plan.py",
@@ -1708,6 +1717,7 @@ test_suite(
         ":test_central_cells",
         ":test_closed_world_arch_gate",
         ":test_committed_file",
+        ":test_verdicts",
         ":test_coverage_gate",
         ":test_cuda_compile",
         ":test_cuda_toolkit_pin",
