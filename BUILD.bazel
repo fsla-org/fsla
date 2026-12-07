@@ -12,8 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "hermetic_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
-load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "repo_checks", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
@@ -176,9 +175,10 @@ filegroup(
 )
 
 #: THE MACHINE'S SETUP AS RUN TARGETS: each a tools/dev.py command, its arguments after `--` (docs/guides/build-graph.md#use)
-[dev_run(
+[tool_run(
     name = name,
-    command = [command],
+    tool = "tools/dev.py",
+    args_ = [command],
 ) for name, command in [
     ("init", "init"),
     ("check", "check"),
@@ -191,18 +191,12 @@ filegroup(
 #: requirements.lock with the pinned uv
 lock_update(name = "lock_update")
 
-#: THE BUILD'S SLICE (docs/guides/setup.md#the-build-limit): fsla-devtools' `build_limit`, `bazel run //:dev_slice` under
-#: `machine.build_limit` "machine" -- the slice's unit sized from the machine, the user's systemd manager reloaded, the slice started
-tool_run(
-    name = "dev_slice",
-    module = "fsla_devtools.graph.build_limit",
-)
-
 #: THE CHECKOUT'S VENV over the graph's environment, which its commit hooks then run from (docs/guides/build-graph.md#use)
-dev_run(
+tool_run(
     name = "dev_env",
+    tool = "tools/dev.py",
+    args_ = ["dev-env"],
     checkout = True,
-    command = ["dev-env"],
     env = True,
     tools = {
         "@fsla_env//:python": "--python",
@@ -303,13 +297,6 @@ fsla_wheels(
     library = ":library_distributed",
 )
 
-#: THE MEASUREMENTS' RECORD (docs/guides/measurement.md): the store's own command line, in the
-#: checkout on the graph's environment (it imports the standard library and `fsla_devtools` alone)
-tool_run(
-    name = "results",
-    module = "fsla_devtools.results",
-)
-
 #: THE TREE: every tracked file, each package's part (`git ls-files`, @fsla_tree), as the checks read it; and its
 #: Python files
 tree_part()
@@ -338,24 +325,6 @@ compile_database(
 #: the checkout: what git knows
 
 tree_test(
-    name = "ruff",
-    size = "small",
-    cmd = ["ruff", "check", "--force-exclude", "."],
-    data = [":pyproject.toml", ":tree_python"],
-)
-
-tree_test(
-    name = "ruff_e3",
-    size = "small",
-    cmd = ["tools/lint/run_ruff_e3.sh"],
-    data = [
-        "//tools/lint:tracked",
-        ":pyproject.toml",
-        ":tree_python",
-    ],
-)
-
-tree_test(
     name = "lint_standards",
     size = "small",
     cmd = ["python3", "tools/lint/lint_standards.py"],
@@ -365,13 +334,13 @@ tree_test(
 )
 
 #: THE GRAPH RUNS THE TOOLCHAIN (docs/rules/build/graph-only.md): no tracked code runs a toolkit tool, a build tool, an install or a
-#: pytest child, nor makes a build directory, that is not in the lint's allowlist with its rule or ruling
-tree_test(
+#: pytest child, nor makes a build directory, that is not in the declaration's allowlist (`tools/lint/graph_only.json`, which
+#: the editor hook reads for its redirects) with its rule or ruling
+graph_only_test(
     name = "graph_only",
     size = "small",
-    cmd = ["python3", "tools/lint/graph_only.py"],
+    declaration = "tools/lint/graph_only.json",
     data = [":tree"],
-    git = True,
 )
 
 tree_test(
@@ -394,22 +363,6 @@ tree_test(
         "//tools/lint:tracked",
         "//csrc/fsla:tracked_tree",
     ],
-)
-
-tree_test(
-    name = "portable_agent_files",
-    size = "small",
-    cmd = ["python3", "tools/lint/portable_claude.py"],
-    data = [":tree"],
-    git = True,
-)
-
-tree_test(
-    name = "declarations",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.mirror", "--check"],
-    data = [":tree"],
-    git = True,
 )
 
 #: THE HARD LINTS: zero findings on the tree and no baseline, so a finding fails the commit. Each is a lint of `tools/lint/` run on its own
@@ -449,180 +402,100 @@ tree_test(
     data = [":tree"],
 )
 
-tree_test(
-    name = "line_length",
-    size = "small",
-    cmd = ["python3", "tools/lint/line_length.py"],
-    data = [":tree"],
-)
-
-#: THE STRAY-FILE CHECK (fsla-devtools' `stray_files_test`, docs/rules/structure/layout.md): every tracked file is named by a Bazel
-#: target or listed here with its reason
-stray_files_test(
-    name = "stray_files",
-    size = "small",
-    data = [":tree"],
-    exempt = {
-        ".bazelrc": "the root's configuration",
-        ".bazelversion": "the root's configuration",
-        ".bazeliskrc": "the root's configuration",
-        ".clang-format": "the root's configuration",
-        ".clang-tidy": "the root's configuration",
-        ".clangd": "the root's configuration",
-        ".gitignore": "the root's configuration",
-        "pyproject.toml": "the root's configuration",
-        "requirements.*": "the root's configuration",
-        "sgconfig.yml": "the root's configuration",
-        "LICENSE": "the licenses",
-        "NOTICE": "the licenses",
-        "**/LICENSE*": "the licenses",
-        "**/README.md": "the READMEs",
-        "**/*.refs": "the doc references' pins, read by the docrefs check",
-        "docs/**": "docs/ is the repository's documentation",
-        "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
-        "tools/git-hooks/*": "the git hooks `tools/dev.py init` wires into each checkout",
-        "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
-        "tools/lint/baselines/**": "each ratchet's baseline (tools/lint/ratchet.py), read by its ratchet test through the tree",
-        "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
-        "CLAUDE.md": "the agent files",
-        ".claude/**": "the agent files",
-        ".github/**": "CI's workflow, read by GitHub",
-    },
-)
-
-tree_test(
+ratchet_test(
     name = "ratchet_burst_tier",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "burst_tier"],
+    baseline = "tools/lint/baselines/burst_tier.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/burst_tier.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_constant_parameters",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "constant_parameters"],
+    baseline = "tools/lint/baselines/constant_parameters.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/constant_parameters.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_coverage",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "coverage"],
+    baseline = "tools/lint/baselines/coverage.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/coverage.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_drift_guards",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "drift_guards"],
+    baseline = "tools/lint/baselines/drift_guards.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/drift_guards.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_gate_gaps",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "gate_gaps"],
+    baseline = "tools/lint/baselines/gate_gaps.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/gate_gaps.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_facts_in_template",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "facts_in_template"],
+    baseline = "tools/lint/baselines/facts_in_template.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/facts_in_template.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_r9_enforcement",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "r9_enforcement"],
+    baseline = "tools/lint/baselines/r9_enforcement.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/r9_enforcement.py"],
 )
 
 #: THE OWNERSHIP CHECK (docs/rules/structure/ownership.md): no code that runs or reads a disassembler, a profiler or SASS text, and no
 #: `import warpline` outside a Bazel rule helper; a ratchet over its baseline
-tree_test(
+ratchet_test(
     name = "ratchet_ownership",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "ownership"],
+    baseline = "tools/lint/baselines/ownership.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/ownership.py"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_vulture",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "vulture"],
+    baseline = "tools/lint/baselines/vulture.json",
     data = [":tree"],
-    git = True,
+    lint = ["bash", "tools/lint/run_vulture.sh"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_work_codes",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "work_codes"],
+    baseline = "tools/lint/baselines/work_codes.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/lint_standards.py", "work_codes"],
 )
 
-tree_test(
+ratchet_test(
     name = "ratchet_strong_types",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "strong_types"],
+    baseline = "tools/lint/baselines/strong_types.json",
     data = [":tree"],
-    git = True,
+    lint = ["python3", "tools/lint/device_discipline.py", "strong_types"],
 )
 
 checkout_test(
     name = "ratchet_baselines",
     size = "small",
-    cmd = ["python3", "tools/lint/ratchet.py", "--grown"],
-)
-
-#: every doc reference pinned and read, under this tree's configuration -- see docs/guides/testing.md (the doc references)
-docrefs_test(
-    name = "docrefs",
-    size = "small",
-    data = "@fsla_data//:root",
-    packages = {
-        "bench": "measure",
-        "fsla": "",
-        "fsla_cu13": "",
-        "measure": "",
-        "tests": "",
-        "tools": "",
-    },
-)
-
-#: THE RULES' CHECK (fsla-devtools' `fsla_devtools.rules`): every rule and spec under docs/rules/ and docs/specs/ in its
-#: form, in its folder, its id its own, its guide held and each of its globs matching a tracked file
-tree_test(
-    name = "rules",
-    size = "small",
-    cmd = ["python3", "-m", "fsla_devtools.rules", "check"],
-    data = [":tree"],
-    git = True,
-)
-
-#: the Bazel release this workspace names (`.bazelversion`) is the one fsla-devtools' shared pins are tested with
-bazel_version_test(
-    name = "bazelversion",
-    size = "small",
-    version = ".bazelversion",
-)
-
-#: the front door stub is fsla-devtools' `bazel/bazel` byte for byte (the pinned commit's), the one file of every repository
-stub_test(
-    name = "stub",
-    size = "small",
-    stub = "//bazel:bazel",
+    cmd = ["python3", "-m", "fsla_devtools.ratchet", "--grown", "tools/lint/baselines"],
 )
 
 test_suite(
@@ -631,12 +504,10 @@ test_suite(
         ":bazelversion",
         ":stub",
         ":ruff",
-        ":ruff_e3",
         ":lint_standards",
         ":graph_only",
         ":readability_spacing",
         ":wgmma_width",
-        ":portable_agent_files",
         ":declarations",
         ":ratchet_burst_tier",
         ":ratchet_constant_parameters",
@@ -648,7 +519,6 @@ test_suite(
         ":inline_ptx",
         ":index_at_entry",
         ":launch_bounds",
-        ":line_length",
         ":ratchet_strong_types",
         ":named_tiles",
         ":warp_primitives",
@@ -674,14 +544,6 @@ test_suite(
     ],
 )
 
-#: THE STARLARK LAYOUT LINT (fsla-devtools' `starlark_layout_test`, docs/guides/build-graph.md#rules): the tree's .bzl keep the
-#: standard layout -- bazel/defs.bzl only re-exports, each rule family a file of bazel/private/
-starlark_layout_test(
-    name = "starlark_layout",
-    size = "small",
-    venv = VENV,
-)
-
 #: the gate's refusal of a narrowed contract: it fails, naming it, under any `--//:contract` but `full` (docs/guides/building.md#narrowed)
 full_contract_test(
     name = "full_contract",
@@ -695,23 +557,64 @@ measurement_switch_test(
     switch = ":decode_eight_warps",
 )
 
+#: THE STANDARD CHECKS (fsla-devtools' `repo_checks`, docs/guides/build-graph.md#checks): the Bazel release, the front door stub (the
+#: pinned commit's `bazel/bazel` byte for byte), ruff (one run, configured in `pyproject.toml`), the declarations, the rules, the
+#: doc references (every one pinned and read, under this tree's configuration: docs/guides/testing.md), the Starlark layout (the
+#: tree's .bzl keep the standard layout -- bazel/defs.bzl only re-exports, each rule family a file of bazel/private/), the stray
+#: files (docs/rules/structure/layout.md: every tracked file is named by a Bazel target or listed here with its reason),
+#: `//:results` (the measurements' record: the store's own command line, in the checkout on the graph's environment) and
 #: THE HERMETIC CHECK (docs/guides/build-graph.md#hermetic): every action under the gate's checks, the library, the CPU tier and
 #: the host measurements read whole -- no machine path, no machine tool but the allowlists' (fsla-devtools' default,
 #: then `tools/hermetic.json`) -- with the lockfile, `.bazelrc` and the repository rules' Starlark. A target that needs
 #: a device (a device tier, an instrument on the device) is not among them: the gate runs where no device is; nor is a
 #: store target (`//measure:store_static_manifest`), compatible only where a store is mounted, so on a machine without one
 #: it would make this check skip itself: its source is read instead
-hermetic_test(
-    name = "hermetic",
-    size = "small",
-    allowlist = "//tools:hermetic.json",
-    sandbox = True,
+repo_checks(
+    docrefs = {
+        "data": "@fsla_data//:root",
+        "packages": {
+            "bench": "measure",
+            "fsla": "",
+            "fsla_cu13": "",
+            "measure": "",
+            "tests": "",
+            "tools": "",
+        },
+    },
+    ruff = ["--force-exclude", "."],
+    ruff_data = [":pyproject.toml", ":tree_python"],
+    exempt = {
+        ".bazelrc": "the root's configuration",
+        ".bazelversion": "the root's configuration",
+        ".bazeliskrc": "the root's configuration",
+        ".clang-format": "the root's configuration",
+        ".clang-tidy": "the root's configuration",
+        ".clangd": "the root's configuration",
+        ".gitignore": "the root's configuration",
+        "pyproject.toml": "the root's configuration",
+        "requirements.*": "the root's configuration",
+        "sgconfig.yml": "the root's configuration",
+        "LICENSE": "the licenses",
+        "NOTICE": "the licenses",
+        "**/LICENSE*": "the licenses",
+        "**/README.md": "the READMEs",
+        "**/*.refs": "the doc references' pins, read by the docrefs check",
+        "docs/**": "docs/ is the repository's documentation",
+        "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
+        "tools/git-hooks/*": "the git hooks `tools/dev.py init` wires into each checkout",
+        "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
+        "tools/lint/baselines/**": "each ratchet's baseline (fsla-devtools' `ratchet_test`), read by its ratchet test through the tree",
+        "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
+        "CLAUDE.md": "the agent files",
+        ".claude/**": "the agent files",
+        ".github/**": "CI's workflow, read by GitHub",
+    },
+    hermetic = {"allowlist": "//tools:hermetic.json", "sandbox": True},
     targets = [
         ":check",
         ":clock",
         ":commit_checks",
         ":dev_env",
-        ":dev_slice",
         ":flags_update",
         ":full_contract",
         ":get",
@@ -721,7 +624,6 @@ hermetic_test(
         ":listing",
         ":lock_update",
         ":readme_update",
-        ":results",
         ":shipped_decode_warps",
         ":show",
         ":static_manifest",

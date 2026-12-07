@@ -14,7 +14,7 @@ settings it writes and reads are the dev config ([dev_config.md](dev_config.md))
     bazel run //:dev_env                     # dev-env, given the checkout and the graph's environment
     bazel --worktree remove                  # this worktree, its output base first (fsla-devtools' worktree tool)
 
-Each target is this file's command of the same name (`bazel/defs.bzl`'s `dev_run`): run in the checkout on the
+Each target is this file's command of the same name (`bazel/defs.bzl`'s `tool_run`): run in the checkout on the
 graph's environment interpreter, its arguments after `--`.
 
 **`init`** writes this machine's config:
@@ -55,7 +55,7 @@ clock is not set by `init`, because locking it asks for administrator consent on
   checkout under the build cache, or the dev config's `workspace.devtools` override).
 
 <a id="action-hooks"></a>
-**The action-hook dispatcher** (`.claude/hooks/repo_hooks.py`; an action hook; the hooks, the manifest and what the dispatcher trusts: [`lint.md`](lint.md#action-hooks)). A rule enforced by a hook holds only in a session that fires it, and a session may start in any checkout, so `init` installs the one generic dispatcher at the user level and `check` has a row that it is current, wired and rooted. The roots it may run code under are the machine-dependent value `workspace.hook_roots` (null: this repository's checkouts and `workspace.worktrees`); `~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited (`docs/rules/structure/self-contained.md`: one location). `init` does nothing where `~/.claude` is absent.
+**The action-hook dispatcher** (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`; an action hook; the hooks, the manifest and what the dispatcher trusts: [`lint.md`](lint.md#action-hooks)). A rule enforced by a hook holds only in a session that fires it, and a session may start in any checkout, so `init` installs the one generic dispatcher at the user level and `check` has a row that it is current, wired and rooted. The roots it may run code under are the machine-dependent value `workspace.hook_roots` (null: this repository's checkouts and `workspace.worktrees`); `~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited (`docs/rules/structure/self-contained.md`: one location). `init` does nothing where `~/.claude` is absent.
 
 **`clock --mhz N`** locks the SM clock, reads the driver's clock under the lock, and releases it: the round trip
 a worker makes for an action that declares `gpu_clock_lock` ([sm_clock.md](../../specs/measurement/stamps.md)). Only after the lock is proven
@@ -104,6 +104,6 @@ Every command runs from whichever python starts it (`dev-env`'s is the environme
 under the quiet lock shared (never beside a quiet measurement), niced per `agent.nice`, inside the build's slice under
 `machine.build_limit` "machine", as every action's worker holds the quiet lock.
 
-**`dev_slice`** (`bazel run //:dev_slice`, fsla-devtools' `build_limit`): under `machine.build_limit` "machine", the build's
+**`bazel --slice`** (the front door's command, fsla-devtools' `build_limit`): under `machine.build_limit` "machine", the build's
 slice `fsla-build.slice` written from the machine's budget, the user's systemd manager reloaded and the slice started;
 `check` holds it ([`setup.md`](../setup.md#the-build-limit)).

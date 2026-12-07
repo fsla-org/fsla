@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""THE FACTS-IN-THE-TEMPLATE RULES, gated by `tools/lint/ratchet.py facts_in_template`.
+"""THE FACTS-IN-THE-TEMPLATE RULES, gated by `//:ratchet_facts_in_template`.
 
 docs/rules/kernels/architecture-dependencies.md, "FACTS IN THE TEMPLATE, DECISIONS IN THE KERNEL": the card's facts reach a
 kernel as constants of its build, every quantity the card decides is derived from them at compile time, and a kernel's shared

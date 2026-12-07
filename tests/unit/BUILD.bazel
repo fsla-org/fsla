@@ -252,16 +252,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_committed_file",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:committed_file.py",
-    ],
-)
-
-cpu_test(
     name = "test_arm_subset",
     data = [
         "//:pyproject.toml",
@@ -665,8 +655,8 @@ cpu_test(
 cpu_test(
     name = "test_graph_only",
     data = [
-        "//.claude/hooks:graph_only.py",
         "//:pyproject.toml",
+        "//tools/lint:graph_only.json",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],
@@ -675,7 +665,6 @@ cpu_test(
 cpu_test(
     name = "test_guidance_hook",
     data = [
-        "//.claude/hooks:guidance.py",
         "//:pyproject.toml",
         "//bazel:checker_guidance.json",
         "//tests:conftest.py",
@@ -795,18 +784,6 @@ cpu_test(
         "//tests/oracle:fixtures.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_lint_ratchet",
-    data = [
-        "//:pyproject.toml",
-        "//tools/lint:lint_standards.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools/lint:ratchet.py",
-        "//tools:tracked",
     ],
 )
 
@@ -1562,7 +1539,6 @@ test_suite(
         ":test_carry_units",
         ":test_central_cells",
         ":test_closed_world_arch_gate",
-        ":test_committed_file",
         ":test_verdicts",
         ":test_coverage_gate",
         ":test_cuda_compile",
@@ -1592,7 +1568,6 @@ test_suite(
         ":test_kernel_list",
         ":test_l2_grain",
         ":test_leaf_mass_decay_properties",
-        ":test_lint_ratchet",
         ":test_measure_entries",
         ":test_narrowed_contract",
         ":test_oracle_contract",

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""NO DEAD PARAMETERS: a knob that only ever takes one value is a constant. Gated by `tools/lint/ratchet.py`.
+"""NO DEAD PARAMETERS: a knob that only ever takes one value is a constant. Gated by `//:ratchet_constant_parameters`.
 
 The ruling this mechanizes (Blake, 2026-08-29) came from a real one: a stage shipped a
 parameter documented as "stays None", which is a parameter in name only -- it reads as a

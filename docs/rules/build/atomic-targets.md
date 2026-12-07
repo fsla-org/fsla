@@ -5,7 +5,7 @@ applies-to:
   - "fsla/**"
   - "csrc/fsla/**"
   - "tests/**"
-enforced-by: //tools:py_targets_check (the Python's targets are written from its imports); `tests/unit/test_units_list.py` holds the hand units' list to the sources; review for the rest
+enforced-by: //tools:py_targets_check (fsla-devtools' `py_targets_test`: the Python's targets are written from its imports); `tests/unit/test_units_list.py` holds the hand units' list to the sources; review for the rest
 ---
 ## Good
 

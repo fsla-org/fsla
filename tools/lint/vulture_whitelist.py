@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VULTURE WHITELIST, read by `tools/lint/run_vulture.sh` (which `tools/lint/ratchet.py vulture` gates).
+"""VULTURE WHITELIST, read by `tools/lint/run_vulture.sh` (which `//:ratchet_vulture` gates).
 
 vulture's own convention: a whitelist is Python source that REFERENCES every
 name vulture would otherwise flag, so it disappears from the report; it is
@@ -82,10 +82,6 @@ class _Whitelist:
     # mode) and `compress_type` on each member and `zipfile` reads them when it writes the entry.
     external_attr = None
     compress_type = None
-    # `shlex.shlex` READS `whitespace_split` and `commenters` when it tokenizes: `tools/lint/graph_only.py` sets them on its
-    # lexer.
-    whitespace_split = None
-    commenters = None
     dont_write_bytecode = None  # sys's flag, set by the front door (bazel/front_door.py): a store vulture reads as unused
 
     # the routing solve's backward seams (`fsla/routing/entmax/production.py`) keep the signature of the kernel call a later
@@ -125,8 +121,6 @@ _referenced = (
     _.sequence_length,
     _.external_attr,
     _.compress_type,
-    _.whitespace_split,
-    _.commenters,
     _.assert_fresh_binary,
     _.d_output_second,
     _.support_words,

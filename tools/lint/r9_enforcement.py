@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """R9 ENFORCEMENT LINT (docs/rules/kernels/uniform-switch.md: "A STRUCTURE BRANCH FAILS LOUD AT EVERY
-LAYER"). Gated by `tools/lint/ratchet.py r9_enforcement`.
+LAYER"). Gated by `//:ratchet_r9_enforcement`.
 
 R9 says a CTA-uniform branch on structure (a runtime switch/if-chain over an
 admissible set the declaration fixes -- a "geometry-block field": a decay
