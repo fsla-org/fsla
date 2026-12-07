@@ -49,8 +49,6 @@ RECORD = 128
 #: FIXED by the launch's CTA (`kWarps`): 16 warps of 32 lanes; a writer's item is 32 token words of a batch-head
 WARPS = 16
 LANES = 32
-#: the search CTA's threads, a pass of the boxes' scan and of the pairs
-THREADS = WARPS * LANES
 #: FIXED by the writers' split (`kWarpBits`): an item's digits a share a warp, 16 warps
 WARP_BITS = 4
 #: the budget's lines (docs/guides/budgets.md)
@@ -75,18 +73,16 @@ def _ceil(n: float, d: int) -> int:
 
 def search_trips(search: dict) -> dict:
     """The search's trips a component on a call (the budget's `trips`), from the carve's counts: one batch of keys at a central
-    cell, a warp a box, and every box's pairs over the CTA's threads."""
+    cell, a side's entries on its own warps, and a warp a box, its pairs a pass of its lanes."""
     codes, sums, chunks, boxes = search["codes"], search["sums"], search["chunks"], search["boxes"]
     steps = max(sums, 1).bit_length()
     return {"search_head": WARPS, "densities": 1, "between": WARPS, "tail": 1,
             "keys": _ceil(2 * codes, LANES), "batch": WARPS, "batch_step": WARPS * steps,
             "chunks": _ceil(chunks, LANES), "chunk_step": _ceil(chunks, LANES) * steps,
             "joins": _ceil(sums, LANES), "join_trip": _ceil(sums, LANES) * _ceil(search["most_chunks"], 4),
-            "entries_fold": _ceil(codes, LANES), "entries_read": _ceil(codes, LANES),
-            "box": boxes, "box_scan": WARPS * _ceil(boxes, THREADS),
-            "pair": WARPS * _ceil(search["pairs"], THREADS),
-            "pair_step": WARPS * _ceil(search["pairs"], THREADS) * max(boxes, 1).bit_length(),
-            "least": WARPS + 1}
+            "entries": _ceil(codes, LANES),
+            "box": boxes, "pair": boxes * _ceil(search["most_pairs"], LANES),
+            "least": min(boxes, WARPS)}
 
 
 def or_trips(width: int, extent: int) -> dict:
@@ -161,8 +157,8 @@ def work(descriptor: dict, cell: dict) -> dict:
         ("chunks",
          {"issue": lines_of("between", "batch", "batch_step", "chunks", "chunk_step", "joins", "join_trip")}),
         ("entries", {"shared": {"write": search["entries"] * ENTRY * DOUBLE},
-                     "issue": lines_of("entries_fold", "entries_read")}),
-        ("boxes", {"issue": lines_of("box", "box_scan", "pair", "pair_step")}),
+                     "issue": lines_of("entries")}),
+        ("boxes", {"issue": lines_of("box", "pair")}),
         ("least", {"hbm": {"write": RECORD}, "issue": lines_of("least", "tail")})]
     writer = [
         ("stage", {"hbm": {"read": first}, "shared": {"write": first},

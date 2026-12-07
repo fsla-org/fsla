@@ -33,7 +33,7 @@ CARRY_PLAN_DOMAINS = {"levels": [1, 2, 3, 4]}
 CARRY_PLAN_KERNEL = "fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)@cc@}>, (int)@levels@>"
 
 #: the arms' declarations (`arm_declaration`: a rule, the count every arm's kernel may keep, why): the work function's 64-bit counts (`carry_product`'s
-#: leaves, the binomial's trials), the one text the host's search shares, up to eight at three and four levels (none at one and two); and
+#: leaves, the binomial's trials), the one text the host's search shares, up to twelve at three and four levels (none at one and two); and
 #: the writers' spin on the search's flag, a load read in its own trip by construction
 CARRY_PLAN_DECLARATIONS = [
     arm_declaration("expansion_wide_integer", 12, "the work function's 64-bit counts (carry_product's leaves, the binomial's trials): one text with the " +

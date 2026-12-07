@@ -83,8 +83,8 @@ inline Sizes sizes_of(int codes, int boxes, int bytes) {
   const int items = 2 * codes;
   const int doubles[] = {kSpareWords, 2 * kFactorSide, 2 * kCarryEntry * codes,
                          items,       items,           kWarps};
-  const int ints[] = {items, items, items, items,              items,
-                      items, items, boxes, kWarps * kWinWords, 2 * kWarps};
+  const int ints[] = {
+      items, items, items, items, items, items, items, boxes, kWarps * kWinWords, 2 * kWarps};
   int at = 0, a = 0;
   for (int n : doubles) z.at[a++] = at, at += n * static_cast<int>(sizeof(double));
   for (int n : ints) z.at[a++] = at, at += n * static_cast<int>(sizeof(int));
