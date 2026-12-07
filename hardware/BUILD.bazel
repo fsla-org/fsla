@@ -64,29 +64,33 @@ KERNELS = [path.split("/")[1] for path in glob(["kernels/*/schema.json"])]
 
 #: THE CONTRACT of a kernel whose descriptors an arm family's matcher reads (`CONTRACT_KERNELS`), read by the arm generator: every context the build's
 #: contract holds, a line each (`registry.contexts_text`); `--//:contract` names a narrowed one
+#: IN TWO SCOPES, one configuration (docs/guides/build-graph.md#arms): the tree's own (`<kernel>_contexts`, `<kernel>_contract`: the built descriptors
+#: and the internal ones) and the distributed (`..._distributed`: the built descriptors alone), its header at the same include name under its own root
 [contract_output(
-    name = "%s_contexts" % kernel,
-    out = "%s_contexts.txt" % kernel,
+    name = "%s_contexts%s" % (kernel, scope),
+    out = "%s_contexts%s.txt" % (kernel, scope),
+    internal = scope == "",
     kernel = kernel,
     registry = ":registry",
     what = "contexts",
-) for kernel in CONTRACT_KERNELS]
+) for kernel in CONTRACT_KERNELS for scope in ("", "_distributed")]
 
 [contract_output(
-    name = "%s_contract_header" % kernel,
-    out = "plan/%s/contract.h" % kernel,
+    name = "%s_contract_header%s" % (kernel, scope),
+    out = "%splan/%s/contract.h" % ("distributed/" if scope else "", kernel),
+    internal = scope == "",
     kernel = kernel,
     registry = ":registry",
     what = "contract-header",
-) for kernel in KERNELS]
+) for kernel in KERNELS for scope in ("", "_distributed")]
 
 #: `plan/<kernel>/contract.h`, the kernel's contract and owed contexts as tables the run time holds (`contract()`, `owed()`) and its `Kernel` definition
 [cc_library(
-    name = "%s_contract" % kernel,
-    hdrs = [":%s_contract_header" % kernel],
-    includes = ["."],
+    name = "%s_contract%s" % (kernel, scope),
+    hdrs = [":%s_contract_header%s" % (kernel, scope)],
+    includes = ["distributed" if scope else "."],
     deps = [":%s_facts" % kernel],
-) for kernel in KERNELS]
+) for kernel in KERNELS for scope in ("", "_distributed")]
 
 #: THE CARD A MODEL PRICES WITH (docs/specs/platform/hardware-facts.md): warpline's card the floors price with (bazel/floor.bzl's `CARD`), as warpline's
 #: generated facts header (`warpline/cards/<slug>.hpp`: its facts and its rows' points, the pricing primitive's input), and `plan/card.h`, which

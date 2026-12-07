@@ -36,6 +36,8 @@ def main() -> int:
         default=registry.FULL,
         help="the contract: `full`, or a narrowed contract of one kernel's descriptors/dev (the build's `--//:contract`)",
     )
+    ap.add_argument("--internal", action="store_true",
+                    help="the contexts and the contract header hold the kernel's internal descriptors too: the tree's own")
     a = ap.parse_args()
     registry.check(a.root)
     if (a.facts_header or a.contexts or a.contract_header) and not a.kernel:
@@ -44,13 +46,14 @@ def main() -> int:
         a.facts_header.write_text(registry.facts_header(a.kernel, registry.facts(a.kernel, a.root)))
     if a.contexts:
         applied = registry.applied(a.kernel, a.contract, a.root)
-        a.contexts.write_text(registry.contexts_text(a.kernel, registry.contexts(a.kernel, a.root, a.contract), applied))
+        held = registry.contexts(a.kernel, a.root, a.contract, a.internal)
+        a.contexts.write_text(registry.contexts_text(a.kernel, held, applied))
     if a.contract_header:
         applied = registry.applied(a.kernel, a.contract, a.root)
         a.contract_header.write_text(
             registry.contract_header(
                 a.kernel,
-                registry.contexts(a.kernel, a.root, a.contract),
+                registry.contexts(a.kernel, a.root, a.contract, a.internal),
                 registry.owed(a.kernel, a.root),
                 registry.facts(a.kernel, a.root),
                 applied,

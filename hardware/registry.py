@@ -31,11 +31,15 @@ KERNELS = "kernels"
 #: the contract a build compiles against when it names none: every descriptor of a kernel's `descriptors/`. A development build
 #: names a NARROWED contract instead (`descriptors/dev/<name>.json` of one kernel, marked `"narrowed": true`)
 FULL = "full"
-#: a kernel's folders of descriptors, relative to its registry: the built contract's, the narrowed contracts' and the OWED
-#: ones'. An OWED descriptor (`descriptors/owed/<name>.json`) is a call the contract does not guarantee yet because the kernels
+#: a kernel's folders of descriptors, relative to its registry: the built contract's, the INTERNAL ones', the narrowed
+#: contracts' and the OWED ones'. An INTERNAL descriptor (`descriptors/internal/<name>.json`) is a call the tree builds for
+#: its own measurements and never distributes (a stamp level above none, docs/specs/measurement/stamps.md): it is in the
+#: contract the tree's library compiles against (`contexts(internal=True)`), and never in the distributed library's
+#: contract, the README's table or the support page. An OWED descriptor (`descriptors/owed/<name>.json`) is a call the contract does not guarantee yet because the kernels
 #: it waits on are not built. It composes parts and is validated as any descriptor is, and is never in the full contract, a
 #: narrowed one, the README's table or the arms a build compiles
 BUILT = "descriptors"
+INTERNAL = "descriptors/internal"
 DEV = "descriptors/dev"
 OWED = "descriptors/owed"
 #: the suffix of a part written from a device's reported facts and not yet reviewed
@@ -289,7 +293,8 @@ def parts(root: Path = ROOT, kernel: str | None = None) -> list[str]:
 
 
 def descriptors(root: Path = ROOT, kernel: str = "", folder: str = BUILT) -> dict[str, dict]:
-    """A kernel's descriptors by name, of its `folder` (`descriptors`, `descriptors/dev`, `descriptors/owed`)."""
+    """A kernel's descriptors by name, of its `folder` (`descriptors`, `descriptors/internal`, `descriptors/dev`,
+    `descriptors/owed`)."""
     out = {}
     base = root / KERNELS / kernel / folder
     for path in sorted(base.glob("*.json")) if base.is_dir() else []:
@@ -567,10 +572,12 @@ def owed(kernel: str, root: Path = ROOT) -> list[tuple[Context, tuple[str, ...]]
     return out
 
 
-def contexts(kernel: str, root: Path = ROOT, contract: str = FULL) -> list[Context]:
+def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: bool = False) -> list[Context]:
     """A kernel's contract a build compiles against: every context of every descriptor of the kernel (`contract` the full one),
     or of the one narrowed contract it names where the kernel declares it (every other kernel keeps its full contract); refused
-    when two are identical in every fact. A kernel whose descriptors are all owed holds no context."""
+    when two are identical in every fact. A kernel whose descriptors are all owed holds no context. `internal` adds the
+    kernel's internal descriptors' contexts to the full contract, after the built ones: the tree's own library's contract,
+    which the distributed library's (`internal` false) is a part of."""
     which = applied(kernel, contract, root)
     if which != FULL:
         return expand(narrowed(which, kernel, root), kernel, root)
@@ -579,7 +586,9 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL) -> list[Conte
         part(refused[0], root)
     out: list[Context] = []
     seen: dict[tuple, Context] = {}
-    for descriptor in descriptors(root, kernel).values():
+    held = list(descriptors(root, kernel).values())
+    held += list(descriptors(root, kernel, INTERNAL).values()) if internal else []
+    for descriptor in held:
         for context in expand(descriptor, kernel, root):
             twin = seen.get(context.key())
             if twin is not None:
@@ -593,7 +602,7 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL) -> list[Conte
 
 def check(root: Path = ROOT) -> None:
     """The shared table, every kernel's schema, every part (composed or not), every architecture a device part states and every
-    descriptor (each kernel's full contract, narrowed and owed ones), the contracts' duplicates, the owed contexts' overlap
+    descriptor (each kernel's full contract, internal, narrowed and owed ones), the contracts' duplicates, the owed contexts' overlap
     with their kernel's contract and the narrowed contracts' names, or a RegistryError."""
     device = schema(root)
     for name in parts(root):
@@ -613,6 +622,10 @@ def check(root: Path = ROOT) -> None:
                 if fname not in call:
                     raise RegistryError(f"kernel {kernel}, part {name}: {fname} is no call fact of the kernel")
         built += len(contexts(kernel, root))
+        contexts(kernel, root, internal=True)
+        clash = set(descriptors(root, kernel)) & set(descriptors(root, kernel, INTERNAL))
+        if clash:
+            raise RegistryError(f"kernel {kernel}: {sorted(clash)} name a built descriptor and an internal one")
         for name in descriptors(root, kernel, DEV):
             narrowing_kernel(name, root)
             narrowed(name, kernel, root)
