@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PREFILL'S READOUT ON THE HOST (fsla/ops/readout.py; docs/specs/kernels/intra.md#readout): the host model, the kernel's
 arithmetic operation for operation, is the readout's definition ``y = num / (den + eps / r)`` within its one bf16 rounding,
-and a token that reads nothing reads zero; the arms are the levels, and the work function (measure/floors/readout_work.py)
-prices every token's planes and scales. The kernel against the model on the device is
+and a token that reads nothing reads zero; the arms are the levels. The kernel against the model on the device is
 `tests/oracle/test_readout_vs_model.py`, owed while the readout's kernel is not built. No GPU.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value width, ``r`` a token's reader factor.
@@ -11,7 +10,6 @@ Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value w
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,9 +20,6 @@ from fsla.ops.constants import READOUT_EPS
 from fsla.ops.readout import model
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "measure" / "floors"))
-
-import readout_work  # noqa: E402
 
 SRC = ROOT / "csrc" / "fsla" / "src" / "readout"
 B, T, H, DV = 2, 96, 2, 64
@@ -84,23 +79,3 @@ def test_the_arms_are_the_levels():
     rows = json.loads((ROOT / "csrc" / "fsla" / "readout_plan" / "readout_arm_rows.json").read_text())
     assert 'READOUT_KEY = ("levels",)' in arms and rows["key"] == ["levels"] and rows["arms"] == [[1], [2], [3], [4]]
 
-
-def _cell(name: str = "carry-alt-k4-256x256-T65536") -> dict:
-    from fsla_devtools.cells import facts
-
-    return json.loads(json.dumps(facts()[name]))
-
-
-def test_the_work_is_every_token_heads_planes_and_scales_in_and_its_bf16_readout_out():
-    """Every read head's token reads `num` at the stored width, `den` and a read scale a level, and writes `y` in bf16,
-    each byte once from HBM; a CTA is a read head's 64 tokens."""
-    cell = _cell()
-    call = readout_work.call_of(cell)
-    heads = cell["B"] * cell["tokens"] * cell["H"] * cell["group"]
-    stored = -(-cell["dv"] // 32) * 32
-    levels = len(cell["routing"]["topology"])
-    (phase,) = readout_work.work({}, cell)["phases"]
-    assert phase["work"]["hbm"] == {"read": heads * (stored + 1 + levels) * 4, "write": heads * stored * 2}
-    assert readout_work.ctas(call) == cell["B"] * cell["H"] * cell["group"] * -(-cell["tokens"] // 64)
-    with pytest.raises(ValueError, match="carry cell"):
-        readout_work.call_of({**cell, "kind": "layer"})

@@ -30,9 +30,9 @@ measurement showing the producer binding the step.
 
 ## Owed
 
-- THE SOLVE'S PASSES ON A CARD. The floor (`measure/floors/produce_work.py`) prices the solve's issue from the passes its host
-  model (`measure/floors/produce_solve.py`: the jump in numpy, each warp its slowest row's passes) gives on the floor cell's
-  logits as the host draws them; the device's check of each row's pass against the solve body on the device's draw is owed
+- THE SOLVE'S PASSES ON A CARD. The floor priced the solve's issue from the passes a host model of the solve gave on the floor
+  cell's logits (the jump in numpy, each warp its slowest row's passes; the model and the producer's work function were shelved
+  with the deleted kernel); the device's check of each row's pass against the solve body on the device's draw is owed
   to an H100, with the producer's kernel.
 - THE SOLVE'S AND THE EPILOGUE'S OVERLAP, the owner's question. They run alone today (both math warpgroups solve, then store,
   at once, the tensor pipe idle), and the floor declares them serial. An overlapped form fits the registers: the two math

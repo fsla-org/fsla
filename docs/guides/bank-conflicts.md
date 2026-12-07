@@ -9,9 +9,8 @@ The rule is [`rules/kernels/memory-layout.md`](../rules/kernels/memory-layout.md
 Shared memory has 32 banks of 4 bytes and serves 128 bytes a wavefront. An access of `width` bytes (4, 8 or 16) is served
 in phases of `128 / width` lanes: all 32 lanes for 4 bytes, 16 for 8, 8 for 16. Each phase costs as many wavefronts as the
 most distinct bank rows any one bank holds; lanes reading the same word share it. An `ldmatrix` costs one phase a 8x8
-matrix, its 8 row addresses of 16 bytes each. `tools/bank_model.py` gives an instruction's wavefronts from its lanes'
-byte addresses; it runs where addresses are chosen, so a format or layout that adds conflicts is seen before any hardware
-run.
+matrix, its 8 row addresses of 16 bytes each. The model that counted an instruction's wavefronts from its lanes'
+byte addresses was shelved; until a kernel is rebuilt, count them by hand from the rule above.
 
 Read against the profiler, the model is exact on matrix loads and shared atomics. The total counter
 (`l1tex__data_pipe_lsu_wavefronts_mem_shared`) runs a few percent above the sum of the per-operation counters
