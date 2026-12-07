@@ -368,7 +368,7 @@ A question about the machine itself, rather than a shipped kernel, is warpline's
 ## The measurements record: `fsla_devtools.results`
 
 Every measuring tool stores what it measured through one library, fsla-devtools' `fsla_devtools.results`, into the
-data repository, fsla-results, which holds data and no code: `store.root` in the dev config (`bazel run //:init` names
+data repository, fsla-results, which holds data and no code: `store.root` in the dev config (`bazel --machine init` names
 the `fsla-results` checkout beside the checkouts), its `records/` the store's backend. A result measured in any
 worktree of a machine lands in that one checkout, visible to every other at once, and reaches another machine's by git
 (`bazel run //:results -- commit`, then a push and a pull). The store refuses a sample whose stored output or provenance holds a home

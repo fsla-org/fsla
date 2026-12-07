@@ -91,9 +91,9 @@ Bazel is the one entry point: there is no source install (`pip install .` refuse
 Setup of a machine and a checkout is [`docs/guides/setup.md`](docs/guides/setup.md).
 
 ```bash
-bazel run //:init                      # set up the machine, wire the commit hooks
+bazel --machine init                      # set up the machine, wire the commit hooks
 bazel run //:dev_env                   # the checkout's venv
-bazel run //:check                     # every dependency, one row each
+bazel --machine check                     # every dependency, one row each
 bazel run //:library                   # build the extension for the built architectures
 bazel run //:wheels                    # the two wheels (fsla, fsla-cu13) of a clean commit
 

@@ -8,7 +8,7 @@ extension (`//:library`, [below](#compile)), checks it with tests of its own ([b
 The gate is the whole graph less what needs a device (`bazel test --config=gate //...`, CI's on each push to master), and the
 test tiers are the graph's targets too (`//:lane`, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`build.md`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
-([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, on a fresh runner as `.github/actions/graph` sets one up). A timing session is a device
+([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
 action (`bazel build //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
 the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build //measure:store_oracle_tier`,
@@ -36,7 +36,7 @@ results mount) the one host directory it writes.
 | the profiler | Nsight Compute at fsla-devtools' `pins/nsight_compute_pin.json`'s archive, by its digest (`@nsight_compute`: its CLI's target directory and section files), an input of every profiled run (a kernel's `:inspect`) | the shared repository cache |
 | the pinned toolkit, the one CUDA toolkit (the graph's compile takes nvcc, its headers and the runtime from it) | fsla-devtools' `pins/cuda_toolkit_pin.json`: NVIDIA's redistributable manifest by its digest, every component it names unpacked into one tree, `@cuda_tools` -- what the compile reads and every tool too, through `dev_config.cuda_home()` (`tests/unit/test_cuda_toolkit_pin.py` holds the manifest and the declared toolchain to the pin): the disassemblers the SASS gate reads with (cuobjdump, nvdisasm), compute-sanitizer (the sanitizer lane's) and the whole toolkit the test tiers hand their tests (`FSLA_CUDA_HOME`); beside it cuRAND's headers, the graph's alone (clang's CUDA front end includes one) | the shared repository cache |
 | the host C++ toolchain, the one C++ toolchain (every rules_cc action's, and nvcc's host compiler, `-ccbin`) | PyTorch's own: the gcc-toolset of its CUDA 13 manylinux_2_28 builder (GCC 13.3.1 and binutils 2.40) on that builder's AlmaLinux 8 sysroot (glibc 2.28, the floor torch's wheels are built to; the toolset's libstdc++ links the system's GCC 8 `libstdc++.so.6` and the newer symbols statically), fsla-devtools' `host_toolchain` tag over `pins/host_toolchain_pin.json`'s RPMs by digest (`MODULE.bazel`), registered as the C++ toolchain; rules_cc never detects the machine's compiler (`.bazelrc`'s `BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`); its files key every compile whole; `//tests:host_toolchain` (fsla-devtools' `host_toolchain_test`) holds the version and sysroot a probe it compiled names to the pin's, and `//tests:host_abi` holds every symbol version `_C.abi3.so` needs to its floor (torch's `manylinux_2_28`: glibc 2.28, `GLIBCXX_3.4.25`) | the shared repository cache |
-| the devices' identity | each device's name, UUID, driver and compute capability from the dev config's `machine.devices` (never detected; `//:check` holds the config to nvidia-smi, [`setup.md`](setup.md#the-devices); a machine that names no device refuses), an input of no target: a device tier, an instrument on the device and a timing session are keyed on their execution platform, this machine's (`local`) carrying the devices as its `gpu_devices` | the output base | the output base |
+| the devices' identity | each device's name, UUID, driver and compute capability from the dev config's `machine.devices` (never detected; `bazel --machine check` holds the config to nvidia-smi, [`setup.md`](setup.md#the-devices); a machine that names no device refuses), an input of no target: a device tier, an instrument on the device and a timing session are keyed on their execution platform, this machine's (`local`) carrying the devices as its `gpu_devices` | the output base | the output base |
 
 ## <a id="front-door"></a>The front door
 
@@ -277,10 +277,10 @@ the commit's index, `GIT_INDEX_FILE`), and `tools/git-hooks/pre-push` over every
 history is public, so a home path, another person's email, an IPv4 address, a credential format, a provider id or a
 ledger event id is refused before it is history.
 
-<a id="nightly-repro"></a>THE NIGHTLY REPRODUCIBILITY BUILD (`.github/workflows/nightly-repro.yml`, on the public repository's
+<a id="nightly-repro"></a>THE NIGHTLY REPRODUCIBILITY BUILD (`.github/workflows/nightly-repro.yml`, fsla-devtools' reusable `repro.yml` on the public repository's
 free runners): the gate's targets (`bazel build --config=gate //...`, the whole CPU graph), built twice, each on a fresh output base with no disk or
 remote cache, and every executed spawn's outputs compared by path and digest (fsla-devtools'
-`fsla_devtools.graph.repro`: `digests` reads one build's JSON execution log, `compare` the two); a difference names the
+`bazel --repro digests` reads one build's JSON execution log, `bazel --repro compare` the two); a difference names the
 mnemonic and the path and fails the run. The first output base and its log go once their outputs are read, so the
 runner holds one build's disk. It needs no secret. It guards a compile's reproducibility fixes (one line-table
 directory a compile, `PWD=/proc/self/cwd`; the source's execution-root path for cudafe++'s internal-linkage hash; the
@@ -485,7 +485,7 @@ names one).
 ## <a id="use"></a>Using it
 
     python3 bazel/bazel --bootstrap                                 # the pinned bazelisk, `bazel` linked to it
-    bazel run //:init                                               # the machine's dev config and hooks
+    bazel --machine init                                               # the machine's dev config and hooks
     bazel run //:dev_env                                            # this checkout's venv, which its hooks run from
     bazel test --config=gate //...                                  # every check the graph holds (the gate)
     bazel build //:compile_commands                                 # the editor's .bazel/bin/compile_commands.json

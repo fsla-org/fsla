@@ -9,19 +9,19 @@ never spells a machine path in a tool.
 or key is refused, so a typo fails instead of silently taking the default.
 
 **The reader is fsla-devtools'** (`fsla_devtools.config`), and so are the `host` and `clock` sections: the machine's
-locks (`fsla_devtools.locks`) read them, for every repository and container on the host. This loader declares fsla's
-own sections beside them and, owning the directory, refuses a file no section declares. fsla-devtools is a development
+locks (`fsla_devtools.locks`) read them, for every repository and container on the host, and so is the `workspace` section. This
+loader declares no section of its own and, owning the directory, refuses a file no section declares (a machine's file that still
+names a retired section, `toolchain.json`, is refused by name). fsla-devtools is a development
 dependency, pinned in `MODULE.bazel` (its module's `git_override`): the graph's environment carries it from the module's
-source, and `bazel run //:init` links into each checkout's venv the devtools that checkout's front door runs (its
+source, and `bazel --machine init` links into each checkout's venv the devtools that checkout's front door runs (its
 pin's, under the build cache; `workspace.devtools` overrides it).
 
 | file | keys |
 |---|---|
-| `toolchain.json` | `cuda_home` (a CUDA toolkit older checkouts' files name; this tree uses the graph's, `@cuda_tools` pinned by fsla-devtools' `pins/cuda_toolkit_pin.json`, `cuda_home()`), `ncu` (a Nsight Compute CLI older checkouts' files name; this tree reads none of it, its profiled runs take the graph's `@nsight_compute`), `mold` (older checkouts' linker; this tree reads none of it, its graph links with its own mold), `clang_tidy` (the host's clang-tidy, which checkouts before the build graph's unit lints install and read; this tree reads none of it) |
 | `readers/<reader>.json` (`machine`, `agent`, `front_door`; the router's file is the router's owner's alone, never read here) | `build_limit` ("server" or "machine": the build's limit, [setup](../setup.md#the-build-limit)), `nvcc_threads` (handed to an older commit a bundle builds), `disk_cache_max_gb` and `repo_contents_max_age_days` (Bazel's caches' bounds), `agent_dir` and `agent_idle_secs` (the host agent, which holds every lock: the GPU, quiet and clock locks and the named file locks), `gpu_shared_slots`, `nice`, `locks_trace`, `scratch`, `build_cache` (the build systems' caches: the graph's under `bazel/`), `tools_dir` and `bazel` (the pinned tools' folder and `bazel`'s link, [the bootstrap](#bootstrap)), `repositories`, `worktree_cap` and `bazel_output_roots` (the machine's worktree cap and where a worktree's output base is), `free_floor_gb` and `watched_filesystems` (the free-space floor under every build), `downloads_max_age_days` (the repository cache's download trim) -- the machine's disk, fsla-devtools' (its README's "The machine's disk") -- `windows_system32`, `wsl_lib` |
 | `clock.json` | `ghz`, `lock`, `unlock` (null `ghz`: the host measures unlocked) |
 | `store.json` | `root` (the measurements store: a checkout of the data repository, fsla-results; fsla-devtools' section, with no default, which `init` writes as the sibling `fsla-results`; read, and checked, by the commands that store, not by `check`) |
-| `workspace.json` | `suite` (a fsla-bench checkout older checkouts' files name; this tree reads none of it: fsla-bench consumes this tree, nothing here runs it), `devtools` (the override of every checkout's pinned fsla-devtools, for developing fsla-devtools: unset, each front door runs and each venv links its pin's checkout), `worktrees` (the one folder worktrees live in), `hook_roots` (the folders the action-hook dispatcher may run a checkout's hooks under; null: this repository's checkouts and `worktrees`), `base_venv` (a venv the checkouts on the machine whose hooks run from it read; this tree reads none of it) |
+| `workspace.json` | `devtools` (the override of every checkout's pinned fsla-devtools, for developing fsla-devtools: unset, each front door runs and each venv links its pin's checkout), `worktrees` (the one folder worktrees live in), `hook_roots` (the folders the action-hook dispatcher may run a checkout's hooks under; null: this repository's checkouts and `worktrees`) |
 
 <a id="bootstrap"></a>**Before the reader is importable.** The graph's front door (`bazel/front_door.py`, a stub of the
 standard library over `fsla_devtools.graph.front_door`) runs under the machine's `python3`, before any venv exists. It
@@ -30,30 +30,26 @@ own rule names, else the fsla-devtools commit `MODULE.bazel` pins, checked out u
 front door, the reader and the locks from that checkout. Run by `python3` (`python3 bazel/bazel --bootstrap`), it is the machine's one step outside
 the graph: fsla-devtools' bootstrap (`fsla_devtools.pinned`), the pinned bazelisk and the `bazel` link (`front_door.bazel`),
 since nothing can `bazel run` before `bazel` exists; `--bootstrap --bin-dir` prints the link's directory, for a PATH
-that lacks it (CI's runner, `.github/actions/graph`, where the stub fetches the pinned commit). Every tool pin, bazelisk's among them, is fsla-devtools' (`pins/`), read and found by its
-`fsla_devtools.pinned` (`read_pin`, `installed`); this tree holds none. The sibling checkouts' location (`SIBLINGS`,
-what `init` names `store.root`) is defined in `tools/dev_config.py`; the stub
+that lacks it (CI's runner, fsla-devtools' `.github/actions/graph`, where the stub fetches the pinned commit). Every tool pin, bazelisk's among them, is fsla-devtools' (`pins/`), read and found by its
+`fsla_devtools.pinned` (`read_pin`, `installed`); this tree holds none. The sibling checkouts' location (what `init` names `store.root`) is fsla-devtools' (`fsla_devtools.machine.siblings`); the stub
 reads no sibling (it runs the pinned commit, or `workspace.devtools` where the dev config sets it).
 
-Each key's type, default and meaning are declared in `SCHEMA`. `bazel run //:show` prints every
+Each key's type, default and meaning are declared in `SCHEMA`. `bazel --machine show` prints every
 resolved value and the file it came from ([dev.md](dev.md)).
 
 **The API.**
 - `get("section.key")` returns a value.
-- `cuda_home()` and `cuda_bin(tool)` resolve the toolkit: the graph's (`@cuda_tools`, pinned by
+- `cuda_home()` resolves the toolkit: the graph's (`@cuda_tools`, pinned by
   fsla-devtools' `pins/cuda_toolkit_pin.json`) -- in a test tier the copy the tier hands in (`FSLA_CUDA_HOME`), else the graph's repository
-  (`bazel query --output=location @cuda_tools//:bin/nvcc`); there is no second install. Every compile, disassembly and assembler check outside the graph's own rules uses them, so
+  (`bazel query --output=location @cuda_tools//:bin/nvcc`); there is no second install. Every compile, disassembly and assembler check outside the graph's own rules uses it, so
   the ptxas a gate reads is the one the build ran.
 - `scratch(name)` returns a tool's scratch directory, this checkout's own: `<machine.scratch>/<digest>/<name>`, where
   `<digest>` is the first 12 hex digits of the SHA-256 of the checkout's absolute root path (`/tmp/fsla/<digest>/cubins`
   for the cubins a tool extracts, by default). Two checkouts of one machine write
   different directories; no environment variable names it. The digest, not a directory inside the checkout, because
   what a run leaves (a record, a dump, the cubins a tool extracts) is bulky, is read back by no one, and `machine.scratch` is
-  the one place the machine's config already puts it (`bazel run //:check` prints this checkout's directory). It holds
+  the one place the machine's config already puts it (`bazel --machine check` prints this checkout's directory). It holds
   no compile: a compile is the graph's action, whose outputs Bazel keeps.
-- `windows_tool(rel)` returns a Windows tool under WSL.
-- `ncu()` returns the pinned Nsight Compute (fsla-devtools' `pinned.installed`), refusing until init installed it.
-- `detect()` returns what `init` writes.
 - `reload()` rereads the files, here and in the locks' reader, for a test that points `FSLA_DEV_CONFIG` at a
   temporary directory.
 
@@ -72,7 +68,6 @@ f-string prefixes resolved) and shell expansions.
     (`FSLA_HOST_TOOLCHAIN`).
   - pytest-xdist's worker id.
   - The agent harness's campaign directory.
-  - The login name printed into the sudoers rule `bazel run //:clock` suggests (`USER`).
   - The search path bazelisk hands what it runs, the front door's directory first (`PATH`; `check` finds the user's
     `bazel` past it).
 
