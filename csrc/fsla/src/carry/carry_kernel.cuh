@@ -591,30 +591,34 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
                    + (token % kRowTokens) * kLineBytes;
       }
       //: the two tokens' first lines formed once a level; two planes a trip, their four copies back to back at constant displacements, the sources
-      //: and the place advanced once a trip
+      //: and the place advanced once a trip; an odd last plane after the loop. No plane past the level's last is issued: a copy switched off by its
+      //: size still zero-fills its place
       const std::uint8_t* from[2] = {
           static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[0])),
           static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[1]))};
       SmemAddr plane = to;
       constexpr int kPlanes = 2;
+      int k = 0;
 #pragma unroll 1
-      for (int k = 0; k < under; k += kPlanes) {
+      for (; k + kPlanes <= under; k += kPlanes) {
 #pragma unroll
         for (int j = 0; j < kPlanes; ++j) {
-          //: a plane past the level's last is not issued at all: a copy switched off by its size still zero-fills its place
-          if (k + j < under) {
-            ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes),
-                               from[0] + j * (kRowTokens * kLineBytes), live[0]);
-            if (stepped > kLanes) {
-              ops::stage_tile_if(
-                  plane + static_cast<SmemAddr>(j * kPlaneBytes + kLanes * kLineBytes),
-                  from[1] + j * (kRowTokens * kLineBytes), live[1]);
-            }
+          ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes),
+                             from[0] + j * (kRowTokens * kLineBytes), live[0]);
+          if (stepped > kLanes) {
+            ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes + kLanes * kLineBytes),
+                               from[1] + j * (kRowTokens * kLineBytes), live[1]);
           }
         }
         from[0] += kPlanes * kRowTokens * kLineBytes;
         from[1] += kPlanes * kRowTokens * kLineBytes;
         plane += static_cast<SmemAddr>(kPlanes * kPlaneBytes);
+      }
+      if (k < under) {
+        ops::stage_tile_if(plane, from[0], live[0]);
+        if (stepped > kLanes) {
+          ops::stage_tile_if(plane + static_cast<SmemAddr>(kLanes * kLineBytes), from[1], live[1]);
+        }
       }
       to += static_cast<SmemAddr>(under * kPlaneBytes);
     }
