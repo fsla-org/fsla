@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE RULES' GAPS CLOSED, gated by `tools/lint/ratchet.py gate_gaps`: checks of the parts of a rule that its first check did
+"""THE RULES' GAPS CLOSED, gated by `//:ratchet_gate_gaps`: checks of the parts of a rule that its first check did
 not
 see (the conformance audit's "rules whose enforced-by checks only part"), each with the failing case it must catch.
 

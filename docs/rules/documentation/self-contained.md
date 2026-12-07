@@ -6,7 +6,7 @@ applies-to:
   - "README.md"
   - "CLAUDE.md"
   - ".claude/**"
-enforced-by: //:lint_standards (check_repo_portability), //:portable_agent_files; review: a plan or tracker named in other words is a reading
+enforced-by: //:lint_standards (check_repo_portability), //:declarations (the tripwire's agent-file paths); review: a plan or tracker named in other words is a reading
 ---
 A doc is the repository's own current state. A reference out of it -- a tracker, a session's notes, a path on one machine -- is unreadable to every other reader and rots unseen; another project's design is cited only as the reason ours differs.
 

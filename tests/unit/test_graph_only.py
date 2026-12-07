@@ -1,20 +1,18 @@
-"""The action hook `.claude/hooks/graph_only.py` refuses a toolchain or install command typed in a checkout and names the
-graph target that runs it; a `bazel` command, a quoted word, a pipe's argument and the override pass."""
-import json
-import subprocess
-import sys
+"""The action hook (fsla-devtools' `fsla_devtools.hooks.graph_only`, run by .claude/hooks/graph_only.py) refuses a toolchain or
+install command typed in a checkout and names the graph target that runs it, from this repository's declaration
+(tools/lint/graph_only.json); a `bazel` command, a quoted word, a pipe's argument and the override pass."""
 from pathlib import Path
 
 import pytest
+from fsla_devtools import graph_policy
+from fsla_devtools.hooks import graph_only
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / ".claude" / "hooks" / "graph_only.py"
+REDIRECTS = graph_policy.load(ROOT / "tools" / "lint" / "graph_only.json").redirects
 
 
 def run(command):
-    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
-    ran = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(call), capture_output=True, text=True, check=True)
-    return json.loads(ran.stdout)["hookSpecificOutput"] if ran.stdout.strip() else None
+    return graph_only.decide(command, REDIRECTS)
 
 
 @pytest.mark.parametrize("command,target", [

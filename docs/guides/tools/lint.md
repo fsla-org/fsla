@@ -15,13 +15,12 @@ tree carried when it began gating are a baseline that only shrinks.
 | `lint_standards.py` | unroll discipline (§6), the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the vendored pin, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
 | `unit_lints.py` + `.clang-tidy`, `clang-tidy-device.yaml` | the pinned clang-tidy (fsla-devtools' `pins/clang_tidy_pin.json`) on every unit the library links, for each built architecture: `.clang-tidy` on the host units (every finding fails), `clang-tidy-device.yaml` on the device units through clang's CUDA front end (dead stores, unused parameters, redundant expressions); and the host units' `-Wall -Wextra -Wunused` front-end compile. A finding in the unit's own package fails, and so does any compiler error -- a unit the compiler cannot parse is a unit no lint read ([below](#unit-lints)) |
 | `unused_instantiations.py` | every `__global__` function template must demangle-match a kernel the library's static manifests name (the census's, `bazel test //csrc/fsla:unused_instantiations`). `__device__` templates are found, counted and explicitly NOT checked: the manifests hold entry functions only, and a wrapped-once helper has no standalone symbol |
-| `run_ruff_e3.sh` | pycodestyle's blank-line family. It keeps its own invocation because ruff preview-gates that family, and turning preview on in `pyproject.toml` would gate every other family's preview rules too |
+| `ruff check` (`//:ruff`, configured entirely in `pyproject.toml`) | one run: the selected rules, E501 at `line-length` (127; hard, no baseline: the tree is at zero) and pycodestyle's blank-line family E301-E306, which ruff gates behind preview and `pyproject.toml` selects by exact code under `explicit-preview-rules`, so no other preview rule runs |
 | `readability_spacing.py` | a function or kernel body of forty lines or more with ZERO blank lines in it, and a run of blank lines in `csrc` (Python's own two-line convention is ruff's `E303` territory). The rule asks for segmentation and does not say where |
 | `python -m fsla_devtools.mirror --check` | every tracked path is under a `ships` entry of `.github/declarations.json`, so a new file is never left undeclared (the tool is fsla-devtools', linked into the venvs; its README describes the declarations and the tripwire) |
 | `wgmma_width.py` | no library kernel issues a tensor step wider than 64 columns (`docs/specs/kernels/carry-execution-tile.md`): a `wgmma.mma_async` mnemonic of `csrc/fsla` with a shape `m<M>n<N>k<K>` of N over 64 fails, comments excepted; its fixtures, `wgmma_width_wide.txt` (three wide steps, and one in a comment that must not fire) and `wgmma_width_narrow.txt`, are run by `//tools/lint:wgmma_width_fixtures`, the lint on the tree by `//:wgmma_width` |
 | `device_discipline.py` (hard: `//:inline_ptx`, `//:launch_bounds`, `//:warp_primitives`, `//:named_tiles`, `//:index_at_entry`; ratchet `//:ratchet_strong_types`) | the device-code disciplines of [`docs/rules/style/cuda.md`](../../rules/style/cuda.md) and the shared-memory layout rules, over `csrc/fsla`: [below](#device-discipline) |
 | `fsla_devtools.stray_files` (hard: `//:stray_files`, fsla-devtools' `stray_files_test`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
-| `line_length.py` (hard: `//:line_length`) | ruff's E501 at `pyproject.toml`'s `line-length`, which `//:ruff` ignores: [below](#line-length) |
 | `clang-format` (root `.clang-format`) | the formatting floor, including `MaxEmptyLinesToKeep: 1` and `SeparateDefinitionBlocks: Always` — the formatter's half of the readability rule above |
 
 <a id="primitives-census"></a>**The primitives census** (`//tools/lint:primitives_census`) is warpline's comparison of one probe's
@@ -45,8 +44,9 @@ is red too; a fixture's verdict must hold exactly its expected findings ([below]
 <a id="portable-agent-files"></a>
 ## The agent files are portable
 
-`tools/lint/portable_claude.py` (gating, `docs/rules/structure/self-contained.md`) fails the gate on a change whose agent files -- everything under
-`.claude/` and every `CLAUDE.md` -- name a machine's own path: a home directory, a mount, a drive. The hooks and
+fsla-devtools' tripwire (`fsla_devtools.mirror`, run by this repository's `//:declarations` over the tracked tree and by the commit and
+push hooks over each diff; `docs/rules/structure/self-contained.md`, gating) refuses an agent file -- everything under
+`.claude/` and every `CLAUDE.md` -- that names a machine's own path: a home directory, a mount, a drive. The hooks and
 `CLAUDE.md` ship with the code to every clone and worktree, so they cite repo-relative paths, hooks resolve
 through `$CLAUDE_PROJECT_DIR`, and a site's own locations come from the dev config or the environment
 (`FSLA_SCRATCH`).
@@ -58,46 +58,46 @@ through `$CLAUDE_PROJECT_DIR`, and a site's own locations come from the dev conf
 action hooks, which let a rule the rules table marks `hook` refuse a tool call as it is made rather than be found in review.
 `.claude/action-hooks.json` lists the hooks a call fires (`{"PreToolUse": [{"matcher": "<regex of tool names>", "command":
 "<path in the checkout>"}]}`) and `.claude/hooks/` holds them; a hook reads the call's JSON on stdin and refuses by printing
-a `permissionDecision` of `deny` with its reason. One generic dispatcher, `.claude/hooks/repo_hooks.py`, fires them from any
+a `permissionDecision` of `deny` with its reason. One generic dispatcher (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`), fires them from any
 session, runs only checkouts under the dev config's `workspace.hook_roots` (a cloned stranger's manifest never runs) and
 returns the first refusal; the install is [`dev.md`](dev.md#action-hooks), and a hook holds only where it is installed.
-Five exist, each with its patterns and its override in its own docstring: `no_polling.py`,
+Five exist, each a short script of this checkout's that runs fsla-devtools' `fsla_devtools.hooks.<name>` from the commit this checkout pins (its patterns and its override in that module's docstring): `no_polling.py`,
 `no_verify.py` (`#no-verify`), `graph_only.py` (`docs/rules/build/graph-only.md`: the toolchain is the graph's, so a toolchain or install command typed by hand is refused, and the refusal names the graph target that does the step; a `git worktree add` or `remove` typed by hand is refused the same way, naming the worktree tool, which keeps the machine's cap on live worktrees (Blake, 2026-11-27); a cargo build typed by hand (the NativeLink fork's, which builds outside Bazel) is refused naming fsla-devtools' `bazel --heavy -C <dir> -- cargo ...`, which runs it inside the build's slice, because heavy non-Bazel work ran outside the build's memory bound; `tests/unit/test_graph_only.py`) and `guidance.py`, which is advisory and never refuses: on an Edit, MultiEdit or Write of a kernel
 source (`csrc/**/*.cu*`) it injects the `guidance` of each entry of `bazel/checker_guidance.json` whose
 `triggers` match the edit's new text (a branch around a tensor step, a new shared store, a collective), and says nothing of an edit
-that matches none; and `rules.py`, also advisory: on an Edit, MultiEdit, Write or NotebookEdit it runs fsla-devtools' `fsla_devtools.rules` hook from the pinned commit, which puts every rule and spec whose `applies-to` matches the edited path in the agent's context, once a session and agent. `portable_claude.py` gates them like every file under `.claude/` ([above](#portable-agent-files)).
+that matches none, and, on a Write that creates a file under `tools/`, `bazel/` or `measure/`, the ownership rule in three lines (does this already exist in warpline or fsla-devtools?) and its page; and `rules.py`, also advisory: on an Edit, MultiEdit, Write or NotebookEdit it runs fsla-devtools' `fsla_devtools.rules` hook from the pinned commit, which puts every rule and spec whose `applies-to` matches the edited path in the agent's context, once a session and agent. The tripwire holds them like every file under `.claude/` ([above](#portable-agent-files)).
 
 <a id="graph-only"></a>
-## The graph runs the toolchain: `graph_only.py`
+## The graph runs the toolchain: `graph_only_test`
 
-`tools/lint/graph_only.py` (`bazel test //:graph_only`, in `//:lints`; self-test `//tools/lint:graph_only_fixtures`) is the commit
+fsla-devtools' `fsla_devtools.graph_only` (`bazel test //:graph_only`, in `//:lints`, over this repository's declaration `tools/lint/graph_only.json`; its self-test is fsla-devtools' `test_graph_only`) is the commit
 gate of `docs/rules/build/graph-only.md`. It reads every tracked `*.py`, `*.sh`, `*.bzl`, `BUILD*` and shebang script (the hooks) as syntax and fails
 on a step that runs `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cu++filt`, `ncu`, `nsys`, `compute-sanitizer`, `cmake`, `make`, `ninja`, a cargo build (`cargo build`,
 `test`, `bench`, `check`, `clippy`, `run`, `doc`, `install`, `nextest`: the hook's list, whose route is `bazel --heavy`, a `bazel` command the lint passes), a pip or uv
 install or `pytest`, or makes a temporary directory a build would stage in (`tempfile.mkdtemp`/`TemporaryDirectory` named for a build, or in a file
 that runs a tool; `mktemp -d`): a Python call of `subprocess`/`os`/`asyncio` or a tool's own runner (`run`, `_run`, `sh`) whose command is
 a list or shell string headed by the tool, a shell command word, a `genrule`'s `cmd`. A tool named in a comment, a docstring or a string no call runs
-is text and passes. There is no baseline: `ALLOWLIST` holds one entry a call site (file, function, tool), each citing the graph rule whose action runs
+is text and passes. There is no baseline: the declaration's `allowlist` holds one entry a call site (file, function, tool), each citing the graph rule whose action runs
 it or the clause of `docs/rules/build/graph-only.md` that keeps it outside ((a) what runs on a rented box), with its words quoted; an entry that matches no site fails, so the list is the sites. A new step belongs in a
-graph rule; `GRAPH_OVERRIDE` is the hook's exception for a typed command, never the lint's.
+graph rule; `GRAPH_OVERRIDE` is the hook's exception for a typed command, never the lint's. The declaration's `redirects` are the graph targets the hook names for each refused command, so the lint and the hook enforce one policy (`fsla_devtools.graph_policy`) from one file.
 
 <a id="ratchets"></a>
 ## The ratchets
 
-`tools/lint/ratchet.py <lint>` runs a lint and compares its findings to `tools/lint/baselines/<lint>.json`. A finding is
+fsla-devtools' `ratchet_test(lint, baseline)` (`//:ratchet_<lint>`) runs a lint -- this repository's script -- and compares its findings to `tools/lint/baselines/<lint>.json`. A finding is
 known by its path, the first sentence of its message and a digest of the line it names, so an edit above it does not
 move it. The gate fails on a finding the baseline does not hold, on a baseline entry the lint no longer finds (run
-`--shrink` and commit the smaller baseline with the fix), and on a baseline holding more of an entry than HEAD's.
-`--grown` makes that last comparison, every baseline at once, in the checkout; each lint's own ratchet runs over a copy
+`bazel run //:ratchet_<lint>_baseline -- --shrink` and commit the smaller baseline with the fix), and on a baseline holding more of an entry than HEAD's.
+`//:ratchet_baselines` makes that last comparison (`fsla_devtools.ratchet --grown`), every baseline at once, in the checkout; each lint's own ratchet runs over a copy
 of the tree, which has no HEAD ([`build-graph.md`](../build-graph.md#checks)). A HEAD git cannot read fails it. Editing
 a line that carries a finding changes its digest, so the commit that touches the line fixes the finding. A lint that
-cannot run fails; it never reads as zero. `--init` records a new lint's baseline once.
+cannot run fails; it never reads as zero. `--init` records a new lint's baseline once. The modes are the arguments of the test's `_baseline` run target (`bazel run //:ratchet_<lint>_baseline -- --shrink`).
 
 A RE-KEY is the stated rename of a finding's key, for a finding whose message was reworded (the message is part of the key): `--rekey OLD NEW`
 rewrites the baseline's entries whose message is OLD to NEW, their counts unchanged, and records `{"from", "to", "count"}` in the baseline's `rekeys`.
 
 `--grown` reads HEAD's entries through the baseline's own re-keys, so a re-keyed entry is the same entry and a re-key that adds to a count is growth
-(`tests/unit/test_lint_ratchet.py`); `--shrink` drops a re-key whose `to` the baseline no longer holds.
+(fsla-devtools' `test_ratchet`); `--shrink` drops a re-key whose `to` the baseline no longer holds.
 
 A FOLLOW is the stated move of a file and reword of a line (the line digest is part of the key): `--follow` takes each entry's line in HEAD's file, follows it through git's rename detection and a line diff to the working file, and rewrites the entry to the file and digest it now has, counts unchanged; the digests that changed are recorded in `follows`, which `--grown` reads HEAD's entries through and re-derives from git, so a hand-written follow is refused.
 
@@ -107,7 +107,7 @@ tell a real finding from a false one, so a human decides each, and the decision 
 
 | lint | baseline (2026-09-14) | what burns it down |
 |---|---|---|
-| `lint_standards.check_no_campaign_work_codes` (`ratchet.py work_codes`) | 558; 75 (2026-11-28) | prose: the test and tool docstrings |
+| `lint_standards.check_no_campaign_work_codes` (`//:ratchet_work_codes`) | 558; 75 (2026-11-28) | prose: the test and tool docstrings |
 | `constant_parameters.py` | 134; 63 (2026-09-29) | a ruling per finding: inline the constant, or mark the parameter `reserved:` with its reason. The tests count as callers of the public surface (the names `fsla` exports), and a constructor's parameters are keyed by its class -- keyed `__init__`, they matched no call and every class shared one key, which filed 17 exercised options as dead. Callers outside the tree and positional calls are invisible, so it over-reports |
 | `run_vulture.sh` | 60 | a ruling per finding: delete the dead code, or whitelist a demonstrated dynamic use (name-dispatched methods, fixtures, a library's reads) |
 | `device_discipline.py` | `strong_types` 1 (2026-12-02: the atoms' `SmemAddr` alias, a carry-wide design change); `inline_ptx`, `launch_bounds`, `warp_primitives`, `named_tiles` and `index_at_entry` are hard, at zero | each kernel's conversion to the rules: [the device-discipline lints](#device-discipline) |
@@ -124,7 +124,7 @@ tell a real finding from a false one, so a human decides each, and the decision 
 `tools/lint/baselines/<lint>.json`, target `//:ratchet_<lint>`), with one fixtures target,
 `//tools/lint:device_discipline_fixtures`, whose planted files are `tools/lint/fixtures/device_discipline/<lint>.cuh` (the must-fire case,
 each planted line asserted) and `<lint>_ok.cuh` (the must-not-fire case). Comments and string literals are text. A kernel's
-conversion to a rule removes its baseline entries in the same commit (`bazel run //tools/lint:ratchet -- <lint> --shrink`).
+conversion to a rule removes its baseline entries in the same commit (`bazel run //:ratchet_<lint>_baseline -- --shrink`).
 
 | lint | refuses | rule |
 |---|---|---|
@@ -151,9 +151,9 @@ file under it, so the rule's own Bad (a directory kept by a `.gitkeep`) would pa
 <a id="line-length"></a>
 ## The line-length check
 
-`//:ruff` ignores E501 because the tree carries lines past `line-length` (127). `line_length.py` runs E501 alone, and
-`//:line_length` refuses any such line (hard: the tree is at zero since 2026-12-02, with no baseline). Its fixture is `tools/lint/fixtures/line_length_bad.py`
-(`//tools/lint:line_length_fixtures`).
+`//:ruff` is one `ruff check` run configured in `pyproject.toml`: E501 is selected beside the other rules, so a line past `line-length`
+(127) fails it (hard: the tree is at zero, with no baseline), and the blank-line family (E301-E306) is selected by exact code, which ruff's
+`explicit-preview-rules` takes as a preview rule asked for by name and no other.
 
 <a id="clang-tidy-naming"></a>
 ## The naming check
@@ -318,7 +318,7 @@ bazel test --config=gate //...      # the whole roster: every check the gate run
 bazel test //:lints                 # the checks over files alone
 
 bazel test //:ratchet_work_codes    # a ratchet's gate
-bazel run //tools/lint:ratchet -- work_codes   # the lint alone: its inventory
+bazel run //tools/lint:lint_standards -- work_codes   # the lint alone: its inventory
 bazel run //tools/lint:drift_guards
 bazel run //tools/lint:constant_parameters
 bazel run //tools/lint:r9_enforcement

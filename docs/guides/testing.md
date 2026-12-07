@@ -249,7 +249,7 @@ A document nothing checks is a document that drifts. These run in the gate (`baz
 - **`//:readme`** and **`//:support`**: the README's generated block (the support summary) and docs/specs/platform/support.md's (the
   contract, every fact) are what the graph writes (`tools/supported.py --readme`); each committed file must equal it
   ([`build-graph.md#committed-files`](build-graph.md#committed-files)).
-- **`tools/lint/portable_claude.py`**: the agent files name no machine path.
+- **`fsla_devtools.mirror --check`** (`//:declarations`): every tracked path is declared, and the agent files name no machine path.
 
 ## The host-structure gates
 

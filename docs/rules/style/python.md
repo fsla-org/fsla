@@ -8,7 +8,7 @@ applies-to:
   - "hardware/**"
   - "bazel/**"
   - "tests/**"
-enforced-by: //:ruff, //:ruff_e3, //:line_length (E501 at the line length, hard); review: annotations and main()
+enforced-by: //:ruff (one run: the selected rules, E501 at the line length, hard, and the blank-line family); review: annotations and main()
 ---
 ## Good
 

@@ -1,12 +1,11 @@
 """THE GRAPH'S RULES, re-exported: the one file a BUILD file or a macro loads them from; it defines nothing
 (fsla-devtools' layout lint). Each family is a file of bazel/private/: the generated headers and include roots
 (`headers.bzl`), the library with its SASS and arm gates (`extension.bzl`, docs/guides/build-graph.md#compile), the wheels
-(`wheels.bzl`), the committed files (`committed.bzl`), the checkout's run targets (`dev.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
+(`wheels.bzl`), the checkout's run targets (`dev.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
 and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers, the timing
 entries and sessions, the instruments and the records' stores, docs/guides/measurement.md). The CUDA rule (`cuda.bzl`), the arm
 families (`arms.bzl`), the floor (`floor.bzl`) and a kernel's measurements (`measurements.bzl`) are their own files beside this one."""
 
-load("//bazel/private:committed.bzl", _committed_file = "committed_file", _lock_update = "lock_update")
 load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
 load("//bazel/private:dev.bzl", _dev_run = "dev_run")
 load("//bazel/private:extension.bzl", _fsla_extension = "fsla_extension")
@@ -28,13 +27,19 @@ load("//bazel/private:wheels.bzl", _fsla_wheels = "fsla_wheels")
 load(
     "//bazel/private:wrappers.bzl",
     _checkout_test = "checkout_test",
+    _committed_file = "committed_file",
     _device_sanitize = "device_sanitize",
     _diff_side = "diff_side",
     _docrefs_test = "docrefs_test",
+    _graph_only_test = "graph_only_test",
     _hermetic_test = "hermetic_test",
+    _host_toolchain_test = "host_toolchain_test",
     _instrument = "instrument",
+    _lock_update = "lock_update",
     _device_session = "device_session",
     _pytest_tier = "pytest_tier",
+    _py_targets_test = "py_targets_test",
+    _ratchet_test = "ratchet_test",
     _results_store = "results_store",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
@@ -55,9 +60,6 @@ fsla_extension = _fsla_extension
 fsla_wheels = _fsla_wheels
 wheel_files = _wheel_files
 
-committed_file = _committed_file
-lock_update = _lock_update
-
 dev_run = _dev_run
 
 UnitLintInfo = _UnitLintInfo
@@ -76,7 +78,13 @@ checkout_test = _checkout_test
 device_sanitize = _device_sanitize
 diff_side = _diff_side
 docrefs_test = _docrefs_test
+graph_only_test = _graph_only_test
 hermetic_test = _hermetic_test
+host_toolchain_test = _host_toolchain_test
+lock_update = _lock_update
+ratchet_test = _ratchet_test
+py_targets_test = _py_targets_test
+committed_file = _committed_file
 instrument = _instrument
 device_session = _device_session
 pytest_tier = _pytest_tier

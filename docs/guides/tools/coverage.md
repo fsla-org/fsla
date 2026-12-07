@@ -47,7 +47,7 @@ One finding per UNDECLARED gap: a kernel no `kernel_obligations` names (at the k
 kernel the source no longer defines, a pointer that resolves to nothing -- a deleted test,
 a `:sanitize` its package does not declare, a budget file that is gone, a kernel's measurements that are not declared --, an `owed` entry of a
 `NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
-does which the declaration does not point at the tree's own library. `tools/lint/ratchet.py coverage` gates them, so a new kernel fails the gate until it is declared and a
+does which the declaration does not point at the tree's own library. `//:ratchet_coverage` gates them, so a new kernel fails the gate until it is declared and a
 pointer that breaks fails it. OWED entries are the backlog: printed with their reasons and counted, never findings,
 because a new kernel necessarily lands owing (no budget yet) and each owed line is a
 reviewed line of the declaration. Paying one replaces it with a pointer.

@@ -2,24 +2,6 @@
  "lint": "ownership",
  "findings": [
   {
-   "path": ".claude/hooks/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "14df5aef43bcc25c",
-   "count": 1
-  },
-  {
-   "path": ".claude/hooks/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "4b66db9a3b11e188",
-   "count": 1
-  },
-  {
-   "path": ".claude/hooks/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "cc84ac4e958a914c",
-   "count": 1
-  },
-  {
    "path": "bazel/measurements.bzl",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "26ab9f1fcc5d1352",
@@ -200,24 +182,6 @@
    "count": 1
   },
   {
-   "path": "tools/lint/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "7edade6b04187418",
-   "count": 1
-  },
-  {
-   "path": "tools/lint/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "96c62996088b8810",
-   "count": 1
-  },
-  {
-   "path": "tools/lint/graph_only.py",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "b52593596ddb4c7d",
-   "count": 1
-  },
-  {
    "path": "tools/toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "2113642584d451f5",
@@ -225,18 +189,6 @@
   }
  ],
  "follows": [
-  {
-   "path": ".claude/hooks/graph_only.py",
-   "from_sha256": "483ac66802369172",
-   "to_sha256": "cc84ac4e958a914c",
-   "count": 1
-  },
-  {
-   "path": ".claude/hooks/graph_only.py",
-   "from_sha256": "c7792d568a37478b",
-   "to_sha256": "14df5aef43bcc25c",
-   "count": 1
-  },
   {
    "path": "tests/unit/test_sass_gate.py",
    "from_sha256": "fba5029f397f1ef7",

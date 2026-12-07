@@ -608,7 +608,7 @@ def _work_code_files():
         if not root.is_dir():
             continue
         for path in sorted(root.rglob("*")):
-            #: a ratchet's baseline quotes the findings it holds (tools/lint/ratchet.py), so it is not prose
+            #: a ratchet's baseline quotes the findings it holds (fsla-devtools' `fsla_devtools.ratchet`), so it is not prose
             if (path.suffix in _WORK_CODE_SUFFIXES and "third_party" not in path.parts
                     and "__pycache__" not in path.parts and path.parent != ROOT / "tools" / "lint" / "baselines"):
                 yield path
@@ -1045,6 +1045,11 @@ def check_settings_come_from_the_dev_config() -> list[str]:
 
 
 def main() -> int:
+    #: `work_codes` prints that one check's findings (`path:line: message`), for `//:ratchet_work_codes`: a baseline holds the
+    #: backlog of that check, so it is not one of the gating checks below
+    if sys.argv[1:] == ["work_codes"]:
+        print("\n".join(check_no_campaign_work_codes()))
+        return 0
     #: EVERY CHECK BELOW GATES (`//:lint_standards` in the gate, which CI runs on each push to master): a finding fails
     #: the gate, repo-wide. Each reads files; none imports the library under test.
     gating_findings: list[str] = []

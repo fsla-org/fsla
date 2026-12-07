@@ -11,8 +11,6 @@ from pathlib import Path
 
 #: the handoff that names the pinned data's root (tools/dev_config.py's HANDOFFS)
 VARIABLE = "FSLA_DATA"
-#: how a doc names a file of the pinned data: `data:records/<label path>/<run>/output.json`
-PREFIX = "data:"
 
 
 def root() -> Path:
