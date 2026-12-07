@@ -93,7 +93,6 @@ inline constexpr int kFoldRegisters = SHARE == 64 ? 184 : 192;
 template <int SHARE>
 inline constexpr int kReadRegisters = SHARE == 64 ? 80 : 64;
 inline constexpr int kSupplyRegisters = 64;
-    96;  // EXPERIMENT: the supply's time by its registers (64: 610.5 us, 128: 413.5 us)
 
 //: THE CTA'S SHARED MEMORY: the slots' barriers (a full and an empty edge a slot), then the room the plan lays out at run time (`Geometry`)
 struct Bars;
