@@ -11,9 +11,12 @@ The tile grows in the side's density order, from the density tensor alone:
 
 - FREE UP TO THE STEP'S GRANULARITY: the fold's tile is its leaves on M, to 64; the readout's is its readers on M, to 64,
   <a id="readers-together"></a>the `G` read heads of one write head counted together (they read one image).
-- PAST IT, A TILE DOUBLES ALONG A LEVEL ONLY WHILE THE BINDING RESOURCE'S TOTAL FALLS: a doubling halves the tiles and grows
-  each tile's token list by the expected union growth from the density tensor; it is taken while the bound unit's total
-  over the box falls.
+- PAST IT, THE TILES ARE THE PAIR WITH THE LEAST BINDING TOTAL: each side's tile is its free tile doubled along its levels,
+  within its box and its cap (a doubling halves the tiles and grows each tile's token list by the expected union growth from
+  the density tensor), and of every fold tile and readout tile a box admits, the pair whose bound unit's total over the box
+  is least is the box's -- the first in order on a tie. The search prices every pair at once, a thread a pair (the code's
+  form, not this rule's; Blake, 2026-12-06: "the code should implemet designs properly using the primtives and principles of
+  gpus").
 - SKIPPING HAPPENS ONLY IN THE MAJOR LOOP: a tile with no live token in a window is not visited; inside a tile every listed
   token is stepped.
 

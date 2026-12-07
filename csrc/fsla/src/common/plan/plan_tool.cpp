@@ -387,8 +387,8 @@ void print_carry_carve(const std::string& text) {
   const CarryTable table{cells.data(), codes, &c};
 
   CarrySolve s{};
-  int boxes = 1, most_grows = 0, most_nodes = 0;
-  std::int64_t grows = 0;
+  int boxes = 1, most_pairs = 0;
+  std::int64_t pairs = 0;
   bool agree = true;
   const auto same = [](const CarrySolve& a, const CarrySolve& b) {
     bool out = a.cycles == b.cycles && a.stream == b.stream;
@@ -416,16 +416,11 @@ void print_carry_carve(const std::string& text) {
     for (std::size_t l = 0; l < levels; ++l) box[l] = static_cast<int>(part[5][l]);
     s = carry_solve(c, r, f, k, direct, box);
     const CarrySolve t = carry_solve(c, r, f, k, table, box);
-    grows = most_grows = t.grows;
-    most_nodes = t.nodes;
+    pairs = most_pairs = t.pairs;
     agree = same(s, t);
   } else {
     s = carry_search(c, r, f, direct, &boxes, nullptr, nullptr);
-    const CarrySolve t = carry_search(c, r, f, table, nullptr, &most_grows, &most_nodes);
-    for (int code = 0; code < codes; ++code) {
-      int box[kCarryMaxLevels];
-      if (carry_box_at(c, k, code, box)) grows += carry_solve(c, r, f, k, table, box).grows;
-    }
+    const CarrySolve t = carry_search(c, r, f, table, nullptr, &pairs, &most_pairs);
     agree = same(s, t);
   }
   const CarryFloor fl =
@@ -444,8 +439,7 @@ void print_carry_carve(const std::string& text) {
       "\"call\": {\"us\": %.17g, \"binding\": \"%s\", \"rows\": {%s}, \"ctas\": %lld, \"waves\": %lld, "
       "\"windows\": %lld, \"hbm_read_bytes\": %.17g, \"state_bytes\": %.17g, \"state_store_bytes\": %.17g, \"l2_footprint\": %.17g, \"reduce_rows\": \"%s\", \"sms\": %d, \"clock_ghz\": %.17g, \"window\": %d}, "
       "\"search\": {\"boxes\": %d, \"codes\": %d, \"entries\": %lld, \"keys\": %lld, "
-      "\"sums\": %lld, \"chunks\": %lld, \"most_chunks\": %lld, \"grows\": %lld, \"most_grows\": %d, "
-      "\"most_nodes\": %d, "
+      "\"sums\": %lld, \"chunks\": %lld, \"most_chunks\": %lld, \"pairs\": %lld, \"most_pairs\": %d, "
       "\"tables_agree\": %s}}\n",
       json_list(s.box, L).c_str(), json_list(s.fold_box, L).c_str(),
       json_list(s.fold_tile, L).c_str(), json_list(s.read_tile, L).c_str(),
@@ -459,7 +453,7 @@ void print_carry_carve(const std::string& text) {
       carry_l2_footprint(c), carry_reduce_spread(c) ? "spread" : "own", r.sms, r.clock_ghz,
       r.window, boxes, codes, static_cast<long long>(entries), static_cast<long long>(keys),
       static_cast<long long>(sums), static_cast<long long>(chunks),
-      static_cast<long long>(most_chunks), static_cast<long long>(grows), most_grows, most_nodes,
+      static_cast<long long>(most_chunks), static_cast<long long>(pairs), most_pairs,
       agree ? "true" : "false");
 }
 

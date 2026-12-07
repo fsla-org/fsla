@@ -50,7 +50,7 @@ constexpr int carry_width_bits(std::int64_t width) {
 inline constexpr int kCarryL2Rows = 4;
 //: FIXED by the arms: a CTA's channel share, the step's N, is 8, 16, 32 or 64
 inline constexpr int kCarryStepWidths = 4;
-//: FIXED by the arms: a box holds at most the leaf budget at the narrowest channel share, 2 x 128 x 128 / 8 = 2^12 leaves, so a tile grows at most 12 doublings
+//: FIXED by the arms: a box holds at most the leaf budget at the narrowest channel share, 2 x 128 x 128 / 8 = 2^12 leaves, so a tile is at most 12 doublings
 inline constexpr int kCarryMaxLeafBits = 12;
 
 //: THE CARD'S WINDOW, in tokens: the tree's one statement of it, the card's compute capability's (plan/levels.h `window_of_cc`)
@@ -1031,7 +1031,7 @@ FSLA_CARRY_FN inline void carry_free_tile(const CarryCell& c, int side, const in
   for (int l = 0; l < kCarryMaxLevels; ++l) out[l] = 1 << bits[l];
 }
 
-//: A BOX SOLVED: its folds' half, each side's tile, their work, the binding stream's cycles a (CTA, window), the grows it took and its lattices' most nodes
+//: A BOX SOLVED: its folds' half, each side's tile, their work, the binding stream's cycles a (CTA, window), and the pairs its tiles make
 struct CarrySolve {
   int box[kCarryMaxLevels];
   int fold_box[kCarryMaxLevels];
@@ -1040,20 +1040,14 @@ struct CarrySolve {
   CarryWork fold, read, publish, total;
   int stream;
   double cycles;
-  int grows;
-  int nodes;
+  int pairs;
 };
 
-//: FIXED by the tile rule: a readout's free tile holds 16 leaves where its box does and a fold's 64, so a grow doubles at most `kCarryMaxLeafBits` - 4 times
-//: past its free tile, over at most 3^4 nodes (eight doublings over four levels); three jumps take a node 2^3 steps
-inline constexpr int kCarryGrowDepth = kCarryMaxLeafBits - kCarryReadFreeBits;
-//: FIXED by the tile rule, as `kCarryGrowDepth`: eight doublings over four levels make at most 3^4 nodes
+//: FIXED by the tile rule: a readout's free tile holds 16 leaves where its box does and a fold's 64, so a side's tiles are at most `kCarryMaxLeafBits` - 4
+//: doublings past its free tile, over at most 3^4 of them (eight doublings over four levels)
 inline constexpr int kCarryNodes = 81;
-//: FIXED by the tile rule: three jumps take a node 2^3 = `kCarryGrowDepth` steps
-inline constexpr int kCarryJumps = 3;
-static_assert((1 << kCarryJumps) >= kCarryGrowDepth, "the jumps reach a grow's deepest end");
 
-//: A GROW'S LATTICE: the tiles between its side's free tile and its side's box, a node's offsets a level past the free tile (`span` the most, within the side's
+//: A SIDE'S TILES (its lattice): the tiles between its side's free tile and its side's box, a node's offsets a level past the free tile (`span` the most, within the side's
 //: cap), its number in mixed radices (`stride`, the last level's 1), its code the free tile's plus its offsets' weights; the side's order's ranks -- see
 //: docs/specs/kernels/carry-carve.md
 struct CarryLattice {
@@ -1118,69 +1112,6 @@ FSLA_CARRY_FN inline void carry_node_tile(const CarryLattice& g, const int* o, i
   for (int l = 0; l < kCarryMaxLevels; ++l) t[l] = g.free[l] << o[l];
 }
 
-//: A NODE'S BINDING: the CTA's binding cycles with the node's tile's work and `other`, the image's and the other side's latest
-template <class Pricer>
-FSLA_CARRY_FN double carry_node_binding(const CarryLattice& g, const CarryCodes& codes,
-                                        const Pricer& price, int side, int i, const double* other) {
-  int o[kCarryMaxLevels], t[kCarryMaxLevels], bits = 0;
-  const int code = carry_node(g, codes, i, o, &bits);
-  carry_node_tile(g, o, t);
-  const CarryWork w = price(side, t, code);
-  double sum[kCarryStreams];
-  FSLA_CARRY_UNROLL
-  for (int s = 0; s < kCarryStreams; ++s) sum[s] = w.cost[s] + other[s];
-  return carry_binding(sum, nullptr);
-}
-
-//: A NODE'S NEXT: its first doubling in the side's order with room (the box's, the cap's) whose binding is lower (`b` the nodes'), else the node -- a round of
-//: the tile rule: every stream of a doubling below the node's binding is its binding below it
-FSLA_CARRY_FN inline int carry_node_next(const CarryLattice& g, const CarryCodes& codes, int levels,
-                                         int i, const double* b) {
-  int o[kCarryMaxLevels], bits = 0;
-  carry_node(g, codes, i, o, &bits);
-  const double here = b[i];
-  int take = i, take_rank = kCarryMaxLevels;
-  FSLA_CARRY_UNROLL
-  for (int l = 0; l < kCarryMaxLevels; ++l) {
-    const bool room = (l < levels) & (o[l] < g.span[l]) & (bits < g.cap_bits);
-    const int j = room ? i + g.stride[l] : i;
-    const bool better = room & (b[j] < here) & (g.rank[l] < take_rank);
-    take = better ? j : take;
-    take_rank = better ? g.rank[l] : take_rank;
-  }
-  return take;
-}
-
-//: A GROW on the host: every node's binding, its next, three jumps; the node the free tile's walk ends at (the device's: a node a lane)
-template <class Pricer>
-FSLA_CARRY_FN int carry_grow(const CarryLattice& g, const CarryCodes& codes, int levels,
-                             const Pricer& price, int side, const double* other) {
-  double b[kCarryNodes];
-  int next[kCarryNodes], jumped[kCarryNodes];
-  for (int i = 0; i < g.nodes; ++i) b[i] = carry_node_binding(g, codes, price, side, i, other);
-  for (int i = 0; i < g.nodes; ++i) next[i] = carry_node_next(g, codes, levels, i, b);
-  for (int j = 0; j < kCarryJumps; ++j) {
-    for (int i = 0; i < g.nodes; ++i) jumped[i] = next[next[i]];
-    for (int i = 0; i < g.nodes; ++i) next[i] = jumped[i];
-  }
-  return next[0];
-}
-
-//: THE TILE RULE OF A BOX, a grow at a time: six grows, the readout's first (against the image alone), then the fold's, each against the image and the other
-//: side's latest tile; a grow from its side's free tile ends at its lattice's fixed point (a doubling a round, the first in the side's order that lowers the
-//: CTA's binding total, until none does); a grow whose input is the one its side's previous grow saw ends the solve (the grows after it repeat) -- see
-//: docs/specs/kernels/carry-carve.md
-struct CarrySolver {
-  int box[kCarryMaxLevels], fold_box[kCarryMaxLevels];
-  CarryLattice fold_lattice, read_lattice;
-  int fold_tile[kCarryMaxLevels], read_tile[kCarryMaxLevels];
-  int fold_input[kCarryMaxLevels], read_input[kCarryMaxLevels];
-  int stage, grows;
-  bool fold_seen, read_seen, done;
-  double other[kCarryStreams];
-  double publish[kCarryStreams];
-};
-
 //: A BOX'S FREE TILE of a side on the host: its box and order, each readout prefix tested in turn (the device's a lane each), then the tile
 template <class Pricer>
 FSLA_CARRY_FN void carry_box_free_tile(const CarryCell& c, const CarryCard& r, const CarryForm& f,
@@ -1194,147 +1125,118 @@ FSLA_CARRY_FN void carry_box_free_tile(const CarryCell& c, const CarryCard& r, c
   carry_free_tile(c, side, bb, rank, most, tests, out);
 }
 
-//: A SOLVE BEGUN from both sides' free tiles in the box: its lattices, the image as the readout's first other
-FSLA_CARRY_FN inline void carry_solver_start(CarrySolver* s, const CarryCell& c, const CarryForm& f,
-                                             const CarryCodes& codes, const int* box,
-                                             const int* fold_free, const int* read_free) {
+//: A BOX'S TILES: its box, its fold's box and both sides' tiles from their free tiles; its PAIRS a fold tile and a readout tile each, fold-major
+//: (pair `i`: fold tile `i / readout tiles`, readout tile the rest) -- docs/specs/kernels/carry-carve.md
+struct CarryBoxTiles {
+  int box[kCarryMaxLevels], fold_box[kCarryMaxLevels];
+  CarryLattice fold, read;
+  int pairs;
+};
+
+//: A BOX'S TILES from both sides' free tiles (the device finds the readout's a lane a prefix, the host in turn)
+FSLA_CARRY_FN inline CarryBoxTiles carry_box_tiles_from(const CarryCell& c, const CarryForm& f,
+                                                        const CarryCodes& codes, const int* box,
+                                                        const int* fold_free,
+                                                        const int* read_free) {
+  CarryBoxTiles b{};
   FSLA_CARRY_UNROLL
-  for (int l = 0; l < kCarryMaxLevels; ++l) {
-    s->box[l] = l < c.levels ? box[l] : 1;
-    s->fold_tile[l] = s->read_tile[l] = s->fold_input[l] = s->read_input[l] = 1;
-  }
-  carry_fold_box(c, s->box, s->fold_box);
-  s->fold_lattice = carry_lattice(c, f, codes, kCarryFold, s->fold_box, fold_free);
-  s->read_lattice = carry_lattice(c, f, codes, kCarryRead, s->box, read_free);
-  const CarryWork image = carry_publish(c);
-  FSLA_CARRY_UNROLL
-  for (int k = 0; k < kCarryStreams; ++k) s->publish[k] = s->other[k] = image.cost[k];
-  s->stage = 0;
-  s->grows = 0;
-  s->fold_seen = s->read_seen = false;
-  s->done = false;
+  for (int l = 0; l < kCarryMaxLevels; ++l) b.box[l] = l < c.levels ? box[l] : 1;
+  carry_fold_box(c, b.box, b.fold_box);
+  b.fold = carry_lattice(c, f, codes, kCarryFold, b.fold_box, fold_free);
+  b.read = carry_lattice(c, f, codes, kCarryRead, b.box, read_free);
+  b.pairs = b.fold.nodes * b.read.nodes;
+  return b;
 }
 
 template <class Pricer>
-FSLA_CARRY_FN void carry_solver_begin(CarrySolver* s, const CarryCell& c, const CarryCard& r,
-                                      const CarryForm& f, const CarryCodes& codes,
-                                      const Pricer& price, const int* box) {
+FSLA_CARRY_FN CarryBoxTiles carry_box_tiles(const CarryCell& c, const CarryCard& r,
+                                            const CarryForm& f, const CarryCodes& codes,
+                                            const Pricer& price, const int* box) {
   int fold_free[kCarryMaxLevels], read_free[kCarryMaxLevels];
   carry_box_free_tile(c, r, f, codes, price, kCarryFold, box, fold_free);
   carry_box_free_tile(c, r, f, codes, price, kCarryRead, box, read_free);
-  carry_solver_start(s, c, f, codes, box, fold_free, read_free);
+  return carry_box_tiles_from(c, f, codes, box, fold_free, read_free);
 }
 
-//: A GROW OF SIDE `SIDE` ENDED at tile `t`, its work `now`: the tile is its side's; the solve ends at the sixth grow or where the next grow's input (this
-//: tile) is the one the next side's previous grow saw, else the next grow is the other side's against the image and `now`. Straight code, each choice a select;
-//: a grow of a solve already done changes nothing
-template <int SIDE>
-FSLA_CARRY_FN void carry_solver_grown(CarrySolver* s, const int* t, const double* now) {
-  constexpr bool fold = SIDE == kCarryFold;
-  const bool live = !s->done;
-  bool same = true;
-  FSLA_CARRY_UNROLL
-  for (int l = 0; l < kCarryMaxLevels; ++l) {
-    same = same & ((fold ? s->read_input[l] : s->fold_input[l]) == t[l]);
-    if (fold) {
-      s->fold_tile[l] = live ? t[l] : s->fold_tile[l];
-    } else {
-      s->read_tile[l] = live ? t[l] : s->read_tile[l];
-    }
-  }
-  const bool seen = fold ? s->read_seen : s->fold_seen;
-  const bool finished = live & ((s->stage == 5) | (seen & same));
-  const bool next = live & !finished;
-  FSLA_CARRY_UNROLL
-  for (int l = 0; l < kCarryMaxLevels; ++l) {
-    if (fold) {
-      s->read_input[l] = next ? t[l] : s->read_input[l];
-    } else {
-      s->fold_input[l] = next ? t[l] : s->fold_input[l];
-    }
-  }
-  if (fold) {
-    s->read_seen = s->read_seen | next;
-  } else {
-    s->fold_seen = s->fold_seen | next;
-  }
-  FSLA_CARRY_UNROLL
-  for (int k = 0; k < kCarryStreams; ++k) s->other[k] = next ? s->publish[k] + now[k] : s->other[k];
-  s->stage += next ? 1 : 0;
-  s->grows += live ? 1 : 0;
-  s->done = s->done | finished;
+//: `n / d` FOR A BOX'S PAIRS (n below `kCarryNodes` squared, d at most `kCarryNodes`), exact on both sides: the device's by a float reciprocal of
+//: n + 1/2, whose quotient's fraction stays at least 1/(2d) from a whole number, far past the reciprocal's error at these sizes
+FSLA_CARRY_FN inline int carry_pair_div(int n, int d) {
+#if defined(__CUDA_ARCH__)
+  return static_cast<int>((static_cast<float>(n) + 0.5f)
+                          * fsla::ops::rcp_approx(static_cast<float>(d)));
+#else
+  return n / d;
+#endif
 }
 
-//: A GROW OF SIDE `SIDE` on the host: its lattice's walk from the free tile, the tile it ends at priced, the solve moved on
-template <int SIDE, class Pricer>
-FSLA_CARRY_FN void carry_solver_grow(CarrySolver* s, const CarryCell& c, const CarryCodes& codes,
-                                     const Pricer& price) {
-  const CarryLattice& g = SIDE == kCarryFold ? s->fold_lattice : s->read_lattice;
-  const int at = carry_grow(g, codes, c.levels, price, SIDE, s->other);
-  int o[kCarryMaxLevels], t[kCarryMaxLevels], bits = 0;
-  const int code = carry_node(g, codes, at, o, &bits);
-  carry_node_tile(g, o, t);
-  const CarryWork now = price(SIDE, t, code);
-  carry_solver_grown<SIDE>(s, t, now.cost);
-}
-
+//: A BOX'S PAIR `i`: its tiles, whether each is within its side's cap (`fits`), and the CTA's binding cycles with both tiles' work and the image's,
+//: each tile priced from the table where it fits
 template <class Pricer>
-FSLA_CARRY_FN CarrySolve carry_solver_end(const CarrySolver& s, const CarryCell& c,
-                                          const CarryCodes& codes, const Pricer& price) {
+FSLA_CARRY_FN CarrySolve carry_pair(const CarryCell& c, const CarryCodes& codes,
+                                    const Pricer& price, const CarryBoxTiles& b, int i,
+                                    bool* fits) {
   CarrySolve out{};
+  int fo[kCarryMaxLevels], ro[kCarryMaxLevels], fold_bits = 0, read_bits = 0;
+  const int fold_node = carry_pair_div(i, b.read.nodes), read_node = i - fold_node * b.read.nodes;
+  const int fold_code = carry_node(b.fold, codes, fold_node, fo, &fold_bits);
+  const int read_code = carry_node(b.read, codes, read_node, ro, &read_bits);
+  carry_node_tile(b.fold, fo, out.fold_tile);
+  carry_node_tile(b.read, ro, out.read_tile);
   FSLA_CARRY_UNROLL
   for (int l = 0; l < kCarryMaxLevels; ++l) {
-    out.box[l] = s.box[l];
-    out.fold_box[l] = s.fold_box[l];
-    out.fold_tile[l] = s.fold_tile[l];
-    out.read_tile[l] = s.read_tile[l];
+    out.box[l] = b.box[l];
+    out.fold_box[l] = b.fold_box[l];
   }
-  out.fold = price(kCarryFold, out.fold_tile, carry_code_of(codes, out.fold_tile));
-  out.read = price(kCarryRead, out.read_tile, carry_code_of(codes, out.read_tile));
+  //: a pair past a cap prices its side's free tile's row (always priced), so every pair reads a written row; it never wins
+  *fits = (fold_bits <= b.fold.cap_bits) & (read_bits <= b.read.cap_bits);
+  out.fold = price(kCarryFold, out.fold_tile, *fits ? fold_code : b.fold.code);
+  out.read = price(kCarryRead, out.read_tile, *fits ? read_code : b.read.code);
   out.publish = carry_publish(c);
   out.total = carry_add(carry_add(out.fold, out.read), out.publish);
   out.cycles = carry_binding(out.total.cost, &out.stream);
-  out.grows = s.grows;
-  out.nodes =
-      s.fold_lattice.nodes > s.read_lattice.nodes ? s.fold_lattice.nodes : s.read_lattice.nodes;
+  out.pairs = b.pairs;
   return out;
 }
 
-//: BOTH SIDES' TILES in a box: its grows, a readout's then a fold's, until the solve ends
+//: BOTH SIDES' TILES in a box: every pair that fits priced, the least binding cycles taken, the first pair on a tie
 template <class Pricer>
 FSLA_CARRY_FN CarrySolve carry_solve(const CarryCell& c, const CarryCard& r, const CarryForm& f,
                                      const CarryCodes& codes, const Pricer& price, const int* box) {
-  CarrySolver s;
-  carry_solver_begin(&s, c, r, f, codes, price, box);
-  for (int pair = 0; pair < 3 && !s.done; ++pair) {
-    carry_solver_grow<kCarryRead>(&s, c, codes, price);
-    if (!s.done) carry_solver_grow<kCarryFold>(&s, c, codes, price);
+  const CarryBoxTiles b = carry_box_tiles(c, r, f, codes, price, box);
+  CarrySolve best{};
+  best.cycles = -1;
+  best.pairs = b.pairs;
+  for (int i = 0; i < b.pairs; ++i) {
+    bool fits = false;
+    const CarrySolve s = carry_pair(c, codes, price, b, i, &fits);
+    if (fits && (best.cycles < 0 || s.cycles < best.cycles)) best = s;
   }
-  return carry_solver_end(s, c, codes, price);
+  return best;
 }
 
-//: THE CARVE: every box of the search solved, the least binding cycles taken, the first in code order on a tie; the boxes, the most grows a box took and the
-//: most nodes a grow's lattice held
+//: THE CARVE: every box of the search solved, the least binding cycles taken, the first in code order on a tie; the boxes, every box's pairs and the
+//: most a box holds
 template <class Pricer>
 FSLA_CARRY_FN CarrySolve carry_search(const CarryCell& c, const CarryCard& r, const CarryForm& f,
-                                      const Pricer& price, int* boxes, int* most_grows,
-                                      int* most_nodes) {
+                                      const Pricer& price, int* boxes, std::int64_t* pairs,
+                                      int* most_pairs) {
   const CarryCodes codes = carry_codes_of(c);
   CarrySolve best{};
   best.cycles = -1;
-  int seen = 0, most = 0, nodes = 0;
+  int seen = 0, most = 0;
+  std::int64_t all = 0;
   for (int code = 0; code < codes.count; ++code) {
     int box[kCarryMaxLevels];
     if (!carry_box_at(c, codes, code, box)) continue;
     ++seen;
     const CarrySolve s = carry_solve(c, r, f, codes, price, box);
-    most = s.grows > most ? s.grows : most;
-    nodes = s.nodes > nodes ? s.nodes : nodes;
-    if (best.cycles < 0 || s.cycles < best.cycles) best = s;
+    all += s.pairs;
+    most = s.pairs > most ? s.pairs : most;
+    if (s.cycles >= 0 && (best.cycles < 0 || s.cycles < best.cycles)) best = s;
   }
   if (boxes != nullptr) *boxes = seen;
-  if (most_grows != nullptr) *most_grows = most;
-  if (most_nodes != nullptr) *most_nodes = nodes;
+  if (pairs != nullptr) *pairs = all;
+  if (most_pairs != nullptr) *most_pairs = most;
   return best;
 }
 
