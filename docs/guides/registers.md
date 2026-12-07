@@ -5,11 +5,11 @@ How a kernel's registers are held, budgeted and moved between roles. The rule is
 
 ## Budgeted per phase
 
-A budget states each component's peak live registers (`registers`) under the allocation the design's warps a scheduler
-give; `tools/life_ranges.py --budget` reads the peak live at each program point (`nvdisasm --print-life-ranges`) against
-the line and reds a component past it or without one. A budget argument cites the peak live at the program point, never
-the allocation. Allocation is in eights a thread against a scheduler's register partition, so the warps a scheduler a
-count buys is arithmetic.
+A budget states each component's peak live registers under the allocation the design's warps a scheduler
+give. What each loop holds is read with `python -m warpline held <library> --kernel <regex> --lines <listing>` (the
+registers live at each loop, by the source line that made them) and the static manifest's `loop_held` figure. A budget
+argument cites the peak live at the program point, never the allocation. Allocation is in eights a thread against a
+scheduler's register partition, so the warps a scheduler a count buys is arithmetic.
 
 Hoisting by frequency stops at the register line: a value whose hoisting would pass a phase's line is re-derived at its
 use (`ops::opaque` keeps ptxas from hoisting it back), a few instructions there instead of a register held across the

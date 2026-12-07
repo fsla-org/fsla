@@ -20,7 +20,7 @@
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "39e431b1f9ca4a84", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "57c3736b9a630882", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "9e232e881a51d81c", "target": "docs/guides/build-graph.md#declarations"}
-{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "9eeca29614a48393", "target": "docs/guides/build-graph.md#front-door"}
+{"pinned_at": "e0cd781952ab", "reviewed": true, "sha256": "3cdabeaab31013b6", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "2461c12d81c4", "reviewed": true, "sha256": "02a42f14aacfb2df", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
@@ -64,7 +64,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/csrc_stamp.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "161687cd838f1683", "target": "tools/kernels.py::runtime_units"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/life_ranges.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/ast_grep_gate.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/lint_standards.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/portable_claude.py"}
