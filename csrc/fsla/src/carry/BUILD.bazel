@@ -44,6 +44,5 @@ kernel_measurements(
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
     owed = "the folds and the readout are stubs: the supply is measured alone",
-    regions = ":carry.regions.json",
     work = "carry_work:work",
 )

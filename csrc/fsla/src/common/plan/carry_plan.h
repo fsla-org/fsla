@@ -1,6 +1,7 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
 // THE CARRY'S PLAN (docs/specs/kernels/planning-launch.md): the record and the range words the planning launch writes and the carry reads, and their place.
+//: @region search
 #pragma once
 
 #include <cstdint>

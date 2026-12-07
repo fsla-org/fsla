@@ -93,6 +93,7 @@ inline constexpr int kFoldRegisters = SHARE == 64 ? 184 : 192;
 template <int SHARE>
 inline constexpr int kReadRegisters = SHARE == 64 ? 80 : 64;
 inline constexpr int kSupplyRegisters = 64;
+    96;  // EXPERIMENT: the supply's time by its registers (64: 610.5 us, 128: 413.5 us)
 
 //: THE CTA'S SHARED MEMORY: the slots' barriers (a full and an empty edge a slot), then the room the plan lays out at run time (`Geometry`)
 struct Bars;
@@ -179,6 +180,7 @@ __device__ __forceinline__ int ring_of(const Geometry& g, int side, int tile) {
   return tile_digit(s, tile, g.half_level) >= s.count[g.half_level] / 2 ? 1 : 0;
 }
 
+//: @region entry
 //: THE GEOMETRY of CTA `cta` from the plan's record: the box by the state's leaf order, each side's tiles, the slots and the rings' depths over `room` bytes
 template <int LEVELS, int SHARE, int WINDOW>
 __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int cta, int room) {
@@ -256,6 +258,7 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
   return g;
 }
 
+//: @region end
 //: A SLOT'S TWO EDGES in the barriers' tile: its full edge (its copies landed), then its empty edge (its consumers' releases)
 __device__ __forceinline__ SmemAddr full_edge(std::uint64_t* bars, int ring, int slot) {
   return ops::smem_addr(bars + (ring * kMostDepth + slot) * 2);
@@ -286,6 +289,7 @@ __device__ __forceinline__ Place next(Place p, int depth) {
   return {wrap ? 0 : p.slot + 1, p.round + (wrap ? 1 : 0)};
 }
 
+//: @region supply.table
 //: A RING'S TILES, ITS TABLE WRITTEN: a lane a tile of the ring's own, in the ring's order -- the tiles of its parity, or, where the write side's tiles are
 //: their half's, the tiles of its half on the level the folds halve -- its row stored (`kRowBytes`). Returns the ring's tiles. Once a call: the
 //: divisions that place a tile are here and nowhere in the windows' loop.
@@ -381,6 +385,7 @@ __device__ __forceinline__ Supply<LEVELS> supply_of(const Args& a, const Geometr
   return f;
 }
 
+//: @region supply.words
 //: A (TILE, WINDOW)'S RANGE WORDS STAGED: each lane its token word of the window, a copy a masked (level, head) into the buffer's line, and the buffer's
 //: edge armed on their landing. Issued a tile ahead of the tile's list, so the list reads shared memory and waits on no load
 //: (docs/specs/kernels/carry-supply.md)
@@ -404,6 +409,7 @@ __device__ __forceinline__ void stage_words(const Supply<LEVELS>& f, SmemAddr ro
   ops::mbar_arrive_landed(edge);
 }
 
+//: @region supply.list
 //: A (TILE, WINDOW)'S LIST from its staged range words: each lane a token word of the window, the side's masked levels' words ANDed (a dense level-side
 //: has none), a token past the call's last dead; the live tokens compacted into `list` in order, a lane storing a token of its word at the token's rank,
 //: a trip a token of the fullest word (docs/specs/kernels/carry-supply.md). The read side lists its `read_heads` heads' readers head-major, a reader
@@ -429,6 +435,7 @@ __device__ __forceinline__ int list_tile(const Supply<LEVELS>& f, SmemAddr buffe
     SmemAddr at = list + static_cast<SmemAddr>((listed + before) * 2);
     const std::uint32_t token = static_cast<std::uint32_t>(h * WINDOW + lane * 32);
     step<STAMP>(stamps, sites::kD3, stamped);
+    //: @region supply.list.stores
 #pragma unroll 1
     for (int k = 0; k < most; ++k) {
       ops::store_shared_u16_if(at, token + static_cast<std::uint32_t>(ops::first_set(live)),
@@ -441,6 +448,7 @@ __device__ __forceinline__ int list_tile(const Supply<LEVELS>& f, SmemAddr buffe
   return listed;
 }
 
+//: @region supply.close
 //: ONE SLOT CLOSED: the ring's next slot waited empty (its consumers' releases of the round before), `count` listed tokens' operands issued into it in list
 //: order -- the value lines (the write side's: a lane a 16-byte piece, the row's pieces swizzled: piece `p` of row `i` at piece `p ^ (i % pieces)`, the
 //: order the step's operand reads a row in), the routing lines (a lane a token), the write side's scales, the read side's reader indices -- its word
@@ -463,6 +471,7 @@ __device__ __forceinline__ void close_slot(const Supply<LEVELS>& f, int ring, Sm
       ops::smem_addr(room + ring_at) + static_cast<SmemAddr>(place.slot * f.slot_bytes);
   if (count > 0) {
     if constexpr (SIDE == kPlanWrite) {
+      //: @region supply.close.values
       //: THE VALUE LINES: a round a warp instruction, `32 / pieces` tokens of it, a lane one piece of one of them; a piece past the head's `d_v` is
       //: never copied. A lane's row advances `per` rows a round, so its swizzled piece alternates between two places where `per` is half the pieces
       constexpr int kPieces = SHARE * 2 / kLineBytes, kPer = kLanes / kPieces;
@@ -497,6 +506,7 @@ __device__ __forceinline__ void close_slot(const Supply<LEVELS>& f, int ring, Sm
       }
     }
     step<STAMP>(stamps, sites::kD5, stamped);
+    //: @region supply.close.routing
     //: a lane's two tokens of the slot, read once for every plane
     const std::uint32_t listed[2] = {
         ops::load_shared_u16(list + static_cast<SmemAddr>(lane * 2)),
@@ -530,6 +540,7 @@ __device__ __forceinline__ void close_slot(const Supply<LEVELS>& f, int ring, Sm
       }
     }
     step<STAMP>(stamps, sites::kD6, stamped);
+    //: @region supply.close.scales
 #pragma unroll
     for (int half = 0; half < 2; ++half) {
       const int i = half * kLanes + lane;
@@ -552,6 +563,7 @@ __device__ __forceinline__ void close_slot(const Supply<LEVELS>& f, int ring, Sm
     }
   }
   step<STAMP>(stamps, sites::kD7, stamped);
+  //: @region supply.close.word
   const SmemAddr word = slot + static_cast<SmemAddr>(f.word_at);
   ops::store_shared_u32_if(word, static_cast<std::uint32_t>(count), lane == 0);
   ops::store_shared_u32_if(word + 4, tile, lane == 0);
@@ -562,6 +574,7 @@ __device__ __forceinline__ void close_slot(const Supply<LEVELS>& f, int ring, Sm
   phase<STAMP>(stamps, sites::kRest, stamped);
 }
 
+//: @region supply.loop
 //: A SUPPLY WARP: ring `ring`'s tiles of every window, in order. A tile with no live token in a window closes no slot; the tile after the one being closed is
 //: listed first (the next list beside this one), so a window's last slot of the ring says it ends the window, and a window in which the ring has no live
 //: token ends in one empty slot. The warp runs ahead of its consumers as far as the ring's free slots let it, across windows.
@@ -644,6 +657,7 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
   }
 }
 
+//: @region consumers
 //: A STUB CONSUMER'S TAKE OF A SLOT: the slot waited full, its word read, the slot copied out where the supply's test records it (`dump`, this consumer the
 //: ring's first), and released. Returns the word's flags.
 template <int STAMP>
@@ -700,6 +714,7 @@ __device__ inline void stub_consumer(const Args& a, const Geometry& g, int first
   }
 }
 
+//: @region entry
 //: THE CARRY'S CTA: the roles' registers split, the room zeroed, the planning launch waited for (the carry launches dependent on it, its prologue before the
 //: wait), the plan read and the room laid out, the barriers armed; then each role's body
 template <class Bt, int LEVELS, int SHARE, int WINDOW, int STATE, int STAMP>

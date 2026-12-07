@@ -11,7 +11,8 @@ harness over a timing entry, a device action of its own) and their overlap (`war
 `inspect.coarse` (the coarse-stamped arm's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
 arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
 (their affinity key). Beside them, and no part of the overlap, `inspect.counters`: the unstamped arm's per-instruction
-counters grouped into the kernel's regions, a few reps (a rep's counters are the rep before's, and the profiler replays a
+counters grouped into the kernel's regions (the `//: @region NAME` markers in its sources, which warpline finds from the
+binary's line info: no regions file), a few reps (a rep's counters are the rep before's, and the profiler replays a
 launch eleven-odd times for them). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
 asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
 docs/specs/measurement/stamps.md), never for another binary."""
@@ -41,7 +42,7 @@ NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30, counter_reps = 3, detail = False):
+def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, reps = 30, counter_reps = 3, detail = False):
     """`:time`, `:inspect` (a target a clock each) and `:floor` of the kernel `arm` on the central cell `cell`.
 
     Args:
@@ -49,9 +50,6 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
       cell: the central cell it is measured on.
       kernel: the kernel's name as the profiler prints it, `:inspect`'s place, with `@stamp@` for its stamp level's template
         argument: 0 in the plain session, 1 (coarse) in the stamped ones.
-      regions: the kernel's regions, declared by the functions they hold (`fsla-regions/1`, tools/regions.py): `:regions`
-        is warpline's file (`warpline-regions/1`) written from it and the sources when the build runs -- a line range kept by
-        hand is wrong after the next edit above it --, which `:inspect` groups its samples by.
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
@@ -63,14 +61,6 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
     """
     entry = "//measure:%s_%s" % (arm, cell)
     library_lines(name = "lines", library = "//:library")
-    native.genrule(
-        name = "regions",
-        srcs = [regions, "//csrc/fsla:sources"],
-        outs = ["regions.warpline.json"],
-        cmd = "$(execpath @fsla_env//:python) $(execpath //tools:regions.py) --declared $(execpath %s) " % regions +
-              "--root csrc/fsla/src --root csrc/fsla/src/common --out $@",
-        tools = ["//tools:regions.py", "@fsla_env//:python", "@fsla_env//:python_stdlib"],
-    )
 
     #: THE STAMPED TWIN ENTRY: the timing entry at the stamp level coarse, the arm the stamped sessions run
     devtools_timing_entry(
@@ -130,8 +120,9 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             ncu = NCU,
             needs = INSPECT_NEEDS + locked,
             profile = [COUNTERS],
-            regions = ":regions",
             reps = counter_reps,
+            #: the kernel's regions are the `@region` markers of the sources its line info names: warpline finds them
+            sources = ["//csrc/fsla:sources"],
             **common
         )
         warpline_session(
