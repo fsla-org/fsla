@@ -36,7 +36,7 @@ inline constexpr int kFoldWarp = 0, kReadWarp = 2 * kGroupWarps, kListWarp = 3 *
                      kCopyWarp = 4 * kGroupWarps, kSecondWarp = 5 * kGroupWarps;
 //: a write ring's slot is copied by `kWriteCopiers` warps (its copies dealt among them: `close_slot`'s PART of PARTS), a read ring's by one. The
 //: first copier of every ring is at `kCopyWarp + ring`; a write ring's further ones follow at `kSecondWarp`, a ring each, part by part
-inline constexpr int kWriteCopiers = 3;
+inline constexpr int kWriteCopiers = 2;
 inline constexpr int kThreads = (kSecondWarp + (kWriteCopiers - 1) * 2) * kLanes;
 
 //: FIXED by the ruled rings: the write side's two (the folds'), then the read side's two (the readout's); a ring's supply is a chain of single-job warps
