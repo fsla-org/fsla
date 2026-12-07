@@ -39,6 +39,19 @@ __device__ __forceinline__ SmemAddr after(SmemAddr at, float held) {
   return out;
 }
 
+//: A SHARED ADDRESS ORDERED AFTER THREE GLOBAL ADDRESSES ARE FORMED, `at` unchanged (their top bits are zero, which the assembler cannot know): a
+//: batch's first copy takes it as its destination, so every source of the batch is formed, each in its own registers, before any copy of the
+//: batch is issued -- see docs/guides/ilp.md#held-operands
+__device__ __forceinline__ SmemAddr after_formed(SmemAddr at, const void* a, const void* b,
+                                                 const void* c) {
+  SmemAddr out;
+  asm("{ .reg .u64 t; .reg .u32 z; or.b64 t, %2, %3; or.b64 t, t, %4; shr.u64 t, t, 63; cvt.u32.u64 z, t; "
+      "add.u32 %0, %1, z; }"
+      : "=r"(out)
+      : "r"(at), "l"(a), "l"(b), "l"(c));
+  return out;
+}
+
 //: A GATHERED ROW'S ADDRESS: a base formed once, displaced by a 32-bit BYTE -- see docs/guides/atoms.md
 __device__ __forceinline__ const void* gather_ptr(const void* base, uint32_t off) {
   const void* p;
@@ -53,6 +66,16 @@ __device__ __forceinline__ const void* gather_wide(const void* base, uint32_t in
                                                    uint32_t stride) {
   const void* p;
   asm("mad.wide.u32 %0, %1, %2, %3;" : "=l"(p) : "r"(index), "r"(stride), "l"(base));
+  __builtin_assume(__isGlobal(p));
+  return p;
+}
+
+//: THE SAME, FORMED WHERE IT IS WRITTEN: ordered among the loads and copies around it, so a batch's addresses are all formed
+//: (each in its own registers) before the batch's first copy -- see docs/guides/ilp.md#held-operands
+__device__ __forceinline__ const void* gather_wide_here(const void* base, uint32_t index,
+                                                        uint32_t stride) {
+  const void* p;
+  asm volatile("mad.wide.u32 %0, %1, %2, %3;" : "=l"(p) : "r"(index), "r"(stride), "l"(base));
   __builtin_assume(__isGlobal(p));
   return p;
 }

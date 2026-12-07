@@ -533,11 +533,18 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
         for (int j = 0; j < kBatch; ++j) {
           token[j] = ops::load_shared_u16(from + static_cast<SmemAddr>((r + j) * kPer * 2));
         }
+        //: the four sources formed, each in its own registers, before the first copy: no copy's source is rewritten behind it
+        const void* source[kBatch];
 #pragma unroll
         for (int j = 0; j < kBatch; ++j) {
-          ops::stage_tile_if(
-              (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2),
-              ops::gather_wide(base, token[j], stride), mine && (r + j) * kPer + first < count);
+          source[j] = ops::gather_wide_here(base, token[j], stride);
+        }
+#pragma unroll
+        for (int j = 0; j < kBatch; ++j) {
+          const SmemAddr to =
+              (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2);
+          ops::stage_tile_if(j == 0 ? ops::after_formed(to, source[1], source[2], source[3]) : to,
+                             source[j], mine && (r + j) * kPer + first < count);
         }
       }
     }
