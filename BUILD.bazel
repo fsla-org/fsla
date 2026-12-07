@@ -12,7 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
@@ -194,7 +194,6 @@ lock_update(name = "lock_update")
 #: `machine.build_limit` "machine" -- the slice's unit sized from the machine, the user's systemd manager reloaded, the slice started
 tool_run(
     name = "dev_slice",
-    environment = True,
     module = "fsla_devtools.graph.build_limit",
 )
 
@@ -308,7 +307,6 @@ fsla_wheels(
 #: checkout on the graph's environment (it imports the standard library and `fsla_devtools` alone)
 tool_run(
     name = "results",
-    environment = True,
     module = "fsla_devtools.results",
 )
 
@@ -463,12 +461,38 @@ tree_test(
     data = [":tree"],
 )
 
-tree_test(
+#: THE STRAY-FILE CHECK (fsla-devtools' `stray_files_test`, docs/rules/structure/layout.md): every tracked file is named by a Bazel
+#: target or listed here with its reason
+stray_files_test(
     name = "stray_files",
     size = "small",
-    cmd = ["python3", "tools/lint/stray_files.py"],
     data = [":tree"],
-    git = True,
+    exempt = {
+        ".bazelrc": "the root's configuration",
+        ".bazelversion": "the root's configuration",
+        ".bazeliskrc": "the root's configuration",
+        ".clang-format": "the root's configuration",
+        ".clang-tidy": "the root's configuration",
+        ".clangd": "the root's configuration",
+        ".gitignore": "the root's configuration",
+        "pyproject.toml": "the root's configuration",
+        "requirements.*": "the root's configuration",
+        "sgconfig.yml": "the root's configuration",
+        "LICENSE": "the licenses",
+        "NOTICE": "the licenses",
+        "**/LICENSE*": "the licenses",
+        "**/README.md": "the READMEs",
+        "**/*.refs": "the doc references' pins, read by the docrefs check",
+        "docs/**": "docs/ is the repository's documentation",
+        "MODULE.bazel.lock": "Bazel's own lockfile, written by Bazel",
+        "tools/git-hooks/*": "the git hooks `tools/dev.py init` wires into each checkout",
+        "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
+        "tools/lint/baselines/**": "each ratchet's baseline (tools/lint/ratchet.py), read by its ratchet test through the tree",
+        "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
+        "CLAUDE.md": "the agent files",
+        ".claude/**": "the agent files",
+        ".github/**": "CI's workflow, read by GitHub",
+    },
 )
 
 tree_test(
@@ -523,6 +547,16 @@ tree_test(
     name = "ratchet_r9_enforcement",
     size = "small",
     cmd = ["python3", "tools/lint/ratchet.py", "r9_enforcement"],
+    data = [":tree"],
+    git = True,
+)
+
+#: THE OWNERSHIP CHECK (docs/rules/structure/ownership.md): no code that runs or reads a disassembler, a profiler or SASS text, and no
+#: `import warpline` outside a Bazel rule helper; a ratchet over its baseline
+tree_test(
+    name = "ratchet_ownership",
+    size = "small",
+    cmd = ["python3", "tools/lint/ratchet.py", "ownership"],
     data = [":tree"],
     git = True,
 )
@@ -615,6 +649,7 @@ test_suite(
         ":ratchet_drift_guards",
         ":ratchet_facts_in_template",
         ":ratchet_gate_gaps",
+        ":ratchet_ownership",
         ":inline_ptx",
         ":index_at_entry",
         ":launch_bounds",

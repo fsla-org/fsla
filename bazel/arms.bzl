@@ -2,9 +2,8 @@
 
 A kernel declares its arm family in a `.bzl` beside it: the arm's key (`<FAMILY>_KEY`, the fields that make one
 instantiation) and its kernel and declarations. Its arms are what `arms_gen` evaluates the family's matcher (its launch function's
-arm half) into over its kernel's descriptors (docs/specs/interface/descriptors.md), either as literal rows (`arms`, with each
-field's domain, in canonical order: a family with per-arm units needs them at load time, so its `arms.bzl` commits them in a
-generated block, `bazel/arm_rows.py`, held to the generator's output by a test) or as the rows file itself (`arms_file`). `arm_family` makes, for that one list:
+arm half) into over its kernel's descriptors (docs/specs/interface/descriptors.md): the rows file (`arms_file`, `{"key", "arms"}`, in
+canonical order), written when the build runs. `arm_family` makes, for that one list:
 
 - one translation unit per arm and per BUILT architecture (`<name>_arm_<i>_sm_<arch>`) when the family has per-arm units
   (`unit`), whose source is the family's arm header and one `<NAME>_ARM_DEFINE(i, key...)` under the arm's own selection
@@ -40,8 +39,7 @@ ARM_FAMILIES = ["carry_plan", "carry"]
 #: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer
 #: its forward profile's and its backward profile's): `arms_gen` evaluates the matcher over those kernels' contexts
 #: (`//hardware:<kernel>_contexts`) into the family's rows (`//csrc/fsla:<family>_plan`). A family with no
-#: per-arm unit reads them as its rows file (`arms_file`, decode's); a family whose built kernel has per-arm units commits them
-#: in its `arms.bzl` (`arms`), held to them by `//csrc/fsla:<family>_arms` (`bazel/arm_rows.py`, a committed file), built or not
+#: per-arm unit reads them as its rows file (`arms_file`); each family does, built or not
 CONTRACT_FAMILIES = {
     "decode": ["decode"],
     "carry_plan": ["prefill"],
@@ -77,43 +75,6 @@ def _emit(ctx, what, rows, out, args = [], progress = None):
         mnemonic = "FslaArm" + what.capitalize(),
         progress_message = progress or ("Writing %s's arm " + what),
     )
-
-def _rows_impl(ctx):
-    out = ctx.actions.declare_file(ctx.label.name + ".json")
-    ctx.actions.write(out, json.encode({"key": ctx.attr.key, "arms": json.decode(ctx.attr.arms)}) + "\n")
-    return [DefaultInfo(files = depset([out]))]
-
-arm_rows = rule(
-    implementation = _rows_impl,
-    attrs = {
-        "key": attr.string_list(mandatory = True),
-        "arms": attr.string(mandatory = True, doc = "the declared arms, JSON"),
-    },
-    doc = "A family's literal rows as the rows file the emitter reads.",
-)
-
-def _check(name, key, domains, arms):
-    """The declaration, refused field by field: each way it could be wrong is a compile error in a generated file, or a
-    silent renumbering of every arm index a header and a unit name."""
-    if not key:
-        fail("%s: the key names no field" % name)
-    if sorted(domains.keys()) != sorted(key):
-        fail("%s: the domains name %s, the key's fields are %s" % (name, sorted(domains.keys()), sorted(key)))
-    for field in key:
-        if not domains[field]:
-            fail("%s: the domain of %s is empty" % (name, field))
-    for row in arms:
-        if len(row) != len(key):
-            fail("%s: row %s is not the key %s as %d integers" % (name, list(row), list(key), len(key)))
-        for field, value in zip(key, row):
-            if value not in domains[field]:
-                fail("%s: row %s has %s=%d, which is not in the declared domain %s" % (name, list(row), field, value, domains[field]))
-    for i in range(len(arms)):
-        if list(arms[i]) in [list(row) for row in arms[:i]]:
-            fail("%s: row %s is declared twice; a duplicate would give one kernel two indices" % (name, list(arms[i])))
-    if [list(row) for row in arms] != sorted([list(row) for row in arms]):
-        fail(("%s: the rows are not in canonical order. An arm's index is named by the selection header and the units, so it " +
-              "must be a property of the declaration, not of where a row was typed. Write them sorted: %s") % (name, sorted([list(row) for row in arms])))
 
 def arm_declaration(rule, allow, reason, where = {}, arch = None):
     """A declaration of a family's arms, stated beside its arms (`<FAMILY>_DECLARATIONS`): the checker's form (`declaration` in cuda.bzl) over the arms
@@ -262,7 +223,7 @@ _arm_set = rule(
           "`--//:distributed`, of those units -- compiled once, for every descriptor -- the arms the distributed descriptors reach.",
 )
 
-def arm_family(name, key, includer, built_archs, arms = None, domains = None, arms_file = None, unit = None, kernel = None, declarations = [], eight_warps_declarations = [], spellings = {}, built = True):
+def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel = None, declarations = [], eight_warps_declarations = [], spellings = {}, built = True):
     """One kernel's arm family: its selection header, its Python table and, when `unit` is given, one translation unit
     per arm and built architecture.
 
@@ -271,10 +232,8 @@ def arm_family(name, key, includer, built_archs, arms = None, domains = None, ar
       key: the fields of a row, in order.
       includer: who includes the selection header, for the header's comment.
       built_archs: the architectures the units are made for (`BUILT_ARCHS`); a build compiles those its `--//:archs` names.
-      arms: the declared rows, in canonical order, with `domains` (each field's admitted values, `{field: [values]}`): a family
-        with per-arm units, whose units the graph must know at load time.
-      arms_file: a label of the rows file (`{"key", "arms"}`) a host tool wrote (`arms_gen`), in place of `arms`: the arms are then
-        known when the build runs, so the family has no per-arm unit.
+      arms_file: a label of the rows file (`{"key", "arms"}`), which `arms_gen` writes over the family's descriptors: the arms are known when
+        the build runs, so a family's per-arm units are declared then (`cuda_arm_units`).
       unit: None, or a dict(arm_header, define, copts, deps): the header that defines the arm macro, the macro
         (`<NAME>_ARM_DEFINE`) and the CUDA rule's options and dependencies.
       kernel: None, or the arm's kernel name up to its parameter list, as the toolkit demangles it, with `@<field>@` for a template argument
@@ -289,24 +248,13 @@ def arm_family(name, key, includer, built_archs, arms = None, domains = None, ar
     """
     if not built and (unit != None or kernel != None or declarations or eight_warps_declarations):
         fail("%s: a family whose kernel is not built has no unit, kernel or declarations" % name)
-    if (arms == None) == (arms_file == None):
-        fail("%s: the arms are literal rows (`arms`, `domains`) or a rows file (`arms_file`), one of them" % name)
     if declarations and not kernel:
         fail("%s: declarations need the arm's `kernel`, which generates the pattern each is stated over" % name)
     for d in declarations + eight_warps_declarations:
         for field, values in d.where.items():
             if field not in key:
                 fail("%s: a declaration of %s selects on %r, which is not a field of the key %s" % (name, d.rule, field, list(key)))
-            if domains != None:
-                for value in values:
-                    if value not in domains[field]:
-                        fail("%s: a declaration of %s selects %s=%r, which is not in the declared domain %s" % (name, d.rule, field, value, domains[field]))
-    if arms != None:
-        _check(name, key, domains, arms)
-        arm_rows(name = name + "_rows", key = list(key), arms = json.encode([list(row) for row in arms]))
-        rows = ":" + name + "_rows"
-    else:
-        rows = arms_file
+    rows = arms_file
     arm_selection(name = name + "_selection", family = name, rows = rows, includer = includer, selected = ["all"] if built else [])
     arm_table(name = name + "_table", family = name, rows = rows)
     if kernel:

@@ -32,22 +32,16 @@ tree_part()
 ]]
 
 #: THE TREE'S TOOLS, each a run target (bazel/defs.bzl's `tool_run`): `bazel run //tools:<name> -- <its arguments>`, in
-#: the checkout on its own venv (docs/guides/build-graph.md#use)
+#: the checkout on the graph's environment (docs/guides/build-graph.md#use)
 [tool_run(
     name = name,
-    environment = True,
     tool = "tools/%s.py" % name,
 ) for name in [
     "bank_model",
     "kernels",
     "py_targets",
+    "supported",
 ]]
-
-#: this one imports the installed checkout (`hardware`): on its own venv
-tool_run(
-    name = "supported",
-    tool = "tools/supported.py",
-)
 
 #: THE WHEELS' CHECK (`bazel run //tools:wheels -- --check dist`): on the graph's environment, handed the graph's pinned uv
 #: (`--uv`) for the scratch venv it makes, never a `uv` found on PATH

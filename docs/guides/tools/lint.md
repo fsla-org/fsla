@@ -20,7 +20,7 @@ tree carried when it began gating are a baseline that only shrinks.
 | `python -m fsla_devtools.mirror --check` | every tracked path is under a `ships` entry of `.github/declarations.json`, so a new file is never left undeclared (the tool is fsla-devtools', linked into the venvs; its README describes the declarations and the tripwire) |
 | `wgmma_width.py` | no library kernel issues a tensor step wider than 64 columns (`docs/specs/kernels/carry-execution-tile.md`): a `wgmma.mma_async` mnemonic of `csrc/fsla` with a shape `m<M>n<N>k<K>` of N over 64 fails, comments excepted; its fixtures, `wgmma_width_wide.txt` (three wide steps, and one in a comment that must not fire) and `wgmma_width_narrow.txt`, are run by `//tools/lint:wgmma_width_fixtures`, the lint on the tree by `//:wgmma_width` |
 | `device_discipline.py` (hard: `//:inline_ptx`, `//:launch_bounds`, `//:warp_primitives`, `//:named_tiles`, `//:index_at_entry`; ratchet `//:ratchet_strong_types`) | the device-code disciplines of [`docs/rules/style/cuda.md`](../../rules/style/cuda.md) and the shared-memory layout rules, over `csrc/fsla`: [below](#device-discipline) |
-| `stray_files.py` (hard: `//:stray_files`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
+| `fsla_devtools.stray_files` (hard: `//:stray_files`, fsla-devtools' `stray_files_test`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
 | `line_length.py` (hard: `//:line_length`) | ruff's E501 at `pyproject.toml`'s `line-length`, which `//:ruff` ignores: [below](#line-length) |
 | `clang-format` (root `.clang-format`) | the formatting floor, including `MaxEmptyLinesToKeep: 1` and `SeparateDefinitionBlocks: Always` — the formatter's half of the readability rule above |
 
@@ -139,14 +139,12 @@ What a text lint cannot see stays review: whether an index is passed in the righ
 <a id="stray-files"></a>
 ## The stray-file check
 
-`stray_files.py` fails (hard: no baseline, the tree at zero; `tools/budgets/produce.json`, its last finding, is named by `tools/BUILD.bazel`'s `budgets/*.json` glob) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
+`//:stray_files` is fsla-devtools' `stray_files_test` (`fsla_devtools.stray_files`) and fails (hard: no baseline, the tree at zero; `tools/budgets/produce.json`, its last finding, is named by `tools/BUILD.bazel`'s `budgets/*.json` glob) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
 target when the build files' string literals (the package's `BUILD.bazel` and every `.bzl`) hold its path, its label, a directory above it (a
-test tier's `tests/oracle`), or a `glob` pattern that matches it. The exemptions are the script's own `EXEMPT` table, each with its reason
+test tier's `tests/oracle`), or a `glob` pattern that matches it. The exemptions are the `exempt` table of the root `BUILD.bazel`'s `stray_files` target, each with its reason
 (the root's configuration, the licenses, the READMEs, `docs/`, the lint fixtures, baselines and ast-grep rules, the git hooks); an
-exemption that matches no tracked file is a finding too, so the list holds nothing stale. Its fixture is the planted tree
-`tools/lint/fixtures/stray_files/` (`BUILD.fixture` names a package; `app/stray_script.sh` is the stray file), run by
-`//tools/lint:stray_files_fixtures`. A placeholder (`.gitkeep`, `.keep`) is a finding however a glob names it: a recursive glob names every
-file under it, so the rule's own Bad (a directory kept by a `.gitkeep`) would pass; the script's self-test plants one under a glob.
+exemption that matches no tracked file is a finding too, so the list holds nothing stale. The check's own fixtures are fsla-devtools' (its `test_stray_files` unit test). A placeholder (`.gitkeep`, `.keep`) is a finding however a glob names it: a recursive glob names every
+file under it, so the rule's own Bad (a directory kept by a `.gitkeep`) would pass.
 
 <a id="line-length"></a>
 ## The line-length check

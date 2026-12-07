@@ -39,8 +39,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import drift_guards as dg  # noqa: E402
 import facts_in_template as fit  # noqa: E402
-import stray_files  # noqa: E402
 from device_discipline import Kernel, code_of, device_files  # noqa: E402
+from fsla_devtools import stray_files  # noqa: E402
 
 ROOT = dg.ROOT
 SMEM_LAYOUT = "common/smem_layout.cuh"

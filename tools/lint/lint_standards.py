@@ -292,7 +292,7 @@ _BOUNDS_RE = re.compile(r"__launch_bounds__\s*\([^()]*(?:\([^()]*\)[^()]*)*\)")
 #: an explicit instantiation: `template` at a line's start, then a declaration (never `template <...>`, a definition)
 _INSTANTIATION_RE = re.compile(r"^\s*template\s+(?!<)\S", re.MULTILINE)
 
-#: THE FAMILIES NOT YET GENERATED PER ARM, each with why: a family's units are made at load time from literal rows
+#: THE FAMILIES NOT YET GENERATED PER ARM, each with why: a family's units are generated per arm
 #: (bazel/arms.bzl's `arm_family`), and decode's rows are the contract's contexts evaluated by `arms_gen` at build time
 _HAND_INSTANTIATED = {
     "decode": "its arm rows come from the contract at build time (`arms_file`), which the per-arm units need at load time",
