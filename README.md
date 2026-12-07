@@ -102,7 +102,7 @@ bazel test //tests:cpu                 # each unit's public contract, no device
 bazel test //tests:unit_cuda           # the unit tier's CUDA rows
 bazel test //tests:oracle              # kernels against the fp64 oracle
 bazel test //tests:integration         # composition: the layer, dispatch
-bazel run  //:ratify -- --census       # every instantiation's registers and spills
+bazel build //:static_manifest         # every instantiation's rules, registers and spills (warpline's census: docs/guides/census.md)
 ```
 
 The build is ahead-of-time and closed-world: a pinned assembler, `code=sm_XX` only (no PTX, so nothing is
@@ -138,7 +138,7 @@ An architecture that is not built refuses to load. Bringing one up is a measurem
 | `csrc/fsla/` | the CUDA kernels (decode, the producer, the carry, the intra) and the code they share |
 | `tests/` | `oracle/`, `integration/`, `unit/` |
 | `measure/` | the cells, the timing subjects, the floors and the perf-cell rows |
-| `tools/` | the gates, the census, the toolchain pins and the generators (`tools/supported.py` writes this README's support summary and docs/specs/platform/support.md's contract tables) |
+| `tools/` | the gates, the toolchain pins and the generators (`tools/supported.py` writes this README's support summary and docs/specs/platform/support.md's contract tables) |
 | `bazel/`, `BUILD.bazel`, `MODULE.bazel` | the build graph |
 | `docs/` | the documents: `rules/`, `specs/` and `guides/` ([`docs/README.md`](docs/README.md)) |
 

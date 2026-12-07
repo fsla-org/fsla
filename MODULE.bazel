@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "1a92843c75635a6c760a26421e19de3492377382",
+    commit = "6ac026c54754df94e3c958ff33111be3900c5123",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -24,7 +24,7 @@ git_override(
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
     module_name = "warpline",
-    commit = "4da008448343b079814f46e94f36dac6b47aa76e",
+    commit = "a17fe154a0a92579edd5e58e6715f15b6289a966",
     remote = "https://github.com/fsla-org/warpline.git",
 )
 

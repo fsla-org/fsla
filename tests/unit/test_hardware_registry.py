@@ -605,16 +605,14 @@ def test_a_fact_read_from_warpline_that_its_architecture_does_not_state_is_refus
         registry.part("device/hopper_sm90a", tree)
 
 
-def test_warpline_s_facts_are_found_beside_the_tree_in_a_runfiles_tree_that_names_no_warpline_package(tmp_path, monkeypatch):
-    """A timing bundle's entry worker runs the tree from a runfiles tree (`<runfiles>/_main`) with no dev config naming
-    warpline's package: the facts the bundle carries (`@warpline//:facts_files`) are beside it, `<runfiles>/warpline+`."""
-    import types
-
+def test_warpline_s_facts_are_found_beside_the_tree_in_a_runfiles_tree(tmp_path, monkeypatch):
+    """A test tier or a timing bundle's entry worker runs the tree from a runfiles tree (`<runfiles>/_main`): the facts it
+    carries (`@warpline//:facts_files`) are beside it, `<runfiles>/warpline+`."""
     facts = tmp_path / "warpline+" / "warpline" / "facts"
     facts.mkdir(parents=True)
     (facts / "schema.json").write_text("{}")
     monkeypatch.setattr(registry, "ROOT", tmp_path / "_main" / "hardware")
-    monkeypatch.setitem(sys.modules, "dev_config", types.SimpleNamespace(warpline_python=lambda: None))
+    monkeypatch.delenv("TEST_SRCDIR", raising=False)
     assert registry.warpline_facts_dir() == facts
     (facts / "schema.json").unlink()
     with pytest.raises(registry.RegistryError, match="warpline\\+"):

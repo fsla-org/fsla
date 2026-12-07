@@ -20,7 +20,7 @@ def run(command):
 @pytest.mark.parametrize("command,target", [
     ("nvcc -arch=sm_90a x.cu", "//:library"),
     ("/opt/cuda/bin/cuobjdump -sass f", "//:static_manifest"),
-    ("ptxas -arch=sm_90a x.ptx", "//csrc/fsla:<unit>_sass"),
+    ("ptxas -arch=sm_90a x.ptx", "//:listing"),
     ("nvdisasm f.cubin", "//:static_manifest"),
     ("ncu --metric m ./x", "//csrc/fsla/src/<kernel>:inspect"),
     ("nsys profile ./x", "//csrc/fsla/src/<kernel>:time"),
@@ -51,7 +51,7 @@ def test_a_toolchain_or_install_command_is_refused_with_its_target(command, targ
 
 
 @pytest.mark.parametrize("command", [
-    "bazel run //tools:sass_bodies -- nvcc",
+    "bazel run //tools:kernels -- nvcc",
     "bazel build //csrc/fsla/src/carry_plan:inspect",
     "bazelisk test //tests:sanitizer -- nvcc",
     'echo "nvcc is a compiler"',

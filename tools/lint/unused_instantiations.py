@@ -2,10 +2,9 @@
 """UNUSED-INSTANTIATION CHECK (gating).
 
 Every `__global__` FUNCTION TEMPLATE declared anywhere under `csrc/fsla/` must be instantiated in at least one unit the
-graph compiled: its mangled name is among the kernels the library's static manifests name (warpline's, one a built
-architecture: the SASS gate's own). The census (`bazel/defs.bzl`'s `ratify_census`, read through `tools/ratify.py`'s
-`compiled_entries`) is the source of truth, the build's own binary -- a template no unit instantiates is the closed world
-leaking, and that is the gating finding.
+graph compiled: its name is in a kernel the library's static manifests name (warpline's, one a built architecture: the SASS
+gate's own, `fsla_cu13/sass_gate.<arch>.manifest.json`). The manifests are the source of truth, the build's own binary -- a
+template no unit instantiates is the closed world leaking, and that is the gating finding.
 
 SCOPE IS `__global__` ONLY, NOT `__device__` -- MEASURED, not assumed. The manifests' kernels are ENTRY FUNCTIONS ONLY. A
 `__device__` helper (`ops.cuh`'s `stage_run`, ...) is normally `__forceinline__` and
@@ -23,20 +22,20 @@ METHOD for `__global__` (heuristic, not a real C++ parser -- see LIMITS below):
      the next `void <name>(` or `<type> <name>(` token to get the function's UNQUALIFIED name, and check the ~15 lines
      above it for a `template <` line -- only templates are in scope (a non-template kernel is either always present or
      is a one-off entry point this check does not classify).
-  2. Read the census's entry functions, run the pinned toolchain's `c++filt` once over the whole batch (`kernels.demangle`),
-  and check whether the demangled
+  2. Read the manifests' kernels by their demangled names (each place's `place`, warpline's demangling), and check whether a
      signature contains `<name>` as a whole identifier (namespace nesting is not reconstructed; a name collision across
      two `fsla::` sub-namespaces would under-report, which is why this is a LINT a reviewer rules on, not a silent
      deletion).
-  3. A template name with ZERO hits across the census is a finding.
+  3. A template name with ZERO hits across the manifests is a finding.
 
 LIMITS: (a) no macro expansion -- a kernel name built by token-pasting would not match its own textual declaration; none
 exist in this codebase today. (b) demangled-substring matching can false-negative on a name that is also a common
-English/C substring of an unrelated symbol (none observed: kernel names here are long and specific). (c) the census is
+English/C substring of an unrelated symbol (none observed: kernel names here are long and specific). (c) the manifests are
 the build's: an iteration build (`--//:contract`, `--//:archs`) compiles a subset, and a template only the other arms
 instantiate reads as unused -- run the check on the default build.
 
-Usage: `bazel test //csrc/fsla:unused_instantiations`, which runs it on the graph's census.
+Usage: `bazel test //csrc/fsla:unused_instantiations`, which runs it on the graph's static manifests (`--manifests DIR`: every
+`*.manifest.json` directly in DIR).
 """
 from __future__ import annotations
 
@@ -112,6 +111,15 @@ def name_present(name: str, demangled: list[str]) -> bool:
     return False
 
 
+def compiled_kernels(directory: Path) -> list[str]:
+    """The demangled name of every kernel the static manifests in `directory` name (each place that is a kernel, its `place`),
+    over the built architectures; no manifest there is refused."""
+    found = sorted(directory.glob("*.manifest.json"))
+    if not found:
+        raise SystemExit(f"no static manifest in {directory}: the library's (`//:static_manifest`) is this check's input")
+    return [place["place"] for path in found for place in json.loads(path.read_text())["places"] if place.get("kernel")]
+
+
 def self_test() -> int:
     """The scan finds both fixture kernels, and the name match finds the instantiated one and not the other."""
     fixdir = ROOT / "tools" / "lint" / "fixtures"
@@ -138,19 +146,13 @@ def self_test() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--test-fixtures", action="store_true", help="prove the scan and the name match on the fixtures")
-    ap.add_argument("--graph", type=Path, help="the graph's census record (bazel/defs.bzl's `ratify_census`)")
-    ap.add_argument("--runfiles", type=Path, help="the directory the census record's paths are relative to")
+    ap.add_argument("--manifests", type=Path, help="the directory of the library's static manifests (`//:static_manifest`)")
     a = ap.parse_args()
     if a.test_fixtures:
         return self_test()
-    if not (a.graph and a.runfiles):
-        raise SystemExit("this check reads the graph's census: `bazel test //csrc/fsla:unused_instantiations`")
-
-    sys.path.insert(0, str(ROOT / "tools"))
-    import ratify
-
-    ratify.use_graph(a.graph, a.runfiles)
-    symbols = demangled(ratify.compiled_entries())
+    if not a.manifests:
+        raise SystemExit("this check reads the graph's static manifests: `bazel test //csrc/fsla:unused_instantiations`")
+    symbols = compiled_kernels(a.manifests)
     templates = declared_global_templates(CSRC)
     findings = []
     for path, lineno, name in templates:

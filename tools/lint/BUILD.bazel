@@ -5,7 +5,8 @@ themselves live beside what they check: csrc/fsla's own, and the repo-wide check
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:cuda.bzl", "cuda_unit")
-load("//bazel:defs.bzl", "tool_run", "tool_test", "tree_part", "tree_test", "unit_lint_test")
+load("//bazel:defs.bzl", "tool_run", "tree_part", "tree_test", "unit_lint_test")
+load("@warpline//:defs.bzl", "warpline_check", "warpline_compare_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -217,8 +218,9 @@ test_suite(
 )
 
 #: THE PRIMITIVES CENSUS (docs/guides/tools/lint.md#primitives-census): the probe kernels are compiled by the graph's CUDA
-#: rule for the build's architectures, and the census is a test over the object's SASS, read with the graph's cuobjdump (which
-#: runs the graph's nvdisasm, handed in beside it)
+#: rule for the build's architectures; warpline writes each architecture's static manifest of the object (its kernels' opcode
+#: forms), and the census is warpline's comparison of it with the table beside the probe (`primitives_census.declarations.json`:
+#: each primitive's opcode families, exact counts). Static, no GPU
 cuda_unit(
     name = "primitives_census_probe",
     srcs = ["primitives_census_probe.cu"],
@@ -227,25 +229,30 @@ cuda_unit(
     deps = ["//csrc/fsla:headers"],
 )
 
-tool_test(
-    name = "primitives_census",
+[warpline_check(
+    name = "primitives_census_probe_sm_%s" % arch,
+    arch = "sm_%s" % arch,
+    binary = ":primitives_census_probe",
+    declarations = ["primitives_census.declarations.json"],
+    toolkit = "@cuda_tools//:toolkit",
+) for arch in BUILT_ARCHS]
+
+[filegroup(
+    name = "primitives_census_manifest_sm_%s" % arch,
+    srcs = [":primitives_census_probe_sm_%s" % arch],
+    output_group = "manifest",
+) for arch in BUILT_ARCHS]
+
+[warpline_compare_test(
+    name = "primitives_census_sm_%s" % arch,
     size = "small",
-    args_ = [
-        "--object",
-        "$(rootpath :primitives_census_probe)",
-        "--cuobjdump",
-        "$(rootpath @cuda_tools//:bin/cuobjdump)",
-        "--nvdisasm",
-        "$(rootpath @cuda_tools//:bin/nvdisasm)",
-        "-v",
-    ],
-    data = [
-        ":primitives_census_probe",
-        "//tools:toolchains.py",
-        "@cuda_tools//:bin/cuobjdump",
-        "@cuda_tools//:bin/nvdisasm",
-    ],
-    tool = "primitives_census.py",
+    declare = "primitives_census.declarations.json",
+    manifests = [":primitives_census_manifest_sm_%s" % arch],
+) for arch in BUILT_ARCHS]
+
+test_suite(
+    name = "primitives_census",
+    tests = [":primitives_census_sm_%s" % arch for arch in BUILT_ARCHS],
 )
 
 #: each lint as a person runs it: its inventory, and the modes the graph's checks do not run (a ratchet's `--shrink`,

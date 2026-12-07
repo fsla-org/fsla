@@ -24,11 +24,13 @@ tree carried when it began gating are a baseline that only shrinks.
 | `line_length.py` (hard: `//:line_length`) | ruff's E501 at `pyproject.toml`'s `line-length`, which `//:ruff` ignores: [below](#line-length) |
 | `clang-format` (root `.clang-format`) | the formatting floor, including `MaxEmptyLinesToKeep: 1` and `SeparateDefinitionBlocks: Always` — the formatter's half of the readability rule above |
 
-<a id="primitives-census"></a>**`primitives_census.py`** is a graph test over one probe translation unit
-(`tools/lint/primitives_census_probe.cu`) that calls each `common/ops.cuh` primitive from its own `__global__` kernel. The graph's
-CUDA rule compiles it for the build's architectures (`BUILT_ARCHS`), and the test reads the object's SASS with the graph's
-`cuobjdump -sass` and asserts an exact count of each opcode family a primitive must lower to, so a primitive that falls back to an
-emulation fails the day it is written. No GPU is needed.
+<a id="primitives-census"></a>**The primitives census** (`//tools/lint:primitives_census`) is warpline's comparison of one probe's
+static manifest with the table beside it. The probe translation unit (`tools/lint/primitives_census_probe.cu`) calls each
+`common/ops.cuh` primitive from its own `__global__` kernel; the graph's CUDA rule compiles it for the build's architectures
+(`BUILT_ARCHS`), warpline writes each architecture's static manifest of the object (`warpline_check`: each kernel's opcode forms),
+and `warpline_compare_test` holds it to `tools/lint/primitives_census.declarations.json`: each probe kernel present once, and an
+exact count of each opcode family a primitive must lower to or must not show (a `sum` over `kernel/forms/<FAMILY>(\..*)?`), so a
+primitive that falls back to an emulation fails the day it is written. No GPU is needed.
 
 <a id="unit-lints"></a>
 ## The unit lints in the build graph

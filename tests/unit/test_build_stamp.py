@@ -13,7 +13,7 @@ out of a constant the compile put there.
 value the loaded fatbin returns must equal the content hash of `csrc/fsla/src` as this
 tree hashes it right now. A stamp nothing compares to the tree is a number, not a gate.
 
-The digest function is read from `tools/csrc_stamp.py` (the build's and ratify's) BY PATH rather than imported from an
+The digest function is read from `tools/csrc_stamp.py` (the build's) BY PATH rather than imported from an
 installed package: the fact wanted here is a property of THIS repository, and a tool
 that imports the package to learn it can be answered by another worktree's build.
 """

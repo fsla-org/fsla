@@ -144,7 +144,7 @@ on `sys.path`, so a check launched from another worktree imports that worktree's
 
 ```bash
 bazel run //:library         # every built architecture, every arm: the shipped build, in .bazel/bin/fsla_cu13/
-bazel run //:ratify -- --census    # its registers and spills, read from the build's own compiles
+bazel build //:static_manifest     # its static manifests, warpline's: their census is its registers and spills (docs/guides/census.md)
 ```
 
 The library's checks are tests the gate runs (`docs/guides/build-graph.md#gates`): the toolkit's tools the pin's (rule 1), every

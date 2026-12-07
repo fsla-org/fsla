@@ -4,7 +4,7 @@
 load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
-load("//bazel:defs.bzl", "census_test", "committed_file", "include_root", "fsla_headers", "tool_test", "tree_part", "tree_test", "unit_lint_test", "unit_sass", "with_contract")
+load("//bazel:defs.bzl", "committed_file", "include_root", "fsla_headers", "tool_test", "tree_part", "tree_test", "unit_lint_test", "with_contract")
 load("//csrc/fsla/src/carry:arms.bzl", "CARRY_DECLARATIONS", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_DECLARATIONS", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode:arms.bzl", "DECODE_KEY")
@@ -12,7 +12,6 @@ load("//csrc/fsla/src/produce:arms.bzl", "PRODUCE_KEY")
 load("//csrc/fsla/src/intra:arms.bzl", "INTRA_KEY")
 load("//csrc/fsla/src/readout:arms.bzl", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
-load(":units.bzl", "HAND_UNITS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -102,13 +101,6 @@ cc_library(
         "//conditions:default": ["FSLA_DECODE_EIGHT_WARPS=0"],
     }),
 )
-
-#: EACH UNIT'S SASS AS TEXT, by the graph's disassembler: `bazel build //csrc/fsla:<unit>_sass`, a unit by its source's name (`decode_sass`), for a SASS diff that needs no disassembler typed by hand
-[unit_sass(
-    name = "%s_sass" % unit.rsplit("/", 1)[-1].removesuffix(".cu"),
-    library = "//:library",
-    unit = unit.rsplit("/", 1)[-1].removesuffix(".cu"),
-) for unit in HAND_UNITS]
 
 #: THE PLANNER'S HEADERS: the rule language, the launch functions and the host half of the planner (`common/plan/`), with each kernel's `Facts` class, contract and owed contexts generated from the registry (`//hardware:<kernel>_facts`, `//hardware:<kernel>_contract`)
 cc_library(
@@ -324,12 +316,15 @@ tree_test(
     ] + ["//csrc/fsla/src/%s:tracked" % directory for directory in SRC_DIRS],
 )
 
-census_test(
+#: every template kernel is instantiated by a unit the graph compiled: the kernels the library's static manifests name (warpline's,
+#: `fsla_cu13/sass_gate.<arch>.manifest.json`, one a built architecture)
+tree_test(
     name = "unused_instantiations",
     size = "small",
-    census = "//:census",
-    data = ["//:tree"],
-    script = "lint/unused_instantiations.py",
+    cmd = ["python3", "tools/lint/unused_instantiations.py", "--manifests", "fsla_cu13"],
+    data = ["//:static_manifest", "//:tree"],
+    #: the pinned toolchain's root, whose c++filt the fixtures' self-test demangles with (tools/kernels.py's `demangle`)
+    repos = {"@host_toolchain//:binaries": "FSLA_HOST_TOOLCHAIN"},
 )
 
 unit_lint_test(

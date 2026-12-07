@@ -9,8 +9,8 @@ RUNTIME_UNITS = [
     "src/common/select.cu",
 ]
 
-#: EVERY HAND UNIT of `src/` (the runtime's and the dispatch units, the device stamp's and the planner's), for each unit's SASS target
-#: (`:<unit>_sass`); `tests/unit/test_units_list.py` holds this list to the sources
+#: EVERY HAND UNIT of `src/` (the runtime's and the dispatch units, the device stamp's and the planner's), which the scoped units'
+#: test reads (`tests/unit/test_scoped_units.py`); `tests/unit/test_units_list.py` holds this list to the sources
 HAND_UNITS = [
     "src/carry/carry.cu",
     "src/carry_plan/carry_plan.cu",

@@ -65,43 +65,6 @@ def version_text(binary: str) -> str:
     return subprocess.run([binary, "--version"], capture_output=True, text=True, check=True).stdout
 
 
-def sass(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path) -> str:
-    """`cuobjdump -sass obj` with the graph's `nvdisasm` first on the search path: cuobjdump runs the disassembler it finds
-    there, so the listing is the pinned toolkit's, never the machine's. The listing's text."""
-    import os
-    import subprocess
-
-    env = {**os.environ, "PATH": f"{Path(nvdisasm).absolute().parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-    return subprocess.run([str(cuobjdump), "-sass", str(obj)], capture_output=True, text=True, check=True, env=env).stdout
-
-
-#: THE ARCHITECTURE a line listing is of: the floor rows' (the library's one timed architecture)
-LINES_ARCH = "sm_90a"
-
-
-def lines(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path, work: str | Path) -> str:
-    """THE LINE LISTING warpline groups a profile's samples by (`warpline regions --lines`): every `LINES_ARCH` cubin the
-    object embeds, extracted by `cuobjdump -xelf` into the action's own directory `work` (made here, removed after) and listed
-    by `nvdisasm -gi -c` (each instruction under its `//## File` source line and, after it, each line it was inlined at:
-    warpline places an inlined atom no region names in the region that called it), concatenated in the cubins' name order. The
-    object is built with `-lineinfo` (bazel/flags.bzl's `NVCC_FLAGS`)."""
-    import shutil
-    import subprocess
-
-    work = Path(work).absolute()
-    work.mkdir(parents=True)
-    try:
-        subprocess.run([str(Path(cuobjdump).absolute()), "-xelf", "all", str(Path(obj).absolute())], cwd=work, check=True,
-                       capture_output=True, text=True)
-        cubins = sorted(p for p in work.glob("*.cubin") if f".{LINES_ARCH}." in p.name)
-        if not cubins:
-            raise ToolchainError(f"{obj} embeds no {LINES_ARCH} cubin to list")
-        return "".join(subprocess.run([str(Path(nvdisasm).absolute()), "-gi", "-c", str(c)], capture_output=True, text=True,
-                                      check=True).stdout for c in cubins)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
 def check_readers(toolchain: Toolchain, readers: dict[str, str]) -> None:
     """Each disassembler a gate reads with (name -> its `--version` text) is the pin's byte for byte, every one the
     pin names: a binary is read with the toolkit that built it."""
@@ -136,14 +99,3 @@ def torch_pairing(toolchain: Toolchain, torch_cuda: str | None) -> None:
         raise ToolchainError(
             f"toolchain {toolchain.name} is CUDA {toolchain.cuda_major}, but torch was built for CUDA {torch_cuda}; "
             f"install torch from {toolchain.torch_index}")
-
-
-if __name__ == "__main__":
-    #: `toolchains.py sass CUOBJDUMP NVDISASM OBJECT OUT`: the graph's SASS-text action (bazel/cuda.bzl's `CudaSass`);
-    #: `toolchains.py lines CUOBJDUMP NVDISASM OBJECT OUT`: its line listing (`lines`, a floor row's regions)
-    import sys
-
-    if len(sys.argv) != 6 or sys.argv[1] not in ("sass", "lines"):
-        raise SystemExit("usage: toolchains.py sass|lines CUOBJDUMP NVDISASM OBJECT OUT")
-    out = Path(sys.argv[5])
-    out.write_text(sass(*sys.argv[2:5]) if sys.argv[1] == "sass" else lines(*sys.argv[2:5], out.with_name(out.name + ".x")))

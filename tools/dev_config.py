@@ -105,20 +105,18 @@ HANDOFFS = {
                       "pytest_tier)",
     "FSLA_DEVTOOLS": "the root of fsla-devtools' module in a test tier's runfiles, whose `pins/` a test reads (the tier's "
                      "`repos`)",
-    "FSLA_WARPLINE_PYTHON": "the directory that holds the `warpline` package (its checker and the reader of a stamped run's "
-                            "records), "
-    "which the graph's actions that read compiled code hand it (bazel/defs.bzl's `checker_run`, "
-    "a kernel's `:inspect`)",
     "PATH": "the search path bazelisk hands what it runs, the front door's directory first (`check` finds the user's "
     "`bazel` past it)",
     "FSLA_HOST_TOOLCHAIN": "the pinned C++ toolchain's root (@host_toolchain), whose `c++filt` a tool that demangles runs "
-    "(tools/kernels.py's `demangle`), which the graph hands it (bazel/defs.bzl's `census_test`, "
-    "`ratify_run`, `checker_run`, a check's or a tier's `repos`: the CPU tier)",
+    "(tools/kernels.py's `demangle`), which the graph hands it (a check's or a tier's `repos`: the CPU tier)",
+    "TEST_SRCDIR": "the runfiles' root Bazel's test runner hands a test: where a tier's test, which runs a copy of the tree, "
+    "finds the pinned warpline's package and facts (`$TEST_SRCDIR/warpline+`: hardware/registry.py, "
+    "tests/unit/test_sass_gate.py)",
     "TEST_UNDECLARED_OUTPUTS_DIR": "the directory Bazel's test runner hands a test for the files it keeps "
     "(`bazel-testlogs/<target>/test.outputs`): a relative `--oracle-margins` file lands there "
     "(tests/conftest.py)",
     "FSLA_DATA": "the pinned data's root (@fsla_data, MODULE.bazel's `environment.data`), which the graph hands what reads "
-    "a stored record (bazel/defs.bzl's `checker_run`, a check's or a tier's `repos`; measure/data.py)",
+    "a stored record (a check's or a tier's `repos`; measure/data.py)",
 }
 
 
@@ -164,17 +162,6 @@ def cuda_home() -> str:
     if os.environ.get("FSLA_CUDA_HOME"):
         return os.environ["FSLA_CUDA_HOME"]
     return _graph_toolkit()
-
-
-def warpline_python() -> str | None:
-    """The directory that holds the `warpline` package, its checker and the reader of a stamped run's records: the pinned
-    module's (`@warpline//:warpline`), which a `checker_run` target hands in (`FSLA_WARPLINE_PYTHON`) and a test tier carries
-    as data, where it is the module's directory of the tier's runfiles. None where the process has none (a run outside Bazel:
-    the binary writes the records, and nothing there reads them)."""
-    found = os.environ.get("FSLA_WARPLINE_PYTHON")
-    if not found and os.environ.get("TEST_SRCDIR"):
-        found = str(Path(os.environ["TEST_SRCDIR"]) / "warpline+")
-    return found
 
 
 def host_toolchain() -> str | None:

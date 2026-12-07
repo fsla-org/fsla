@@ -1,6 +1,7 @@
-// tools/lint/primitives_census_probe.cu -- one probe kernel per audited primitive of tools/lint/primitives_census.py, compiled by the
-// graph's CUDA rule (tools/lint/BUILD.bazel's `primitives_census_probe`). Each calls the REAL `ops.cuh` entry point, never a
-// hand-rolled restatement of what it should compile to, so a regression in the shipped primitive is exactly what trips the census.
+// tools/lint/primitives_census_probe.cu -- one probe kernel per audited primitive of tools/lint/primitives_census.declarations.json,
+// compiled by the graph's CUDA rule (tools/lint/BUILD.bazel's `primitives_census_probe`) and read by warpline. Each calls the REAL
+// `ops.cuh` entry point, never a hand-rolled restatement of what it should compile to, so a regression in the shipped primitive is
+// exactly what trips the census.
 #include <cuda_bf16.h>
 #include "common/ops.cuh"
 

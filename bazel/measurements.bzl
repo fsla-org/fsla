@@ -15,14 +15,14 @@ counters grouped into the kernel's regions (the `//: @region NAME` markers in it
 binary's line info: no regions file), a few reps (a rep's counters are the rep before's, and the profiler replays a
 launch eleven-odd times for them). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
 asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
-docs/specs/measurement/stamps.md), never for another binary."""
+docs/specs/measurement/stamps.md), never for another binary. `:lines` is the library's line listing and its SASS (warpline's
+`warpline_listing`), for a person reading the kernel's code."""
 
 load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
 load("@fsla_env//:flags.bzl", "VENV")
-load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
+load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_session")
 load("//bazel:floor.bzl", "kernel_time_floor")
-load("//bazel:lines.bzl", "library_lines")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
@@ -38,6 +38,11 @@ COUNTERS = "SourceCounters,WarpStateStats,clock-control=none"
 SAMPLED = "PmSampling,clock-control=none"
 #: the pinned profiler, a profiled session's
 NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
+#: the library every measurement runs, and the toolkit warpline lists it with (`warpline_listing`)
+LIBRARY = "//:library"
+TOOLKIT = "@cuda_tools//:toolkit"
+#: the sources the library's line info names, whose `@region` markers are a kernel's regions
+SOURCES = ["//csrc/fsla:sources"]
 
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
@@ -60,7 +65,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         part of the overlap: the steps' marks are read from its records while the kernel is climbed.
     """
     entry = "//measure:%s_%s" % (arm, cell)
-    library_lines(name = "lines", library = "//:library")
+    warpline_listing(name = "lines", library = LIBRARY, toolkit = TOOLKIT)
 
     #: THE STAMPED TWIN ENTRY: the timing entry at the stamp level coarse, the arm the stamped sessions run
     devtools_timing_entry(
@@ -116,13 +121,14 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             entry = entry,
             kernel = kernel.replace("@stamp@", "0"),
             launch = 0,
-            lines = ":lines",
+            library = LIBRARY,
             ncu = NCU,
             needs = INSPECT_NEEDS + locked,
             profile = [COUNTERS],
             reps = counter_reps,
             #: the kernel's regions are the `@region` markers of the sources its line info names: warpline finds them
-            sources = ["//csrc/fsla:sources"],
+            sources = SOURCES,
+            toolkit = TOOLKIT,
             **common
         )
         warpline_session(

@@ -2,9 +2,11 @@
 not a shipped family: the graph made the Python table, the selection header and one unit an arm for each built
 architecture, each with the kernel its arm names and no other. The generated files are the graph's
 (tests/BUILD.bazel's `fixture`), read
-here as data; the objects are the units' own compiles."""
+here as data; the objects are the units' own compiles, whose kernels are warpline's static manifest of them
+(tests/BUILD.bazel's `fixture_arms_check_sm_<arch>`)."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -17,7 +19,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "bazel"))
 
 import arms  # noqa: E402
-import sass_bodies  # noqa: E402
 
 from hardware import registry  # noqa: E402
 
@@ -54,10 +55,10 @@ def test_a_narrowed_contract_or_an_unbuilt_architecture_makes_an_iteration_build
 @pytest.mark.parametrize("arch", [a.removeprefix("sm_") for a in registry.built()])
 @pytest.mark.parametrize("arm", range(len(EXPECTED_ROWS)))
 def test_each_arm_has_a_unit_for_each_built_architecture_defining_its_own_kernel(arch, arm):
-    #: an architecture's arms are one directory of objects, a file an arm (bazel/cuda.bzl's `cuda_arm_units`)
-    obj = GENERATED.parent / f"fixture_arms_sm_{arch}.objects" / f"fixture_arm_{arm}.pic.o"
-    found = sass_bodies.bodies(obj)
-    wanted = f"arm_kernelILi{arm}E"
-    assert [key for key in found if wanted in key] == [key for key in found], sorted(found)
-    assert found and all(key.startswith(f"sm_{arch}:") for key in found), sorted(found)
-    assert re.search(rf"arm_kernelILi{arm}E(?:Li\d+E){{3}}E", next(iter(found)))
+    #: an architecture's arms are one directory of objects, a file an arm (bazel/cuda.bzl's `cuda_arm_units`), and the
+    #: architecture's kernels the static manifest of them warpline wrote, every arm's kernel once and no other
+    assert (GENERATED.parent / f"fixture_arms_sm_{arch}.objects" / f"fixture_arm_{arm}.pic.o").is_file()
+    manifest = json.loads((GENERATED.parent / f"fixture_arms_check_sm_{arch}.manifest.json").read_text())
+    found = sorted(p["name"] for p in manifest["places"] if p["kernel"])
+    assert len(found) == len(EXPECTED_ROWS), found
+    assert len([name for name in found if re.search(rf"arm_kernelILi{arm}E(?:Li\d+E){{3}}E", name)]) == 1, found

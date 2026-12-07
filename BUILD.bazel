@@ -4,7 +4,7 @@
     bazel run //:library                        # the same, with the build's generated headers in build/generated
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2    # an iteration build
     bazel run //:readme_update                  # write the README's generated block (docs/guides/build-graph.md#committed-files)
-    bazel run //:ratify -- --census             # every shipped instantiation's registers and spills (docs/guides/census.md)
+    bazel build //:listing --output_groups=+sass   # the library's line listing and its SASS, warpline's (docs/guides/census.md)
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
@@ -12,8 +12,9 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "census_test", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "ratify_census", "ratify_run", "fsla_extension", "fsla_wheels", "hermetic_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "dev_run", "distributed_library", "docrefs_test", "full_contract_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "hermetic_test", "stray_files_test", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
 load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "starlark_layout_test", "stub_test")
+load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
 exports_files([
@@ -171,7 +172,7 @@ filegroup(
     name = "static_manifest",
     srcs = [":library"],
     output_group = "manifest",
-    visibility = ["//measure:__subpackages__"],
+    visibility = ["//csrc/fsla:__pkg__", "//measure:__subpackages__"],
 )
 
 #: THE MACHINE'S SETUP AS RUN TARGETS: each a tools/dev.py command, its arguments after `--` (docs/guides/build-graph.md#use)
@@ -209,13 +210,12 @@ dev_run(
     },
 )
 
-#: THE CENSUS: the library's static manifests, warpline's, one a built architecture (docs/guides/census.md), reported by
-#: `bazel run //:ratify -- --census`
-ratify_census(
-    name = "census",
+#: THE LIBRARY'S LISTINGS, warpline's (`warpline_listing`): its line listing (`listing.lines`) and, in the output group `sass`, its
+#: SASS (`listing.sass`), a SASS diff's text on the graph's toolkit (docs/guides/census.md)
+warpline_listing(
+    name = "listing",
     library = ":library",
-    #: the template lint reads the kernels the manifests name
-    visibility = ["//csrc/fsla:__pkg__"],
+    toolkit = "@cuda_tools//:toolkit",
 )
 
 #: THE COMMITTED FILES THE GRAPH WRITES (docs/guides/build-graph.md#committed-files): each a test that the committed file is what
@@ -308,11 +308,6 @@ fsla_wheels(
 tool_run(
     name = "results",
     module = "fsla_devtools.results",
-)
-
-ratify_run(
-    name = "ratify",
-    census = ":census",
 )
 
 #: THE TREE: every tracked file, each package's part (`git ls-files`, @fsla_tree), as the checks read it; and its
@@ -723,6 +718,7 @@ hermetic_test(
         ":init",
         ":library",
         ":lints",
+        ":listing",
         ":lock_update",
         ":readme_update",
         ":results",

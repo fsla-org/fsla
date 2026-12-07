@@ -52,9 +52,9 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 
 - THE IN-KERNEL STAMP, THE CHECKER AND THE HARDWARE FACTS ARE WARPLINE'S MODULE: `MODULE.bazel` pins it at a public commit
   (`git_override`, the one pin of warpline). The library's SASS gate runs its checker (`warpline.checker`) for every hazard one of
-  its rules computes; a tool that reads compiled code through it is a run target (bazel/defs.bzl's `checker_run`: `bazel run
-  //tools:sass_bodies`) handed the directory of the `warpline` Python package as
-  `FSLA_WARPLINE_PYTHON` (the CPU test tier and `unit_cuda` carry the same target as data). The stamp's headers
+  its rules computes, and what else reads compiled code is warpline's too (its census of the static manifests, a kernel's `code`
+  for the same-code check, `warpline_listing` for the library's line listing and SASS, `//:listing`): no tool of this tree reads
+  it. The stamp's headers
   (`@warpline//:stamp`) are a stamped arm's compile dependencies, compile-time only: an unstamped arm, and so the distributed
   library, carries nothing of warpline. The front door
   overrides only fsla-devtools' pin with a local checkout; warpline is always the pinned commit.
@@ -62,7 +62,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
   `checkout_test`, `tool_test`, `tool_run`, `tree_part`, `pytest_tier`, `device_lane`, from its one public file
   `@fsla_devtools//bazel:defs.bzl`; `bazel/private/wrappers.bzl` hands each fsla's environment). fsla's own Starlark
   keeps the module's standard layout, held by the gate's `//:starlark_layout`: `bazel/defs.bzl` only re-exports, each
-  rule family a file of `bazel/private/` (`headers`, `extension`, `ratify`, `wheels`, `committed`, `dev`, `lints`,
+  rule family a file of `bazel/private/` (`headers`, `extension`, `wheels`, `committed`, `dev`, `lints`,
   `contract`, `wrappers`, and `common` for what they share); the CUDA rule, the arm families, the floor and a kernel's measurements
   are `bazel/cuda.bzl`, `arms.bzl`, `floor.bzl` and `measurements.bzl`. `MODULE.bazel` pins the module at a public commit (`git_override`), the one pin of
   fsla-devtools; the front door overrides that pin with the checkout it found, in an rc file of this workspace's own
@@ -210,7 +210,8 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   a non-arm unit's) or its arms (`<FAMILY>_KERNEL`, the arm's demangled name with `@field@` for its template arguments, and `<FAMILY>_DECLARATIONS`: `arm_family` generates each arm's exact pattern for each
   built arm and architecture). The library rule writes them, with each arm and each source kernel as a presence, fsla's notes and strict on, as one file a built architecture (`bazel/gate_declarations.py`, `<label>_<arch>.declarations.json`),
   and the SASS gate's check of that architecture reads it with the units' ptxas reports and the checker's notice ledger: [`internals/tools/sass_gate.md`](ptxas-signatures.md).
-- A UNIT'S SASS AS TEXT: `bazel build //csrc/fsla:<unit>_sass` ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
+- THE LIBRARY'S SASS AS TEXT: `bazel build //:listing --output_groups=+sass` (warpline's `warpline_listing`: `listing.sass`, and the
+  line listing `listing.lines`).
 
 ## <a id="gates"></a>The library's checks
 
@@ -252,12 +253,10 @@ lands on a red check. The census is not among them: it is a report, on demand ([
 
 ## <a id="census"></a>The census
 
-`bazel run //:ratify -- --census` reports every shipped instantiation's registers and spills, read from the graph's own
-compiles ([`ratification.md`](census.md)): `tools/ratify.py --graph` in the checkout, `--json PATH` for the raw
-record. The census (`//:census`, `bazel/defs.bzl`'s `ratify_census`) is each unit's ptxas report and object (the
-`cuda_unit` rule's) with the graph's assembler and disassemblers; the scope is
-the build's parameters. `bazel test //csrc/fsla:unused_instantiations` reads the census for
-the template kernels no unit instantiates.
+warpline's census (`warpline census`, [`census.md`](census.md)) reports every shipped instantiation's registers and spills,
+read from the graph's static manifests (`//:static_manifest`: each unit's object and ptxas report, read by warpline); the
+scope is the build's parameters. `bazel test //csrc/fsla:unused_instantiations` reads the same manifests for the template
+kernels no unit instantiates.
 
 THE CLOSED WORLD IS THE DECLARED TARGETS AND THE CHECKS THE GATE RUNS: a kernel's arms (its matcher's over its descriptors), the built
 architectures (`BUILT_ARCHS`) and the pinned toolchain are the set; rules 1, 3 and 5, warpline's comparison and the arm sweep

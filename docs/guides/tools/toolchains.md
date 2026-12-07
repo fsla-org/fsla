@@ -4,7 +4,7 @@ Mirrors `tools/toolchains.py`. A **toolchain** is one exact assembler a fatbin i
 and the sanitizer that read it. It is fsla-devtools' CUDA toolkit pin (`pins/cuda_toolkit_pin.json`,
 `@fsla_devtools//pins:cuda_toolkit_pin.json`), the very pin the graph's toolkit (`@cuda_tools`) is unpacked from, so the
 toolkit and the facts that name it are one file. Everything that asks "which compiler" reads it through this module:
-`tools/ratify.py`, `tools/supported.py`, the sanitizer lane and the graph's record action (`bazel/record.py`). Rule 1
+`tools/supported.py`, the sanitizer lane and the graph's record action (`bazel/record.py`). Rule 1
 is one function here, `rule1`, the graph's record action's (docs/guides/build-graph.md#gates).
 
 ## The pin's fields
@@ -23,8 +23,7 @@ architectures are not the pin's: they are the hardware registry's (`hardware.reg
 ## Reading it
 
 The build takes no toolchain parameter: the pin is the choice. An action reads it as a declared input (`load(path)`:
-the record action's `--pin`, the support tables' genrules, the census record's `toolkit_pin`, the sanitizer lane's
-`--pin`); a tool run in the checkout reads the machine's fsla-devtools checkout's (`pinned()`), the one the front door
+the record action's `--pin`, the support tables' genrules, the sanitizer lane's `--pin`); a tool run in the checkout reads the machine's fsla-devtools checkout's (`pinned()`), the one the front door
 hands the graph. A second spelling of the choice would be one that can disagree with the compiler that actually runs. A
 lint that checks a built binary takes the toolchain from that binary's own `BUILD_CONFIG["ptxas"]`, never from whatever
 toolkit the checking host has.
@@ -32,8 +31,7 @@ toolkit the checking host has.
 `fsla_cu13/_build_config.py` records the toolchain's name beside its `ptxas`, and `tools/supported.py` writes one README row
 per (toolchain, built architecture).
 
-`sass(cuobjdump, nvdisasm, object)` is the one way a tool reads an object's SASS text: `cuobjdump -sass` with the graph's `nvdisasm` first
-on the search path (cuobjdump runs the disassembler it finds there), so the listing is the pin's, never the machine's; the clock gate,
-the primitives census and the unit `_sass` targets all read through it.
+No tool here reads an object's SASS: the library's listings are warpline's (`//:listing`, `warpline_listing`), on the
+graph's toolkit.
 
 Changing the toolchain is [`../../bringup.md`](../bringup.md#changing-the-toolchain).

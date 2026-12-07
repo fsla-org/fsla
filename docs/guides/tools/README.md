@@ -18,23 +18,24 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 | [`dev_config.py`](dev_config.md) | every machine-dependent value, read from one directory of JSON files | every tool here, the tests | — |
 | [`build_flags.py`](../building.md) | THE ONE SOURCE of the nvcc flag list | the graph (`bazel/flags.py`) | — |
 | `build_record.py` | the build record `_build_config.py`, rule 3 (every architecture a built one) and rule 5 (the vendored tree's pin) | the graph (`bazel/record.py`), `wheels.py` | the record |
-| `csrc_stamp.py` | the csrc content hash and the header that compiles it into the binary as the device stamp | `ratify.py` (`--json`), the graph's stamp action | the stamp header |
-| [`toolchains.py`](toolchains.md) | each toolchain as a named record of the assembler a fatbin is built under | `ratify.py`, `dev.py`, the graph's flags and record (`bazel/flags.py`, `bazel/record.py`) | — |
+| `csrc_stamp.py` | the csrc content hash and the header that compiles it into the binary as the device stamp | the graph's stamp action, `tests/unit/test_build_stamp.py` | the stamp header |
+| [`toolchains.py`](toolchains.md) | each toolchain as a named record of the assembler a fatbin is built under | `dev.py`, the graph's flags and record (`bazel/flags.py`, `bazel/record.py`) | — |
 | [`wheels.py`](wheels.md) | the graph's library of a clean commit, packaged as the pure-Python wheel and the binary plugin | a person, at a release (`bazel run //:wheels`) | the wheels |
 | `no_source_build.py` | `pyproject.toml`'s build backend, which refuses a source install by name | pip | — |
 | `host_abi.py` | the host toolchain and the library's ABI: the pinned GCC's version and sysroot, and every symbol version `_C.abi3.so` needs, under the floors of torch's manylinux_2_28 build (glibc 2.28) | the graph's `//tests:host_abi` | — |
 | `supported.py` | the README's support summary and docs/specs/platform/support.md's contract tables, generated from the contract (`hardware/`) — a REPORT, not a claim | the graph's `//:readme_generated` and `//:support_generated`; a person, after an arm change | the two blocks |
-| [`kernels.py`](kernels.md) | THE KERNEL LIST: every device unit the build compiles and every kernel the source defines, derived from the tree | `ratify.py`, every kernel gate | — |
+| [`kernels.py`](kernels.md) | THE KERNEL LIST: every device unit the build compiles and every kernel the source defines, derived from the tree | every kernel gate | — |
 | `git-hooks/pre-commit` | THE COMMIT'S CHEAP CHECK: `bazel/bazel --tripwire --staged`, the content checks over the staged diff; the gate is `bazel test --config=gate //...` ([`build-graph.md`](../build-graph.md#checks)) | git, every commit | — |
 | `git-hooks/pre-push` | THE PUSH'S TRIPWIRE: `bazel/bazel --tripwire --range` over every commit the push sends ([`build-graph.md`](../build-graph.md#checks)) | git, every push | — |
 
-## The census and the assembled code
+## The assembled code
+
+The census of the library's instantiations and the same-code check of two builds are warpline's, over the graph's static
+manifests (`warpline census`, a `hash` over each kernel's `code`: [`census.md`](../census.md)); the library's line listing and
+SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`ratify.py`](ratify.md) | the census (every instantiation's registers and spills, from the library's static manifests, warpline's) | a person, `bazel run //:ratify -- --census`; the template lint | — |
-| `checked.py` | THE SEAM TO WARPLINE: warpline's checker imported from the directory the graph hands in, and what the tools ask of it: a cubin listing's inline frames | `ratify.py`, `sass_bodies.py` | -- (a module) |
-| `sass_bodies.py` | per-instantiation SASS body hashes, the codegen-equivalence instrument, on warpline's line grammar | a person, comparing two builds; `tests/unit/test_arm_family.py` | `--json` |
 | `header_selfcheck.py` | every header has its compiled unit: the test over the graph's compile of each header alone (`bazel test //csrc/fsla:header_selfcheck`) | the gate's lints | — |
 
 ## The instruments
@@ -53,7 +54,7 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`bazel/floor.bzl`](../floors.md) | the floor gate (§28): a kernel's stored `:time` (its newest stored sample, `stored_time`) against warpline's floor of its work function at the time's clock, within the project's factor and not under it (`kernel_time_floor`) | `kernel_measurements` next to each kernel (`bazel/measurements.bzl`): its `:floor`, under the gate | `floor.time.json`, `floor.cell.json` |
+| [`bazel/floor.bzl`](../floors.md) | the floor gate (§28): a kernel's declarations for warpline's `warpline_floor_test` -- its stored `:time` (its newest stored sample) against warpline's floor of its work function at the time's clock, within the project's factor and not under it (`kernel_time_floor`) | `kernel_measurements` next to each kernel (`bazel/measurements.bzl`): its `:floor`, under the gate | `floor.time.json`, `floor.cell.json` |
 | [`bazel/measurements.bzl`](../floors.md#a-kernels-measurements) | a kernel's measurements next to it: `:time` and `:inspect` a target a clock, and `:floor` | `kernel_measurements` in `csrc/fsla/src/<kernel>/BUILD.bazel` | `:time`'s printed times (`.store` stores them), `:inspect`'s session directory |
 
 `tools/lint/` is its own family with its own page ([`lint.md`](lint.md)): the ratchets, the standards lint and their

@@ -3,7 +3,7 @@
 What ptxas does to a step's source, and the source shapes that keep a step one scheduled block with its latencies
 hidden. The rules are [`rules/kernels/mma.md`](../rules/kernels/mma.md) and
 [`rules/kernels/instruction-budget.md`](../rules/kernels/instruction-budget.md). Each compiler fact here was read off
-SASS; a new toolkit or architecture re-reads it from its own build (`bazel build //csrc/fsla:<unit>_sass`).
+SASS; a new toolkit or architecture re-reads it from its own build (`bazel build //:listing --output_groups=+sass`).
 
 ## The compiler's scheduling
 
