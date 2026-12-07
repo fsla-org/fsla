@@ -379,6 +379,8 @@ def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_head
         tokens=tokens,
         batch_heads=batch_heads,
         stateful=int(stateful),
+        #: the stamp level of the call's kernels: none on every call but a measurement's (docs/specs/measurement/stamps.md)
+        stamp=0,
         **level_facts("prefill", topology, tuple(topology.widths)),
         **order_facts("prefill", order),
     )

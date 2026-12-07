@@ -50,6 +50,7 @@ PREFILL_CALL = (
     "stored_level_2",
     "stored_level_3",
     "stored_level_4",
+    "stamp",
 )
 #: THE PRODUCER'S call facts, its forward profile's and its backward profile's alike: every fact that enters it, a level's
 #: logical width any width 1 to 256
@@ -480,7 +481,7 @@ def _owe(tree: Path) -> Path:
     _write(tree / "kernels" / "prefill" / "parts" / "call_past.json", OWED_PART)
     path = tree / "kernels" / "prefill" / "descriptors" / "owed" / "hopper_prefill_past_d1.json"
     _write(path, {"name": "hopper_prefill_past_d1", "owed": ["carry"], "gpus": "H100",
-                  "compose": ["device/hopper_sm90a", "call_past", "depth1"]})
+                  "compose": ["device/hopper_sm90a", "call_past", "depth1", "unstamped"]})
     return path
 
 

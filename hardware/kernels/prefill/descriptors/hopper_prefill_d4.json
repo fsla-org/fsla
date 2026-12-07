@@ -4,6 +4,7 @@
   "compose": [
     "device/hopper_sm90a",
     "call",
-    "depth4"
+    "depth4",
+    "unstamped"
   ]
 }
