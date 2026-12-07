@@ -61,6 +61,11 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int inner, int[] order, Tensor? state_in, "
       "Tensor(d!)? state_out, Tensor(a!) workspace, Tensor(b!) num, Tensor(c!) den, int[] descriptor, "
       "Tensor(e!)? dump) -> ()");
+  m.def(
+      "carry_launch(Tensor[] masks, int[] slots, Tensor[] read_rows, Tensor[] write_rows, "
+      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int inner, int[] order, Tensor? state_in, "
+      "Tensor(d!)? state_out, Tensor(a!) workspace, Tensor(b!) num, Tensor(c!) den, int[] descriptor, "
+      "Tensor(e!)? dump) -> ()");
   m.def("fsla_carry_arms() -> int[][]");
 
   // ---- the planner: the descriptors, the segments, the steps' bytes and the launch queries (host only) ------------
@@ -98,6 +103,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::carry_plan));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::fsla_carry_plan_arms));
   m.impl("carry", TORCH_BOX(&fsla::carry::carry));
+  m.impl("carry_launch", TORCH_BOX(&fsla::carry::carry_launch));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::fsla_carry_arms));
 }
 

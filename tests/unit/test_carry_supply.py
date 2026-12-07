@@ -34,7 +34,8 @@ def _descriptor(widths, read_heads, tokens, dv):
     from fsla.ops.descriptor import descriptor
 
     D = len(widths)
-    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": 0, "levels": D}
+    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": 0, "levels": D,
+             "stamp": 0}
     for k in range(4):
         facts[f"width_bits_{k + 1}"] = int(widths[k]).bit_length() - 1 if k < D else 0
         facts[f"stored_level_{k + 1}"] = k + 1 if k < D else 0

@@ -21,7 +21,18 @@ void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
            const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
            const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump);
 
-//: THE ARMS THIS BINARY CARRIES, a row `(levels, share, window, state)` each -- see docs/rules/kernels/uniform-switch.md
+//: THE CARRY'S KERNEL ALONE: the same call over a `workspace` a planning launch of it already wrote (`carry_plan`), so the one launch is the carry's --
+//: what the kernel's own time and sessions launch (docs/guides/floors.md#a-kernels-measurements)
+void carry_launch(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
+                  const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
+                  const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
+                  const Tensor& values, const Tensor& density, int64_t inner,
+                  const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
+                  const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num,
+                  Tensor& den, const std::vector<int64_t>& descriptor,
+                  const std::optional<Tensor>& dump);
+
+//: THE ARMS THIS BINARY CARRIES, a row `(levels, share, window, state, stamp)` each -- see docs/rules/kernels/uniform-switch.md
 std::vector<std::vector<int64_t>> fsla_carry_arms();
 
 }  // namespace carry

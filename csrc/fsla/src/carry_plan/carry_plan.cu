@@ -58,7 +58,7 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
                                         const std::vector<int64_t>& heads, int64_t tokens,
                                         int64_t inner, int64_t dv, int64_t writers,
                                         const Tensor& density, Tensor& workspace,
-                                        const plan::PrefillDescriptor& d) {
+                                        const plan::PrefillDescriptor& d, bool launch) {
   check_arch_table();
   using namespace detail;
   STD_TORCH_CHECK(
@@ -124,6 +124,8 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
   STD_TORCH_CHECK(workspace.numel() >= layout.bytes,
                   "carry_plan's workspace holds the plan's layout");
   STD_TORCH_CHECK(layout.items < (std::int64_t{1} << 31), "carry_plan's items are fewer than 2^31");
+  //: the layout alone, of a workspace a planning launch of this call already wrote (the carry's kernel alone, `carry_launch`)
+  if (!launch) return layout;
   const Card& card = card_of(device);
   const int w = writers < 0 ? static_cast<int>(carry_plan_writers(card.sms, layout.items))
                             : static_cast<int>(writers < layout.items ? writers : layout.items);
@@ -162,7 +164,8 @@ void carry_plan(const std::vector<Tensor>& masks, const std::vector<int64_t>& sl
   STD_TORCH_CHECK(density.is_cuda(), "carry_plan's density is on a card");
   carry_plan_launch(
       masks, slots, widths, heads, tokens, inner, dv, writers, density, workspace,
-      plan::checked_descriptor<plan::prefill::Kernel>(descriptor, density.get_device_index()));
+      plan::checked_descriptor<plan::prefill::Kernel>(descriptor, density.get_device_index()),
+      true);
 }
 
 }  // namespace carry_plan

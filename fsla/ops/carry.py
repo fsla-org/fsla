@@ -30,7 +30,7 @@ import torch
 from fsla.ops._ext import call_passes, extension
 from fsla.ops.carry_plan import plan_workspace, present_masks
 
-__all__ = ["carry", "sm_clock_ghz"]
+__all__ = ["carry", "carry_launch", "sm_clock_ghz"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
@@ -56,11 +56,26 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     if workspace is None:
         workspace = plan_workspace(widths, masked, (B * H, B * H_w), T, values.device)
     order = list(level_order(routes.topology))
-    for _ in call_passes():
+    for _ in call_passes(descriptor):
         extension().carry(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
                           [block.scale for block in routes.write], widths, values, density, order[-1], order, state_in,
                           state_out, workspace, num, den, list(descriptor.words), dump)
     return num, den
+
+
+def carry_launch(routes, values, masks, density, descriptor, workspace, num, den, state_in=None, state_out=None) -> None:
+    """THE CARRY'S KERNEL ALONE (docs/guides/floors.md#a-kernels-measurements): :func:`carry`'s call as one launch, the
+    carry's, over a ``workspace`` a planning launch of this call already wrote (:func:`fsla.ops.carry_plan.plan_carry`)
+    and the caller's own ``num`` and ``den`` planes -- nothing made, zeroed or planned here, so the call is the kernel and
+    its host half. What the kernel's own time and sessions launch; the op's call is :func:`carry`."""
+    from fsla._state import level_order
+
+    widths = [int(w) for w in routes.aligned_topology.widths]
+    tensors, slots, _ = present_masks(masks)
+    order = list(level_order(routes.topology))
+    extension().carry_launch(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
+                             [block.scale for block in routes.write], widths, values, density, order[-1], order,
+                             state_in, state_out, workspace, num, den, list(descriptor.words), None)
 
 
 def sm_clock_ghz() -> float | None:

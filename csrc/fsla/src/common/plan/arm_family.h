@@ -133,10 +133,11 @@ struct ArmFamily<family::Carry> : PrefillFamily {
   using Arm = CarryArm;
   using Reach = CarryReach;
 
-  static constexpr std::array<const char*, 4> fields = {"levels", "share", "window", "state"};
+  static constexpr std::array<const char*, 5> fields = {"levels", "share", "window", "state",
+                                                        "stamp"};
 
-  static constexpr std::array<int, 4> key(const Arm& a) {
-    return {a.levels, a.share, a.window, a.state};
+  static constexpr std::array<int, 5> key(const Arm& a) {
+    return {a.levels, a.share, a.window, a.state, a.stamp};
   }
 
   static constexpr Reach reach(const Facts& d) { return carry_reach(d); }

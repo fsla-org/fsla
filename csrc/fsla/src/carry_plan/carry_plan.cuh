@@ -18,7 +18,7 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
                                         const std::vector<int64_t>& heads, int64_t tokens,
                                         int64_t inner, int64_t dv, int64_t writers,
                                         const Tensor& density, Tensor& workspace,
-                                        const plan::PrefillDescriptor& d);
+                                        const plan::PrefillDescriptor& d, bool launch);
 
 //: the op's launch over the call's `descriptor` words -- see docs/specs/kernels/planning-launch.md
 void carry_plan(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,

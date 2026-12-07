@@ -24,18 +24,22 @@
 namespace fsla {
 namespace carry {
 
-//: THE CARRY'S ARM SET over the generated selection header: the key `(levels, share, window, state)` -- see docs/rules/kernels/uniform-switch.md
+//: THE CARRY'S ARM SET over the generated selection header: the key `(levels, share, window, state, stamp)` -- see docs/rules/kernels/uniform-switch.md
 FSLA_DEFINE_ARM_SET(CarryArmSet, CARRY);
 
 std::vector<std::vector<int64_t>> fsla_carry_arms() { return CarryArmSet::rows(); }
 
-void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
-           const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
-           const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-           const Tensor& values, const Tensor& density, int64_t inner,
-           const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
-           const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
-           const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump) {
+namespace {
+
+//: THE CALL: its operands checked, the planning launch made (`planned` false) or its workspace taken as a planning launch of this
+//: call left it (`planned`: the carry's kernel alone), then the carry's arm launched
+void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
+          const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
+          const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
+          const Tensor& values, const Tensor& density, int64_t inner,
+          const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
+          const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
+          const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump, bool planned) {
   check_arch_table();
   STD_TORCH_CHECK(values.is_cuda(), "carry's values are on a card");
   const int device = values.get_device_index();
@@ -52,25 +56,26 @@ void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
                   "carry takes values [B, T, H_w, d_v], num [B, T, H, d_v] and den [B, T, H]");
   const std::int64_t batch = values.size(0), tokens = values.size(1), write_heads = values.size(2);
   const std::int64_t dv = values.size(3), heads = num.size(2);
-  STD_TORCH_CHECK(
-      num.size(0) == batch && num.size(1) == tokens && num.size(3) == dv && den.size(0) == batch
-          && den.size(1) == tokens && den.size(2) == heads,
-      "carry's num and den are the call's [B, T, H, d_v] and [B, T, H]");
-  STD_TORCH_CHECK(
-      write_heads >= 1 && heads % write_heads == 0 && heads / write_heads <= plan::kPlanMaxReadHeads,
-      "carry takes 1 to 8 read heads a write head");
+  STD_TORCH_CHECK(num.size(0) == batch && num.size(1) == tokens && num.size(3) == dv
+                      && den.size(0) == batch && den.size(1) == tokens && den.size(2) == heads,
+                  "carry's num and den are the call's [B, T, H, d_v] and [B, T, H]");
+  STD_TORCH_CHECK(write_heads >= 1 && heads % write_heads == 0
+                      && heads / write_heads <= plan::kPlanMaxReadHeads,
+                  "carry takes 1 to 8 read heads a write head");
   STD_TORCH_CHECK(dv == launch.stored || plan::prefill_stored_width(dv) == launch.stored,
                   "carry's values are the descriptor's width");
-  STD_TORCH_CHECK(dv % 8 == 0, "carry's value width is whole 16-byte pieces: a multiple of 8, got ", dv);
+  STD_TORCH_CHECK(dv % 8 == 0, "carry's value width is whole 16-byte pieces: a multiple of 8, got ",
+                  dv);
   STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(values.data_ptr()) % 16 == 0,
                   "carry's values are 16-byte aligned");
   STD_TORCH_CHECK(tokens >= 1 && tokens % detail::kRowTokens == 0,
                   "carry takes whole 64-token row tiles, got ", tokens, " tokens");
-  STD_TORCH_CHECK(static_cast<int>(widths.size()) == levels && static_cast<int>(order.size()) == levels
-                      && static_cast<int>(read_rows.size()) == levels
-                      && static_cast<int>(write_rows.size()) == levels
-                      && static_cast<int>(write_scales.size()) == levels,
-                  "carry takes the descriptor's ", levels, " levels of rows, scales, widths and order");
+  STD_TORCH_CHECK(
+      static_cast<int>(widths.size()) == levels && static_cast<int>(order.size()) == levels
+          && static_cast<int>(read_rows.size()) == levels
+          && static_cast<int>(write_rows.size()) == levels
+          && static_cast<int>(write_scales.size()) == levels,
+      "carry takes the descriptor's ", levels, " levels of rows, scales, widths and order");
   //: the state's planes are checked and left as they are: the folds, which load and store them, are stubs
   for (const std::optional<Tensor>* plane : {&state_in, &state_out}) {
     if (plane->has_value()) check_operand(**plane, Dtype::Byte, device, "carry's state plane");
@@ -90,20 +95,22 @@ void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
     for (int side = 0; side < plan::kPlanSides; ++side) {
       const Tensor& r = *rows[side];
       check_operand(r, Dtype::Byte, device, "carry's rows");
-      STD_TORCH_CHECK(
-          r.numel() == batch * (side == plan::kPlanRead ? heads : write_heads) * tiles * blocks
-                           * detail::kRowTokens * detail::kLineBytes,
-          "carry's rows are uint8 [B, heads, T / 64, width / 16, 64, 16]");
+      STD_TORCH_CHECK(r.numel()
+                          == batch * (side == plan::kPlanRead ? heads : write_heads) * tiles
+                                 * blocks * detail::kRowTokens * detail::kLineBytes,
+                      "carry's rows are uint8 [B, heads, T / 64, width / 16, 64, 16]");
       STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(r.data_ptr()) % 16 == 0,
                       "carry's rows are 16-byte aligned");
       //: a row's place is a 32-bit count of 1,024-byte row tiles
-      STD_TORCH_CHECK(r.numel() / (detail::kRowTokens * detail::kLineBytes) < (std::int64_t{1} << 31),
-                      "carry's rows hold fewer than 2^31 row tiles");
+      STD_TORCH_CHECK(
+          r.numel() / (detail::kRowTokens * detail::kLineBytes) < (std::int64_t{1} << 31),
+          "carry's rows hold fewer than 2^31 row tiles");
       a.rows[side][l] = static_cast<const std::uint8_t*>(r.data_ptr());
     }
     const Tensor& s = write_scales[at];
     check_operand(s, Dtype::Float, device, "carry's write scales");
-    STD_TORCH_CHECK(s.numel() == batch * write_heads * tokens, "carry's write scales are fp32 [B, H_w, T]");
+    STD_TORCH_CHECK(s.numel() == batch * write_heads * tokens,
+                    "carry's write scales are fp32 [B, H_w, T]");
     a.scales[l] = static_cast<const float*>(s.data_ptr());
     a.width_bits[l] = launch.width_bits[l];
     STD_TORCH_CHECK(order[at] >= 0 && order[at] < levels, "carry's order names the call's levels");
@@ -112,10 +119,10 @@ void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
   STD_TORCH_CHECK(inner == order[static_cast<std::size_t>(levels - 1)],
                   "carry's storage-innermost level is its order's last");
 
-  //: THE PLANNING LAUNCH: the search and the range words, the workspace's layout its own
+  //: THE PLANNING LAUNCH: the search and the range words, the workspace's layout its own; not made over a planned workspace
   const std::vector<int64_t> each = {batch * heads, batch * write_heads};
   const plan::CarryPlanLayout layout = carry_plan::carry_plan_launch(
-      masks, slots, widths, each, tokens, inner, launch.dv, -1, density, workspace, d);
+      masks, slots, widths, each, tokens, inner, launch.dv, -1, density, workspace, d, !planned);
 
   a.values = static_cast<const std::uint16_t*>(values.data_ptr());
   a.workspace = static_cast<const std::uint8_t*>(workspace.data_ptr());
@@ -145,15 +152,42 @@ void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
 
   const Card& card = card_of(device);
   const DeviceGuard guard(device);
-  STD_TORCH_CHECK(arm.levels == levels, "carry's call has ", levels, " levels; the descriptor's arm serves ",
-                  arm.levels);
-  arm_switch<CarryArmSet>({{arm.levels, arm.share, arm.window, arm.state}}, [&](auto built) {
-    constexpr int kLevels = decltype(built)::values[0], kShare = decltype(built)::values[1];
-    constexpr int kWindow = decltype(built)::values[2], kState = decltype(built)::values[3];
-    const cudaError_t launched = host::launch_arm<kLevels, kShare, kWindow, kState>(
-        card, a, static_cast<int>(ctas), current_stream());
-    FSLA_CUDA_CHECK(launched);
-  });
+  STD_TORCH_CHECK(arm.levels == levels, "carry's call has ", levels,
+                  " levels; the descriptor's arm serves ", arm.levels);
+  arm_switch<CarryArmSet>(
+      {{arm.levels, arm.share, arm.window, arm.state, arm.stamp}}, [&](auto built) {
+        constexpr int kLevels = decltype(built)::values[0], kShare = decltype(built)::values[1];
+        constexpr int kWindow = decltype(built)::values[2], kState = decltype(built)::values[3];
+        constexpr int kStamp = decltype(built)::values[4];
+        const cudaError_t launched = host::launch_arm<kLevels, kShare, kWindow, kState, kStamp>(
+            card, a, static_cast<int>(ctas), current_stream());
+        FSLA_CUDA_CHECK(launched);
+      });
+}
+
+}  // namespace
+
+void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
+           const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
+           const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
+           const Tensor& values, const Tensor& density, int64_t inner,
+           const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
+           const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
+           const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump) {
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, inner, order,
+       state_in, state_out, workspace, num, den, descriptor, dump, false);
+}
+
+void carry_launch(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
+                  const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
+                  const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
+                  const Tensor& values, const Tensor& density, int64_t inner,
+                  const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
+                  const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num,
+                  Tensor& den, const std::vector<int64_t>& descriptor,
+                  const std::optional<Tensor>& dump) {
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, inner, order,
+       state_in, state_out, workspace, num, den, descriptor, dump, true);
 }
 
 }  // namespace carry

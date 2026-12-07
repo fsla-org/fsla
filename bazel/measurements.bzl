@@ -36,7 +36,7 @@ NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30):
+def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30, detail = False):
     """`:time`, `:inspect` (a target a clock each) and `:floor` of the kernel `arm` on the central cell `cell`.
 
     Args:
@@ -49,6 +49,9 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
       reps: the call's repetitions in each `:inspect` session.
+      detail: the kernel has a detail stamp level (a phase's steps, its climb's: docs/specs/measurement/stamps.md):
+        `inspect.detail_bare`, its arm at detail outside the profiler, the L2 flushed, is made beside the three. It is no
+        part of the overlap: the steps' marks are read from its records while the kernel is climbed.
     """
     entry = "//measure:%s_%s" % (arm, cell)
     library_lines(name = "lines", library = "//:library")
@@ -62,6 +65,15 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
         params = {"arm": arm, "stamp_level": 1},
         tags = ["manual"],
     )
+    if detail:
+        devtools_timing_entry(
+            name = "entry_detailed",
+            bundle = "//measure:bundle",
+            cells = ["@fsla_cells//:" + cell],
+            executor = "measure.provider:timed",
+            params = {"arm": arm, "stamp_level": 2},
+            tags = ["manual"],
+        )
     for clock in clocks:
         locked = [] if clock == None else ["gpu_clock_lock"]
         suffix = _suffix(clock)
@@ -113,6 +125,16 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             stamps = True,
             **common
         )
+        if detail:
+            warpline_session(
+                name = "inspect%s.detail_bare" % suffix,
+                entry = ":entry_detailed",
+                flush = True,
+                kernel = kernel.replace("@stamp@", "2"),
+                needs = TIME_NEEDS + locked,
+                stamps = True,
+                **common
+            )
         warpline_overlap(
             name = "inspect" + suffix,
             sessions = [":inspect%s.%s" % (suffix, s) for s in ("plain", "coarse", "coarse_bare")],

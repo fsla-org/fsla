@@ -103,12 +103,16 @@ constexpr ReadoutReach readout_reach(const PrefillDescriptor& d) {
 //: the arm of a point, the dispatch's (readout.cu); a range, or a point no arm serves, aborts
 constexpr ReadoutArm readout_arm(const PrefillDescriptor& d) { return readout_reach(d).one(); }
 
-//: the key of `carry_cta_kernel<Build, levels, share, window, state>`
+//: the carry's stamp levels: none, coarse (its launch's edges and its roles' phases) and detail (a phase's steps, its climb's)
+inline constexpr int kCarryStamps[] = {0, 1, 2};
+
+//: the key of `carry_cta_kernel<Build, levels, share, window, state, stamp>`
 struct CarryArm {
   int levels;
   int share;
   int window;
   int state;
+  int stamp;
 
   constexpr bool operator==(const CarryArm&) const = default;
 
@@ -116,17 +120,21 @@ struct CarryArm {
     if (levels != o.levels) return levels < o.levels;
     if (share != o.share) return share < o.share;
     if (window != o.window) return window < o.window;
-    return state < o.state;
+    if (state != o.state) return state < o.state;
+    return stamp < o.stamp;
   }
 };
 
 using CarryReach = Reach<CarryArm, std::size(kPrefillLevelsUpto) * std::size(kCarryShares)
-                                       * std::size(kCarryStates)>;
+                                       * std::size(kCarryStates) * std::size(kCarryStamps)>;
 
 constexpr void carry_states(CarryReach& r, const PrefillDescriptor& d, int levels, int share,
                             int window) {
   const auto hole = [&] { r.hole(); };
-  const auto rung = [&](std::size_t s) { r.arm({levels, share, window, kCarryStates[s]}); };
+  const auto rung = [&](std::size_t s) {
+    stamp_levels(r, d, kCarryStamps, kCarryStamps, std::size(kCarryStamps),
+                 [&](int stamp) { r.arm({levels, share, window, kCarryStates[s], stamp}); });
+  };
   ladder(prefill::Reader::stateful(d), kCarryStates[0], kCarryStates, std::size(kCarryStates), hole,
          rung);
 }

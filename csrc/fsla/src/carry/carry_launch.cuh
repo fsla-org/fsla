@@ -26,7 +26,7 @@ namespace host {
 
 //: THE LAUNCH of the carry's arm on `card`: `ctas` CTAs, dependent on the planning launch before it on `stream` (programmatic dependent launch), defined by
 //: the arm's unit (carry_arm.cuh)
-template <int LEVELS, int SHARE, int WINDOW, int STATE>
+template <int LEVELS, int SHARE, int WINDOW, int STATE, int STAMP>
 cudaError_t launch_arm(const Card& card, const detail::Args& a, int ctas, cudaStream_t stream);
 
 }  // namespace host

@@ -40,10 +40,13 @@ kernel_measurements(
     arm = "carry",
     cell = "carry-alt-k4-256x256-T65536",
     kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
-             "(int)1024, (int)1>(fsla::carry::detail::Args)",
+             "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
+    #: the supply's climb reads its phases' steps (the kernel's detail marks)
+    detail = True,
     owed = "the folds and the readout are stubs: the supply is measured alone",
     regions = ":carry.regions.json",
-    #: five reps while the supply is climbed: a profiled launch costs the profiler about 13 seconds whatever its kernel, and a call is five kernels
+    #: five reps while the supply is climbed: a profiled launch costs the profiler about 13 seconds (16 passes, the process's
+    #: device memory saved and restored each), and a rep is the kernel's one launch
     reps = 5,
     work = "carry_work:work",
 )
