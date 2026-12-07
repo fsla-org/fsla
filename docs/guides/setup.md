@@ -36,7 +36,7 @@ python3 bazel/bazel --bootstrap         # the one step outside the graph: the pi
 bazel run //:init                       # detect, install pinned tools, wire the commit hooks, check
 bazel run //:clock -- --mhz 1665        # once per host: lock the SM clock (one administrator prompt under WSL)
 bazel run //:check                      # every dependency, one row each; exit 1 on a red
-bazel run //:dev_slice                  # machine.build_limit "machine" only: the build's slice, sized from the machine
+bazel --slice                           # machine.build_limit "machine" only: the build's slice, sized from the machine
 bazel run //:dev_env                    # this checkout's venv, which the graph's dev runs read
 bazel --worktree add <path> <ref>       # a worktree under the machine's cap (fsla-devtools' worktree tool)
 bazel --worktree remove                 # in a worktree: remove it, its Bazel output base first
@@ -98,7 +98,7 @@ past 75 % of it and a process killed only past 87.5 %, the rest kept for the she
   Delegate=cpu cpuset io memory pids
   ```
 
-  Then `"build_limit": "machine"` in `readers/machine.json` and `bazel run //:dev_slice`, which writes
+  Then `"build_limit": "machine"` in `readers/machine.json` and `bazel --slice` (the front door's command), which writes
   `~/.config/systemd/user/fsla-build.slice` from the machine's budget, reloads the user's manager and starts the slice.
   `bazel run //:check` holds every piece -- systemd running, the user manager answering, the controllers delegated, the
   slice installed with its limits in force, every live Bazel server inside it -- and names the fix of each that is

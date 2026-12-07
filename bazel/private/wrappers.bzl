@@ -9,17 +9,15 @@ load(
     _device_sanitize = "device_sanitize",
     _device_session = "device_session",
     _diff_side = "diff_side",
-    _docrefs_test = "docrefs_test",
     _graph_only_test = "graph_only_test",
-    _hermetic_test = "hermetic_test",
     _host_toolchain_test = "host_toolchain_test",
     _instrument = "instrument",
     _lock_update = "lock_update",
     _pytest_tier = "pytest_tier",
     _py_targets_test = "py_targets_test",
     _ratchet_test = "ratchet_test",
+    _repo_checks = "repo_checks",
     _results_store = "results_store",
-    _stray_files_test = "stray_files_test",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
     _tool_run = "tool_run",
@@ -38,10 +36,6 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 def tree_test(**kwargs):
     """A check over the tree's tracked files, the environment's tools on PATH: one test, cached on what it reads."""
     _tree_test(venv = VENV, **kwargs)
-
-def stray_files_test(**kwargs):
-    """The stray-file check (fsla-devtools' `stray_files_test`): every tracked file is named by a target or listed as an exemption."""
-    _stray_files_test(venv = VENV, **kwargs)
 
 def tool_test(**kwargs):
     """A check that is one run of a tree tool over files the graph names, on the environment's base interpreter."""
@@ -78,20 +72,10 @@ def checkout_test(name, cmd, **kwargs):
     """A check of the commit, run in the checkout, outside the sandbox, never cached."""
     _checkout_test(name = name, cmd = cmd, venv = VENV, anchor = Label("//:MODULE.bazel"), **kwargs)
 
-def docrefs_test(**kwargs):
-    """The doc references (fsla-devtools' `fsla_devtools.docrefs`), on the environment's interpreter, in the checkout."""
-    _docrefs_test(python = Label("@fsla_env//:python"), tool = Label("@docrefs//:docrefs.py"),
-                  anchor = Label("//:MODULE.bazel"), **kwargs)
-
 def tool_run(**kwargs):
     """A tree tool run by `bazel run` in the checkout, on the environment's interpreter
     (docs/guides/build-graph.md#use): its arguments follow `--`."""
     _tool_run(venv = VENV, **kwargs)
-
-def hermetic_test(**kwargs):
-    """THE HERMETIC CHECK (fsla-devtools' `hermetic_test`, docs/guides/build-graph.md#rules): the gate's targets read whole, on
-    the environment's interpreter; the tree compiles C++, so its one toolchain is the pinned one."""
-    _hermetic_test(venv = VENV, cc = True, **kwargs)
 
 #: THIS TREE'S BUNDLE LAYOUT (docs/guides/measurement.md#entries): the arm tables laid out where `measure/provider.py` reads a
 #: tree's (`build/generated`); `fsla` and the extension must load from inside the bundle
@@ -170,3 +154,11 @@ def device_sanitize(name, **kwargs):
         pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json"),
         **(_TIER_TOOLKIT | _DEVICE | kwargs)
     )
+
+def repo_checks(docrefs, hermetic = {}, **kwargs):
+    """THE STANDARD CHECKS (fsla-devtools' `repo_checks`, docs/guides/build-graph.md#checks) on the environment, its doc
+    references on the environment's interpreter and the pinned docrefs tool; the tree compiles C++, so the hermetic check's one
+    toolchain is the pinned one."""
+    _repo_checks(venv = VENV, docrefs = {"python": Label("@fsla_env//:python"), "tool": Label("@docrefs//:docrefs.py"),
+                                          "anchor": Label("//:MODULE.bazel")} | docrefs,
+                  hermetic = {"cc": True} | hermetic, **kwargs)

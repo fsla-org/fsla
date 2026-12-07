@@ -1,7 +1,7 @@
 """THE TREE'S TOOLS AS THE GRAPH'S INPUTS: the pins and records the graph's repositories read, and the generators its
 actions run."""
 
-load("//bazel:defs.bzl", "dev_run", "py_targets_test", "tool_run", "tree_part")
+load("//bazel:defs.bzl", "py_targets_test", "tool_run", "tree_part")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -32,9 +32,9 @@ tree_part()
 
 #: THE WHEELS' CHECK (`bazel run //tools:wheels -- --check dist`): on the graph's environment, handed the graph's pinned uv
 #: (`--uv`) for the scratch venv it makes, never a `uv` found on PATH
-dev_run(
+tool_run(
     name = "wheels",
-    script = "tools/wheels.py",
+    tool = "tools/wheels.py",
     tools = {"@uv//:uv": "--uv"},
 )
 
