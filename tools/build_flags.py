@@ -2,8 +2,8 @@
 
 **WHY THIS FILE EXISTS.** The graph compiles the extension's units into the shipped library, and `bazel/flags.py` writes
 its flags from this file. A register/spill profile is a property of the FLAGS as much as of the source, so the list lives
-here, once, and the graph takes it: the census (`tools/ratify.py`) reads `ptxas`'s report from those same compiles, never
-from a compile with a flag list of its own.
+here, once, and the graph takes it: the static manifest (warpline's, its census) reads `ptxas`'s report from those same
+compiles, never from a compile with a flag list of its own.
 
 **WHAT IS AND IS NOT HERE.** The CODEGEN-AFFECTING flags: optimization level,
 language standard, the `-gencode` targets, the preprocessor defines torch's
@@ -11,8 +11,8 @@ language standard, the `-gencode` targets, the preprocessor defines torch's
 C++ host compiler's own flags, and include directories that only one of the two callers can know (torch's own header locations
 are resolved by `include_paths` at the call site).
 
-`--ptxas-options=-v` is included and is MANDATORY: `tools/ratify.py`'s census parses exactly
-that report. It changes what the assembler PRINTS, not what it emits (as `--warn-on-spills` does).
+`--ptxas-options=-v` is included and is MANDATORY: the static manifest's spill bytes (warpline's reading of the build's
+notices) are exactly that report. It changes what the assembler PRINTS, not what it emits (as `--warn-on-spills` does).
 
 REFUSED, each a codegen change that would arrive as a packaging change: the
 `-U__CUDA_NO_HALF_OPERATORS__` / `-U__CUDA_NO_HALF_CONVERSIONS__` /
@@ -70,7 +70,7 @@ def nvcc_flags(archs) -> list[str]:
         "-O3",
         "-std=c++20",
         "-lineinfo",
-        #: MANDATORY, not optional: `tools/ratify.py`'s census parses exactly this report.
+        #: MANDATORY, not optional: the static manifest's spill bytes are exactly this report.
         "--ptxas-options=-v",
         #: WARN WHERE A FUNCTION SPILLS REGISTERS: ptxas prints a notice naming the function and its bytes, which the gate
         #: reads against the ledger (`register_spill`) like every notice of the build; it changes what the assembler PRINTS

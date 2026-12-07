@@ -26,6 +26,6 @@ def test_the_listed_runtime_units_are_the_derived_ones():
 
 
 def test_the_listed_hand_units_are_every_cu_of_the_source():
-    """Each unit's SASS target (`//csrc/fsla:<unit>_sass`) is made from `HAND_UNITS`: a glob stops at a package."""
+    """`HAND_UNITS` is every unit of the source (a glob stops at a package)."""
     on_disk = sorted(p.relative_to(kernels.SRC.parent).as_posix() for p in kernels.SRC.rglob("*.cu"))
     assert sorted(_listed("HAND_UNITS")) == on_disk

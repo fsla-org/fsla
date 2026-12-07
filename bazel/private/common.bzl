@@ -1,6 +1,6 @@
 """WHAT FSLA'S RULES SHARE (bazel/private/): the graph's environment by label (`VENV_ATTRS`), the build's parameters
 (the root package's settings, `setting_attrs`, `setting_value`, `parameters`), the CUDA settings a transition sets
-(`cuda_settings`, the architectures' specs `cuda_specs`), and the directory that holds warpline's package (`warpline_root`)."""
+(`cuda_settings`, the architectures' specs `cuda_specs`)."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@fsla_env//:flags.bzl", "VENV")
@@ -33,29 +33,6 @@ def cuda_specs(archs):
 
 def cuda_settings(archs):
     return {str(Label("//bazel:cuda_archs")): cuda_specs(archs)}
-
-def warpline_root(ctx, target):
-    """The directory that holds the `warpline` package of `target` (a warpline module's target: the package's `__init__.py` is the
-    shared part's, which a module's runfiles carry), as the resolved path `FSLA_WARPLINE_PYTHON` names, and the files it holds."""
-    files = target[DefaultInfo].default_runfiles.files.to_list()
-    package = [f for f in files if f.path.endswith("/warpline/__init__.py")]
-    if len(package) != 1:
-        fail("%s: %s names %d `warpline/__init__.py`, not one" % (ctx.label, target.label, len(package)))
-    return package[0], files
-
-#: THE PINNED TOOLCHAIN'S ROOT for a tool that demangles (tools/kernels.py's `demangle`: its `c++filt`, never the
-#: machine's): a rule takes it as `_host_toolchain`
-HOST_TOOLCHAIN_ATTRS = {"_host_toolchain": attr.label(default = "@host_toolchain//:binaries")}
-
-def host_toolchain_export(ctx):
-    """The line that exports `FSLA_HOST_TOOLCHAIN`, the pinned toolchain's root by its resolved path (from the runfiles'
-    root, where a test and a run start), and the files it holds."""
-    files = ctx.files._host_toolchain
-    demangler = [f for f in files if f.short_path.endswith("/bin/c++filt") and "/root/" not in f.short_path]
-    if len(demangler) != 1:
-        fail("%s: @host_toolchain//:binaries holds %d `bin/c++filt`, not one" % (ctx.label, len(demangler)))
-    line = 'export FSLA_HOST_TOOLCHAIN="$(dirname "$(dirname "$(readlink -f %s)")")"\n' % demangler[0].short_path
-    return line, files
 
 def _tree_transition_impl(_settings, _attr):
     return {str(Label("//:distributed")): False}

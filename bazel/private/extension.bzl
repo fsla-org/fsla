@@ -137,12 +137,12 @@ def _static_manifests(ctx, stem):
     return {arch: c.manifest for arch, c in checks.items()}, declared, [c.report for c in checks.values()]
 
 def _directories(ctx):
-    """The arm families' units the library links, each struct(family, sources, reports, objects, sass) of directories (bazel/cuda.bzl's
+    """The arm families' units the library links, each struct(family, sources, reports, objects) of directories (bazel/cuda.bzl's
     `cuda_arm_units`)."""
     return depset(transitive = [dep[CudaUnitInfo].directories for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
 
 def _units(ctx):
-    """The units the library links, each struct(source, report, object, sass) (bazel/cuda.bzl)."""
+    """The units the library links, each struct(source, report, object) (bazel/cuda.bzl)."""
     return depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
 
 #: A CHECK'S VERDICT, CAPTURED: the command's output and its exit status (the last line, `exit <status>`) written to the verdict's
@@ -302,13 +302,6 @@ def _extension_impl(ctx):
         DefaultInfo(files = depset([so, record]), executable = install,
                     runfiles = ctx.runfiles(files = [so, record] + installed)),
         OutputGroupInfo(**groups),
-        #: the units it links, for the census (`ratify_census`)
-        CudaUnitInfo(
-            units = depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]),
-            directories = depset(transitive = [dep[CudaUnitInfo].directories for dep in _linked(ctx) if CudaUnitInfo in dep]),
-            declarations = depset(transitive = [dep[CudaUnitInfo].declarations for dep in _linked(ctx) if CudaUnitInfo in dep]),
-            declaration_files = depset(transitive = [dep[CudaUnitInfo].declaration_files for dep in _linked(ctx) if CudaUnitInfo in dep]),
-        ),
     ]
 
 fsla_extension = rule(

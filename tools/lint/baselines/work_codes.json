@@ -200,18 +200,6 @@
    "count": 1
   },
   {
-   "path": "tools/lint/primitives_census.py",
-   "message": "names the work code 'K35'",
-   "line_sha256": "5a8fc869997bc88d",
-   "count": 1
-  },
-  {
-   "path": "tools/lint/primitives_census.py",
-   "message": "names the work code 'K4'",
-   "line_sha256": "98789200604ccbbd",
-   "count": 1
-  },
-  {
    "path": "tools/lint/readability_spacing.py",
    "message": "names the work code 'K46'",
    "line_sha256": "655bbe8d651b3e03",
@@ -263,18 +251,6 @@
    "path": "tools/sanitize_oracle.py",
    "message": "names the work code 'K47'",
    "line_sha256": "4d53f395a6dbb674",
-   "count": 1
-  },
-  {
-   "path": "tools/sass_bodies.py",
-   "message": "names the work code 'P06'",
-   "line_sha256": "c5609010eb1e25c6",
-   "count": 1
-  },
-  {
-   "path": "tools/sass_bodies.py",
-   "message": "names the work code 'P19'",
-   "line_sha256": "3ffb281459138241",
    "count": 1
   }
  ]

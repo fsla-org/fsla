@@ -8,12 +8,10 @@ module.
 """
 from __future__ import annotations
 
-import importlib.util
 import itertools
 import json
 import os
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -190,38 +188,20 @@ def _normalize(fact: Fact, value, where: str):
     raise RegistryError(f"{where}: {fact.name} is a set<enum>: {{\"set\": [members]}} or a list of them (not {value!r})")
 
 
-def _load_dev_config():
-    """The tree's dev config module (`tools/dev_config.py`), where the tree has one: an action that stages the registry alone
-    has none."""
-    path = ROOT.parent / "tools" / "dev_config.py"
-    if not path.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("dev_config", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["dev_config"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def warpline_facts_dir() -> Path:
-    """The directory of warpline's hardware facts (`warpline/facts`) in the pinned module: under the directory that holds the
-    `warpline` package, which the dev config names (`dev_config.warpline_python`: `FSLA_WARPLINE_PYTHON`, handed in by the
-    graph's run targets, or a test tier's `warpline+` runfiles), or where the registry's filegroup stages
-    `@warpline//:facts_files`: under an action's execution root (`external/warpline+`), or beside this tree in a runfiles tree
-    (`<runfiles>/warpline+`: a timing bundle's, whose entry worker names no warpline package)."""
-    roots = []
-    dev_config = sys.modules.get("dev_config") or _load_dev_config()
-    named = dev_config.warpline_python() if dev_config else os.environ.get("FSLA_WARPLINE_PYTHON")
-    if named:
-        roots.append(Path(named))
-    roots += [ROOT.parent / "external" / "warpline+", ROOT.parent.parent / "warpline+"]
+    """The directory of warpline's hardware facts (`warpline/facts`) in the pinned module, where the registry's filegroup
+    stages `@warpline//:facts_files`: under an action's execution root (`external/warpline+`), beside this tree in a runfiles
+    tree (`<runfiles>/warpline+`: a timing bundle's), or in a test's runfiles (`$TEST_SRCDIR/warpline+`: a test tier runs a
+    copy of the tree)."""
+    roots = [ROOT.parent / "external" / "warpline+", ROOT.parent.parent / "warpline+"]
+    if "TEST_SRCDIR" in os.environ:
+        roots.append(Path(os.environ["TEST_SRCDIR"]) / "warpline+")
     for root in roots:
         if (root / "warpline" / "facts" / "schema.json").is_file():
             return root / "warpline" / "facts"
     raise RegistryError(
         "warpline's hardware facts are not here: a device part reads its architecture's facts from them "
-        "(`@warpline//:facts_files`, "
-        f"the directory that holds the `warpline` package as FSLA_WARPLINE_PYTHON); looked in {[str(r) for r in roots]}"
+        f"(`@warpline//:facts_files`); looked in {[str(r) for r in roots]}"
     )
 
 

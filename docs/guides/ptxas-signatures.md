@@ -17,8 +17,9 @@ the one judgment (`warpline.declare.compare`) are warpline's; fsla's are the dec
 notes. Each architecture's manifest (`warpline-manifest/1`: every kernel's instructions, registers, stack, shared bytes,
 barriers, steps and loops, every rule's count and sites) is `//:static_manifest` (the tree's own library's: every arm, a
 kernel's stamped arm among them), data a store keeps beside a run. The same build checks closed-world rule 2: `cuobjdump --list-ptx`
-lists no PTX image. A unit's SASS as text is `bazel build //csrc/fsla:<unit>_sass`, so a SASS diff of two commits is two
-builds and `diff`.
+lists no PTX image. The library's SASS as text is warpline's (`bazel build //:listing --output_groups=+sass`), so a SASS diff
+of two commits is two builds and `diff`; whether two builds hold the same code is their manifests' `code`
+([`census.md`](census.md#the-same-code)).
 
 | signature | the checker's rule |
 |---|---|

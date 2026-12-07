@@ -31,15 +31,16 @@ nothing, so a tree with uncommitted changes is measured; `bazel build :time.stor
 refusing uncommitted changes, and the gate reads the stored GPU time. The op's own `:time` is the same session over the
 whole call, and has no warpline run.
 
-`:floor` is the gate on the stored time (`kernel_time_floor`, bazel/floor.bzl): the newest stored `:time` in the pinned
-data (`stored_time`: its median and the clock it ran at), and the kernel's work function priced by warpline's floor at that
-clock (`warpline floor --time`): within the project's factor (`FACTOR`) of the floor and not under it. A kernel known to be
-over its bound has an OWED gate (`owed = "<why>"`): it passes while the kernel is over and fails once it is within, so a
+`:floor` is the gate on the stored time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
+kernel's declarations): the newest stored `:time` in the pinned data (its median and the clock it ran at, read by warpline),
+and the kernel's work function priced by warpline's floor at that clock (`warpline floor --stored`): within the project's
+factor (`FACTOR`) of the floor and not under it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
+warpline's `--owed`, a strict expected failure): it passes while the kernel is over and fails once it is within, so a
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
-`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions file beside it, its time-sampled
-series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions -- the `@region` markers of its
+sources, by the library's line listing, both warpline's --, its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
 ([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
@@ -54,8 +55,9 @@ segments -- its whole call where it stamps none -- beside every record's phases,
 ## <a id="the-stored-record"></a>The stored record
 
 A gate judges what the store holds, so no gate reruns the GPU. `:floor` reads the newest stored sample of the kernel's own
-`:time` record, keyed by its label (`@fsla//csrc/fsla/src/<kernel>:time`) in the pinned data, through `stored_time`
-(`bazel/floor.bzl`, `bazel/stored_time.py`): its one member's median GPU time and the clock it ran at. A new sample is judged
+`:time` record, keyed by its label (`@fsla//csrc/fsla/src/<kernel>:time`) in the pinned data, through warpline's reader of
+the store (`warpline_floor_test`'s `<name>.time`, on this tree's environment): its one member's median GPU time and the clock
+it ran at. A new sample is judged
 once it is stored and the data pin moves to the commit holding it; with no sample at the pin, the gate refuses by name. A
 session that traced nothing (`trace = []`) holds no GPU time and is refused.
 

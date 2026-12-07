@@ -10,8 +10,8 @@ admit. NVIDIA's guidance (the CUDA C++ Best Practices Guide's occupancy chapter,
 occupancy hides latency by switching warps, until registers or shared memory bind; past the point where latency is
 hidden, more occupancy buys nothing, and a kernel that hides its latency within a warp (instruction-level parallelism,
 software pipelining) needs fewer warps. Hopper kernels (FlashAttention-3, CUTLASS's warp-specialized mainloops) run several
-warpgroups a CTA, one CTA an SM, with producer and consumer roles. Occupancy is read off the build (`ratify --census`
-reports registers, stack and residency per arm) and the profiler (`sm__warps_active`), never assumed.
+warpgroups a CTA, one CTA an SM, with producer and consumer roles. Occupancy is read off the build (warpline's census of the static manifest
+reports registers, spills and residency per arm) and the profiler (`sm__warps_active`), never assumed.
 
 ## Specialization as a register economy
 

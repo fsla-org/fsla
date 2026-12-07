@@ -48,7 +48,7 @@ resolved value and the file it came from ([dev.md](dev.md)).
   `<digest>` is the first 12 hex digits of the SHA-256 of the checkout's absolute root path (`/tmp/fsla/<digest>/cubins`
   for the cubins a tool extracts, by default). Two checkouts of one machine write
   different directories; no environment variable names it. The digest, not a directory inside the checkout, because
-  what a run leaves (a record, a dump, the cubins ratify extracts) is bulky, is read back by no one, and `machine.scratch` is
+  what a run leaves (a record, a dump, the cubins a tool extracts) is bulky, is read back by no one, and `machine.scratch` is
   the one place the machine's config already puts it (`bazel run //:check` prints this checkout's directory). It holds
   no compile: a compile is the graph's action, whose outputs Bazel keeps.
 - `windows_tool(rel)` returns a Windows tool under WSL.
@@ -67,10 +67,8 @@ f-string prefixes resolved) and shell expansions.
     (on this machine the same file, on a remote pool's none: the defaults); neither reads a path of the checkout.
   - The graph's copy of the pinned toolkit a test tier hands its tests (`FSLA_CUDA_HOME`).
   - The root of fsla-devtools' module a test tier hands its tests, whose `pins/` they read (`FSLA_DEVTOOLS`).
-  - The directory that holds warpline's Python package, which a `checker_run` target hands its tool and a kernel's
-    `:inspect` carries (`FSLA_WARPLINE_PYTHON`).
   - The pinned C++ toolchain's root, whose `c++filt` a tool that demangles runs (`tools/kernels.py`'s `demangle`), never the
-    machine's: the census checks, `ratify_run`, the `checker_run` targets, the demangling lint's fixtures and the CPU test tier hand it
+    machine's: the demangling lint's fixtures and the CPU test tier hand it
     (`FSLA_HOST_TOOLCHAIN`).
   - pytest-xdist's worker id.
   - The agent harness's campaign directory.

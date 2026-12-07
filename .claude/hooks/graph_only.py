@@ -8,7 +8,7 @@ word, by name or by a path ending in one; and `git worktree add|remove`, which t
 --heavy` (heavy non-Bazel work ran outside the build's memory bound; the NativeLink fork builds outside Bazel). A word
 inside a quoted string, a heredoc body or an argument (`git log | grep nvcc`,
 `echo "nvcc is a compiler"`) is text, not a command, and a `bazel` command passes whatever its arguments (`bazel run
-//tools:sass_bodies -- nvcc`). The refusal names the target that does it. Override: `GRAPH_OVERRIDE="<why>"` in the command.
+//tools:kernels -- nvcc`). The refusal names the target that does it. Override: `GRAPH_OVERRIDE="<why>"` in the command.
 Fired by the repo's dispatcher (`.claude/hooks/repo_hooks.py`); docs: docs/guides/tools/lint.md#action-hooks."""
 import json
 import re
@@ -20,10 +20,10 @@ OVERRIDE = re.compile(r"\bGRAPH_OVERRIDE=\S")
 #: a toolchain command word and the graph target that runs it
 TOOLS = {
     "nvcc": "`bazel run //:library` (the shipped build; `--//:archs=<arch>` for one architecture)",
-    "ptxas": "`bazel build //csrc/fsla:<unit>_sass` (a unit's SASS as text)",
-    "cuobjdump": "`bazel build //csrc/fsla:<unit>_sass` (a unit's SASS as text) "
+    "ptxas": "`bazel build //:listing --output_groups=+sass` (the library's SASS as text, warpline's)",
+    "cuobjdump": "`bazel build //:listing --output_groups=+sass` (the library's SASS as text, warpline's) "
     "or `bazel build //:static_manifest` (the library's, every rule's count at every kernel)",
-    "nvdisasm": "`bazel build //csrc/fsla:<unit>_sass` (a unit's SASS as text) "
+    "nvdisasm": "`bazel build //:listing` (the library's line listing, warpline's) "
     "or `bazel build //:static_manifest` (the library's, every rule's count at every kernel)",
     "ncu": "`bazel build //csrc/fsla/src/<kernel>:inspect` (a kernel's inspection: its profiled and stamped runs, a device "
            "action)",

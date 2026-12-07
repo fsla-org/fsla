@@ -147,11 +147,6 @@ def demangle(mangled: list[str]) -> list[str]:
                           text=True, check=True).stdout.splitlines()
 
 
-def demangled_names(mangled: list[str]) -> list[str]:
-    """The unqualified function name of each mangled symbol."""
-    return [function_name(sig) for sig in demangle(mangled)]
-
-
 def function_name(signature: str) -> str:
     """`void ns::name<1, 2>(Params)` -> `name`: the identifier before the depth-0 argument list, template args cut."""
     depth, cut = 0, len(signature)

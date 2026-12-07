@@ -49,5 +49,6 @@
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "tools/lint/fixtures/line_length_bad.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/graph_only.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/portable_claude.py"}
+{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "tools/lint/primitives_census.declarations.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/primitives_census_probe.cu"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/unit_lints.py"}

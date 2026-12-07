@@ -12,11 +12,11 @@ load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
 load("//bazel/private:common.bzl", "cuda_specs")
 
 CudaUnitInfo = provider(
-    doc = "The units a target compiled or links, for ratify's census (bazel/defs.bzl's `ratify_census`), and what is declared beside them: the SASS gate " +
-          "reads the notices of their reports and the declarations of their kernels (bazel/private/extension.bzl's `_gated`).",
+    doc = "The units a target compiled or links, and what is declared beside them: the SASS gate reads their objects, the notices of " +
+          "their reports and the declarations of their kernels (bazel/private/extension.bzl's `_gated`).",
     fields = {
-        "units": "depset of struct(source, report, object, sass): each unit's source, nvcc's diagnostics, its object, its SASS as text",
-        "directories": "depset of struct(family, sources, reports, objects, sass): an arm family's units, whose files the build knows only when it runs (`cuda_arm_units`): each a directory of the same files a unit has, a file an arm",
+        "units": "depset of struct(source, report, object): each unit's source, nvcc's diagnostics and its object",
+        "directories": "depset of struct(family, sources, reports, objects): an arm family's units, whose files the build knows only when it runs (`cuda_arm_units`): each a directory of the same files a unit has, a file an arm",
         "declarations": "depset of struct(arch, kernel, rule, allow, reason): the declarations stated beside the units (`declaration`), an arm family's among them",
         "declaration_files": "depset of the files an action wrote for an arm family whose rows are known only when the build runs (`arm_declarations`): the same declarations and arms as JSON, merged by the gate",
     },
@@ -199,7 +199,7 @@ def _cuda_unit_impl(ctx):
     listed.add_all(headers, map_each = _prunable)
     ctx.actions.write(candidates, listed)
 
-    objects, reports, listings, units, names = [], [], [], [], {}
+    objects, reports, units, names = [], [], [], {}
     for src in ctx.files.srcs:
         stem = src.basename.removesuffix(".cu")
         if stem in names:
@@ -250,21 +250,9 @@ def _cuda_unit_impl(ctx):
             resource_set = resource_set,
             exec_group = _group(parses_torch, len(arch_flags) // 2),
         )
-        #: the unit's SASS, one text a unit by the graph's own disassembler: read where a SASS diff is wanted (`bazel build :<name>_sass`);
-        #: `toolchains.sass` runs the graph's cuobjdump with the graph's nvdisasm first on its search path
-        listing = ctx.actions.declare_file("_objs/%s/%s.sass" % (ctx.label.name, stem))
-        ctx.actions.run(
-            executable = ctx.file._python,
-            arguments = [ctx.file._toolchains.path, "sass", ctx.file._cuobjdump.path, ctx.file._nvdisasm.path, obj.path, listing.path],
-            inputs = python_inputs(ctx.attr._python, [obj, ctx.file._toolchains, ctx.file._cuobjdump, ctx.file._nvdisasm]),
-            outputs = [listing],
-            mnemonic = "CudaSass",
-            progress_message = "The SASS of %s" % src.path,
-        )
         objects.append(obj)
-        listings.append(listing)
         reports.append(report)
-        units.append(struct(source = src.path, report = report, object = obj, sass = listing))
+        units.append(struct(source = src.path, report = report, object = obj))
 
     linking, _ = cc_common.create_linking_context_from_compilation_outputs(
         name = ctx.label.name,
@@ -279,7 +267,7 @@ def _cuda_unit_impl(ctx):
     )
     return [
         DefaultInfo(files = depset(objects)),
-        OutputGroupInfo(ptxas_reports = depset(reports), sass = depset(listings)),
+        OutputGroupInfo(ptxas_reports = depset(reports)),
         CudaUnitInfo(
             units = depset(units),
             directories = depset(),
@@ -305,10 +293,7 @@ _cuda_unit = rule(
         "_nvcc_files": attr.label(default = "@cuda_tools//:nvcc_files", cfg = "exec"),
         "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
         "_script": attr.label(default = "//bazel:cuda_compile.py", allow_single_file = True),
-        "_toolchains": attr.label(default = "//tools:toolchains.py", allow_single_file = True),
         "_python": attr.label(default = "@fsla_env//:python", allow_single_file = True, cfg = "exec"),
-        "_cuobjdump": attr.label(default = "@cuda_tools//:bin/cuobjdump", allow_single_file = True, cfg = "exec"),
-        "_nvdisasm": attr.label(default = "@cuda_tools//:bin/nvdisasm", allow_single_file = True, cfg = "exec"),
     },
     fragments = ["cpp"],
     toolchains = use_cc_toolchain(),
@@ -336,7 +321,7 @@ def arm_subset(ctx, name, unit, rows, all_rows, script, python):
     descriptor's (bazel/arm_subset.py), so an arm is compiled once and each library links its own (docs/guides/build-graph.md#arms).
     Returns the part's directories (`CudaUnitInfo.directories`' struct) and its CcInfo. The calling rule has the C++ toolchain."""
     held = unit[CudaUnitInfo].directories.to_list()[0]
-    kinds = ("sources", "reports", "objects", "sass")
+    kinds = ("sources", "reports", "objects")
     part = {kind: ctx.actions.declare_directory("%s.%s" % (name, kind)) for kind in kinds}
     args = ctx.actions.args()
     args.add(script)
@@ -371,7 +356,7 @@ def arm_subset(ctx, name, unit, rows, all_rows, script, python):
         linking_contexts = [deps.linking_context],
         disallow_dynamic_library = True,
     )
-    directories = struct(family = held.family, sources = part["sources"], reports = part["reports"], objects = part["objects"], sass = part["sass"])
+    directories = struct(family = held.family, sources = part["sources"], reports = part["reports"], objects = part["objects"])
     return directories, cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [deps])
 
 #: A FAMILY'S ARMS BY DYNAMIC ACTIONS (Blake, 2026-12-07): the matcher's rows (`//csrc/fsla:<family>_plan`) written as a directory of
@@ -379,8 +364,8 @@ def arm_subset(ctx, name, unit, rows, all_rows, script, python):
 #: (`ctx.actions.map_directory`) -- the graph learns how many arms there are from the matcher's output, never from a committed list
 
 def _compile_each_arm(template_ctx, *, input_directories, output_directories, tools, additional_inputs, additional_params):
-    """An arm source's compile and its SASS, as a unit's (`_cuda_unit_impl`): the graph's compile script on nvcc -- its object, its
-    ptxas report -- then the object's SASS as text; each arm's files in the directories, named for the arm."""
+    """An arm source's compile, as a unit's (`_cuda_unit_impl`): the graph's compile script on nvcc -- its object, its ptxas report;
+    each arm's files in the directories, named for the arm."""
     for src in input_directories["arms"].children:
         stem = src.basename.removesuffix(".cu")
         obj = template_ctx.declare_file(stem + ".pic.o", directory = output_directories["objects"])
@@ -406,20 +391,6 @@ def _compile_each_arm(template_ctx, *, input_directories, output_directories, to
             inputs = depset([src], transitive = [additional_inputs["compile"]]),
             outputs = [obj, report, unused],
             arguments = [args],
-        )
-        listing = template_ctx.declare_file(stem + ".sass", directory = output_directories["sass"])
-        sass = template_ctx.args()
-        sass.add(additional_inputs["toolchains"])
-        sass.add("sass")
-        sass.add(tools["cuobjdump"])
-        sass.add(tools["nvdisasm"])
-        sass.add(obj)
-        sass.add(listing)
-        template_ctx.run(
-            executable = tools["python"],
-            inputs = depset([obj], transitive = [additional_inputs["disassemble"]]),
-            outputs = [listing],
-            arguments = [sass],
         )
 
 def _cuda_arm_units_impl(ctx):
@@ -469,18 +440,16 @@ def _cuda_arm_units_impl(ctx):
     candidates = ctx.actions.declare_file(ctx.label.name + ".headers.txt")
     ctx.actions.write(candidates, "")
 
-    #: ONE COMPILE AND ONE SASS LISTING AN ARM, declared from the directory's files once it is built
-    made = {kind: ctx.actions.declare_directory("%s.%s" % (ctx.label.name, kind)) for kind in ("objects", "reports", "unused", "sass")}
+    #: ONE COMPILE AN ARM, declared from the directory's files once it is built
+    made = {kind: ctx.actions.declare_directory("%s.%s" % (ctx.label.name, kind)) for kind in ("objects", "reports", "unused")}
     ctx.actions.map_directory(
         input_directories = {"arms": arms},
         output_directories = made,
-        tools = {"python": ctx.file._python, "nvcc": ctx.file._nvcc, "cuobjdump": ctx.file._cuobjdump, "nvdisasm": ctx.file._nvdisasm},
+        tools = {"python": ctx.file._python, "nvcc": ctx.file._nvcc},
         additional_inputs = {
             "script": ctx.file._script,
             "candidates": candidates,
-            "toolchains": ctx.file._toolchains,
             "compile": python_inputs(ctx.attr._python, [candidates, ctx.file._script, ctx.file._nvcc], transitive = [context.headers, cc_toolchain.all_files, depset(ctx.files._nvcc_files)]),
-            "disassemble": python_inputs(ctx.attr._python, [ctx.file._toolchains, ctx.file._cuobjdump, ctx.file._nvdisasm]),
         },
         additional_params = {"command": "\n".join(command)},
         env = {"PATH": "/bin:/usr/bin:/usr/local/bin", "PWD": "/proc/self/cwd"},
@@ -500,10 +469,10 @@ def _cuda_arm_units_impl(ctx):
     )
     return [
         DefaultInfo(files = depset([made["objects"]])),
-        OutputGroupInfo(sources = depset([arms]), ptxas_reports = depset([made["reports"]]), sass = depset([made["sass"]])),
+        OutputGroupInfo(sources = depset([arms]), ptxas_reports = depset([made["reports"]])),
         CudaUnitInfo(
             units = depset(),
-            directories = depset([struct(family = ctx.attr.family, sources = arms, reports = made["reports"], objects = made["objects"], sass = made["sass"])]),
+            directories = depset([struct(family = ctx.attr.family, sources = arms, reports = made["reports"], objects = made["objects"])]),
             declarations = depset(),
             declaration_files = depset(),
         ),
@@ -526,11 +495,8 @@ _cuda_arm_units = rule(
         "_nvcc_files": attr.label(default = "@cuda_tools//:nvcc_files", cfg = "exec"),
         "_cc_toolchain": attr.label(default = "@rules_cc//cc:current_cc_toolchain"),
         "_script": attr.label(default = "//bazel:cuda_compile.py", allow_single_file = True),
-        "_toolchains": attr.label(default = "//tools:toolchains.py", allow_single_file = True),
         "_arm_sources": attr.label(default = "//bazel:arm_sources.py", allow_single_file = True),
         "_python": attr.label(default = "@fsla_env//:python", allow_single_file = True, cfg = "exec"),
-        "_cuobjdump": attr.label(default = "@cuda_tools//:bin/cuobjdump", allow_single_file = True, cfg = "exec"),
-        "_nvdisasm": attr.label(default = "@cuda_tools//:bin/nvdisasm", allow_single_file = True, cfg = "exec"),
     },
     fragments = ["cpp"],
     toolchains = use_cc_toolchain(),
@@ -545,8 +511,8 @@ def cuda_arm_units(name, **kwargs):
 
 def cuda_unit(name, declarations = [], **kwargs):
     """CUDA units; `declarations` (`declaration`) the
-    findings their kernels keep, which the library's SASS gate holds them to. The output group `sass` is the SASS of each of its units as text, by the
-    graph's own disassembler (`_objs/<name>/<unit>.sass`, every architecture the build carries), which `unit_sass` (bazel/defs.bzl) names by unit.
+    findings their kernels keep, which the library's SASS gate holds them to. A unit's SASS is read by warpline (the library's
+    `//:listing`, `warpline_listing`), never by a rule of this tree.
 
     Each compile declares its size (`compile_size`): its architectures and its torch class, which is whether its deps' include roots
     hold torch's headers."""

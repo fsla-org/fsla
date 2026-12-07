@@ -286,14 +286,13 @@ LABEL` is one run as a page.
 
 ## SASS
 
-`bazel run //:ratify -- --census` and `bazel run //tools:sass_bodies` are the instruments. Two binaries in a
-comparison may be built at different paths ([`build.md#kernel-identity`](building.md#kernel-identity)); their hash maps
-must agree on `sass_bodies.HASH_VERSION`, which `bazel run //tools:sass_bodies -- --compare A B` checks and refuses on
-mismatch.
+warpline's census of the library's static manifests and its same-code check of two builds' manifests are the instruments
+([`census.md`](census.md#the-same-code)). Two binaries in a comparison may be built at different paths
+([`build.md#kernel-identity`](building.md#kernel-identity)): a kernel's `code` is of its instructions alone.
 
 **Measuring a kernel's register DEMAND at a bound it does not ship at** is a
 scratch-tree edit — copy the tree, change the `__launch_bounds__` CTA argument at
-the instantiation, run `bazel run //:ratify -- --census` there, read the spill
+the instantiation, read its census there ([`census.md`](census.md)), read the spill
 column — and never a flag on the shipped tool, because a tool that can force a
 bound is a tool that can report a number nobody ships.
 
@@ -380,7 +379,8 @@ provenance does not name, for every checkout it ran, that checkout's commit (`ch
 (fsla-devtools' `environment.data` tag, `@fsla_data`, by the commit's archive digest), never the live checkout: a doc
 cites a record by a sample's output, `data:records/<workspace>/<package>/<target>/<run>/output.json` (fixed bytes: a
 stored sample is never rewritten), which `//:docrefs` resolves inside the pin, and the tools that read a record -- a
-kernel's floor gate (`bazel/floor.bzl`'s `stored_time`) -- read it there, handed its root by the graph (`FSLA_DATA`, `measure/data.py`). A
+kernel's floor gate (warpline's `warpline_floor_test`, its records handed in) -- read it there, a check handed its root by the
+graph (`FSLA_DATA`, `measure/data.py`). A
 kernel's stored time is a device action routed by its needs, whose output is the sample
 ([`floors.md`](floors.md#a-kernels-measurements)): `bazel build //csrc/fsla/src/<kernel>:time.store` measures on a
 platform that serves them and the store step stores the sample into the store's checkout (at the `:time` target's label),

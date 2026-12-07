@@ -37,11 +37,11 @@ An architecture is added as a device part: it is BUILT when a device part states
 architecture, the build gate's rule 3 admit it and the graph compile for it. Then:
 
 ```bash
-bazel build //:library
-bazel run //:ratify -- --census
+bazel build //:library //:static_manifest
+bazel run @warpline//:checker_cli -- census "$PWD"/.bazel/bin/fsla_cu13/sass_gate.<arch>.manifest.json --card <card> --threads 256
 ```
 
-The census reads the graph's compile of the whole dispatch closure (`ptxas -v` of every unit and the SASS of every
+The census (warpline's, [`census.md`](census.md)) reads the graph's compile of the whole dispatch closure (`ptxas -v` of every unit and the SASS of every
 object). No GPU is required: it is a compile-time measurement. Read the output before committing the row. Two things are
 not automatic:
 
@@ -50,13 +50,13 @@ not automatic:
   recording the numbers.
 - **New spills.** If instantiations spill on this architecture and not on the
   built ones, that is a real finding about the register file, and it belongs in
-  the pull-request description with the numbers (`--json PATH` keeps them).
+  the pull-request description with the numbers (the static manifest keeps them).
 
 ## 3. Gate
 
 ```bash
 bazel test --config=gate //...
-bazel run //:ratify -- --census
+bazel build //:static_manifest             # then its census, as above
 bazel run //:readme_update                 # the README's generated block (the support summary)
 bazel run //:support_update                # docs/specs/platform/support.md's generated block (the contract, every fact)
 ```
@@ -100,8 +100,8 @@ change.
    whole `ptxas --version` output, the whole `--version` output of the readers (`cuobjdump`, `nvdisasm`: the
    disassemblers the gates read with) and of compute-sanitizer (the sanitizer lane's), the CUDA major (`cuda_major`),
    the PyTorch wheel index for that major (`torch_index`). A torch of another major is refused.
-3. **Census before writing.** `bazel run //:ratify -- --census --json <file>` under the new toolkit
-   against the current toolchain's census: every entry's spill, registers and in-loop locals. A
+3. **Census before writing.** The census of the static manifest (`bazel build //:static_manifest`, then warpline's
+   `census`, [`census.md`](census.md)) under the new toolkit against the current toolchain's census: every entry's spill, registers and in-loop locals. A
    worse entry is a kernel finding, not a verdict on the toolkit.
 4. **Build** under the new toolchain, and run the
    suite's timing A/B against the current toolchain's build of the same source in one interleaved
