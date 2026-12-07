@@ -82,7 +82,8 @@ LINES_ARCH = "sm_90a"
 def lines(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path, work: str | Path) -> str:
     """THE LINE LISTING warpline groups a profile's samples by (`warpline regions --lines`): every `LINES_ARCH` cubin the
     object embeds, extracted by `cuobjdump -xelf` into the action's own directory `work` (made here, removed after) and listed
-    by `nvdisasm -g -c` (each instruction under its `//## File` source line), concatenated in the cubins' name order. The
+    by `nvdisasm -gi -c` (each instruction under its `//## File` source line and, after it, each line it was inlined at:
+    warpline places an inlined atom no region names in the region that called it), concatenated in the cubins' name order. The
     object is built with `-lineinfo` (bazel/flags.bzl's `NVCC_FLAGS`)."""
     import shutil
     import subprocess
@@ -95,7 +96,7 @@ def lines(cuobjdump: str | Path, nvdisasm: str | Path, obj: str | Path, work: st
         cubins = sorted(p for p in work.glob("*.cubin") if f".{LINES_ARCH}." in p.name)
         if not cubins:
             raise ToolchainError(f"{obj} embeds no {LINES_ARCH} cubin to list")
-        return "".join(subprocess.run([str(Path(nvdisasm).absolute()), "-g", "-c", str(c)], capture_output=True, text=True,
+        return "".join(subprocess.run([str(Path(nvdisasm).absolute()), "-gi", "-c", str(c)], capture_output=True, text=True,
                                       check=True).stdout for c in cubins)
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -1,26 +1,27 @@
 {
-  "format": "warpline-regions/1",
+  "format": "fsla-regions/1",
   "regions": {
     "supply.table": [
-      "carry/carry_kernel.cuh:272-361"
+      "carry/carry_kernel.cuh:table_ring..supply_of"
     ],
     "supply.words": [
-      "carry/carry_kernel.cuh:362-384"
+      "carry/carry_kernel.cuh:stage_words"
     ],
     "supply.list": [
-      "carry/carry_kernel.cuh:385-418"
+      "carry/carry_kernel.cuh:list_tile"
     ],
     "supply.close": [
-      "carry/carry_kernel.cuh:419-525"
+      "carry/carry_kernel.cuh:close_slot"
     ],
     "supply.loop": [
-      "carry/carry_kernel.cuh:526-599"
+      "carry/carry_kernel.cuh:supply_ring"
     ],
     "consumers": [
-      "carry/carry_kernel.cuh:600-653"
+      "carry/carry_kernel.cuh:take_slot..stub_consumer"
     ],
     "entry": [
-      "carry/carry_kernel.cuh:654-716"
+      "carry/carry_kernel.cuh:geometry_of",
+      "carry/carry_kernel.cuh:carry_cta_kernel"
     ]
   }
 }

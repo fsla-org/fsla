@@ -1549,6 +1549,17 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_regions",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:regions.py",
+    ],
+)
+
+cpu_test(
     name = "test_scoped_units",
     data = [
         "//:BUILD.bazel",
@@ -1836,6 +1847,7 @@ test_suite(
         ":test_state_view",
         ":test_stored_vjp",
         ":test_structure_switch",
+        ":test_regions",
         ":test_scoped_units",
         ":test_toolchains",
         ":test_topology_padding",

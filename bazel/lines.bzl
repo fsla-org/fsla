@@ -1,4 +1,4 @@
-"""A LIBRARY'S LINE LISTING (docs/guides/floors.md#a-kernels-measurements): `nvdisasm -g -c` of every `sm_90a` cubin the built
+"""A LIBRARY'S LINE LISTING (docs/guides/floors.md#a-kernels-measurements): `nvdisasm -gi -c` of every `sm_90a` cubin the built
 library embeds (`tools/toolchains.py lines`), each instruction under its source line: what warpline groups a profile's samples
 by into a kernel's regions (`warpline run --regions --lines`, a kernel's `:inspect`)."""
 

@@ -1,13 +1,13 @@
 {
-  "format": "warpline-regions/1",
+  "format": "fsla-regions/1",
   "regions": {
     "search": [
-      "carry_plan/carry_plan_kernel.cuh:128-641",
+      "carry_plan/carry_plan_kernel.cuh:sizes_of..search_cta",
       "plan/carry_work.h",
       "plan/carry_plan.h"
     ],
     "writers": [
-      "carry_plan/carry_plan_kernel.cuh:642-927"
+      "carry_plan/carry_plan_kernel.cuh:slot_from..carry_plan_kernel"
     ]
   }
 }

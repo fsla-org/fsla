@@ -38,8 +38,11 @@ over its bound has an OWED gate (`owed = "<why>"`): it passes while the kernel i
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
-`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions file beside it, its time-sampled
-series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions, its time-sampled
+series; <a id="regions"></a>the regions are DECLARED BY FUNCTION beside the kernel (`<kernel>.regions.json`, `fsla-regions/1`:
+`FILE:FUNCTION`, `FILE:FIRST..LAST` or a whole `FILE`), and `:regions` writes warpline's line ranges from the sources when
+the build runs (`tools/regions.py`), so no range is kept by hand; an instruction of an inlined helper no region names -- an
+atom -- is counted in the region of the line that called it, the listing being `nvdisasm -gi`'s), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
 ([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
