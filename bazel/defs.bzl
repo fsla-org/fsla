@@ -47,6 +47,7 @@ load(
     _results_store = "results_store",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
+    _stray_files_test = "stray_files_test",
     _tool_run = "tool_run",
     _tool_test = "tool_test",
     _tree_part = "tree_part",
@@ -97,6 +98,7 @@ pytest_tier = _pytest_tier
 results_store = _results_store
 timing_bundle = _timing_bundle
 timing_entry = _timing_entry
+stray_files_test = _stray_files_test
 tool_run = _tool_run
 tool_test = _tool_test
 tree_part = _tree_part

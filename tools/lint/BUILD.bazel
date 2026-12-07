@@ -69,6 +69,13 @@ tree_test(
 )
 
 tree_test(
+    name = "ownership_fixtures",
+    size = "small",
+    cmd = ["python3", "tools/lint/ownership.py", "--test-fixtures"],
+    data = [":tracked"],
+)
+
+tree_test(
     name = "gate_gaps_fixtures",
     size = "small",
     cmd = ["python3", "tools/lint/gate_gaps.py", "--test-fixtures"],
@@ -115,13 +122,6 @@ tree_test(
     name = "line_length_fixtures",
     size = "small",
     cmd = ["python3", "tools/lint/line_length.py", "--test-fixtures"],
-    data = [":tracked"],
-)
-
-tree_test(
-    name = "stray_files_fixtures",
-    size = "small",
-    cmd = ["python3", "tools/lint/stray_files.py", "--test-fixtures"],
     data = [":tracked"],
 )
 
@@ -207,9 +207,9 @@ test_suite(
         ":graph_only_fixtures",
         ":host_warnings_fixtures",
         ":line_length_fixtures",
+        ":ownership_fixtures",
         ":r9_enforcement_fixtures",
         ":readability_spacing_fixtures",
-        ":stray_files_fixtures",
         ":unused_instantiations_fixtures",
         ":vulture_fixtures",
         ":wgmma_width_fixtures",
@@ -252,7 +252,6 @@ tool_test(
 #: one drift guard's rule)
 [tool_run(
     name = name,
-    environment = True,
     tool = "tools/lint/%s.py" % name,
 ) for name in [
     "ast_grep_gate",
@@ -264,12 +263,12 @@ tool_test(
     "facts_in_template",
     "graph_only",
     "line_length",
+    "ownership",
     "lint_standards",
     "portable_claude",
     "r9_enforcement",
     "ratchet",
     "readability_spacing",
-    "stray_files",
     "unused_instantiations",
     "wgmma_width",
     "work_codes",

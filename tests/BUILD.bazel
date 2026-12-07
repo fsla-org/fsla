@@ -4,10 +4,9 @@ visible; a device tier takes the server's GPU. Every tier takes the library: col
 
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel:arms.bzl", "arm_family", "arm_rows", "arm_selection")
+load("//bazel:arms.bzl", "arm_family", "arm_selection")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "device_lane", "pytest_tier", "tool_test", "tree_part")
-load("//tests/unit/fixtures:fixture_arms.bzl", "FIXTURE_ROWS")
 
 #: the root package's hermetic check (`//:hermetic`) reads this package's targets whole
 package(default_visibility = [
@@ -82,15 +81,12 @@ cc_binary(
     ],
 )
 
-#: the fixture's key and the domain of each field, the decode family's shape
+#: the fixture's key, the decode family's shape, and its rows file (tests/unit/fixtures/fixture_arm_rows.json), the one `arms_file` of the
+#: fixture family and of the arm switch's probe
 _FIXTURE_KEY = ["d_v", "levels", "decay"]
-_FIXTURE_DOMAINS = {
-    "d_v": [32, 64],
-    "levels": [1, 2, 3, 4],
-    "decay": [0, 1],
-}
+_FIXTURE_ROWS = "//tests/unit/fixtures:fixture_arm_rows.json"
 
-#: THE FIXTURE ARM FAMILY (tests/unit/fixtures/fixture_arms.bzl): the macro of bazel/arms.bzl on a family that is not a shipped one. Its three rows make a unit each for each built architecture, its selection header names the arms
+#: THE FIXTURE ARM FAMILY (tests/unit/fixtures/fixture_arm_rows.json): the macro of bazel/arms.bzl on a family that is not a shipped one. Its three rows make a unit each for each built architecture, its selection header names the arms
 #: of every row (a real family's rows are the arms its contract reaches), and its table is the rows (tests/unit/test_arm_family.py reads all three)
 
 cc_library(
@@ -107,9 +103,8 @@ cc_library(
 
 arm_family(
     name = "fixture",
-    arms = FIXTURE_ROWS,
+    arms_file = _FIXTURE_ROWS,
     built_archs = BUILT_ARCHS,
-    domains = _FIXTURE_DOMAINS,
     includer = "the fixture's arm units",
     key = _FIXTURE_KEY,
     unit = {
@@ -122,18 +117,12 @@ arm_family(
 
 #: the host arm switch's probe over a synthetic selection header: one binary each for a build carrying two of the fixture's
 #: three arms and one carrying none (c10's `TORCH_CHECK` is the refusal; the test hands its library path)
-arm_rows(
-    name = "arm_switch_rows",
-    arms = json.encode(FIXTURE_ROWS),
-    key = _FIXTURE_KEY,
-)
-
 [arm_selection(
     name = "arm_switch_%s_selection" % variant,
     dir = "arm_switch_%s" % variant,
     family = "fixture",
     includer = "the arm switch's probe",
-    rows = ":arm_switch_rows",
+    rows = _FIXTURE_ROWS,
     selected = selected,
 ) for variant, selected in {"built": ["0", "2"], "empty": []}.items()]
 

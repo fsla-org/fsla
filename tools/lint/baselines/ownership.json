@@ -1,0 +1,689 @@
+{
+ "lint": "ownership",
+ "findings": [
+  {
+   "path": ".claude/hooks/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "483ac66802369172",
+   "count": 1
+  },
+  {
+   "path": ".claude/hooks/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "4b66db9a3b11e188",
+   "count": 1
+  },
+  {
+   "path": ".claude/hooks/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "c7792d568a37478b",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "134e2d76555a28f6",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "20ae78c251839be7",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "799f370586df7b06",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "902c4d2ff7e68776",
+   "count": 2
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a3a243b93d18cdfc",
+   "count": 2
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "e54f78c8311e9941",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f8483a681e771eaf",
+   "count": 1
+  },
+  {
+   "path": "bazel/cuda.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "ff8a57317ee31d0b",
+   "count": 1
+  },
+  {
+   "path": "bazel/lines.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "13a8d4ba186760bd",
+   "count": 1
+  },
+  {
+   "path": "bazel/lines.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "548063b668ba699e",
+   "count": 1
+  },
+  {
+   "path": "bazel/lines.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "902c4d2ff7e68776",
+   "count": 1
+  },
+  {
+   "path": "bazel/lines.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a3a243b93d18cdfc",
+   "count": 1
+  },
+  {
+   "path": "bazel/measurements.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "26ab9f1fcc5d1352",
+   "count": 1
+  },
+  {
+   "path": "bazel/measurements.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "43c1696356202176",
+   "count": 2
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "033b7c0a577e8a70",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "0b97fbd86dc1e901",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "0d211d66423c2f41",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "5c5f0143778bffc9",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "8cd7c37b9647d088",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "902c4d2ff7e68776",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a3a243b93d18cdfc",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "bb29dd76c9e9e7d4",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "be5a24d4d9ada40b",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/extension.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f42608cc2233b2d9",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/ratify.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "3e118f8e59ce86fa",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/ratify.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "94ee49b86f51f19d",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/ratify.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "c2f01980e584f522",
+   "count": 1
+  },
+  {
+   "path": "bazel/private/ratify.bzl",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f3c73a26bfd3c6cb",
+   "count": 1
+  },
+  {
+   "path": "bazel/record.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "255af038086a87cf",
+   "count": 1
+  },
+  {
+   "path": "bazel/record.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "37b5d26def164311",
+   "count": 1
+  },
+  {
+   "path": "bazel/record.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "ab7877ea934cc73b",
+   "count": 1
+  },
+  {
+   "path": "measure/floors/prefill_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "b9a10753c2a3d331",
+   "count": 1
+  },
+  {
+   "path": "measure/floors/prefill_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "c1cb21b5cc4dbf29",
+   "count": 1
+  },
+  {
+   "path": "measure/floors/produce_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "c1cb21b5cc4dbf29",
+   "count": 1
+  },
+  {
+   "path": "measure/floors/produce_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "fd80a9f9b265adcc",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_graph_only.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "63cf8390e232fd66",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "63cf8390e232fd66",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "8ed7e6e96e40fd73",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a0004beb18b85635",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "aa0456e8c31c9d2e",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_produce_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "7ee6bc48758d15d2",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_produce_work.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "e0a7810a43179ddc",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_ratify_graph.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "1e439881f77f4b80",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_ratify_graph.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "2bb0a134f715b90b",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_ratify_graph.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "8e892f32c1ed4b94",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "09d8c61da9208613",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "5191bb49d7819eab",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "79a50d2413b14c85",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "c9cb6c06c98f8532",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_sass_gate.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "fba5029f397f1ef7",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "95a31950156df328",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "186b44a910d668a9",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "28ff5179838dc64c",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "30066f47884f0409",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "3681c9ac63c2fcd5",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "45fdd1b4e51eedf5",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "63654aad93668085",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "63deeca9471d84a0",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "95a31950156df328",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a0fdedc69203011b",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "afbfaf2cf1fd14f6",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "d74c4fac3102ce3b",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f3043edc6ef06503",
+   "count": 1
+  },
+  {
+   "path": "tests/unit/test_toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f35091e3cf9107a6",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "7126d90973bad7e6",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "9580a047a5913b15",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "698f3520805e58aa",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "6c37a1be9194a536",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "7126d90973bad7e6",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "75b4de36be6c08b2",
+   "count": 1
+  },
+  {
+   "path": "tools/checked.py",
+   "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
+   "line_sha256": "b292b85d8dc6abde",
+   "count": 1
+  },
+  {
+   "path": "tools/dev_config.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "124dfbfa97cea84b",
+   "count": 1
+  },
+  {
+   "path": "tools/dev_config.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "188e6cef89d8be81",
+   "count": 1
+  },
+  {
+   "path": "tools/dev_config.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "9ac52bb9801c1599",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "4c22e79dbcdf0d48",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "4ef0970f05bc2806",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "89dd390696455094",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "9d04f338f7482079",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "9ecfc85f3e91024b",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/BUILD.bazel",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a12b3b23f89aafd6",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "e3d09892f55d13ca",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "26cf082bb20a4df9",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "617f2ca6a350c7d4",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "7edade6b04187418",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "96c62996088b8810",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "a78e28797d1a7047",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "adeea5bf5bb1dc7f",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "b52593596ddb4c7d",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/graph_only.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "e3d09892f55d13ca",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "0b43ee86d49c3faf",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "20b854a9feefeda0",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "c3d0a996e68980ee",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "e5891cbf328eef14",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "02eb79c6a7ad2da4",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "64b9e06630cdc465",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "802f884e24741ed7",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "d5fecc2f44b26c75",
+   "count": 1
+  },
+  {
+   "path": "tools/lint/primitives_census.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "f242f9b457e8850a",
+   "count": 1
+  },
+  {
+   "path": "tools/sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "4c43f33b2f3e7187",
+   "count": 1
+  },
+  {
+   "path": "tools/sass_bodies.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "bc2ae4775132218e",
+   "count": 1
+  },
+  {
+   "path": "tools/sass_bodies.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "4c43f33b2f3e7187",
+   "count": 1
+  },
+  {
+   "path": "tools/sass_bodies.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "bc2ae4775132218e",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "2ee1c2cad04660f8",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "2113642584d451f5",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "2ee1c2cad04660f8",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "41a38e2f264f092e",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "529007018b947d38",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "79ef7ed6baeec10c",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "7a19fb04b6fad0a0",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "7a593c42b88c6f8e",
+   "count": 1
+  },
+  {
+   "path": "tools/toolchains.py",
+   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
+   "line_sha256": "fd2f9b7bb6bf6dff",
+   "count": 1
+  }
+ ]
+}

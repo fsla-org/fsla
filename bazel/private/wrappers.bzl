@@ -13,6 +13,7 @@ load(
     _instrument = "instrument",
     _pytest_tier = "pytest_tier",
     _results_store = "results_store",
+    _stray_files_test = "stray_files_test",
     _timing_bundle = "timing_bundle",
     _timing_entry = "timing_entry",
     _tool_run = "tool_run",
@@ -32,6 +33,10 @@ def tree_test(**kwargs):
     """A check over the tree's tracked files, the environment's tools on PATH: one test, cached on what it reads."""
     _tree_test(venv = VENV, **kwargs)
 
+def stray_files_test(**kwargs):
+    """The stray-file check (fsla-devtools' `stray_files_test`): every tracked file is named by a target or listed as an exemption."""
+    _stray_files_test(venv = VENV, **kwargs)
+
 def tool_test(**kwargs):
     """A check that is one run of a tree tool over files the graph names, on the environment's base interpreter."""
     _tool_test(python = Label("@fsla_env//:python"), **kwargs)
@@ -46,7 +51,7 @@ def docrefs_test(**kwargs):
                   anchor = Label("//:MODULE.bazel"), **kwargs)
 
 def tool_run(**kwargs):
-    """A tree tool run by `bazel run` in the checkout, on its own venv or the environment's interpreter
+    """A tree tool run by `bazel run` in the checkout, on the environment's interpreter
     (docs/guides/build-graph.md#use): its arguments follow `--`."""
     _tool_run(venv = VENV, **kwargs)
 
