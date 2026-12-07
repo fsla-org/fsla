@@ -3,7 +3,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/record.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/bank-conflicts.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/budgets.md"}
-{"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "39e431b1f9ca4a84", "target": "docs/guides/build-graph.md#checks"}
+{"pinned_at": "2a02695939c6", "reviewed": true, "sha256": "7ed83c7943d54a61", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/building.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "54393830d58ede8a", "target": "docs/guides/floors.md#a-kernels-measurements"}
