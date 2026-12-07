@@ -1,5 +1,5 @@
-// csrc/fsla/src/common/stamp_rows.cuh -- WHAT THE STAMPED VARIANT KEEPS OF ITS OWN: the rows a stamped run binds and where a
-// launch's warps find theirs. A kernel stamps with warpline's recorder itself (`warpline::Cursor`, `mark`, `stamp`): its
+// csrc/fsla/src/common/stamp_rows.cuh -- WHAT A STAMPED ARM KEEPS OF ITS OWN (an arm at a stamp level above none, the call's
+// descriptor's `stamp`): the rows a stamped run binds and where a launch's warps find theirs. A kernel stamps with warpline's recorder itself (`warpline::Cursor`, `mark`, `stamp`): its
 // launch edges, its regions, its asynchronous operations; it declares only its row's capacity. See docs/specs/measurement/stamps.md
 #pragma once
 
@@ -15,11 +15,6 @@
 #include "warpline/host.hpp"
 #if defined(__CUDACC__)
 #include "warpline/stamp.cuh"
-#endif
-
-#if !defined(FSLA_STAMPED)
-#error \
-    "FSLA_STAMPED is the build's switch (//csrc/fsla:trace_switch, from --//:stamped): every unit compiles with it"
 #endif
 
 namespace fsla {
@@ -62,8 +57,8 @@ inline warpline::Entry* take(const char* kernel, int64_t blocks, int64_t warps, 
   Bound& b = bound();
   if (b.entries == nullptr)
     throw std::runtime_error(
-        std::string("the stamped variant launched ") + kernel
-        + " with no stamp rows bound: it is built for a stamped run alone (fsla_trace_bind first)");
+        std::string("a stamped arm launched ") + kernel
+        + " with no stamp rows bound: a call at a stamp level above none is a stamped run's (fsla_trace_bind first)");
   const int64_t need = blocks * warps * stride(cap);
   if (b.next + need > b.capacity)
     throw std::runtime_error("the bound stamp rows hold " + std::to_string(b.capacity)
@@ -202,8 +197,7 @@ inline bool write_record(const warpline::Entry* entries, int64_t launch, const s
 #if defined(__CUDACC__)
 namespace {
 
-#if FSLA_STAMPED
-//: THIS UNIT'S ROWS, the running launch's
+//: THIS UNIT'S ROWS, the running launch's: read by a stamped arm's kernel alone (`warp_cursor`), a unit's own constant
 __constant__ warpline::Entry* unit_rows;
 
 //: THIS WARP'S CURSOR over its row of the running launch, `Cap` its kernel's declared capacity; the entry passes its
@@ -216,13 +210,11 @@ __device__ __forceinline__ warpline::Cursor<Cap> warp_cursor(uint3 block, dim3 g
   c.bind(unit_rows, cta * ((block_dim.x + 31) / 32) + thread.x / 32);
   return c;
 }
-#endif
 
-//: THE LAUNCH'S ROWS, bound on its stream before it or before its held call's first launch (`reach`): whether its site launches
-//: it now, always in the shipped build
+//: A STAMPED ARM'S ROWS, bound on its stream before its launch or before its held call's first launch (`reach`): whether its
+//: site launches it now. An unstamped arm's launch never calls it
 [[nodiscard]] inline bool bind(cudaStream_t stream, const char* kernel, dim3 grid, int threads,
                                uint32_t cap) {
-#if FSLA_STAMPED
   const Site site = reach(kernel, static_cast<int64_t>(grid.x) * grid.y * grid.z,
                           (threads + 31) / 32, cap, static_cast<const void*>(&unit_rows));
   if (site.copy) {
@@ -232,10 +224,6 @@ __device__ __forceinline__ warpline::Cursor<Cap> warp_cursor(uint3 block, dim3 g
       throw std::runtime_error(std::string("binding the stamp rows: ") + cudaGetErrorString(e));
   }
   return site.launch;
-#else
-  (void)stream, (void)kernel, (void)grid, (void)threads, (void)cap;
-  return true;
-#endif
 }
 
 }  // namespace

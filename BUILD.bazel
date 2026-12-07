@@ -58,6 +58,12 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+config_setting(
+    name = "distributed_build",
+    flag_values = {":distributed": "true"},
+    visibility = ["//visibility:public"],
+)
+
 bool_flag(
     name = "stamped",
     build_setting_default = False,
@@ -113,7 +119,11 @@ fsla_extension(
     ] + [
         "//csrc/fsla/src/carry_plan:units",
         "//csrc/fsla/src/common/plan:runtime",
-    ],
+    ] + select({
+        #: the stamped arms' operators, where a stamped arm is: the tree's own library alone
+        ":distributed_build": [],
+        "//conditions:default": ["//csrc/fsla:trace_registration"],
+    }),
     #: every other unit, compiled once for both libraries
     deps = [
         "//csrc/fsla:registration",

@@ -38,20 +38,42 @@ constexpr void prefill_levels(R& r, const PrefillDescriptor& d, const Leaf& leaf
          rung);
 }
 
-//: the key of `carry_plan_kernel<Build, levels>`
+//: A KERNEL'S STAMP LEVELS (docs/specs/measurement/stamps.md): the call's `stamp` -- 0 none, 1 coarse, 2 detail -- is the op's, one
+//: descriptor handed to every kernel of the call, and each kernel states the levels it is compiled at (`levels`) and the call's
+//: level each serves up to (`upto`): a call above a kernel's highest level stamps that kernel at its highest
+template <typename R, typename Leaf>
+constexpr void stamp_levels(R& r, const PrefillDescriptor& d, const int* upto, const int* levels,
+                            std::size_t n, const Leaf& leaf) {
+  const auto hole = [&] { r.hole(); };
+  const auto rung = [&](std::size_t s) { leaf(levels[s]); };
+  ladder(prefill::Reader::stamp(d), 0, upto, n, hole, rung);
+}
+
+//: the planning launch's: none, and its coarse set (its launch's edges and its phases) at coarse and at detail
+inline constexpr int kCarryPlanStampUpto[] = {0, 2};
+inline constexpr int kCarryPlanStamps[] = {0, 1};
+
+//: the key of `carry_plan_kernel<Build, levels, stamp>`
 struct CarryPlanArm {
   int levels;
+  int stamp;
 
   constexpr bool operator==(const CarryPlanArm&) const = default;
 
-  constexpr bool operator<(const CarryPlanArm& o) const { return levels < o.levels; }
+  constexpr bool operator<(const CarryPlanArm& o) const {
+    return levels != o.levels ? levels < o.levels : stamp < o.stamp;
+  }
 };
 
-using CarryPlanReach = Reach<CarryPlanArm, std::size(kPrefillLevelsUpto)>;
+using CarryPlanReach =
+    Reach<CarryPlanArm, std::size(kPrefillLevelsUpto) * std::size(kCarryPlanStamps)>;
 
 constexpr CarryPlanReach carry_plan_reach(const PrefillDescriptor& d) {
   CarryPlanReach r;
-  prefill_levels(r, d, [&](int levels) { r.arm({levels}); });
+  prefill_levels(r, d, [&](int levels) {
+    stamp_levels(r, d, kCarryPlanStampUpto, kCarryPlanStamps, std::size(kCarryPlanStamps),
+                 [&](int stamp) { r.arm({levels, stamp}); });
+  });
   return r;
 }
 

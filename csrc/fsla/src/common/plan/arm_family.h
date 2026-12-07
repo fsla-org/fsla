@@ -101,9 +101,9 @@ struct ArmFamily<family::CarryPlan> : PrefillFamily {
   using Arm = CarryPlanArm;
   using Reach = CarryPlanReach;
 
-  static constexpr std::array<const char*, 1> fields = {"levels"};
+  static constexpr std::array<const char*, 2> fields = {"levels", "stamp"};
 
-  static constexpr std::array<int, 1> key(const Arm& a) { return {a.levels}; }
+  static constexpr std::array<int, 2> key(const Arm& a) { return {a.levels, a.stamp}; }
 
   static constexpr Reach reach(const Facts& d) { return carry_plan_reach(d); }
 

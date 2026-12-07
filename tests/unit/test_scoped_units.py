@@ -78,6 +78,8 @@ def test_a_directorys_hand_units_are_on_one_side_and_the_library_names_them_ther
         by_target.setdefault(f"{package}:{name}", set()).add(unit in scoped)
     mixed = sorted(target for target, sides in by_target.items() if len(sides) > 1)
     assert not mixed, f"{mixed} hold a scoped unit and a shared one: a target is linked on one side"
-    assert _library("scoped_deps") == {target for target, sides in by_target.items() if sides == {True}}
+    #: with the stamped arms' operators, which the tree's own library alone links (a `select` on the scope)
+    scoped = {target for target, sides in by_target.items() if sides == {True}}
+    assert _library("scoped_deps") == scoped | {"//csrc/fsla:trace_registration"}
     shared = {target for target, sides in by_target.items() if sides == {False}}
     assert _library("deps") == shared | {"//csrc/fsla:registration"}

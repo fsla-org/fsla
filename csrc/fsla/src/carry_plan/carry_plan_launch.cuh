@@ -32,8 +32,9 @@ constexpr int reserved_bytes() {
 
 namespace host {
 
-//: THE LAUNCH of the planning launch's arm `LEVELS` on `card`, defined by the arm's unit (carry_plan_arm.cuh): 1 + writers CTAs, cooperative
-template <int LEVELS>
+//: THE LAUNCH of the planning launch's arm (`LEVELS`, its stamp level `STAMP`) on `card`, defined by the arm's unit (carry_plan_arm.cuh):
+//: 1 + writers CTAs, cooperative
+template <int LEVELS, int STAMP>
 cudaError_t launch_arm(const Card& card, const detail::Args& a, const std::uint8_t* density,
                        std::uint8_t* workspace, cudaStream_t stream);
 

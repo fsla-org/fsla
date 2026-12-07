@@ -26,8 +26,12 @@ filegroup(
         "kernels/*/descriptors/*.json",
         "kernels/*/descriptors/dev/*.json",
     ]) + glob(
-        #: the owed descriptors, the contract not yet served: none while every kernel serves its whole contract
-        ["kernels/*/descriptors/owed/*.json"],
+        #: the owed descriptors, the contract not yet served: none while every kernel serves its whole contract; and the internal
+        #: ones, the calls the tree builds for its own measurements (docs/specs/platform/contract.md)
+        [
+            "kernels/*/descriptors/owed/*.json",
+            "kernels/*/descriptors/internal/*.json",
+        ],
         allow_empty = True,
     ),
 )

@@ -133,8 +133,9 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
   const plan::CarryPlanArm arm = plan::carry_plan_arm(d);
   STD_TORCH_CHECK(arm.levels == levels, "carry_plan's density has ", levels,
                   " levels; the descriptor's arm serves ", arm.levels);
-  arm_switch<CarryPlanArmSet>({{arm.levels}}, [&](auto built) {
+  arm_switch<CarryPlanArmSet>({{arm.levels, arm.stamp}}, [&](auto built) {
     constexpr int kLevels = decltype(built)::values[0];
+    constexpr int kStamp = decltype(built)::values[1];
     build_switch(card, [&](auto b) {
       constexpr ::fsla::arch::Build kB = decltype(b)::build;
       if constexpr (in_image(kB)) {
@@ -143,7 +144,7 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
             args_of(levels, width_bits, static_cast<int>(inner), rows_masked, each, group, tokens,
                     static_cast<int>(dv), window, w, part_bytes<Bt>(), mask);
         STD_TORCH_CHECK(a.sizes.bytes > 0, "carry_plan's search fits the card's shared memory");
-        const cudaError_t launched = host::launch_arm<kLevels>(
+        const cudaError_t launched = host::launch_arm<kLevels, kStamp>(
             card, a, static_cast<const std::uint8_t*>(density.data_ptr()),
             static_cast<std::uint8_t*>(workspace.data_ptr()), current_stream());
         FSLA_CUDA_CHECK(launched);

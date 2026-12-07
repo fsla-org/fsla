@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
@@ -358,29 +359,27 @@ __device__ inline void entries_of(const CarryCell& cell, const CarryForm& form,
 //: (docs/specs/measurement/stamps.md). The stamps are the coarse set alone: the launch's edges and each phase's start, none inside a loop
 inline constexpr std::uint32_t kStampCap = 4 + 2 * sites::kSearchPhases;
 
-//: A WARP'S STAMPS: warpline's cursor over its row in the stamped variant; in the shipped build a cursor that stamps nothing, so a phase's
-//: `stamps.mark(...)` is the one text in both
+//: A WARP'S STAMPS, by the arm's stamp level (the call's descriptor's `stamp`, docs/specs/measurement/stamps.md): warpline's cursor over
+//: its row at a level above none; at none, every distributed arm's, a cursor that stamps nothing, so a phase's `stamps.mark(...)` is the
+//: one text at every level and the unstamped kernel carries no clock read
 struct Unstamped {
   __device__ void mark(std::uint32_t) const {}
 };
-#if FSLA_STAMPED
-using Stamps = warpline::Cursor<kStampCap>;
-#else
-using Stamps = Unstamped;
-#endif
+template <int STAMP>
+using Stamps = std::conditional_t<(STAMP > 0), warpline::Cursor<kStampCap>, Unstamped>;
 
 //: A PHASE'S BEGINNING on the warp's row (carry_plan_stamps.cuh's sites): a mark, an anchor on both clocks
-__device__ inline void phase(Stamps& stamps, sites::Site site) {
+template <class S>
+__device__ inline void phase(S& stamps, sites::Site site) {
   stamps.mark(warpline::id(warpline::kPhaseBegin, site));
 }
 
 //: A PHASE'S BEGINNING AFTER A BARRIER: a clock read right after a CTA's barrier does not wait for it (the warp issues on until an
-//: instruction needs the barrier's completion), so the stamped variant waits for it first (warpline's `after_wait`); the shipped
-//: build carries nothing
-__device__ inline void phase_after_barrier(Stamps& stamps, sites::Site site) {
-#if FSLA_STAMPED
-  warpline::after_wait();
-#endif
+//: instruction needs the barrier's completion), so a stamped arm waits for it first (warpline's `after_wait`); an unstamped arm
+//: carries nothing
+template <class S>
+__device__ inline void phase_after_barrier(S& stamps, sites::Site site) {
+  if constexpr (!std::is_same_v<S, Unstamped>) warpline::after_wait();
   phase(stamps, site);
 }
 
@@ -433,9 +432,9 @@ struct Args {
 
 //: THE SEARCH, CTA 0's: the cell from the density, the table, every box solved over it and the least taken, the plan's record written and its flag released.
 //: LEVELS the call's levels, a compile-time count, so a loop over levels holds the call's alone -- see docs/specs/kernels/planning-launch.md
-template <class Bt, int LEVELS>
+template <class Bt, int LEVELS, class S>
 __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
-                                  std::uint8_t* workspace, int tid, Stamps& stamps) {
+                                  std::uint8_t* workspace, int tid, S& stamps) {
   using Smem = SearchSmem<Bt>;
   Claim* const sums = Smem::template get<Sums>();
   CarryDensities* const densities = Smem::template get<Densities>();
@@ -823,9 +822,9 @@ __device__ inline void combine_item(const Ranges& g, const std::uint32_t* partia
 //: A WRITER, CTA `1 + w`: its items' rows prefetched into L2 (one thread walks them, a bulk run an item) and its first item staged while the search runs, then
 //: the flag and the plan's tiles, then its items in turn -- the next item's loads issued, this item's range words at the plan's tile, the next item's stores --
 //: the last writer to end clears the flag words -- see docs/specs/kernels/planning-launch.md
-template <class Bt>
+template <class Bt, class S>
 __device__ inline void writer_cta(const Args& a, std::uint8_t* workspace, int w, int tid,
-                                  Stamps& stamps) {
+                                  S& stamps) {
   Staged& stage = *WriterSmem<Bt>::template get<Stage>();
   std::uint32_t* const rows = stage.rows;
   auto* const ready = reinterpret_cast<std::uint32_t*>(workspace + kPlanReadyAt);
@@ -894,17 +893,16 @@ __device__ inline void writer_cta(const Args& a, std::uint8_t* workspace, int w,
 }
 
 //: ONE GRID A CALL: CTA 0 the search, CTAs 1 .. writers the range words; every CTA lets the carry launch first
-template <class Bt, int LEVELS>
+template <class Bt, int LEVELS, int STAMP>
 __global__ __launch_bounds__(kThreads, 1) void carry_plan_kernel(const __grid_constant__ Args a,
                                                                  const std::uint8_t* density,
                                                                  std::uint8_t* workspace) {
   static_assert(WriterSmem<Bt>::template kCount<Stage> >= 1, "a writer's stage fits its part");
-#if FSLA_STAMPED
-  Stamps stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
-  stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
-#else
-  Stamps stamps;
-#endif
+  Stamps<STAMP> stamps;
+  if constexpr (STAMP > 0) {
+    stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
+    stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
+  }
   ops::dependents_launch();
   const int tid = static_cast<int>(threadIdx.x), cta = static_cast<int>(blockIdx.x);
   if (cta == 0) {
@@ -912,10 +910,10 @@ __global__ __launch_bounds__(kThreads, 1) void carry_plan_kernel(const __grid_co
   } else {
     writer_cta<Bt>(a, workspace, cta - 1, tid, stamps);
   }
-#if FSLA_STAMPED
-  stamps.mark(warpline::id(warpline::kLaunchEnd, 0));
-  stamps.close();
-#endif
+  if constexpr (STAMP > 0) {
+    stamps.mark(warpline::id(warpline::kLaunchEnd, 0));
+    stamps.close();
+  }
 }
 
 }  // namespace detail
