@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "", "target": "bazel/stored_time.py"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "", "target": "tools/coverage.json::time"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "tools/lint/coverage.py"}

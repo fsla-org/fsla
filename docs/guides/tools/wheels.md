@@ -8,8 +8,8 @@ runfiles.
 ## The refusals
 
 A wheel names a commit, so the tool refuses before it packages anything: a tree with changes (`_clean_commit`); and a
-record that is not this version's build under this toolchain, or is an iteration build, or is the stamped variant
-(`--//:stamped`, a measurement's binary: [`measurement/stamps.md`](../../specs/measurement/stamps.md)), or is decode's
+record that is not this version's build under this toolchain, or is an iteration build, or is not the distributed library
+(the tree's own carries the internal descriptors' arms, a measurement's: [`measurement/stamps.md`](../../specs/measurement/stamps.md)), or is decode's
 eight-warps build (`--//:decode_eight_warps`, a measurement's binary: [`kernels/decode.md`](../../specs/kernels/decode.md#the-launch)) (`_verify`).
 
 ## The packages

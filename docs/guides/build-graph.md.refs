@@ -4,6 +4,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/arm_emit.py"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "", "target": "bazel/arm_sources.py"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "bazel/arm_subset.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/arms.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/cuda_compile.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/flags.py"}
@@ -14,17 +15,17 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/private"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
-{"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "88292e473cdbc49e", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "2063e75fe1f931cc", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "be6e404902276b6e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "39e431b1f9ca4a84", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "e8bdaf59385f8ff5", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "57c3736b9a630882", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "9e232e881a51d81c", "target": "docs/guides/build-graph.md#declarations"}
-{"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "009b72be4e1f237d", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "4e0a0e1be60950c0", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "9eeca29614a48393", "target": "docs/guides/build-graph.md#front-door"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "2461c12d81c4", "reviewed": true, "sha256": "02a42f14aacfb2df", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "98760c57406f774b", "target": "docs/guides/building.md#narrowed"}
-{"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "b8dfd0eaf0b4ab53", "target": "docs/guides/building.md#wheels"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "436904055d2011e6", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "b7b8cd26c4223f1c", "target": "docs/guides/measurement.md#instruments"}
 {"pinned_at": "cc68977c5bf8", "reviewed": true, "sha256": "03f54d3a7b3ed070", "target": "docs/guides/measurement.md#sessions"}
@@ -39,6 +40,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/hardware-facts.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/support.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla"}
@@ -51,6 +53,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_family.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_cuda_toolkit_pin.py"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "tests/unit/test_scoped_units.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_units_list.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_flags.py"}

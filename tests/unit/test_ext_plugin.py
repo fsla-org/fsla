@@ -70,8 +70,8 @@ def test_importing_fsla_loads_no_extension_until_a_kernel_is_called():
 
 def test_the_plugin_build_first_on_the_import_path_is_the_one_loaded(tmp_path):
     """The plugin's package spans the source tree's directory and each build's output: a build whose directory comes first
-    on the import path (a stamped run's variant, ahead of the tree that also holds the shipped build) is the one its modules
-    load from."""
+    on the import path (a measurement's variant, ahead of the tree that also holds the tree's own library) is the one its
+    modules load from."""
     import os
     import shutil
     import subprocess

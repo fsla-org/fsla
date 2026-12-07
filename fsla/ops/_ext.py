@@ -126,14 +126,18 @@ def device_index(device) -> int:
     return torch.cuda.current_device() if index is None else index
 
 
-def call_passes():
+def call_passes(descriptor):
     """THE HOST PASSES OF A CALL OF SEVERAL LAUNCHES (docs/specs/measurement/stamps.md#bound-before-the-first-launch), a
-    loop's: one in the shipped build. In the stamped variant two: the first binds every launch's stamp rows and launches
-    none, the second launches each on the rows the first bound, so no copy sits between two of the call's launches and its
-    dependent launches overlap as the shipped build's do. A call made inside another's passes runs in them."""
+    loop's: one for a call at the stamp level none (its descriptor's `stamp`), whose arms bind nothing. A stamped call --
+    a level above none, an internal descriptor's, on the tree's own library -- runs two: the first binds every launch's
+    stamp rows and launches none, the second launches each on the rows the first bound, so no copy sits between two of the
+    call's launches and its dependent launches overlap as an unstamped call's do. A call made inside another's passes runs
+    in them."""
+    if not descriptor["stamp"]:
+        yield
+        return
     ops = extension()
-    hold = getattr(ops, "fsla_trace_hold", None)
-    if hold is None or not hold():
+    if not ops.fsla_trace_hold():
         yield
         return
     yield

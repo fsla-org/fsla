@@ -6,11 +6,12 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/torch_seam.cuh"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/build-graph.md"}
-{"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "88292e473cdbc49e", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "2063e75fe1f931cc", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "be6e404902276b6e", "target": "docs/guides/build-graph.md#census"}
-{"pinned_at": "fff2ee83bc2a", "reviewed": true, "sha256": "e8bdaf59385f8ff5", "target": "docs/guides/build-graph.md#compile"}
-{"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "009b72be4e1f237d", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "4e0a0e1be60950c0", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "57c3736b9a630882", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "9eeca29614a48393", "target": "docs/guides/build-graph.md#front-door"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "19c206ccab4de7b8", "target": "docs/guides/build-graph.md#two-libraries"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "2cdab0d33b32afc1", "target": "docs/guides/census.md#arm-switch"}
@@ -24,7 +25,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/build/stable-abi.md"}
 {"pinned_at": "f9824192fb66", "reviewed": true, "sha256": "87a85cc293741621", "target": "docs/specs/kernels/decode.md#the-launch"}
-{"pinned_at": "bb82865871ef", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "ead0dc2354f1ad72", "target": "fsla/ops/decode.py::arms"}

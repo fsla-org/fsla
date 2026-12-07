@@ -1,7 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/budgets.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
-{"pinned_at": "5cc1cfa1e73a", "reviewed": true, "sha256": "9ae132fea9c02d46", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "54393830d58ede8a", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/process.md"}
+{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}

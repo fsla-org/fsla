@@ -243,7 +243,7 @@ quiet beside its good case. The rules that read device code (`tile_carved_at_run
 | `tile_carved_at_run_time` | kernels/memory-layout, facts-in-template | a byte tile handed to a helper (`layout_of(get<Table>(), z)`) or offset by arithmetic | T275/T307 |
 | `literal_in_comparison` | kernels/facts-in-template | a number of 64 or more inline in an `==`/`!=`/`<=`/`>=` or a `static_assert` naming a size or constant, unless `FIXED <why>` is stated above | T275/T307 |
 | `table_by_card` | kernels/facts-in-template | a fact chosen by a comparison of the compute capability (`window_of_cc`, a Hopper fork) | T275/T307 |
-| `shipped_arm_keeps_local_memory` | kernels/linting, kernels/registers | a shipped arm's declaration of `stack_memory`, `register_spill` or `local_memory_used` (the stamped and eight-warps variants are measurement-only) | T307 |
+| `shipped_arm_keeps_local_memory` | kernels/linting, kernels/registers | a shipped arm's declaration of `stack_memory`, `register_spill` or `local_memory_used` (a stamped arm's, selected on the stamp level, and the eight-warps variant's are a measurement's) | T307 |
 | `applies_to_reaches` | the rules' and specs' `applies-to` | a kernel's seam outside `interface/seam-refuses`, a kernel file outside every `kernels/*` spec, a `*_stamps.cuh` outside `measurement/stamps`, a window-keyed family's `arms.bzl` outside `kernels/window` | none (at zero) |
 
 The drift guards' two rules beside them (`switch_keeps_its_layers`: the count assert, exhaustiveness, refusal and trap in `arm_switch` and `uniform_switch`;

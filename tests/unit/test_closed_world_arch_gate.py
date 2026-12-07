@@ -78,9 +78,9 @@ _LAUNCHLESS = {
     "carry_build_stamp": "returns a compiled-in stamp",
     "intra_build_stamp": "returns a compiled-in stamp",
     "csrc_build_stamp": "returns a compiled-in stamp",
-    "fsla_trace_bind": "binds the stamped variant's rows to the trace (common/stamp_rows.cuh); the stamped variant's, no "
+    "fsla_trace_bind": "binds a stamped run's rows to the trace (common/stamp_rows.cuh); the tree's own library's, no "
     "kernel is launched",
-    "fsla_trace_launches": "lists the launches the stamped variant recorded (common/stamp_rows.cuh); no device work",
+    "fsla_trace_launches": "lists the launches a stamped run recorded (common/stamp_rows.cuh); no device work",
     "fsla_trace_write": "writes a launch's rows, held on the host, into the run's record (common/stamp_rows.cuh); no device "
     "work",
     "fsla_trace_hold": "a held call's first pass: rows bound, none launched (common/stamp_rows.cuh); no device work",

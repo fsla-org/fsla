@@ -1,6 +1,6 @@
 ---
 id: kernels/measurement
-rule: Each kernel is measured in its own stamped run against warpline's floor at the run's clock: its stamps behind the compile switch, its timing entry, the floor's bound checked against the run's counters.
+rule: Each kernel is measured in its own stamped run against warpline's floor at the run's clock: its stamps in its stamped arm, its timing entry, the floor's bound checked against the run's counters.
 applies-to:
   - "csrc/fsla/src/**"
   - "measure/**"

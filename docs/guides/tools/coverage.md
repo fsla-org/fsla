@@ -17,7 +17,7 @@ met:
 | `budget` | a budget line in the kernel's budget file (`docs/rules/kernels/development-order.md`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
 | `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |
-| `stamps` | the kernel's coarse marks behind the compile-time switch, `//:library_stamped` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its family's stamped declarations declare its stamps' clock reads (warpline's `clock_read` in `<FAMILY>_STAMPED_DECLARATIONS`), which the stamped variant's SASS test requires in the binary; the shipped build's refuses any. Never owed |
+| `stamps` | the kernel's coarse marks in its stamped arm, `//:library` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its family's declarations declare its stamps' clock reads on its arms at a stamp level (warpline's `clock_read`, `where = {"stamp": [...]}` in `<FAMILY>_DECLARATIONS`), which the library's SASS test requires in the stamped arm and refuses in every other. Never owed |
 | `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: a `kernel_measurements` of its source package (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
 | `stored` | its `:time` STORED at its label and held by the pinned data, `@fsla//csrc/fsla/src/<kernel>:time`, the record its `:floor` reads ([`floors.md`](../floors.md#the-stored-record)) |
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its stored GPU time against warpline's floor of its work function (§28, [`floors.md`](../floors.md)) |
@@ -45,8 +45,8 @@ three that need a device are owed until a card has run and the data pin holds th
 One finding per UNDECLARED gap: a kernel the declaration does not name (at the kernel's own `file:line`), a declared
 kernel the source no longer defines, an obligation left blank, a pointer that resolves to nothing -- a deleted test,
 a renamed test in a sanitizer row, a budget file that is gone, a kernel's measurements that are not declared --, an `owed` entry of a
-`NEVER_OWED` obligation, a `stamps` pointer whose kernel's family does not declare its stamps among its stamped declarations, and a kernel of a family that
-does which the declaration does not point at the stamped variant. `tools/lint/ratchet.py coverage` gates them, so a new kernel fails the gate until it is declared and a
+`NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
+does which the declaration does not point at the tree's own library. `tools/lint/ratchet.py coverage` gates them, so a new kernel fails the gate until it is declared and a
 pointer that breaks fails it. OWED entries are the backlog: printed with their reasons and counted, never findings,
 because a new kernel necessarily lands owing (no budget yet) and each owed line is a
 reviewed line of the declaration. Paying one replaces it with a pointer.

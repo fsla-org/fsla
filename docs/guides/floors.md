@@ -38,10 +38,11 @@ over its bound has an OWED gate (`owed = "<why>"`): it passes while the kernel i
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
-`inspect.plain` (the shipped build profiled: its samples grouped into the kernel's regions file beside it, its time-sampled
-series), `inspect.coarse` (the coarse-stamped build's twin entry, `entry_stamped`, profiled: its records and series) and
-`inspect.coarse_bare` (the stamped build outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
-a real run), overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
+`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions file beside it, its time-sampled
+series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
+a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
+([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
 segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
 `clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
 

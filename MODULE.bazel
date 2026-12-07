@@ -19,7 +19,7 @@ git_override(
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
-#: WARPLINE'S MODULE: the header `warpline/stamp.cuh` the library's stamped variant includes (`@warpline//:stamp`), the checker
+#: WARPLINE'S MODULE: the header `warpline/stamp.cuh` a kernel's stamped arm includes (`@warpline//:stamp`), the checker
 #: (`warpline.checker`, `@warpline//:checker`) the library's SASS gate runs for every hazard a rule computes -- at the public commit this tree is tested with, the one pin
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
