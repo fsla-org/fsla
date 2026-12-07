@@ -470,12 +470,24 @@ __device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, std::ui
     const std::uint32_t token = static_cast<std::uint32_t>(h * WINDOW + lane * 32);
     step<STAMP>(stamps, sites::kD3, stamped);
     //: @region supply.list.stores
+    //: four tokens a trip: the four formed, each in its own register, then their stores back to back at constant displacements, the place advanced
+    //: once a trip -- no store's place, token or predicate is rewritten behind it
+    constexpr int kStores = 4;
 #pragma unroll 1
-    for (int k = 0; k < most; ++k) {
-      ops::store_shared_u16_if(at, token + static_cast<std::uint32_t>(ops::first_set(live)),
-                               k < count);
-      live &= live - 1u;
-      at += 2;
+    for (int k = 0; k < most; k += kStores) {
+      std::uint32_t found[kStores];
+#pragma unroll
+      for (int j = 0; j < kStores; ++j) {
+        found[j] = token + static_cast<std::uint32_t>(ops::first_set(live));
+        live &= live - 1u;
+      }
+#pragma unroll
+      for (int j = 0; j < kStores; ++j) {
+        ops::store_shared_u16_if(j == 0 ? ops::after_values(at, found[1], found[2], found[3])
+                                        : at + static_cast<SmemAddr>(j * 2),
+                                 found[j], k + j < count);
+      }
+      at += kStores * 2;
     }
     listed += static_cast<int>(ops::lane_sum(static_cast<std::uint32_t>(count)));
   }
@@ -578,16 +590,33 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
         at[half] = (listed[half] / WINDOW) * head_bytes + (token / kRowTokens) * tile_bytes
                    + (token % kRowTokens) * kLineBytes;
       }
+      //: the two tokens' first lines formed once a level; two planes a trip, their four copies back to back at constant displacements, the sources
+      //: and the place advanced once a trip
+      const std::uint8_t* from[2] = {
+          static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[0])),
+          static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[1]))};
+      SmemAddr plane = to;
+      constexpr int kPlanes = 2;
 #pragma unroll 1
-      for (int k = 0; k < under; ++k) {
-        ops::stage_tile_if(to, ops::gather_ptr(base, at[0]), live[0]);
-        if (stepped > kLanes) {
-          ops::stage_tile_if(to + static_cast<SmemAddr>(kLanes * kLineBytes),
-                             ops::gather_ptr(base, at[1]), live[1]);
+      for (int k = 0; k < under; k += kPlanes) {
+#pragma unroll
+        for (int j = 0; j < kPlanes; ++j) {
+          //: a plane past the level's last is not issued at all: a copy switched off by its size still zero-fills its place
+          if (k + j < under) {
+            ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes),
+                               from[0] + j * (kRowTokens * kLineBytes), live[0]);
+            if (stepped > kLanes) {
+              ops::stage_tile_if(
+                  plane + static_cast<SmemAddr>(j * kPlaneBytes + kLanes * kLineBytes),
+                  from[1] + j * (kRowTokens * kLineBytes), live[1]);
+            }
+          }
         }
-        base += kRowTokens * kLineBytes;
-        to += kPlaneBytes;
+        from[0] += kPlanes * kRowTokens * kLineBytes;
+        from[1] += kPlanes * kRowTokens * kLineBytes;
+        plane += static_cast<SmemAddr>(kPlanes * kPlaneBytes);
       }
+      to += static_cast<SmemAddr>(under * kPlaneBytes);
     }
     step<STAMP>(stamps, sites::kD6, stamped);
     //: @region supply.close.scales

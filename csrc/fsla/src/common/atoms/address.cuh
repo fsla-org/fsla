@@ -52,6 +52,15 @@ __device__ __forceinline__ SmemAddr after_formed(SmemAddr at, const void* a, con
   return out;
 }
 
+//: THE SAME AFTER THREE 31-BIT VALUES ARE FORMED (a batch's stored tokens): a batch's first store takes it as its place
+__device__ __forceinline__ SmemAddr after_values(SmemAddr at, uint32_t a, uint32_t b, uint32_t c) {
+  SmemAddr out;
+  asm("{ .reg .u32 t; or.b32 t, %2, %3; or.b32 t, t, %4; shr.u32 t, t, 31; add.u32 %0, %1, t; }"
+      : "=r"(out)
+      : "r"(at), "r"(a), "r"(b), "r"(c));
+  return out;
+}
+
 //: A GATHERED ROW'S ADDRESS: a base formed once, displaced by a 32-bit BYTE -- see docs/guides/atoms.md
 __device__ __forceinline__ const void* gather_ptr(const void* base, uint32_t off) {
   const void* p;
