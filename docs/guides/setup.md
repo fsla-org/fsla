@@ -38,7 +38,7 @@ bazel run //:clock -- --mhz 1665        # once per host: lock the SM clock (one 
 bazel run //:check                      # every dependency, one row each; exit 1 on a red
 bazel run //:dev_slice                  # machine.build_limit "machine" only: the build's slice, sized from the machine
 bazel run //:dev_env                    # this checkout's venv, which the graph's dev runs read
-bazel run //:worktree -- <name> <sha>   # a worktree under the machine's cap, its venv and hooks, its extension
+bazel --worktree add <path> <ref>       # a worktree under the machine's cap (fsla-devtools' worktree tool)
 bazel --worktree remove                 # in a worktree: remove it, its Bazel output base first
 ```
 
@@ -135,10 +135,10 @@ invariants that make it safe:
   commands, so an activated venv has `ruff`, `pytest` and the rest; the checkout's library is the one
   `bazel run //:library` copies into it.
 
-`bazel run //:worktree -- <name> <sha>` adds the worktree, refused past the machine's cap on live worktrees
-(fsla-devtools' worktree tool, [`internals/tools/dev.md`](tools/dev.md)), and runs both targets in it. It verifies from inside the
-new worktree: `python -c` puts its own working directory first on `sys.path`, so a check launched from another worktree
-imports that worktree's `fsla`.
+`bazel --worktree add <path> <ref>` adds the worktree, refused past the machine's cap on live worktrees
+(fsla-devtools' worktree tool, [`internals/tools/dev.md`](tools/dev.md)); run `bazel run //:dev_env` in it when an
+interactive Python session is wanted. Verify from inside the worktree: `python -c` puts its own working directory first
+on `sys.path`, so a check launched from another worktree imports that worktree's `fsla`.
 
 ## 4. First build of the SHIPPED set
 

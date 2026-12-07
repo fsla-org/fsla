@@ -252,6 +252,7 @@ tool_test(
 #: one drift guard's rule)
 [tool_run(
     name = name,
+    environment = True,
     tool = "tools/lint/%s.py" % name,
 ) for name in [
     "ast_grep_gate",

@@ -11,11 +11,13 @@
 # The gate -- the whole graph less what needs a device (`bazel test --config=gate //...`) -- is
 # CI's on each push to master (docs/guides/build-graph.md#checks).
 #
-# FAILING CLOSED IS THE POINT: no `bazel` refuses the commit rather than letting it through unchecked.
+# It runs through the front door (`bazel/bazel --tripwire`, the stub of this tree), as warpline's and fsla-bench's hooks do.
+#
+# FAILING CLOSED IS THE POINT: no front door refuses the commit rather than letting it through unchecked.
 set -euo pipefail
-
-if ! command -v bazel >/dev/null 2>&1; then
-  echo "pre-commit hook: refusing -- no \`bazel\` on PATH: \`python3 bazel/bazel --bootstrap\` links the pinned bazelisk" >&2
+root="$(git rev-parse --show-toplevel)"
+if [ ! -x "$root/bazel/bazel" ]; then
+  echo "pre-commit hook: refusing -- no front door at $root/bazel/bazel" >&2
   exit 1
 fi
-exec bazel run --noshow_progress --ui_event_filters=-info --lockfile_mode=error --repo_env=GIT_INDEX_FILE //:tripwire -- --staged
+exec "$root/bazel/bazel" --tripwire --staged

@@ -37,7 +37,7 @@ TOOLS = {
 PIP = "`bazel run //:dev_env` (this checkout's venv, synced from `requirements.lock`)"
 WORKTREE = (
     "`bazel --worktree add <path> <sha>` or `bazel --worktree remove [<path>]` (fsla-devtools' worktree tool, under the "
-    "machine's cap on live worktrees; here `bazel run //:worktree -- <name> <sha>` also sets one up)"
+    "machine's cap on live worktrees; `bazel run //:dev_env` in it for an interactive Python session)"
 )
 CARGO = ("`bazel --heavy -C <its directory> -- cargo ...` (fsla-devtools' front door: the build's slice, the quiet lock "
          "shared, niced; its README.md#the-builds-limit)")
