@@ -14,12 +14,18 @@ arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real ru
 (their affinity key). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
 asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
 docs/specs/measurement/stamps.md), never for another binary. `:lines` is the library's line listing and its SASS (warpline's
-`warpline_listing`), for a person reading the kernel's code."""
+`warpline_listing`), for a person reading the kernel's code.
+
+`:sanitize` is the kernel's compute-sanitizer lane (fsla-devtools' `device_sanitize`, which reads each tool's whole report): the
+tests it launches under each tool (`sanitize`) and the exceptions the kernel declares beside it (`sanitize_exceptions`), run by a
+person when the kernel's stage completes and never part of a suite a commit runs. A kernel with no such test declares its
+exemption in its `kernel_obligations`."""
 
 load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
 load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_session")
-load("//bazel:defs.bzl", "device_session")
+load("//bazel:defs.bzl", "device_sanitize", "device_session")
+load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("//bazel:floor.bzl", "kernel_time_floor")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
@@ -39,11 +45,18 @@ TOOLKIT = "@cuda_tools//:toolkit"
 #: the sources the library's line info names, whose `@region` markers are a kernel's regions
 SOURCES = ["//csrc/fsla:sources"]
 
+#: what the sanitizer lane's tests read: the built library, the checkout's tree, the planner's tool and warpline's hardware facts
+#: (`hardware/registry.py`'s `warpline_facts_dir`)
+SANITIZE_DATA = ["//:library", "//:tree", "//csrc/fsla:plan_tool", "@warpline//:facts_files"]
+#: the lane's tests run beside a torch process under the tools' instrumentation, which holds far more than a worker slot's share
+#: (an estimate: the lane's first run on a device reads its peak)
+SANITIZE_MEMORY_GB = 4
+
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, reps = 30):
-    """`:time`, `:inspect` (a target a clock each) and `:floor` of the kernel `arm` on the central cell `cell`.
+def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, reps = 30, sanitize = [], sanitize_exceptions = {}):
+    """`:time`, `:inspect` (a target a clock each), `:floor` and, where the kernel has tests to sanitize, `:sanitize` of the kernel `arm` on the central cell `cell`.
 
     Args:
       arm: the kernel's timing subject (`measure/subjects.py`), its timing entry `//measure:<arm>_<cell>`.
@@ -54,6 +67,8 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
       reps: the call's repetitions in each `:inspect` session.
+      sanitize: the pytest node ids `:sanitize` runs under compute-sanitizer, each a test of the kernel; none: no `:sanitize`.
+      sanitize_exceptions: the kernel's declared exceptions (`fsla_devtools.sanitize.exceptions_of`: `allowed_api`, `asserted`).
     """
     entry = "//measure:%s_%s" % (arm, cell)
     warpline_listing(name = "lines", library = LIBRARY, toolkit = TOOLKIT)
@@ -127,3 +142,18 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
     native.filegroup(name = "time.clocks", srcs = [":time" + _suffix(c) for c in clocks], tags = ["manual"])
     native.filegroup(name = "inspect.clocks", srcs = [":inspect" + _suffix(c) for c in clocks], tags = ["manual"])
     kernel_time_floor(name = "floor", cell = cell, owed = owed, work = work)
+    if sanitize:
+        device_sanitize(
+            name = "sanitize",
+            tests = sanitize,
+            needs = ["sm_%s" % arch for arch in BUILT_ARCHS],
+            exceptions = sanitize_exceptions,
+            data = SANITIZE_DATA,
+            memory_gb = SANITIZE_MEMORY_GB,
+        )
+
+def kernel_obligations(kernel, oracle, sanitizer, budget, phases, manifest, stamps, time, stored, floor, unit, integration, first_run, layout):
+    """HOW A KERNEL MEETS EACH OBLIGATION, declared beside it (docs/guides/tools/coverage.md): per obligation a POINTER to the
+    artifact that meets it, `{"exempt": reason}` or `{"owed": reason}`. It makes no target: `tools/lint/coverage.py` reads the call
+    and the signature's obligations from this file, and fails a kernel the source defines that no call names, a pointer to
+    nothing, and an obligation a call leaves out (Bazel refuses a missing argument)."""

@@ -51,6 +51,7 @@ exports_files([
     "gates.py",
     "verdicts.py",
     "headers.py",
+    "measurements.bzl",
     "record.py",
 ])
 

@@ -19,7 +19,6 @@
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "3b5c4dbe356bd65c", "target": "docs/guides/census.md#the-same-code"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "e02d7e54b5c7", "reviewed": true, "sha256": "540d5913e44a1cf3", "target": "docs/guides/setup.md#the-build-limit"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "413c67e03e6f8320", "target": "docs/guides/testing.md#the-sanitizer-lane"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/lint.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/toolchains.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/wheels.md"}

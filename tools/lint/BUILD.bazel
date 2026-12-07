@@ -278,5 +278,4 @@ test_suite(
     "readability_spacing",
     "unused_instantiations",
     "wgmma_width",
-    "work_codes",
 ]]

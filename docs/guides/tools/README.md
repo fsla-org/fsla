@@ -48,7 +48,6 @@ SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| `sanitize_oracle.py` | the compute-sanitizer gate on the facts, decode and entmax oracle cells | the sanitizer lane, `//tests:sanitizer`, which passes it the toolkit's own compute-sanitizer | — |
 
 ## The kernels' floors
 
@@ -58,4 +57,4 @@ SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 | [`bazel/measurements.bzl`](../floors.md#a-kernels-measurements) | a kernel's measurements next to it: `:time` and `:inspect` a target a clock, and `:floor` | `kernel_measurements` in `csrc/fsla/src/<kernel>/BUILD.bazel` | `:time`'s printed times (`.store` stores them), `:inspect`'s session directory |
 
 `tools/lint/` is its own family with its own page ([`lint.md`](lint.md)): the ratchets, the standards lint and their
-baselines, and the coverage declaration `tools/coverage.json` ([`coverage.md`](coverage.md)).
+baselines, and the coverage declarations (each kernel's `kernel_obligations`, [`coverage.md`](coverage.md)).

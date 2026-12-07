@@ -24,8 +24,10 @@ all of it happens before the callable is returned, so a timed span wraps the lau
 """
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 
@@ -323,30 +325,48 @@ def layer_decode(fx) -> Launch:
     return Launch(call=run, reset=plane.zero_)
 
 
+def _roster() -> dict[str, tuple[str, bool]]:
+    """Each subject's cell kind and whether it takes only a cell with decode steps: `SUBJECTS` in `measure/entries.bzl`, the
+    one roster (a literal read by AST), which the timing entries are declared over."""
+    macros = Path(__file__).resolve().with_name("entries.bzl")
+    for node in ast.parse(macros.read_text()).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "SUBJECTS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise SystemExit(f"{macros} declares no `SUBJECTS`")
+
+
+_ROSTER = _roster()
+
+
+def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str) -> Subject:
+    """The roster's subject `name`: its kind and decodes from the roster, the rest from here."""
+    kind, decodes = _ROSTER[name]
+    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes)
+
+
 #: THE ROSTER: one entry per kernel this line carries, and the op's and the layer's paths over them; a call of a form no
 #: kernel builds refuses by name.
 SUBJECTS = {
     #: the stateless prefill as `prefill` runs it: carry, intra, glue and readout
-    "prefill": Subject("prefill", "carry", prefill_op, level="op", stamp="csrc_build_stamp"),
+    "prefill": _subject("prefill", prefill_op, level="op", stamp="csrc_build_stamp"),
     #: the carry from the state its cell binds: its planning launch and the carry dependent on it
-    "carry": Subject("carry", "carry", carry, level="kernel", stamp="csrc_build_stamp"),
+    "carry": _subject("carry", carry, level="kernel", stamp="csrc_build_stamp"),
     #: the carry's planning launch: the search and the writers' range words, one cooperative launch
-    "carry_plan": Subject("carry_plan", "carry", carry_plan, level="kernel", stamp="csrc_build_stamp"),
+    "carry_plan": _subject("carry_plan", carry_plan, level="kernel", stamp="csrc_build_stamp"),
     #: the intra: every within-window pair added into zeroed planes
-    "intra": Subject("intra", "carry", intra, level="kernel", stamp="csrc_build_stamp"),
+    "intra": _subject("intra", intra, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's one launch: the projection, the solves, the format, the masks and the values
-    "produce": Subject("produce", "layer", produce, level="kernel", stamp="csrc_build_stamp"),
+    "produce": _subject("produce", produce, level="kernel", stamp="csrc_build_stamp"),
     #: the layer's stateless prefill, one segment: the producer and the op, the output projection outside it as it is
     #: outside attention's
-    "layer_prefill": Subject("layer_prefill", "layer", layer_prefill, level="layer", stamp="csrc_build_stamp"),
+    "layer_prefill": _subject("layer_prefill", layer_prefill, level="layer", stamp="csrc_build_stamp"),
     #: the op alone on the layer's own bundle: den, carry, intra, glue and readout
-    "layer_op": Subject("layer_op", "layer", layer_op, level="op", stamp="csrc_build_stamp"),
+    "layer_op": _subject("layer_op", layer_op, level="op", stamp="csrc_build_stamp"),
     #: one single-token step on a decode cell through the engine over the dense plane, as the op runs it
-    "decode_step": Subject("decode_step", "decode", decode_step, level="op", stamp="fsla_decode_build_stamp"),
+    "decode_step": _subject("decode_step", decode_step, level="op", stamp="fsla_decode_build_stamp"),
     #: the layer's decoded token, the output projection outside it as it is outside attention's: the producer and the
     #: decode step, the layer level a comparison with attention's decode is made at
-    "layer_decode": Subject("layer_decode", "layer", layer_decode, level="layer", stamp="fsla_decode_build_stamp",
-                            decodes=True),
+    "layer_decode": _subject("layer_decode", layer_decode, level="layer", stamp="fsla_decode_build_stamp"),
 }
 
 

@@ -3,7 +3,7 @@ next to it by `kernel_measurements` (bazel/measurements.bzl): warpline's `warpli
 `:time`, read from the pinned data without a device, its GPU time against warpline's floor of its work function at the time's
 clock, within the project's factor and not under it, an owed bound a strict expected failure. fsla writes no pricing and reads no
 store: the work function, the cell, the card and the factor are its declarations, the reading and the floor warpline's.
-`tools/coverage.json`'s `floor` obligation points at the test, or says why a kernel has none."""
+a kernel's `kernel_obligations` `floor` (bazel/measurements.bzl) points at the test, or says why a kernel has none."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@fsla_env//:flags.bzl", "VENV")

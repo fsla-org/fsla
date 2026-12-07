@@ -9,7 +9,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/plan"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "9a87d0a4c49ad580", "target": "csrc/fsla/src/common/select.cuh::in_image"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs"}
-{"pinned_at": "2a02695939c6", "reviewed": true, "sha256": "7ed83c7943d54a61", "target": "docs/guides/build-graph.md#checks"}
+{"pinned_at": "965c89cfed0f", "reviewed": true, "sha256": "df6820a8ce4c56f4", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ilp.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "2a02695939c6", "reviewed": true, "sha256": "228a25554af32b93", "target": "docs/guides/tools/dev.md#action-hooks"}
@@ -39,7 +39,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_lint_ratchet.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools"}
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "tools/budgets/produce.json"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/coverage.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/baselines/facts_in_template.json"}

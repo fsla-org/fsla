@@ -29,7 +29,8 @@ TOOLS = {
            "action)",
     "nsys": "`bazel build //csrc/fsla/src/<kernel>:time` (a kernel's timing: each call's kernels' windows, a device "
             "action) or `bazel build //csrc/fsla/src/<kernel>:inspect` (its profiled and stamped runs)",
-    "compute-sanitizer": "`bazel test //tests:sanitizer` (the sanitizer lane, which passes the pinned toolkit's own)",
+    "compute-sanitizer": "`bazel test //csrc/fsla/src/<kernel>:sanitize` (a kernel's sanitizer lane, which passes the pinned "
+                         "toolkit's own)",
     "cmake": "`bazel run //:library` (the graph builds the extension)",
     "make": "`bazel run //:library` (the graph builds the extension)",
     "ninja": "`bazel run //:library` (the graph builds the extension)",

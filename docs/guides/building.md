@@ -244,7 +244,7 @@ A checkout's binary stays a build output: `bazel run //:library` writes nothing 
 written into the source tree), and the library is at `.bazel/bin/fsla_cu13/_C.abi3.so`. The checkout's venv (`bazel run //:dev_env`)
 has a `.pth` file naming `.bazel/bin`, and the tracked package's `__init__` extends its path to the directories of
 that name on `sys.path`, so `import fsla_cu13._C` finds the built library and a wheel's one directory is the same package.
-A tool run by the graph is handed the file as an input (the sanitizer lane's `--extension`, [`testing.md`](testing.md#the-sanitizer-lane)). The ruled form of a rented box (2026-11-26) is graph-native, and it is not built: the box runs its actions in the one
+A tool run by the graph is handed the file as an input. The ruled form of a rented box (2026-11-26) is graph-native, and it is not built: the box runs its actions in the one
 action image (the pinned devbox_base, fsla-devtools' `pins/devbox_base_pin.json`), pulls the library from a remote cache with a
 read-only key, and its session runs graph targets, so it holds the same `.bazel/bin/fsla_cu13/` a checkout's build writes and no
 copy carried to it. Owed: the remote cache the library is pulled from and its read-only key for the box; until they exist a machine without Bazel puts a copy of `.bazel/bin/fsla_cu13/` where its `PYTHONPATH` names a parent of it.
