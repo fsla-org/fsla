@@ -53,7 +53,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 - THE IN-KERNEL STAMP, THE CHECKER AND THE HARDWARE FACTS ARE WARPLINE'S MODULE: `MODULE.bazel` pins it at a public commit
   (`git_override`, the one pin of warpline). The library's SASS gate runs its checker (`warpline.checker`) for every hazard one of
   its rules computes; a tool that reads compiled code through it is a run target (bazel/defs.bzl's `checker_run`: `bazel run
-  //tools:life_ranges`, `sass_bodies`) handed the directory of the `warpline` Python package as
+  //tools:sass_bodies`) handed the directory of the `warpline` Python package as
   `FSLA_WARPLINE_PYTHON` (the CPU test tier and `unit_cuda` carry the same target as data). The stamp's headers
   (`@warpline//:stamp`) are a stamped arm's compile dependencies, compile-time only: an unstamped arm, and so the distributed
   library, carries nothing of warpline. The front door
@@ -505,5 +505,5 @@ names one).
 
 Never pass `--jobs` or a cache path: the front door sets both. Nothing the graph builds lands in the checkout but what a
 run target writes there -- the library `bazel run //:library` copies in, with the build's generated headers into
-`build/generated` (where the tools that compile the tree's units read them: `tools/life_ranges.py`;
+`build/generated` (where the tools that compile the tree's units read them;
 a header only when its text changed), and nothing else: the editor's compile database is a build output (`bazel build //:compile_commands`, `.bazel/bin/compile_commands.json`), reached through Bazel's output links, all under one ignored directory (`--symlink_prefix=.bazel/`: `.bazel/bin`, `.bazel/out`, `.bazel/testlogs`; `/.bazel/` ignored), so the root holds no `bazel-*`; a committed generated file is a `committed_file()`. The tools' caches (`.ruff_cache`, `.pytest_cache`, `.hypothesis`, `__pycache__`) are never written there either: `.bazelrc` sets `PYTHONDONTWRITEBYTECODE` and `RUFF_NO_CACHE` for every run and test, pyproject's `addopts` turns pytest's cache provider off, and the tests' conftest turns hypothesis's example database off.

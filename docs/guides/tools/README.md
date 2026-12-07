@@ -33,7 +33,7 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 | tool | what it is | called by | writes |
 |---|---|---|---|
 | [`ratify.py`](ratify.md) | the census (every instantiation's registers and spills, from the library's static manifests, warpline's) | a person, `bazel run //:ratify -- --census`; the template lint | — |
-| `checked.py` | THE SEAM TO WARPLINE: warpline's checker imported from the directory the graph hands in, and what the tools ask of it: a built extension's image from warpline's cubin cache, a function's model and its registers' life ranges, a listing's inline frames, a SourceCounters page, the running device's architecture | `ratify.py`, `life_ranges.py`, `sass_bodies.py` | -- (a module) |
+| `checked.py` | THE SEAM TO WARPLINE: warpline's checker imported from the directory the graph hands in, and what the tools ask of it: a cubin listing's inline frames | `ratify.py`, `sass_bodies.py` | -- (a module) |
 | `sass_bodies.py` | per-instantiation SASS body hashes, the codegen-equivalence instrument, on warpline's line grammar | a person, comparing two builds; `tests/unit/test_arm_family.py` | `--json` |
 | `header_selfcheck.py` | every header has its compiled unit: the test over the graph's compile of each header alone (`bazel test //csrc/fsla:header_selfcheck`) | the gate's lints | — |
 
@@ -41,8 +41,6 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`life_ranges.py`](life_ranges.md) | peak LIVE registers per source region, beside ptxas's allocation: warpline's pressure, this tree's regions | a person | `--json` |
-| `source_functions.py` | each kernel source line's enclosing function, struct or method, and the inline-chain helpers `life_ranges.py` attributes registers by | `life_ranges.py` | — |
 | [`budgets.md`](../budgets.md) | the budget's method: an instruction budget by class, per MMA; a kernel's budget file is `tools/budgets/<kernel>.json` | a kernel's `:inspect` regions ([`floors.md`](../floors.md#a-kernels-measurements)) | — |
 | [`bank_model.py`](../bank-conflicts.md) | the shared-memory wavefronts a warp instruction costs, from its lanes' byte addresses (§30) | a person, before a GPU run | — |
 

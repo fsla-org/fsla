@@ -9,7 +9,7 @@ hardware facts ([floors](floors.md)), never stored as measured prices.
 ## Components and the skeleton
 
 A COMPONENT is a device function with one job (a head, a ring's issue, a step's body, a relayout, a sweep) -- whatever
-`tools/source_functions.py` finds: a function, a struct or a struct's method. Each has a budget line before code:
+the kernel's `@region` markers name: a function, a struct or a struct's method. Each has a budget line before code:
 its floors (tensor: its MMAs at the card's rate; bandwidth: bytes over the stream's rate; latency: chain depth at the
 stated prefetch distance), its instructions by class derived from the design's own operation count, and who executes it
 how many times (a per-window job is done once a CTA, by one warp or split across warps -- never replicated on every
@@ -34,7 +34,7 @@ phase it composes is at its floor, sparse and dense.
    --kernel REGEX`, or `bazel build //csrc/fsla:<unit>_sass`).
 4. The line is trips x instructions by class, per step plus each per-digit and per-window cost over the steps it
    amortizes across; the budget states it, its `wavefronts` line and each component's peak live registers
-   (`registers`) before the code.
+   before the code.
 5. HOIST BY FREQUENCY: every value is computed at the outermost level its inputs allow -- once a kernel, a window, a
    digit or list, a token, a step, an element -- and never again below it, within the register line
    ([registers](registers.md#budgeted-per-phase)).

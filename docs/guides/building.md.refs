@@ -9,7 +9,7 @@
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "2063e75fe1f931cc", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "be6e404902276b6e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "57c3736b9a630882", "target": "docs/guides/build-graph.md#compile"}
-{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "9eeca29614a48393", "target": "docs/guides/build-graph.md#front-door"}
+{"pinned_at": "e0cd781952ab", "reviewed": true, "sha256": "3cdabeaab31013b6", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "19c206ccab4de7b8", "target": "docs/guides/build-graph.md#two-libraries"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
