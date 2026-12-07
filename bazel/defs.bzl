@@ -28,7 +28,7 @@ load("//bazel/private:wheels.bzl", _fsla_wheels = "fsla_wheels")
 load(
     "//bazel/private:wrappers.bzl",
     _checkout_test = "checkout_test",
-    _device_lane = "device_lane",
+    _device_sanitize = "device_sanitize",
     _diff_side = "diff_side",
     _docrefs_test = "docrefs_test",
     _hermetic_test = "hermetic_test",
@@ -73,7 +73,7 @@ variant_library = _variant_library
 VARIANT_SWITCHES = _VARIANT_SWITCHES
 
 checkout_test = _checkout_test
-device_lane = _device_lane
+device_sanitize = _device_sanitize
 diff_side = _diff_side
 docrefs_test = _docrefs_test
 hermetic_test = _hermetic_test

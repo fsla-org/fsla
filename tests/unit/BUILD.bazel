@@ -8,7 +8,7 @@ package(default_visibility = ["//tests:__pkg__"])
 
 exports_files(glob(["test_*.py"]), visibility = ["//visibility:public"])
 
-#: every test file of the directory, for the two checks that hold a document's named tests to the files that exist (the coverage gate, the sanitizer lane's cells)
+#: every test file of the directory, for the two checks that hold a document's named tests to the files that exist (the coverage gate)
 filegroup(
     name = "test_files",
     srcs = glob(["test_*.py"]),
@@ -144,6 +144,7 @@ cpu_test(
         "//measure:cells/__init__.py",
         "//measure:cells/layer.py",
         "//measure:provider.py",
+        "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
@@ -291,6 +292,7 @@ cpu_test(
         "//:pyproject.toml",
         "//csrc/fsla:sources",
         "//csrc/fsla/src/carry_plan:BUILD.bazel",
+        "//csrc/fsla/src/common:BUILD.bazel",
         "//tests/unit:test_carry_plan.py",
         "//tests/unit:test_carry_plan_stamps.py",
         "//tests:conftest.py",
@@ -298,10 +300,9 @@ cpu_test(
         "//tests/oracle:test_decode_vs_oracle.py",
         "//tests/oracle:test_intra_vs_oracle.py",
         "//tests/oracle:tolerances.py",
+        "//bazel:measurements.bzl",
         "//tools/lint:coverage.py",
-        "//tools:coverage.json",
         "//tools:kernels.py",
-        "//tools:sanitize_oracle.py",
         "//tools:tracked",
     ],
     repos = HOST_TOOLCHAIN,
@@ -472,6 +473,7 @@ cpu_test(
         "//measure:__init__.py",
         "//measure:cells/__init__.py",
         "//measure:cells/decode.py",
+        "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
@@ -800,6 +802,7 @@ cpu_test(
     name = "test_lint_ratchet",
     data = [
         "//:pyproject.toml",
+        "//tools/lint:lint_standards.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "//tools/lint:ratchet.py",
@@ -1114,20 +1117,6 @@ cpu_test(
         "//:pyproject.toml",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_sanitize_oracle",
-    data = [
-        "//tests/unit:test_files",
-        "//tests/integration:files",
-        "//tests/oracle:files",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:sanitize_oracle.py",
-        "//tools:toolchains.py",
     ],
 )
 
@@ -1620,7 +1609,6 @@ test_suite(
         ":test_readout",
         ":test_requires_kernel",
         ":test_routing_types",
-        ":test_sanitize_oracle",
         ":test_sass_gate",
         ":test_segmentation",
         ":test_stamp_passes",

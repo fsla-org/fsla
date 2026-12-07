@@ -13,7 +13,7 @@ is one function here, `rule1`, the graph's record action's (docs/guides/build-gr
 |---|---|
 | `version_texts.ptxas` | the whole `ptxas --version` output, whitespace-normalized: the string closed-world rule 1 compares |
 | `version_texts.cuobjdump`, `version_texts.nvdisasm` | each its whole `--version` output: the disassemblers the binary gates read with, which rule 1 compares the same way (`rule1`'s `readers`) |
-| `version_texts.compute-sanitizer` | compute-sanitizer's whole `--version` text: the sanitizer lane (`tools/sanitize_oracle.py`) refuses another release's, so a binary is read with the toolkit that built it |
+| `version_texts.compute-sanitizer` | compute-sanitizer's whole `--version` text: fsla-devtools' sanitizer lane (`fsla_devtools.sanitize`) refuses another release's, so a binary is read with the toolkit that built it |
 | `cuda_major` | the CUDA major torch must be built for; torch's extension builder only refuses another major once it compiles, the build refuses before. The toolchain's name is `cu<major>` (`fsla_cu13`, the binary plugin) |
 | `torch_index` | the PyTorch wheel index serving torch for that major |
 

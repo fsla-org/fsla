@@ -96,11 +96,11 @@ __device__ __forceinline__ bool stamped_window(int window, int windows) {
 //: THE REGISTER SPLIT a thread at a channel share (docs/specs/kernels/carry.md#register-split)
 template <int SHARE>
 inline constexpr int kFoldRegisters =
-    SHARE == 64 ? 152 : 160;  // EXPERIMENT: listers 32, copiers 56
+    SHARE == 64 ? 144 : 152;  // EXPERIMENT: listers 48, copiers 64
 template <int SHARE>
 inline constexpr int kReadRegisters = SHARE == 64 ? 80 : 64;
-inline constexpr int kListRegisters = 32,
-                     kCopyRegisters = 56;  // EXPERIMENT: a stage its own registers
+inline constexpr int kListRegisters = 48,
+                     kCopyRegisters = 64;  // EXPERIMENT: a stage its own registers
 
 //: THE CTA'S SHARED MEMORY: the slots' barriers (a full and an empty edge a slot), then the room the plan lays out at run time (`Geometry`)
 struct Bars;

@@ -6,7 +6,7 @@ load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "arm_family", "arm_selection")
 load("//bazel:cuda.bzl", "cuda_unit")
-load("//bazel:defs.bzl", "device_lane", "pytest_tier", "tool_test", "tree_part")
+load("//bazel:defs.bzl", "pytest_tier", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@warpline//:defs.bzl", "warpline_check", "warpline_listing")
 
@@ -265,44 +265,6 @@ test_suite(
         ":oracle",
         ":unit_cuda",
     ],
-)
-
-#: THE SANITIZER LANE (docs/guides/testing.md#the-sanitizer-lane): compute-sanitizer, the toolkit's own, over one oracle cell a
-#: family; run when a component lands, before a census and on a schedule, never by a commit's suite
-device_lane(
-    name = "sanitizer",
-    timeout = "eternal",
-    cmd = [
-        "python3",
-        "tools/sanitize_oracle.py",
-        "--sanitizer",
-        "{compute-sanitizer}",
-        "--pin",
-        "{cuda_toolkit_pin.json}",
-        "--extension",
-        "{_C.abi3.so}",
-    ],
-    data = [
-        "//:library",
-        "//:tree",
-        #: the planning family's cell runs the host planner as its reference (`tree/csrc/fsla/plan_tool`)
-        "//csrc/fsla:plan_tool",
-        #: warpline's hardware facts, which a timing entry's build reads (hardware/registry.py's `warpline_facts_dir`)
-        "@warpline//:facts_files",
-    ],
-    #: A LARGE MEMORY NEED (Blake, 2026-12-02: the sanitizer declares a large one): compute-sanitizer over a torch process
-    #: holds far more than a card worker's slot's share, so its worker runs it beside only what fits in its part of the
-    #: machine's memory budget (fsla-devtools' docs/guides/build-limit.md#the-builds-limit). An estimate, not yet a
-    #: measured peak: the lane's first run on the desk reads its peak (the worker container's memory) and restates it
-    memory_gb = 4,
-    needs = _DEVICE_NEEDS,
-    #: the toolkit's own sanitizer, fsla-devtools' toolkit pin that names its version text, and the built library's
-    #: extension, an input (never the checkout's `.bazel/bin`, which an executor's input root has not)
-    tools = {
-        "//:library": "_C.abi3.so",
-        "@cuda_tools//:compute_sanitizer": "compute-sanitizer",
-        "@fsla_devtools//pins:cuda_toolkit_pin.json": "cuda_toolkit_pin.json",
-    },
 )
 
 #: this package's part of the tree the checks read

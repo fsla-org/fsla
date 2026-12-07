@@ -28,12 +28,6 @@ def evaluate() -> tuple[dict, list[dict], list[dict]]:
     return namespace, entries, diff_sides
 
 
-def test_the_subjects_table_is_the_roster():
-    namespace, _entries, _sides = evaluate()
-    assert {name: (kind, decodes) for name, (kind, decodes) in namespace["SUBJECTS"].items()} == \
-        {name: (s.kind, s.decodes) for name, s in SUBJECTS.items()}
-
-
 def test_every_subject_is_one_entry_on_every_cell_of_its_kind_it_takes():
     _namespace, entries, _sides = evaluate()
     declared = {(e["params"]["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}

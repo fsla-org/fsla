@@ -49,10 +49,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from lint_standards import check_no_campaign_work_codes
+
 ROOT = Path(__file__).resolve().parents[2]
 BASELINES = ROOT / "tools" / "lint" / "baselines"
 LINTS = {
-    "work_codes": [sys.executable, "tools/lint/work_codes.py"],
+    "work_codes": check_no_campaign_work_codes,
     "vulture": ["bash", "tools/lint/run_vulture.sh"],
     "constant_parameters": [sys.executable, "tools/lint/constant_parameters.py"],
     "drift_guards": [sys.executable, "tools/lint/drift_guards.py"],
@@ -68,13 +70,20 @@ FINDING = re.compile(r"^\s*([^\s:]+):(\d+): (.+)$")
 
 
 def findings(lint: str) -> Counter:
-    done = subprocess.run(LINTS[lint], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode:
-        raise SystemExit(
-            f"ratchet {lint}: the lint did not run (exit {done.returncode}):\n{(done.stdout + done.stderr)[-1500:]}"
-        )
+    """The lint's findings, keyed by file, message and the named line's digest. A lint is a command, or a function that
+    returns finding lines."""
+    command = LINTS[lint]
+    if callable(command):
+        lines = command()
+    else:
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        if done.returncode:
+            raise SystemExit(
+                f"ratchet {lint}: the lint did not run (exit {done.returncode}):\n{(done.stdout + done.stderr)[-1500:]}"
+            )
+        lines = done.stdout.splitlines()
     found: Counter = Counter()
-    for line in done.stdout.splitlines():
+    for line in lines:
         match = FINDING.match(line)
         if match:
             path, lineno, message = match.group(1), int(match.group(2)), match.group(3).strip().split(". ")[0]

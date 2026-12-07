@@ -11,7 +11,8 @@ at that padded width (with the extra digits simply never drawn on) would. THE VA
 the carry's share and slices, `d_v` to its 32-channel group, up to 64 a share -- whole on chip, the channels past `d_v`
 zeros, and reads and writes HBM at `d_v` (docs/specs/interface/two-contracts.md#true-d-v); the fp64 oracle and the
 kernels' inter/intra decomposition at the caller's `d_v` are that tile's first `d_v` channels exactly, at widths on and
-off every group, all on the CPU. Decode's half is graded with the walk, whose oracle gates `tools/coverage.json` owes
+off every group, all on the CPU. Decode's half is graded with the walk, whose oracle gates the decode kernel's
+`kernel_obligations` owe
 (`decode_step_kernel`).
 
 **ANY LEVEL WIDTH: TWO TOPOLOGIES** (Blake 2026-12-03, docs/specs/state/format.md#two-topologies): a routing declares

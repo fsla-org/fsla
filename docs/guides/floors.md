@@ -72,7 +72,7 @@ session that traced nothing (`trace = []`) holds no GPU time and is refused.
 
 ## <a id="the-obligation"></a>The obligation
 
-`tools/coverage.json`'s `time`, `stored` and `floor` obligations: a kernel points at its `:time`
+a kernel's `kernel_obligations` `time`, `stored` and `floor` obligations: a kernel points at its `:time`
 (`//csrc/fsla/src/<kernel>:time`), its stored record (`@fsla//csrc/fsla/src/<kernel>:time`) and its gate's test
 (`//csrc/fsla/src/<kernel>:floor`), which `tools/lint/coverage.py` resolves to a `kernel_measurements` call in that package's
 `BUILD.bazel`, or states why it has none. Beside them are the rest of a kernel's warpline setup: `manifest` and `stamps`,

@@ -325,9 +325,9 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   config, an input (the locks' keys of its config, fsla-devtools' `//platforms:dev_config`), never a path of the checkout
   or of its environment; a device tier reads its platform's backend's, an input (on this machine the same file, on a
   remote pool's the defaults) and no path of the checkout. A device tier's JIT (Triton compiles its driver's C when a kernel first runs) uses the graph's tools too: `CC` is the registered C toolchain's compiler, `CPATH` the pinned CPython's headers (`//bazel:python_headers`), `TRITON_LIBCUDA_PATH` its backend's driver directory, all inputs or environment of the tier, no compiler, header or `ldconfig` of the machine. Every tier hands its tests the graph's copy of the pinned toolkit (`@cuda_tools`, an input of the tier, so a
-  new toolkit reruns it) as `FSLA_CUDA_HOME`, which `dev_config.cuda_home()` returns; outside a tier it asks the graph for the same repository (`bazel query --output=location @cuda_tools//:bin/nvcc`). The sanitizer lane (`//tests:sanitizer`,
-  `bazel/defs.bzl`'s `device_lane`, `manual`) runs as a device tier does, passing the toolkit's own compute-sanitizer
-  and the built library's extension by their paths, both inputs ([`testing.md`](testing.md#the-sanitizer-lane)).
+  new toolkit reruns it) as `FSLA_CUDA_HOME`, which `dev_config.cuda_home()` returns; outside a tier it asks the graph for the same repository (`bazel query --output=location @cuda_tools//:bin/nvcc`). A kernel's sanitizer lane (`//csrc/fsla/src/<kernel>:sanitize`,
+  `bazel/defs.bzl`'s `device_sanitize`, `manual`) runs as a device tier does, passing the toolkit's own compute-sanitizer
+  and the toolkit pin by their paths, both inputs ([`testing.md`](testing.md#the-sanitizer-lane)).
 - THE CHECKS OF THE COMMIT (`//:commit_checks`, `bazel/defs.bzl`'s `checkout_test` and `docrefs_test`): what git
   knows rather than a file set -- no ratchet's baseline grown against HEAD's (`tools/lint/ratchet.py --grown`), every
   doc reference pinned, read, current and resolving (`//:docrefs`, fsla-devtools' `fsla_devtools.docrefs`: nothing

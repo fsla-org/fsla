@@ -6,8 +6,8 @@ spelling, and each a label, so a name this tree does not have fails the analysis
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("//bazel:defs.bzl", "diff_side", "timing_entry")
 
-#: THE SUBJECTS (`measure.subjects.SUBJECTS`): each one's cell kind, and whether it takes only a cell with decode steps
-#: (a test holds this table to the roster)
+#: THE SUBJECTS, the one roster: each one's cell kind, and whether it takes only a cell with decode steps (`measure/subjects.py`
+#: reads this literal by AST for each subject's kind and decodes)
 SUBJECTS = {
     "prefill": ("carry", False),
     "carry": ("carry", False),

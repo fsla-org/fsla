@@ -9,7 +9,7 @@ How a device hang, a race or a run-to-run-varying count is found. The rules are
 No GPU program runs by hand: a hang or a race is diagnosed by graph actions, each routed by its needs and its worker
 holding the card.
 
-- `compute-sanitizer --tool synccheck|racecheck|memcheck` on the kernel's one-CTA cells (`bazel test //tests:sanitizer`)
+- `compute-sanitizer --tool synccheck|racecheck|memcheck` on the kernel's one-CTA cells (`bazel test //csrc/fsla/src/<kernel>:sanitize`)
   for barrier misuse, shared-memory hazards and addressing;
 - the kernel's stamped run (warpline's records, its `:inspect`, [floors](floors.md#a-kernels-measurements)) for where each warp stood.
 

@@ -55,6 +55,7 @@ filegroup(
         "*.py",
         "cells/*.py",
     ]) + [
+        "entries.bzl",
         "//:package",
         "//bazel:arms.bzl",
         "//hardware:registry",
