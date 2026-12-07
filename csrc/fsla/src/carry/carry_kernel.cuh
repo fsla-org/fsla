@@ -95,10 +95,12 @@ __device__ __forceinline__ bool stamped_window(int window, int windows) {
 
 //: THE REGISTER SPLIT a thread at a channel share (docs/specs/kernels/carry.md#register-split)
 template <int SHARE>
-inline constexpr int kFoldRegisters = SHARE == 64 ? 136 : 144;  // EXPERIMENT: the supply at 64 a thread
+inline constexpr int kFoldRegisters =
+    SHARE == 64 ? 152 : 160;  // EXPERIMENT: listers 32, copiers 56
 template <int SHARE>
 inline constexpr int kReadRegisters = SHARE == 64 ? 80 : 64;
-inline constexpr int kSupplyRegisters = 64;  // EXPERIMENT: is the staged supply slow for want of registers
+inline constexpr int kListRegisters = 32,
+                     kCopyRegisters = 56;  // EXPERIMENT: a stage its own registers
 
 //: THE CTA'S SHARED MEMORY: the slots' barriers (a full and an empty edge a slot), then the room the plan lays out at run time (`Geometry`)
 struct Bars;
@@ -901,13 +903,6 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
     stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
   }
-  if (warp >= kListWarp) {
-    ops::registers_down<kSupplyRegisters>();
-  } else if (warp >= kReadWarp) {
-    ops::registers_down<kReadRegisters<SHARE>>();
-  } else {
-    ops::registers_up<kFoldRegisters<SHARE>>();
-  }
   unsigned char* room = Smem::template get<Room>();
   std::uint64_t* bars = Smem::template get<Bars>();
   const int room_bytes = static_cast<int>(Smem::template kCount<Room>);
@@ -917,57 +912,68 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     ops::store_shared_vec16(ops::smem_addr(room + line * kLineBytes), zero);
   }
   ops::dependency_wait();
-  if (warp >= kListWarp) {
-    //: A SUPPLY WARP holds neither the plan nor the geometry: the barriers armed, then its ring's table and facts written for it
-    ops::rendezvous();
-    ops::rendezvous();
-    const int ring = (warp - kListWarp) % kRings;
-    const SmemAddr facts = facts_of(room, ring);
-    if (warp >= kCopyWarp + kSideRings) {
-      copy_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, facts, ring, lane, bars, stamps);
-    } else if (warp >= kCopyWarp) {
-      copy_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, facts, ring, lane, bars, stamps);
-    } else if (warp >= kListWarp + kSideRings) {
-      list_ring<kPlanRead, LEVELS, WINDOW, STAMP>(a, facts, ring, lane, bars, stamps);
-    } else {
-      list_ring<kPlanWrite, LEVELS, WINDOW, STAMP>(a, facts, ring, lane, bars, stamps);
-    }
-  } else {
-    const CarryPlan plan = *reinterpret_cast<const CarryPlan*>(a.workspace);
-    const Geometry g = geometry_of<LEVELS, SHARE, WINDOW>(a, plan, cta, room_bytes);
-    //: a slot's full edge is its copier's lanes' copies landed; its empty edge its releasing warps' lanes
-    if (tid < kRings * kMostDepth) {
-      const int ring = tid / kMostDepth, slot = tid % kMostDepth;
-      ops::mbar_init(full_edge(bars, ring, slot), kLanes);
-      ops::mbar_init(empty_edge(bars, ring, slot),
-                     static_cast<std::uint32_t>(kLanes * releasers(g, ring)));
-    }
-    if (tid < kRings * 2) ops::mbar_init(words_edge(bars, tid / 2, tid % 2), kLanes);
-    //: a list entry's full edge is its lister's lanes, its empty edge its copier's
-    if (tid < kRings * kListDepth * 2) {
-      ops::mbar_init(list_edge(bars, tid / (kListDepth * 2), tid / 2 % kListDepth, tid % 2),
-                     kLanes);
+  //: THE PROLOGUE, every role's alike and before the roles' registers split: the code after a split is compiled at the split's count, and where
+  //: roles' paths meet again at the least of theirs -- so nothing is shared after it (docs/guides/registers.md)
+  const CarryPlan plan = *reinterpret_cast<const CarryPlan*>(a.workspace);
+  const Geometry g = geometry_of<LEVELS, SHARE, WINDOW>(a, plan, cta, room_bytes);
+  //: a slot's full edge is its copier's lanes' copies landed; its empty edge its releasing warps' lanes
+  if (tid < kRings * kMostDepth) {
+    const int ring = tid / kMostDepth, slot = tid % kMostDepth;
+    ops::mbar_init(full_edge(bars, ring, slot), kLanes);
+    ops::mbar_init(empty_edge(bars, ring, slot),
+                   static_cast<std::uint32_t>(kLanes * releasers(g, ring)));
+  }
+  if (tid < kRings * 2) ops::mbar_init(words_edge(bars, tid / 2, tid % 2), kLanes);
+  //: a list entry's full edge is its lister's lanes, its empty edge its copier's
+  if (tid < kRings * kListDepth * 2) {
+    ops::mbar_init(list_edge(bars, tid / (kListDepth * 2), tid / 2 % kListDepth, tid % 2), kLanes);
+  }
+  ops::publish_fence();
+  ops::rendezvous();
+  if (warp == kFoldWarp) {
+    //: THE RINGS' TABLES AND FACTS, written once a call by one warp for the supply's
+#pragma unroll
+    for (int ring = 0; ring < kSideRings; ++ring) {
+      write_facts<kPlanWrite, LEVELS, SHARE>(a, g, ring,
+                                             table_ring<kPlanWrite, LEVELS>(a, g, ring, lane, room),
+                                             room, facts_of(room, ring), lane);
+      write_facts<kPlanRead, LEVELS, SHARE>(
+          a, g, kSideRings + ring,
+          table_ring<kPlanRead, LEVELS>(a, g, kSideRings + ring, lane, room), room,
+          facts_of(room, kSideRings + ring), lane);
     }
     ops::publish_fence();
-    ops::rendezvous();
-    if (warp == kFoldWarp) {
-      //: THE RINGS' TABLES AND FACTS, written once a call by one warp for the supply's
-#pragma unroll
-      for (int ring = 0; ring < kSideRings; ++ring) {
-        write_facts<kPlanWrite, LEVELS, SHARE>(
-            a, g, ring, table_ring<kPlanWrite, LEVELS>(a, g, ring, lane, room), room,
-            facts_of(room, ring), lane);
-        write_facts<kPlanRead, LEVELS, SHARE>(
-            a, g, kSideRings + ring,
-            table_ring<kPlanRead, LEVELS>(a, g, kSideRings + ring, lane, room), room,
-            facts_of(room, kSideRings + ring), lane);
-      }
-      ops::publish_fence();
+  }
+  ops::rendezvous();
+  //: THE ROLES, each its registers and then its body, nothing shared between them
+  if (warp >= kCopyWarp) {
+    ops::registers_down<kCopyRegisters>();
+    const int ring = warp - kCopyWarp;
+    if (ring >= kSideRings) {
+      copy_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, facts_of(room, ring), ring, lane, bars,
+                                                         stamps);
+    } else {
+      copy_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, facts_of(room, ring), ring, lane, bars,
+                                                          stamps);
     }
-    ops::rendezvous();
+  } else if (warp >= kListWarp) {
+    ops::registers_down<kListRegisters>();
+    const int ring = warp - kListWarp;
+    if (ring >= kSideRings) {
+      list_ring<kPlanRead, LEVELS, WINDOW, STAMP>(a, facts_of(room, ring), ring, lane, bars,
+                                                  stamps);
+    } else {
+      list_ring<kPlanWrite, LEVELS, WINDOW, STAMP>(a, facts_of(room, ring), ring, lane, bars,
+                                                   stamps);
+    }
+  } else if (warp >= kReadWarp) {
+    ops::registers_down<kReadRegisters<SHARE>>();
     if (warp == kReadWarp) {
       stub_consumer<STAMP>(a, g, kSideRings, kSideRings, true, cta, lane, bars, room, stamps);
-    } else if (warp == kFoldWarp || warp == kFoldWarp + kGroupWarps) {
+    }
+  } else {
+    ops::registers_up<kFoldRegisters<SHARE>>();
+    if (warp == kFoldWarp || warp == kFoldWarp + kGroupWarps) {
       const int fold = warp / kGroupWarps;
       if (g.split) {
         stub_consumer<STAMP>(a, g, 0, kSideRings, fold == 0, cta, lane, bars, room, stamps);
