@@ -2,12 +2,12 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE DEV ENVIRONMENT (docs/rules/structure/self-contained.md): the commands that set up, check and describe a machine, each
-run as the graph's target of the same name (`bazel/defs.bzl`'s `dev_run`), its arguments after `--`:
+run as the graph's target of the same name (`bazel/defs.bzl`'s `tool_run`), its arguments after `--`:
 
     python3 bazel/bazel --bootstrap              # the one step outside the graph: the pinned bazelisk and `bazel`
     bazel run //:init [-- --force]               # write this machine's dev config, install the pinned tools, wire hooks and
     the action-hook dispatcher bazel run //:check                           # every value, tool, pin, lock and the build's
-    limit this tree depends on; exit 1 on a red bazel run //:dev_slice                       # under machine.build_limit
+    limit this tree depends on; exit 1 on a red bazel --slice                                # under machine.build_limit
     "machine": the build's slice, written, reloaded, started bazel run //:show                            # every resolved
     setting and the file it came from bazel run //:get -- <section.key>            # one value, for a person or a shell bazel
     run //:clock -- --mhz 1665             # lock this host's SM clock once, prove the round trip, record it bazel run

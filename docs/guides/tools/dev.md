@@ -14,7 +14,7 @@ settings it writes and reads are the dev config ([dev_config.md](dev_config.md))
     bazel run //:dev_env                     # dev-env, given the checkout and the graph's environment
     bazel --worktree remove                  # this worktree, its output base first (fsla-devtools' worktree tool)
 
-Each target is this file's command of the same name (`bazel/defs.bzl`'s `dev_run`): run in the checkout on the
+Each target is this file's command of the same name (`bazel/defs.bzl`'s `tool_run`): run in the checkout on the
 graph's environment interpreter, its arguments after `--`.
 
 **`init`** writes this machine's config:
@@ -104,6 +104,6 @@ Every command runs from whichever python starts it (`dev-env`'s is the environme
 under the quiet lock shared (never beside a quiet measurement), niced per `agent.nice`, inside the build's slice under
 `machine.build_limit` "machine", as every action's worker holds the quiet lock.
 
-**`dev_slice`** (`bazel run //:dev_slice`, fsla-devtools' `build_limit`): under `machine.build_limit` "machine", the build's
+**`bazel --slice`** (the front door's command, fsla-devtools' `build_limit`): under `machine.build_limit` "machine", the build's
 slice `fsla-build.slice` written from the machine's budget, the user's systemd manager reloaded and the slice started;
 `check` holds it ([`setup.md`](../setup.md#the-build-limit)).
