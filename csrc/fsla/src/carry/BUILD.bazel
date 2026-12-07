@@ -45,8 +45,5 @@ kernel_measurements(
     detail = True,
     owed = "the folds and the readout are stubs: the supply is measured alone",
     regions = ":carry.regions.json",
-    #: five reps while the supply is climbed: a profiled launch costs the profiler about 13 seconds (16 passes, the process's
-    #: device memory saved and restored each), and a rep is the kernel's one launch
-    reps = 5,
     work = "carry_work:work",
 )

@@ -38,15 +38,19 @@ over its bound has an OWED gate (`owed = "<why>"`): it passes while the kernel i
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
-`inspect.plain` (the unstamped arm profiled: its samples grouped into the kernel's regions, its time-sampled
-series; <a id="regions"></a>the regions are DECLARED BY FUNCTION beside the kernel (`<kernel>.regions.json`, `fsla-regions/1`:
-`FILE:FUNCTION`, `FILE:FIRST..LAST` or a whole `FILE`), and `:regions` writes warpline's line ranges from the sources when
-the build runs (`tools/regions.py`), so no range is kept by hand; an instruction of an inlined helper no region names -- an
-atom -- is counted in the region of the line that called it, the listing being `nvdisasm -gi`'s), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
 ([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
-segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
+segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). <a id="counters"></a>THE PER-INSTRUCTION COUNTERS are a short session of their own, `inspect.counters`, no part of the overlap: the unstamped
+arm's source page (each instruction's executions and its warps' states) grouped into THE KERNEL'S REGIONS, a few reps
+(`counter_reps`) -- a rep's counters are the rep before's, and the profiler replays a launch about eleven times for them
+against four or five for the sampling, each replay saving and restoring the process's device memory. <a id="regions"></a>The
+regions are DECLARED BY FUNCTION beside the kernel (`<kernel>.regions.json`, `fsla-regions/1`: `FILE:FUNCTION`,
+`FILE:FIRST..LAST` or a whole `FILE`), and `:regions` writes warpline's line ranges from the sources when the build runs
+(`tools/regions.py`), so no range is kept by hand; an instruction of an inlined helper no region names -- an atom -- is
+counted in the region of the line that called it, the listing being `nvdisasm -gi`'s. A profiled rep is the kernel's
+call alone: its reset, its rows' binding and a flush are outside the profiler's region (fsla-devtools' harness). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
 `clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
 
     bazel build //csrc/fsla/src/carry_plan:time          # the planning launch, timed and printed

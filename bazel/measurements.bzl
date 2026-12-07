@@ -7,10 +7,12 @@ level, served where a lock is), `.clocks` building them all.
 
 `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools'
 harness over a timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action):
-`inspect.plain` (the unstamped arm profiled: its source page in the kernel's regions, its time-sampled series),
+`inspect.plain` (the unstamped arm profiled: its time-sampled series),
 `inspect.coarse` (the coarse-stamped arm's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
 arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
-(their affinity key). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
+(their affinity key). Beside them, and no part of the overlap, `inspect.counters`: the unstamped arm's per-instruction
+counters grouped into the kernel's regions, a few reps (a rep's counters are the rep before's, and the profiler replays a
+launch eleven-odd times for them). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
 asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
 docs/specs/measurement/stamps.md), never for another binary."""
 
@@ -25,10 +27,13 @@ load("//bazel:lines.bzl", "library_lines")
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
 #: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
-#: what the plain session's profile collects: the source page the regions group, and the time-sampled series; the profiler locks
-#: no clock of its own (`clock-control=none`): the clock is the card's own, or the one the router locked for the target
-PLAIN_PROFILE = "SourceCounters,WarpStateStats,PmSampling,clock-control=none"
-#: what the coarse session's profile collects: its time-sampled series, overlaid with the plain one's
+#: what the counters session's profile collects: the source page the regions group (each instruction's executions and its
+#: warps' states). The profiler replays a launch a pass a counter group -- about eleven for these, each saving and restoring the
+#: process's device memory --, and a rep's counters are the rep before's, so the session is a few reps (`counter_reps`). The
+#: profiler locks no clock of its own (`clock-control=none`): the clock is the card's own, or the one the router locked
+COUNTERS = "SourceCounters,WarpStateStats,clock-control=none"
+#: what a sampled session's profile collects: its time-sampled series (four or five passes a launch), the plain session's and
+#: the coarse one's overlaid over the reps
 SAMPLED = "PmSampling,clock-control=none"
 #: the pinned profiler, a profiled session's
 NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
@@ -36,7 +41,7 @@ NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30, detail = False):
+def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed = None, reps = 30, counter_reps = 3, detail = False):
     """`:time`, `:inspect` (a target a clock each) and `:floor` of the kernel `arm` on the central cell `cell`.
 
     Args:
@@ -50,7 +55,8 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
-      reps: the call's repetitions in each `:inspect` session.
+      reps: the call's repetitions in each session the overlap stacks (the sampled and the stamped ones).
+      counter_reps: the call's repetitions in `inspect.counters`, the per-instruction counters' own short session.
       detail: the kernel has a detail stamp level (a phase's steps, its climb's: docs/specs/measurement/stamps.md):
         `inspect.detail_bare`, its arm at detail outside the profiler, the L2 flushed, is made beside the three. It is no
         part of the overlap: the steps' marks are read from its records while the kernel is climbed.
@@ -99,7 +105,6 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
         common = {
             "affinity": "%s:inspect%s" % (native.package_name(), suffix),
             "clock_mhz": clock,
-            "reps": reps,
             "tags": ["manual"],
             "venv": VENV,
         }
@@ -107,13 +112,26 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             name = "inspect%s.plain" % suffix,
             entry = entry,
             kernel = kernel.replace("@stamp@", "0"),
+            ncu = NCU,
+            needs = INSPECT_NEEDS + locked,
+            plain = True,
+            profile = [SAMPLED],
+            reps = reps,
+            **common
+        )
+
+        #: THE PER-INSTRUCTION COUNTERS, a short session of their own and no part of the overlap: the kernel's regions table
+        warpline_session(
+            name = "inspect%s.counters" % suffix,
+            entry = entry,
+            kernel = kernel.replace("@stamp@", "0"),
             launch = 0,
             lines = ":lines",
             ncu = NCU,
             needs = INSPECT_NEEDS + locked,
-            plain = True,
-            profile = [PLAIN_PROFILE],
+            profile = [COUNTERS],
             regions = ":regions",
+            reps = counter_reps,
             **common
         )
         warpline_session(
@@ -124,6 +142,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             needs = INSPECT_NEEDS + locked,
             profile = [SAMPLED],
             stamps = True,
+            reps = reps,
             **common
         )
         warpline_session(
@@ -133,6 +152,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             kernel = kernel.replace("@stamp@", "1"),
             needs = TIME_NEEDS + locked,
             stamps = True,
+            reps = reps,
             **common
         )
         if detail:
@@ -143,6 +163,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
                 kernel = kernel.replace("@stamp@", "2"),
                 needs = TIME_NEEDS + locked,
                 stamps = True,
+                reps = reps,
                 **common
             )
         warpline_overlap(
