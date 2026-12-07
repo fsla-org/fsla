@@ -158,6 +158,15 @@ def _exactly(findings: list[str], expect: list[str]) -> bool:
     return not left
 
 
+def _files(paths: list[str]) -> list[str]:
+    """The given files, a directory given as its files: an arm family's units are a directory, a file an arm (bazel/cuda.bzl's
+    `cuda_arm_units`), and its lints' outputs are too."""
+    found = []
+    for path in paths:
+        found += sorted(str(p) for p in Path(path).iterdir()) if Path(path).is_dir() else [path]
+    return found
+
+
 def verdicts(paths: list[str], expect: list[str]) -> int:
     """A unit's verdicts are red on any finding. A fixture's (`expect`) are red unless each holds exactly the expected
     findings: a lint fires on its must-fire case and on nothing else."""
@@ -223,6 +232,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="mode", required=True)
     c = sub.add_parser("command")
     c.add_argument("--argv", type=Path, required=True)
+    c.add_argument("--source", help="the unit's source, where the command line is every arm's of a family and names none")
     c.add_argument("--arch", required=True, help="the configuration's architecture (`80`)")
     c.add_argument("--cuda-root", required=True)
     c.add_argument("--out", type=Path, required=True)
@@ -247,16 +257,17 @@ def main() -> int:
 
     a = ap.parse_args()
     if a.mode == "command":
-        a.out.write_text(json.dumps(clang_command(json.loads(a.argv.read_text()), a.arch, a.cuda_root), indent=1) + "\n")
+        argv = json.loads(a.argv.read_text()) + (["-c", a.source] if a.source else [])
+        a.out.write_text(json.dumps(clang_command(argv, a.arch, a.cuda_root), indent=1) + "\n")
     elif a.mode == "tidy":
         a.out.write_text(json.dumps(tidy(json.loads(a.command.read_text()), a.clang_tidy, a.config, a.package), indent=1)
                          + "\n")
     elif a.mode == "warnings":
         a.out.write_text(json.dumps(warnings(json.loads(a.argv.read_text()), a.arch, a.package), indent=1) + "\n")
     elif a.mode == "verdicts":
-        return verdicts(a.paths, a.expect)
+        return verdicts(_files(a.paths), a.expect)
     else:
-        entries = database(a.commands, a.anchor)
+        entries = database(_files(a.commands), a.anchor)
         a.out.write_text(json.dumps(entries, indent=1) + "\n")
         print(f"compile database: {len(entries)} unit(s) -> {a.out}")
     return 0

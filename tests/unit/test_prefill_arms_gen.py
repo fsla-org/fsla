@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PREFILL FAMILIES' MATCHERS OVER THE CONTRACT (`csrc/fsla/src/common/plan/prefill_arms.h`, `arms_gen.cpp --family`,
 docs/specs/interface/descriptors.md): the planning launch's, the carry's, the intra's and the readout's arms are what
-their matchers reach over the prefill's descriptors, and each family's `arms.bzl` commits exactly those rows
-(`bazel/arm_rows.py`, held by `//csrc/fsla:<family>_arms`): a descriptor no arm covers fails the generator, and an arm
-added or missing in the committed rows fails the check naming it."""
+their matchers reach over the prefill's descriptors, written by the build as each family's rows file
+(`//csrc/fsla:<family>_plan`), which its units are compiled from: a descriptor no arm covers fails the generator."""
 from __future__ import annotations
 
 import json
@@ -21,8 +20,6 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bazel"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-import arm_rows  # noqa: E402
-import committed_file  # noqa: E402
 
 from hardware import registry  # noqa: E402
 
@@ -98,29 +95,3 @@ def test_a_family_reads_its_own_kernels_contexts_and_the_prefill_names_no_family
     assert run.returncode == 1 and "the family carry reads no decode contract" in run.stderr
     run, _ = _run(prefill, tmp_path)
     assert run.returncode == 1 and "no family 'prefill'" in run.stderr
-
-
-def test_the_committed_rows_are_the_generators_and_an_arm_missing_or_added_is_named(tmp_path):
-    key, arms = ["levels", "share", "window", "state"], REACHED["carry"]
-    text = f"HEAD = 1\n{arm_rows.BEGIN}\nstale\n{arm_rows.END}\nTAIL = 2\n"
-    written = arm_rows.render(text, "carry", key, arms, "//csrc/fsla:carry_arms_update")
-    assert written.startswith("HEAD = 1\n") and written.endswith("\nTAIL = 2\n") and "stale" not in written
-    assert "    [2, 32, 1024, 1],  # levels=2, share=32, window=1024, state=1" in written
-    assert 'CARRY_DOMAINS = {"levels": [1, 2, 3, 4], "share": [32, 64], "window": [1024], "state": [0, 1]}' in written
-    graph, committed = tmp_path / "graph.bzl", tmp_path / "arms.bzl"
-    graph.write_text(written)
-    committed.write_text(arm_rows.render(text, "carry", key, arms[:-1] + [[5, 64, 1024, 1]], "//csrc/fsla:carry_arms_update"))
-    lines = committed_file.verdict(committed, graph, "//csrc/fsla:carry_arms_update")
-    assert any(line.startswith("-") and "levels=5, share=64" in line for line in lines)
-    assert any(line.startswith("+") and "levels=4, share=64, window=1024, state=1" in line for line in lines)
-    with pytest.raises(SystemExit, match="no one generated block"):
-        arm_rows.render("CARRY_ARMS = []\n", "carry", key, arms, "//csrc/fsla:carry_arms_update")
-
-
-@pytest.mark.parametrize("family", sorted(REACHED))
-def test_each_familys_arms_bzl_commits_the_rows_its_matcher_reaches(family):
-    text = (ROOT / "csrc" / "fsla" / "src" / family / "arms.bzl").read_text()
-    up = family.upper()
-    for row in REACHED[family]:
-        assert f"    [{', '.join(str(v) for v in row)}]," in text
-    assert text.count(f"{up}_ARMS = [") == 1 and text.count("],  # ") == len(REACHED[family])

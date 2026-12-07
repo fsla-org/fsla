@@ -20,8 +20,9 @@ import intra_work  # noqa: E402
 
 
 def test_the_work_functions_window_is_the_arms():
-    arms = (ROOT / "csrc" / "fsla" / "src" / "intra" / "arms.bzl").read_text()
-    assert f'"window": [{intra_work.WINDOW}]' in arms
+    rows = json.loads((ROOT / "csrc" / "fsla" / "intra_plan" / "intra_arm_rows.json").read_text())
+    window = rows["key"].index("window")
+    assert {arm[window] for arm in rows["arms"]} == {intra_work.WINDOW}
 
 
 def _covered(T: int, G: int) -> dict:

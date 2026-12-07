@@ -30,7 +30,7 @@ family's matcher -- its launch function's arm half, exact over a descriptor's ra
 decode's over decode's, the planning launch's, the carry's, the intra's and the readout's (`common/plan/prefill_arms.h`)
 over the prefill's, each reading the part of the descriptor its arm is keyed by. A descriptor no arm covers fails the build, naming a
 point of it; the arms the descriptors reach are the family's arms, so a listed arm no descriptor reaches cannot be built
-(a family whose arms the graph needs at load time commits them, held to the generator's output:
+(the build compiles a unit for each arm the matcher's output names, when it runs:
 [the build graph](../../guides/build-graph.md#arms)). Each of the prefill's hosts dispatches the arm its matcher picks from
 the call's descriptor. An op's kernels share its descriptors (the prefill's four, each matcher mapping them its own way); a
 different op, or a different profile of one, has its own registry: the PRODUCER's forward (`hardware/kernels/produce`) and

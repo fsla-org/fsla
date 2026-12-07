@@ -75,6 +75,8 @@ def _gated(ctx):
     architecture attaches to every one the build carries."""
     infos = [dep[CudaUnitInfo] for dep in ctx.attr.deps if CudaUnitInfo in dep]
     reports = [unit.report for unit in depset(transitive = [i.units for i in infos]).to_list()]
+    #: an arm family's reports are a directory, a file an arm (bazel/cuda.bzl's `cuda_arm_units`)
+    reports += [d.reports for d in depset(transitive = [i.directories for i in infos]).to_list()]
     archs = ["sm_" + a for a in setting_value(ctx, "_archs")]
     stated = {arch: [] for arch in archs}
     for d in depset(transitive = [i.declarations for i in infos]).to_list():
@@ -113,16 +115,24 @@ def _sass_gate(ctx, stem):
     declared, _ = _gated(ctx)
     toolkit = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt]
     units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
+    directories = _directories(ctx)
     checks = [warpline_check_actions(
         ctx,
         name = "%s.%s" % (stem, arch),
         binaries = [unit.object for unit in units],
         unit_notices = {unit.object: [unit.report] for unit in units},
+        #: an arm family's units, a manifest a file of its directory, each its own action
+        binary_directories = [struct(units = d.objects, notices = d.reports) for d in directories],
         declarations = declared[arch],
         arch = arch,
         toolkit = toolkit,
     ) for arch in sorted(declared)]
     return [c.report for c in checks], [c.manifest for c in checks]
+
+def _directories(ctx):
+    """The arm families' units the library links, each struct(family, sources, reports, objects, sass) of directories (bazel/cuda.bzl's
+    `cuda_arm_units`)."""
+    return depset(transitive = [dep[CudaUnitInfo].directories for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
 
 def _units(ctx):
     """The units the library links, each struct(source, report, object, sass) (bazel/cuda.bzl)."""
@@ -139,6 +149,19 @@ fi
 : > "$3"
 """
 
+#: the same on a directory of units (an arm family's objects), each file of it
+_PTX_DIRECTORY = """\
+set -euo pipefail
+for unit in "$2"/*; do
+  listed="$("$1" --list-ptx "$unit" 2>/dev/null || true)"
+  if printf '%s\\n' "$listed" | grep '^PTX file'; then
+    echo "RED  rule 2: $unit carries the PTX image(s) above -- a binary carries cubins alone (docs/guides/building.md#what-the-build-checks)" >&2
+    exit 1
+  fi
+done
+: > "$3"
+"""
+
 def _ptx_gate(ctx, stem):
     """CLOSED-WORLD RULE 2 (no PTX image a driver could just-in-time compile for an architecture nobody measured: `cuobjdump --list-ptx` lists none) a unit at a time (each unit's object an action of its own), on every build of the library, either
     variant, and the one cheap merge that is its verdict, `<stem>.ptx.txt`."""
@@ -152,6 +175,17 @@ def _ptx_gate(ctx, stem):
             command = _PTX_UNIT,
             mnemonic = "FslaPtxUnit",
             progress_message = "Closed-world rule 2 on %s: no PTX image" % unit.source,
+        )
+        checked.append(out)
+    for held in _directories(ctx):
+        out = ctx.actions.declare_file("%s.units/%s.ptx" % (stem, held.objects.basename))
+        ctx.actions.run_shell(
+            inputs = [held.objects, ctx.file._cuobjdump],
+            outputs = [out],
+            arguments = [ctx.file._cuobjdump.path, held.objects.path, out.path],
+            command = _PTX_DIRECTORY,
+            mnemonic = "FslaPtxUnit",
+            progress_message = "Closed-world rule 2 on the %s arms: no PTX image" % held.family,
         )
         checked.append(out)
     ptx = ctx.actions.declare_file(stem + ".ptx.txt")
@@ -188,6 +222,18 @@ def _clock_gate(ctx, stem):
             outputs = [out],
             mnemonic = "FslaClockReads",
             progress_message = "The clock reads of %s" % unit.source,
+        )
+        reads.append(out)
+    for held in _directories(ctx):
+        out = ctx.actions.declare_directory("%s.units/%s.reads" % (stem, held.objects.basename))
+        ctx.actions.run_shell(
+            inputs = python_inputs(ctx.attr._python, [held.objects, ctx.file._clock_gate] + ctx.files._gate_sources),
+            tools = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt],
+            outputs = [out],
+            arguments = [ctx.file._python.path, ctx.file._clock_gate.path, ctx.file._cuobjdump.path, ctx.file._nvdisasm.path, ctx.file._cuxxfilt.path, held.objects.path, out.path],
+            command = 'set -euo pipefail; mkdir -p "$7"; for unit in "$6"/*; do "$1" "$2" --cuobjdump "$3" --nvdisasm "$4" --cuxxfilt "$5" --unit "$unit" --out "$7/$(basename "$unit").json"; done',
+            mnemonic = "FslaClockReads",
+            progress_message = "The clock reads of the %s arms" % held.family,
         )
         reads.append(out)
     verdict = ctx.actions.declare_file(stem + ".txt")
@@ -307,6 +353,7 @@ def _extension_impl(ctx):
         #: the units it links, for the census (`ratify_census`)
         CudaUnitInfo(
             units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]),
+            directories = depset(transitive = [dep[CudaUnitInfo].directories for dep in ctx.attr.deps if CudaUnitInfo in dep]),
             declarations = depset(transitive = [dep[CudaUnitInfo].declarations for dep in ctx.attr.deps if CudaUnitInfo in dep]),
             declaration_files = depset(transitive = [dep[CudaUnitInfo].declaration_files for dep in ctx.attr.deps if CudaUnitInfo in dep]),
         ),

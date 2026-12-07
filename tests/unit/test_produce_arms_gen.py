@@ -3,7 +3,7 @@
 """THE PRODUCER'S MATCHER OVER ITS TWO PROFILES (`csrc/fsla/src/common/plan/produce_arms.h`, `arms_gen.cpp --family produce`,
 docs/specs/interface/descriptors.md): its arms are what the matcher reaches over its forward profile's descriptors
 (`hardware/kernels/produce`, `lo` 0) and its backward profile's (`hardware/kernels/produce_backward`, `lo` 1, the training
-forward that writes the lo plane), one family over two registries, and its `arms.bzl` commits exactly those rows."""
+forward that writes the lo plane), one family over two registries, the rows the build writes for it."""
 from __future__ import annotations
 
 import json
@@ -40,8 +40,6 @@ def test_the_two_profiles_reach_the_producers_two_arms_and_the_graph_holds_them(
     assert all(line.endswith("-> 1(lo=1)") for line in record if line.startswith("hopper_produce_backward_d"))
     graph = json.loads((ROOT / "csrc" / "fsla" / "produce_plan" / "produce_arm_rows.json").read_text())
     assert graph == {"family": "produce", "key": ["lo"], "arms": [[0], [1]]}
-    text = (ROOT / "csrc" / "fsla" / "src" / "produce" / "arms.bzl").read_text()
-    assert "    [0],  # lo=0" in text and "    [1],  # lo=1" in text
 
 
 def test_the_family_reads_each_of_its_profiles_once_and_no_other_kernels(tmp_path):
