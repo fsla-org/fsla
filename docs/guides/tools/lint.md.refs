@@ -47,7 +47,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "f3e17f855ba6ac41", "target": "tools/lint/drift_guards.py::_walk"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/fixtures"}
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "tools/lint/fixtures/line_length_bad.py"}
-{"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "tools/lint/fixtures/stray_files"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/graph_only.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/portable_claude.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/primitives_census_probe.cu"}

@@ -62,6 +62,7 @@ LINTS = {
     "burst_tier": [sys.executable, "tools/lint/burst_tier.py"],
     "coverage": [sys.executable, "tools/lint/coverage.py"],
     "strong_types": [sys.executable, "tools/lint/device_discipline.py", "strong_types"],
+    "ownership": [sys.executable, "tools/lint/ownership.py"],
 }
 FINDING = re.compile(r"^\s*([^\s:]+):(\d+): (.+)$")
 
