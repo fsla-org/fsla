@@ -7,7 +7,7 @@ composition (:mod:`fsla.ops.prefill`).
 :func:`carry` hands the kernel the caller's values at their own width ``d_v`` (docs/specs/interface/two-contracts.md): the
 kernel reads them and adds into ``num`` at stride ``d_v``, its tile's pad to its channel share inside the CTA. It makes its
 outputs and the planning launch's workspace, zeroed, before any launch, so nothing sits between the planning launch and
-the carry that launches dependent on it (in the stamped variant, the two launches' stamp rows bound before the first:
+the carry that launches dependent on it (in a stamped call, the two launches' stamp rows bound before the first:
 :func:`fsla.ops._ext.call_passes`); then one extension call checks every operand, refuses by name each form the kernel
 does not build (a value width off its 8-channel pieces, rows past 32 bits), runs the planning launch
 (:mod:`fsla.ops.carry_plan`) and launches the arm the carry's matcher picks from the call's descriptor (its depth, 1 to

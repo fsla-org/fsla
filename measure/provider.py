@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import dataclasses
 import os
-import sys
 from functools import partial
 from pathlib import Path
 
@@ -39,38 +38,32 @@ from pathlib import Path
 CHECKOUT = Path(os.path.abspath(__file__)).parents[1]
 
 
-#: THE STAMPED BUILD'S LIBRARY in a stamped entry's bundle (`//:library_stamped`'s layout, `//measure:bundle_stamped`): put
-#: first on the import path, so `fsla_cu13` is the stamped variant's
-STAMPED_LIBRARY = "library_stamped"
 #: a warp's row: warpline's head and the entries its kernel declares (`common/stamp_rows.cuh`'s `entries_for`)
 ROW_HEAD = 16
-#: the scratch rows a stamped build's first launch is bound to, before its call's own are sized
+#: the scratch rows a stamped entry's first launch is bound to, before its call's own are sized
 SCRATCH_ROWS = 1 << 25
 
 
 def timed(cell, params):
     """A TIMING ENTRY'S EXECUTOR: the arm `params["arm"]` names, on the cell; a cell this tree runs no such arm on is
-    refused, naming the arms it runs there. `params["stamped"]`, true only in a kernel's stamped twin entry (its `:inspect`'s
-    stamped sessions, bazel/measurements.bzl), asks for the stamped variant's binary -- the bundle's `library_stamped` first
-    on the import path, its scratch rows bound before the build launches, and the entry's `ready`, `prepare` and `collect` its
-    rows and records (`_stamped`) -- and refuses every other: a timing entry never sets it.
-    `params["decode_eight_warps"]`, true only in the 8-against-16-warps comparison's entries, asks for decode's
-    measurement-only eight-warps build (`--//:decode_eight_warps`) the same way."""
-    stamped = bool(params.get("stamped", False))
-    held = []
-    if stamped:
-        sys.path.insert(0, str(CHECKOUT / STAMPED_LIBRARY))
-        held.append(_bind_scratch())
-    offered = arms(cell, stamped=stamped, decode_eight_warps=bool(params.get("decode_eight_warps", False)))
+    refused, naming the arms it runs there. `params["stamp_level"]`, above none only in a kernel's stamped twin entry (its
+    `:inspect`'s stamped sessions, bazel/measurements.bzl), is the stamp level of the call's descriptor
+    (docs/specs/measurement/stamps.md): the same library, the arm an internal descriptor reaches -- its scratch rows bound
+    before the subject's set-up launches, and the entry's `ready`, `prepare` and `collect` its rows and records (`_stamped`);
+    a timing entry never sets it. `params["decode_eight_warps"]`, true only in the 8-against-16-warps comparison's entries,
+    asks for decode's measurement-only eight-warps build (`--//:decode_eight_warps`)."""
+    level = int(params.get("stamp_level", 0))
+    held = [_bind_scratch()] if level else []
+    offered = arms(cell, stamp_level=level, decode_eight_warps=bool(params.get("decode_eight_warps", False)))
     if params["arm"] not in offered:
         raise LookupError(f"{cell.name}: this tree runs no arm {params['arm']} there; it runs {sorted(offered)}")
     built = offered[params["arm"]]()
-    return _stamped(built, held) if stamped else built
+    return _stamped(built, held) if level else built
 
 
 def _bind_scratch():
-    """The stamped build's scratch rows, bound before its first launch (the build's own may launch): its call's rows are sized
-    from what it launched."""
+    """A stamped entry's scratch rows, bound before its first launch (the subject's set-up may launch): its call's rows are
+    sized from what it launched."""
     import torch
 
     from fsla.ops._ext import extension
@@ -118,20 +111,23 @@ def read_clock() -> float | None:
     return carry.sm_clock_ghz()
 
 
-def arms(data, stamped: bool = False, decode_eight_warps: bool = False) -> dict:
-    """Every arm this checkout runs on a cell's data, each as a builder; raises to refuse the cell. `stamped`: the binary
-    must be the stamped variant (`--//:stamped`); by default it must be the shipped build. `decode_eight_warps`: the binary
-    must be decode's eight-warps build (`--//:decode_eight_warps`); by default it must not."""
+def arms(data, stamp_level: int = 0, decode_eight_warps: bool = False) -> dict:
+    """Every arm this checkout runs on a cell's data, each as a builder; raises to refuse the cell. `stamp_level`: the stamp
+    level of the call's descriptor, above none for a kernel subject alone (an op's or a layer's call is never stamped as
+    one). `decode_eight_warps`: the binary must be decode's eight-warps build (`--//:decode_eight_warps`); by default it
+    must not."""
     from measure.subjects import SUBJECTS, applicable
 
-    _refuse_an_iteration_binary(stamped, decode_eight_warps)
+    _refuse_an_iteration_binary(decode_eight_warps)
     _refuse_a_partial_binary()
     if data.kind not in ("carry", "layer", "decode"):
         raise TypeError(f"fsla's runner takes a central carry, layer or decode cell, got a {data.kind} cell")
     out = {}
     for subject in SUBJECTS.values():
+        if stamp_level and subject.level != "kernel":
+            continue
         if subject.name in applicable(data) and _kernel_carried(subject.name, data):
-            out[subject.name] = partial(_build, subject.name, data)
+            out[subject.name] = partial(_build, subject.name, data, stamp_level)
     return out
 
 
@@ -168,12 +164,11 @@ def _build_config() -> dict:
     return BUILD_CONFIG
 
 
-def _refuse_an_iteration_binary(stamped: bool, decode_eight_warps: bool) -> None:
+def _refuse_an_iteration_binary(decode_eight_warps: bool) -> None:
     """A binary built under a non-default `--//:contract` (or other than the built architectures) is refused: its generated
     arm table is its own narrowed one, so the declared-against-built comparison below cannot see that it is partial. A binary
-    whose record's `stamped` is not the one asked for is refused: a timing entry times the shipped build, never the stamped
-    variant, and a stamped run's task never times the shipped one in its place; the same for decode's eight-warps build
-    (a record from before the switch has no such field, and was none)."""
+    whose record's `decode_eight_warps` is not the one asked for is refused: an entry times the build it names (a record
+    from before the switch has no such field, and was none)."""
     record = _build_config()
     if not record:
         raise RuntimeError(
@@ -185,12 +180,6 @@ def _refuse_an_iteration_binary(stamped: bool, decode_eight_warps: bool) -> None
             "this binary is an iteration build (its build record's `iteration` is set: a narrowed --//:contract or "
             "other architectures than the built set), a subset of the tree; measure a build under the full contract "
             "(`bazel run //:library`, no --//:contract)"
-        )
-    if record.get("stamped", True) != stamped:
-        raise RuntimeError(
-            f"this binary is {'the stamped variant' if record.get('stamped', True) else 'the shipped build'} (its build "
-            f"record's `stamped`), and {'a stamped run' if stamped else 'a timing entry'} times "
-            f"{'the stamped variant (`--//:stamped`)' if stamped else 'the shipped build (no --//:stamped)'}"
         )
     built = record.get("decode_eight_warps", False)
     if built != decode_eight_warps:
@@ -231,7 +220,7 @@ def _kernel_carried(subject: str, spec) -> bool:
     return True
 
 
-def _build(name: str, spec):
+def _build(name: str, spec, stamp_level: int):
     """The subject `name` on the cell `spec`, timed by devtools' stopwatch (`fsla_devtools.timing.stopwatch`: each call's host
     time, its GPU time and its kernels' windows)."""
     import torch
@@ -248,6 +237,7 @@ def _build(name: str, spec):
     if stamp is None:
         raise RuntimeError(f"this binary carries no {subject.stamp} entry, so it cannot state that it has {name}'s family")
     fx = _layer_fixture(spec) if spec.kind == "layer" else {"cell": spec}
+    fx["stamp_level"] = stamp_level
     launch = subject.build(fx)
     BUILD_CONFIG = _build_config()
     props = torch.cuda.get_device_properties(0)

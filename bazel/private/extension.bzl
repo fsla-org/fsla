@@ -10,7 +10,7 @@ load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
 load("@warpline//:defs.bzl", "WARPLINE_CHECK_ATTRS", "warpline_check_actions")
-load(":common.bzl", "VENV_ATTRS", "cuda_settings", "parameters", "setting_attrs", "setting_value")
+load(":common.bzl", "VENV_ATTRS", "cuda_settings", "parameters", "setting_attrs", "setting_value", "tree_transition")
 
 def _archs_transition_impl(settings, _attr):
     return cuda_settings(settings[str(Label("//:archs"))])
@@ -43,6 +43,10 @@ done
 echo "the library is .bazel/bin/fsla_cu13/_C.abi3.so; installed the build's generated headers from the graph"
 """
 
+def _linked(ctx):
+    """Every target the library links: the shared ones (`deps`) and the scope's own (`scoped_deps`)."""
+    return ctx.attr.deps + ctx.attr.scoped_deps
+
 def _link(ctx, so):
     """Link `deps` into the shared library `so`: mold, torch's libraries and the CUDA runtime by path, each NEEDED by
     its soname."""
@@ -61,7 +65,7 @@ def _link(ctx, so):
         actions = ctx.actions,
         feature_configuration = features,
         cc_toolchain = cc_toolchain,
-        linking_contexts = [dep[CcInfo].linking_context for dep in ctx.attr.deps],
+        linking_contexts = [dep[CcInfo].linking_context for dep in _linked(ctx)],
         name = ctx.label.name,
         output_type = "dynamic_library",
         main_output = so,
@@ -74,7 +78,7 @@ def _gated(ctx):
     built architecture's declarations file (`bazel/gate_declarations.py`: the declarations beside the kernels, the arm families', each
     arm's pattern and each source kernel as a presence, fsla's notes, strict). A declaration with no
     architecture attaches to every one the build carries."""
-    infos = [dep[CudaUnitInfo] for dep in ctx.attr.deps if CudaUnitInfo in dep]
+    infos = [dep[CudaUnitInfo] for dep in _linked(ctx) if CudaUnitInfo in dep]
     reports = [unit.report for unit in depset(transitive = [i.units for i in infos]).to_list()]
     #: an arm family's reports are a directory, a file an arm (bazel/cuda.bzl's `cuda_arm_units`)
     reports += [d.reports for d in depset(transitive = [i.directories for i in infos]).to_list()]
@@ -117,7 +121,7 @@ def _static_manifests(ctx, stem):
     (`<stem>.<arch>.manifest.json`) and the declarations files, each by its architecture, and the comparisons' reports."""
     declared, _ = _gated(ctx)
     toolkit = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt]
-    units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
+    units = depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
     directories = _directories(ctx)
     checks = {arch: warpline_check_actions(
         ctx,
@@ -135,11 +139,11 @@ def _static_manifests(ctx, stem):
 def _directories(ctx):
     """The arm families' units the library links, each struct(family, sources, reports, objects, sass) of directories (bazel/cuda.bzl's
     `cuda_arm_units`)."""
-    return depset(transitive = [dep[CudaUnitInfo].directories for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
+    return depset(transitive = [dep[CudaUnitInfo].directories for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
 
 def _units(ctx):
     """The units the library links, each struct(source, report, object, sass) (bazel/cuda.bzl)."""
-    return depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]).to_list()
+    return depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
 
 #: A CHECK'S VERDICT, CAPTURED: the command's output and its exit status (the last line, `exit <status>`) written to the verdict's
 #: file, the action succeeding whatever the check found. A check of the library is judged by a test that reads its verdict
@@ -243,9 +247,8 @@ def _extension_impl(ctx):
     )
 
     #: THE CHECKS OF THE BINARY, none of them the build's: the static manifest a test compares (warpline's), and three captured
-    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each variant
-    #: has its own: the stamped variant's manifest is judged by its own declarations (`--//:stamped`: the arm families'
-    #: `stamped_declarations` in place of the shipped counts its fence moves, docs/specs/measurement/stamps.md)
+    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each library
+    #: has its own, judged by its own declarations: a stamped arm's are its family's, selected on the key's stamp level
     manifests, declared, reports = _static_manifests(ctx, "fsla_cu13/sass_gate")
     ptx_verdict = _closed_world(ctx, "fsla_cu13/checks/closed_world")
     headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in ARM_FAMILIES}
@@ -301,10 +304,10 @@ def _extension_impl(ctx):
         OutputGroupInfo(**groups),
         #: the units it links, for the census (`ratify_census`)
         CudaUnitInfo(
-            units = depset(transitive = [dep[CudaUnitInfo].units for dep in ctx.attr.deps if CudaUnitInfo in dep]),
-            directories = depset(transitive = [dep[CudaUnitInfo].directories for dep in ctx.attr.deps if CudaUnitInfo in dep]),
-            declarations = depset(transitive = [dep[CudaUnitInfo].declarations for dep in ctx.attr.deps if CudaUnitInfo in dep]),
-            declaration_files = depset(transitive = [dep[CudaUnitInfo].declaration_files for dep in ctx.attr.deps if CudaUnitInfo in dep]),
+            units = depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]),
+            directories = depset(transitive = [dep[CudaUnitInfo].directories for dep in _linked(ctx) if CudaUnitInfo in dep]),
+            declarations = depset(transitive = [dep[CudaUnitInfo].declarations for dep in _linked(ctx) if CudaUnitInfo in dep]),
+            declaration_files = depset(transitive = [dep[CudaUnitInfo].declaration_files for dep in _linked(ctx) if CudaUnitInfo in dep]),
         ),
     ]
 
@@ -315,7 +318,8 @@ fsla_extension = rule(
     fragments = ["cpp"],
     toolchains = use_cc_toolchain(),
     attrs = setting_attrs() | _SASS_GATE_ATTRS | VENV_ATTRS | {
-        "deps": attr.label_list(providers = [CcInfo], doc = "the units and the arm set"),
+        "deps": attr.label_list(providers = [CcInfo], cfg = tree_transition, doc = "the units that read neither the contract nor a selection header: the tree's own scope's, so the tree's own library and the distributed one link the same objects"),
+        "scoped_deps": attr.label_list(providers = [CcInfo], doc = "what the build's scope (`--//:distributed`) decides: the units that read the contract or a selection header, and each family's declarations and arm set"),
         "shared_libraries": attr.label_list(allow_files = [".so"], doc = "torch's libraries the extension links"),
         "torch": attr.string(mandatory = True, doc = "the lock's torch version (the committed bazel/flags.bzl's TORCH)"),
         "torch_cuda": attr.string(mandatory = True, doc = "the CUDA release the environment's torch was built for"),

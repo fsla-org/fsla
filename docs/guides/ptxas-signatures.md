@@ -15,8 +15,8 @@ the checker finds, so a kernel is measured while a rule is red; a refusal fails 
 reason or `undeclared`, the sites, the fix and fsla's note (`bazel/checker_guidance.json`). The rules, their counts and
 the one judgment (`warpline.declare.compare`) are warpline's; fsla's are the declarations, the notice ledger and the
 notes. Each architecture's manifest (`warpline-manifest/1`: every kernel's instructions, registers, stack, shared bytes,
-barriers, steps and loops, every rule's count and sites) is `//:static_manifest` (`//:static_manifest_stamped` for the
-stamped variant), data a store keeps beside a run. The same build checks closed-world rule 2: `cuobjdump --list-ptx`
+barriers, steps and loops, every rule's count and sites) is `//:static_manifest` (the tree's own library's: every arm, a
+kernel's stamped arm among them), data a store keeps beside a run. The same build checks closed-world rule 2: `cuobjdump --list-ptx`
 lists no PTX image. A unit's SASS as text is `bazel build //csrc/fsla:<unit>_sass`, so a SASS diff of two commits is two
 builds and `diff`.
 

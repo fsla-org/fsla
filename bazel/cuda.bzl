@@ -326,8 +326,53 @@ CudaArmUnitsInfo = provider(
         "sources": "the directory of the arms' sources, a file an arm",
         "argv": "a JSON file: nvcc's command line of every arm, but its source and its object",
         "reads": "depset: what an arm's compile reads but its source",
+        "deps": "CcInfo: what the arms compile against and link with, without the arms' own objects (`arm_subset` links a part of them)",
     },
 )
+
+def arm_subset(ctx, name, unit, rows, all_rows, script, python):
+    """THE DISTRIBUTED LIBRARY'S PART of an arm family's units (`unit`, a `cuda_arm_units` target of the tree's own scope): the files
+    of the arms `rows` names -- the distributed descriptors' rows -- out of the directories compiled for `all_rows`, every
+    descriptor's (bazel/arm_subset.py), so an arm is compiled once and each library links its own (docs/guides/build-graph.md#arms).
+    Returns the part's directories (`CudaUnitInfo.directories`' struct) and its CcInfo. The calling rule has the C++ toolchain."""
+    held = unit[CudaUnitInfo].directories.to_list()[0]
+    kinds = ("sources", "reports", "objects", "sass")
+    part = {kind: ctx.actions.declare_directory("%s.%s" % (name, kind)) for kind in kinds}
+    args = ctx.actions.args()
+    args.add(script)
+    args.add("--all-rows", all_rows)
+    args.add("--rows", rows)
+    args.add("--family", held.family)
+    for kind in kinds:
+        args.add("--directory", "%s=%s" % (getattr(held, kind).path, part[kind].path))
+    ctx.actions.run(
+        executable = python.files.to_list()[0],
+        arguments = [args],
+        inputs = python_inputs(python, [script, rows, all_rows] + [getattr(held, kind) for kind in kinds]),
+        outputs = part.values(),
+        mnemonic = "ArmSubset",
+        progress_message = "The distributed library's arms of %{label}",
+    )
+    cc_toolchain = find_cc_toolchain(ctx)
+    cc_features = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    deps = unit[CudaArmUnitsInfo].deps
+    linking, _ = cc_common.create_linking_context_from_compilation_outputs(
+        name = name,
+        actions = ctx.actions,
+        feature_configuration = cc_features,
+        cc_toolchain = cc_toolchain,
+        compilation_outputs = cc_common.create_compilation_outputs(objects = depset([part["objects"]]), pic_objects = depset([part["objects"]])),
+        alwayslink = True,
+        linking_contexts = [deps.linking_context],
+        disallow_dynamic_library = True,
+    )
+    directories = struct(family = held.family, sources = part["sources"], reports = part["reports"], objects = part["objects"], sass = part["sass"])
+    return directories, cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [deps])
 
 #: A FAMILY'S ARMS BY DYNAMIC ACTIONS (Blake, 2026-12-07): the matcher's rows (`//csrc/fsla:<family>_plan`) written as a directory of
 #: arm sources (bazel/arm_sources.py), then ONE COMPILE ACTION A FILE of it, declared once the directory exists
@@ -462,7 +507,7 @@ def _cuda_arm_units_impl(ctx):
             declarations = depset(),
             declaration_files = depset(),
         ),
-        CudaArmUnitsInfo(family = ctx.attr.family, sources = arms, argv = argv, reads = context.headers),
+        CudaArmUnitsInfo(family = ctx.attr.family, sources = arms, argv = argv, reads = context.headers, deps = merged),
         cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [merged]),
     ]
 
@@ -498,21 +543,14 @@ def cuda_arm_units(name, **kwargs):
     """A family's arm units from its rows file, each arm its own compile action (`_cuda_arm_units`), declared its size as a unit is."""
     _cuda_arm_units(name = name, exec_properties = _EXEC_PROPERTIES, **kwargs)
 
-def cuda_unit(name, declarations = [], stamped_declarations = None, **kwargs):
+def cuda_unit(name, declarations = [], **kwargs):
     """CUDA units; `declarations` (`declaration`) the
-    findings their kernels keep, which the library's SASS gate holds them to; `stamped_declarations`, where given, the whole list the
-    stamped variant (`--//:stamped`) is held to instead (its stamps change the compiler's code, docs/specs/measurement/stamps.md). The output group `sass` is the SASS of each of its units as text, by the
+    findings their kernels keep, which the library's SASS gate holds them to. The output group `sass` is the SASS of each of its units as text, by the
     graph's own disassembler (`_objs/<name>/<unit>.sass`, every architecture the build carries), which `unit_sass` (bazel/defs.bzl) names by unit.
 
     Each compile declares its size (`compile_size`): its architectures and its torch class, which is whether its deps' include roots
     hold torch's headers."""
-    shipped = [json.encode(d) for d in declarations]
-    if stamped_declarations != None:
-        shipped = select({
-            Label("//:stamped_build"): [json.encode(d) for d in stamped_declarations],
-            "//conditions:default": shipped,
-        })
-    _cuda_unit(name = name, declarations = shipped, exec_properties = _EXEC_PROPERTIES, **kwargs)
+    _cuda_unit(name = name, declarations = [json.encode(d) for d in declarations], exec_properties = _EXEC_PROPERTIES, **kwargs)
 
 
 def _cuda_unit_links_test_impl(ctx):

@@ -370,7 +370,7 @@ def _decode_descriptor(topology, d_v: int, group: int, order: tuple[int, ...], b
 
 @cache
 def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_heads: int, stateful: bool, order,
-                        device: int) -> Descriptor:
+                        device: int, stamp: int) -> Descriptor:
     return descriptor(
         kernel="prefill",
         device=device,
@@ -379,6 +379,8 @@ def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_head
         tokens=tokens,
         batch_heads=batch_heads,
         stateful=int(stateful),
+        #: the stamp level of the call's kernels: none on every call but a measurement's (docs/specs/measurement/stamps.md)
+        stamp=stamp,
         **level_facts("prefill", topology, tuple(topology.widths)),
         **order_facts("prefill", order),
     )

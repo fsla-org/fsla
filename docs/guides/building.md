@@ -28,9 +28,8 @@ bazel run //:wheels                                    # the two wheels of a cle
 ```
 
 A build's PARAMETERS are the graph's settings -- `--//:archs` and `--//:contract`
-([`build-graph.md`](build-graph.md#compile)), and the measurement-only switches `--//:stamped`
-([`stamps.md`](../specs/measurement/stamps.md)) and `--//:decode_eight_warps`
-([`decode.md`](../specs/kernels/decode.md#the-launch)), which the gate and the wheels refuse -- and everything about the MACHINE is the dev config.
+([`build-graph.md`](build-graph.md#compile)), `--//:distributed` (the wheels' library, [`build-graph.md`](build-graph.md#two-libraries)) and the measurement-only switch
+`--//:decode_eight_warps` ([`decode.md`](../specs/kernels/decode.md#the-launch)), which the gate and the wheels refuse -- and everything about the MACHINE is the dev config.
 `nvcc --threads` is each unit's number of `-gencode` targets, set by the compile rule (`bazel/cuda.bzl`), never by the
 machine: beyond the target count it buys nothing and multiplies the resident set, since the two parallelism axes multiply. Every compile
 declares its size, a cicc at the [ledger](#compile-ledger)'s peak and a CPU an architecture (`bazel/cuda.bzl`'s `compile_size`,
@@ -250,7 +249,8 @@ action image (the pinned devbox_base, fsla-devtools' `pins/devbox_base_pin.json`
 read-only key, and its session runs graph targets, so it holds the same `.bazel/bin/fsla_cu13/` a checkout's build writes and no
 copy carried to it. Owed: the remote cache the library is pulled from and its read-only key for the box; until they exist a machine without Bazel puts a copy of `.bazel/bin/fsla_cu13/` where its `PYTHONPATH` names a parent of it.
 
-**The wheels package the graph's library.** `bazel run //:wheels` refuses a tree with changes, then refuses the build unless its record names this
+**The wheels package the graph's distributed library** (`//:library_distributed`, the contract without the internal descriptors:
+[`build-graph.md`](build-graph.md#two-libraries)). `bazel run //:wheels` refuses a tree with changes, then refuses the build unless its record names this
 version and the toolchain and is no iteration build. It writes
 `dist/fsla-<v>-py3-none-any.whl` and `dist/fsla_cu13-<v>-cp310-abi3-linux_x86_64.whl`, byte-reproducible for a commit
 (fixed member order and timestamps). `bazel run //tools:wheels -- --check dist` installs them into a scratch venv over

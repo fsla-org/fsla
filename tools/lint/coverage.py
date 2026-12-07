@@ -18,7 +18,7 @@ the gaps nobody declared:
   `first_run` that is not a test tier of `tests/BUILD.bazel` (whose Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
 - an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
-  with), a `stamps` pointer to a kernel whose family's stamped declarations do not declare its stamps, and one they do
+  with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
   that the declaration does not point at.
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
@@ -76,12 +76,17 @@ SOURCES = "csrc/fsla/src"
 #: THE OBLIGATIONS A KERNEL LANDS WITH: no `owed` entry, a pointer or an exemption with its reason (warpline's setup, Blake
 #: 2026-11-29: "each kernel, not just lab kernels, should have warpline setup")
 NEVER_OWED = ("manifest", "stamps")
-#: THE STATIC MANIFEST's and THE STAMPED VARIANT's targets (BUILD.bazel), the pointers of `manifest` and `stamps`
+#: THE STATIC MANIFEST's target and THE TREE'S OWN LIBRARY (BUILD.bazel), the pointers of `manifest` and `stamps`: a kernel's
+#: stamped arm -- its arm at a stamp level above none, which an internal descriptor reaches
+#: (docs/specs/measurement/stamps.md) -- is linked by the tree's own library alone
 STATIC_MANIFEST = "//:static_manifest"
-STAMPED_VARIANT = "//:library_stamped"
-#: the rule of the checker a stamped kernel declares in its family's stamped declarations (warpline's `clock_read`: a mark
-#: reads the cycle counter and the global timer; the stamped variant's comparison, strict, requires what is declared)
+STAMPED_ARMS = "//:library"
+#: the rule of the checker a stamped kernel's family declares on its stamped arms (warpline's `clock_read`, selected on the
+#: key's stamp level: a mark reads the cycle counter and the global timer; the library's comparison, strict, requires what
+#: is declared)
 CLOCK_RULE = "clock_read"
+#: the key's field a stamped arm's declaration selects on
+STAMP_FIELD = "stamp"
 
 
 def measured(label: str, target: str, workspace: str = "") -> bool:
@@ -101,20 +106,27 @@ def root_target_exists(label: str) -> bool:
 
 
 def stamped_families(sources: Path | None = None) -> tuple[str, ...]:  #: reserved: tests
-    """The families whose kernel the stamped variant stamps: each whose `arms.bzl` declares the clock's reads among its
-    stamped declarations (`<FAMILY>_STAMPED_DECLARATIONS` holds an `arm_declaration("clock_read", ...)`), read by AST. There is
-    no list of stamped kernels: the declaration beside the kernel is the statement, and the stamped variant's SASS test
-    (`//:library_stamped_sass`, strict) holds the binary to it."""
+    """The families whose kernel has a stamped arm: each whose `arms.bzl` declares the clock's reads on its arms at a stamp
+    level (`<FAMILY>_DECLARATIONS` holds an `arm_declaration("clock_read", ..., where = {"stamp": [...]})`), read by AST. There
+    is no list of stamped kernels: the declaration beside the kernel is the statement, and the library's SASS test
+    (`//:library_sass`, strict) holds the stamped arm to it and every unstamped arm to none."""
     found = []
     for path in sorted((sources or ROOT / SOURCES).glob("*/arms.bzl")):
-        name = f"{path.parent.name.upper()}_STAMPED_DECLARATIONS"
+        name = f"{path.parent.name.upper()}_DECLARATIONS"
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
                 calls = [c for c in ast.walk(node.value) if isinstance(c, ast.Call)]
-                stated = [c for c in calls if getattr(c.func, "id", "") == "arm_declaration" and c.args]
-                if any(getattr(c.args[0], "value", None) == CLOCK_RULE for c in stated):
+                stated = [c for c in calls if getattr(c.func, "id", "") == "arm_declaration" and c.args
+                          and getattr(c.args[0], "value", None) == CLOCK_RULE]
+                if any(_selects_a_stamp_level(c) for c in stated):
                     found.append(path.parent.name)
     return tuple(found)
+
+
+def _selects_a_stamp_level(call: ast.Call) -> bool:
+    """An `arm_declaration` call whose `where` names the key's stamp level."""
+    where = next((k.value for k in call.keywords if k.arg == "where"), None)
+    return isinstance(where, ast.Dict) and any(getattr(key, "value", None) == STAMP_FIELD for key in where.keys)
 
 
 def line_of(text: str, kernel: str) -> int:
@@ -142,10 +154,10 @@ def findings() -> list[str]:
             out += _check(name, obligation, entry.get(obligation), at, rows, source[name].family)
         out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation"
                 for extra in sorted(set(entry) - set(obligations))]
-    pointed = {name for name, entry in declared.items() if entry.get("stamps") == STAMPED_VARIANT}
+    pointed = {name for name, entry in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()
-    out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose stamped declarations declare its stamps "
-            f"(`{CLOCK_RULE}`), that {REL} does not point at `{STAMPED_VARIANT}`"
+    out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose declarations declare its stamped arm's stamps "
+            f"(`{CLOCK_RULE}`), that {REL} does not point at `{STAMPED_ARMS}`"
             for name, k in sorted(source.items()) if k.family in stamped and name not in pointed]
     return out
 
@@ -246,14 +258,14 @@ def _setup(name: str, obligation: str, value, at: str, rows, family: str = "") -
         return [f"{at}: `{name}`'s manifest points at {value!r}, not `{STATIC_MANIFEST}` (BUILD.bazel)"]
 
     if obligation == "stamps":
-        if value != STAMPED_VARIANT or not root_target_exists(value):
-            return [f"{at}: `{name}`'s stamps point at {value!r}, not `{STAMPED_VARIANT}` (BUILD.bazel)"]
-        #: a stamped kernel's family declares its stamps' clock reads among its stamped declarations, and the stamped variant's
-        #: SASS test, strict, requires them in the binary
+        if value != STAMPED_ARMS or not root_target_exists(value):
+            return [f"{at}: `{name}`'s stamps point at {value!r}, not `{STAMPED_ARMS}` (BUILD.bazel)"]
+        #: a stamped kernel's family declares its stamps' clock reads on its arms at a stamp level, and the library's SASS
+        #: test, strict, requires them in the stamped arm
         if family in stamped_families():
             return []
-        return [f"{at}: `{name}`'s stamps point at the stamped variant, whose declarations do not declare its stamps (no "
-                f"`{CLOCK_RULE}` in its family's stamped declarations, {SOURCES}/{family}/arms.bzl)"]
+        return [f"{at}: `{name}`'s stamps point at the tree's own library, whose declarations declare no stamped arm of it "
+                f"(no `{CLOCK_RULE}` selected on `{STAMP_FIELD}` in its family's declarations, {SOURCES}/{family}/arms.bzl)"]
 
     if obligation == "time":
         if isinstance(value, str) and measured(value, "time"):

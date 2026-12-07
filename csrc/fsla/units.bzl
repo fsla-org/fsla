@@ -20,3 +20,12 @@ HAND_UNITS = [
     "src/common/select.cu",
     "src/common/sm_clock.cu",
 ]
+
+#: THE UNITS THE BUILD'S SCOPE DECIDES (`--//:distributed`, docs/guides/build-graph.md#arms): the hand units that read the contract
+#: (`plan/<kernel>/contract.h`) or an arm family's selection header -- a family's dispatch unit, the planner's environment unit --
+#: compiled once a scope and named by the library's `scoped_deps`; every other unit is compiled once and linked by the tree's own
+#: library and the distributed one. `tests/unit/test_scoped_units.py` holds this list, and the library's two lists, to the sources
+SCOPED_UNITS = [
+    "src/carry_plan/carry_plan.cu",
+    "src/common/plan/environment.cu",
+]

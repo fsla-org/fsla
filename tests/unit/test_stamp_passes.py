@@ -1,10 +1,10 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""A STAMPED CALL'S ROWS BOUND BEFORE ITS FIRST LAUNCH (docs/specs/measurement/stamps.md#bound-before-the-first-launch): the
-stamped variant binds a launch's rows with a copy on its stream (`common/stamp_rows.cuh`), so a call of several launches runs
+"""A STAMPED CALL'S ROWS BOUND BEFORE ITS FIRST LAUNCH (docs/specs/measurement/stamps.md#bound-before-the-first-launch): a
+stamped arm binds its launch's rows with a copy on its stream (`common/stamp_rows.cuh`), so a call of several launches runs
 its host halves twice (`fsla.ops._ext.call_passes`): the first pass binds every launch's rows and launches none, the second
 launches each on the rows the first bound. No stream operation of the call sits between two of its launches, and its dependent
-launches overlap as the shipped build's do.
+launches overlap as an unstamped call's do.
 
 No device: the composed prefill (`fsla.ops.prefill.prefill`) runs on CPU operands over a stand-in extension whose launch sites
 ask the library's own host half (`stamp_rows::reach`, `hold`, `play`, `done`, compiled into `tests/stamp_passes_probe`) what
@@ -52,8 +52,8 @@ class Probe:
 
 
 class Stamped:
-    """The stamped variant's extension as the call reaches it: its trace ops the probe's, and each launch site's answer what it
-    puts on the call's stream -- a copy of its rows' base (`copy`) and its launch (`launch`) -- in `stream`."""
+    """The tree's own library's extension as a stamped call reaches it: its trace ops the probe's, and each launch site's
+    answer what it puts on the call's stream -- a copy of its rows' base (`copy`) and its launch (`launch`) -- in `stream`."""
 
     def __init__(self, probe: Probe, stream: list):
         self.probe, self.stream = probe, stream
@@ -111,8 +111,9 @@ def _launch() -> PrefillLaunch:
     operands = PrefillOperands(routes=routes, values=values, masks=masks, density=density, decay=None, state_in=None,
                                state_out=None)
     workspace = PrefillWorkspace(buffer=torch.zeros(1, dtype=torch.uint8))
-    #: the stamped extension stands in for the ops, so the call's descriptor is only carried to them: its words are none
-    descriptor = Descriptor(kernel="prefill", device=-1, call=(), words=())
+    #: the stamped extension stands in for the ops, so the call's descriptor is only carried to them: its words are none,
+    #: and its stamp level, coarse, is what makes the call a stamped one
+    descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 1),), words=())
     return PrefillLaunch(descriptor=descriptor, operands=operands, workspace=workspace)
 
 
@@ -169,12 +170,17 @@ def test_a_launch_bound_outside_its_calls_passes_puts_a_copy_between_two_launche
     assert [entry[1] for entry in between_launches(stream) if entry[0] == "copy"] == ["intra_kernel"]
 
 
-def test_the_shipped_build_runs_a_call_once(monkeypatch):
-    """The shipped build has no trace ops: a call's passes are one."""
+def test_a_call_at_the_stamp_level_none_runs_once(monkeypatch):
+    """A call whose descriptor states no stamps runs one pass and asks the extension nothing: its arms bind no rows, in the
+    tree's own library (which has the trace ops) as in a wheel's (which has none)."""
     from fsla.ops import _ext
 
-    monkeypatch.setattr("fsla.ops._ext.extension", lambda: object())
-    assert len(list(_ext.call_passes())) == 1
+    def refused():
+        raise AssertionError("an unstamped call reaches no trace op")
+
+    monkeypatch.setattr("fsla.ops._ext.extension", refused)
+    unstamped = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
+    assert len(list(_ext.call_passes(unstamped))) == 1
 
 
 def test_a_held_call_refuses_what_would_move_or_drop_its_rows(probe):

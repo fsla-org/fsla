@@ -74,6 +74,13 @@ class Subject:
             raise ValueError(f"subject {self.name!r} prices level {self.level!r}; a subject prices one of {LEVELS}")
 
 
+def stamp_level(fx) -> int:
+    """THE CALL'S STAMP LEVEL (docs/specs/measurement/stamps.md), a kernel subject's descriptor's: 0, none, in a timing entry;
+    a stamped session's entry states its own (`fx["stamp_level"]`, bazel/measurements.bzl), which an internal descriptor
+    serves."""
+    return int(fx.get("stamp_level", 0))
+
+
 # ------------------------------------------------------------------ carry cells
 
 def prefill_op(fx) -> Launch:
@@ -130,7 +137,8 @@ def carry(fx) -> Launch:
     drawn = realize(spec)
     routes, values, masks, density = bundle_of(spec, drawn)
     if spec.state == "none":
-        call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density))
+        call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                            stamp=stamp_level(fx)))
 
         def run():
             return carry_op(routes, values, masks, density, call)
@@ -143,7 +151,8 @@ def carry(fx) -> Launch:
         seed(state, drawn.entry.to(values.device))
     plane = state._plane
     entry = plane.clone()
-    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state))
+    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
+                                        stamp=stamp_level(fx)))
 
     def run_stateful():
         return carry_op(routes, values, masks, density, call, state_in=plane, state_out=plane)
@@ -173,7 +182,8 @@ def carry_plan(fx) -> Launch:
     share = max((n for n in (8, 16, 32, 64) if values.shape[-1] % n == 0), default=0)
     inner = level_order(routes.topology)[-1]
     widths = [int(w) for w in spec.routing.topology]
-    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density))
+    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                        stamp=stamp_level(fx)))
     workspace = plan_carry(masks, density, widths, heads, routes.tokens, inner, share, call)
     tensors, slots, _ = present_masks(masks)
     launch, words = extension().carry_plan, list(call.words)
@@ -196,7 +206,8 @@ def intra(fx) -> Launch:
     from measure.cells import realize
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
-    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density))
+    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                        stamp=stamp_level(fx)))
     stored = pad_v(values, stored_width(int(values.shape[-1]))).contiguous()
     B, T, H = routes.batch, routes.tokens, routes.heads
     num = torch.zeros((B, T, H, stored.shape[-1]), dtype=torch.float32, device=values.device)

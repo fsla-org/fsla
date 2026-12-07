@@ -26,8 +26,12 @@ filegroup(
         "kernels/*/descriptors/*.json",
         "kernels/*/descriptors/dev/*.json",
     ]) + glob(
-        #: the owed descriptors, the contract not yet served: none while every kernel serves its whole contract
-        ["kernels/*/descriptors/owed/*.json"],
+        #: the owed descriptors, the contract not yet served: none while every kernel serves its whole contract; and the internal
+        #: ones, the calls the tree builds for its own measurements (docs/specs/platform/contract.md)
+        [
+            "kernels/*/descriptors/owed/*.json",
+            "kernels/*/descriptors/internal/*.json",
+        ],
         allow_empty = True,
     ),
 )
@@ -64,6 +68,8 @@ KERNELS = [path.split("/")[1] for path in glob(["kernels/*/schema.json"])]
 
 #: THE CONTRACT of a kernel whose descriptors an arm family's matcher reads (`CONTRACT_KERNELS`), read by the arm generator: every context the build's
 #: contract holds, a line each (`registry.contexts_text`); `--//:contract` names a narrowed one
+#: IN ONE OF TWO SCOPES (docs/guides/build-graph.md#arms): the tree's own (the built descriptors and the internal ones), and under `--//:distributed`
+#: the distributed library's (the built descriptors alone)
 [contract_output(
     name = "%s_contexts" % kernel,
     out = "%s_contexts.txt" % kernel,

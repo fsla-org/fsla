@@ -30,6 +30,9 @@ class PrefillContext:
     """One segment's RAW inputs -- everything before a single fact is found.
 
     `state` is the facade's :class:`~fsla.FSLAState`, which owns its own plane, or ``None`` for a stateless call.
+    `stamp` is the call's stamp level, a fact of its descriptor (docs/specs/measurement/stamps.md): 0, none, on every call
+    but a measurement's stamped session, whose level an internal descriptor states -- a library that holds none (a wheel's)
+    refuses a call above none as outside its contract.
     """
 
     routes: Any
@@ -38,6 +41,7 @@ class PrefillContext:
     density: Any
     decay: Any = None
     state: Any = None
+    stamp: int = 0
 
 
 def backing(state, routes, d_v):
@@ -65,7 +69,7 @@ def launch(descriptor, workspace, routes, values, masks, density, decay, state_i
 
 def descriptor_of(ctx: PrefillContext):
     """THE CALL'S DESCRIPTOR, from what the call is handed: the declaration and the bundles' extents, the caller's value
-    width ``d_v``, whether a decay is handed, whether a state is handed, and the operands' device.
+    width ``d_v``, whether a decay is handed, whether a state is handed, its stamp level, and the operands' device.
     Memoized by the call and the device (:func:`fsla.ops.produce._prefill_descriptor`). The device refusal is
     `fsla.ops._ext.device_index`'s and the unbuilt-kernel refusal the owed descriptor's, both when the descriptor is
     made."""
@@ -77,7 +81,7 @@ def descriptor_of(ctx: PrefillContext):
     order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
     return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), ctx.decay is not None,
                                routes.tokens, routes.batch * routes.heads, ctx.state is not None, order,
-                               device_index(routes.device))
+                               device_index(routes.device), ctx.stamp)
 
 
 def validate_context(ctx: PrefillContext) -> None:

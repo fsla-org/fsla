@@ -272,6 +272,16 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_arm_subset",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:arm_subset.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
     name = "test_verdicts",
     data = [
         "//:pyproject.toml",
@@ -1539,6 +1549,19 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_scoped_units",
+    data = [
+        "//:BUILD.bazel",
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//csrc/fsla:fsla_api.cpp",
+        "//csrc/fsla:units.bzl",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
     name = "test_units_list",
     data = [
         "//:pyproject.toml",
@@ -1707,6 +1730,7 @@ test_suite(
         ":test_api_contract",
         ":test_api_registration",
         ":test_arm_family",
+        ":test_arm_subset",
         ":test_arm_switch",
         ":test_arm_units_generated",
         ":test_bank_model",
@@ -1781,6 +1805,7 @@ test_suite(
         ":test_state_view",
         ":test_stored_vjp",
         ":test_structure_switch",
+        ":test_scoped_units",
         ":test_toolchains",
         ":test_topology_padding",
         ":test_units_list",

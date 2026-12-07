@@ -55,8 +55,8 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
   its rules computes; a tool that reads compiled code through it is a run target (bazel/defs.bzl's `checker_run`: `bazel run
   //tools:life_ranges`, `sass_bodies`) handed the directory of the `warpline` Python package as
   `FSLA_WARPLINE_PYTHON` (the CPU test tier and `unit_cuda` carry the same target as data). The stamp's headers
-  (`@warpline//:stamp`) are the library's stamped variant's compile dependencies, compile-time only: the shipped build carries
-  nothing of warpline. The front door
+  (`@warpline//:stamp`) are a stamped arm's compile dependencies, compile-time only: an unstamped arm, and so the distributed
+  library, carries nothing of warpline. The front door
   overrides only fsla-devtools' pin with a local checkout; warpline is always the pinned commit.
 - THE SHARED MACHINERY IS FSLA-DEVTOOLS' MODULE: its environment extension and generic rules (`tree_test`,
   `checkout_test`, `tool_test`, `tool_run`, `tree_part`, `pytest_tier`, `device_lane`, from its one public file
@@ -181,6 +181,23 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `tests/unit/test_arm_family.py` reading what it made. `ARM_FAMILIES` is the one list of shipped families (the planning launch's alone: no other kernel is built): the build's
   parameters, record and gates are made for each name in it, so a family joins by being named there and declared beside its
   kernel with `built` left true.
+- <a id="two-libraries"></a>TWO LIBRARIES, ONE BUILD OF EVERY ARM. `//:library` is THE TREE'S OWN: its contract holds every
+  descriptor, the INTERNAL ones among them (`hardware/kernels/<kernel>/descriptors/internal/`: the calls the tree builds for its own
+  measurements, [`contract.md`](../specs/platform/contract.md)), so it links every arm, a kernel's stamped arm among them
+  ([`stamps.md`](../specs/measurement/stamps.md)); the tests, the lints and the measurements use it. `//:library_distributed` is
+  THE DISTRIBUTED LIBRARY, what the wheels package: `//:library` under `--//:distributed` (`bazel/private/contract.bzl`'s
+  `distributed_library`), whose contract is the built descriptors alone. Nothing is compiled twice that need not be. The library
+  names its units on two lists: `deps`, the units that read neither the contract (`plan/<kernel>/contract.h`) nor a selection
+  header, taken through a transition that resets the flag (`bazel/private/common.bzl`'s `tree_transition`), so both libraries
+  link the one action's object; and `scoped_deps`, the units that read one -- a family's dispatch unit, the planner's environment
+  unit (`csrc/fsla/units.bzl`'s `SCOPED_UNITS`) -- with each family's declarations and arm set, made once a scope, and the
+  stamped arms' operators (`//csrc/fsla:trace_registration`), which the tree's own library alone links. An arm is compiled once,
+  from every descriptor's rows; under the flag `<family>_arm_set` hands the link THE PART of each directory its own rows name
+  (`bazel/cuda.bzl`'s `arm_subset`, `bazel/arm_subset.py`: the files of those arms, under the names the tree's library gave
+  them). An arm reaches its dispatch unit by its template arguments, never by its index, so the distributed selection header
+  numbers its own rows. `tests/unit/test_scoped_units.py` derives the scoped units from the sources and holds the two lists to
+  them: a unit on the wrong list is a distributed library that carries the tree's contract or names an arm it does not link.
+  Each library has its own checks (`library_checks`), and its build record says which it is (`distributed`).
 - `--threads` IS THE UNIT'S ARCHITECTURE COUNT (`bazel/cuda.bzl`): nvcc runs one cicc a `-gencode` target, so more buys
   nothing; it is the build's and never the machine's, so no compile is keyed by a machine. The machine's
   `host.nvcc_threads` is read only for an older commit a bundle builds by its own pins; a compile's CPUs are its
@@ -197,22 +214,23 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
 
 ## <a id="gates"></a>The library's checks
 
-NONE OF THE LIBRARY'S CHECKS IS AN ACTION OF ITS BUILD (Blake, 2026-12-07): `//:library`, the stamped variant and each measurement
+NONE OF THE LIBRARY'S CHECKS IS AN ACTION OF ITS BUILD (Blake, 2026-12-07): `//:library`, the distributed library and each measurement
 switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red. Each check is an ordinary
 test (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own configuration), a refusal a
 test's failure named for its rule, and `bazel test --config=gate //...`, which the merge queue runs, holds every one: nothing
 lands on a red check. The census is not among them: it is a report, on demand ([below](#census)).
 
-- `//:library_sass` (and `//:library_stamped_sass`, each variant's), WARPLINE'S COMPARISON (`docs/guides/ptxas-signatures.md`), once a built
+- `//:library_sass` (and `//:library_distributed_sass`, each library's), WARPLINE'S COMPARISON (`docs/guides/ptxas-signatures.md`), once a built
   architecture (`<library>_sass_sm_<arch>`, `@warpline//:defs.bzl`'s `warpline_compare_test`): the library's static manifest against
   the architecture's declarations ([above](#declarations)). THE MANIFEST IS THE BUILD'S (`bazel/private/extension.bzl`'s
   `_static_manifests`: `warpline_check_actions`), read a unit at a time with the graph's `cuobjdump`,
   `nvdisasm` and `cu++filt` (`@cuda_tools`, the pinned toolkit) -- each unit's compiled object an action of its own, an arm family's
   directory a manifest a file, the units in parallel and an edit to one unit re-reading that unit alone --, every function of
   each unit and the unit's own ptxas notices, merged into the library's (`warpline merge-manifests`, `//:static_manifest`). THE
-  CLOCK RULE is one of the checker's (`clock_read`, [`measurement/stamps.md`](../specs/measurement/stamps.md)): a shipped kernel
-  reads no clock but the instrument's, declared beside it, and a stamped variant's kernel declares its stamps' reads among its
-  family's stamped declarations, which the comparison, strict, requires in the binary. There is no list of stamped kernels.
+  CLOCK RULE is one of the checker's (`clock_read`, [`measurement/stamps.md`](../specs/measurement/stamps.md)): an unstamped arm
+  reads no clock (none but the instrument's, declared beside it), and a kernel's family declares its stamps' reads on its arms at
+  a stamp level (`where = {"stamp": [...]}`), which the comparison, strict, requires in the stamped arm. There is no list of
+  stamped kernels.
 - THREE CAPTURED VERDICTS, each a test that reads it (`bazel/verdicts.py`): the library's rule runs the check as an action
   whose one output is its text and its exit status (`_captured`), built only for its test and cached with the library.
   - `//:library_closed_world`: closed-world rule 2, a PTX image refused in any unit

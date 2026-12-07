@@ -10,8 +10,10 @@ applies-to:
 A kernel is a thing with compiled arms; its DESCRIPTORS describe the public contract that enters those arms, and its
 MATCHERS map that contract to arms. The registry is one shared table of the device's facts (`hardware/schema.json`,
 `hardware/parts/device/`) and, beside it, a registry a kernel under `hardware/kernels/<kernel>/`: its `schema.json` (the
-kernel's CALL facts), its `parts/` and its `descriptors/` (with `dev/`, the declared narrowed contracts, and `owed/`, a
-descriptor that exists before its arm and is refused by name as not built). A fact belongs to the device table or to a
+kernel's CALL facts), its `parts/` and its `descriptors/` (with `dev/`, the declared narrowed contracts, `owed/`, a
+descriptor that exists before its arm and is refused by name as not built, and `internal/`, a call the tree builds for its own
+measurements and never distributes: it is in the contract of the tree's own library and in no wheel's,
+[`build-graph.md`](../../guides/build-graph.md#two-libraries)). A fact belongs to the device table or to a
 kernel, never both; `hardware/registry.py` refuses a malformed schema. A kernel's context holds the device's facts and then
 its call facts, and `emit.py --kernel <k>` generates the kernel's `Facts` class its launch function is written over. The
 build refuses a contract context no arm serves (`//csrc/fsla:arms_gen`), so a run-time refusal means one thing: the caller's

@@ -158,7 +158,7 @@ arm_rows(
     ],
 ) for variant in ["built", "empty"]]
 
-#: the stamped variant's host half of a launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device
+#: a stamped arm's host half of its launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device
 #: (tests/unit/test_stamp_passes.py)
 cc_binary(
     name = "stamp_passes_probe",

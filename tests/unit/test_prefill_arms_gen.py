@@ -25,9 +25,10 @@ from hardware import registry  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "arms_gen"
 
-#: every arm the prefill's descriptors reach, a family each, in canonical order
+#: every arm the prefill's DISTRIBUTED descriptors reach, a family each, in canonical order (the planning launch's at the
+#: stamp level none: a level above it is an internal descriptor's, docs/specs/measurement/stamps.md)
 REACHED = {
-    "carry_plan": [[levels] for levels in (1, 2, 3, 4)],
+    "carry_plan": [[levels, 0] for levels in (1, 2, 3, 4)],
     "carry": [[levels, share, 1024, state] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
     "intra": [[channels, 1024] for channels in (32, 64, 96, 128)],
     "readout": [[levels] for levels in (1, 2, 3, 4)],
@@ -62,8 +63,16 @@ def test_each_familys_matcher_over_the_prefill_contract_reaches_its_arms_and_the
                     "--sample", "64", "--seed", "7")
     assert run.returncode == 0, run.stderr
     assert json.loads((out / f"{family}_arm_rows.json").read_text())["arms"] == REACHED[family]
+    #: the graph's rows are the tree's own: every descriptor's, the internal ones among them, of which the distributed
+    #: descriptors' arms are a part (the distributed library links that part, bazel/arm_subset.py)
+    (tmp_path / "own").mkdir()
+    own = registry.contexts("prefill", internal=True)
+    run, out = _run(registry.contexts_text("prefill", own), tmp_path / "own", "--family", family, "--sample", "64",
+                    "--seed", "7")
+    assert run.returncode == 0, run.stderr
     graph = json.loads((ROOT / "csrc" / "fsla" / f"{family}_plan" / f"{family}_arm_rows.json").read_text())
-    assert graph["family"] == family and graph["arms"] == REACHED[family]
+    assert graph["family"] == family and graph["arms"] == json.loads((out / f"{family}_arm_rows.json").read_text())["arms"]
+    assert all(row in graph["arms"] for row in REACHED[family])
 
 
 def test_the_carry_reaches_the_share_of_32_only_from_a_value_width_up_to_32():
@@ -74,6 +83,9 @@ def test_the_carry_reaches_the_share_of_32_only_from_a_value_width_up_to_32():
         descriptor, _, d_v = context.partition(" d_v=")  # the one width of the base part (64) is no alternative
         d_v = d_v or "64"
         shares[(descriptor, int(d_v))] = {int(share) for share in re.findall(r"share=(\d+)", line)}
+    #: the distributed descriptors' contexts: the record is the tree's own, the internal descriptors' among them
+    internal = set(registry.descriptors(kernel="prefill", folder=registry.INTERNAL))
+    shares = {key: reached for key, reached in shares.items() if key[0] not in internal}
     assert len(shares) == 64
     for (descriptor, d_v), reached in shares.items():
         assert reached == ({32} if d_v <= 32 else {64}), (descriptor, d_v, reached)

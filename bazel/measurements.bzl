@@ -7,10 +7,12 @@ level, served where a lock is), `.clocks` building them all.
 
 `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools'
 harness over a timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action):
-`inspect.plain` (the shipped build profiled: its source page in the kernel's regions, its time-sampled series),
-`inspect.coarse` (the coarse-stamped build's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
-build outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
-(their affinity key)."""
+`inspect.plain` (the unstamped arm profiled: its source page in the kernel's regions, its time-sampled series),
+`inspect.coarse` (the coarse-stamped arm's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
+arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
+(their affinity key). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
+asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
+docs/specs/measurement/stamps.md), never for another binary."""
 
 load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
 load("@fsla_env//:flags.bzl", "VENV")
@@ -40,7 +42,8 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
     Args:
       arm: the kernel's timing subject (`measure/subjects.py`), its timing entry `//measure:<arm>_<cell>`.
       cell: the central cell it is measured on.
-      kernel: the kernel's name as the profiler prints it, `:inspect`'s place.
+      kernel: the kernel's name as the profiler prints it, `:inspect`'s place, with `@stamp@` for its stamp level's template
+        argument: 0 in the plain session, 1 (coarse) in the stamped ones.
       regions: the kernel's regions file (`warpline-regions/1`), which `:inspect` groups its samples by.
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
@@ -50,13 +53,13 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
     entry = "//measure:%s_%s" % (arm, cell)
     library_lines(name = "lines", library = "//:library")
 
-    #: THE STAMPED TWIN ENTRY: the timing entry on the stamped build's bundle, the build the stamped sessions run
+    #: THE STAMPED TWIN ENTRY: the timing entry at the stamp level coarse, the arm the stamped sessions run
     devtools_timing_entry(
         name = "entry_stamped",
-        bundle = "//measure:bundle_stamped",
+        bundle = "//measure:bundle",
         cells = ["@fsla_cells//:" + cell],
         executor = "measure.provider:timed",
-        params = {"arm": arm, "stamped": True},
+        params = {"arm": arm, "stamp_level": 1},
         tags = ["manual"],
     )
     for clock in clocks:
@@ -74,7 +77,6 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
         common = {
             "affinity": "%s:inspect%s" % (native.package_name(), suffix),
             "clock_mhz": clock,
-            "kernel": kernel,
             "reps": reps,
             "tags": ["manual"],
             "venv": VENV,
@@ -82,6 +84,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
         warpline_session(
             name = "inspect%s.plain" % suffix,
             entry = entry,
+            kernel = kernel.replace("@stamp@", "0"),
             launch = 0,
             lines = ":lines",
             ncu = NCU,
@@ -94,6 +97,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
         warpline_session(
             name = "inspect%s.coarse" % suffix,
             entry = ":entry_stamped",
+            kernel = kernel.replace("@stamp@", "1"),
             ncu = NCU,
             needs = INSPECT_NEEDS + locked,
             profile = [SAMPLED],
@@ -104,6 +108,7 @@ def kernel_measurements(arm, cell, kernel, regions, work, clocks = [None], owed 
             name = "inspect%s.coarse_bare" % suffix,
             entry = ":entry_stamped",
             flush = True,
+            kernel = kernel.replace("@stamp@", "1"),
             needs = TIME_NEEDS + locked,
             stamps = True,
             **common

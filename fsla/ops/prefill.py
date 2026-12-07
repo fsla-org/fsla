@@ -18,9 +18,9 @@ docs/specs/kernels/intra.md#same-plane). It reads nothing the carry writes; 4. T
 (:func:`fsla.ops.readout.readout`, docs/specs/kernels/intra.md#readout), after both in the stream's order: ``y`` in bf16
 from the planes.
 
-The planes and the workspace are zeroed and ``y`` made before the first launch. The stamped variant runs the launches'
-host halves twice (:func:`fsla.ops._ext.call_passes`): every launch's stamp rows are bound before the first launch, so
-nothing sits between them there either.
+The planes and the workspace are zeroed and ``y`` made before the first launch. A stamped call (its descriptor's stamp
+level above none) runs the launches' host halves twice (:func:`fsla.ops._ext.call_passes`): every launch's stamp rows
+are bound before the first launch, so nothing sits between them there either.
 
 THE UNITS. Every kernel leaves each token's READER FACTOR ``r`` (its read levels' scales,
 :func:`fsla.ops.readout.reader_factor`) out of its sums, and the readout applies it once: ``y = num / (den + eps / r)``
@@ -60,7 +60,7 @@ def prefill(launch) -> torch.Tensor:
     routes = ops.routes
     y = torch.empty((routes.batch, routes.tokens, routes.heads, ops.values.shape[-1]), dtype=torch.bfloat16,
                     device=ops.values.device)
-    for _ in call_passes():
+    for _ in call_passes(launch.descriptor):
         num, den = carry(routes, ops.values, ops.masks, ops.density, launch.descriptor, state_in=ops.state_in,
                          state_out=ops.state_out, workspace=launch.workspace.buffer)
         intra(routes, ops.values, num, den, launch.descriptor, dependent=True)

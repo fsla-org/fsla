@@ -29,7 +29,7 @@ HOPPER = registry.device_point()
 def _launch(widths: list[int], tokens: int = 65536, **override):
     """The tool's run on a prefill call of the given levels' width bits, every other fact lawful."""
     levels = len(widths)
-    facts = {"d_v": 64, "decay": 0, "tokens": tokens, "batch_heads": 1, "stateful": 0, "levels": levels}
+    facts = {"d_v": 64, "decay": 0, "tokens": tokens, "batch_heads": 1, "stateful": 0, "levels": levels, "stamp": 0}
     for k in range(1, 5):
         facts[f"width_bits_{k}"] = widths[k - 1] if k <= levels else 0
         facts[f"stored_level_{k}"] = k if k <= levels else 0

@@ -6,7 +6,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
 load("//bazel:defs.bzl", "census_test", "committed_file", "include_root", "fsla_headers", "tool_test", "tree_part", "tree_test", "unit_lint_test", "unit_sass", "with_contract")
 load("//csrc/fsla/src/carry:arms.bzl", "CARRY_KEY")
-load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_DECLARATIONS", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY", "CARRY_PLAN_STAMPED_DECLARATIONS")
+load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_DECLARATIONS", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode:arms.bzl", "DECODE_KEY")
 load("//csrc/fsla/src/produce:arms.bzl", "PRODUCE_KEY")
 load("//csrc/fsla/src/intra:arms.bzl", "INTRA_KEY")
@@ -53,7 +53,7 @@ include_root(
     ],
     deps = [
         ":hardware",
-        ":trace_switch",
+        ":stamp_headers",
     ],
 )
 
@@ -82,15 +82,10 @@ cc_library(
     includes = ["stamp"],
 )
 
-#: THE STAMPED VARIANT'S SWITCH (`--//:stamped`, the root package's flag): every unit compiles with `FSLA_STAMPED` 1 or 0, which
-#: each kernel's `#if FSLA_STAMPED` turns into its warpline stamps (launch edges, regions) or into nothing, and warpline's in-kernel and host
-#: headers they are written with (docs/specs/measurement/stamps.md)
+#: WARPLINE'S STAMP HEADERS, in-kernel and host, which a kernel's stamped arm is written with (an arm at a stamp level above none, the
+#: call's descriptor's `stamp`: docs/specs/measurement/stamps.md); no build switch, an unstamped arm instantiates none of it
 cc_library(
-    name = "trace_switch",
-    defines = select({
-        "//:stamped_build": ["FSLA_STAMPED=1"],
-        "//conditions:default": ["FSLA_STAMPED=0"],
-    }),
+    name = "stamp_headers",
     deps = [
         "@warpline//:host",
         "@warpline//:stamp",
@@ -189,7 +184,6 @@ arm_family(
     includer = "csrc/fsla/src/carry_plan/carry_plan.cu",
     kernel = CARRY_PLAN_KERNEL,
     key = CARRY_PLAN_KEY,
-    stamped_declarations = CARRY_PLAN_STAMPED_DECLARATIONS,
     unit = {
         "arm_header": "carry_plan/carry_plan_arm.cuh",
         "copts": NVCC_FLAGS,
@@ -253,6 +247,16 @@ arm_family(
 cc_library(
     name = "registration",
     srcs = ["fsla_api.cpp"],
+    alwayslink = True,
+    copts = HOST_CXX_FLAGS,
+    deps = UNIT_DEPS + ["//bazel:cuda_headers"],
+)
+
+#: THE STAMPED ARMS' OPERATORS (`fsla_trace_*`: a stamped arm's rows, its held call's passes, its records), a fragment of the registration's
+#: namespace: the tree's own library links it, the distributed library -- no stamped arm -- does not (docs/guides/build-graph.md#two-libraries)
+cc_library(
+    name = "trace_registration",
+    srcs = ["trace_api.cpp"],
     alwayslink = True,
     copts = HOST_CXX_FLAGS,
     deps = UNIT_DEPS + ["//bazel:cuda_headers"],

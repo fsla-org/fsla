@@ -19,7 +19,7 @@ namespace host {
 
 using detail::kThreads;
 
-template <int LEVELS>
+template <int LEVELS, int STAMP>
 cudaError_t launch_arm(const Card& card, const detail::Args& a, const std::uint8_t* density,
                        std::uint8_t* workspace, cudaStream_t stream) {
   cudaError_t done = cudaErrorInvalidDeviceFunction;
@@ -27,15 +27,19 @@ cudaError_t launch_arm(const Card& card, const detail::Args& a, const std::uint8
     constexpr ::fsla::arch::Build kB = decltype(b)::build;
     if constexpr (in_image(kB)) {
       using Bt = ::fsla::arch::BuildTag<kB>;
-      const auto kernel = detail::carry_plan_kernel<Bt, LEVELS>;
+      const auto kernel = detail::carry_plan_kernel<Bt, LEVELS, STAMP>;
       const int bytes = detail::reserved_bytes<Bt>();
       const cudaError_t set =
           cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
       done = set;
       if (done != cudaSuccess) return;
-      if (!stamp_rows::bind(stream, "carry_plan_kernel", dim3(static_cast<unsigned>(1 + a.writers)),
-                            detail::kThreads, detail::kStampCap))
-        return;
+      //: a stamped arm's rows, bound before it (or before its held call's first launch, which is then not this one)
+      if constexpr (STAMP > 0) {
+        if (!stamp_rows::bind(stream, "carry_plan_kernel",
+                              dim3(static_cast<unsigned>(1 + a.writers)), detail::kThreads,
+                              detail::kStampCap))
+          return;
+      }
       cudaLaunchAttribute attribute{};
       attribute.id = cudaLaunchAttributeCooperative;
       attribute.val.cooperative = 1;
@@ -56,7 +60,7 @@ cudaError_t launch_arm(const Card& card, const detail::Args& a, const std::uint8
 }  // namespace carry_plan
 }  // namespace fsla
 
-#define FSLA_CARRY_PLAN_ARM_DEFINE(I, LEVELS)                                                  \
-  template cudaError_t fsla::carry_plan::host::launch_arm<LEVELS>(                             \
+#define FSLA_CARRY_PLAN_ARM_DEFINE(I, LEVELS, STAMP)                                           \
+  template cudaError_t fsla::carry_plan::host::launch_arm<LEVELS, STAMP>(                      \
       const ::fsla::Card&, const ::fsla::carry_plan::detail::Args&, const std::uint8_t*,      \
       std::uint8_t*, cudaStream_t);

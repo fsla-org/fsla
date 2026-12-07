@@ -11,23 +11,25 @@ the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.
 
 A composed kernel is read by its TIMELINE -- each warp's instructions on its multiprocessor's clock, what each waits on
 and what releases it, the roles beside one another -- stepped through like a debugger. It is warpline's trace: each
-warp's stamps through the kernel's tracer, compiled in by the stamped variant alone, recorded by the kernel's `:inspect`
+warp's stamps through the kernel's tracer, compiled into the kernel's stamped arm alone, recorded by the kernel's `:inspect`
 stamped runs and read with warpline's `path`, `window` and `rates`. A floor is quoted from warpline's floor of the
 kernel's declared work ([floors](floors.md)); a per-unit bound says what no form can beat, not what a form reaches.
 
-## 1. Stamp, behind the compile switch
+## 1. Stamp, at a stamp level
 
-The library is compiled twice from one source: the shipped build, and the STAMPED VARIANT (`--//:stamped`), warpline's
-stamps compiled in where the switch is on and to nothing where it is off. The switch is the build's, never a run-time
-flag, so the shipped build's SASS is the plain twin's, its clock gate refuses any clock read in it, and the stamped
-variant's cost is read beside it. A stamped kernel marks every warp's launch entry and exit at fixed slots of its row; a
-component's own region is further stamps in the same variant.
+A kernel takes its STAMP LEVEL as a template argument, a field of its arm key ([`stamps.md`](../specs/measurement/stamps.md)):
+warpline's stamps are compiled into its arms above none and to nothing in its arm at none, one source. The level is the
+call's descriptor's, never a run-time flag and no build switch, so the unstamped arm's SASS is the plain twin's, the
+library's clock rule refuses any clock read in it, and the stamped arm's cost is read beside it in the same library. Only an
+internal descriptor states a level above none, so the tree's own library links a kernel's stamped arm and a wheel links
+none. A stamped arm marks every warp's launch entry and exit at fixed slots of its row; a component's own region is
+further stamps at the same or a finer level.
 
 ## 2. Check statically, in the gate
 
-Every build of the library checks it: warpline's check runs on the linked library, both variants, each against its own
+Every build of the library checks it: warpline's check runs on the linked library, every arm against its family's
 declarations ([ptxas signatures](ptxas-signatures.md)), and writes the STATIC MANIFEST of what it judged
-(`//:static_manifest`, `//:static_manifest_stamped`). The gate builds them with no device: a commit that breaks a
+(`//:static_manifest`). The gate builds them with no device: a commit that breaks a
 kernel's static checks is refused there.
 
 ## 3. Price from SASS
@@ -43,7 +45,7 @@ region where its stamps are.
 
 The device runs are the kernel's measurements next to it ([floors](floors.md#a-kernels-measurements)): `bazel build
 //csrc/fsla/src/<kernel>:time` times it (each call's GPU time and its kernels' windows; `:time.store` stores the time),
-`bazel build //csrc/fsla/src/<kernel>:inspect` runs the shipped build profiled and the stamped variant, the call's reps back
+`bazel build //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
 to back, overlapped into one view, on a platform its needs route it to; `python -m warpline summary` reads a stamped launch's
 record. The time is read against the kernel's FLOOR: warpline's floor of the kernel's work function at the time's clock
 (`:floor`, `kernel_time_floor`).
