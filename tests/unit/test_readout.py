@@ -81,7 +81,8 @@ def test_a_token_that_reads_nothing_reads_zero():
 
 def test_the_arms_are_the_levels():
     arms = (SRC / "arms.bzl").read_text()
-    assert 'READOUT_KEY = ("levels",)' in arms and 'READOUT_DOMAINS = {"levels": [1, 2, 3, 4]}' in arms
+    rows = json.loads((ROOT / "csrc" / "fsla" / "readout_plan" / "readout_arm_rows.json").read_text())
+    assert 'READOUT_KEY = ("levels",)' in arms and rows["key"] == ["levels"] and rows["arms"] == [[1], [2], [3], [4]]
 
 
 def _cell(name: str = "carry-alt-k4-256x256-T65536") -> dict:

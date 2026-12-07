@@ -7,6 +7,7 @@ load("@fsla_devtools//bazel:defs.bzl", "PythonStdlibInfo", "python_inputs")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
+load("//bazel:cuda.bzl", "CudaArmUnitsInfo")
 load(":common.bzl", "cuda_settings")
 
 #: THE UNIT LINTS (docs/guides/build-graph.md#checks): clang-tidy's device and host profiles and the host warnings, each read
@@ -54,6 +55,73 @@ _COMPILES = ("CudaCompile", "CppCompile")
 #: so the lints read exactly the units the library links
 _CARRIERS = ("deps", "units")
 
+def _lint_each_arm(template_ctx, *, input_directories, output_directories, tools, additional_inputs, additional_params):
+    """An arm unit's clang command and its device verdict, as a unit's (`_unit_lints_impl`): an arm family's compiles are declared
+    when the build runs (bazel/cuda.bzl's `cuda_arm_units`), so the aspect finds none among the target's actions and declares
+    each arm's lint the same way, from the directory of its sources."""
+    for src in input_directories["arms"].children:
+        stem = src.basename.removesuffix(".cu")
+        command = template_ctx.declare_file(stem + ".command.json", directory = output_directories["commands"])
+        made = template_ctx.args()
+        made.add(additional_inputs["tool"])
+        made.add("command")
+        made.add("--argv", additional_inputs["argv"])
+        made.add("--source", src)
+        made.add("--arch", additional_params["arch"])
+        made.add("--cuda-root", additional_params["cuda_root"])
+        made.add("--out", command)
+        template_ctx.run(
+            executable = tools["python"],
+            arguments = [made],
+            inputs = additional_inputs["command"],
+            outputs = [command],
+        )
+        verdict = template_ctx.declare_file(stem + ".tidy.json", directory = output_directories["verdicts"])
+        tidy = template_ctx.args()
+        tidy.add(additional_inputs["tool"])
+        tidy.add("tidy")
+        tidy.add("--command", command)
+        tidy.add("--clang-tidy", tools["clang_tidy"])
+        tidy.add("--config", additional_inputs["config"])
+        tidy.add("--package", additional_params["package"])
+        tidy.add("--out", verdict)
+        template_ctx.run(
+            executable = tools["python"],
+            arguments = [tidy],
+            inputs = depset([command, src], transitive = [additional_inputs["tidy"]]),
+            outputs = [verdict],
+        )
+
+def _arm_units_lints(target, ctx, arch, found):
+    """The lints of an arm family's units (`CudaArmUnitsInfo`): a directory of clang commands and one of device verdicts, a file an arm."""
+    info = target[CudaArmUnitsInfo]
+    stem = "unit_lints/sm_%s/%s" % (arch, target.label.name)
+    made = {kind: ctx.actions.declare_directory("%s.%s" % (stem, kind)) for kind in ("commands", "verdicts")}
+    tool = ctx.file._tool
+    ctx.actions.map_directory(
+        input_directories = {"arms": info.sources},
+        output_directories = made,
+        tools = {"python": ctx.file._python, "clang_tidy": ctx.file._clang_tidy},
+        additional_inputs = {
+            "tool": tool,
+            "argv": info.argv,
+            "config": ctx.file._device_config,
+            "command": python_inputs(ctx.attr._python, [info.argv, tool]),
+            "tidy": python_inputs(
+                ctx.attr._python,
+                [tool, ctx.file._device_config, ctx.file._clang_tidy, ctx.file._cuda_root] + ctx.files._clang_tidy_resources,
+                transitive = [info.reads, find_cc_toolchain(ctx).all_files],
+            ),
+        },
+        #: the CUDA root is a directory: the command names its path, and clang-tidy reads it
+        additional_params = {"arch": arch, "package": _tree(target.label.package), "cuda_root": ctx.file._cuda_root.path},
+        mnemonic = "FslaArmLint",
+        implementation = _lint_each_arm,
+    )
+    found["device"].append(depset([made["verdicts"]]))
+    found["commands"].append(depset([made["commands"]]))
+    found["inputs"].append(depset([info.sources], transitive = [info.reads]))
+
 def _unit_lints_impl(target, ctx):
     found = {"device": [], "host": [], "warnings": [], "commands": [], "inputs": []}
     #: the configuration's one architecture (`_each_built_arch`, `_first_built_arch`)
@@ -62,6 +130,8 @@ def _unit_lints_impl(target, ctx):
         fail("the unit lints read one architecture's compiles; %s's configuration has %s" % (target.label, arch))
     arch = arch[0]
     tool = ctx.file._tool
+    if CudaArmUnitsInfo in target:
+        _arm_units_lints(target, ctx, arch, found)
     for action in target.actions:
         objects = [f for f in action.outputs.to_list() if f.basename.endswith(".pic.o")] if action.mnemonic in _COMPILES else []
         if not objects:

@@ -53,7 +53,8 @@ def test_a_narrowed_contract_or_an_unbuilt_architecture_makes_an_iteration_build
 @pytest.mark.parametrize("arch", [a.removeprefix("sm_") for a in registry.built()])
 @pytest.mark.parametrize("arm", range(len(EXPECTED_ROWS)))
 def test_each_arm_has_a_unit_for_each_built_architecture_defining_its_own_kernel(arch, arm):
-    obj = GENERATED.parent / "_objs" / f"fixture_arm_{arm}_sm_{arch}" / f"fixture_arm_{arm}.pic.o"
+    #: an architecture's arms are one directory of objects, a file an arm (bazel/cuda.bzl's `cuda_arm_units`)
+    obj = GENERATED.parent / f"fixture_arms_sm_{arch}.objects" / f"fixture_arm_{arm}.pic.o"
     found = sass_bodies.bodies(obj)
     wanted = f"arm_kernelILi{arm}E"
     assert [key for key in found if wanted in key] == [key for key in found], sorted(found)

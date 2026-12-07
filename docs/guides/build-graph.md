@@ -152,24 +152,26 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   family's dispatch unit its directory's `:units`), the runtime's among them (`csrc/fsla/units.bzl`'s `RUNTIME_UNITS`, `//csrc/fsla/src/common:runtime` and `//csrc/fsla/src/common/plan:runtime`, held to
   `tools/kernels.py`'s `runtime_units` by `tests/unit/test_units_list.py`, as `HAND_UNITS`, which names each unit's SASS target, is held to the sources); a family's arm
   units are the next section's.
-- <a id="arms"></a>A KERNEL'S ARMS are Bazel targets declared in Starlark: `csrc/fsla/src/<kernel>/arms.bzl` holds the arm
-  key (`<FAMILY>_KEY`), the kernel's name and its declarations. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a family of
+- <a id="arms"></a>A KERNEL'S ARMS are compiled by the graph, an action an arm: `csrc/fsla/src/<kernel>/arms.bzl` holds the arm
+  key (`<FAMILY>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a family of
   `CONTRACT_FAMILIES` (`bazel/arms.bzl`: decode, carry_plan, carry, intra, readout and produce, each with the kernel registries it reads,
   decode's, the prefill's, or the producer's forward and backward profiles') `arms_gen` (`//csrc/fsla:<family>_plan`) evaluates the family's matcher -- its launch function's arm half, `decode_launch.h`'s,
   `prefill_arms.h`'s or `produce_arms.h`'s -- over those kernels' active descriptors (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor
-  no arm covers ([`internals/common/plan/arms_gen.md`](../specs/interface/descriptors.md)). A family with no per-arm unit reads the rows file
-  it writes (`arms_file`, decode's); a family with per-arm units (the planning launch's arms its levels, the carry's its levels, share, window
-  and state, the intra's its stored width and window, the prefill's readout's its levels, the producer's its `lo`, one unit an arm) needs its rows at load time, so its `arms.bzl` commits them as a generated
-  block (`bazel/arm_rows.py`, a row a line named by its key, and each field's domain), `//csrc/fsla:<family>_arms` failing when they differ
-  -- an arm added or missing, named -- and `bazel run //csrc/fsla:<family>_arms_update` writing them ([below](#committed-files)). A load-time
-  derivation (a module extension running the generator) would need the matcher compiled outside the graph by the machine's compiler, or a
-  second copy of it in Starlark: the committed copy keeps one matcher, compiled by the pinned toolchain. A key's field that is a type in the kernel's name is an integer code, and `arm_family`'s `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which type each code spells in the pattern the SASS gate holds the binary to. <a id="not-built"></a>A FAMILY WHOSE KERNEL IS
-  NOT BUILT is `arm_family`'d with `built = False`: its rows, its table and its rows check (`//csrc/fsla:<family>_arms`) stand, its
+  no arm covers ([`internals/common/plan/arms_gen.md`](../specs/interface/descriptors.md)). EVERY FAMILY READS THE ROWS FILE ITS PLAN WRITES
+  (`arms_file`, `//csrc/fsla:<family>_plan`'s `<family>_arm_rows.json`): no arm is written in the tree. A built family's units are
+  compiled from that file BY DYNAMIC ACTIONS (`bazel/cuda.bzl`'s `cuda_arm_units`): one action writes a directory of arm sources, a
+  file an arm (`bazel/arm_sources.py`), and the graph then declares one compile and one SASS listing a file of it
+  (`ctx.actions.map_directory`), so how many arms there are is read from the matcher's output when the build runs, each arm its own
+  cached, remotely run action. An arm family's units are therefore DIRECTORIES (its sources, objects, ptxas reports, SASS listings:
+  `CudaUnitInfo.directories`), and whatever reads a unit reads a directory's files: the library's checks, warpline's manifests
+  (`binary_directories`) and the unit lints (`CudaArmUnitsInfo`, [below](#checks)). A tool that reads a target's planned actions
+  finds no arm compile among them: it is given the directory. A key's field that is a type in the kernel's name is an integer code, and `arm_family`'s `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which type each code spells in the pattern the SASS gate holds the binary to. <a id="not-built"></a>A FAMILY WHOSE KERNEL IS
+  NOT BUILT is `arm_family`'d with `built = False`: its rows and its table stand, its
   selection header names no arm, and it has no unit, no kernel pattern and no declaration; its directory holds its `arms.bzl`
   alone (`csrc/fsla/src.bzl`'s `HEADER_DIRS` does not name it), and its op refuses by name (`fsla.ops._ext.not_built`).
   `bazel/arms.bzl`'s `arm_family` reads
-  that one list and makes the family's pieces (the selection header, table and declarations written by `bazel/arm_emit.py` over the rows file): one unit per arm and built architecture (`<family>_arm_<i>_sm_<arch>`, from
-  a generated source that defines the arm under its own selection guard) when the family has per-arm units; the selection
+  that one list and makes the family's pieces (the selection header, table and declarations written by `bazel/arm_emit.py` over the rows file): one target a built architecture (`<family>_arms_sm_<arch>`) holding a unit per arm (`<family>_arm_<i>`, from
+  a generated source that defines the arm under its own selection guard) when the family is built; the selection
   header of the build (`<family>_selection.inc`: every row of the list, which is the arms the build's contract reaches); and the Python table (`<family>_arms.py`: the key and the rows) that the record, the arm gate and
   `bazel run //:library`'s copy into `build/generated` give the measurement. `<family>_arm_set` hands the link only the
   units the build's architectures name, so an unwanted architecture is never compiled (the arms are the contract's). A malformed
@@ -276,7 +278,8 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   aspect and `unit_lint_test`): clang-tidy's two profiles and the host warnings, each run on one unit's own compile
   action -- its command line and its inputs -- so a lint reads what the build compiled
   ([`internals/tools/lint.md`](tools/lint.md#unit-lints)). The units are the library's own (the aspect follows
-  its deps), read in one configuration a built architecture (a split transition), whose generated headers are that architecture's build set; each verdict is
+  its deps; an arm family's compiles are declared when the build runs, so the aspect declares each arm's lint from the directory
+  of its sources, `_lint_each_arm`), read in one configuration a built architecture (a split transition), whose generated headers are that architecture's build set; each verdict is
   cached on its unit's compile and carries no clock (Bazel's profile holds the time it took); clang reads the C and C++
   libraries of the pinned C++ toolchain the unit compiled with (`tools/lint/unit_lints.py`'s `toolchain_flags`: its GCC
   installation and sysroot), never the machine's. `bazel build //:compile_commands` makes the editor's
@@ -313,7 +316,6 @@ date or host, so the same tree writes the same bytes.
 |---|---|---|---|
 | `README.md`'s generated block (the support summary) | `//:readme_generated`: `tools/supported.py --readme` over the README, the contract and the device parts (`hardware/`), fsla-devtools' toolkit pin (`--pin`) | `//:readme` | `//:readme_update` |
 | `docs/specs/platform/support.md`'s generated block (the contract, every fact) | `//:support_generated`: `tools/supported.py --readme` over the page, the contract and the device parts (`hardware/`), fsla-devtools' toolkit pin (`--pin`) | `//:support` | `//:support_update` |
-| a contract family's rows in `csrc/fsla/src/<family>/arms.bzl` (carry_plan, carry, intra, readout, produce: the families with per-arm units) | `//csrc/fsla:<family>_arms_generated`: `bazel/arm_rows.py` over the family's `arms_gen` rows (`//csrc/fsla:<family>_plan`) and the committed file | `//csrc/fsla:<family>_arms` | `//csrc/fsla:<family>_arms_update` |
 
 `common/hardware.cuh` is not a committed file: it is a graph output the units include, and nothing checks a copy in.
 
