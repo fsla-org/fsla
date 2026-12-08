@@ -15,7 +15,7 @@ byte addresses was shelved; until a kernel is rebuilt, count them by hand from t
 Read against the profiler, the model is exact on matrix loads and shared atomics. The total counter
 (`l1tex__data_pipe_lsu_wavefronts_mem_shared`) runs a few percent above the sum of the per-operation counters
 (`sm__sass_l1tex_data_pipe_lsu_wavefronts_mem_shared_op_{ldsm,ld,atom,st,ldgsts}`), growing with the shuffle count, so a
-budget adds that remainder rather than modelling it. An `LDGSTS` copy counts twice its minimum (8 wavefronts a 512 bytes
+count adds that remainder rather than modelling it. An `LDGSTS` copy counts twice its minimum (8 wavefronts a 512 bytes
 written): on an asynchronous copy the count is the global lines the copy touches, not a bank conflict.
 
 ## Conflict-free by construction
@@ -30,7 +30,7 @@ written): on an asynchronous copy the count is the global lines the copy touches
    cost and the pads it forces.
 3. A PAD SITS WHERE A REAL ELEMENT WOULD: a free residue's row for a gather, a dummy row aligned to that residue for an
    add -- never a spare word that may share a bank with real traffic.
-4. WAVEFRONTS ARE BUDGETED LIKE INSTRUCTIONS: a budget has a `wavefronts` line, the design's bytes over 128 a wavefront
+4. WAVEFRONTS ARE STATED LIKE INSTRUCTIONS: the work function has a `wavefronts` line, the design's bytes over 128 a wavefront
    plus what the counter is known to add, read beside the profiled run's measured count. It is the floor of a card whose
    shared memory binds.
 5. CONFLICTS ARE PRICED ACROSS DENSITIES: a data-dependent conflict rate moves with the distribution.

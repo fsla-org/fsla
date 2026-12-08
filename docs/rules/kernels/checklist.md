@@ -1,6 +1,6 @@
 ---
 id: kernels/checklist
-rule: Every kernel holds every obligation -- oracle test, sanitizer, stamped run, static manifest, budget, floor, timing entry -- or its `kernel_obligations` says why not.
+rule: Every kernel holds every obligation -- oracle test, sanitizer, stamped run, static manifest, floor, timing entry -- or its `kernel_obligations` says why not.
 applies-to:
   - "csrc/fsla/src/**"
   - "csrc/fsla/src/**/BUILD.bazel"

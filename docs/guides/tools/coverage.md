@@ -15,7 +15,6 @@ refusal of the call), and, per OBLIGATION, how it is met:
 |---|---|
 | `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
-| `budget` | a budget line in the kernel's budget file (`docs/rules/kernels/development-order.md`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
 | `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |
 | `stamps` | the kernel's coarse marks in its stamped arm, `//:library` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its family's declarations declare its stamps' clock reads on its arms at a stamp level (warpline's `clock_read`, `where = {"stamp": [...]}` in `<FAMILY>_DECLARATIONS`), which the library's SASS test requires in the stamped arm and refuses in every other. Never owed |
@@ -27,12 +26,12 @@ refusal of the call), and, per OBLIGATION, how it is met:
 | `first_run` | `//tests:<tier>`, the `pytest_tier` whose Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
 | `layout` | the swizzle's round-trip test, `file::test` with `round_trip` in its name (docs/rules/kernels/memory-layout.md); exempt where the kernel has no shared-memory tile |
 
-An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, its budget file, a unit or integration
+An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, a unit or integration
 test file named for its family) is stale and a finding: the entry is replaced by the pointer, or says what the artifact lacks.
 
 A value is a POINTER (a file, or `file::test`, whose `def` must exist; for `sanitizer`, `time`, `stored` and `floor`, a
 target of a source package whose BUILD.bazel calls `kernel_measurements` (for `sanitizer`, one that states `sanitize = [...]`); for `manifest` and `stamps`, the root package's target), `{"exempt": reason}` -- a
-stamp kernel has no budget -- or `{"owed": reason}`.
+stamp kernel has no stream to bound -- or `{"owed": reason}`.
 
 <a id="warpline-setup"></a>**The warpline setup is five of them** (Blake, 2026-11-29: "each kernel, not just lab kernels, should
 have warpline setup"; "not just the runtime stamps and floor, but also the static manifest, runtime manifest, checkers,
@@ -45,11 +44,11 @@ three that need a device are owed until a card has run and the data pin holds th
 
 One finding per UNDECLARED gap: a kernel no `kernel_obligations` names (at the kernel's own `file:line`), a declared
 kernel the source no longer defines, a pointer that resolves to nothing -- a deleted test,
-a `:sanitize` its package does not declare, a budget file that is gone, a kernel's measurements that are not declared --, an `owed` entry of a
+a `:sanitize` its package does not declare, a kernel's measurements that are not declared --, an `owed` entry of a
 `NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
 does which the declaration does not point at the tree's own library. `//:ratchet_coverage` gates them, so a new kernel fails the gate until it is declared and a
 pointer that breaks fails it. OWED entries are the backlog: printed with their reasons and counted, never findings,
-because a new kernel necessarily lands owing (no budget yet) and each owed line is a
+because a new kernel necessarily lands owing (no sanitizer yet) and each owed line is a
 reviewed line of the declaration. Paying one replaces it with a pointer.
 
 The lint reads the `kernel_obligations` calls and the macro's parameters by AST and imports nothing of fsla's, so it runs where the other commit hooks run.

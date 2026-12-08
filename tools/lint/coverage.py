@@ -11,7 +11,7 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
 - a kernel the declaration does not name: a kernel lands declared, never silently uncovered;
 - a pointer to nothing (a deleted test, a `:sanitize` its package does not declare, a `file::test` whose test is gone);
 - a declared kernel the source no longer defines (an obligation a call leaves out is Bazel's refusal of the call);
-- an `owed` entry whose artifact exists (a package's `:sanitize`, a budget file, a unit or integration test file of the
+- an `owed` entry whose artifact exists (a package's `:sanitize`, a unit or integration test file of the
   kernel's
   family): a stale backlog line, which stands forever unless the gate refuses it;
 - a pointer of the test obligations of docs/rules/kernels/testing.md and memory-layout.md that is not of its kind: a `unit`
@@ -23,7 +23,7 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   that the declaration does not point at.
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
-owing (no budget yet, no sanitizer, no stored run), and each owed line is a reviewed line
+owing (no sanitizer, no stored run), and each owed line is a reviewed line
 of the declaration.
 
 Usage:
@@ -182,15 +182,12 @@ TEST_KINDS = {"unit": ("tests/unit/", ""), "integration": ("tests/integration/",
 
 
 def stale_owed(name: str, obligation: str, family: str) -> str | None:
-    """Why an `owed` obligation is stale -- its artifact exists -- or None: the `:sanitize` of the kernel's package, its budget
-    file, a unit or integration test file named for its family (a family `common` holds the
-    shared kernels and has none)."""
+    """Why an `owed` obligation is stale -- its artifact exists -- or None: the `:sanitize` of the kernel's package, a unit or
+    integration test file named for its family (a family `common` holds the shared kernels and has none)."""
     if family == "common":
         return None
     if obligation == "sanitizer" and measured(f"//{SOURCES}/{family}:sanitize", "sanitize"):
         return f"//{SOURCES}/{family}:sanitize exists"
-    if obligation == "budget" and (ROOT / "tools" / "budgets" / f"{family}.json").is_file():
-        return f"tools/budgets/{family}.json exists"
     #: a family's own kernel (`<family>_kernel`): a family's stamp kernel is not covered by the tests named for the family
     if obligation in ("unit", "integration") and name == f"{family}_kernel":
         held = sorted((ROOT / "tests" / obligation).glob(f"test_{family}*.py"))

@@ -3,7 +3,7 @@
 <a id="in-the-kernel"></a>A kernel's component is built in the kernel, in the form it will live in, and the kernel reports what it measures itself.
 The loop is the same for every kernel: STAMP it, CHECK it statically, PRICE it from its SASS, and read its STAMPED DEVICE
 RUN against its floor, then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
-the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its budget and
+the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its work function and
 the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.md) and
 [`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
 
@@ -34,10 +34,10 @@ kernel's static checks is refused there.
 
 ## 3. Price from SASS
 
-The budget line is stated before code ([budgets](budgets.md): instructions by warpline's opcode classes, wavefronts,
+The kernel's counts are stated in its work function before code ([floors](floors.md#how-work-becomes-a-floor): instructions by warpline's opcode classes, wavefronts,
 the tensor floor) and then read from the build with no device: `bazel run @warpline//:cli -- manifest <binary> --text
 --kernel REGEX` prints a kernel's figures, a path a line (each loop's class counts among them), and `-- held` what each
-loop holds live. A count that misses its line restates the line with its cause, in the commit that reads it. The budget
+loop holds live. A count that misses its line restates the line with its cause, in the commit that reads it. The work function's
 line names the warpline region it is priced against: a kernel's launch span from its stamped run, a component's own
 region where its stamps are.
 

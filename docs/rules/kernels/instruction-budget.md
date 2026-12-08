@@ -1,11 +1,11 @@
 ---
 id: kernels/instruction-budget
-rule: Every component's instructions are budgeted by class before code and hoisted to the lowest frequency that serves them; no warp does work another warp also does.
+rule: A component's instruction counts are its work function's -- what the floor model prices -- stated there before the component is written and compared with the compiled kernel's counts by region; work is hoisted to the lowest frequency that serves it, and no warp does work another warp also does.
 applies-to:
   - "csrc/fsla/src/**"
-  - "tools/budgets/**"
-enforced-by: review: a kernel's `:inspect` regions (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) attribute a shipped binary's counts to the budget
-guide: docs/guides/budgets.md
+  - "measure/floors/**"
+enforced-by: `:floor` (the stored time against warpline's floor of the work function, docs/guides/floors.md) and review: the regions of a kernel's `:inspect` (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) read against the work function's counts
+guide: docs/guides/components.md
 ---
 ## Good
 

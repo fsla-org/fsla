@@ -41,7 +41,6 @@ SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`budgets.md`](../budgets.md) | the budget's method: an instruction budget by class, per MMA; a kernel's budget file is `tools/budgets/<kernel>.json` | a kernel's `:inspect` regions ([`floors.md`](../floors.md#a-kernels-measurements)) | — |
 
 ## The oracle's own gates
 
