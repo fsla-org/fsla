@@ -15,9 +15,9 @@ namespace carry {
 namespace detail {
 
 //: THE BYTES THE LAUNCH RESERVES on the build `Bt`: the card's whole budget, the room the plan lays out
-template <class Bt>
+template <class Bt, int LEVELS, int SHARE, int WINDOW>
 constexpr int reserved_bytes() {
-  return static_cast<int>(CarrySmem<Bt>::kBytes);
+  return static_cast<int>(CarrySmem<Bt, LEVELS, SHARE, WINDOW>::kBytes);
 }
 
 }  // namespace detail

@@ -25,7 +25,7 @@ cudaError_t launch_arm(const Card& card, const detail::Args& a, int ctas, cudaSt
     if constexpr (in_image(kB)) {
       using Bt = ::fsla::arch::BuildTag<kB>;
       const auto kernel = detail::carry_cta_kernel<Bt, LEVELS, SHARE, WINDOW, STATE, STAMP>;
-      const int bytes = detail::reserved_bytes<Bt>();
+      const int bytes = detail::reserved_bytes<Bt, LEVELS, SHARE, WINDOW>();
       done = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
       if (done != cudaSuccess) return;
       //: a stamped arm's rows, bound before it (or before its held call's first launch, which is then not this one)
