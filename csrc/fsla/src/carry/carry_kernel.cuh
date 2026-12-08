@@ -131,6 +131,9 @@ struct Side {
   int first[kCarryMaxLevels];
   int count[kCarryMaxLevels];
   int stride[kCarryMaxLevels];
+  //: every extent is a power of two: a tile's, the tiles a level's and a tile index's stride, as shifts
+  int tile_bits[kCarryMaxLevels];
+  int stride_bits[kCarryMaxLevels];
   int tiles;
   //: the routing lines a token (a level's 16-digit blocks under the tile, at least one), the slot's parts' offsets and its bytes, the ring's depth
   int lines;
@@ -145,6 +148,8 @@ struct Geometry {
   //: warpgroup's (a ring a fold, by the folds' half on the level the folds' box halves)
   bool split;
   int half_level;
+  //: on the level the folds halve: a tile index's stride and half the tiles, as shifts
+  int half_stride_bits, half_bits;
   //: a ring's place in the slots' tile
   int ring_at[kRings];
   int pieces;
@@ -168,7 +173,9 @@ inline constexpr int kValues = kCarryMaxLevels * kLevel, kStride = kValues + 8,
                      kCopied = kStride + 4;
 inline constexpr int kSlotBytes = kCopied + 4, kRoutingAt = kSlotBytes + 4,
                      kScalesAt = kRoutingAt + 4;
-inline constexpr int kIndexAt = kScalesAt + 4, kWordAt = kIndexAt + 4, kBytes = 192;
+inline constexpr int kIndexAt = kScalesAt + 4, kWordAt = kIndexAt + 4;
+//: FIXED by the warp: the block is two lines a lane stores a word of (the levels', the call's)
+inline constexpr int kBytes = 256;
 }  // namespace fact_at
 
 //: THE CTA'S SHARED MEMORY (docs/specs/kernels/carry.md#shared-memory): every tenant but the slots a named tile of a size the arm decides
@@ -223,7 +230,7 @@ __device__ __forceinline__ int side_of(int ring) {
 
 //: A TILE'S DIGIT on a level: its place among the box's tiles on it
 __device__ __forceinline__ int tile_digit(const Side& s, int tile, int level) {
-  return (tile / s.stride[level]) % s.count[level];
+  return (tile >> s.stride_bits[level]) & (s.count[level] - 1);
 }
 
 //: THE WRITE SIDE'S RINGS in use (docs/specs/kernels/carry.md#rings): one both folds read where a tile is both warpgroups', else one a fold
@@ -253,26 +260,44 @@ inline constexpr int kMostLines = 256 / kLineBytes + LEVELS - 1;
 //: @region entry
 //: THE GEOMETRY of CTA `cta` from the plan's record: the box by the state's leaf order, each side's tiles, the slots and the rings' depths over `room` bytes
 template <int LEVELS, int SHARE, int WINDOW>
-__device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int cta, int room) {
+__device__ __forceinline__ Geometry geometry_of(const Args& a, const CarryPlan& plan, int cta,
+                                                int room) {
   Geometry g{};
+  //: EVERY EXTENT IS A POWER OF TWO (a level's width, a box's and a tile's extents, the boxes a head), so a place is shifts and masks; a head has
+  //: at most two slices (the 64-channel share of a head of at most 128 channels)
   const int heads = a.batch * a.write_heads;
-  g.slice = cta / (heads * a.boxes);
-  const int in_slice = cta - g.slice * heads * a.boxes;
-  g.head = in_slice / a.boxes;
-  g.box = in_slice - g.head * a.boxes;
+  const int in_grid = cta >> ops::first_set(static_cast<std::uint32_t>(a.boxes));
+  g.slice = in_grid >= heads ? 1 : 0;
+  g.head = in_grid - g.slice * heads;
+  g.box = cta & (a.boxes - 1);
 
-  int start[kCarryMaxLevels] = {};
+  //: the box's start a level, the levels taken in the state's order: a level's place is selected, never indexed at run time
+  int box_bits[kCarryMaxLevels] = {}, level_bits[kCarryMaxLevels] = {}, start[kCarryMaxLevels] = {};
+#pragma unroll
+  for (int l = 0; l < LEVELS; ++l) {
+    box_bits[l] = ops::first_set(static_cast<std::uint32_t>(plan.box[l]));
+    level_bits[l] = a.width_bits[l] - box_bits[l];
+  }
   int rest = g.box;
+#pragma unroll
   for (int k = LEVELS - 1; k >= 0; --k) {
     const int l = a.order[k];
-    const int boxes = (1 << a.width_bits[l]) / plan.box[l];
-    start[l] = (rest % boxes) * plan.box[l];
-    rest /= boxes;
+    int bits = 0, shift = 0;
+#pragma unroll
+    for (int j = 0; j < LEVELS; ++j) {
+      bits = l == j ? level_bits[j] : bits;
+      shift = l == j ? box_bits[j] : shift;
+    }
+    const int value = (rest & ((1 << bits) - 1)) << shift;
+#pragma unroll
+    for (int j = 0; j < LEVELS; ++j) start[j] = l == j ? value : start[j];
+    rest >>= bits;
   }
 
   g.pieces = SHARE * 2 / kLineBytes;
   g.half_level = 0;
   g.split = false;
+#pragma unroll
   for (int l = 0; l < LEVELS; ++l) {
     if (plan.fold_box[l] != plan.box[l]) {
       g.half_level = l;
@@ -281,19 +306,25 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
   }
 
   int slots_bytes = 0;
+#pragma unroll
   for (int side = 0; side < kPlanSides; ++side) {
     Side& s = g.side[side];
-    const std::int32_t* tile = side == kPlanWrite ? plan.fold_tile : plan.read_tile;
-    s.tiles = 1;
     s.lines = 0;
+    int stride_bits = 0;
+#pragma unroll
     for (int l = LEVELS - 1; l >= 0; --l) {
-      s.tile[l] = tile[l];
-      s.first[l] = start[l] / tile[l];
-      s.count[l] = plan.box[l] / tile[l];
-      s.stride[l] = s.tiles;
-      s.tiles *= s.count[l];
-      s.lines += tile[l] > kLineBytes ? tile[l] / kLineBytes : 1;
+      const int tile = side == kPlanWrite ? plan.fold_tile[l] : plan.read_tile[l];
+      const int tile_bits = ops::first_set(static_cast<std::uint32_t>(tile));
+      s.tile[l] = tile;
+      s.tile_bits[l] = tile_bits;
+      s.first[l] = start[l] >> tile_bits;
+      s.count[l] = 1 << (box_bits[l] - tile_bits);
+      s.stride_bits[l] = stride_bits;
+      s.stride[l] = 1 << stride_bits;
+      stride_bits += box_bits[l] - tile_bits;
+      s.lines += tile > kLineBytes ? tile / kLineBytes : 1;
     }
+    s.tiles = 1 << stride_bits;
     const SlotParts parts = slot_parts<LEVELS, SHARE>(side, s.lines);
     s.routing_at = parts.routing_at;
     s.scales_at = parts.scales_at;
@@ -302,13 +333,22 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
     s.slot_bytes = parts.bytes;
     slots_bytes += (side == kPlanWrite ? write_rings(g) : 1) * s.slot_bytes;
   }
+#pragma unroll
+  for (int l = 0; l < LEVELS; ++l) {
+    const Side& w = g.side[kPlanWrite];
+    g.half_stride_bits = g.half_level == l ? w.stride_bits[l] : g.half_stride_bits;
+    g.half_bits = g.half_level == l ? box_bits[l] - w.tile_bits[l] - 1 : g.half_bits;
+  }
 
-  //: THE RINGS IN USE at one depth: the slots the tile holds, up to the barriers' (at least one: the entry's assert)
-  const int depth = room / slots_bytes;
+  //: THE RINGS IN USE at one depth: the slots the tile holds, up to the barriers' (at least one: the entry's assert), counted, not divided
+  int depth = 0;
+#pragma unroll
+  for (int d = 1; d <= kMostDepth; ++d) depth += d * slots_bytes <= room ? 1 : 0;
   int at = 0;
+#pragma unroll
   for (int r = 0; r < kRings; ++r) {
     Side& s = g.side[side_of(r)];
-    s.depth = depth > kMostDepth ? kMostDepth : depth;
+    s.depth = depth;
     g.ring_at[r] = at;
     if (r < write_rings(g) || r == kSideRings) at += s.depth * s.slot_bytes;
   }
@@ -351,22 +391,24 @@ __device__ __forceinline__ Place next(Place p, int depth) {
 //: their half's, the tiles of its half on the level the folds halve -- its row stored (`kRowBytes`). Returns the ring's tiles. Once a call: the
 //: divisions that place a tile are here and nowhere in the windows' loop.
 template <int SIDE, int LEVELS>
-__device__ inline int table_ring(const Args& a, const Geometry& g, int ring, int lane,
-                                 SmemAddr table) {
+__device__ __forceinline__ int table_ring(const Args& a, const Geometry& g, int ring, int lane,
+                                          SmemAddr table) {
   const Side& s = g.side[SIDE];
   const bool halves = SIDE == kPlanWrite && !g.split;
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
-  const int count = halves ? s.tiles / kSideRings : s.tiles;
+  const int count = halves ? s.tiles >> 1 : s.tiles;
 
 #pragma unroll 1
   for (int base = 0; base < count; base += kLanes) {
     const int index = base + lane;
     int tile = index;
     if (halves) {
-      const int stride = s.stride[g.half_level], half = s.count[g.half_level] / 2,
-                span = stride * half;
-      const int rest = index % span;
-      tile = (index / span) * (span * 2) + (rest / stride + ring * half) * stride + rest % stride;
+      //: the ring's tiles are its half's on the level the folds halve: the index's bits below that level's stride, the half, the bits above
+      const int span_bits = g.half_stride_bits + g.half_bits;
+      const int rest = index & ((1 << span_bits) - 1);
+      tile = ((index >> span_bits) << (span_bits + 1))
+             + (((rest >> g.half_stride_bits) + (ring << g.half_bits)) << g.half_stride_bits)
+             + (rest & ((1 << g.half_stride_bits) - 1));
     }
     if (index >= count) continue;
     const SmemAddr row = table + static_cast<SmemAddr>(index * kRowBytes);
@@ -374,7 +416,7 @@ __device__ inline int table_ring(const Args& a, const Geometry& g, int ring, int
     for (int l = 0; l < LEVELS; ++l) {
       const std::int64_t region = a.region[SIDE * kCarryMaxLevels + l];
       const int range = s.first[l] + tile_digit(s, tile, l);
-      const std::int64_t ranges = (1 << a.width_bits[l]) / s.tile[l];
+      const std::int64_t ranges = std::int64_t{1} << (a.width_bits[l] - s.tile_bits[l]);
       const std::uint64_t words =
           region < 0
               ? 0u
@@ -401,16 +443,26 @@ __device__ __forceinline__ std::uint64_t fact_wide(SmemAddr facts, int at) {
   return static_cast<std::uint64_t>(v.y) << 32 | v.x;
 }
 
-//: A RING'S FACTS WRITTEN, once a call, by its supply warp's first lane (every lane's are alike)
+//: A LANE'S WORD of `words`: the one at `index`, selected (no register array is indexed at run time)
+template <int N>
+__device__ __forceinline__ std::uint32_t lane_field(const std::uint32_t (&words)[N], int index) {
+  std::uint32_t v = 0u;
+#pragma unroll
+  for (int j = 0; j < N; ++j) v = index == j ? words[j] : v;
+  return v;
+}
+
+//: A RING'S FACTS WRITTEN, once a call, by its supply warp: a lane a word of the block's first line (a level's eight words) and of its second (the
+//: call's), two stores, none predicated on its lane
 template <int SIDE, int LEVELS, int SHARE>
-__device__ inline void write_facts(const Args& a, const Geometry& g, SmemAddr facts, int lane) {
+__device__ __forceinline__ void write_facts(const Args& a, const Geometry& g, SmemAddr facts,
+                                            int lane) {
   const Side& s = g.side[SIDE];
-  const bool writes = lane == 0;
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
   const std::int64_t tiles = (a.tokens + kRowTokens - 1) / kRowTokens;
+  std::uint32_t mine = 0u;
 #pragma unroll
   for (int l = 0; l < LEVELS; ++l) {
-    const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
     const int blocks = (1 << a.width_bits[l]) / kLineBytes;
     const std::uint32_t tile_bytes = static_cast<std::uint32_t>(blocks * kRowTokens * kLineBytes);
     const std::uint32_t head_bytes = static_cast<std::uint32_t>(tiles) * tile_bytes;
@@ -418,41 +470,39 @@ __device__ inline void write_facts(const Args& a, const Geometry& g, SmemAddr fa
         a.rows[SIDE][l] + static_cast<std::int64_t>(g.head) * group * head_bytes);
     const std::uint64_t scales =
         reinterpret_cast<std::uint64_t>(a.scales[l] + static_cast<std::int64_t>(g.head) * a.tokens);
-    ops::store_shared_u64_if(level + fact_at::kRows, static_cast<std::uint32_t>(rows),
-                             static_cast<std::uint32_t>(rows >> 32), writes);
-    ops::store_shared_u64_if(level + fact_at::kScales, static_cast<std::uint32_t>(scales),
-                             static_cast<std::uint32_t>(scales >> 32), writes);
-    ops::store_shared_u32_if(level + fact_at::kTileBytes, tile_bytes, writes);
-    ops::store_shared_u32_if(level + fact_at::kHeadBytes, head_bytes, writes);
-    ops::store_shared_u32_if(
-        level + fact_at::kHeadWords,
-        static_cast<std::uint32_t>(((1 << a.width_bits[l]) / s.tile[l]) * a.words * 4), writes);
-    ops::store_shared_u32_if(
-        level + fact_at::kUnder,
-        static_cast<std::uint32_t>(s.tile[l] > kLineBytes ? s.tile[l] / kLineBytes : 1), writes);
+    const std::uint32_t words[fact_at::kLevel / 4] = {
+        static_cast<std::uint32_t>(rows),
+        static_cast<std::uint32_t>(rows >> 32),
+        static_cast<std::uint32_t>(scales),
+        static_cast<std::uint32_t>(scales >> 32),
+        tile_bytes,
+        head_bytes,
+        static_cast<std::uint32_t>((a.words * 4) << (a.width_bits[l] - s.tile_bits[l])),
+        static_cast<std::uint32_t>(s.tile[l] > kLineBytes ? s.tile[l] / kLineBytes : 1)};
+    mine =
+        lane / (fact_at::kLevel / 4) == l ? lane_field(words, lane % (fact_at::kLevel / 4)) : mine;
   }
+  ops::store_shared_u32(facts + static_cast<SmemAddr>(lane * 4), mine);
 
   const int held = a.dv - g.slice * SHARE;
   const std::uint32_t stride = static_cast<std::uint32_t>(a.write_heads * a.dv * 2);
+  //: the head's batch and its write head: the write heads are no power of two, a division a call
   const std::uint64_t values = reinterpret_cast<std::uint64_t>(
       reinterpret_cast<const std::uint8_t*>(a.values)
       + static_cast<std::int64_t>(g.head / a.write_heads) * a.tokens * stride
       + (static_cast<std::int64_t>(g.head % a.write_heads) * a.dv + g.slice * SHARE) * 2);
-  ops::store_shared_u64_if(facts + fact_at::kValues, static_cast<std::uint32_t>(values),
-                           static_cast<std::uint32_t>(values >> 32), writes);
-  ops::store_shared_u32_if(facts + fact_at::kStride, stride, writes);
-  ops::store_shared_u32_if(
-      facts + fact_at::kCopied,
-      static_cast<std::uint32_t>((held < SHARE ? held : SHARE) * 2 / kLineBytes), writes);
-  ops::store_shared_u32_if(facts + fact_at::kSlotBytes, static_cast<std::uint32_t>(s.slot_bytes),
-                           writes);
-  ops::store_shared_u32_if(facts + fact_at::kRoutingAt, static_cast<std::uint32_t>(s.routing_at),
-                           writes);
-  ops::store_shared_u32_if(facts + fact_at::kScalesAt, static_cast<std::uint32_t>(s.scales_at),
-                           writes);
-  ops::store_shared_u32_if(facts + fact_at::kIndexAt, static_cast<std::uint32_t>(s.index_at),
-                           writes);
-  ops::store_shared_u32_if(facts + fact_at::kWordAt, static_cast<std::uint32_t>(s.word_at), writes);
+  const std::uint32_t call[9] = {
+      static_cast<std::uint32_t>(values),
+      static_cast<std::uint32_t>(values >> 32),
+      stride,
+      static_cast<std::uint32_t>((held < SHARE ? held : SHARE) * 2 / kLineBytes),
+      static_cast<std::uint32_t>(s.slot_bytes),
+      static_cast<std::uint32_t>(s.routing_at),
+      static_cast<std::uint32_t>(s.scales_at),
+      static_cast<std::uint32_t>(s.index_at),
+      static_cast<std::uint32_t>(s.word_at)};
+  ops::store_shared_u32(facts + static_cast<SmemAddr>(fact_at::kValues + lane * 4),
+                        lane_field(call, lane));
 }
 
 //: @region supply.words
@@ -750,9 +800,9 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
 //: listed first (the next list beside this one), so a window's last slot of the ring says it ends the window, and a window in which the ring has no live
 //: token ends in one empty slot. The warp runs ahead of its consumers as far as the ring's free slots let it, across windows.
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
-__device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, int lane,
-                                   const Shared& shared, unsigned char* room,
-                                   Stamps<STAMP>& stamps) {
+__device__ __forceinline__ void supply_ring(const Args& a, const Geometry& g, int ring, int lane,
+                                            const Shared& shared, unsigned char* room,
+                                            Stamps<STAMP>& stamps) {
   std::uint64_t* const bars = shared.bars;
   const SmemAddr table = shared.tables + static_cast<SmemAddr>(ring * kRingTiles * kRowBytes);
   const int tiles = table_ring<SIDE, LEVELS>(a, g, ring, lane, table);
@@ -762,7 +812,10 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
   ops::warp_sync();
   const int depth = g.side[SIDE].depth;
   const SmemAddr lists = shared.lists + static_cast<SmemAddr>(ring * sizeof(ListBuffer<WINDOW>));
-  const int ring_at = g.ring_at[ring], windows = a.windows;
+  const int ring_at = ring == 0   ? g.ring_at[0]
+                      : ring == 1 ? g.ring_at[1]
+                                  : g.ring_at[2],
+            windows = a.windows;
   const std::int64_t tokens = a.tokens;
   Place place{0, 0};
   //: THE RANGE WORDS run a unit ahead: the unit's now, the next unit's asked while this one is listed and its slots closed
@@ -861,8 +914,8 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
 //: THE HELPER, the supply's fourth warp: each slot a ring's warp posts, its shared copies issued -- a fold ring's value lines, the readout ring's
 //: routing lines -- and the slot's full edge arrived on their landing; the rings taken in turn as their jobs are posted
 template <int LEVELS, int SHARE, int WINDOW, int STAMP>
-__device__ inline void supply_helper(const Args& a, const Geometry& g, int lane,
-                                     const Shared& shared, Stamps<STAMP>& stamps) {
+__device__ __forceinline__ void supply_helper(const Args& a, const Geometry& g, int lane,
+                                              const Shared& shared, Stamps<STAMP>& stamps) {
   std::uint64_t* const bars = shared.bars;
   Place place[kRings] = {{0, 0}, {0, 0}, {0, 0}};
   bool done[kRings];
@@ -910,15 +963,24 @@ __device__ inline void supply_helper(const Args& a, const Geometry& g, int lane,
 //: A STUB CONSUMER'S TAKE OF A SLOT: the slot waited full, its word read, the slot copied out where the supply's test records it (`dump`, this consumer the
 //: ring's first), and released. Returns the word's flags.
 template <int STAMP>
-__device__ inline std::uint32_t take_slot(const Args& a, const Geometry& g, int ring, Place place,
-                                          bool records, int cta, std::int64_t& recorded, int lane,
-                                          std::uint64_t* bars, unsigned char* room,
-                                          Stamps<STAMP>& stamps, bool stamped) {
-  const Side& s = g.side[side_of(ring)];
+__device__ __forceinline__ std::uint32_t take_slot(const Args& a, const Geometry& g, int ring,
+                                                   Place place, bool records, int cta,
+                                                   std::int64_t& recorded, int lane,
+                                                   std::uint64_t* bars, unsigned char* room,
+                                                   Stamps<STAMP>& stamps, bool stamped) {
+  //: the ring's side and place, selected: a consumer's ring is the call's, and no register array is indexed at run time
+  const bool writes = ring < kSideRings;
+
+  struct {
+    int slot_bytes, word_at;
+  } s = {writes ? g.side[kPlanWrite].slot_bytes : g.side[kPlanRead].slot_bytes,
+         writes ? g.side[kPlanWrite].word_at : g.side[kPlanRead].word_at};
+
+  const int ring_at = ring == 0 ? g.ring_at[0] : ring == 1 ? g.ring_at[1] : g.ring_at[2];
   phase<STAMP>(stamps, sites::kFull, stamped);
   ops::mbar_wait_suspended(full_edge(bars, ring, place.slot), place.round & 1);
   phase<STAMP>(stamps, sites::kTake, stamped);
-  const unsigned char* slot = room + g.ring_at[ring] + place.slot * s.slot_bytes;
+  const unsigned char* slot = room + ring_at + place.slot * s.slot_bytes;
   const std::uint32_t flags = ops::load_shared_u32(ops::smem_addr(slot + s.word_at + 8));
   if (records && a.dump != nullptr && recorded + s.slot_bytes <= a.dump_bytes) {
     std::uint8_t* to =
@@ -937,9 +999,9 @@ __device__ inline std::uint32_t take_slot(const Args& a, const Geometry& g, int 
 
 //: A STUB CONSUMER of one ring, a window at a time: its slots in turn until one ends the window
 template <int STAMP>
-__device__ inline void stub_consumer(const Args& a, const Geometry& g, int ring, bool records,
-                                     int cta, int lane, std::uint64_t* bars, unsigned char* room,
-                                     Stamps<STAMP>& stamps) {
+__device__ __forceinline__ void stub_consumer(const Args& a, const Geometry& g, int ring,
+                                              bool records, int cta, int lane, std::uint64_t* bars,
+                                              unsigned char* room, Stamps<STAMP>& stamps) {
   Place place{0, 0};
   std::int64_t recorded = 0;
 #pragma unroll 1
@@ -951,7 +1013,7 @@ __device__ inline void stub_consumer(const Args& a, const Geometry& g, int ring,
     while (!ended) {
       const std::uint32_t flags = take_slot<STAMP>(a, g, ring, place, records, cta, recorded, lane,
                                                    bars, room, stamps, stamped);
-      place = next(place, g.side[side_of(ring)].depth);
+      place = next(place, ring < kSideRings ? g.side[kPlanWrite].depth : g.side[kPlanRead].depth);
       ended = (flags & kWindowEnds) != 0u;
     }
   }
