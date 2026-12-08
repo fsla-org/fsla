@@ -176,12 +176,11 @@ struct Bars;
 struct Facts;
 struct Tables;
 struct Lists;
-struct Words;
 struct Image;
 struct Slots;
 
 //: a ring's facts block; a row of a ring's table; a ring's list buffer, the held tokens (a slot's at most) and one head's list of a window behind
-//: them; a buffer of a tile's staged range words, a 128-byte line a (masked level, head)
+//: them
 struct alignas(128) FactBlock {
   unsigned char bytes[fact_at::kBytes];
 };
@@ -195,26 +194,20 @@ struct alignas(128) ListBuffer {
   std::uint16_t tokens[kSlotTokens + WINDOW];
 };
 
-template <int LEVELS, int WINDOW>
-struct alignas(128) WordsBuffer {
-  std::uint32_t words[LEVELS * plan::kPlanMaxReadHeads * (WINDOW / 32)];
-};
-
 //: RUN-TIME TILE Slots: TENANTS the rings' slots, a ring after a ring, each slot its value lines, routing planes, scales or reader indices and word;
 //: DECIDED BY the plan's tiles a side (the routing planes a token) and the bytes the fixed tiles leave, which set a slot's size and a ring's depth;
 //: NOT COMPILE TIME BECAUSE the plan is made on the device a call, so a slot's size is known only there
 template <class Bt, int LEVELS, int SHARE, int WINDOW>
 using CarrySmem =
-    SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 2 + kRings * 2>,
+    SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 2>,
                Fixed<Facts, FactBlock, kRings>, Fixed<Tables, TableRow, kRings * kRingTiles>,
-               Fixed<Lists, ListBuffer<WINDOW>, kRings>,
-               Fixed<Words, WordsBuffer<LEVELS, WINDOW>, kRings * 2>,
-               Fixed<Image, std::uint16_t, 2 * 128 * 128>, Rest<Slots, unsigned char>>;
+               Fixed<Lists, ListBuffer<WINDOW>, kRings>, Fixed<Image, std::uint16_t, 2 * 128 * 128>,
+               Rest<Slots, unsigned char>>;
 
 //: THE TILES' PLACES, every thread's alike: the fixed tiles' first elements and the slots' tile
 struct Shared {
   std::uint64_t* bars;
-  SmemAddr facts, tables, lists, words;
+  SmemAddr facts, tables, lists;
 };
 
 //: a ring's side: the write side's rings first
@@ -324,11 +317,6 @@ __device__ __forceinline__ SmemAddr full_edge(std::uint64_t* bars, int ring, int
 
 __device__ __forceinline__ SmemAddr empty_edge(std::uint64_t* bars, int ring, int slot) {
   return ops::smem_addr(bars + (ring * kMostDepth + slot) * 2 + 1);
-}
-
-//: A RING'S STAGED RANGE WORDS' EDGE, one of its two buffers': the words' copies landed
-__device__ __forceinline__ SmemAddr words_edge(std::uint64_t* bars, int ring, int buffer) {
-  return ops::smem_addr(bars + kRings * kMostDepth * 2 + ring * 2 + buffer);
 }
 
 //: THE WARPS THAT RELEASE A RING'S SLOT: both folds' where a tile is both warpgroups', else its one consumer's (a warp of the consumer arrives, every lane)
@@ -457,16 +445,15 @@ __device__ inline void write_facts(const Args& a, const Geometry& g, SmemAddr fa
 }
 
 //: @region supply.words
-//: A (TILE, WINDOW)'S RANGE WORDS STAGED: each lane its token word of the window, a copy a masked (level, head) into the buffer's line, and the buffer's
-//: edge armed on their landing. Issued a tile ahead of the tile's list, so the list reads shared memory and waits on no load
-//: (docs/specs/kernels/carry-supply.md)
-template <int SIDE, int LEVELS, int WINDOW>
-__device__ __forceinline__ void stage_words(const Args& a, SmemAddr facts, SmemAddr row,
-                                            std::uint32_t window_words, int lane, SmemAddr buffer,
-                                            SmemAddr edge) {
-  const int group = SIDE == kPlanRead ? a.read_heads : 1;
+//: A UNIT'S RANGE WORDS INTO REGISTERS, a unit a (tile, head) of a window: each lane its token word a masked level (an unmasked level's is all
+//: ones), by a global load asked a unit ahead of the unit's list and waited where the list first uses it -- no copy, no landing edge, no wait
+template <int SIDE, int LEVELS>
+__device__ __forceinline__ void load_words(const Args& a, SmemAddr facts, SmemAddr row,
+                                           std::uint32_t window_words, int head, int lane,
+                                           std::uint32_t* out) {
 #pragma unroll
   for (int l = 0; l < LEVELS; ++l) {
+    out[l] = 0xFFFFFFFFu;
     if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
       const uint2 at = ops::load_shared_u64(row + static_cast<SmemAddr>(l * 8));
       //: a read head's step: the write side has one head
@@ -476,33 +463,23 @@ __device__ __forceinline__ void stage_words(const Args& a, SmemAddr facts, SmemA
               : 0u;
       const std::uint8_t* words = reinterpret_cast<const std::uint8_t*>(
           (static_cast<std::uint64_t>(at.y) << 32 | at.x) + window_words + lane * 4);
-#pragma unroll 1
-      for (int h = 0; h < group; ++h) {
-        ops::stage_run<4>(buffer + static_cast<SmemAddr>(((l * group + h) * kLanes + lane) * 4),
-                          ops::gather_ptr(words, static_cast<std::uint32_t>(h) * head_words));
-      }
+      out[l] = ops::load_global_u32(static_cast<const std::uint32_t*>(
+          ops::gather_ptr(words, static_cast<std::uint32_t>(head) * head_words)));
     }
   }
-  ops::mbar_arrive_landed(edge);
 }
 
 //: @region supply.list
-//: ONE HEAD'S LIST of a (tile, window) from its staged range words: each lane a token word of the window, the side's masked levels' words ANDed (a dense
-//: level-side has none), a token past the call's last dead; the live tokens compacted into `list` in order, a lane a token of its word at the token's
+//: ONE HEAD'S LIST of a (tile, window) from its range words `words` (`load_words`): each lane a token word of the window, the side's levels' words
+//: ANDed, a token past the call's last dead; the live tokens compacted into `list` in order, a lane a token of its word at the token's
 //: rank, a trip four tokens of the fullest word (docs/specs/kernels/carry-supply.md#list-unit). A reader is `head WINDOW + token`. Returns the count.
 template <int SIDE, int LEVELS, int WINDOW, int STAMP>
-__device__ __forceinline__ int list_head(const Args& a, SmemAddr buffer, std::uint32_t in_call,
+__device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32_t in_call,
                                          int head, int lane, SmemAddr list, Stamps<STAMP>& stamps,
                                          bool stamped) {
-  const int group = SIDE == kPlanRead ? a.read_heads : 1;
   std::uint32_t live = in_call;
 #pragma unroll
-  for (int l = 0; l < LEVELS; ++l) {
-    if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
-      live &= ops::load_shared_u32(
-          buffer + static_cast<SmemAddr>(((l * group + head) * kLanes + lane) * 4));
-    }
-  }
+  for (int l = 0; l < LEVELS; ++l) live &= words[l];
 
   const int count = ops::bit_count(live);
   const int before = ops::lane_prefix_incl<kLanes>(count) - count;
@@ -722,17 +699,13 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
   ops::warp_sync();
   const int depth = g.side[SIDE].depth;
   const SmemAddr lists = shared.lists + static_cast<SmemAddr>(ring * sizeof(ListBuffer<WINDOW>));
-  constexpr int words_bytes = static_cast<int>(sizeof(WordsBuffer<LEVELS, WINDOW>));
-  const SmemAddr staged = shared.words + static_cast<SmemAddr>(ring * 2 * words_bytes);
   const int ring_at = g.ring_at[ring], windows = a.windows;
   const std::int64_t tokens = a.tokens;
   Place place{0, 0};
-  //: THE STAGED WORDS run a tile ahead: tile `n` of the call's (window, tile)s in order is staged into buffer `n % 2` while tile `n - 1` is listed
-  //: and the tile before it closed
-  int staging = 0;
-  if (tiles > 0 && windows > 0)
-    stage_words<SIDE, LEVELS, WINDOW>(a, facts, table, 0u, lane, staged, words_edge(bars, ring, 0));
+  //: THE RANGE WORDS run a unit ahead: the unit's now, the next unit's asked while this one is listed and its slots closed
+  std::uint32_t words[LEVELS], ahead[LEVELS];
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
+  if (tiles > 0 && windows > 0) load_words<SIDE, LEVELS>(a, facts, table, 0u, 0, lane, ahead);
 
 #pragma unroll 1
   for (int window = 0; window < windows; ++window) {
@@ -748,28 +721,25 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
 #pragma unroll 1
     for (int k = 0; k < tiles; ++k) {
       phase<STAMP>(stamps, sites::kList, stamped);
-      //: the tile after this one staged first (the next window's first after a window's last), then this one's words waited landed
-      const int next_k = k + 1 < tiles ? k + 1 : 0,
-                next_window = k + 1 < tiles ? window : window + 1;
-      const int now = staging & 1, round = staging >> 1;
-      ++staging;
-      if (next_window < windows) {
-        const int then = staging & 1;
-        stage_words<SIDE, LEVELS, WINDOW>(
-            a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
-            static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u, lane,
-            staged + static_cast<SmemAddr>(then * words_bytes), words_edge(bars, ring, then));
-      }
-      step<STAMP>(stamps, sites::kD1, stamped);
-      ops::mbar_wait_suspended(words_edge(bars, ring, now), round & 1);
-      step<STAMP>(stamps, sites::kD2, stamped);
-
       //: ONE HEAD'S LIST AT A TIME, behind the held tokens: a slot is cut as soon as more than a slot's tokens are listed, the rest moved to the front
 #pragma unroll 1
       for (int head = 0; head < group; ++head) {
+#pragma unroll
+        for (int l = 0; l < LEVELS; ++l) words[l] = ahead[l];
+        //: the unit after this one: the tile's next head, the next tile's first, the next window's first tile's
+        const bool same = head + 1 < group, here = same || k + 1 < tiles;
+        const int next_k = same ? k : (k + 1 < tiles ? k + 1 : 0),
+                  next_window = here ? window : window + 1;
+        if (next_window < windows) {
+          load_words<SIDE, LEVELS>(a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
+                                   static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u,
+                                   same ? head + 1 : 0, lane, ahead);
+        }
+        step<STAMP>(stamps, sites::kD1, stamped);
+        step<STAMP>(stamps, sites::kD2, stamped);
         const int listed = list_head<SIDE, LEVELS, WINDOW, STAMP>(
-            a, staged + static_cast<SmemAddr>(now * words_bytes), in_call, head, lane,
-            lists + static_cast<SmemAddr>(pending * 2), stamps, stamped);
+            words, in_call, head, lane, lists + static_cast<SmemAddr>(pending * 2), stamps,
+            stamped);
         phase<STAMP>(stamps, sites::kList, stamped);
         if (listed == 0) continue;
         int from = 0;
@@ -890,8 +860,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   }
   const Shared shared{Smem::template get<Bars>(), ops::smem_addr(Smem::template get<Facts>()),
                       ops::smem_addr(Smem::template get<Tables>()),
-                      ops::smem_addr(Smem::template get<Lists>()),
-                      ops::smem_addr(Smem::template get<Words>())};
+                      ops::smem_addr(Smem::template get<Lists>())};
   unsigned char* const room = Smem::template get<Slots>();
   std::uint64_t* const bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>);
@@ -915,7 +884,6 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     ops::mbar_init(empty_edge(bars, ring, slot),
                    static_cast<std::uint32_t>(kLanes * releasers(g, ring)));
   }
-  if (tid < kRings * 2) ops::mbar_init(words_edge(bars, tid / 2, tid % 2), kLanes);
   ops::publish_fence();
   ops::rendezvous();
 
