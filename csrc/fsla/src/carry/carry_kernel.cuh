@@ -551,8 +551,8 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
           + static_cast<SmemAddr>(first * SHARE * 2
                                   + ((piece ^ (first + kPer)) & (kPieces - 1)) * kLineBytes);
       const SmemAddr from = list + static_cast<SmemAddr>(first * 2);
-      //: the rounds the count needs, four a trip: their four tokens read, then their four copies issued, so no copy waits on the load before it
-      constexpr int kBatch = 4;
+      //: the rounds the count needs, eight a trip: their tokens read, then their copies issued in fours, so no copy waits on the load before it
+      constexpr int kBatch = 8;
       const int rounds = stepped / kPer;
 #pragma unroll 1
       for (int r = 0; r < rounds; r += kBatch) {
@@ -561,7 +561,7 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
         for (int j = 0; j < kBatch; ++j) {
           token[j] = ops::load_shared_u16(from + static_cast<SmemAddr>((r + j) * kPer * 2));
         }
-        //: the four sources formed, each in its own registers, before the first copy: no copy's source is rewritten behind it
+        //: the sources formed, each in its own registers, before the first copy of each four: no copy's source is rewritten behind it
         const void* source[kBatch];
 #pragma unroll
         for (int j = 0; j < kBatch; ++j) {
@@ -571,8 +571,9 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
         for (int j = 0; j < kBatch; ++j) {
           const SmemAddr to =
               (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2);
-          ops::stage_tile_if(j == 0 ? ops::after_formed(to, source[1], source[2], source[3]) : to,
-                             source[j], mine && (r + j) * kPer + first < count);
+          ops::stage_tile_if(
+              j % 4 == 0 ? ops::after_formed(to, source[j + 1], source[j + 2], source[j + 3]) : to,
+              source[j], mine && (r + j) * kPer + first < count);
         }
       }
     }
