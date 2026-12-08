@@ -21,7 +21,7 @@
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "19f4aa996bdbb072", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "e70a34216b883572", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "ff3fc4b2b579a2eb", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "b8e18a95eb8370ff", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "35bed1df577c", "reviewed": true, "sha256": "2e373969cfaef5db", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "6dc60cee4200", "reviewed": true, "sha256": "b452e70f856e4084", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "100c3971a9a02f3e", "target": "docs/guides/building.md#narrowed"}

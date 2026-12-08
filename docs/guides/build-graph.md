@@ -216,7 +216,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
 ## <a id="gates"></a>The library's checks
 
 NONE OF THE LIBRARY'S CHECKS IS AN ACTION OF ITS BUILD (Blake, 2026-12-07): `//:library`, the distributed library and each measurement
-switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red. Each check is an ordinary
+switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red; what a red check stops is a stored time (`:time.store` requires `//:library_passed`, below). Each check is an ordinary
 test (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own configuration), a refusal a
 test's failure named for its rule, and `bazel test --config=gate //...`, which the merge queue runs, holds every one: nothing
 lands on a red check. The census is not among them: it is a report, on demand ([below](#census)).
@@ -248,8 +248,10 @@ lands on a red check. The census is not among them: it is a report, on demand ([
 - THE RECORD (`bazel/record.py --out`, `tools/build_record.py`'s writer) is the library's output beside the binary: it states what
   the build used, whatever the rules find.
 - WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held and warpline's
-  comparison of each architecture refused nothing. Nothing the library hands a measurement asks for it; `//:wheels` does, so no
-  wheel is written from a library a check refuses.
+  comparison of each architecture refused nothing (`//:library_passed`, `bazel/checks.bzl`'s `library_checks`). Nothing the library hands a
+  measurement's run asks for it; `//:wheels` does, so no wheel is written from a library a check refuses, and a kernel's `:time.store`
+  does (`requires`, the store step's inputs), so no time is stored, nor becomes the canonical time the floor gate reads, from a library a
+  check refuses.
 
 ## <a id="census"></a>The census
 

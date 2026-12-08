@@ -33,7 +33,8 @@ whichever the router places it on. devtools' one stopwatch gives every call its 
 device time, from activity tracing) and its breakdown (each kernel's window in the call's host window, and where the device
 waited on the host). `bazel build :time` measures and prints them, its rounds' spread, the clock and the box, storing
 nothing, so a tree with uncommitted changes is measured; `bazel build :time.store` stores the same measurement at its label,
-refusing uncommitted changes, and the gate reads the stored GPU time. The op's own `:time` is the same session over the
+refusing uncommitted changes and a library any of whose checks refuses (the store requires `//:library_passed`, so the store
+step does not run unless every check held), and the gate reads the stored GPU time. The op's own `:time` is the same session over the
 whole call, and has no warpline run.
 
 `:floor` is the gate on the stored time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
