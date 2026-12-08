@@ -370,10 +370,11 @@ def _decode_descriptor(topology, d_v: int, group: int, order: tuple[int, ...], b
 
 @cache
 def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_heads: int, stateful: bool, order,
-                        device: int, stamp: int) -> Descriptor:
+                        device: int, stamp: int, serving: str = "") -> Descriptor:
     return descriptor(
         kernel="prefill",
         device=device,
+        serving=serving,
         d_v=d_v,
         decay=int(decay),
         tokens=tokens,

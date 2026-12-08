@@ -470,6 +470,19 @@ def test_the_prefill_holds_every_value_width_its_kernels_serve_at_three_depths_a
     assert not any(name.startswith("hopper_prefill") for name in registry.descriptors(kernel="decode"))
 
 
+def test_an_owed_descriptor_withholds_its_contexts_only_from_the_kernels_it_waits_on():
+    """The contexts an arm family's matcher reads are the contract's and those of the owed descriptors that do not wait on the
+    family's kernel: the planning launch's are the contract's, the carry's, the intra's and the readout's add depth 4."""
+    held = registry.contexts("prefill")
+    owed = {c.descriptor for c, _ in registry.owed("prefill")}
+    assert registry.contexts("prefill", serving="carry_plan") == held
+    for kernel in ("carry", "intra", "readout"):
+        read = registry.contexts("prefill", serving=kernel)
+        assert read[: len(held)] == held and {c.descriptor for c in read[len(held):]} == owed
+    assert registry.contexts("prefill", serving="not_a_kernel") == registry.contexts("prefill", serving="carry")
+    assert registry.contexts("decode", serving="decode") == registry.contexts("decode")
+
+
 #: AN OWED PREFILL DESCRIPTOR planted in a copy of the registry: a value width past the contract's, waiting on the carry
 OWED_PART = {"name": "call_past", "doc": "a test's owed value widths", "facts": {
     "d_v": {"value": {"lo": 129, "hi": 256}, "declared_by": "a test"},
@@ -536,6 +549,9 @@ def test_the_owed_contexts_are_held_apart_from_the_contract_and_in_its_header_be
         'f.assign("tokens", Interval{1, 2147483647});' in text and "OwedContext<Facts>" in text and "struct Kernel {" in text
     )
     assert "kContractNarrowed = false" in text
+    #: the owed descriptor is read by the matchers of the kernels it does not wait on, and by no other
+    assert "hopper_prefill_past_d1" in {c.descriptor for c in registry.contexts("prefill", tree, serving="intra")}
+    assert "hopper_prefill_past_d1" not in {c.descriptor for c in registry.contexts("prefill", tree, serving="carry")}
 
 
 def test_an_owed_descriptor_reachable_from_the_full_contract_is_refused(tree):

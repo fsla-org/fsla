@@ -20,11 +20,13 @@ struct DeviceFacts {
 
 const DeviceFacts& device_facts(int device);
 
+//: a call's descriptor, held for the kernel `serving` (empty: the op's own call)
 template <typename K>
-typename K::Descriptor descriptor_of(int device, const Named& call);
+typename K::Descriptor descriptor_of(int device, const Named& call, std::string_view serving = {});
 
 template <typename K>
-typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words, int device);
+typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words, int device,
+                                          std::string_view serving = {});
 
 //: the producer's call as its operands state it
 struct ProduceCall {

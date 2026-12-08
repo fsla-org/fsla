@@ -291,7 +291,8 @@ def descriptors(root: Path = ROOT, kernel: str = "", folder: str = BUILT) -> dic
 
 def owed_descriptors(root: Path = ROOT, kernel: str = "") -> dict[str, dict]:
     """The OWED descriptors of a kernel by name (`kernels/<kernel>/descriptors/owed/<name>.json`), each naming the kernels its
-    call waits on (`"owed": ["<kernel>", ...]`, the names `fsla.ops._ext.not_built` and the tests' `requires_kernel` use), or a
+    call waits on (`"owed": ["<kernel>", ...]`, the names `fsla.ops._ext.owed_descriptor` and the tests' `requires_kernel` use,
+    and the arm families whose matchers skip it: `contexts`'s `serving`), or a
     RegistryError."""
     found = descriptors(root, kernel, OWED)
     for name, data in found.items():
@@ -552,12 +553,14 @@ def owed(kernel: str, root: Path = ROOT) -> list[tuple[Context, tuple[str, ...]]
     return out
 
 
-def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: bool = False) -> list[Context]:
+def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: bool = False, serving: str = "") -> list[Context]:
     """A kernel's contract a build compiles against: every context of every descriptor of the kernel (`contract` the full one),
     or of the one narrowed contract it names where the kernel declares it (every other kernel keeps its full contract); refused
     when two are identical in every fact. A kernel whose descriptors are all owed holds no context. `internal` adds the
     kernel's internal descriptors' contexts to the full contract, after the built ones: the tree's own library's contract,
-    which the distributed library's (`internal` false) is a part of."""
+    which the distributed library's (`internal` false) is a part of. `serving` names an arm family's kernel: the contexts that
+    kernel's matcher reads, the full contract's and then those of the owed descriptors that do not wait on it (an owed
+    descriptor withholds only the kernels it names); empty, the contract the op's call is held by."""
     which = applied(kernel, contract, root)
     if which != FULL:
         return expand(narrowed(which, kernel, root), kernel, root)
@@ -568,6 +571,7 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: boo
     seen: dict[tuple, Context] = {}
     held = list(descriptors(root, kernel).values())
     held += list(descriptors(root, kernel, INTERNAL).values()) if internal else []
+    held += [d for d in owed_descriptors(root, kernel).values() if serving and serving not in d["owed"]]
     for descriptor in held:
         for context in expand(descriptor, kernel, root):
             twin = seen.get(context.key())

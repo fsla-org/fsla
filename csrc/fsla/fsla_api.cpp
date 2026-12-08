@@ -58,8 +58,8 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("carry_plan_bytes(int[] widths, int[] masked, int[] heads, int tokens, int device) -> int");
   m.def("fsla_decode_launch(int[] descriptor, int device) -> int[]");
   m.def("fsla_call_facts(str kernel) -> str");
-  m.def("fsla_descriptor(str kernel, int device, int[] call) -> int[]");
-  m.def("fsla_owed_kernels(str kernel, int device, int[] call) -> str");
+  m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
+  m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
   m.def(
       "fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, "
       "int device) -> int[]");

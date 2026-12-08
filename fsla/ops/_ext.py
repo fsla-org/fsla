@@ -147,7 +147,8 @@ def call_passes(descriptor):
 
 
 class KernelNotBuilt(NotImplementedError):
-    """An op this line has no kernel for: its fp64 definition stands (`fsla.ops.naive`), its launch raises this."""
+    """An op this line has no kernel for, or a call a kernel does not serve yet (:func:`owed_descriptor`): its fp64 definition
+    stands (`fsla.ops.naive`), its launch raises this."""
 
 
 def not_built(*kernels: str):
@@ -160,4 +161,17 @@ def not_built(*kernels: str):
     )
 
 
-__all__ = ["KernelNotBuilt", "call_passes", "device_index", "extension", "is_available", "not_built"]
+def owed_descriptor(*kernels: str):
+    """Raise :class:`KernelNotBuilt` for a call inside an OWED descriptor (`hardware/kernels/<op>/descriptors/owed`), naming
+    each of ``kernels``, the kernels the descriptor waits on: the contract holds the call and those kernels do not serve it
+    yet, whether a waited kernel is built or not."""
+    names = " and ".join(kernels)
+    raise KernelNotBuilt(
+        f"the call lies inside a descriptor owed to the {names} {'kernel' if len(kernels) == 1 else 'kernels'}: "
+        f"the contract holds it and {'that kernel does' if len(kernels) == 1 else 'those kernels do'} not serve it yet, "
+        "so a call that launches it is refused before any launch. "
+        "The op's fp64 definition is fsla.ops.naive.naive_fsla."
+    )
+
+
+__all__ = ["KernelNotBuilt", "call_passes", "device_index", "extension", "is_available", "not_built", "owed_descriptor"]

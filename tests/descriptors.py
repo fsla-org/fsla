@@ -16,19 +16,20 @@ from fsla.ops.produce import _prefill_descriptor
 
 
 def prefill_descriptor(topology, *, d_v: int, decay: bool, tokens: int, batch_heads: int, stateful: bool,
-                       device=None) -> Descriptor:
+                       device=None, serving: str = "") -> Descriptor:
     """The prefill's validated descriptor on ``device`` (the current device for ``None``): the padded widths are the
     declaration's and the state's level order the one a state over the topology is constructed with
     (`fsla._state.level_order`); ``tokens`` is the call's length, ``batch_heads`` B times H, ``stateful`` whether a state is
-    handed in or out."""
+    handed in or out; ``serving`` the kernel the descriptor is for (empty: the op's own call)."""
     return _prefill_descriptor(topology, int(d_v), bool(decay), int(tokens), int(batch_heads), bool(stateful),
-                               level_order(topology), device_index(device))
+                               level_order(topology), device_index(device), 0, serving)
 
 
-def call_descriptor(routes, values, state=None) -> Descriptor:
+def call_descriptor(routes, values, state=None, *, serving: str = "") -> Descriptor:
     """The prefill's descriptor of a call over ``routes`` and ``values`` (``state`` the :class:`~fsla.FSLAState` it hands in
     and out, or None), made as the call makes it (`fsla.engine.prefill_call.descriptor_of`): what a test hands a prefill
-    kernel's op, whose matcher picks its arm from it."""
+    kernel's op, whose matcher picks its arm from it. ``serving`` is that kernel (`carry`, `intra`, `readout`): a call inside a
+    descriptor owed to other kernels alone is held for it; the empty default is the op's own call."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
 
-    return descriptor_of(PrefillContext(routes=routes, values=values, masks=None, density=None, state=state))
+    return descriptor_of(PrefillContext(routes=routes, values=values, masks=None, density=None, state=state), serving)

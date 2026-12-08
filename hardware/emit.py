@@ -4,7 +4,8 @@
 """THE REGISTRY'S OUTPUTS, written for the graph's actions. For a KERNEL (`--kernel`): `plan/<kernel>/facts.h` (the kernel's
 `Facts` class and reader, from the shared device table and the kernel's schema), `plan/<kernel>/contract.h` (its contract, its
 owed contexts and its `Kernel` definition, as the run time holds them) and the contract as the matchers' tool reads it
-(`--contexts`). And `common/hardware.cuh`, the architectures the device parts state as the kernels read them (`--arch-header`),
+(`--contexts`, a family's with `--serving`). And `common/hardware.cuh`, the architectures the device parts state as the
+kernels read them (`--arch-header`),
 and `plan/card.h`, warpline's facts header of the card a model prices with and the clock it asks at (`--card-header`). Docs:
 docs/specs/platform/contract.md.
 """
@@ -36,6 +37,9 @@ def main() -> int:
         default=registry.FULL,
         help="the contract: `full`, or a narrowed contract of one kernel's descriptors/dev (the build's `--//:contract`)",
     )
+    ap.add_argument("--serving", default="",
+                    help="the contexts are those of the arm family of this kernel's matcher: the contract's and the owed "
+                         "descriptors' that do not wait on it")
     ap.add_argument("--internal", action="store_true",
                     help="the contexts and the contract header hold the kernel's internal descriptors too: the tree's own")
     a = ap.parse_args()
@@ -46,7 +50,7 @@ def main() -> int:
         a.facts_header.write_text(registry.facts_header(a.kernel, registry.facts(a.kernel, a.root)))
     if a.contexts:
         applied = registry.applied(a.kernel, a.contract, a.root)
-        held = registry.contexts(a.kernel, a.root, a.contract, a.internal)
+        held = registry.contexts(a.kernel, a.root, a.contract, a.internal, a.serving)
         a.contexts.write_text(registry.contexts_text(a.kernel, held, applied))
     if a.contract_header:
         applied = registry.applied(a.kernel, a.contract, a.root)

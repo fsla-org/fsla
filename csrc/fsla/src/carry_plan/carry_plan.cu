@@ -160,9 +160,9 @@ void carry_plan(const std::vector<Tensor>& masks, const std::vector<int64_t>& sl
                 Tensor& workspace, const std::vector<int64_t>& descriptor) {
   check_arch_table();
   STD_TORCH_CHECK(density.is_cuda(), "carry_plan's density is on a card");
-  carry_plan_launch(
-      masks, slots, widths, heads, tokens, inner, dv, writers, density, workspace,
-      plan::checked_descriptor<plan::prefill::Kernel>(descriptor, density.get_device_index()));
+  carry_plan_launch(masks, slots, widths, heads, tokens, inner, dv, writers, density, workspace,
+                    plan::checked_descriptor<plan::prefill::Kernel>(
+                        descriptor, density.get_device_index(), "carry_plan"));
 }
 
 }  // namespace carry_plan

@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 
-from fsla.ops._ext import device_index, extension, not_built
+from fsla.ops._ext import device_index, extension, owed_descriptor
 
 __all__ = ["Descriptor", "descriptor"]
 
@@ -45,27 +45,30 @@ def call_facts(kernel: str) -> tuple[str, ...]:
 
 
 @cache
-def _descriptor(kernel: str, device: int, call: tuple[tuple[str, int], ...]) -> Descriptor:
+def _descriptor(kernel: str, device: int, call: tuple[tuple[str, int], ...], serving: str) -> Descriptor:
     ext = extension()
     names = call_facts(kernel)
     given = dict(call)
     if set(given) != set(names):
         raise TypeError(f"a {kernel} call supplies the facts {list(names)}; this one gives {sorted(given)}")
     values = [given[name] for name in names]
-    owed = ext.fsla_owed_kernels(kernel, device, values)
+    owed = ext.fsla_owed_kernels(kernel, device, values, serving)
     if owed:
-        not_built(*owed.split(","))
-    words = ext.fsla_descriptor(kernel, device, values)
+        owed_descriptor(*owed.split(","))
+    words = ext.fsla_descriptor(kernel, device, values, serving)
     return Descriptor(
         kernel=kernel, device=device, call=tuple((name, given[name]) for name in names), words=tuple(int(w) for w in words)
     )
 
 
-def descriptor(*, kernel: str, device=None, **call) -> Descriptor:
+def descriptor(*, kernel: str, device=None, serving: str = "", **call) -> Descriptor:
     """THE VALIDATED DESCRIPTOR of a call of ``kernel`` on ``device`` (the current device when ``None``): the device's facts,
     read once by the planner, and the call's (every call fact of the kernel's registry: its extents, its value width and decay,
     each level's ``width_bits_k`` and its walks, which the producer's cached builders (``fsla.ops.produce``) state from a
     declaration). A context outside the kernel's contract is refused here, before any launch, naming the facts; one the
-    contract holds as OWED (its kernels are not built) is refused as :class:`~fsla.ops._ext.KernelNotBuilt` naming each kernel
-    it waits on."""
-    return _descriptor(kernel, device_index(device), tuple(sorted((name, int(value)) for name, value in call.items())))
+    contract holds as OWED (`descriptors/owed`, each naming the kernels it waits on) is refused as
+    :class:`~fsla.ops._ext.KernelNotBuilt` naming each kernel it waits on, unless ``serving`` names the kernel the descriptor
+    is for and the owed descriptor does not wait on it: that kernel's call is held by it. An empty ``serving`` is the op's own
+    call, which launches every kernel of the op, so any kernel an owed descriptor waits on refuses it."""
+    facts = tuple(sorted((name, int(value)) for name, value in call.items()))
+    return _descriptor(kernel, device_index(device), facts, serving)

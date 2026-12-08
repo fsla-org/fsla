@@ -13,6 +13,8 @@ def _contract_output_impl(ctx):
     args.add(ctx.file._script)
     args.add("--kernel", ctx.attr.kernel)
     args.add("--" + ctx.attr.what, out)
+    if ctx.attr.serving:
+        args.add("--serving", ctx.attr.serving)
     args.add("--contract", ctx.attr._contract[BuildSettingInfo].value)
     if not ctx.attr._distributed[BuildSettingInfo].value:
         args.add("--internal")
@@ -30,6 +32,7 @@ contract_output = rule(
     implementation = _contract_output_impl,
     attrs = {
         "kernel": attr.string(mandatory = True),
+        "serving": attr.string(doc = "the arm family whose matcher reads the contexts: the contract's and those of the owed descriptors that do not wait on the family's kernel (empty: the contract alone)"),
         "what": attr.string(mandatory = True, values = ["contexts", "contract-header"]),
         "out": attr.string(mandatory = True),
         "registry": attr.label(mandatory = True),

@@ -24,11 +24,17 @@ run time ([shipping](../build/shipping.md)).
 
 THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER, one way for every family that has one: a kernel registry
 (`hardware/kernels/<kernel>/`, its `schema.json`) holds its ACTIVE descriptors (`descriptors/`), the contract its kernels
-serve, and its OWED ones (`descriptors/owed/`), the contract not served yet, each naming the kernels it waits on and refused
-at run time as not built until it is folded into the active set. The build's arm generator (`arms_gen`) evaluates each
-family's matcher -- its launch function's arm half, exact over a descriptor's ranges -- over its kernel's active descriptors:
+serve, and its OWED ones (`descriptors/owed/`), the contract not served yet, each naming the kernels it waits on. An owed
+descriptor WITHHOLDS ONLY THE KERNELS IT NAMES: the matcher of a family whose kernel it names skips it (that kernel has no arm
+there), the matchers of every other family of the op read it as they read an active one, and a call that launches a kernel it
+names -- the op's own call, which launches every kernel of the op -- is refused by name before any launch, naming the kernels it
+waits on, until it is folded into the active set. A descriptor made for one kernel of the op (a per-kernel test, the kernel's
+own launch) is refused only if the descriptor waits on that kernel. The build's arm generator (`arms_gen`) evaluates each
+family's matcher -- its launch function's arm half, exact over a descriptor's ranges -- over the contexts its kernel reads:
 decode's over decode's, the planning launch's, the carry's, the intra's and the readout's (`common/plan/prefill_arms.h`)
-over the prefill's, each reading the part of the descriptor its arm is keyed by. A descriptor no arm covers fails the build, naming a
+over the prefill's, each reading the part of the descriptor its arm is keyed by, a family's contexts being the active
+descriptors' and those of the owed descriptors that do not wait on its kernel (`//hardware:<family>_<kernel>_contexts`). A
+descriptor no arm covers fails the build, naming a
 point of it; the arms the descriptors reach are the family's arms, so a listed arm no descriptor reaches cannot be built
 (the build compiles a unit for each arm the matcher's output names, when it runs:
 [the build graph](../../guides/build-graph.md#arms)). Each of the prefill's hosts dispatches the arm its matcher picks from

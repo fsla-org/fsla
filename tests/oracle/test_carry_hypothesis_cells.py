@@ -8,9 +8,8 @@ whichever fixed point someone named. Opt-in (the `hypothesis_cells` marker, dese
 `pyproject.toml`'s `addopts`), so its search runs on request, never inside the default battery's budget.
 
 The strategy draws only over shapes the registry declares (widths, tokens and value width together) and over
-properties of the DRAW the kernel is never told (``k_tok``, ``seed``, ``cohort``), over the form the carry builds at the depths
-the prefill's descriptors hold (1 to 3, every value width the registry declares, a fresh state:
-`test_carry_vs_oracle.py`'s `BUILT`).
+properties of the DRAW the kernel is never told (``k_tok``, ``seed``, ``cohort``), over the form the carry builds (depth 1
+to 4, every value width the registry declares, a fresh state: `test_carry_vs_oracle.py`'s `BUILT`).
 """
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from measure.cells import carry_cells as registry_cells
-from tests.oracle.depths import owed_depth
 from tests.oracle.test_carry_vs_oracle import check, run
 
 pytestmark = [
@@ -31,9 +29,7 @@ pytestmark = [
 ]
 
 #: THE SHAPES THE REGISTRY DECLARES, read off it: a topology or a value width added there is picked up here
-#: (a depth the prefill's descriptors do not hold is owed: its call is refused by name, `tests.oracle.fixtures.owed_depth`)
-_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in registry_cells(tier="oracle")
-                  if not owed_depth(cell)})
+_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in registry_cells(tier="oracle")})
 #: the shapes a sparse declaration is drawn on: those where one of the registry's cells declares a sparse side
 _SPARSE_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in registry_cells(tier="oracle")
                          if (cell.routing.topology, cell.tokens, cell.dv) in _SHAPES
