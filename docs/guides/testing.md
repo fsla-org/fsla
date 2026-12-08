@@ -224,8 +224,8 @@ one translation unit, with the extension's own flags and include roots (the CUDA
 read), so a header that leans on another's include, or whose include guard is broken, fails the build here rather than at
 a later caller; the test checks that every header has its unit. It needs no device.
 
-<a id="probes"></a>**The probes the unit tests read are the graph's** (`tests/BUILD.bazel`): the SASS gate's
-probe (`sass_gate_probe`), the structure switch's toy (`structure_switch_probe`, run on the device
+<a id="probes"></a>**The probes the unit tests read are the graph's** (`tests/BUILD.bazel`): the compiled-code
+check's probe (`sass_gate_probe`), the structure switch's toy (`structure_switch_probe`, run on the device
 the build names) and the host arm switch's probe over a synthetic selection header (`arm_switch_probe_built`,
 `arm_switch_probe_empty`) are compiled by the graph and handed to the tiers as data; a unit test runs no compiler.
 

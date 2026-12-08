@@ -14,7 +14,7 @@ scheduler's register partition, so the warps a scheduler a count buys is arithme
 Hoisting by frequency stops at the register line: a value whose hoisting would pass a phase's line is re-derived at its
 use (`ops::opaque` keeps ptxas from hoisting it back), a few instructions there instead of a register held across the
 window. A re-derivation is a priced line of the budget, beside the register it saves. A spill is never the signal (the
-SASS gate reds it); the line is.
+kernel's `:check` reds it); the line is.
 
 ## What turns registers into local memory
 

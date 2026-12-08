@@ -1,10 +1,13 @@
 """THE `src/carry_plan` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand units and its headers' self-check unit,
-and THE PLANNING LAUNCH'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements): `:time`, its bare time on its cell.
+THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl: `:check`, its compiled arms against the allowances below, `:check.txt` the summary,
+`:lint`) and its MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements): `:time`, its bare time on its cell.
 
+    bazel test //csrc/fsla/src/carry_plan/...             # its checks (and the summary its :check.txt prints)
     bazel build //csrc/fsla/src/carry_plan:time           # timed on a card and printed
     bazel build //csrc/fsla/src/carry_plan:time.store     # the same, stored at its label
     bazel test //csrc/fsla/src/carry_plan:floor           # the stored time against the floors (csrc/fsla/src.bzl)."""
 
+load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
@@ -38,6 +41,42 @@ header_units(
 #: this package's part of the tree the checks read
 tree_part()
 
+#: THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl): its arms (`//csrc/fsla:carry_plan_arm_set`) and its dispatch unit against what each
+#: arm keeps: the work function's 64-bit counts (`carry_product`'s leaves, the binomial's trials), the one text the host's search
+#: shares, up to twelve at three and four levels (none at one and two); and the writers' spin on the search's flag, a load read in
+#: its own trip by construction
+kernel_checks(
+    allow = [
+        allow(
+            "expansion_wide_integer",
+            12,
+            "the work function's 64-bit counts (carry_product's leaves, the binomial's trials): one text with the " +
+            "host's search, a few a box, not a step (docs/specs/kernels/planning-launch.md)",
+            arch = "sm_90a",
+            where = {"levels": [3, 4]},
+        ),
+        allow(
+            "load_in_trip",
+            1,
+            "a writer's one thread spins on the search's flag (ld.acquire.gpu, a nanosleep a trip): the load is the wait " +
+            "(docs/specs/kernels/planning-launch.md)",
+            arch = "sm_90a",
+        ),
+        #: THE STAMPED ARMS' (a stamp level above none, an internal descriptor's alone): a mark reads the SM's cycle counter and the global
+        #: timer (warpline's `clock_read`), which an unstamped arm is refused and this allowance, strict, requires of a stamped one
+        allow(
+            "clock_read",
+            64,
+            "the kernel's coarse stamps, its launch's edges and its phases': each mark reads the cycle counter " +
+            "and the global timer (docs/specs/measurement/stamps.md)",
+            where = {"stamp": [1]},
+        ),
+    ],
+    kernel = "carry_plan",
+    sources = glob(["*.cu", "*.cuh"]),
+    units = [":units"],
+)
+
 #: THE PLANNING LAUNCH'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launch's host and GPU time) and
 #: `:inspect` at the card's own clock, `:floor` on the stored time -- an owed gate: restored as it was (under 1% of a prefill call)
 #: and known over its bound, its trial climb meets it, then flips it
@@ -63,7 +102,7 @@ kernel_obligations(
     oracle = "tests/unit/test_carry_plan.py",
     sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
     phases = "tests/unit/test_carry_plan_stamps.py::test_a_record_names_its_roles_and_phases_as_the_work_function_does",
-    manifest = "//:static_manifest",
+    manifest = "//csrc/fsla/src/carry_plan:check",
     stamps = "//:library",
     time = "//csrc/fsla/src/carry_plan:time",
     stored = "@fsla//csrc/fsla/src/carry_plan:time",

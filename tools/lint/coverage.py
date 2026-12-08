@@ -87,14 +87,15 @@ def test_node_exists(node: str) -> bool:
 #: THE OBLIGATIONS A KERNEL LANDS WITH: no `owed` entry, a pointer or an exemption with its reason (warpline's setup, Blake
 #: 2026-11-29: "each kernel, not just lab kernels, should have warpline setup")
 NEVER_OWED = ("manifest", "stamps")
-#: THE STATIC MANIFEST's target and THE TREE'S OWN LIBRARY (BUILD.bazel), the pointers of `manifest` and `stamps`: a kernel's
-#: stamped arm -- its arm at a stamp level above none, which an internal descriptor reaches
-#: (docs/specs/measurement/stamps.md) -- is linked by the tree's own library alone
-STATIC_MANIFEST = "//:static_manifest"
+#: THE KERNEL'S CHECK and THE TREE'S OWN LIBRARY (BUILD.bazel), the pointers of `manifest` and `stamps`: a kernel's
+#: compiled code is judged by its package's `:check` (`kernel_checks`, bazel/checks.bzl), and its stamped arm -- its arm
+#: at a stamp level above none, which an internal descriptor reaches (docs/specs/measurement/stamps.md) -- is linked by
+#: the tree's own library alone
+CHECK = "check"
 STAMPED_ARMS = "//:library"
-#: the rule of the checker a stamped kernel's family declares on its stamped arms (warpline's `clock_read`, selected on the
-#: key's stamp level: a mark reads the cycle counter and the global timer; the library's comparison, strict, requires what
-#: is declared)
+#: the rule of the checker a stamped kernel's checks allow on its stamped arms (warpline's `clock_read`, selected on the
+#: key's stamp level: a mark reads the cycle counter and the global timer; the kernel's `:check`, strict, requires what is
+#: allowed)
 CLOCK_RULE = "clock_read"
 #: the key's field a stamped arm's declaration selects on
 STAMP_FIELD = "stamp"
@@ -111,6 +112,14 @@ def measured(label: str, target: str, workspace: str = "") -> bool:
     return target != "sanitize" or re.search(r"\bsanitize = \[\s*[\"#]", build.read_text()) is not None
 
 
+def checked(label: str) -> bool:
+    """`label` is `//csrc/fsla/src/<package>:check` of a package whose BUILD.bazel declares its kernel's checks (a
+    `kernel_checks(` call, which makes `:check`)."""
+    found = re.fullmatch(rf"//{SOURCES}/([\w/-]+):{CHECK}", label)
+    build = ROOT / SOURCES / found.group(1) / "BUILD.bazel" if found else None
+    return build is not None and build.is_file() and "kernel_checks(" in build.read_text()
+
+
 def root_target_exists(label: str) -> bool:
     """`//:<name>` names a target of the root package's BUILD.bazel."""
     found = re.fullmatch(r"//:([\w.-]+)", label)
@@ -120,17 +129,16 @@ def root_target_exists(label: str) -> bool:
 
 
 def stamped_families(sources: Path | None = None) -> tuple[str, ...]:  #: reserved: tests
-    """The families whose kernel has a stamped arm: each whose `arms.bzl` declares the clock's reads on its arms at a stamp
-    level (`<FAMILY>_DECLARATIONS` holds an `arm_declaration("clock_read", ..., where = {"stamp": [...]})`), read by AST. There
-    is no list of stamped kernels: the declaration beside the kernel is the statement, and the library's SASS test
-    (`//:library_sass`, strict) holds the stamped arm to it and every unstamped arm to none."""
+    """The families whose kernel has a stamped arm: each whose BUILD.bazel's `kernel_checks` allows the clock's reads
+    on its arms at a stamp level (an `allow("clock_read", ..., where = {"stamp": [...]})`), read by AST. There is no
+    list of stamped kernels: the allowance beside the kernel is the statement, and the kernel's `:check` (strict) holds
+    the stamped arm to it and every unstamped arm to none."""
     found = []
-    for path in sorted((sources or ROOT / SOURCES).glob("*/arms.bzl")):
-        name = f"{path.parent.name.upper()}_DECLARATIONS"
+    for path in sorted((sources or ROOT / SOURCES).glob("*/BUILD.bazel")):
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-                calls = [c for c in ast.walk(node.value) if isinstance(c, ast.Call)]
-                stated = [c for c in calls if getattr(c.func, "id", "") == "arm_declaration" and c.args
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "kernel_checks":
+                calls = [c for c in ast.walk(node) if isinstance(c, ast.Call)]
+                stated = [c for c in calls if getattr(c.func, "id", "") == "allow" and c.args
                           and getattr(c.args[0], "value", None) == CLOCK_RULE]
                 if any(_selects_a_stamp_level(c) for c in stated):
                     found.append(path.parent.name)
@@ -138,7 +146,7 @@ def stamped_families(sources: Path | None = None) -> tuple[str, ...]:  #: reserv
 
 
 def _selects_a_stamp_level(call: ast.Call) -> bool:
-    """An `arm_declaration` call whose `where` names the key's stamp level."""
+    """An `allow` call whose `where` names the key's stamp level."""
     where = next((k.value for k in call.keywords if k.arg == "where"), None)
     return isinstance(where, ast.Dict) and any(getattr(key, "value", None) == STAMP_FIELD for key in where.keys)
 
@@ -274,21 +282,23 @@ SETUP = ("manifest", "stamps", "time", "stored")
 def _setup(name: str, obligation: str, value, at: str, family: str = "") -> list[str]:
     """The findings of a kernel's pointer for one obligation of its warpline setup: none when it resolves."""
     if obligation == "manifest":
-        #: THE STATIC MANIFEST (docs/guides/ptxas-signatures.md): every kernel of the source is a presence of the SASS
-        #: gate's declarations (bazel/gate_declarations.py), so the library's one target holds each
-        if value == STATIC_MANIFEST and root_target_exists(value):
+        #: THE KERNEL'S CHECK (docs/guides/ptxas-signatures.md): its package's `:check`, whose declarations hold every
+        #: kernel its sources define as a presence (bazel/kernel_declarations.py), so each kernel is judged beside it
+        own = f"//{SOURCES}/{family}:{CHECK}" if family else None
+        if isinstance(value, str) and checked(value) and own in (None, value):
             return []
-        return [f"{at}: `{name}`'s manifest points at {value!r}, not `{STATIC_MANIFEST}` (BUILD.bazel)"]
+        return [f"{at}: `{name}`'s manifest points at {value!r}, not its package's `:{CHECK}` "
+                f"(`//{SOURCES}/<package>:{CHECK}`, a package declaring `kernel_checks`)"]
 
     if obligation == "stamps":
         if value != STAMPED_ARMS or not root_target_exists(value):
             return [f"{at}: `{name}`'s stamps point at {value!r}, not `{STAMPED_ARMS}` (BUILD.bazel)"]
-        #: a stamped kernel's family declares its stamps' clock reads on its arms at a stamp level, and the library's SASS
-        #: test, strict, requires them in the stamped arm
+        #: a stamped kernel's checks allow its stamps' clock reads on its arms at a stamp level, and its `:check`, strict,
+        #: requires them in the stamped arm
         if family in stamped_families():
             return []
         return [f"{at}: `{name}`'s stamps point at the tree's own library, whose declarations declare no stamped arm of it "
-                f"(no `{CLOCK_RULE}` selected on `{STAMP_FIELD}` in its family's declarations, {SOURCES}/{family}/arms.bzl)"]
+                f"(no `{CLOCK_RULE}` allowed on `{STAMP_FIELD}` in its `kernel_checks`, {SOURCES}/{family}/BUILD.bazel)"]
 
     if obligation == "time":
         if isinstance(value, str) and measured(value, "time"):

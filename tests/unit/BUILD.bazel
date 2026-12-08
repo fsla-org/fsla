@@ -1104,7 +1104,8 @@ cpu_test(
     data = [
         "//:pyproject.toml",
         "//bazel:checker_guidance.json",
-        "//bazel:gate_declarations.py",
+        "//bazel:arm_emit.py",
+        "//bazel:kernel_declarations.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "//tests:sass_gate_probe",

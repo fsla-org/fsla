@@ -20,9 +20,9 @@ launch's edges and its phases' starts; DETAIL the finer marks a kernel declares 
 descriptor's alone (`hardware/kernels/<kernel>/descriptors/internal/`, the part `stamped`: the few measured cases, a
 descriptor each), so the tree's own library links the stamped arms and the distributed library, a wheel's, links none and
 refuses a stamped call as outside its contract ([`build-graph.md`](../../guides/build-graph.md#two-libraries)). An unstamped
-arm carries no clock read: warpline's clock rule (`clock_read`, in `//:library_sass`) refuses any but the clock instrument's,
+arm carries no clock read: warpline's clock rule (`clock_read`, in each kernel's `:check`) refuses any but the clock instrument's,
 declared beside it, and a stamped kernel's family declares its stamps' reads on its arms at a stamp level
-(`arm_declaration("clock_read", ..., where = {"stamp": [1]})` in `<FAMILY>_DECLARATIONS`), which the comparison, strict,
+(`allow("clock_read", ..., where = {"stamp": [1]})` in its `kernel_checks`), which the comparison, strict,
 requires in the stamped arm, so a stamped arm whose level did not reach the kernel is red. No list names the stamped
 kernels. The level is the arm's, never a run-time flag: a stamp switched off by a run-time branch costs more than the
 stamp. A stamped arm is for measurement alone -- a kernel's `:inspect` stamped sessions, on the same library as its

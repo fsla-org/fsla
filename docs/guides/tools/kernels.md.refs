@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "8003ebc9b4b73434", "target": "docs/guides/build-graph.md#arms"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "19f4aa996bdbb072", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "0b107ed58a0b1543", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "528d5a6d4b0e6fe1", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_units_list.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/kernels.py"}

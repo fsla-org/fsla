@@ -148,8 +148,8 @@ bazel build //:static_manifest     # its static manifests, warpline's: their cen
 ```
 
 The library's checks are tests the gate runs (`docs/guides/build-graph.md#gates`): the toolkit's tools the pin's (rule 1), every
-architecture a built one (rule 3), the vendored CUTLASS its pin's (rule 5), the SASS gate
-and the arm gate. The census is a report on demand (`docs/guides/build-graph.md#census`); it reads the build's own compiles, so
+architecture a built one (rule 3), the vendored CUTLASS its pin's (rule 5), and the arm gate;
+each kernel's compiled code is its own `:check`, beside it. The census is a report on demand (`docs/guides/build-graph.md#census`); it reads the build's own compiles, so
 it needs the toolchain and no GPU.
 
 ## 5. Run the battery

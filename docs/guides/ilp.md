@@ -42,7 +42,7 @@ block between the next step's loads and this step's MMAs.
    period with a masked step, or peeled outside the steady-state block.
 6. An interleave is a property of the SASS: read it there, never from the source.
 
-The library's SASS gate refuses a convergence barrier or a forward conditional branch in the innermost loop that issues
+Each kernel's `:check` refuses a convergence barrier or a forward conditional branch in the innermost loop that issues
 MMAs, on every function of every build ([ptxas signatures](ptxas-signatures.md#a-branch-inside-a-step)).
 
 ## <a id="held-operands"></a>A memory operation holds the registers it reads

@@ -1,7 +1,8 @@
 """THE LIBRARY: `fsla_cu13/_C.abi3.so` linked by the pinned mold for the architectures `--//:archs` names
 (`archs_transition`), beside its build record and its static manifest (`fsla_extension`, docs/guides/build-graph.md#compile). ITS
 CHECKS ARE TESTS, none an action of its build (bazel/checks.bzl's `library_checks`, docs/guides/build-graph.md#gates): the rule
-makes what each reads -- the manifest and the declarations warpline's comparison judges, and three captured verdicts."""
+makes the three captured verdicts each reads. A kernel's compiled code is judged beside the kernel (`kernel_checks`' `:check`), never
+here: the library's static manifest is its figures, judged by nothing (census, `//:static_manifest`)."""
 
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:cuda.bzl", "CudaUnitInfo")
@@ -73,68 +74,33 @@ def _link(ctx, so):
         additional_inputs = ctx.files._linker + linked,
     )
 
-def _gated(ctx):
-    """What the library's units state for the gate, from `deps`: the ptxas report of every unit it links (the build's notices), and each
-    built architecture's declarations file (`bazel/gate_declarations.py`: the declarations beside the kernels, the arm families', each
-    arm's pattern and each source kernel as a presence, fsla's notes, strict). A declaration with no
-    architecture attaches to every one the build carries."""
-    infos = [dep[CudaUnitInfo] for dep in _linked(ctx) if CudaUnitInfo in dep]
-    reports = [unit.report for unit in depset(transitive = [i.units for i in infos]).to_list()]
-    #: an arm family's reports are a directory, a file an arm (bazel/cuda.bzl's `cuda_arm_units`)
-    reports += [d.reports for d in depset(transitive = [i.directories for i in infos]).to_list()]
-    archs = ["sm_" + a for a in setting_value(ctx, "_archs")]
-    stated = {arch: [] for arch in archs}
-    for d in depset(transitive = [i.declarations for i in infos]).to_list():
-        for arch in ([d.arch] if d.arch else archs):
-            if arch in stated:
-                stated[arch].append({"kernel": d.kernel, "rule": d.rule, "allow": d.allow, "reason": d.reason})
-    stated_file = ctx.actions.declare_file(ctx.label.name + "_declarations_stated.json")
-    ctx.actions.write(stated_file, json.encode_indent({"architectures": stated}) + "\n")
-    #: an arm family whose arms the build computes (`arm_declarations`) wrote its declarations and arms as files
-    files = depset(transitive = [i.declaration_files for i in infos]).to_list()
-    declared = {arch: ctx.actions.declare_file("%s_%s.declarations.json" % (ctx.label.name, arch)) for arch in archs}
-    args = ctx.actions.args()
-    args.add(ctx.file._gate_declarations)
-    args.add("--stated", stated_file)
-    args.add_all(files, before_each = "--file")
-    args.add("--rules", ctx.file._rules)
-    args.add_all(["%s=%s" % (arch, f.path) for arch, f in declared.items()], before_each = "--out")
-    ctx.actions.run(
-        executable = ctx.file._python,
-        arguments = [args],
-        inputs = python_inputs(ctx.attr._python, [stated_file, ctx.file._gate_declarations, ctx.file._rules] + files + ctx.files._gate_sources),
-        outputs = declared.values(),
-        mnemonic = "FslaDeclarations",
-        progress_message = "Writing the SASS gate's declarations for %{label}",
-    )
-    return declared, reports
-
 def _static_manifests(ctx, stem):
     """THE STATIC MANIFEST (docs/guides/ptxas-signatures.md) of the library's units: warpline's (`warpline_check_actions`) once a
-    built architecture, on the graph's disassemblers. IT IS READ A UNIT AT A TIME: each unit's object is an
-    action of its own (`binaries`, its own ptxas report its notices; an arm family's directory a manifest a file,
-    `binary_directories`), the units in parallel and a change to one unit re-reading that unit alone, then the one cheap merge. THE
-    COMPARISON IS A TEST, not the build's (`library_checks`' `<library>_sass`: warpline's `warpline_compare_test` over this manifest and the
-    architecture's declarations file, `_gated`: fsla's declarations, its arms and source kernels as presences, its notes, strict),
-    so the library builds whatever the checker finds. warpline's own comparison action stands beside it, an output of nothing the
-    library hands over: only what ships asks for its report (`passed`, the wheels'). Returns the manifests
-    (`<stem>.<arch>.manifest.json`) and the declarations files, each by its architecture, and the comparisons' reports."""
-    declared, _ = _gated(ctx)
-    toolkit = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt]
-    units = depset(transitive = [dep[CudaUnitInfo].units for dep in _linked(ctx) if CudaUnitInfo in dep]).to_list()
-    directories = _directories(ctx)
-    checks = {arch: warpline_check_actions(
+    built architecture, on the graph's disassemblers, read a unit at a time (`binaries`, each unit's own ptxas report its notices;
+    an arm family's directory a manifest a file, `binary_directories`), then the one cheap merge. It is the library's FIGURES, what
+    each rule found at every kernel (`//:static_manifest`, a census's input), judged by nothing: a kernel's units are judged beside
+    the kernel (`kernel_checks`' `:check`), and the comparison warpline's actions declare here is asked for by nothing. Returns the
+    manifests (`<stem>.<arch>.manifest.json`) by their architecture."""
+    none = ctx.actions.declare_file(stem + ".no_declarations.json")
+    ctx.actions.write(none, '{"declarations": []}\n')
+    toolkit = manifest_toolkit(ctx)
+    units = _units(ctx)
+    return {arch: warpline_check_actions(
         ctx,
         name = "%s.%s" % (stem, arch),
         binaries = [unit.object for unit in units],
         unit_notices = {unit.object: [unit.report] for unit in units},
-        #: an arm family's units, a manifest a file of its directory, each its own action
-        binary_directories = [struct(units = d.objects, notices = d.reports) for d in directories],
-        declarations = declared[arch],
+        binary_directories = [struct(units = d.objects, notices = d.reports) for d in _directories(ctx)],
+        declarations = none,
         arch = arch,
         toolkit = toolkit,
-    ) for arch in sorted(declared)}
-    return {arch: c.manifest for arch, c in checks.items()}, declared, [c.report for c in checks.values()]
+    ).manifest for arch in ["sm_" + a for a in setting_value(ctx, "_archs")]}
+
+def manifest_toolkit(ctx):
+    """The graph's disassemblers a rule with `MANIFEST_ATTRS` hands warpline's manifest actions (`warpline_check_actions`'
+    `toolkit`): the library's, and a kernel's check's (bazel/private/checks.bzl)."""
+    toolkit = [ctx.file._cuobjdump, ctx.file._nvdisasm, ctx.file._cuxxfilt]
+    return toolkit
 
 def _directories(ctx):
     """The arm families' units the library links, each struct(family, sources, reports, objects) of directories (bazel/cuda.bzl's
@@ -190,12 +156,9 @@ def _closed_world(ctx, stem):
         progress_message = "Closed-world rule 2 on %{label}'s units",
     )
 
-#: the SASS gate's inputs, every library rule's: warpline's check (`WARPLINE_CHECK_ATTRS`), the graph's disassemblers, and what the
-#: declarations are written from
-_SASS_GATE_ATTRS = WARPLINE_CHECK_ATTRS | {
-    "_gate_declarations": attr.label(default = "//bazel:gate_declarations.py", allow_single_file = True),
-    "_gate_sources": attr.label(default = "//bazel:gate_sources"),
-    "_rules": attr.label(default = "//bazel:checker_guidance.json", allow_single_file = True),
+#: the static manifest's inputs, every library rule's and every kernel check's: warpline's check (`WARPLINE_CHECK_ATTRS`) and the
+#: graph's disassemblers (`manifest_toolkit`)
+MANIFEST_ATTRS = WARPLINE_CHECK_ATTRS | {
     "_cuobjdump": attr.label(default = "@cuda_tools//:bin/cuobjdump", allow_single_file = True, cfg = "exec"),
     "_nvdisasm": attr.label(default = "@cuda_tools//:bin/nvdisasm", allow_single_file = True, cfg = "exec"),
     "_cuxxfilt": attr.label(default = "@cuda_tools//:bin/cu++filt", allow_single_file = True, cfg = "exec"),
@@ -246,10 +209,9 @@ def _extension_impl(ctx):
         progress_message = "The build's rules 1, 3 and 5 on %{label}",
     )
 
-    #: THE CHECKS OF THE BINARY, none of them the build's: the static manifest a test compares (warpline's), and three captured
-    #: verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries). Each library
-    #: has its own, judged by its own declarations: a stamped arm's are its family's, selected on the key's stamp level
-    manifests, declared, reports = _static_manifests(ctx, "fsla_cu13/sass_gate")
+    #: THE BINARY'S FIGURES AND CHECKS, none of them the build's: the static manifest (warpline's, judged by nothing here), and three
+    #: captured verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries)
+    manifests = _static_manifests(ctx, "fsla_cu13/sass_gate")
     ptx_verdict = _closed_world(ctx, "fsla_cu13/checks/closed_world")
     headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in ARM_FAMILIES}
     stub = [f for f in ctx.files._runtime_libs if f.path.endswith("stubs/libcuda.so")][0]
@@ -265,8 +227,8 @@ def _extension_impl(ctx):
         progress_message = "The %s arm table and its coverage sweep on %%{label}'s library" % family,
     ) for family in ARM_FAMILIES]
 
-    #: WHAT SHIPS ASKS FOR EVERY CHECK (the wheels', bazel/private/wheels.bzl): one file that exists only where each captured verdict
-    #: held and warpline's comparison of each architecture refused nothing -- an output the library's own build never asks for
+    #: WHAT SHIPS ASKS FOR EVERY CHECK (the wheels', bazel/private/wheels.bzl, beside each kernel's `:check`): one file that exists only
+    #: where each captured verdict held -- an output the library's own build never asks for
     captured = [ptx_verdict, rules_verdict] + arm_verdicts
     passed = ctx.actions.declare_file("fsla_cu13/checks/passed.txt")
     held = ctx.actions.args()
@@ -275,7 +237,7 @@ def _extension_impl(ctx):
     held.add(ctx.file._verdicts)
     held.add_all(captured)
     ctx.actions.run_shell(
-        inputs = python_inputs(ctx.attr._python, [ctx.file._verdicts] + captured + reports),
+        inputs = python_inputs(ctx.attr._python, [ctx.file._verdicts] + captured),
         outputs = [passed],
         arguments = [held],
         command = 'out="$1"; shift; "$@" > "$out" || { cat "$out"; exit 1; }',
@@ -289,15 +251,12 @@ def _extension_impl(ctx):
     groups = {
         #: THE STATIC MANIFEST of each built architecture (warpline's, docs/guides/ptxas-signatures.md): `//:static_manifest`
         "manifest": depset(manifests.values()),
-        #: what `library_checks`' tests read: each captured verdict, and an architecture's manifest and declarations
+        #: what `library_checks`' tests read: each captured verdict
         "closed_world": depset([ptx_verdict]),
         "arms": depset(arm_verdicts),
         "build_rules": depset([rules_verdict]),
         "passed": depset([passed]),
     }
-    for arch in manifests:
-        groups["manifest_" + arch] = depset([manifests[arch]])
-        groups["declarations_" + arch] = depset([declared[arch]])
     return [
         DefaultInfo(files = depset([so, record]), executable = install,
                     runfiles = ctx.runfiles(files = [so, record] + installed)),
@@ -310,7 +269,7 @@ fsla_extension = rule(
     executable = True,
     fragments = ["cpp"],
     toolchains = use_cc_toolchain(),
-    attrs = setting_attrs() | _SASS_GATE_ATTRS | VENV_ATTRS | {
+    attrs = setting_attrs() | MANIFEST_ATTRS | VENV_ATTRS | {
         "deps": attr.label_list(providers = [CcInfo], cfg = tree_transition, doc = "the units that read neither the contract nor a selection header: the tree's own scope's, so the tree's own library and the distributed one link the same objects"),
         "scoped_deps": attr.label_list(providers = [CcInfo], doc = "what the build's scope (`--//:distributed`) decides: the units that read the contract or a selection header, and each family's declarations and arm set"),
         "shared_libraries": attr.label_list(allow_files = [".so"], doc = "torch's libraries the extension links"),

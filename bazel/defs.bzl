@@ -1,12 +1,15 @@
 """THE GRAPH'S RULES, re-exported: the one file a BUILD file or a macro loads them from; it defines nothing
 (fsla-devtools' layout lint). Each family is a file of bazel/private/: the generated headers and include roots
-(`headers.bzl`), the library with its SASS and arm gates (`extension.bzl`, docs/guides/build-graph.md#compile), the wheels
+(`headers.bzl`), the library with its static manifest and captured verdicts (`extension.bzl`, docs/guides/build-graph.md#compile), a
+kernel's compiled-code check and a library verdict's test (`checks.bzl`, docs/guides/build-graph.md#gates), the wheels
 (`wheels.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
 and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers, the timing
 entries and sessions, the instruments and the records' stores, docs/guides/measurement.md). The CUDA rule (`cuda.bzl`), the arm
-families (`arms.bzl`), the floor (`floor.bzl`) and a kernel's measurements (`measurements.bzl`) are their own files beside this one."""
+families (`arms.bzl`), the floor (`floor.bzl`), a kernel's measurements (`measurements.bzl`) and its checks (`checks.bzl`) are their own
+files beside this one."""
 
 load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
+load("//bazel/private:checks.bzl", _kernel_check = "kernel_check", _library_verdict_test = "library_verdict_test")
 load("//bazel/private:extension.bzl", _fsla_extension = "fsla_extension")
 load(
     "//bazel/private:headers.bzl",
@@ -53,6 +56,9 @@ fsla_headers = _fsla_headers
 include_root = _include_root
 
 fsla_extension = _fsla_extension
+
+kernel_check = _kernel_check
+library_verdict_test = _library_verdict_test
 
 fsla_wheels = _fsla_wheels
 wheel_files = _wheel_files

@@ -20,11 +20,11 @@ git_override(
 )
 
 #: WARPLINE'S MODULE: the header `warpline/stamp.cuh` a kernel's stamped arm includes (`@warpline//:stamp`), the checker
-#: (`warpline.checker`, `@warpline//:checker`) the library's SASS gate runs for every hazard a rule computes -- at the public commit this tree is tested with, the one pin
+#: (`warpline.checker`, `@warpline//:checker`) each kernel's checks run for every hazard a rule computes -- at the public commit this tree is tested with, the one pin
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
     module_name = "warpline",
-    commit = "2981a258f689e40a54bb39743a42add543d657ec",
+    commit = "a1f0ae742e0751bcd7bdbe335f196aa9699c0264",
     remote = "https://github.com/fsla-org/warpline.git",
 )
 

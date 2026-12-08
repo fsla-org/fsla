@@ -60,9 +60,10 @@ closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
 4. **The arm table.** The selection header names exactly the arms this build selected, of the table the graph generated
    from the declaration, and the built `_C` carries exactly those
    ([`ratification.md#arm-switch`](census.md#arm-switch)).
-5. **The SASS gate.** warpline's check of the library's units (`docs/guides/ptxas-signatures.md`; `//:library_sass`): local memory, convergence
-   subroutines, predicated HMMA, the step lints, a clock read nobody declared, and a kernel the source
-   defines that no function carries. Its comparison is a test, every variant's own, and its manifest is a build output
+5. **Each kernel's `:check`.** warpline's check of the kernel's own units, beside the kernel (`kernel_checks`,
+   `docs/guides/ptxas-signatures.md`): local memory, convergence subroutines, predicated HMMA, the step lints, a clock read
+   nobody allowed, an arm the units do not carry once, and a kernel the sources define that no function carries. Its
+   comparison is a test and its summary a printed build output; the library's own manifest is its figures
    (`//:static_manifest`, [`internals/tools/sass_gate.md`](ptxas-signatures.md)).
 6. **`fsla_cu13/_build_config.py`**, the record: the archs, the assembler, the torch version and ABI flag, the
    vendored pin, whether it is an iteration build, and

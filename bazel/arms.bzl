@@ -11,12 +11,12 @@ canonical order), written when the build runs. `arm_family` makes, for that one 
 - the selection header of the build (`<name>_selection.inc`): the arms this build carries -- every row of the list, which is the arms the
   build's CONTRACT reaches (`--//:contract`, docs/guides/building.md#narrowed) -- with the arm set the host dispatches over;
 - the Python table (`<name>_arms.py`): the key and the rows, which the build's gates and the measurement read;
-- when the family states its kernel (`kernel`), its declarations (`<name>_declarations`): each arm's exact kernel-name pattern, generated from the
-  arm's template arguments, and the declarations of `declarations` for the arms they select, on each architecture the build carries
-  (docs/guides/build-graph.md#declarations).
+- when the family states its kernel (`kernel`), its KERNEL (`<name>_kernel`, `ArmKernelInfo`): the rows file, the key and the arm's kernel
+  pattern, from which the kernel's checks (bazel/checks.bzl's `kernel_checks`) generate each arm's exact pattern and the allowances
+  and bounds its arguments state over the arms they select (docs/guides/build-graph.md#declarations).
 
 A family with no rows makes no unit and a selection naming none. A family whose kernel is not built (`built = False`) keeps its rows
-and its table, and makes no unit, no declarations and a selection naming none.
+and its table, and makes no unit, no kernel and a selection naming none.
 
 `ARM_FAMILIES` is the registry of the families a build ships: its tables, its gates and its census
 parameters are made for each of them, and a family joins by being named there once its kernel is built.
@@ -26,7 +26,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
-load(":cuda.bzl", "CudaUnitInfo", "arm_subset", "cuda_arm_units", "declaration", "kernel_pattern")
+load(":cuda.bzl", "CudaUnitInfo", "arm_subset", "cuda_arm_units", "kernel_pattern")
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
 load("//bazel/private:common.bzl", "tree_transition")
 
@@ -76,65 +76,33 @@ def _emit(ctx, what, rows, out, args = [], progress = None):
         progress_message = progress or ("Writing %s's arm " + what),
     )
 
-def arm_declaration(rule, allow, reason, where = {}, arch = None):
-    """A declaration of a family's arms, stated beside its arms (`<FAMILY>_DECLARATIONS`): the checker's form (`declaration` in cuda.bzl) over the arms
-    `where` selects (`{field: [values]}`, every arm where none), its kernel pattern generated from each arm's template arguments, not written by hand.
+#: AN ARM FAMILY'S KERNEL as its checks read it (`arm_family` with `kernel`): what generates each arm's exact pattern
+ArmKernelInfo = provider(
+    doc = "An arm family's kernel: its rows file, key, kernel pattern and type spellings, from which bazel/kernel_declarations.py writes " +
+          "each arm's exact pattern and expands an allowance or a bound over the arms it selects.",
+    fields = {
+        "family": "the family's name",
+        "rows": "the rows file (`arms_gen`'s, `{\"key\", \"arms\"}`)",
+        "key": "the fields of a row, in order",
+        "kernel": "the arm's kernel pattern (`cuda.bzl`'s `kernel_pattern`), `@field@` a template argument",
+        "spellings": "JSON: each key field whose template argument is a type, its spellings by value (\"\" for none)",
+    },
+)
 
-    Args:
-      rule: a rule of the checker, or a notice rule of the checker's ledger.
-      allow: the count the arm's kernel may keep.
-      reason: why; required.
-      where: the arms it covers, by the key's fields.
-      arch: the build target it attaches to (`sm_90a`), every built architecture where none.
-    """
-    declaration("^", rule, allow, reason, arch)
-    return struct(rule = rule, allow = allow, reason = reason, where = where, arch = arch)
+def _arm_kernel_impl(ctx):
+    return [ArmKernelInfo(family = ctx.attr.family, rows = ctx.file.rows, key = ctx.attr.key, kernel = ctx.attr.kernel, spellings = ctx.attr.spellings)]
 
-def _key(d):
-    found = json.decode(d)
-    return (found["rule"], json.encode(found["where"]), found["arch"])
-
-def _declared(ctx):
-    """The family's declarations for this build: the shipped build's, and over them the measurement-only variant's the build is, the
-    decode eight-warps build's (`--//:decode_eight_warps`, `eight_warps_declarations`): each in place of the declaration of the same
-    rule, arms and architecture below it (an `allow` of 0: the variant has none, so neither is declared). A stamped arm's
-    declarations are the family's own, selected on its key's stamp level (`where = {"stamp": [...]}`)."""
-    declared = ctx.attr.declarations
-    for on, over in [(ctx.attr.eight_warps_flag[BuildSettingInfo].value, ctx.attr.eight_warps_declarations)]:
-        if on:
-            replaced = {_key(d): True for d in over}
-            declared = [d for d in over if json.decode(d)["allow"] > 0] + [d for d in declared if _key(d) not in replaced]
-    return declared
-
-def _arm_declarations_impl(ctx):
-    out = ctx.actions.declare_file(ctx.label.name + ".json")
-    args = ["--kernel", ctx.attr.kernel,
-            "--archs", ",".join(ctx.attr.archs_flag[BuildSettingInfo].value)]
-    for d in _declared(ctx):
-        args += ["--declared", d]
-    if ctx.attr.spellings:
-        args += ["--spellings", ctx.attr.spellings]
-    _emit(ctx, "declarations", ctx.file.rows, out, args, "Writing %s's arm declarations")
-    return [
-        CudaUnitInfo(units = depset(), directories = depset(), declarations = depset(), declaration_files = depset([out])),
-        CcInfo(),
-    ]
-
-arm_declarations = rule(
-    implementation = _arm_declarations_impl,
-    attrs = _EMIT_ATTRS | {
+arm_kernel = rule(
+    implementation = _arm_kernel_impl,
+    attrs = {
         "family": attr.string(mandatory = True),
         "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file"),
-        "kernel": attr.string(mandatory = True, doc = "the arm's kernel pattern (`cuda.bzl`'s `kernel_pattern`), `@field@` standing for a template argument the emitter fills"),
-        "declarations": attr.string_list(doc = "the family's declarations (`arm_declaration`), each as JSON"),
-        "eight_warps_declarations": attr.string_list(doc = "the decode eight-warps build's declarations (`--//:decode_eight_warps`, a measurement-only build) in place of the shipped ones of the same rule, arms and architecture, each as JSON"),
-        "eight_warps_flag": attr.label(default = "//:decode_eight_warps", providers = [BuildSettingInfo]),
-        "spellings": attr.string(doc = "the spelling of each key field whose template argument is a type, JSON: `{field: [the type's name for value 0, for value 1, ...]}`"),
-        "archs_flag": attr.label(default = "//:archs", providers = [BuildSettingInfo]),
+        "key": attr.string_list(mandatory = True, doc = "the fields of a row, in order"),
+        "kernel": attr.string(mandatory = True, doc = "the arm's kernel pattern (`cuda.bzl`'s `kernel_pattern`)"),
+        "spellings": attr.string(doc = "JSON: the spelling of each key field whose template argument is a type, by value"),
     },
-    provides = [CudaUnitInfo, CcInfo],
-    doc = "One arm family's declarations for the build, written by the emitter: the exact kernel pattern of each arm the build carries, for each " +
-          "architecture it carries, and the family's declarations on the arms they select. The SASS gate merges the file into what it reads.",
+    provides = [ArmKernelInfo],
+    doc = "One arm family's kernel as its checks read it (`kernel_checks`): the rows, the key and the pattern each arm's exact name is made from.",
 )
 
 def _selection_impl(ctx):
@@ -190,7 +158,7 @@ def _arm_set_impl(ctx):
         return [
             DefaultInfo(files = depset([directories.objects for directories, _ in parts])),
             cc_common.merge_cc_infos(cc_infos = [info for _, info in parts]),
-            CudaUnitInfo(units = depset(), directories = depset([directories for directories, _ in parts]), declarations = depset(), declaration_files = depset()),
+            CudaUnitInfo(units = depset(), directories = depset([directories for directories, _ in parts])),
         ]
     return [
         DefaultInfo(files = depset(transitive = [unit[DefaultInfo].files for unit in chosen])),
@@ -198,8 +166,6 @@ def _arm_set_impl(ctx):
         CudaUnitInfo(
             units = depset(transitive = [unit[CudaUnitInfo].units for unit in chosen]),
             directories = depset(transitive = [unit[CudaUnitInfo].directories for unit in chosen]),
-            declarations = depset(),
-            declaration_files = depset(),
         ),
     ]
 
@@ -223,7 +189,7 @@ _arm_set = rule(
           "`--//:distributed`, of those units -- compiled once, for every descriptor -- the arms the distributed descriptors reach.",
 )
 
-def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel = None, declarations = [], eight_warps_declarations = [], spellings = {}, built = True):
+def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel = None, spellings = {}, built = True):
     """One kernel's arm family: its selection header, its Python table and, when `unit` is given, one translation unit
     per arm and built architecture.
 
@@ -237,34 +203,25 @@ def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel 
       unit: None, or a dict(arm_header, define, copts, deps): the header that defines the arm macro, the macro
         (`<NAME>_ARM_DEFINE`) and the CUDA rule's options and dependencies.
       kernel: None, or the arm's kernel name up to its parameter list, as the toolkit demangles it, with `@<field>@` for a template argument
-        and `@cc@` for the architecture (`bazel/cuda.bzl`'s `kernel_pattern`): `<name>_declarations` then holds each arm's exact pattern, which the SASS gate
-        holds the binary to (every arm carried once), and the `declarations`.
-      declarations: the family's declarations (`arm_declaration`), over the arms they select; they need `kernel`.
-      eight_warps_declarations: the decode eight-warps build's (`--//:decode_eight_warps`, measurement-only), each in place of the shipped declaration of the same rule, arms and architecture.
+        and `@cc@` for the architecture (`bazel/cuda.bzl`'s `kernel_pattern`): `<name>_kernel` then carries it, from which the kernel's checks
+        (`kernel_checks`) hold the kernel's units to every arm carried once and to the allowances and bounds beside the kernel.
       spellings: `{field: [spelling of value 0, of value 1, ...]}` for each key field whose template argument is a type (`float`, `__nv_bfloat16`), a code in
         the key: the arm's pattern spells that argument as the type its value indexes, and the host maps the code back to the type in the arm's body.
       built: False for a family whose kernel is not built: its rows and its table stand, its selection names no arm, and it takes no
-        `unit`, `kernel` or declarations.
+        `unit` or `kernel`.
     """
-    if not built and (unit != None or kernel != None or declarations or eight_warps_declarations):
-        fail("%s: a family whose kernel is not built has no unit, kernel or declarations" % name)
-    if declarations and not kernel:
-        fail("%s: declarations need the arm's `kernel`, which generates the pattern each is stated over" % name)
-    for d in declarations + eight_warps_declarations:
-        for field, values in d.where.items():
-            if field not in key:
-                fail("%s: a declaration of %s selects on %r, which is not a field of the key %s" % (name, d.rule, field, list(key)))
+    if not built and (unit != None or kernel != None):
+        fail("%s: a family whose kernel is not built has no unit or kernel" % name)
     rows = arms_file
     arm_selection(name = name + "_selection", family = name, rows = rows, includer = includer, selected = ["all"] if built else [])
     arm_table(name = name + "_table", family = name, rows = rows)
     if kernel:
-        arm_declarations(
-            name = name + "_declarations",
+        arm_kernel(
+            name = name + "_kernel",
             family = name,
             rows = rows,
+            key = list(key),
             kernel = kernel_pattern(kernel),
-            declarations = [json.encode(d) for d in declarations],
-            eight_warps_declarations = [json.encode(d) for d in eight_warps_declarations],
             spellings = json.encode(spellings) if spellings else "",
         )
     if unit == None:

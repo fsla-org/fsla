@@ -9,8 +9,6 @@ reads (`//csrc/fsla:carry_plan`); a descriptor no arm covers fails the build. Ea
 picks from the call's descriptor.
 """
 
-load("//bazel:arms.bzl", "arm_declaration")
-
 CARRY_KEY = ("levels", "share", "window", "state", "stamp")
 
 #: the arm's kernel, as the toolkit demangles its name up to the parameter list, with its template arguments the key's fields and the architecture's
@@ -18,13 +16,3 @@ CARRY_KEY = ("levels", "share", "window", "state", "stamp")
 #: once) and every declaration below is stated over
 CARRY_KERNEL = ("fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)@cc@}>, (int)@levels@, (int)@share@, " +
                 "(int)@window@, (int)@state@, (int)@stamp@>")
-
-#: the arms' declarations (`arm_declaration`: a rule, the count every arm's kernel may keep, why)
-CARRY_DECLARATIONS = [
-    #: THE STAMPED ARMS' (a stamp level above none): a mark reads the SM's cycle counter and the global timer (warpline's `clock_read`),
-    #: which an unstamped arm is refused and this declaration, strict, requires of a stamped one
-    arm_declaration("clock_read", 64, "the kernel's stamps, its launch's edges and its warps' phases in the call's middle windows (and, at " +
-                                      "detail, a phase's steps): each mark reads the cycle counter and the global timer " +
-                                      "(docs/specs/measurement/stamps.md)",
-                    where = {"stamp": [1, 2]}),
-]

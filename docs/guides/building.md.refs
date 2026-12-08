@@ -6,12 +6,12 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/torch_seam.cuh"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/build-graph.md"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "8003ebc9b4b73434", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "0b107ed58a0b1543", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "19f4aa996bdbb072", "target": "docs/guides/build-graph.md#compile"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "ff3fc4b2b579a2eb", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "998652b57277", "reviewed": true, "sha256": "09f91f4f1faac1aa", "target": "docs/guides/build-graph.md#gates"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "c5f1fd1fec676bce", "target": "docs/guides/build-graph.md#two-libraries"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "528d5a6d4b0e6fe1", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "203784d3ab66ae18", "target": "docs/guides/build-graph.md#front-door"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "f9ebb62e43bb9b14", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "594c3dba0cc9dd3f", "target": "docs/guides/build-graph.md#two-libraries"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "2cdab0d33b32afc1", "target": "docs/guides/census.md#arm-switch"}

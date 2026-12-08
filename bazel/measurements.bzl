@@ -1,6 +1,6 @@
 """A KERNEL'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements), declared next to the kernel by one macro: `:time` (the
 iterative run and the canonical time: a devtools timing session over the kernel's timing entry, printed by `bazel build`,
-stored by `.store`, which requires every check of the library to have passed), `:inspect` (warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection) and `:floor`
+stored by `.store`, which requires the kernel's own `:check` to have passed: its `check.passed`, `kernel_checks`), `:inspect` (warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection) and `:floor`
 (the gate on the `:time` session's output, skipped where no GPU is served). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
 the unsuffixed target, served anywhere, Modal for the fast loop) and each locked level (`.<mhz>`: `gpu_clock_lock` at that
 level, served where a lock is), `.clocks` building them all.
@@ -42,10 +42,11 @@ COUNTERS = "SourceCounters,WarpStateStats,clock-control=none"
 #: what a sampled session's profile collects: its time-sampled series (four or five passes a launch), the plain session's and
 #: the coarse one's overlaid over the reps
 SAMPLED = "PmSampling,clock-control=none"
-#: the library every measurement runs, the output that exists only where each of its checks held (a stored time requires it:
-#: `:time.store` is refused for a library a check refuses), and the toolkit warpline lists it with (`warpline_listing`)
+#: the library every measurement runs, and the toolkit warpline lists it with (`warpline_listing`)
 LIBRARY = "//:library"
-LIBRARY_PASSED = "//:library_passed"
+#: what a stored time requires: the kernel's own `:check` passed (`kernel_checks`' `check.passed`, which exists only where its compiled
+#: code's comparison refused nothing), so `:time.store` is refused for a kernel its check refuses
+CHECK_PASSED = ":check.passed"
 TOOLKIT = "@cuda_tools//:toolkit"
 #: the sources the library's line info names, whose `@region` markers are a kernel's regions
 SOURCES = ["//csrc/fsla:sources"]
@@ -111,7 +112,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             clock_mhz = clock,
             entries = [entry],
             needs = TIME_NEEDS + locked,
-            requires = [LIBRARY_PASSED],
+            requires = [CHECK_PASSED],
             split_store = True,
         )
         common = {

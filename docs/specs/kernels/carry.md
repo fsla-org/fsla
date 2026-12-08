@@ -30,7 +30,7 @@ step's 4), a tile's facts (its levels' bytes and shapes two levels a word), two 
 SUPPLY holds its ring's counts and words, its form's step a constant (a uniform switch on the folds' share) and the
 batch's products formed at a slot's close. No shipped arm keeps a spill or a stack frame
 (`//:ratchet_gate_gaps`' `shipped_arm_keeps_local_memory`); an arm that cannot yet is declared beside the kernel with the
-phase that passes its line (csrc/fsla/src/carry/arms.bzl). Where a call has more CTAs than the card has multiprocessors they run in waves, the carve pricing the
+phase that passes its line (its `kernel_checks`' allowances, csrc/fsla/src/carry/BUILD.bazel). Where a call has more CTAs than the card has multiprocessors they run in waves, the carve pricing the
 tail; carry CTAs meet only at the output's adds. A CTA loads its box from the state's plane at entry and stores what it
 wrote at exit. The window is the card's, global to every CTA.
 
