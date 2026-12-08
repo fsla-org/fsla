@@ -1,8 +1,9 @@
 """THE UNIT TESTS, one target a file (tests/tier.bzl): each depends on what the file reads -- its trace, the files the file opened, listed or imported
-in the tier's tree -- and the file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`. `:cpu` and `:unit_cuda` are the suites of them (`//tests:cpu`, `//tests:unit_cuda`)."""
+in the tier's tree -- and the file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`, each tagged `unit` (a device row `gpu` too):
+`bazel test //... --test_tag_filters=unit,-gpu` runs the CPU rows, `bazel test //tests/unit:all --test_tag_filters=gpu` the device's."""
 
 load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test")
-load("//bazel:defs.bzl", "tree_part")
+load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -276,7 +277,7 @@ cpu_test(
 cpu_test(
     name = "test_coverage_gate",
     data = [
-        "//tests:BUILD.bazel",
+        "//tests:tier.bzl",
         "//tests/unit:test_files",
         "//tests/integration:files",
         "//tests/oracle:files",
@@ -1499,95 +1500,9 @@ device_test(
     ],
 )
 
-test_suite(
-    name = "cpu",
-    tests = [
-        ":test_activation_registry",
-        ":test_api_contract",
-        ":test_api_registration",
-        ":test_arm_family",
-        ":test_arm_subset",
-        ":test_arm_switch",
-        ":test_arm_units_generated",
-        ":test_bench_provider",
-        ":test_carry_plan",
-        ":test_carry_plan_stamps",
-        ":test_carry_units",
-        ":test_central_cells",
-        ":test_closed_world_arch_gate",
-        ":test_verdicts",
-        ":test_coverage_gate",
-        ":test_cuda_compile",
-        ":test_cuda_toolkit_pin",
-        ":test_decode_arms_gen",
-        ":test_decode_rows",
-        ":test_decode_scratch",
-        ":test_decode_seam",
-        ":test_decode_subjects",
-        ":test_decode_terms",
-        ":test_decode_work",
-        ":test_definition_constants",
-        ":test_density",
-        ":test_dev_config_scratch",
-        ":test_devbox_base",
-        ":test_drift_facts_rules",
-        ":test_entmax_pin",
-        ":test_entmax_production",
-        ":test_ext_plugin",
-        ":test_facts_rules",
-        ":test_gain_surface",
-        ":test_graph_only",
-        ":test_guidance_hook",
-        ":test_hardware_registry",
-        ":test_inference_copy",
-        ":test_interface",
-        ":test_kernel_list",
-        ":test_l2_grain",
-        ":test_leaf_mass_decay_properties",
-        ":test_measure_entries",
-        ":test_narrowed_contract",
-        ":test_oracle_contract",
-        ":test_oracle_rule",
-        ":test_packed_projection",
-        ":test_planner",
-        ":test_prefill_arms_gen",
-        ":test_prefill_launch",
-        ":test_prefill_value_width",
-        ":test_produce_arms_gen",
-        ":test_produce_descriptor",
-        ":test_produce_oracle_compare",
-        ":test_produce_plan_facts",
-        ":test_readout",
-        ":test_requires_kernel",
-        ":test_routing_types",
-        ":test_sass_gate",
-        ":test_segmentation",
-        ":test_stamp_passes",
-        ":test_state_contract",
-        ":test_state_interface",
-        ":test_state_page_layout",
-        ":test_state_view",
-        ":test_stored_vjp",
-        ":test_structure_switch",
-        ":test_scoped_units",
-        ":test_toolchains",
-        ":test_topology_padding",
-        ":test_units_list",
-    ],
-    visibility = ["//tests:__pkg__"],
-)
-
-test_suite(
-    name = "unit_cuda",
-    tests = [
-        ":test_carry_plan_device",
-        ":test_closed_world_arch_gate_device",
-        ":test_planner_device",
-        ":test_segmentation_device",
-        ":test_build_stamp_device",
-    ],
-    visibility = ["//tests:__pkg__"],
-)
-
 #: this package's part of the tree the checks read
 tree_part()
+
+#: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): a test
+#: file's targets are read as soon as they are made, with no list to keep
+package_hermetic_test()

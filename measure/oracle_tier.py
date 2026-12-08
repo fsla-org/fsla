@@ -8,7 +8,7 @@ the clauses' headroom is on the record) and the worst margin per output kind.
     python measure/oracle_tier.py --json tier.json      # in the instrument's tree (fsla_devtools.instrument)
 
 A host with no CUDA device refuses (`{"refused": ...}`); a pytest that writes no report fails. `pytest -k` stays the dev
-loop and `bazel test //tests:oracle` the gate; this is the tier's record.
+loop and `bazel test //... --test_tag_filters=oracle` the gate; this is the tier's record.
 """
 from __future__ import annotations
 

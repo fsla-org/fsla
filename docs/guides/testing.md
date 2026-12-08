@@ -272,20 +272,20 @@ extension.
 
 ## Running it
 
-Each tier is a suite of the build graph (`tests/BUILD.bazel`, [`build-graph.md`](build-graph.md#checks)) over ONE TARGET A TEST FILE
-(`tests/unit/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //tests/unit:test_density` runs one file), and each
-test is in exactly one tier:
+Each tier is a tag of the build graph's tests (`tests/tier.bzl`'s `TIERS`, fsla-devtools' docs/guides/gate.md#the-tags; [`build-graph.md`](build-graph.md#checks)), each test ONE TARGET A TEST FILE
+(`tests/unit/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //tests/unit:test_density` runs one file) carrying its
+tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 
 ```bash
-bazel test //tests:cpu              # tests/unit -m "not cuda", with no device visible, the checker on their path
-bazel test //tests:unit_cuda        # tests/unit's CUDA-marked rows
-bazel test //tests:oracle           # kernels vs the fp64 baselines
-bazel test //tests:integration      # composition, dispatch, two-branches-agree
-bazel test //:lane                  # all four
-bazel test //tests:oracle --test_filter=carry_fold --test_output=streamed   # some of a tier, by pytest's -k
+bazel test //... --build_tests_only --test_tag_filters=unit,-gpu      # tests/unit -m "not cuda", with no device visible, the checker on their path
+bazel test //tests/unit:all --test_tag_filters=gpu                     # tests/unit's CUDA-marked rows
+bazel test //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
+bazel test //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
+bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # all of them
+bazel test //tests/oracle:test_carry_vs_oracle --test_filter=carry_fold --test_output=streamed   # some of a file, by pytest's -k
 ```
 
-A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is the suite of `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`): an oracle or integration row needs the device whatever its marker (with none
+A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`, tagged `unit` and not `gpu`): an oracle or integration row needs the device whatever its marker (with none
 visible, such rows fail rather than skip), so the oracle tier runs `tests/oracle` whole. A unit row marked `cuda` is one that needs the driver, a kernel launch or not: a row that reads the loaded extension (`fsla.ops._ext.extension()`) carries the mark, because the extension links `libcuda.so.1`, which a machine with no device lacks.
 
 **The commit lane is the whole battery above, inside five minutes.** The build-shape gates and the census run
@@ -302,13 +302,13 @@ ask the card to itself (`gpu_exclusive`) -- and the quiet lock shared, so none r
 path of the checkout.
 
 **A device tier declares what it needs, never where** (`needs`, fsla-devtools' README.md#gpu-routing): the build's
-architecture, `sm_90a` (`tests/BUILD.bazel`'s `_DEVICE_NEEDS`, from `BUILT_ARCHS`), for `unit_cuda`, `oracle`,
+architecture, `sm_90a` (`tests/BUILD.bazel`'s `_DEVICE_NEEDS`, from `BUILT_ARCHS`), for the unit tier's CUDA rows, `oracle`,
 `integration` and a kernel's sanitizer lane. Each runs on the first of the machine's execution
 platforms that has it: this machine's own device (`machine.devices`) first, then a remote GPU pool the dev config declares
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
-device) `//:lane` skips the tier (`SKIPPED`) and runs the CPU tiers, and `bazel test //tests:unit_cuda` is refused as
-incompatible, naming the need (`no_platform_serves_sm_90a`).
+device) a pattern skips the device tests (`SKIPPED`) and runs the CPU rows, and a run that names a device test
+(`bazel test //tests/unit:test_planner_device`) is refused as incompatible, naming the need (`no_platform_serves_sm_90a`).
 
 **THE `cuda` MARKER IS NOT THE LOCK'S QUESTION.** The marker's job is *collection-time deselection* — it lets the first
 tier avoid initializing a CUDA context at all. It is **not** a device partition: `tests/integration` carries rows that

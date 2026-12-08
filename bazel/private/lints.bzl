@@ -227,7 +227,7 @@ def _unit_lint_test_impl(ctx):
     runfiles = ctx.runfiles(files = verdicts + [ctx.file._python, ctx.file._tool], transitive_files = ctx.attr._python[PythonStdlibInfo].files)
     return [DefaultInfo(executable = script, runfiles = runfiles)]
 
-unit_lint_test = rule(
+_unit_lint_test = rule(
     implementation = _unit_lint_test_impl,
     test = True,
     attrs = {
@@ -240,6 +240,10 @@ unit_lint_test = rule(
     doc = "A unit lint over every unit the library links, for each built architecture: red on any unit's finding " +
           "(a fixture's: on any verdict that does not hold exactly the expected findings).",
 )
+
+def unit_lint_test(name, tags = [], **kwargs):
+    """A unit lint (or a fixture's self-test of one), tagged `lint` (fsla-devtools' docs/guides/gate.md#the-tags)."""
+    _unit_lint_test(name = name, tags = tags + ["lint"], **kwargs)
 
 def _compile_database_impl(ctx):
     infos = [unit[UnitLintInfo] for unit in ctx.attr.units]

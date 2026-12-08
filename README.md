@@ -98,10 +98,10 @@ bazel run //:library                   # build the extension for the built archi
 bazel run //:wheels                    # the two wheels (fsla, fsla-cu13) of a clean commit
 
 bazel test --config=gate //...         # the checks: lints, docrefs, the committed generated files, the CPU tier
-bazel test //tests:cpu                 # each unit's public contract, no device
-bazel test //tests:unit_cuda           # the unit tier's CUDA rows
-bazel test //tests:oracle              # kernels against the fp64 oracle
-bazel test //tests:integration         # composition: the layer, dispatch
+bazel test //... --build_tests_only --test_tag_filters=unit,-gpu   # each unit's public contract, no device
+bazel test //tests/unit:all --test_tag_filters=gpu               # the unit tier's CUDA rows
+bazel test //... --build_tests_only --test_tag_filters=oracle      # kernels against the fp64 oracle
+bazel test //... --build_tests_only --test_tag_filters=integration # composition: the layer, dispatch
 bazel build //:static_manifest         # every instantiation's rules, registers and spills (warpline's census: docs/guides/census.md)
 ```
 

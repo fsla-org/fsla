@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 if [[ "${1:-}" == "--test-fixtures" ]]; then
-  # The self-test on its own fixture (//tools/lint:lint_fixtures); the gate's scan never reads the fixtures.
+  # The self-test on its own fixture (//tools/lint:vulture_fixtures); the gate's scan never reads the fixtures.
   out=$(vulture tools/lint/fixtures/vulture_dead_code.py 2>&1 || true)
   if ! echo "$out" | grep -q "dead_function"; then
     echo "SELF-TEST FAILED: expected finding on 'dead_function' did not fire" >&2

@@ -13,6 +13,7 @@ load(
     _host_toolchain_test = "host_toolchain_test",
     _instrument = "instrument",
     _lock_update = "lock_update",
+    _package_hermetic_test = "package_hermetic_test",
     _pytest_tier = "pytest_tier",
     _py_targets_test = "py_targets_test",
     _ratchet_test = "ratchet_test",
@@ -37,6 +38,15 @@ def tree_test(**kwargs):
     """A check over the tree's tracked files, the environment's tools on PATH: one test, cached on what it reads."""
     _tree_test(venv = VENV, **kwargs)
 
+#: A LINT SAYS SO BY ITS TAGS (fsla-devtools' docs/guides/gate.md#the-tags): `lint`, and `commit` for one the commit hook runs
+def _lint_tags(tags, commit):
+    return tags + ["lint"] + (["commit"] if commit else [])
+
+def lint_test(tags = [], commit = False, **kwargs):
+    """A lint over the tree's tracked files (`tree_test`), tagged `lint`; `commit` for one cheap and important enough for
+    every commit (the commit hook runs it)."""
+    _tree_test(venv = VENV, tags = _lint_tags(tags, commit), **kwargs)
+
 def tool_test(**kwargs):
     """A check that is one run of a tree tool over files the graph names, on the environment's base interpreter."""
     _tool_test(python = Label("@fsla_env//:python"), **kwargs)
@@ -52,13 +62,14 @@ def lock_update(**kwargs):
     _lock_update(uv = Label("@uv//:uv"), python_version = "3.11",
                  extra_index_urls = ["https://download.pytorch.org/whl/cu130"], **kwargs)
 
-def ratchet_test(**kwargs):
-    """A lint held to its baseline (fsla-devtools' `ratchet_test`, docs/rules/linting/ratchets.md), on the environment."""
-    _ratchet_test(venv = VENV, **kwargs)
+def ratchet_test(tags = [], commit = False, **kwargs):
+    """A lint held to its baseline (fsla-devtools' `ratchet_test`, docs/rules/linting/ratchets.md), on the environment, tagged
+    `lint` (and `commit` as `lint_test`)."""
+    _ratchet_test(venv = VENV, tags = _lint_tags(tags, commit), **kwargs)
 
-def graph_only_test(**kwargs):
-    """The graph-only gate (fsla-devtools' `graph_only_test`, docs/rules/build/graph-only.md), on the environment."""
-    _graph_only_test(venv = VENV, **kwargs)
+def graph_only_test(tags = [], **kwargs):
+    """The graph-only gate (fsla-devtools' `graph_only_test`, docs/rules/build/graph-only.md), on the environment, a lint."""
+    _graph_only_test(venv = VENV, tags = _lint_tags(tags, False), **kwargs)
 
 def py_targets_test(**kwargs):
     """The Python's targets held to its imports (fsla-devtools' `py_targets_test`), on the environment."""
@@ -154,6 +165,11 @@ def device_sanitize(name, **kwargs):
         pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json"),
         **(_TIER_TOOLKIT | _DEVICE | kwargs)
     )
+
+def package_hermetic_test(**kwargs):
+    """THE HERMETIC CHECK OF A PACKAGE'S TESTS (fsla-devtools' `package_hermetic_test`), the last call of its BUILD file: every
+    test the package made read as `//:hermetic` reads its targets, against this tree's allowlist."""
+    _package_hermetic_test(venv = VENV, allowlist = Label("//tools:hermetic.json"), cc = True, sandbox = True, tags = ["lint"], **kwargs)
 
 def repo_checks(docrefs, hermetic = {}, **kwargs):
     """THE STANDARD CHECKS (fsla-devtools' `repo_checks`, docs/guides/build-graph.md#checks) on the environment, its doc

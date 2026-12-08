@@ -2,16 +2,16 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 #
-# THE COMMIT'S CHEAP CHECK, IN THE TREE (Blake, 2026-11-30: agents commit freely). `core.hooksPath` points every checkout and every linked worktree here (`bazel run
+# THE COMMIT'S CHECKS, IN THE TREE. `core.hooksPath` points every checkout and every linked worktree here (`bazel run
 # //:dev_env` wires it), so the check is a property of the tree rather than of one `.git` directory.
 #
-# It runs the content checks over the staged diff (fsla_devtools.tripwire: home paths, other people's emails, IPv4
-# addresses, credential formats, provider ids, ledger event ids, the private scratch repository's name): history is
-# public, so a line a public repository must not carry never enters it. The index is the commit's (GIT_INDEX_FILE).
-# The gate -- the whole graph less what needs a device (`bazel test --config=gate //...`) -- is
-# CI's on each push to master (docs/guides/build-graph.md#checks).
-#
-# It runs through the front door (`bazel/bazel --tripwire`, the stub of this tree), as warpline's and fsla-bench's hooks do.
+# It runs the commit hook (fsla-devtools' `fsla_devtools.commit_hook`, through the front door, `bazel/bazel --pre-commit`): the
+# content checks over the staged diff (fsla_devtools.tripwire: home paths, other people's emails, IPv4 addresses, credential
+# formats, provider ids, ledger event ids, the private scratch repository's name; history is public, so a line a public
+# repository must not carry never enters it), then the checks tagged `commit` (`bazel test //... --test_tag_filters=commit`:
+# the cheap lints that are never red mid-work, docs/guides/build-graph.md#checks), and REFUSES the commit where either fails,
+# naming each failing check and the command that reruns it. The index is the commit's (GIT_INDEX_FILE). The gate -- the whole
+# graph less what needs a device (`bazel test --config=gate //...`) -- is CI's on each push to master.
 #
 # FAILING CLOSED IS THE POINT: no front door refuses the commit rather than letting it through unchecked.
 set -euo pipefail
@@ -20,4 +20,4 @@ if [ ! -x "$root/bazel/bazel" ]; then
   echo "pre-commit hook: refusing -- no front door at $root/bazel/bazel" >&2
   exit 1
 fi
-exec "$root/bazel/bazel" --tripwire --staged
+exec "$root/bazel/bazel" --pre-commit

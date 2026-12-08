@@ -16,7 +16,7 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   family): a stale backlog line, which stands forever unless the gate refuses it;
 - a pointer of the test obligations of docs/rules/kernels/testing.md and memory-layout.md that is not of its kind: a `unit`
   test outside `tests/unit`, an `integration` test outside `tests/integration`, a `layout` test whose name is no round trip, a
-  `first_run` that is not a test tier of `tests/BUILD.bazel` (whose Bazel timeout is the kill timeout of
+  `first_run` that is not a test tier (a tag of `tests/tier.bzl`'s `TIERS`, whose tests' Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
 - an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
   (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/unit/prefill_corners`, imported and called by the named test
@@ -198,13 +198,15 @@ def findings() -> list[str]:
     return out
 
 
-def tier_exists(label: str) -> bool:
-    """`//tests:<name>` names a tier of the tests' BUILD.bazel: a `test_suite(name = "<name>"` of the per-file tests
-    (`//tests/unit`, `//tests/oracle`, `//tests/integration`: each a Bazel test with a kill timeout) or a `pytest_tier`."""
-    found = re.fullmatch(r"//tests:([\w.-]+)", label)
-    build = ROOT / "tests" / "BUILD.bazel"
-    return bool(found) and build.is_file() and bool(
-        re.search(rf'(?:pytest_tier|test_suite)\(\s*name = "{re.escape(found.group(1))}"', build.read_text()))
+def tiers() -> list[str]:
+    """The test tiers: `tests/tier.bzl`'s `TIERS`, the tags its macros give each tier's tests."""
+    found = re.search(r"^TIERS = (\[[^\]]*\])", (ROOT / "tests" / "tier.bzl").read_text(), re.M)
+    return ast.literal_eval(found.group(1)) if found else []
+
+
+def tier_exists(tier: str) -> bool:
+    """`tier` is a test tier (`tiers()`): a tag whose tests are Bazel tests, each with a kill timeout."""
+    return tier in tiers()
 
 
 #: THE TEST OBLIGATIONS' KINDS (docs/rules/kernels/testing.md, memory-layout.md, docs/rules/testing/first-run.md): the
@@ -246,9 +248,8 @@ def _check(name: str, obligation: str, value, at: str, family: str = "") -> list
     if obligation == "first_run":
         if isinstance(value, str) and tier_exists(value):
             return []
-        return [f"{at}: `{name}`'s first run points at {value!r}, which is no test tier (`//tests:<tier>`, a suite of the "
-                f"per-file tests in tests/BUILD.bazel, "
-                f"whose Bazel timeout kills a hang: docs/rules/testing/first-run.md)"]
+        return [f"{at}: `{name}`'s first run points at {value!r}, which is no test tier (one of {tiers()}, tests/tier.bzl's "
+                f"`TIERS`: the tag of the per-file tests whose Bazel timeout kills a hang, docs/rules/testing/first-run.md)"]
     if obligation in TEST_KINDS:
         home, carries = TEST_KINDS[obligation]
         node = value if isinstance(value, str) else ""
