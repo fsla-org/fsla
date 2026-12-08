@@ -18,13 +18,17 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   test outside `tests/unit`, an `integration` test outside `tests/integration`, a `layout` test whose name is no round trip, a
   `first_run` that is not a test tier of `tests/BUILD.bazel` (whose Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
+- an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
+  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/unit/prefill_corners`, imported and called by the named test
+  module), not a hand list;
 - an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
   with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
   that the declaration does not point at.
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
 owing (no sanitizer, no stored run), and each owed line is a reviewed line
-of the declaration.
+of the declaration. So is each family of the source whose kernel is not built (no `kernel_obligations`): it owes its oracle
+test over the corners, named in the backlog until its kernel lands declared.
 
 Usage:
 
@@ -139,6 +143,21 @@ def _selects_a_stamp_level(call: ast.Call) -> bool:
     return isinstance(where, ast.Dict) and any(getattr(key, "value", None) == STAMP_FIELD for key in where.keys)
 
 
+#: THE OP A FAMILY'S ORACLE TEST CORNERS (docs/rules/kernels/testing.md): the registry kernel whose active descriptors' corner
+#: cells (`tests/unit/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
+#: named is its own op
+CORNERS_MODULE = "prefill_corners"
+OP_OF = {"carry_plan": "prefill", "carry": "prefill", "intra": "prefill", "readout": "prefill"}
+
+
+def takes_corners(node: str, op: str) -> bool:
+    """The test module of `node` imports `corner_cells` from the corners' derivation and calls it for `op`."""
+    target = ROOT / node.partition("::")[0]
+    text = target.read_text() if target.is_file() else ""
+    return (re.search(rf"^from (?:[\w.]+\.)?{CORNERS_MODULE} import [^\n]*\bcorner_cells\b", text, re.M) is not None
+            and re.search(rf"\bcorner_cells\(\s*[\"']{re.escape(op)}[\"']", text) is not None)
+
+
 def line_of(text: str, kernel: str) -> int:
     for i, line in enumerate(text.splitlines(), 1):
         if line.strip().startswith(f'"{kernel}"'):
@@ -158,6 +177,11 @@ def findings() -> list[str]:
         for obligation in wanted:
             out += _check(name, obligation, entry.get(obligation), at, source[name].family)
         out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation" for extra in sorted(set(entry) - set(wanted))]
+        oracle, family = entry.get("oracle"), source[name].family
+        if isinstance(oracle, str) and family != "common" and not takes_corners(oracle, OP_OF.get(family, family)):
+            out.append(f"{at}: `{name}`'s oracle test {oracle!r} does not take its cells from the corners' derivation "
+                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/unit/{CORNERS_MODULE}, "
+                       "docs/rules/kernels/testing.md): a corner it does not serve is an owed mark, never a hand list")
     pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()
     out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose declarations declare its stamped arm's stamps "
@@ -282,8 +306,14 @@ def _setup(name: str, obligation: str, value, at: str, family: str = "") -> list
 
 def owed() -> list[str]:
     """Every owed obligation, with its reason: the backlog."""
-    return [f"{name}: {obligation} -- {value['owed']}" for name, (entry, _) in sorted(declarations().items())
-            for obligation, value in sorted(entry.items()) if isinstance(value, dict) and "owed" in value]
+    declared = declarations()
+    lines = [f"{name}: {obligation} -- {value['owed']}" for name, (entry, _) in sorted(declared.items())
+             for obligation, value in sorted(entry.items()) if isinstance(value, dict) and "owed" in value]
+    families = {k.family for k in kernels.kernels()}
+    lines += [f"{path.parent.name} (family, kernel not built): oracle -- no test calls the op at the corners of its active "
+              f"descriptors (`corner_cells(\"{OP_OF.get(path.parent.name, path.parent.name)}\")`)"
+              for path in sorted((ROOT / SOURCES).glob("*/arms.bzl")) if path.parent.name not in families]
+    return lines
 
 
 def main() -> int:

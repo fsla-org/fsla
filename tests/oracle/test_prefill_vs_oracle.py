@@ -32,6 +32,7 @@ from fsla.ops.window import window_of
 from measure.cells import by_name, carry_cells, realize
 from measure.subjects import bundle_of
 from tests.oracle import reference
+from tests.oracle.depths import owed_depth
 from tests.oracle.fixtures import (
     allowances,
     assert_planted_errors_fail,
@@ -45,7 +46,7 @@ from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")
 
 #: every oracle cell a fresh call can run (a carried cell's entry state reaches the op through a chained call)
-CELLS = tuple(pytest.param(c, id=c.name) for c in carry_cells(tier="oracle") if c.state == "fresh")
+CELLS = tuple(pytest.param(c, id=c.name, marks=owed_depth(c)) for c in carry_cells(tier="oracle") if c.state == "fresh")
 
 
 def operands(spec, tokens: slice = slice(None)):

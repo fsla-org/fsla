@@ -1,5 +1,8 @@
 {
   "name": "hopper_prefill_d4",
+  "owed": [
+    "carry_plan"
+  ],
   "gpus": "H100",
   "compose": [
     "device/hopper_sm90a",

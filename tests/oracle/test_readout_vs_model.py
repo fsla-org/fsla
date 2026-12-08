@@ -21,6 +21,7 @@ from fsla.ops import readout as readout_ops
 from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
+from tests.oracle.depths import owed_depth
 
 pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required"),
@@ -28,7 +29,8 @@ pytestmark = [
 ]
 
 CELLS = carry_cells(tier="oracle")
-IDS = [cell.name for cell in CELLS]
+#: a cell deeper than the prefill's descriptors hold is refused by name as the planning launch's not built
+PARAMS = [pytest.param(cell, id=cell.name, marks=owed_depth(cell)) for cell in CELLS]
 
 
 def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
@@ -41,7 +43,7 @@ def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     return num, den
 
 
-@pytest.mark.parametrize("spec", CELLS, ids=IDS)
+@pytest.mark.parametrize("spec", PARAMS)
 def test_the_readout_is_its_host_model_bit_for_bit(spec):
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     DV = stored_width(int(values.shape[-1]))

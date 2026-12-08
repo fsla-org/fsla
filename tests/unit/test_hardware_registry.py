@@ -440,16 +440,16 @@ def test_a_descriptor_composing_a_candidate_is_refused(tree):
         registry.contexts("decode", tree)
 
 
-def test_the_prefill_holds_every_value_width_its_kernels_serve_and_owes_none():
-    """`kernels/prefill/descriptors` holds the composed prefill's four depths at each of its value-width parts: below 64
+def test_the_prefill_holds_every_value_width_its_kernels_serve_at_three_depths_and_owes_the_fourth():
+    """`kernels/prefill/descriptors` holds the composed prefill's depths 1 to 3 at each of its value-width parts: below 64
     (`call_narrow`, 8 to 56), 64 (`call`) and above it (`call_wide`, 72 to 128), each a LIST of the op's 8-channel
     steps (docs/specs/interface/two-contracts.md#unaligned-edge), so the contract is exactly the widths served; the launch
     function maps a d_v's 32-channel group to the carry's share of 32 or 64, a wider head in slices of 64
     (docs/specs/kernels/carry-carve.md#channel-share): every one is
-    held, none owed."""
+    held. Depth 4 is OWED at each of the three parts, waiting on the planning launch (`descriptors/owed`), and none is held."""
     held = registry.contexts("prefill")
     assert {c.descriptor for c in held} == {f"hopper_prefill_{side}d{lv}" for side in ("", "narrow_", "wide_")
-                                            for lv in (1, 2, 3, 4)}
+                                            for lv in (1, 2, 3)}
     steps = {c.facts["d_v"] for c in held}
     assert steps == {(v, v) for v in range(8, 129, 8)}
     # a width between the steps (9..55, 57..63, 65..71, ...) lies in no context: the descriptors refuse it themselves
@@ -461,7 +461,11 @@ def test_the_prefill_holds_every_value_width_its_kernels_serve_and_owes_none():
         for c in held
         for name in c.facts
     )
-    assert registry.owed("prefill") == [] and registry.owed("decode") == []
+    owed = registry.owed("prefill")
+    assert {c.descriptor for c, _ in owed} == {f"hopper_prefill_{side}d4" for side in ("", "narrow_", "wide_")}
+    assert {kernels for _, kernels in owed} == {("carry_plan",)} and registry.owed("decode") == []
+    assert {c.facts["levels"] for c, _ in owed} == {(4, 4)}
+    assert not {c.descriptor for c in held} & {c.descriptor for c, _ in owed}
     assert not registry.descriptors(kernel="prefill", folder=registry.DEV)
     assert not any(name.startswith("hopper_prefill") for name in registry.descriptors(kernel="decode"))
 
@@ -520,13 +524,14 @@ def test_the_owed_contexts_are_held_apart_from_the_contract_and_in_its_header_be
     _owe(tree)
     registry.check(tree)
     owed = registry.owed("prefill", tree)
-    assert [(c.descriptor, kernels, c.facts["d_v"]) for c, kernels in owed] == [("hopper_prefill_past_d1", ("carry",),
-                                                                                (129, 256))]
+    assert [(c.descriptor, kernels, c.facts["d_v"]) for c, kernels in owed
+            if c.descriptor == "hopper_prefill_past_d1"] == [("hopper_prefill_past_d1", ("carry",), (129, 256))]
     assert "hopper_prefill_past_d1" not in {c.descriptor for c in registry.contexts("prefill", tree)}
     text = registry.contract_header(
         "prefill", registry.contexts("prefill", tree), owed, registry.facts("prefill", tree)
     )
-    assert text.count("out.push_back({\"hopper_prefill_") == 65 and text.count("{\"carry\"}}") == 1  # 64 held, 1 owed
+    held = registry.contexts("prefill", tree)
+    assert text.count("out.push_back({\"hopper_prefill_") == len(held) + len(owed) and text.count("{\"carry\"}}") == 1
     assert (
         'f.assign("tokens", Interval{1, 2147483647});' in text and "OwedContext<Facts>" in text and "struct Kernel {" in text
     )
