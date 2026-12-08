@@ -875,8 +875,8 @@ def card_header(card: Path, clock_ghz: float) -> str:
     facts header of the card
     `card` (`warpline_card_header`, `#include "warpline/cards/<slug>.hpp"`: its facts and its rows' points, which warpline's
     pricing primitive reads) as
-    `fsla::plan::card::facts`, and the SM clock `clock_ghz` (GHz) the model asks the primitive at (`bazel/floor.bzl`'s
-    `CLOCK_GHZ`, the floors'). fsla
+    `fsla::plan::card::facts`, its SMs `sms` (the constant device code reads), and the SM clock `clock_ghz` (GHz) the model
+    asks the primitive at (`bazel/floor.bzl`'s `CLOCK_GHZ`, the floors'). fsla
     reads no rate and no cost of the card: it counts usage and warpline prices it."""
     slug = card.name.removesuffix(".json").replace("-", "_")
     return "\n".join([
@@ -889,6 +889,8 @@ def card_header(card: Path, clock_ghz: float) -> str:
         f"//: warpline's facts header of {card.name}: the card's facts and its rows' points, "
         "the pricing primitive's `Card` as `facts.view()`",
         f"inline constexpr ::warpline::cards::{slug}::Facts facts = ::warpline::cards::{slug}::card();", "",
+        "//: the card's SMs, a constant device code reads (the facts' table is the host's to view)",
+        f"inline constexpr int sms = ::warpline::cards::{slug}::sm_count;", "",
         "//: the SM clock the model asks warpline's pricing at, GHz: the floors' (bazel/floor.bzl's `CLOCK_GHZ`)",
         f"inline constexpr double clock_ghz = {clock_ghz!r};", "",
         "}  // namespace fsla::plan::card", "", "// clang-format on", ""])
