@@ -74,6 +74,14 @@ __device__ __forceinline__ uint32_t load_shared_u32_if(SmemAddr a, bool live) {
   return v;
 }
 
+//: A WORD FROM GLOBAL MEMORY INTO A REGISTER: asked where this is written and waited where the word is first used, so a load issued a step ahead
+//: of its use costs its issue and nothing else -- see docs/guides/atoms.md
+__device__ __forceinline__ uint32_t load_global_u32(const uint32_t* p) {
+  uint32_t v;
+  asm volatile("ld.global.u32 %0, [%1];\n" : "=r"(v) : "l"(p) : "memory");
+  return v;
+}
+
 //: THE SAME from global memory: where `live` is false no address is read, and the word is `otherwise`
 __device__ __forceinline__ uint32_t load_global_u32_if(const uint32_t* p, bool live,
                                                        uint32_t otherwise) {

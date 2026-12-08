@@ -3,6 +3,7 @@
 // THE CARRY'S WORK FUNCTION AND ITS CARVE (docs/specs/kernels/carry-carve.md): a side's execution tile counted as usage of the card's resources and priced by
 // warpline's pricing primitive, the tile rule, the box search over every budget-filling shape, the call's floor with its wave tail. One text for the host and
 // the device.
+//: @region search
 #pragma once
 
 #include <math.h>

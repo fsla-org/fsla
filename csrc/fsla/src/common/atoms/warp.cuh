@@ -82,6 +82,10 @@ __device__ __forceinline__ int first_set(uint32_t x) {
   return f ? f - 1 : kBallotLanes;
 }
 
+//: THE LOWEST SET BIT'S INDEX WITH NO "NOWHERE": two instructions (a bit reverse and a find), where `first_set` spends two more turning an empty
+//: vector into `kBallotLanes`. An empty vector's result is -1 and is for a caller whose use of it is switched off. -- see docs/guides/atoms.md
+__device__ __forceinline__ int lowest_set_raw(uint32_t x) { return __ffs((int)x) - 1; }
+
 //: THE OTHER END OF THE SAME VOTE, for a caller consuming its lanes from the top -- see docs/guides/atoms.md
 __device__ __forceinline__ int last_set(uint32_t x) { return 31 - __clz((int)x); }
 

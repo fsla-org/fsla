@@ -101,6 +101,7 @@ fsla_extension(
         "//csrc/fsla:%s_arm_set" % family
         for family in ARM_FAMILIES
     ] + [
+        "//csrc/fsla/src/carry:units",
         "//csrc/fsla/src/carry_plan:units",
         "//csrc/fsla/src/common/plan:runtime",
     ] + select({

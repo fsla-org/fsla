@@ -524,7 +524,7 @@ def test_an_internal_descriptor_is_in_the_trees_own_contract_and_never_in_the_di
     assert own[:len(distributed)] == distributed
     internal = own[len(distributed):]
     assert {c.descriptor for c in internal} - held == {"hopper_prefill_stamped_d1"}
-    assert {c.facts["stamp"] for c in internal} == {(1, 1)} and {c.facts["stamp"] for c in distributed} == {(0, 0)}
+    assert all(c.facts["stamp"][0] > 0 for c in internal) and {c.facts["stamp"] for c in distributed} == {(0, 0)}
 
 
 def test_a_name_that_is_a_built_descriptor_and_an_internal_one_is_refused(tree):

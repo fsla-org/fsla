@@ -1,0 +1,10 @@
+{
+  "name": "detailed",
+  "doc": "a call whose kernels stamp their detail set (a phase's steps, a kernel's climb's; a kernel with none stamps its coarse set): an internal descriptor's stamp level, a measurement's",
+  "facts": {
+    "stamp": {
+      "value": 2,
+      "declared_by": "docs/specs/measurement/stamps.md: a kernel's climb reads its phases' steps at detail"
+    }
+  }
+}

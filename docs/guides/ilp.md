@@ -45,6 +45,41 @@ block between the next step's loads and this step's MMAs.
 The library's SASS gate refuses a convergence barrier or a forward conditional branch in the innermost loop that issues
 MMAs, on every function of every build ([ptxas signatures](ptxas-signatures.md#a-branch-inside-a-step)).
 
+## <a id="held-operands"></a>A memory operation holds the registers it reads
+
+Read off the carry's supply (its per-instruction profile, 2026-12-07: the unstamped arm at the design cell, the supply's
+value-copy trip of 40 instructions). AN INSTRUCTION THAT WRITES A REGISTER AN IN-FLIGHT MEMORY OPERATION STILL READS WAITS FOR
+THAT OPERATION: the address pair of a `cp.async` (`LDGSTS ... desc[UR][R2.64]`), its shared destination, a shared store's
+address and its data. The profiler files the wait under the operation's scoreboard -- `long_sb` behind a copy from global
+memory, `short_sb` behind a shared store -- at the WRITER, not at the memory operation. In that trip the four copies' sources
+were each formed in the one register pair the copy before it read, so each `IMAD.WIDE` stood about 13 cycles behind the copy
+above it and the four chains ran one after another, whatever the source's batching; a pointer advanced right after the copy or
+the store that read it (`to += ...`, `at += 2`) stood the same way.
+
+THE SOURCE'S ORDER DOES NOT MOVE IT. Forming a trip's four sources in four variables before its four copies (an array over
+an unrolled inner loop), two routing planes a trip at the trip's own addresses, and four tokens before their four stores
+were each built and measured (2026-12-07): the value loop's SASS was instruction for instruction the same -- ptxas sank
+each source back to its copy, into the same register pair -- the stores' time did not move, the routing step grew from
+607 to 994 cycles a slot, and the kernel's time from 610.5 to 675.6 us. The change was taken out. This is [the
+compiler's scheduling](#the-compilers-scheduling) again: there is no ordering knob, and the registers are its budget
+(the supply's warps hold 56 registers across their loop of the 64 they have). What does move it is not settled here.
+
+READ IT IN THE PROFILE, NEVER IN THE SOURCE (`:inspect.counters`, the kernel's source page joined to its listing): a register
+write whose samples are `long_sb` or `short_sb`, with no load feeding it, right behind a memory operation that reads that
+register.
+
+## <a id="one-warp-first"></a>A warp that stalls is fixed in the warp
+
+Blake (2026-12-07): "more warps is generally not any different from just making an individual warp execute better".
+A warp's scheduler issues at most one instruction of it a cycle, and what keeps a warp under that is its own dependences --
+a consumer too close behind its producer (`wait`), a value fed from memory (`long_sb`, `short_sb`), a register a memory
+operation still holds ([above](#held-operands)), a spill. A second warp doing the same work has the same dependences: it
+buys what interleaving independent chains inside the one warp buys, at a warp's registers and a role's place in the CTA
+for each, and it hides the cause. So a slow role is first read by instruction (its issuing share, its stalls by line) and
+made to issue; warps are added for work that is independent at the algorithm's level and still over the role's budget
+when its one warp issues. The record: the supply at the design cell issued a quarter of its samples with no memory queue
+ever full, and the cause was in its chains.
+
 ## Decide coarsely, burst statically
 
 A phase that issues MMAs is split in the source into a DECIDE tier (everything data-dependent, run at a boundary into a

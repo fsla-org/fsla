@@ -76,6 +76,7 @@ struct Sizes {
   int bytes;
 };
 
+//: @region search
 //: the shared part of `codes` codes and `boxes` boxes in `bytes` of shared memory: the fixed arrays, then the chunks' room; 0 bytes where the room holds no key
 inline Sizes sizes_of(int codes, int boxes, int bytes) {
   Sizes z{
@@ -617,6 +618,7 @@ struct Walk {
   int group, row;
 };
 
+//: @region writers
 //: the first level-side at or after `slot` that has range words, past the last `kPlanLevelSides`
 __device__ inline int slot_from(const Args& a, int slot) {
   int at = kPlanLevelSides;

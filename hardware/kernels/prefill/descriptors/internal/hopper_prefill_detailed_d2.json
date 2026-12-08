@@ -1,0 +1,10 @@
+{
+  "name": "hopper_prefill_detailed_d2",
+  "gpus": "H100",
+  "compose": [
+    "device/hopper_sm90a",
+    "call",
+    "depth2",
+    "detailed"
+  ]
+}
