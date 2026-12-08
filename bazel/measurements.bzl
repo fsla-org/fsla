@@ -1,7 +1,7 @@
 """A KERNEL'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements), declared next to the kernel by one macro: `:time` (the
 iterative run and the canonical time: a devtools timing session over the kernel's timing entry, printed by `bazel build`,
 stored by `.store`, which requires every check of the library to have passed), `:inspect` (warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection) and `:floor`
-(the gate on the stored `:time`). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
+(the gate on the `:time` session's output, skipped where no GPU is served). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
 the unsuffixed target, served anywhere, Modal for the fast loop) and each locked level (`.<mhz>`: `gpu_clock_lock` at that
 level, served where a lock is), `.clocks` building them all.
 
@@ -25,10 +25,10 @@ exemption in its `kernel_obligations`."""
 
 load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
 load("@fsla_env//:flags.bzl", "VENV")
-load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_session")
+load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "kernel_time_floor")
+load("//bazel:floor.bzl", "CARD", "FACTOR", "TIME", "kernel_time_floor")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
@@ -192,6 +192,18 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
     native.filegroup(name = "time.clocks", srcs = [":time" + _suffix(c) for c in clocks], tags = ["manual"])
     native.filegroup(name = "inspect.clocks", srcs = [":inspect" + _suffix(c) for c in clocks], tags = ["manual"])
     kernel_time_floor(name = "floor", cell = cell, owed = owed, work = work)
+
+    #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
+    #: run), within the project's factor -- nothing stalled, where `:floor` says the design's budget is met; owed with it
+    warpline_run_floor_test(
+        name = "run_floor",
+        factor = FACTOR,
+        owed = owed,
+        rates = CARD,
+        run = ":inspect.counters",
+        tags = ["manual"],
+        time = TIME,
+    )
     if sanitize:
         device_sanitize(
             name = "sanitize",

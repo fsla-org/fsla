@@ -51,7 +51,7 @@ SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`bazel/floor.bzl`](../floors.md) | the floor gate (§28): a kernel's declarations for warpline's `warpline_floor_test` -- its stored `:time` (its newest stored sample) against warpline's floor of its work function at the time's clock, within the project's factor and not under it (`kernel_time_floor`) | `kernel_measurements` next to each kernel (`bazel/measurements.bzl`): its `:floor`, under the gate | `floor.time.json`, `floor.cell.json` |
+| [`bazel/floor.bzl`](../floors.md) | the floor gate (§28): a kernel's declarations for warpline's `warpline_floor_test` -- its `:time` session's output (`TIME`, the sample directory) against warpline's floor of its work function at the time's clock, within the project's factor and not under it (`kernel_time_floor`) | `kernel_measurements` next to each kernel (`bazel/measurements.bzl`): its `:floor`, skipped by the gate where no GPU is served | `floor.cell.json` |
 | [`bazel/measurements.bzl`](../floors.md#a-kernels-measurements) | a kernel's measurements next to it: `:time` and `:inspect` a target a clock, and `:floor` | `kernel_measurements` in `csrc/fsla/src/<kernel>/BUILD.bazel` | `:time`'s printed times (`.store` stores them), `:inspect`'s session directory |
 
 `tools/lint/` is its own family with its own page ([`lint.md`](lint.md)): the ratchets, the standards lint and their

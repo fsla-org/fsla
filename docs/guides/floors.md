@@ -34,13 +34,14 @@ device time, from activity tracing) and its breakdown (each kernel's window in t
 waited on the host). `bazel build :time` measures and prints them, its rounds' spread, the clock and the box, storing
 nothing, so a tree with uncommitted changes is measured; `bazel build :time.store` stores the same measurement at its label,
 refusing uncommitted changes and a library any of whose checks refuses (the store requires `//:library_passed`, so the store
-step does not run unless every check held), and the gate reads the stored GPU time. The op's own `:time` is the same session over the
+step does not run unless every check held): the store is the record of what was run, and no gate reads it. The op's own `:time` is the same session over the
 whole call, and has no warpline run.
 
-`:floor` is the gate on the stored time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
-kernel's declarations): the newest stored `:time` in the pinned data (its median and the clock it ran at, read by warpline),
-and the kernel's work function priced by warpline's floor at that clock (`warpline floor --stored`): within the project's
-factor (`FACTOR`) of the floor and not under it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
+`:floor` is the gate on the kernel's time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
+kernel's declarations): the `:time` session's output, a build output (`:time.measured`, the device action whose sample
+directory holds its median GPU time and the clock it ran at, read by warpline), and the kernel's work function priced by
+warpline's floor at that clock (`warpline floor --timing`): within the project's factor (`FACTOR`) of the floor and not under
+it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
 warpline's `--owed`, a strict expected failure): it passes while the kernel is over and fails once it is within, so a
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
@@ -66,17 +67,17 @@ call alone: its reset, its rows' binding and a flush are outside the profiler's 
 
     bazel build //csrc/fsla/src/carry_plan:time          # the planning launch, timed and printed
     bazel build //csrc/fsla/src/carry_plan:time.store    # the same, stored at @fsla//csrc/fsla/src/carry_plan:time
-    bazel test //csrc/fsla/src/carry_plan:floor          # the stored time against the floor
+    bazel test //csrc/fsla/src/carry_plan:floor          # the tree's time against the floor, where a GPU is served
     bazel build //csrc/fsla/src/carry_plan:inspect       # the sessions and their overlap, in .bazel/bin/.../inspect
 
-## <a id="the-stored-record"></a>The stored record
+## <a id="the-gate-on-the-tree"></a>The gate on the tree
 
-A gate judges what the store holds, so no gate reruns the GPU. `:floor` reads the newest stored sample of the kernel's own
-`:time` record, keyed by its label (`@fsla//csrc/fsla/src/<kernel>:time`) in the pinned data, through warpline's reader of
-the store (`warpline_floor_test`'s `<name>.time`, on this tree's environment): its one member's median GPU time and the clock
-it ran at. A new sample is judged
-once it is stored and the data pin moves to the commit holding it; with no sample at the pin, the gate refuses by name. A
-session that traced nothing (`trace = []`) holds no GPU time and is refused.
+`:floor` depends on the `:time` session's device action directly, so it judges THE TREE AS IT IS: where a platform serves the
+session's needs, the test builds the session (cached for its inputs: an unchanged tree reruns nothing) and judges its time.
+Where none is served -- the gate, `bazel test --config=gate //...`, serves no GPU platform (`--@fsla_devtools//platforms:served=`)
+-- the session is incompatible and so is the test, which the gate reports SKIPPED, never failed. No store is read: a stored
+sample is the record of a run, which may be of older sources. A session that traced nothing (`trace = []`) holds no GPU time and
+is refused by name.
 
 ## <a id="the-obligation"></a>The obligation
 
