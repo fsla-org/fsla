@@ -48,7 +48,9 @@ call on its cell, each one build under one setting of the instruments, its reps 
 `inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
-([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
+([`stamps.md`](../specs/measurement/stamps.md)); every session names one kernel, warpline's `kernel` (the macro's
+`kernel`, its stamp level's template argument left as `@stamp@`), and its build's place (the level filled in: 0 plain, 1
+coarse, 2 detail) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
 segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). <a id="counters"></a>THE PER-INSTRUCTION COUNTERS are a short session of their own, `inspect.counters`, no part of the overlap: the unstamped
 arm's source page (each instruction's executions and its warps' states) grouped into THE KERNEL'S REGIONS, a few reps
 (`counter_reps`) -- a rep's counters are the rep before's, and the profiler replays a launch about eleven times for them

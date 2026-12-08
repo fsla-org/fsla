@@ -24,7 +24,7 @@ git_override(
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
     module_name = "warpline",
-    commit = "e04110799642aa458bb72d737977d02b32d9052d",
+    commit = "727888bb7ef8ca7fc7e867c3a77c3017b60acb08",
     remote = "https://github.com/fsla-org/warpline.git",
 )
 
