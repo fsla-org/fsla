@@ -882,7 +882,7 @@ template <class Bt, int LEVELS, int SHARE, int WINDOW, int STATE, int STAMP>
 __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_constant__ Args a) {
   using Smem = CarrySmem<Bt, LEVELS, SHARE, WINDOW>;
   const int tid = static_cast<int>(threadIdx.x), cta = static_cast<int>(blockIdx.x);
-  const int warp = tid / kLanes, lane = tid % kLanes;
+  const int warp = ops::uniform_warp<kThreads / kLanes>(), lane = tid % kLanes;
   Stamps<STAMP> stamps;
   if constexpr (STAMP > 0) {
     stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
