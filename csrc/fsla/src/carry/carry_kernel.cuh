@@ -146,7 +146,7 @@ struct Geometry {
   bool split;
   int half_level;
   int list_bytes[kPlanSides];
-  int list_at[kRings][2];
+  int list_at[kRings];
   int table_at[kRings];
   //: a ring's two buffers of staged range words: a (masked level, head)'s 32 token words of a window a 128-byte line, a tile's lines the side's
   //: levels by its heads
@@ -243,18 +243,16 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
     s.index_at = s.scales_at + (side == kPlanWrite ? LEVELS * kSlotTokens * 4 : 0);
     s.word_at = s.index_at + (side == kPlanRead ? kSlotTokens * 2 : 0);
     s.slot_bytes = (s.word_at + kWordBytes + 127) / 128 * 128;
-    //: a ring's lists: the tile being closed and the next, a listed token 2 bytes
-    g.list_bytes[side] = (side == kPlanRead ? a.read_heads : 1) * WINDOW * 2;
+    //: a ring's list buffer: the held tokens (a slot's at most) and one head's list of a window behind them, a listed token 2 bytes
+    g.list_bytes[side] = (kSlotTokens + WINDOW) * 2;
     slots_bytes += kSideRings * s.slot_bytes;
   }
   //: THE ROOM: the lists, then the rings, each side's two at one depth -- what the room leaves after the image and the lists, shared by the slots' bytes
   const int image = plan::carry_leaf_budget(SHARE) * SHARE * 2;
   int at = 0;
   for (int r = 0; r < kRings; ++r) {
-    for (int b = 0; b < 2; ++b) {
-      g.list_at[r][b] = at;
-      at += g.list_bytes[side_of(r)];
-    }
+    g.list_at[r] = at;
+    at += g.list_bytes[side_of(r)];
     g.table_at[r] = at;
     at += kRingTiles * kRowBytes;
     g.words_bytes[side_of(r)] =
@@ -443,55 +441,50 @@ __device__ __forceinline__ void stage_words(const Args& a, SmemAddr facts, SmemA
 }
 
 //: @region supply.list
-//: A (TILE, WINDOW)'S LIST from its staged range words: each lane a token word of the window, the side's masked levels' words ANDed (a dense level-side
-//: has none), a token past the call's last dead; the live tokens compacted into `list` in order, a lane storing a token of its word at the token's rank,
-//: a trip a token of the fullest word (docs/specs/kernels/carry-supply.md). The read side lists its `read_heads` heads' readers head-major, a reader
-//: `g WINDOW + token`. Returns the listed count.
+//: ONE HEAD'S LIST of a (tile, window) from its staged range words: each lane a token word of the window, the side's masked levels' words ANDed (a dense
+//: level-side has none), a token past the call's last dead; the live tokens compacted into `list` in order, a lane a token of its word at the token's
+//: rank, a trip four tokens of the fullest word (docs/specs/kernels/carry-supply.md#list-unit). A reader is `head WINDOW + token`. Returns the count.
 template <int SIDE, int LEVELS, int WINDOW, int STAMP>
-__device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, std::uint32_t in_call,
-                                         int lane, SmemAddr list, Stamps<STAMP>& stamps,
+__device__ __forceinline__ int list_head(const Args& a, SmemAddr buffer, std::uint32_t in_call,
+                                         int head, int lane, SmemAddr list, Stamps<STAMP>& stamps,
                                          bool stamped) {
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
-  int listed = 0;
-#pragma unroll 1
-  for (int h = 0; h < group; ++h) {
-    std::uint32_t live = in_call;
+  std::uint32_t live = in_call;
 #pragma unroll
-    for (int l = 0; l < LEVELS; ++l) {
-      if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
-        live &= ops::load_shared_u32(
-            buffer + static_cast<SmemAddr>(((l * group + h) * kLanes + lane) * 4));
-      }
+  for (int l = 0; l < LEVELS; ++l) {
+    if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
+      live &= ops::load_shared_u32(
+          buffer + static_cast<SmemAddr>(((l * group + head) * kLanes + lane) * 4));
     }
-    const int count = ops::bit_count(live);
-    const int before = ops::lane_prefix_incl<kLanes>(count) - count;
-    const int most = ops::lane_max(count);
-    SmemAddr at = list + static_cast<SmemAddr>((listed + before) * 2);
-    const std::uint32_t token = static_cast<std::uint32_t>(h * WINDOW + lane * 32);
-    step<STAMP>(stamps, sites::kD3, stamped);
-    //: @region supply.list.stores
-    //: four tokens a trip: the four formed, each in its own register, then their stores back to back at constant displacements, the place advanced
-    //: once a trip -- no store's place, token or predicate is rewritten behind it
-    constexpr int kStores = 4;
-#pragma unroll 1
-    for (int k = 0; k < most; k += kStores) {
-      std::uint32_t found[kStores];
-#pragma unroll
-      for (int j = 0; j < kStores; ++j) {
-        found[j] = token + static_cast<std::uint32_t>(ops::first_set(live));
-        live &= live - 1u;
-      }
-#pragma unroll
-      for (int j = 0; j < kStores; ++j) {
-        ops::store_shared_u16_if(j == 0 ? ops::after_values(at, found[1], found[2], found[3])
-                                        : at + static_cast<SmemAddr>(j * 2),
-                                 found[j], k + j < count);
-      }
-      at += kStores * 2;
-    }
-    listed += static_cast<int>(ops::lane_sum(static_cast<std::uint32_t>(count)));
   }
-  return listed;
+
+  const int count = ops::bit_count(live);
+  const int before = ops::lane_prefix_incl<kLanes>(count) - count;
+  const int most = ops::lane_max(count);
+  SmemAddr at = list + static_cast<SmemAddr>(before * 2);
+  const std::uint32_t token = static_cast<std::uint32_t>(head * WINDOW + lane * 32);
+  step<STAMP>(stamps, sites::kD3, stamped);
+
+  //: @region supply.list.stores
+  //: the four formed, each in its own register, then their stores back to back at constant displacements, the place advanced once a trip
+  constexpr int kStores = 4;
+#pragma unroll 1
+  for (int k = 0; k < most; k += kStores) {
+    std::uint32_t found[kStores];
+#pragma unroll
+    for (int j = 0; j < kStores; ++j) {
+      found[j] = token + static_cast<std::uint32_t>(ops::first_set(live));
+      live &= live - 1u;
+    }
+#pragma unroll
+    for (int j = 0; j < kStores; ++j) {
+      ops::store_shared_u16_if(j == 0 ? ops::after_values(at, found[1], found[2], found[3])
+                                      : at + static_cast<SmemAddr>(j * 2),
+                               found[j], k + j < count);
+    }
+    at += kStores * 2;
+  }
+  return static_cast<int>(ops::lane_sum(static_cast<std::uint32_t>(count)));
 }
 
 //: @region supply.close
@@ -681,9 +674,9 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
   ops::warp_sync();
   const int depth = g.side[SIDE].depth;
   const SmemAddr table = ops::smem_addr(room + g.table_at[ring]);
-  const SmemAddr lists = ops::smem_addr(room + g.list_at[ring][0]);
+  const SmemAddr lists = ops::smem_addr(room + g.list_at[ring]);
   const SmemAddr staged = ops::smem_addr(room + g.words_at[ring]);
-  const int list_bytes = g.list_at[ring][1] - g.list_at[ring][0], words_bytes = g.words_bytes[SIDE];
+  const int words_bytes = g.words_bytes[SIDE];
   const int ring_at = g.ring_at[ring], windows = a.windows;
   const std::int64_t tokens = a.tokens;
   Place place{0, 0};
@@ -692,6 +685,8 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
   int staging = 0;
   if (tiles > 0 && windows > 0)
     stage_words<SIDE, LEVELS, WINDOW>(a, facts, table, 0u, lane, staged, words_edge(bars, ring, 0));
+  const int group = SIDE == kPlanRead ? a.read_heads : 1;
+
 #pragma unroll 1
   for (int window = 0; window < windows; ++window) {
     const std::int64_t left = tokens - (static_cast<std::int64_t>(window) * WINDOW + lane * 32);
@@ -699,55 +694,86 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
         left >= 32 ? 0xFFFFFFFFu : (left > 0 ? (1u << static_cast<int>(left)) - 1u : 0u))));
     const bool stamped = stamped_window(window, windows);
     phase<STAMP>(stamps, sites::kRest, !stamped && stamped_window(window - 1, windows));
-    int held = -1, held_listed = 0, buffer = 0;
+    //: THE HELD TILE and its listed tokens not yet in a slot, at the list buffer's front: at most a slot's, kept until the window's next live tile is
+    //: known or the window ends, so the tile's last slot can say which
+    int held = -1, pending = 0;
+
 #pragma unroll 1
-    for (int k = 0; k <= tiles; ++k) {
-      const bool end = k == tiles;
-      int listed = 0;
-      if (!end) {
-        phase<STAMP>(stamps, sites::kList, stamped);
-        //: the tile after this one staged first (the next window's first after a window's last), then this one's words waited landed
-        const int next_k = k + 1 < tiles ? k + 1 : 0,
-                  next_window = k + 1 < tiles ? window : window + 1;
-        const int now = staging & 1, round = staging >> 1;
-        ++staging;
-        if (next_window < windows) {
-          const int then = staging & 1;
-          stage_words<SIDE, LEVELS, WINDOW>(
-              a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
-              static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u, lane,
-              staged + static_cast<SmemAddr>(then * words_bytes), words_edge(bars, ring, then));
-        }
-        step<STAMP>(stamps, sites::kD1, stamped);
-        ops::mbar_wait_suspended(words_edge(bars, ring, now), round & 1);
-        step<STAMP>(stamps, sites::kD2, stamped);
-        listed = list_tile<SIDE, LEVELS, WINDOW, STAMP>(
-            a, staged + static_cast<SmemAddr>(now * words_bytes), in_call, lane,
-            lists + static_cast<SmemAddr>((buffer ^ 1) * list_bytes), stamps, stamped);
+    for (int k = 0; k < tiles; ++k) {
+      phase<STAMP>(stamps, sites::kList, stamped);
+      //: the tile after this one staged first (the next window's first after a window's last), then this one's words waited landed
+      const int next_k = k + 1 < tiles ? k + 1 : 0,
+                next_window = k + 1 < tiles ? window : window + 1;
+      const int now = staging & 1, round = staging >> 1;
+      ++staging;
+      if (next_window < windows) {
+        const int then = staging & 1;
+        stage_words<SIDE, LEVELS, WINDOW>(
+            a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
+            static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u, lane,
+            staged + static_cast<SmemAddr>(then * words_bytes), words_edge(bars, ring, then));
+      }
+      step<STAMP>(stamps, sites::kD1, stamped);
+      ops::mbar_wait_suspended(words_edge(bars, ring, now), round & 1);
+      step<STAMP>(stamps, sites::kD2, stamped);
+
+      //: ONE HEAD'S LIST AT A TIME, behind the held tokens: a slot is cut as soon as more than a slot's tokens are listed, the rest moved to the front
+#pragma unroll 1
+      for (int head = 0; head < group; ++head) {
+        const int listed = list_head<SIDE, LEVELS, WINDOW, STAMP>(
+            a, staged + static_cast<SmemAddr>(now * words_bytes), in_call, head, lane,
+            lists + static_cast<SmemAddr>(pending * 2), stamps, stamped);
         phase<STAMP>(stamps, sites::kList, stamped);
         if (listed == 0) continue;
-      }
-      if (held >= 0 || end) {
-        //: THE HELD TILE'S SLOTS, 64 listed tokens a slot in list order, the last flagged its tile's end and, at the window's, the window's
-        const SmemAddr row = table + static_cast<SmemAddr>((held < 0 ? 0 : held) * kRowBytes);
-        const std::uint32_t tile =
-            held < 0 ? 0u : ops::load_shared_u32(row + static_cast<SmemAddr>(kRowTile));
-        const SmemAddr list = lists + static_cast<SmemAddr>(buffer * list_bytes);
+        int from = 0;
+        if (held != k) {
+          //: a new live tile: the held one's last slot is its tile's end and not the window's
+          if (held >= 0) {
+            const SmemAddr was = table + static_cast<SmemAddr>(held * kRowBytes);
+            close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
+                facts, ring, was, ops::load_shared_u32(was + static_cast<SmemAddr>(kRowTile)),
+                static_cast<std::uint32_t>(window), lists, pending, kTileEnds, place, lane, bars,
+                room, ring_at, stamps, stamped);
+            place = next(place, depth);
+            from = pending;
+          }
+          held = k;
+        }
+        const SmemAddr row = table + static_cast<SmemAddr>(k * kRowBytes);
+        const std::uint32_t tile = ops::load_shared_u32(row + static_cast<SmemAddr>(kRowTile));
+        const int end = pending + listed;
 #pragma unroll 1
-        for (int from = 0; from < held_listed || from == 0; from += kSlotTokens) {
-          const bool last = from + kSlotTokens >= held_listed;
+        for (; end - from > kSlotTokens; from += kSlotTokens) {
           close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
               facts, ring, row, tile, static_cast<std::uint32_t>(window),
-              list + static_cast<SmemAddr>(from * 2), last ? held_listed - from : kSlotTokens,
-              last ? kTileEnds | (end ? kWindowEnds : 0u) : 0u, place, lane, bars, room, ring_at,
-              stamps, stamped);
+              lists + static_cast<SmemAddr>(from * 2), kSlotTokens, 0u, place, lane, bars, room,
+              ring_at, stamps, stamped);
           place = next(place, depth);
         }
+        pending = end - from;
+        if (from > 0) {
+          //: the tokens left, a slot's at most, to the buffer's front: a lane two of them, both read before either is written
+          const SmemAddr left_at = lists + static_cast<SmemAddr>(from * 2);
+          const std::uint32_t low = ops::load_shared_u16(left_at + static_cast<SmemAddr>(lane * 2));
+          const std::uint32_t high =
+              ops::load_shared_u16(left_at + static_cast<SmemAddr>((kLanes + lane) * 2));
+          ops::store_shared_u16_if(lists + static_cast<SmemAddr>(lane * 2), low, lane < pending);
+          ops::store_shared_u16_if(lists + static_cast<SmemAddr>((kLanes + lane) * 2), high,
+                                   kLanes + lane < pending);
+          ops::publish_fence();
+          ops::warp_sync();
+        }
       }
-      held = k;
-      held_listed = listed;
-      buffer ^= 1;
     }
+
+    //: THE WINDOW'S END: the held tile's last slot, or one empty slot where no tile had a live token
+    const SmemAddr row = table + static_cast<SmemAddr>((held < 0 ? 0 : held) * kRowBytes);
+    const std::uint32_t tile =
+        held < 0 ? 0u : ops::load_shared_u32(row + static_cast<SmemAddr>(kRowTile));
+    close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
+        facts, ring, row, tile, static_cast<std::uint32_t>(window), lists, pending,
+        kTileEnds | kWindowEnds, place, lane, bars, room, ring_at, stamps, stamped);
+    place = next(place, depth);
   }
 }
 
