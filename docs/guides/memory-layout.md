@@ -17,6 +17,9 @@ Every shared tile has a named layout with its swizzle derived from its access pa
 round-trip test proving it bit-exact and conflict-free. Changing an access pattern re-derives the swizzle and re-runs the
 test. The layout is the kernel's: its tenants are sized at compile time from the card's budget through the kernel's one
 layout function, which the launch reads too ([`rules/kernels/facts-in-template.md`](../rules/kernels/facts-in-template.md)).
+What only run time can decide (the carve is device data) is laid out inside a tile at run time, the tile declared beside the
+kernel with its tenants, what decides each and why it cannot be compile time (`// RUN-TIME TILE <Tag>: TENANTS ...; DECIDED BY
+...; NOT COMPILE TIME BECAUSE ...`, read by `tile_carved_at_run_time`; [`rules/kernels/memory-layout.md`](../rules/kernels/memory-layout.md)).
 
 ## Data stays in registers unless something stages it
 
