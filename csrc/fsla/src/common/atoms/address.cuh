@@ -39,9 +39,7 @@ __device__ __forceinline__ SmemAddr after(SmemAddr at, float held) {
   return out;
 }
 
-//: A SHARED ADDRESS ORDERED AFTER THREE GLOBAL ADDRESSES ARE FORMED, `at` unchanged (their top bits are zero, which the assembler cannot know): a
-//: batch's first copy takes it as its destination, so every source of the batch is formed, each in its own registers, before any copy of the
-//: batch is issued -- see docs/guides/ilp.md#held-operands
+//: A SHARED ADDRESS ORDERED AFTER THREE GLOBAL ADDRESSES ARE FORMED, `at` unchanged: a batch's first copy's destination -- see docs/guides/ilp.md#held-operands
 __device__ __forceinline__ SmemAddr after_formed(SmemAddr at, const void* a, const void* b,
                                                  const void* c) {
   SmemAddr out;
@@ -79,8 +77,7 @@ __device__ __forceinline__ const void* gather_wide(const void* base, uint32_t in
   return p;
 }
 
-//: THE SAME, FORMED WHERE IT IS WRITTEN: ordered among the loads and copies around it, so a batch's addresses are all formed
-//: (each in its own registers) before the batch's first copy -- see docs/guides/ilp.md#held-operands
+//: THE SAME, FORMED WHERE IT IS WRITTEN, ordered among the loads and copies around it -- see docs/guides/ilp.md#held-operands
 __device__ __forceinline__ const void* gather_wide_here(const void* base, uint32_t index,
                                                         uint32_t stride) {
   const void* p;

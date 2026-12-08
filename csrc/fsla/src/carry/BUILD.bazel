@@ -2,7 +2,7 @@
 units (csrc/fsla/src.bzl)."""
 
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_measurements")
+load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 
 package(default_visibility = ["//visibility:public"])
@@ -45,4 +45,21 @@ kernel_measurements(
     detail = True,
     owed = "the folds and the readout are stubs: the supply is measured alone",
     work = "carry_work:work",
+)
+
+#: HOW THE CARRY MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
+kernel_obligations(
+    kernel = "carry_cta_kernel",
+    oracle = {"owed": "the folds and the readout are stubs: the kernel writes no output an oracle can be compared with"},
+    sanitizer = {"owed": "the supply's test runs under no sanitizer lane: the lane comes with the folds' first component"},
+    phases = {"owed": "no test compares a record's roles and phases with the work function's: the supply's phases alone are stamped"},
+    manifest = "//:static_manifest",
+    stamps = "//:library",
+    time = "//csrc/fsla/src/carry:time",
+    stored = {"owed": "no time of this kernel is stored: the supply is measured alone"},
+    floor = "//csrc/fsla/src/carry:floor",
+    unit = "tests/unit/test_carry_supply.py",
+    integration = {"owed": "no integration test runs the carry in the prefill: the folds and the readout are stubs"},
+    first_run = "//tests:unit_cuda",
+    layout = {"owed": "the slot's value lines' swizzle has no round-trip test: the fold's step that reads them is a stub"},
 )

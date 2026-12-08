@@ -48,12 +48,14 @@ inline constexpr int kMostDepth = 16;
 inline constexpr int kLineBytes = 16, kRowTokens = 64, kPlaneBytes = kSlotTokens * kLineBytes;
 
 //: A SLOT'S WORD, beside its copies: its listed count, its tile's place among the box's tiles of its side, and its flags
+//: FIXED by the word's three fields and its line: 16 bytes
 inline constexpr int kWordBytes = 16;
 inline constexpr std::uint32_t kTileEnds = 1u, kWindowEnds = 2u;
 
 //: FIXED by the stamps, no card's fact: the entries a warp's row holds beyond warpline's head, and the windows stamped, the call's middle ones (a record
 //: of every window is too heavy to store); a mark the row has no room for is counted and not stored (docs/specs/measurement/stamps.md)
 inline constexpr std::uint32_t kStampCap = 1020;
+//: FIXED by the stamps' rows, no card's fact: the windows a row has room for
 inline constexpr int kStampedWindows = 4;
 
 //: A WARP'S STAMPS, by the arm's stamp level (the call's descriptor's `stamp`, docs/specs/measurement/stamps.md): warpline's cursor over its row above
@@ -64,6 +66,9 @@ struct Unstamped {
 
 template <int STAMP>
 using Stamps = std::conditional_t<(STAMP > 0), warpline::Cursor<kStampCap>, Unstamped>;
+
+//: FIXED by the carve (docs/specs/kernels/carry-carve.md#channel-share): the wider of the two channel shares
+inline constexpr int kWideShare = 64;
 
 //: A PHASE'S BEGINNING on the warp's row (carry_stamps.cuh's sites), in a stamped window: the COARSE set, every stamped arm's
 template <int STAMP>
@@ -89,9 +94,10 @@ __device__ __forceinline__ bool stamped_window(int window, int windows) {
 
 //: THE REGISTER SPLIT a thread at a channel share (docs/specs/kernels/carry.md#register-split)
 template <int SHARE>
-inline constexpr int kFoldRegisters = SHARE == 64 ? 184 : 192;
+inline constexpr int kFoldRegisters = SHARE == kWideShare ? 184 : 192;
 template <int SHARE>
-inline constexpr int kReadRegisters = SHARE == 64 ? 80 : 64;
+inline constexpr int kReadRegisters = SHARE == kWideShare ? 80 : 64;
+//: FIXED by the launch shape's split: the supply's registers a thread at either share
 inline constexpr int kSupplyRegisters = 64;
 
 //: THE LAUNCH'S FACTS, the call's shape's alone: the plan is read from the workspace on the device
@@ -207,7 +213,6 @@ using CarrySmem =
 struct Shared {
   std::uint64_t* bars;
   SmemAddr facts, tables, lists, words;
-  unsigned char* slots;
 };
 
 //: a ring's side: the write side's rings first
@@ -237,6 +242,7 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
   const int in_slice = cta - g.slice * heads * a.boxes;
   g.head = in_slice / a.boxes;
   g.box = in_slice - g.head * a.boxes;
+
   int start[kCarryMaxLevels] = {};
   int rest = g.box;
   for (int k = LEVELS - 1; k >= 0; --k) {
@@ -245,6 +251,7 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
     start[l] = (rest % boxes) * plan.box[l];
     rest /= boxes;
   }
+
   g.pieces = SHARE * 2 / kLineBytes;
   g.half_level = 0;
   g.split = false;
@@ -254,6 +261,7 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
       g.split = plan.fold_tile[l] > plan.fold_box[l];
     }
   }
+
   int slots_bytes = 0;
   for (int side = 0; side < kPlanSides; ++side) {
     Side& s = g.side[side];
@@ -276,6 +284,7 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
     s.slot_bytes = (s.word_at + kWordBytes + 127) / 128 * 128;
     slots_bytes += kSideRings * s.slot_bytes;
   }
+
   //: THE RINGS, each side's two at one depth: the slots the tile holds, up to the barriers' (a depth of none is refused at the entry)
   const int depth = room / slots_bytes;
   int at = 0;
@@ -401,6 +410,7 @@ __device__ inline void write_facts(const Args& a, const Geometry& g, SmemAddr fa
         level + fact_at::kUnder,
         static_cast<std::uint32_t>(s.tile[l] > kLineBytes ? s.tile[l] / kLineBytes : 1), writes);
   }
+
   const int held = a.dv - g.slice * SHARE;
   const std::uint32_t stride = static_cast<std::uint32_t>(a.write_heads * a.dv * 2);
   const std::uint64_t values = reinterpret_cast<std::uint64_t>(
@@ -679,9 +689,9 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
 //: token ends in one empty slot. The warp runs ahead of its consumers as far as the ring's free slots let it, across windows.
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, int lane,
-                                   const Shared& shared, Stamps<STAMP>& stamps) {
+                                   const Shared& shared, unsigned char* room,
+                                   Stamps<STAMP>& stamps) {
   std::uint64_t* const bars = shared.bars;
-  unsigned char* const room = shared.slots;
   const SmemAddr table = shared.tables + static_cast<SmemAddr>(ring * kRingTiles * kRowBytes);
   const int tiles = table_ring<SIDE, LEVELS>(a, g, ring, lane, table);
   const SmemAddr facts = shared.facts + static_cast<SmemAddr>(ring * sizeof(FactBlock));
@@ -862,13 +872,11 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
     stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
   }
-  const Shared shared{Smem::template get<Bars>(),
-                      ops::smem_addr(Smem::template get<Facts>()),
+  const Shared shared{Smem::template get<Bars>(), ops::smem_addr(Smem::template get<Facts>()),
                       ops::smem_addr(Smem::template get<Tables>()),
                       ops::smem_addr(Smem::template get<Lists>()),
-                      ops::smem_addr(Smem::template get<Words>()),
-                      Smem::template get<Slots>()};
-  unsigned char* const room = shared.slots;
+                      ops::smem_addr(Smem::template get<Words>())};
+  unsigned char* const room = Smem::template get<Slots>();
   std::uint64_t* const bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>);
   const uint4 zero = make_uint4(0u, 0u, 0u, 0u);
@@ -892,22 +900,24 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
 
   //: THE ROLES, each its registers first and then its body, nothing shared after: the code behind a register count is compiled at it, and
   //: where roles' paths meet again at the least of theirs (docs/guides/registers.md)
+  //: a consumer's stub is its warpgroup's first warp
+  const bool takes = warp % kGroupWarps == 0;
   if (warp >= kSupplyWarp + kSideRings) {
     ops::registers_down<kSupplyRegisters>();
     supply_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, g, warp - kSupplyWarp, lane, shared,
-                                                         stamps);
+                                                         room, stamps);
   } else if (warp >= kSupplyWarp) {
     ops::registers_down<kSupplyRegisters>();
     supply_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, g, warp - kSupplyWarp, lane, shared,
-                                                          stamps);
+                                                          room, stamps);
   } else if (warp >= kReadWarp) {
     ops::registers_down<kReadRegisters<SHARE>>();
-    if (warp == kReadWarp) {
+    if (takes) {
       stub_consumer<STAMP>(a, g, kSideRings, kSideRings, true, cta, lane, bars, room, stamps);
     }
   } else {
     ops::registers_up<kFoldRegisters<SHARE>>();
-    if (warp == kFoldWarp || warp == kFoldWarp + kGroupWarps) {
+    if (takes) {
       const int fold = warp / kGroupWarps;
       if (g.split) {
         stub_consumer<STAMP>(a, g, 0, kSideRings, fold == 0, cta, lane, bars, room, stamps);
