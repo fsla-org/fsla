@@ -604,14 +604,24 @@ __device__ __forceinline__ void issue_values(SmemAddr facts, SmemAddr slot, Smem
   }
 }
 
+//: A RING'S SOURCES A LEVEL, held by its supply warp for the call and advanced a window: a level's rows and (the write side) its scales at the
+//: window's first token, and a row tile's bytes -- what every slot of the window copies from, formed once a window and never a slot
+template <int LEVELS>
+struct Sources {
+  const std::uint8_t* rows[LEVELS];
+  const float* scales[LEVELS];
+  std::uint32_t tile_bytes[LEVELS];
+};
+
 //: @region supply.close.routing
 //: A SLOT'S ROUTING LINES AND SCALES ISSUED, a lane two of the slot's tokens (`listed`): two levels a trip, their sources formed first, each in
 //: its own registers, then their copies back to back -- each level's first plane for the two tokens, then (the write side) their scales --
 //: and a level's further planes after them. A copy of a token past the count is switched off by its size and zero-fills its place.
 template <int SIDE, int LEVELS, int WINDOW>
-__device__ __forceinline__ void issue_lines(SmemAddr facts, SmemAddr row, SmemAddr slot,
-                                            const std::uint32_t (&listed)[2], int count,
-                                            std::uint32_t window, int lane, bool wide) {
+__device__ __forceinline__ void issue_lines(SmemAddr facts, const Sources<LEVELS>& sources,
+                                            SmemAddr row, SmemAddr slot,
+                                            const std::uint32_t (&listed)[2], int count, int lane,
+                                            bool wide) {
   constexpr int kPair = 2;
   constexpr SmemAddr kHalf = kLanes * kLineBytes;
   constexpr std::uint32_t kStep = kRowTokens * kLineBytes;
@@ -634,23 +644,20 @@ __device__ __forceinline__ void issue_lines(SmemAddr facts, SmemAddr row, SmemAd
       const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
       const std::uint32_t block =
           ops::load_shared_u32(row + static_cast<SmemAddr>(kRowBlocks + l * 4));
-      const std::uint32_t tile_bytes = fact(level, fact_at::kTileBytes);
+      const std::uint32_t tile_bytes = sources.tile_bytes[l];
       //: a head's rows: the write side lists one head
       const std::uint32_t head_bytes = SIDE == kPlanRead ? fact(level, fact_at::kHeadBytes) : 0u;
       under[j] = static_cast<int>(fact(level, fact_at::kUnder));
       const std::uint8_t* base =
-          reinterpret_cast<const std::uint8_t*>(fact_wide(level, fact_at::kRows))
-          + static_cast<std::uint64_t>(window) * (WINDOW / kRowTokens) * tile_bytes
-          + static_cast<std::uint64_t>(block) * kStep;
+          static_cast<const std::uint8_t*>(ops::gather_ptr(sources.rows[l], block * kStep));
       static_for<2>([&](auto h) {
         line[j][h] =
             ops::gather_ptr(base, head[h] * head_bytes + (token[h] / kRowTokens) * tile_bytes
                                       + (token[h] % kRowTokens) * kLineBytes);
       });
       if constexpr (SIDE == kPlanWrite) {
-        const float* scales = reinterpret_cast<const float*>(fact_wide(level, fact_at::kScales))
-                              + static_cast<std::uint64_t>(window) * WINDOW;
-        static_for<2>([&](auto h) { scale[j][h] = ops::gather_ptr(scales, listed[h] * 4u); });
+        static_for<2>(
+            [&](auto h) { scale[j][h] = ops::gather_ptr(sources.scales[l], listed[h] * 4u); });
       }
       plane[j] = to;
       to += static_cast<SmemAddr>(under[j] * kPlaneBytes);
@@ -709,11 +716,12 @@ __device__ __forceinline__ void issue_lines(SmemAddr facts, SmemAddr row, SmemAd
 //: order the step's operand reads a row in), the routing lines (a lane a token), the write side's scales, the read side's reader indices -- its word
 //: stored, and the full edge armed on the copies' landing. Nothing waited for.
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
-__device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr row,
-                                           std::uint32_t tile, std::uint32_t window, SmemAddr list,
-                                           int count, std::uint32_t flags, Place place, int lane,
-                                           SmemAddr bars, SmemAddr slots, int ring_at, bool wide,
-                                           SmemAddr jobs, Stamps<STAMP>& stamps, bool stamped) {
+__device__ __forceinline__ void close_slot(SmemAddr facts, const Sources<LEVELS>& sources, int ring,
+                                           SmemAddr row, std::uint32_t tile, std::uint32_t window,
+                                           SmemAddr list, int count, std::uint32_t flags,
+                                           Place place, int lane, SmemAddr bars, SmemAddr slots,
+                                           int ring_at, bool wide, SmemAddr jobs,
+                                           Stamps<STAMP>& stamps, bool stamped) {
   const SmemAddr job =
       jobs + static_cast<SmemAddr>((ring * kMostDepth + place.slot) * sizeof(JobCell));
   if (place.round > 0) {
@@ -731,7 +739,7 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
     const std::uint32_t listed[2] = {
         ops::load_shared_u16(list + static_cast<SmemAddr>(lane * 2)),
         ops::load_shared_u16(list + static_cast<SmemAddr>((kLanes + lane) * 2))};
-    issue_lines<SIDE, LEVELS, WINDOW>(facts, row, slot, listed, count, window, lane, wide);
+    issue_lines<SIDE, LEVELS, WINDOW>(facts, sources, row, slot, listed, count, lane, wide);
     step<STAMP>(stamps, sites::kD6, stamped);
     //: @region supply.close.indices
     //: THE TOKENS' INDICES, 2 bytes a token: the readout's readers, and what the helper reads a slot's tokens from
@@ -782,6 +790,14 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
   const int depth = c.depth;
   const SmemAddr lists = shared.lists + static_cast<SmemAddr>(ring * sizeof(ListBuffer<WINDOW>));
   const int ring_at = ring_place(c, ring), windows = a.windows;
+  //: THE LEVELS' SOURCES at the call's first window, read from the ring's facts once
+  Sources<LEVELS> sources;
+  static_for<LEVELS>([&](auto l) {
+    const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
+    sources.tile_bytes[l] = fact(level, fact_at::kTileBytes);
+    sources.rows[l] = reinterpret_cast<const std::uint8_t*>(fact_wide(level, fact_at::kRows));
+    sources.scales[l] = reinterpret_cast<const float*>(fact_wide(level, fact_at::kScales));
+  });
   //: whether a level's tile holds more routing planes than one (the ring's tile is the call's): what a slot's close tests once
   bool wide = false;
   static_for<LEVELS>([&](auto l) {
@@ -835,7 +851,8 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
           if (held >= 0) {
             const SmemAddr was = table + static_cast<SmemAddr>(held * kRowBytes);
             close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
-                facts, ring, was, ops::load_shared_u32(was + static_cast<SmemAddr>(kRowTile)),
+                facts, sources, ring, was,
+                ops::load_shared_u32(was + static_cast<SmemAddr>(kRowTile)),
                 static_cast<std::uint32_t>(window), lists, pending, kTileEnds, place, lane, bars,
                 room, ring_at, wide, shared.jobs, stamps, stamped);
             place = next(place, depth);
@@ -849,7 +866,7 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
 #pragma unroll 1
         for (; end - from > kSlotTokens; from += kSlotTokens) {
           close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
-              facts, ring, row, tile, static_cast<std::uint32_t>(window),
+              facts, sources, ring, row, tile, static_cast<std::uint32_t>(window),
               lists + static_cast<SmemAddr>(from * 2), kSlotTokens, 0u, place, lane, bars, room,
               ring_at, wide, shared.jobs, stamps, stamped);
           place = next(place, depth);
@@ -875,10 +892,15 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
     const std::uint32_t tile =
         held < 0 ? 0u : ops::load_shared_u32(row + static_cast<SmemAddr>(kRowTile));
     close_slot<SIDE, LEVELS, SHARE, WINDOW, STAMP>(
-        facts, ring, row, tile, static_cast<std::uint32_t>(window), lists, pending,
+        facts, sources, ring, row, tile, static_cast<std::uint32_t>(window), lists, pending,
         kTileEnds | kWindowEnds, place, lane, bars, room, ring_at, wide, shared.jobs, stamps,
         stamped);
     place = next(place, depth);
+    //: the next window's sources
+    static_for<LEVELS>([&](auto l) {
+      sources.rows[l] += (WINDOW / kRowTokens) * sources.tile_bytes[l];
+      sources.scales[l] += WINDOW;
+    });
   }
 }
 
