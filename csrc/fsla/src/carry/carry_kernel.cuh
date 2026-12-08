@@ -605,72 +605,100 @@ __device__ __forceinline__ void issue_values(SmemAddr facts, SmemAddr slot, Smem
 }
 
 //: @region supply.close.routing
-//: A SLOT'S ROUTING LINES ISSUED: `count` tokens' lines a plane of the tile at `row`, their indices read at `tokens`, a lane a token
+//: A SLOT'S ROUTING LINES AND SCALES ISSUED, a lane two of the slot's tokens (`listed`): two levels a trip, their sources formed first, each in
+//: its own registers, then their copies back to back -- each level's first plane for the two tokens, then (the write side) their scales --
+//: and a level's further planes after them. A copy of a token past the count is switched off by its size and zero-fills its place.
 template <int SIDE, int LEVELS, int WINDOW>
-__device__ __forceinline__ void issue_routing(SmemAddr facts, SmemAddr row, SmemAddr slot,
-                                              SmemAddr tokens, int count, std::uint32_t window,
-                                              int lane) {
-  const int stepped = (count + 15) / 16 * 16;
-  //: a lane's two tokens of the slot, read once for every plane
-  const std::uint32_t listed[2] = {
-      ops::load_shared_u16(tokens + static_cast<SmemAddr>(lane * 2)),
-      ops::load_shared_u16(tokens + static_cast<SmemAddr>((kLanes + lane) * 2))};
+__device__ __forceinline__ void issue_lines(SmemAddr facts, SmemAddr row, SmemAddr slot,
+                                            const std::uint32_t (&listed)[2], int count,
+                                            std::uint32_t window, int lane) {
+  constexpr int kPair = 2;
+  constexpr SmemAddr kHalf = kLanes * kLineBytes;
+  constexpr std::uint32_t kStep = kRowTokens * kLineBytes;
   const bool live[2] = {lane < count, kLanes + lane < count};
+  const std::uint32_t token[2] = {listed[0] % WINDOW, listed[1] % WINDOW};
+  const std::uint32_t head[2] = {listed[0] / WINDOW, listed[1] / WINDOW};
   SmemAddr to = slot + fact(facts, fact_at::kRoutingAt) + static_cast<SmemAddr>(lane * kLineBytes);
+  const SmemAddr scaled = slot + fact(facts, fact_at::kScalesAt) + static_cast<SmemAddr>(lane * 4);
 
-#pragma unroll
-  for (int l = 0; l < LEVELS; ++l) {
-    //: THE ROUTING LINES, a plane a 16-digit block under the tile on the level: a token's line is its row tile's, at its place in the tile
-    const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
-    const std::uint32_t block =
-        ops::load_shared_u32(row + static_cast<SmemAddr>(kRowBlocks + l * 4));
-    const std::uint32_t tile_bytes = fact(level, fact_at::kTileBytes);
-    //: a head's rows: the write side lists one head
-    const std::uint32_t head_bytes = SIDE == kPlanRead ? fact(level, fact_at::kHeadBytes) : 0u;
-    const int under = static_cast<int>(fact(level, fact_at::kUnder));
-    const std::uint8_t* base =
-        reinterpret_cast<const std::uint8_t*>(fact_wide(level, fact_at::kRows))
-        + static_cast<std::uint64_t>(window) * (WINDOW / kRowTokens) * tile_bytes
-        + static_cast<std::uint64_t>(block) * (kRowTokens * kLineBytes);
-    std::uint32_t at[2];
-#pragma unroll
-    for (int half = 0; half < 2; ++half) {
-      const std::uint32_t token = listed[half] % WINDOW;
-      at[half] = (listed[half] / WINDOW) * head_bytes + (token / kRowTokens) * tile_bytes
-                 + (token % kRowTokens) * kLineBytes;
+  static_for<(LEVELS + 1) / kPair>([&](auto pair) {
+    constexpr int kFirst = decltype(pair)::value * kPair;
+    constexpr int kLast = kFirst + 1 < LEVELS ? 1 : 0;
+    const void* line[kPair][2];
+    const void* scale[kPair][2];
+    SmemAddr plane[kPair];
+    int under[kPair];
+    //: THE SOURCES, a plane a 16-digit block under the tile on the level: a token's line is its row tile's, at its place in the tile
+    static_for<kLast + 1>([&](auto j) {
+      constexpr int l = kFirst + decltype(j)::value;
+      const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
+      const std::uint32_t block =
+          ops::load_shared_u32(row + static_cast<SmemAddr>(kRowBlocks + l * 4));
+      const std::uint32_t tile_bytes = fact(level, fact_at::kTileBytes);
+      //: a head's rows: the write side lists one head
+      const std::uint32_t head_bytes = SIDE == kPlanRead ? fact(level, fact_at::kHeadBytes) : 0u;
+      under[j] = static_cast<int>(fact(level, fact_at::kUnder));
+      const std::uint8_t* base =
+          reinterpret_cast<const std::uint8_t*>(fact_wide(level, fact_at::kRows))
+          + static_cast<std::uint64_t>(window) * (WINDOW / kRowTokens) * tile_bytes
+          + static_cast<std::uint64_t>(block) * kStep;
+      static_for<2>([&](auto h) {
+        line[j][h] =
+            ops::gather_ptr(base, head[h] * head_bytes + (token[h] / kRowTokens) * tile_bytes
+                                      + (token[h] % kRowTokens) * kLineBytes);
+      });
+      if constexpr (SIDE == kPlanWrite) {
+        const float* scales = reinterpret_cast<const float*>(fact_wide(level, fact_at::kScales))
+                              + static_cast<std::uint64_t>(window) * WINDOW;
+        static_for<2>([&](auto h) { scale[j][h] = ops::gather_ptr(scales, listed[h] * 4u); });
+      }
+      plane[j] = to;
+      to += static_cast<SmemAddr>(under[j] * kPlaneBytes);
+    });
+
+    //: THE TRIP'S COPIES back to back, the first ordered after every source of the trip is formed
+    SmemAddr first = ops::after_formed(plane[0], line[0][1], line[kLast][0], line[kLast][1]);
+    if constexpr (SIDE == kPlanWrite) {
+      first = ops::after_formed(first, scale[0][0], scale[0][1], scale[kLast][0]);
+      first = ops::after_formed(first, scale[kLast][1], scale[kLast][1], scale[kLast][1]);
+    }
+    static_for<kLast + 1>([&](auto j) {
+      ops::stage_tile_if(decltype(j)::value == 0 ? first : plane[j], line[j][0], live[0]);
+      ops::stage_tile_if(plane[j] + kHalf, line[j][1], live[1]);
+    });
+    if constexpr (SIDE == kPlanWrite) {
+      static_for<kLast + 1>([&](auto j) {
+        constexpr int l = kFirst + decltype(j)::value;
+        ops::stage_run_if<4>(scaled + static_cast<SmemAddr>(l * kSlotTokens * 4), scale[j][0],
+                             live[0]);
+        ops::stage_run_if<4>(scaled + static_cast<SmemAddr>((l * kSlotTokens + kLanes) * 4),
+                             scale[j][1], live[1]);
+      });
     }
 
-    //: the two tokens' first lines formed once a level; two planes a trip, their four copies back to back at constant displacements, the sources
-    //: and the place advanced once a trip; an odd last plane after the loop. No plane past the level's last is issued: a copy switched off by its
-    //: size still zero-fills its place
-    const std::uint8_t* from[2] = {static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[0])),
-                                   static_cast<const std::uint8_t*>(ops::gather_ptr(base, at[1]))};
-    SmemAddr plane = to;
-    constexpr int kPlanes = 2;
-    int k = 0;
+    //: A LEVEL'S FURTHER PLANES (a tile wider than 16 digits on it): two planes a trip, their four copies back to back
+    static_for<kLast + 1>([&](auto j) {
+      const std::uint8_t* from[2] = {static_cast<const std::uint8_t*>(line[j][0]) + kStep,
+                                     static_cast<const std::uint8_t*>(line[j][1]) + kStep};
+      SmemAddr at = plane[j] + static_cast<SmemAddr>(kPlaneBytes);
+      int k = 1;
 #pragma unroll 1
-    for (; k + kPlanes <= under; k += kPlanes) {
-#pragma unroll
-      for (int j = 0; j < kPlanes; ++j) {
-        ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes),
-                           from[0] + j * (kRowTokens * kLineBytes), live[0]);
-        if (stepped > kLanes) {
-          ops::stage_tile_if(plane + static_cast<SmemAddr>(j * kPlaneBytes + kLanes * kLineBytes),
-                             from[1] + j * (kRowTokens * kLineBytes), live[1]);
-        }
+      for (; k + 2 <= under[j]; k += 2) {
+        ops::stage_tile_if(at, from[0], live[0]);
+        ops::stage_tile_if(at + kHalf, from[1], live[1]);
+        ops::stage_tile_if(at + static_cast<SmemAddr>(kPlaneBytes), from[0] + kStep, live[0]);
+        ops::stage_tile_if(at + static_cast<SmemAddr>(kPlaneBytes) + kHalf, from[1] + kStep,
+                           live[1]);
+        from[0] += 2 * kStep;
+        from[1] += 2 * kStep;
+        at += static_cast<SmemAddr>(2 * kPlaneBytes);
       }
-      from[0] += kPlanes * kRowTokens * kLineBytes;
-      from[1] += kPlanes * kRowTokens * kLineBytes;
-      plane += static_cast<SmemAddr>(kPlanes * kPlaneBytes);
-    }
-    if (k < under) {
-      ops::stage_tile_if(plane, from[0], live[0]);
-      if (stepped > kLanes) {
-        ops::stage_tile_if(plane + static_cast<SmemAddr>(kLanes * kLineBytes), from[1], live[1]);
+      if (k < under[j]) {
+        ops::stage_tile_if(at, from[0], live[0]);
+        ops::stage_tile_if(at + kHalf, from[1], live[1]);
       }
-    }
-    to += static_cast<SmemAddr>(under * kPlaneBytes);
-  }
+    });
+  });
 }
 
 //: @region supply.close
@@ -697,41 +725,19 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
   const SmemAddr slot = slots + static_cast<SmemAddr>(ring_at)
                         + static_cast<SmemAddr>(place.slot) * fact(facts, fact_at::kSlotBytes);
   if (count > 0) {
-    //: the routing lines are the write side's own; the read side's are the helper's, as the write side's value lines are
-    issue_routing<SIDE, LEVELS, WINDOW>(facts, row, slot, list, count, window, lane);
+    //: the slot's routing lines and the write side's scales are the ring warp's own copies; a fold ring's value lines are the helper's
     const std::uint32_t listed[2] = {
         ops::load_shared_u16(list + static_cast<SmemAddr>(lane * 2)),
         ops::load_shared_u16(list + static_cast<SmemAddr>((kLanes + lane) * 2))};
-    const bool live[2] = {lane < count, kLanes + lane < count};
+    issue_lines<SIDE, LEVELS, WINDOW>(facts, row, slot, listed, count, window, lane);
     step<STAMP>(stamps, sites::kD6, stamped);
-    //: @region supply.close.scales
-    const std::uint32_t part = fact(facts, fact_at::kScalesAt),
-                        index = fact(facts, fact_at::kIndexAt);
-    std::uint64_t scales[LEVELS];
-    if constexpr (SIDE == kPlanWrite) {
-#pragma unroll
-      for (int l = 0; l < LEVELS; ++l) {
-        scales[l] = fact_wide(facts + static_cast<SmemAddr>(l * fact_at::kLevel), fact_at::kScales);
-      }
-    }
-#pragma unroll
-    for (int half = 0; half < 2; ++half) {
-      const int i = half * kLanes + lane;
-      if (half * kLanes >= stepped) break;
-      if constexpr (SIDE == kPlanWrite) {
-//: THE WRITE SIDE'S SCALES a level, a lane a token
-#pragma unroll
-        for (int l = 0; l < LEVELS; ++l) {
-          ops::stage_run_if<4>(slot + part + static_cast<SmemAddr>((l * kSlotTokens + i) * 4),
-                               ops::gather_ptr(reinterpret_cast<const float*>(scales[l])
-                                                   + static_cast<std::uint64_t>(window) * WINDOW,
-                                               listed[half] * 4u),
-                               live[half]);
-        }
-      }
-      //: THE TOKENS' INDICES, 2 bytes a token: the readout's readers, and what the helper reads a slot's tokens from
-      ops::store_shared_u16(slot + index + static_cast<SmemAddr>(i * 2),
-                            static_cast<std::uint16_t>(live[half] ? listed[half] : 0u));
+    //: @region supply.close.indices
+    //: THE TOKENS' INDICES, 2 bytes a token: the readout's readers, and what the helper reads a slot's tokens from
+    const SmemAddr index = slot + fact(facts, fact_at::kIndexAt) + static_cast<SmemAddr>(lane * 2);
+    ops::store_shared_u16(index, static_cast<std::uint16_t>(lane < count ? listed[0] : 0u));
+    if (stepped > kLanes) {
+      ops::store_shared_u16(index + static_cast<SmemAddr>(kLanes * 2),
+                            static_cast<std::uint16_t>(kLanes + lane < count ? listed[1] : 0u));
     }
   }
   step<STAMP>(stamps, sites::kD7, stamped);
@@ -903,13 +909,7 @@ __device__ inline void supply_helper(const Args& a, const Call& c, int lane, con
       //: a job's copies are its `take`, the wait for the next job its `wait full`
       const bool stamped = stamped_window(static_cast<int>(window), a.windows);
       phase<STAMP>(stamps, sites::kTake, stamped);
-      if (count > 0) {
-        if (r < kSideRings) {
-          issue_values<SHARE, WINDOW>(facts, slot, tokens, count, window, lane);
-        } else {
-          issue_routing<kPlanRead, LEVELS, WINDOW>(facts, row, slot, tokens, count, window, lane);
-        }
-      }
+      if (count > 0) issue_values<SHARE, WINDOW>(facts, slot, tokens, count, window, lane);
       ops::mbar_arrive_landed(full_edge(bars, r, place[r].slot));
       phase<STAMP>(stamps, sites::kFull, stamped);
       place[r] = next(place[r], c.depth);
