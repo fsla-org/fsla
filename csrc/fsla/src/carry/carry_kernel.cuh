@@ -36,7 +36,7 @@ inline constexpr int kFoldWarp = 0, kReadWarp = 2 * kGroupWarps, kSupplyWarp = 3
 
 //: FIXED by the ruled rings (2026-12-07): a ring a supply warp -- the write side's two (the folds'), then the read side's two (the readout's) -- each warp owning
 //: whole lists, so no supply warp hands anything to another
-inline constexpr int kRings = 4, kSideRings = 2;
+inline constexpr int kRings = 3, kSideRings = 2;
 
 //: FIXED by the step: a slot is 64 listed tokens, four steps of 16 (docs/specs/kernels/carry-supply.md)
 inline constexpr int kSlotTokens = 64;
@@ -139,8 +139,8 @@ struct Side {
 struct Geometry {
   int slice, head, box;
   Side side[kPlanSides];
-  //: the write side's rings: a tile of two M blocks or more is both warpgroups' (`split`: the rings by the tile's parity), a tile of one block is its half's
-  //: warpgroup's (the rings by the folds' half, on the level the folds' box halves)
+  //: the write side's rings: a tile of two M blocks or more is both warpgroups' (`split`: one ring both read), a tile of one block its half's
+  //: warpgroup's (a ring a fold, by the folds' half on the level the folds' box halves)
   bool split;
   int half_level;
   //: a ring's place in the slots' tile
@@ -151,8 +151,8 @@ struct Geometry {
 //: A RING'S TABLE of its own tiles, a row a tile in the ring's order, written once a call (`table_ring`): a level's range words' address for the CTA's
 //: first head of the side (null where the level-side is dense), the tile's first 16-digit block on the level, and the tile's place among the box's
 inline constexpr int kRowBytes = 64, kRowBlocks = 32, kRowTile = 48;
-//: FIXED by the box: a ring holds at most 32 tiles (a 1,024-leaf box of 16-leaf read tiles, half a ring), a lane a tile when the table is written
-inline constexpr int kRingTiles = 32;
+//: FIXED by the box: a ring holds at most 64 tiles (a 1,024-leaf box of 16-leaf read tiles)
+inline constexpr int kRingTiles = 64;
 
 //: A RING'S FACTS, a block of shared memory its supply warp writes once a call (`write_facts`): what the windows' loop needs of the call and the plan.
 //: A phase loads its own at its top (`fact`), so none is held in a register across another phase (docs/specs/kernels/carry-supply.md)
@@ -225,12 +225,8 @@ __device__ __forceinline__ int tile_digit(const Side& s, int tile, int level) {
   return (tile / s.stride[level]) % s.count[level];
 }
 
-//: THE RING OF A SIDE'S TILE (0 or 1 of the side's two)
-__device__ __forceinline__ int ring_of(const Geometry& g, int side, int tile) {
-  if (side == kPlanRead || g.split) return tile & 1;
-  const Side& s = g.side[kPlanWrite];
-  return tile_digit(s, tile, g.half_level) >= s.count[g.half_level] / 2 ? 1 : 0;
-}
+//: THE WRITE SIDE'S RINGS in use (docs/specs/kernels/carry.md#rings): one both folds read where a tile is both warpgroups', else one a fold
+__device__ __forceinline__ int write_rings(const Geometry& g) { return g.split ? 1 : kSideRings; }
 
 //: @region entry
 //: THE GEOMETRY of CTA `cta` from the plan's record: the box by the state's leaf order, each side's tiles, the slots and the rings' depths over `room` bytes
@@ -282,17 +278,17 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
     s.index_at = s.scales_at + (side == kPlanWrite ? LEVELS * kSlotTokens * 4 : 0);
     s.word_at = s.index_at + (side == kPlanRead ? kSlotTokens * 2 : 0);
     s.slot_bytes = (s.word_at + kWordBytes + 127) / 128 * 128;
-    slots_bytes += kSideRings * s.slot_bytes;
+    slots_bytes += (side == kPlanWrite ? write_rings(g) : 1) * s.slot_bytes;
   }
 
-  //: THE RINGS, each side's two at one depth: the slots the tile holds, up to the barriers' (a depth of none is refused at the entry)
+  //: THE RINGS IN USE at one depth: the slots the tile holds, up to the barriers' (a depth of none is refused at the entry)
   const int depth = room / slots_bytes;
   int at = 0;
   for (int r = 0; r < kRings; ++r) {
     Side& s = g.side[side_of(r)];
     s.depth = depth > kMostDepth ? kMostDepth : depth;
     g.ring_at[r] = at;
-    at += s.depth * s.slot_bytes;
+    if (r < write_rings(g) || r == kSideRings) at += s.depth * s.slot_bytes;
   }
   return g;
 }
@@ -314,7 +310,7 @@ __device__ __forceinline__ SmemAddr words_edge(std::uint64_t* bars, int ring, in
 
 //: THE WARPS THAT RELEASE A RING'S SLOT: both folds' where a tile is both warpgroups', else its one consumer's (a warp of the consumer arrives, every lane)
 __device__ __forceinline__ int releasers(const Geometry& g, int ring) {
-  return ring < kSideRings && g.split ? 2 : 1;
+  return ring < kSideRings && g.split ? kSideRings : 1;
 }
 
 //: A RING'S PLACE IN ITS SLOTS: the slot it closes or takes next, and how many times the ring has gone round (the edges' parity)
@@ -329,26 +325,29 @@ __device__ __forceinline__ Place next(Place p, int depth) {
 }
 
 //: @region supply.table
-//: A RING'S TILES, ITS TABLE WRITTEN: a lane a tile of the ring's own, in the ring's order -- the tiles of its parity, or, where the write side's tiles are
+//: A RING'S TILES, ITS TABLE WRITTEN: a lane a tile of the ring's own, in the ring's order -- its side's every tile, or, where the write side's tiles are
 //: their half's, the tiles of its half on the level the folds halve -- its row stored (`kRowBytes`). Returns the ring's tiles. Once a call: the
 //: divisions that place a tile are here and nowhere in the windows' loop.
 template <int SIDE, int LEVELS>
 __device__ inline int table_ring(const Args& a, const Geometry& g, int ring, int lane,
                                  SmemAddr table) {
   const Side& s = g.side[SIDE];
-  const int parity = ring % kSideRings;
   const bool halves = SIDE == kPlanWrite && !g.split;
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
-  int count = (s.tiles + 1 - parity) / kSideRings, tile = kSideRings * lane + parity;
-  if (halves) {
-    const int stride = s.stride[g.half_level], half = s.count[g.half_level] / 2,
-              span = stride * half;
-    const int rest = lane % span;
-    count = s.tiles / kSideRings;
-    tile = (lane / span) * (span * 2) + (rest / stride + parity * half) * stride + rest % stride;
-  }
-  if (lane < count) {
-    const SmemAddr row = table + static_cast<SmemAddr>(lane * kRowBytes);
+  const int count = halves ? s.tiles / kSideRings : s.tiles;
+
+#pragma unroll 1
+  for (int base = 0; base < count; base += kLanes) {
+    const int index = base + lane;
+    int tile = index;
+    if (halves) {
+      const int stride = s.stride[g.half_level], half = s.count[g.half_level] / 2,
+                span = stride * half;
+      const int rest = index % span;
+      tile = (index / span) * (span * 2) + (rest / stride + ring * half) * stride + rest % stride;
+    }
+    if (index >= count) continue;
+    const SmemAddr row = table + static_cast<SmemAddr>(index * kRowBytes);
 #pragma unroll
     for (int l = 0; l < LEVELS; ++l) {
       const std::int64_t region = a.region[SIDE * kCarryMaxLevels + l];
@@ -831,30 +830,24 @@ __device__ inline std::uint32_t take_slot(const Args& a, const Geometry& g, int 
   return flags;
 }
 
-//: A STUB CONSUMER over one or two rings, a window at a time: a slot of each in turn until each has ended the window (a fold whose tiles are its half's takes
-//: its own ring alone)
+//: A STUB CONSUMER of one ring, a window at a time: its slots in turn until one ends the window
 template <int STAMP>
-__device__ inline void stub_consumer(const Args& a, const Geometry& g, int first, int rings,
-                                     bool records, int cta, int lane, std::uint64_t* bars,
-                                     unsigned char* room, Stamps<STAMP>& stamps) {
-  Place place[kSideRings] = {{0, 0}, {0, 0}};
-  std::int64_t recorded[kSideRings] = {0, 0};
+__device__ inline void stub_consumer(const Args& a, const Geometry& g, int ring, bool records,
+                                     int cta, int lane, std::uint64_t* bars, unsigned char* room,
+                                     Stamps<STAMP>& stamps) {
+  Place place{0, 0};
+  std::int64_t recorded = 0;
 #pragma unroll 1
   for (int window = 0; window < a.windows; ++window) {
     const bool stamped = stamped_window(window, a.windows);
     phase<STAMP>(stamps, sites::kRest, !stamped && stamped_window(window - 1, a.windows));
-    bool ended[kSideRings] = {false, rings < kSideRings};
+    bool ended = false;
 #pragma unroll 1
-    while (!(ended[0] && ended[1])) {
-#pragma unroll 1
-      for (int r = 0; r < rings; ++r) {
-        if (ended[r]) continue;
-        const int ring = first + r;
-        const std::uint32_t flags = take_slot<STAMP>(
-            a, g, ring, place[r], records, cta, recorded[r], lane, bars, room, stamps, stamped);
-        place[r] = next(place[r], g.side[side_of(ring)].depth);
-        ended[r] = (flags & kWindowEnds) != 0u;
-      }
+    while (!ended) {
+      const std::uint32_t flags = take_slot<STAMP>(a, g, ring, place, records, cta, recorded, lane,
+                                                   bars, room, stamps, stamped);
+      place = next(place, g.side[side_of(ring)].depth);
+      ended = (flags & kWindowEnds) != 0u;
     }
   }
 }
@@ -902,28 +895,25 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   //: where roles' paths meet again at the least of theirs (docs/guides/registers.md)
   //: a consumer's stub is its warpgroup's first warp
   const bool takes = warp % kGroupWarps == 0;
-  if (warp >= kSupplyWarp + kSideRings) {
+  if (warp >= kSupplyWarp) {
+    //: a supply warp a ring in use: the folds' ring or two, then the readout's
     ops::registers_down<kSupplyRegisters>();
-    supply_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, g, warp - kSupplyWarp, lane, shared,
-                                                         room, stamps);
-  } else if (warp >= kSupplyWarp) {
-    ops::registers_down<kSupplyRegisters>();
-    supply_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, g, warp - kSupplyWarp, lane, shared,
-                                                          room, stamps);
+    const int ring = warp - kSupplyWarp;
+    if (ring < write_rings(g)) {
+      supply_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, g, ring, lane, shared, room, stamps);
+    } else if (ring == kSideRings) {
+      supply_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, g, ring, lane, shared, room, stamps);
+    }
   } else if (warp >= kReadWarp) {
     ops::registers_down<kReadRegisters<SHARE>>();
-    if (takes) {
-      stub_consumer<STAMP>(a, g, kSideRings, kSideRings, true, cta, lane, bars, room, stamps);
-    }
+    if (takes) stub_consumer<STAMP>(a, g, kSideRings, true, cta, lane, bars, room, stamps);
   } else {
     ops::registers_up<kFoldRegisters<SHARE>>();
+    //: a fold's ring is its own, or the one both read (the first fold the one that records it)
+    const int fold = warp / kGroupWarps;
     if (takes) {
-      const int fold = warp / kGroupWarps;
-      if (g.split) {
-        stub_consumer<STAMP>(a, g, 0, kSideRings, fold == 0, cta, lane, bars, room, stamps);
-      } else {
-        stub_consumer<STAMP>(a, g, fold, 1, true, cta, lane, bars, room, stamps);
-      }
+      stub_consumer<STAMP>(a, g, g.split ? 0 : fold, !g.split || fold == 0, cta, lane, bars, room,
+                           stamps);
     }
   }
   if constexpr (STAMP > 0) {

@@ -26,7 +26,7 @@ from fsla.routing.masks import PREFILL, Masks  # noqa: E402
 
 pytestmark = pytest.mark.cuda
 
-W, SLOT, LINE, RINGS = 1024, 64, 16, 4
+W, SLOT, LINE, RINGS = 1024, 64, 16, 3
 TILE_ENDS, WINDOW_ENDS = 1, 2
 
 
@@ -112,8 +112,10 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
 
 def _ring_of(sides, split, half, side, tile):
     s = sides[side]
-    if side == 0 or split:
-        return tile & 1
+    if side == 0:
+        return 2
+    if split:
+        return 0
     return int((tile // s["stride"][half]) % s["count"][half] >= s["count"][half] // 2)
 
 
@@ -191,9 +193,11 @@ def _written(sides, side, count, dv, levels):
 def _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G, levels):
     """Every slot ring `ring` closes over the call, in order: ``(bytes, count)``."""
     side, out = (1 if ring < 2 else 0), []
+    if split and ring == 1:
+        return out
     for window in range(-(-tokens // W)):
         mine = [(tile, _listed(bits, sides, side, tile, window, tokens, G)) for tile in range(sides[side]["tiles"])
-                if _ring_of(sides, split, half, side, tile) == ring % 2]
+                if _ring_of(sides, split, half, side, tile) == ring]
         mine = [(tile, listed) for tile, listed in mine if listed]
         if not mine:
             out.append((_expected_slot(planes, sides, side, 0, window, [], True, True, widths, dv, levels), 0))

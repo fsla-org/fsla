@@ -144,7 +144,7 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
     check_operand(*dump, Dtype::Byte, device, "carry's dump");
     STD_TORCH_CHECK(dump->dim() == 3 && dump->size(0) == ctas && dump->size(1) == detail::kRings
                         && reinterpret_cast<std::uintptr_t>(dump->data_ptr()) % 16 == 0,
-                    "carry's dump is uint8 [CTAs, 4 rings, bytes], 16-byte aligned");
+                    "carry's dump is uint8 [CTAs, 3 rings, bytes], 16-byte aligned");
     a.dump = static_cast<std::uint8_t*>(dump->data_ptr());
     a.dump_bytes = dump->size(2);
   }
