@@ -1,9 +1,12 @@
 {
-  "name": "hopper_prefill_narrow_d4",
+  "name": "hopper_prefill_wide_d4",
+  "owed": [
+    "carry_plan"
+  ],
   "gpus": "H100",
   "compose": [
     "device/hopper_sm90a",
-    "call_narrow",
+    "call_wide",
     "depth4",
     "unstamped"
   ]

@@ -13,7 +13,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
-| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) |
+| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op: the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
 | `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |
@@ -47,7 +47,9 @@ kernel the source no longer defines, a pointer that resolves to nothing -- a del
 a `:sanitize` its package does not declare, a kernel's measurements that are not declared --, an `owed` entry of a
 `NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
 does which the declaration does not point at the tree's own library. `//:ratchet_coverage` gates them, so a new kernel fails the gate until it is declared and a
-pointer that breaks fails it. OWED entries are the backlog: printed with their reasons and counted, never findings,
+pointer that breaks fails it. A pointer of an `oracle` obligation to a test that does not take its cells from the corners' derivation is a finding, for a kernel of an op (`OP_OF` in the lint: the prefill's four families, decode, the producer). A family of the source whose kernel is not built has no declaration; it is a backlog line of its own (printed by the inventory, `bazel run //tools/lint:coverage`) until its kernel lands declared.
+
+OWED entries are the backlog: printed with their reasons and counted, never findings,
 because a new kernel necessarily lands owing (no sanitizer yet) and each owed line is a
 reviewed line of the declaration. Paying one replaces it with a pointer.
 

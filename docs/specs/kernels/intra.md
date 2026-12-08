@@ -88,8 +88,8 @@ factor `r` out of `num` and `den` and the readout applies it once; a token with 
 - A CTA one read head's tile of 64 tokens, the grid the tiles of every read head (the heads innermost, so a token's heads
   run together) over the sequences; a thread a token's 8 channels a step, `num` two 16-byte loads and `y` one 16-byte
   store, the CTA's 256 threads stepping the tile's token-heads in turn. The value width is the caller's `d_v`, a multiple
-  of 8 ([true d_v](../interface/two-contracts.md#true-d-v)), any number of heads; an ARM is the levels, 1 to 4
-  (`csrc/fsla/src/readout/arms.bzl`, one unit an arm), the reader factor's product unrolled.
+  of 8 ([true d_v](../interface/two-contracts.md#true-d-v)), any number of heads; an ARM is the levels the prefill's active descriptors
+  reach (`csrc/fsla/src/readout/arms.bzl`, one unit an arm), the reader factor's product unrolled.
 - The arithmetic is `w = r / (den r + eps)` and `y = num w`, the same quotient with no infinity at `r` zero: the reader
   factor its scales multiplied in level order, every operation fp32 and rounded once, the reciprocal the approximation
   and one Newton step (the denominator is at least eps, so its reciprocal is normal). `fsla.ops.readout.model` is that

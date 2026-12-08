@@ -222,26 +222,12 @@ CELLS = [
 #: the corners of every active prefill descriptor, derived from the registry (tests/unit/prefill_corners.py)
 CORNERS = corner_cells("prefill")
 
-#: THE CORNER CELLS THE PLANNING LAUNCH DOES NOT SERVE YET, each a strict xfail (reported xfailed; a cell that passes, or fails
-#: another way, is a failure): the cell's name to the exception the call fails with and its reason. The launch refuses every
-#: depth-4 corner that has a level of more than 16 digits.
-_REFUSED = "carry_plan's search fits the card's shared memory"
-_CORNERS_OF_DEPTH_4 = ("middle", "widths=most", "widths=mixed", "read_heads=least", "read_heads=most", "tokens=1",
-                       "tokens=1024", "tokens=1025", "tokens=65536", "inner=first", "inner=last", "sides=none", "sides=all",
-                       "all most")
-OWED = {f"{name} {label}": (RuntimeError, _REFUSED)
-        for name, labels in {
-            "hopper_prefill_d4": _CORNERS_OF_DEPTH_4,
-            "hopper_prefill_narrow_d4": (*_CORNERS_OF_DEPTH_4, "d_v=least", "d_v=most"),
-            "hopper_prefill_wide_d4": (*_CORNERS_OF_DEPTH_4, "d_v=least", "d_v=most"),
-        }.items() for label in labels}
 #: and, at a channel share of 32, the cells whose levels are all dense: the device's search picks another box or tile than the
 #: host's search of the same cell (the device's tuple first, the host's second)
-OWED |= {
+OWED = {
     "hopper_prefill_narrow_d2 sides=none": (AssertionError, "box [64, 16] != [32, 32]"),
     "hopper_prefill_narrow_d3 sides=none": (AssertionError, "fold_tile [1, 16, 16] != [2, 16, 16]"),
     "hopper_prefill_narrow_d3 all least": (AssertionError, "fold_tile [4, 4, 16] != [8, 4, 16]"),
-    "hopper_prefill_narrow_d4 all least": (AssertionError, "fold_tile [4, 1, 4, 16] != [8, 1, 4, 16]"),
 }
 
 
@@ -319,6 +305,17 @@ def test_every_active_descriptors_corners_are_real_calls_of_the_op(cell):
         if cell.name in OWED and OWED[cell.name][1] not in str(refusal):
             raise AssertionError(f"{cell.name} is refused with another text: {refusal}") from refusal
         raise
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("dv", [8, 64, 128])
+def test_a_call_deeper_than_the_descriptors_hold_is_refused_by_name_as_the_planning_launch_not_built(dv):
+    """Depth 4 is owed (`hardware/kernels/prefill/descriptors/owed`): the call's descriptor is refused at the seam, before any
+    launch, as the planning launch's kernel not built, at each of the three value-width parts."""
+    from fsla.ops._ext import KernelNotBuilt
+
+    with pytest.raises(KernelNotBuilt, match=r"the carry_plan kernel is not built in this rebuild"):
+        _descriptor([16, 16, 16, 16], 1, 4096, dv)
 
 
 @pytest.mark.cuda

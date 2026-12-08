@@ -22,6 +22,8 @@ TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 
 #: the Hopper device the registry's part describes, every integer fact a point (a range at its upper end)
 HOPPER = registry.device_point()
+#: the deepest prefill call the active descriptors hold
+HELD_DEPTH = max(c.facts["levels"][1] for c in registry.contexts("prefill"))
 
 
 def _full(call: str, kernel: str = "decode") -> str:
@@ -259,6 +261,17 @@ def test_a_prefill_call_at_any_value_width_the_carry_shares_serve_is_held(d_v):
     assert "OWED" not in run.stderr
 
 
+@pytest.mark.parametrize("d_v, owed", [(8, "hopper_prefill_narrow_d4"), (64, "hopper_prefill_d4"),
+                                       (128, "hopper_prefill_wide_d4")])
+def test_a_prefill_call_at_depth_four_lies_in_the_owed_descriptors_and_is_refused_naming_the_kernel(d_v, owed):
+    """Depth 4 is owed (`hardware/kernels/prefill/descriptors/owed`, waiting on the planning launch): the planner refuses it
+    naming the owed descriptor and the kernel, never as a call outside the contract."""
+    call = f"d_v={d_v},levels=4,decay=0,tokens=4096,batch_heads=8,stateful=0"
+    run = _plan(None, call, kernel="prefill")
+    assert run.returncode == 1 and f"OWED descriptors ('{owed}" in run.stderr, run.stderr
+    assert "not built: carry_plan" in run.stderr and "outside FSLA's prefill contract" not in run.stderr
+
+
 @pytest.mark.parametrize("call, named", [
     ("d_v=1,levels=2,decay=0,tokens=4096,batch_heads=8,stateful=0", "d_v=1 (the contract: "),
     ("d_v=63,levels=2,decay=0,tokens=4096,batch_heads=8,stateful=0", "d_v=63 (the contract: "),
@@ -290,9 +303,14 @@ def _cell_prefill_calls():
 
 
 @pytest.mark.parametrize("call", _cell_prefill_calls())
-def test_every_cell_a_prefill_test_builds_is_held_by_the_contract(call):
-    """THE CLASS OF FAILURE THE CPU TIER MUST SEE: a prefill test runs a cell the contract holds. A cell outside it would be
-    refused (a RuntimeError naming the fact), and the test would fail on a device. Every central carry cell is planned here
-    against the synthetic Hopper device."""
+def test_every_cell_a_prefill_test_builds_is_held_by_the_contract_or_owed(call):
+    """THE CLASS OF FAILURE THE CPU TIER MUST SEE: a prefill test runs a cell the contract holds, or one it owes. A cell
+    outside both would be refused (a RuntimeError naming the fact), and the test would fail on a device. Every central carry
+    cell is planned here against the synthetic Hopper device: a depth the descriptors hold is planned, a deeper one lies in
+    the OWED descriptors and is refused naming the kernel it waits on (`hardware/kernels/prefill/descriptors/owed`)."""
     run = _plan(None, call, kernel="prefill")
-    assert run.returncode == 0 and run.stdout.startswith("descriptor: "), run.stderr
+    if int(dict(cell.split("=") for cell in call.split(","))["levels"]) > HELD_DEPTH:
+        assert run.returncode == 1 and "the call lies inside the contract's OWED descriptors" in run.stderr, run.stderr
+        assert "not built: carry_plan" in run.stderr, run.stderr
+    else:
+        assert run.returncode == 0 and run.stdout.startswith("descriptor: "), run.stderr
