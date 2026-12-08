@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "c5f1fd1fec676bce", "target": "docs/guides/build-graph.md#two-libraries"}
+{"pinned_at": "e009c9a75142", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "hardware"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "hardware/parts/device"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "hardware/registry.py"}

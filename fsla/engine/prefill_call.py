@@ -67,12 +67,13 @@ def launch(descriptor, workspace, routes, values, masks, density, decay, state_i
         return prefill_ops.prefill(bundle)
 
 
-def descriptor_of(ctx: PrefillContext):
+def descriptor_of(ctx: PrefillContext, serving: str = ""):
     """THE CALL'S DESCRIPTOR, from what the call is handed: the declaration and the bundles' extents, the caller's value
     width ``d_v``, whether a decay is handed, whether a state is handed, its stamp level, and the operands' device.
     Memoized by the call and the device (:func:`fsla.ops.produce._prefill_descriptor`). The device refusal is
-    `fsla.ops._ext.device_index`'s and the unbuilt-kernel refusal the owed descriptor's, both when the descriptor is
-    made."""
+    `fsla.ops._ext.device_index`'s and the owed refusal the owed descriptor's, both when the descriptor is made. ``serving``
+    is the kernel the descriptor is for where one kernel of the call is handed it alone (a per-kernel test): an owed descriptor
+    that does not wait on it holds the call; the op's own call, which launches every kernel, states none."""
     from fsla._state import level_order
     from fsla.ops._ext import device_index
     from fsla.ops.produce import _prefill_descriptor
@@ -81,7 +82,7 @@ def descriptor_of(ctx: PrefillContext):
     order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
     return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), ctx.decay is not None,
                                routes.tokens, routes.batch * routes.heads, ctx.state is not None, order,
-                               device_index(routes.device), ctx.stamp)
+                               device_index(routes.device), ctx.stamp, serving)
 
 
 def validate_context(ctx: PrefillContext) -> None:

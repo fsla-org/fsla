@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   std::string kernel, device_text, call_text, model, launch_text, segments_text, step_text,
-      policy_text, carry_text, carry_plan_text;
+      policy_text, carry_text, carry_plan_text, serving;
   for (int i = 1; i + 1 < argc; i += 2) {
     std::string flag = argv[i];
     if (flag == "--carry-carve") {
@@ -496,6 +496,8 @@ int main(int argc, char** argv) {
       model = argv[i + 1];
     } else if (flag == "--launch") {
       launch_text = argv[i + 1];
+    } else if (flag == "--serving") {
+      serving = argv[i + 1];
     } else {
       refuse("unknown argument " + flag);
     }
@@ -508,7 +510,7 @@ int main(int argc, char** argv) {
   if (argc % 2 == 0 || (!alone && !launch_given)) {
     refuse(
         "usage: plan_tool --kernel decode|prefill|produce|produce_backward --device name=v,... --call name=v,... [--model text] "
-        "[--launch json] (prefill: the descriptor, or the launch's host half) | "
+        "[--launch json] [--serving kernel] (prefill: the descriptor for a kernel, or the launch's host half) | "
         "plan_tool --card (the card the planner is compiled for: its SMs, clock and window) | "
         "plan_tool --carry-carve widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,inner,state/mapping,fold_cap[/box[/fold_tile/read_tile]];... "
         "(the carry's carve of a call by its work function, no device) | "
@@ -576,7 +578,7 @@ int main(int argc, char** argv) {
       print_launch(device.descriptor, call_facts, model);
       return 0;
     }
-    const auto call = fsla::plan::describe<Prefill>(device.descriptor, call_facts, model);
+    const auto call = fsla::plan::describe<Prefill>(device.descriptor, call_facts, model, serving);
     if (!call.ok()) refuse(call.refusal);
     std::printf("descriptor: %s\n", fsla::plan::spell<Prefill>(call.descriptor).c_str());
   } else if (kernel == "produce" || kernel == "produce_backward") {

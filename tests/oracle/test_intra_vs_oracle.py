@@ -31,7 +31,6 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference
-from tests.oracle.depths import owed_depth
 from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close
 from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM, Cell
 
@@ -42,8 +41,7 @@ ORACLE_CELLS = carry_cells(tier="oracle")
 BUILT = [c for c in ORACLE_CELLS if intra_ops.reads(c.routing.topology, c.dv)]
 #: the cells of a form the op refuses by name
 REFUSED = [c for c in ORACLE_CELLS if c not in BUILT]
-#: a cell deeper than the prefill's descriptors hold is refused by name as the planning launch's not built
-PARAMS = [pytest.param(c, id=c.name, marks=owed_depth(c)) for c in BUILT]
+IDS = [cell.name for cell in BUILT]
 
 
 def planes(routes, values, fill: float = 0.0):
@@ -59,7 +57,7 @@ def run(spec, fill: float = 0.0):
     of ``fill`` at their width."""
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     num, den = planes(routes, values, fill)
-    intra_ops.intra(routes, values, num, den, call_descriptor(routes, values))
+    intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))
     torch.cuda.synchronize()
     return routes, values, num, den
 
@@ -84,7 +82,7 @@ def ref(routes, values):
 
 
 @pytest.mark.requires_kernel("intra")
-@pytest.mark.parametrize("spec", PARAMS)
+@pytest.mark.parametrize("spec", BUILT, ids=IDS)
 def test_the_intra_numerator_is_the_fp64_reference(spec):
     """Every token and channel of ``num`` over the whole call, in the recurrence's units, against the within-window
     term's numerator: every pair of a window whose writer is not after its reader, nothing across windows."""
@@ -95,7 +93,7 @@ def test_the_intra_numerator_is_the_fp64_reference(spec):
 
 
 @pytest.mark.requires_kernel("intra")
-@pytest.mark.parametrize("spec", PARAMS)
+@pytest.mark.parametrize("spec", BUILT, ids=IDS)
 def test_the_intra_denominator_is_the_fp64_reference(spec):
     """Every token's ``den`` over the whole call, in the recurrence's units, against the within-window term's denominator: the
     weights' own sums, the ones column beside the values."""
@@ -134,4 +132,4 @@ def test_a_form_the_intra_does_not_build_is_refused_by_name(spec):
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     num, den = planes(routes, values)
     with pytest.raises(RuntimeError, match="is not built|outside FSLA's prefill contract"):
-        intra_ops.intra(routes, values, num, den, call_descriptor(routes, values))
+        intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))

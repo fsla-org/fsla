@@ -102,12 +102,23 @@ std::vector<std::string> outside(const typename K::Descriptor& d, const typename
   return out;
 }
 
+//: whether the owed context's kernels name `serving`, the kernel the descriptor is for; an empty `serving` is the op's own call, which every kernel
+//: of the op launches, so any kernel an owed context waits on withholds it
+inline bool waits_on(const std::vector<const char*>& kernels, std::string_view serving) {
+  if (serving.empty()) return !kernels.empty();
+  for (const char* kernel : kernels) {
+    if (serving == kernel) return true;
+  }
+  return false;
+}
+
 //: `d` inside the kernel's contract: itself where one context holds it (a device's sets, which no driver reports, are the context's), else the
 //: refusal naming the facts that lie outside the nearest context. A device alone is held by a context of the contract or of an owed descriptor: the
-//: device is the same whether the kernel's call is built or owed
+//: device is the same whether the kernel's call is built or owed. A call inside an owed descriptor is refused naming the kernels it waits on, unless
+//: `serving` names a kernel that descriptor does not wait on: that kernel's call is held by it
 template <typename K>
 Planned<K> settle(const typename K::Descriptor& d, Scope scope, std::string_view what,
-                  std::string_view model) {
+                  std::string_view model, std::string_view serving = {}) {
   const typename K::Descriptor* nearest = nullptr;
   const char* nearest_id = "";
   std::vector<std::string> nearest_outside;
@@ -145,7 +156,8 @@ Planned<K> settle(const typename K::Descriptor& d, Scope scope, std::string_view
   std::string ids;
   for (const OwedContext<typename K::Descriptor>& context : K::owed()) {
     if (!consider(context.id, context.facts)) continue;
-    if (scope == Scope::kDevice) return held_by(context.facts);
+    if (scope == Scope::kDevice || !waits_on(context.kernels, serving))
+      return held_by(context.facts);
     ids += (ids.empty() ? "'" : ", '") + std::string(context.id) + "'";
     for (const char* kernel : context.kernels) {
       bool listed = false;
@@ -158,8 +170,8 @@ Planned<K> settle(const typename K::Descriptor& d, Scope scope, std::string_view
     for (const std::string& k : kernels) names += (names.empty() ? "" : ", ") + k;
     return {d,
             std::string(what) + " lies inside the contract's OWED descriptors (" + ids
-                + "): the kernels it waits on are not built: " + names
-                + ". Nothing guarantees it until they are",
+                + "): each is owed to the kernels it waits on, which do not serve it yet: " + names
+                + ". Nothing guarantees it until they do",
             kernels};
   }
 
@@ -202,10 +214,11 @@ Planned<K> device_descriptor(const Named& read, std::string_view model) {
   return settle<K>(d, Scope::kDevice, "the device", model);
 }
 
-//: A CALL'S DESCRIPTOR: `device`'s facts and the call's (`call`, each CALL fact once), refused when no context holds them all
+//: A CALL'S DESCRIPTOR: `device`'s facts and the call's (`call`, each CALL fact once), refused when no context holds them all; `serving` the
+//: kernel the descriptor is for, empty for the op's own call (`settle`)
 template <typename K>
-Planned<K> describe(const typename K::Descriptor& device, const Named& call,
-                    std::string_view model) {
+Planned<K> describe(const typename K::Descriptor& device, const Named& call, std::string_view model,
+                    std::string_view serving = {}) {
   typename K::Descriptor d = device;
   std::vector<std::string_view> seen;
   for (const auto& [name, value] : call) {
@@ -227,7 +240,7 @@ Planned<K> describe(const typename K::Descriptor& device, const Named& call,
       return {d, "the call states no value for '" + std::string(name) + "'"};
     }
   }
-  return settle<K>(d, Scope::kWhole, "the call", model);
+  return settle<K>(d, Scope::kWhole, "the call", model, serving);
 }
 
 //: a descriptor as its words, one a fact in the kernel's order: an integer fact as its value, a set as its bits (what the op carries)
@@ -243,9 +256,10 @@ std::vector<std::int64_t> words(const typename K::Descriptor& d) {
   return out;
 }
 
-//: the descriptor of `w` (`words`), refused when it has the wrong count or holds a context the kernel's contract does not
+//: the descriptor of `w` (`words`), refused when it has the wrong count or holds a context the kernel's contract does not; `serving` the kernel
+//: that takes it (`settle`)
 template <typename K>
-Planned<K> from_words(const std::vector<std::int64_t>& w) {
+Planned<K> from_words(const std::vector<std::int64_t>& w, std::string_view serving = {}) {
   typename K::Descriptor d;
   if (w.size() != std::size(K::fact_names)) {
     const std::string want = std::to_string(std::size(K::fact_names));
@@ -260,7 +274,7 @@ Planned<K> from_words(const std::vector<std::int64_t>& w) {
       d.assign(K::fact_names[i], Interval{w[i], w[i]});
     }
   }
-  return settle<K>(d, Scope::kWhole, "the descriptor", {});
+  return settle<K>(d, Scope::kWhole, "the descriptor", {}, serving);
 }
 
 //: the DEVICE facts `d` holds that differ from `device`'s, as `name=value (this device: value)`; empty where they are the same device's

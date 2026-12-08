@@ -40,7 +40,6 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference
-from tests.oracle.depths import owed_depth
 from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close, carry_rule_cells, relative, with_gain
 from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
@@ -50,8 +49,7 @@ ORACLE_CELLS = carry_cells(tier="oracle")
 #: the cells the carry builds: every depth and value width (32, 40, 64, 96, 128 among them), fresh or entering with a
 #: drawn state
 BUILT = list(ORACLE_CELLS)
-#: a cell deeper than the prefill's descriptors hold is refused by name as the planning launch's not built
-PARAMS = [pytest.param(c, id=c.name, marks=owed_depth(c)) for c in BUILT]
+IDS = [cell.name for cell in BUILT]
 #: the cells entering with a drawn state, whose exit state is held to the reference's
 CARRIED = [c for c in BUILT if c.state == "carried"]
 
@@ -82,7 +80,7 @@ def run(spec):
     routes, values, masks, density = bundle_of(spec, realize(spec))
     entry = _state(spec, routes, values)
     exit_ = None if entry is None else entry.clone()
-    num, den = carry_ops.carry(routes, values, masks, density, call_descriptor(routes, values, entry),
+    num, den = carry_ops.carry(routes, values, masks, density, call_descriptor(routes, values, entry, serving="carry"),
                                state_in=None if entry is None else entry._plane,
                                state_out=None if exit_ is None else exit_._plane)
     torch.cuda.synchronize()
@@ -116,7 +114,7 @@ def check(spec, routes, values, num, _den, entry, _exit):
 
 
 @pytest.mark.requires_kernel("carry")
-@pytest.mark.parametrize("spec", PARAMS)
+@pytest.mark.parametrize("spec", BUILT, ids=IDS)
 def test_the_inter_numerator_is_the_fp64_reference(spec):
     """Every token and channel of ``num`` over the whole call, in the recurrence's units, against the inter term's
     numerator: the state before each window read by the window's tokens, nothing within the window."""
@@ -124,7 +122,7 @@ def test_the_inter_numerator_is_the_fp64_reference(spec):
 
 
 @pytest.mark.requires_kernel("carry")
-@pytest.mark.parametrize("spec", PARAMS)
+@pytest.mark.parametrize("spec", BUILT, ids=IDS)
 def test_the_inter_denominator_is_the_fp64_reference(spec):
     """Every token's ``den`` over the whole call, in the recurrence's units, against the inter term's denominator."""
     routes, values, _num, den, entry, _exit = run(spec)
@@ -145,7 +143,7 @@ def test_the_rule_fails_planted_errors_on_the_kernels_own_output():
 
 
 @pytest.mark.requires_kernel("carry")
-@pytest.mark.parametrize("spec", [pytest.param(c, id=c.name, marks=owed_depth(c)) for c in CARRIED])
+@pytest.mark.parametrize("spec", CARRIED, ids=[c.name for c in CARRIED])
 def test_the_exit_state_is_the_fp64_reference(spec):
     """A carried cell's state at exit, every leaf's channels and mass as its planes hold them, against the recurrence's
     state after the call's
@@ -177,7 +175,7 @@ def test_a_value_width_off_the_piece_is_refused_by_the_kernel_by_name():
         extension().carry(tensors, slots, [b.data for b in routes.read], [b.data for b in routes.write],
                           [b.scale for b in routes.write], widths, values, density,
                           order[-1], order, None, None, workspace, num, den,
-                          list(call_descriptor(routes, values).words))
+                          list(call_descriptor(routes, values, serving="carry").words))
 
 
 def test_the_decomposition_is_exact():

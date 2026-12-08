@@ -13,7 +13,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
-| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op: the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
+| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
 | `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |

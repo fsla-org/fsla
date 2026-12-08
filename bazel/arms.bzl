@@ -38,7 +38,7 @@ ARM_FAMILIES = ["carry_plan"]
 #: THE FAMILIES WHOSE ARMS THE CONTRACT REACHES, each with the kernel registries whose descriptors its matcher
 #: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer
 #: its forward profile's and its backward profile's): `arms_gen` evaluates the matcher over those kernels' contexts
-#: (`//hardware:<kernel>_contexts`) into the family's rows (`//csrc/fsla:<family>_plan`). A family with no
+#: (`//hardware:<family>_<kernel>_contexts`: the contract's and the contexts of the owed descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_plan`). A family with no
 #: per-arm unit reads them as its rows file (`arms_file`); each family does, built or not
 CONTRACT_FAMILIES = {
     "decode": ["decode"],

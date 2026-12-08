@@ -109,16 +109,17 @@ const DeviceFacts& device_facts(int device) {
 }
 
 template <typename K>
-typename K::Descriptor descriptor_of(int device, const Named& call) {
+typename K::Descriptor descriptor_of(int device, const Named& call, std::string_view serving) {
   const DeviceFacts& facts = device_facts(device);
-  const Planned<K> planned = describe<K>(kernel_device<K>(device), call, facts.model);
+  const Planned<K> planned = describe<K>(kernel_device<K>(device), call, facts.model, serving);
   STD_TORCH_CHECK(planned.ok(), planned.refusal);
   return planned.descriptor;
 }
 
 template <typename K>
-typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words_, int device) {
-  const Planned<K> planned = from_words<K>(words_);
+typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words_, int device,
+                                          std::string_view serving) {
+  const Planned<K> planned = from_words<K>(words_, serving);
   STD_TORCH_CHECK(planned.ok(), planned.refusal);
   const std::vector<std::string> differs =
       device_differs<K>(planned.descriptor, kernel_device<K>(device));
@@ -131,19 +132,22 @@ typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words
   return planned.descriptor;
 }
 
-template decode::Kernel::Descriptor descriptor_of<decode::Kernel>(int, const Named&);
+template decode::Kernel::Descriptor descriptor_of<decode::Kernel>(int, const Named&,
+                                                                  std::string_view);
 template decode::Kernel::Descriptor checked_descriptor<decode::Kernel>(
-    const std::vector<std::int64_t>&, int);
-template prefill::Kernel::Descriptor descriptor_of<prefill::Kernel>(int, const Named&);
+    const std::vector<std::int64_t>&, int, std::string_view);
+template prefill::Kernel::Descriptor descriptor_of<prefill::Kernel>(int, const Named&,
+                                                                    std::string_view);
 template prefill::Kernel::Descriptor checked_descriptor<prefill::Kernel>(
-    const std::vector<std::int64_t>&, int);
-template produce::Kernel::Descriptor descriptor_of<produce::Kernel>(int, const Named&);
+    const std::vector<std::int64_t>&, int, std::string_view);
+template produce::Kernel::Descriptor descriptor_of<produce::Kernel>(int, const Named&,
+                                                                    std::string_view);
 template produce::Kernel::Descriptor checked_descriptor<produce::Kernel>(
-    const std::vector<std::int64_t>&, int);
-template produce_backward::Kernel::Descriptor descriptor_of<produce_backward::Kernel>(int,
-                                                                                      const Named&);
+    const std::vector<std::int64_t>&, int, std::string_view);
+template produce_backward::Kernel::Descriptor descriptor_of<produce_backward::Kernel>(
+    int, const Named&, std::string_view);
 template produce_backward::Kernel::Descriptor checked_descriptor<produce_backward::Kernel>(
-    const std::vector<std::int64_t>&, int);
+    const std::vector<std::int64_t>&, int, std::string_view);
 
 namespace {
 
@@ -282,24 +286,25 @@ std::string fsla_call_facts(std::string kernel) {
   });
 }
 
-std::vector<int64_t> fsla_descriptor(std::string kernel, int64_t device,
-                                     std::vector<int64_t> call) {
+std::vector<int64_t> fsla_descriptor(std::string kernel, int64_t device, std::vector<int64_t> call,
+                                     std::string serving) {
   return with_kernel(kernel, [&](auto k) {
     using K = decltype(k);
     const Named named =
         named_call(kernel, call, std::begin(K::call_fact_names), std::size(K::call_fact_names));
-    return words<K>(descriptor_of<K>(static_cast<int>(device), named));
+    return words<K>(descriptor_of<K>(static_cast<int>(device), named, serving));
   });
 }
 
-std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<int64_t> call) {
+std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<int64_t> call,
+                              std::string serving) {
   return with_kernel(kernel, [&](auto k) {
     using K = decltype(k);
     const DeviceFacts& facts = device_facts(static_cast<int>(device));
     const Named named =
         named_call(kernel, call, std::begin(K::call_fact_names), std::size(K::call_fact_names));
     const Planned<K> planned =
-        describe<K>(kernel_device<K>(static_cast<int>(device)), named, facts.model);
+        describe<K>(kernel_device<K>(static_cast<int>(device)), named, facts.model, serving);
     std::string out;
     for (const std::string& owed : planned.owed) out += (out.empty() ? "" : ",") + owed;
     return out;

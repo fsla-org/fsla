@@ -264,12 +264,17 @@ def test_a_prefill_call_at_any_value_width_the_carry_shares_serve_is_held(d_v):
 @pytest.mark.parametrize("d_v, owed", [(8, "hopper_prefill_narrow_d4"), (64, "hopper_prefill_d4"),
                                        (128, "hopper_prefill_wide_d4")])
 def test_a_prefill_call_at_depth_four_lies_in_the_owed_descriptors_and_is_refused_naming_the_kernel(d_v, owed):
-    """Depth 4 is owed (`hardware/kernels/prefill/descriptors/owed`, waiting on the planning launch): the planner refuses it
-    naming the owed descriptor and the kernel, never as a call outside the contract."""
+    """Depth 4 is owed (`hardware/kernels/prefill/descriptors/owed`, waiting on the planning launch): the planner refuses the
+    op's call, and the planning launch's, naming the owed descriptor and the kernel, never as a call outside the contract; the
+    descriptor made for any other kernel (`--serving`) is held."""
     call = f"d_v={d_v},levels=4,decay=0,tokens=4096,batch_heads=8,stateful=0"
-    run = _plan(None, call, kernel="prefill")
-    assert run.returncode == 1 and f"OWED descriptors ('{owed}" in run.stderr, run.stderr
-    assert "not built: carry_plan" in run.stderr and "outside FSLA's prefill contract" not in run.stderr
+    for extra in ((), ("--serving", "carry_plan")):
+        run = _plan(None, call, *extra, kernel="prefill")
+        assert run.returncode == 1 and f"OWED descriptors ('{owed}" in run.stderr, run.stderr
+        assert "do not serve it yet: carry_plan" in run.stderr and "outside FSLA's prefill contract" not in run.stderr
+    for kernel in ("carry", "intra", "readout"):
+        run = _plan(None, call, "--serving", kernel, kernel="prefill")
+        assert run.returncode == 0 and run.stdout.startswith("descriptor: "), run.stderr
 
 
 @pytest.mark.parametrize("call, named", [
@@ -311,6 +316,6 @@ def test_every_cell_a_prefill_test_builds_is_held_by_the_contract_or_owed(call):
     run = _plan(None, call, kernel="prefill")
     if int(dict(cell.split("=") for cell in call.split(","))["levels"]) > HELD_DEPTH:
         assert run.returncode == 1 and "the call lies inside the contract's OWED descriptors" in run.stderr, run.stderr
-        assert "not built: carry_plan" in run.stderr, run.stderr
+        assert "do not serve it yet: carry_plan" in run.stderr, run.stderr
     else:
         assert run.returncode == 0 and run.stdout.startswith("descriptor: "), run.stderr

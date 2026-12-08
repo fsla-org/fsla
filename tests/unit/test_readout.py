@@ -77,5 +77,5 @@ def test_a_token_that_reads_nothing_reads_zero():
 def test_the_arms_are_the_levels():
     arms = (SRC / "arms.bzl").read_text()
     rows = json.loads((ROOT / "csrc" / "fsla" / "readout_plan" / "readout_arm_rows.json").read_text())
-    assert 'READOUT_KEY = ("levels",)' in arms and rows["key"] == ["levels"] and rows["arms"] == [[1], [2], [3]]
+    assert 'READOUT_KEY = ("levels",)' in arms and rows["key"] == ["levels"] and rows["arms"] == [[1], [2], [3], [4]]
 

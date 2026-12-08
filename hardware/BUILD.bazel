@@ -2,7 +2,7 @@
 shared device table and the kernel's schema, its contract and the contract as the matchers' tools read it."""
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("//bazel:arms.bzl", "CONTRACT_KERNELS")
+load("//bazel:arms.bzl", "CONTRACT_FAMILIES")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:floor.bzl", "CARD", "CLOCK_GHZ")
 load("@warpline//:defs.bzl", "warpline_card_header")
@@ -66,17 +66,19 @@ KERNELS = [path.split("/")[1] for path in glob(["kernels/*/schema.json"])]
     includes = ["."],
 ) for kernel in KERNELS]
 
-#: THE CONTRACT of a kernel whose descriptors an arm family's matcher reads (`CONTRACT_KERNELS`), read by the arm generator: every context the build's
-#: contract holds, a line each (`registry.contexts_text`); `--//:contract` names a narrowed one
+#: THE CONTEXTS an arm family's matcher reads of a kernel's registry (`CONTRACT_FAMILIES`), read by the arm generator: every context the build's
+#: contract holds and every context of an owed descriptor that does not wait on the family's kernel, a line each (`registry.contexts_text`);
+#: `--//:contract` names a narrowed one
 #: IN ONE OF TWO SCOPES (docs/guides/build-graph.md#arms): the tree's own (the built descriptors and the internal ones), and under `--//:distributed`
 #: the distributed library's (the built descriptors alone)
 [contract_output(
-    name = "%s_contexts" % kernel,
-    out = "%s_contexts.txt" % kernel,
+    name = "%s_%s_contexts" % (family, kernel),
+    out = "%s_%s_contexts.txt" % (family, kernel),
     kernel = kernel,
     registry = ":registry",
+    serving = family,
     what = "contexts",
-) for kernel in CONTRACT_KERNELS]
+) for family, kernels in CONTRACT_FAMILIES.items() for kernel in kernels]
 
 [contract_output(
     name = "%s_contract_header" % kernel,

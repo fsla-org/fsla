@@ -114,11 +114,11 @@ def test_the_workspace_of_a_call_with_no_mask_is_the_record_and_its_flag_line_al
     assert face.plan_workspace((256, 256), (0, 0), (1, 1), 4096, "cpu").numel() == HEAD
 
 
-def _descriptor(widths, read_heads: int, tokens: int, dv: int, order=None, stateful: int = 0):
+def _descriptor(widths, read_heads: int, tokens: int, dv: int, order=None, stateful: int = 0, serving: str = "carry_plan"):
     """The prefill's descriptor of a call of one sequence and write head over ``widths`` (its levels in declared order),
     ``read_heads`` read heads, ``tokens`` tokens and value width ``dv``: the one the planning launch's matcher picks its arm
     from. ``order`` is the declared levels in storage order (outermost first; the declared order, the last innermost, when
-    None), ``stateful`` whether a state is handed."""
+    None), ``stateful`` whether a state is handed, ``serving`` the kernel the descriptor is for (the planning launch's own)."""
     from fsla.ops.descriptor import descriptor
 
     D = len(widths)
@@ -128,7 +128,7 @@ def _descriptor(widths, read_heads: int, tokens: int, dv: int, order=None, state
     for k in range(4):
         facts[f"width_bits_{k + 1}"] = int(widths[k]).bit_length() - 1 if k < D else 0
         facts[f"stored_level_{k + 1}"] = order[k] + 1 if k < D else 0
-    return descriptor(kernel="prefill", device="cuda", **facts)
+    return descriptor(kernel="prefill", device="cuda", serving=serving, **facts)
 
 
 def _words(bits: torch.Tensor) -> torch.Tensor:
@@ -219,8 +219,9 @@ CELLS = [
     ("two read heads, one dense on a level", [256, 256], "sd", ("ds", "dd"), 65536, 64),
     ("the design at d_v 32", [256, 256], "sd", ("ds",), 65536, 32),
 ]
-#: the corners of every active prefill descriptor, derived from the registry (tests/unit/prefill_corners.py)
-CORNERS = corner_cells("prefill")
+#: the corners of every prefill descriptor the planning launch's call lies in (the active ones, and the owed ones that do not
+#: wait on it), derived from the registry (tests/unit/prefill_corners.py)
+CORNERS = corner_cells("prefill", "carry_plan")
 
 #: and, at a channel share of 32, the cells whose levels are all dense: the device's search picks another box or tile than the
 #: host's search of the same cell (the device's tuple first, the host's second)
@@ -279,6 +280,7 @@ def test_every_active_descriptor_has_corner_cells_inside_its_ranges():
     from hardware import registry
 
     active = registry.descriptors(kernel="prefill")
+    active |= {n: d for n, d in registry.owed_descriptors(kernel="prefill").items() if "carry_plan" not in d["owed"]}
     by = {name: [c for c in CORNERS if c.name.startswith(name + " ")] for name in active}
     assert all(by.values()) and sum(map(len, by.values())) == len(CORNERS)
     for name, cells in by.items():
@@ -307,15 +309,32 @@ def test_every_active_descriptors_corners_are_real_calls_of_the_op(cell):
         raise
 
 
+def test_a_kernels_corner_cells_include_the_descriptors_owed_to_other_kernels_and_the_ops_do_not():
+    """Depth 4 is owed to the planning launch alone (`hardware/kernels/prefill/descriptors/owed`): the op's corner cells and
+    the planning launch's are the active descriptors', the cells of any other kernel add the owed descriptors'."""
+    op, own = corner_cells("prefill"), corner_cells("prefill", "carry_plan")
+    assert own == op and {len(c.widths) for c in op} == {1, 2, 3}
+    for kernel in ("carry", "intra", "readout"):
+        cells = corner_cells("prefill", kernel)
+        assert cells[: len(op)] == op
+        extra = {c.name.split(" ")[0] for c in cells[len(op):]}
+        assert extra == {f"hopper_prefill_{side}d4" for side in ("", "narrow_", "wide_")}
+        assert {len(c.widths) for c in cells[len(op):]} == {4}
+
+
 @pytest.mark.cuda
 @pytest.mark.parametrize("dv", [8, 64, 128])
-def test_a_call_deeper_than_the_descriptors_hold_is_refused_by_name_as_the_planning_launch_not_built(dv):
+def test_a_call_deeper_than_the_descriptors_hold_is_refused_by_name_as_owed_to_the_planning_launch(dv):
     """Depth 4 is owed (`hardware/kernels/prefill/descriptors/owed`): the call's descriptor is refused at the seam, before any
-    launch, as the planning launch's kernel not built, at each of the three value-width parts."""
+    launch, naming the planning launch it waits on, at each of the three value-width parts -- for the planning launch and for
+    the op's own call; the carry, the intra and the readout hold it."""
     from fsla.ops._ext import KernelNotBuilt
 
-    with pytest.raises(KernelNotBuilt, match=r"the carry_plan kernel is not built in this rebuild"):
-        _descriptor([16, 16, 16, 16], 1, 4096, dv)
+    for serving in ("carry_plan", ""):
+        with pytest.raises(KernelNotBuilt, match=r"owed to the carry_plan kernel: the contract holds it and that kernel"):
+            _descriptor([16, 16, 16, 16], 1, 4096, dv, serving=serving)
+    for serving in ("carry", "intra", "readout"):
+        assert _descriptor([16, 16, 16, 16], 1, 4096, dv, serving=serving).words
 
 
 @pytest.mark.cuda

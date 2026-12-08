@@ -138,17 +138,17 @@ cc_binary(
     deps = [":plan_headers"],
 )
 
-#: EACH FAMILY'S PLAN: the contexts of the kernels whose descriptors its matcher reads, evaluated by the generator into the family's rows file and selection record
+#: EACH FAMILY'S PLAN: the contexts of the kernels whose descriptors its matcher reads (owed descriptors that do not wait on the family's kernel among them), evaluated by the generator into the family's rows file and selection record
 [genrule(
     name = "%s_plan" % family,
-    srcs = ["//hardware:%s_contexts" % kernel for kernel in kernels],
+    srcs = ["//hardware:%s_%s_contexts" % (family, kernel) for kernel in kernels],
     outs = [
         "%s_plan/%s_arm_rows.json" % (family, family),
         "%s_plan/%s_selection_record.txt" % (family, family),
     ],
     cmd = "$(execpath :arms_gen) --family %s %s --out-dir $(RULEDIR)/%s_plan" % (
         family,
-        " ".join(["--contexts $(execpath //hardware:%s_contexts)" % kernel for kernel in kernels]),
+        " ".join(["--contexts $(execpath //hardware:%s_%s_contexts)" % (family, kernel) for kernel in kernels]),
         family,
     ),
     tools = [":arms_gen"],

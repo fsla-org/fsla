@@ -20,9 +20,12 @@ std::vector<int64_t> fsla_decode_launch(std::vector<int64_t> descriptor, int64_t
 
 std::string fsla_call_facts(std::string kernel);
 
-std::vector<int64_t> fsla_descriptor(std::string kernel, int64_t device, std::vector<int64_t> call);
+//: a call's descriptor words and the kernels its owed descriptors withhold it from, for `serving` the kernel the descriptor is for (empty: the op's own call)
+std::vector<int64_t> fsla_descriptor(std::string kernel, int64_t device, std::vector<int64_t> call,
+                                     std::string serving);
 
-std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<int64_t> call);
+std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<int64_t> call,
+                              std::string serving);
 
 std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,
                                        int64_t batch, int64_t heads, int64_t device);

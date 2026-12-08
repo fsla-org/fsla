@@ -1,6 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE CORNER CELLS OF THE PREFILL'S ACTIVE DESCRIPTORS (hardware/kernels/prefill/descriptors), derived from the registry.
+"""THE CORNER CELLS OF THE PREFILL'S DESCRIPTORS (hardware/kernels/prefill/descriptors), derived from the registry: the op's
+are the active descriptors', a kernel's own are those and the owed descriptors (`descriptors/owed`) that do not wait on it.
 
 Each active descriptor's ranged facts are read through `hardware.registry` (`descriptors`, `expand`) and a call is made at each
 fact's least and most; a descriptor added to the registry brings its cells with no edit here. The cells of one descriptor:
@@ -135,9 +136,15 @@ def _cells_of(name: str, r: dict) -> list[Cell]:
     return out
 
 
-def corner_cells(kernel: str = "prefill") -> list[Cell]:
-    """The corner cells of every active descriptor of ``kernel``, a descriptor's together, in the registry's order."""
+def corner_cells(op: str = "prefill", kernel: str = "") -> list[Cell]:
+    """The corner cells of every descriptor of ``op``'s registry that a call of ``kernel`` lies in, a descriptor's together, in
+    the registry's order: the active descriptors, and for a KERNEL's own test the owed descriptors that do not wait on it
+    (`descriptors/owed`: the cells of a descriptor owed to other kernels are that kernel's to call). The op's own cells,
+    ``kernel`` empty, are the active descriptors' alone: its call is refused at an owed descriptor."""
+    found = dict(registry.descriptors(kernel=op))
+    if kernel:
+        found |= {name: data for name, data in registry.owed_descriptors(kernel=op).items() if kernel not in data["owed"]}
     cells: list[Cell] = []
-    for name, data in registry.descriptors(kernel=kernel).items():
-        cells += _cells_of(name, _descriptor_ranges(registry.expand(data, kernel)))
+    for name, data in found.items():
+        cells += _cells_of(name, _descriptor_ranges(registry.expand(data, op)))
     return cells
