@@ -28,10 +28,10 @@ TOOL = ROOT / "csrc" / "fsla" / "arms_gen"
 #: every arm the prefill's DISTRIBUTED descriptors reach, a family each, in canonical order (the planning launch's at the
 #: stamp level none: a level above it is an internal descriptor's, docs/specs/measurement/stamps.md)
 REACHED = {
-    "carry_plan": [[levels, 0] for levels in (1, 2, 3, 4)],
-    "carry": [[levels, share, 1024, state, 0] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
+    "carry_plan": [[levels, 0] for levels in (1, 2, 3)],
+    "carry": [[levels, share, 1024, state] for levels in (1, 2, 3) for share in (32, 64) for state in (0, 1)],
     "intra": [[channels, 1024] for channels in (32, 64, 96, 128)],
-    "readout": [[levels] for levels in (1, 2, 3, 4)],
+    "readout": [[levels] for levels in (1, 2, 3)],
 }
 
 
@@ -86,7 +86,7 @@ def test_the_carry_reaches_the_share_of_32_only_from_a_value_width_up_to_32():
     #: the distributed descriptors' contexts: the record is the tree's own, the internal descriptors' among them
     internal = set(registry.descriptors(kernel="prefill", folder=registry.INTERNAL))
     shares = {key: reached for key, reached in shares.items() if key[0] not in internal}
-    assert len(shares) == 64
+    assert len(shares) == 48
     for (descriptor, d_v), reached in shares.items():
         assert reached == ({32} if d_v <= 32 else {64}), (descriptor, d_v, reached)
         side = "narrow_" if d_v < 64 else "" if d_v == 64 else "wide_"

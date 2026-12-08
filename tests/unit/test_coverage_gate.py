@@ -154,3 +154,34 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
     assert coverage._check("k", "first_run", "//tests:no_such_tier", "at") != []
     assert coverage._check("k", "first_run", "tests/oracle", "at") != []
     assert coverage._check("k", "layout", {"owed": "no test"}, "at") == []
+
+
+def test_an_oracle_test_over_a_hand_list_is_a_finding_and_the_corners_derivation_is_not():
+    here = "tests/unit/test_coverage_gate.py"
+    assert coverage.takes_corners("tests/unit/test_carry_plan.py", "prefill")
+    assert not coverage.takes_corners("tests/unit/test_carry_plan.py", "decode")  # another op's corners
+    assert not coverage.takes_corners(here, "prefill")  # a module that names the derivation is not one that imports it
+    assert not coverage.takes_corners("tests/unit/no_such_file.py", "prefill")
+    declared = coverage.declarations()
+    entry, at = declared["carry_plan_kernel"]
+    assert coverage.findings() == []
+    bad = {**declared, "carry_plan_kernel": ({**entry, "oracle": here}, at)}
+    assert any("`carry_plan_kernel`'s oracle test" in f and "corners' derivation" in f
+               for f in _findings_over(bad))
+
+
+def _findings_over(declared):
+    import pytest
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(coverage, "declarations", lambda: declared)
+        return coverage.findings()
+
+
+def test_a_family_whose_kernel_is_not_built_is_a_named_backlog_line_of_its_oracle_over_the_corners():
+    lines = [line for line in coverage.owed() if "(family, kernel not built): oracle" in line]
+    families = sorted(line.split(" ")[0] for line in lines)
+    built = {k.family for k in kernels.kernels()}
+    assert families == sorted(p.parent.name for p in (ROOT / coverage.SOURCES).glob("*/arms.bzl")
+                              if p.parent.name not in built)
+    assert all("corner_cells(" in line for line in lines) and lines
