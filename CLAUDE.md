@@ -3,8 +3,8 @@
 THE REPO IS ONE ATOMIC DESIGN. Its docs are its whole current state and point nowhere outside it; the map is
 `docs/README.md`. Docs are three kinds: rules (`docs/rules/`: what every change in their paths must do), specs
 (`docs/specs/`: the final form to build against, and Blake's why) and guides (`docs/guides/`: how to do a thing
-properly, and the facts it rests on). The rules and specs of a file are put in the agent's context on any tool call that
-references a matching file, once a file a session (`.claude/hooks/rules.py`); `python -m fsla_devtools.rules for PATH...` lists them for a brief.
+properly, and the facts it rests on). The rules and specs of a file are put in the agent's context, whole, on any tool call that
+uses a matching file as a parameter, once a file a session, in slices the harness delivers whole (`.claude/hooks/rules.py`); `python -m fsla_devtools.rules for PATH...` lists them for a brief.
 Before asserting a kernel fact, grep the source in the current worktree; if unchecked say `unverified`; cite a
 searchable string, never a line number.
 
