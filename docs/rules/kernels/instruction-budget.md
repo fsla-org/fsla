@@ -4,7 +4,7 @@ rule: A component's instruction counts are its work function's -- what the floor
 applies-to:
   - "csrc/fsla/src/**"
   - "measure/floors/**"
-enforced-by: `:floor` (the stored time against warpline's floor of the work function, docs/guides/floors.md) and review: the regions of a kernel's `:inspect` (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) read against the work function's counts
+enforced-by: `:floor` (the `:time` session's output against warpline's floor of the work function, docs/guides/floors.md) and review: the regions of a kernel's `:inspect` (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) read against the work function's counts
 guide: docs/guides/components.md
 ---
 ## Good

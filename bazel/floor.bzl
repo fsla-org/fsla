@@ -1,12 +1,13 @@
 """THE FLOOR GATE (docs/guides/floors.md#a-kernels-measurements, docs/specs/performance/targets.md): a kernel's `:floor`, declared
-next to it by `kernel_measurements` (bazel/measurements.bzl): warpline's `warpline_floor_test` -- the newest stored sample of its
-`:time`, read from the pinned data without a device, its GPU time against warpline's floor of its work function at the time's
-clock, within the project's factor and not under it, an owed bound a strict expected failure. fsla writes no pricing and reads no
-store: the work function, the cell, the card and the factor are its declarations, the reading and the floor warpline's.
-a kernel's `kernel_obligations` `floor` (bazel/measurements.bzl) points at the test, or says why a kernel has none."""
+next to it by `kernel_measurements` (bazel/measurements.bzl): warpline's `warpline_floor_test` over the kernel's `:time` OUTPUT --
+the timing session's device action, whose sample directory holds its GPU time and the clock it ran at -- against warpline's floor
+of its work function at that clock, within the project's factor and not under it, an owed bound a strict expected failure. It
+depends on the device action, so where no GPU platform is served it is skipped, and where one is it judges the tree; it reads no
+store, which is the record of what was run. fsla writes no pricing: the work function, the cell, the card and the factor are its
+declarations, the reading and the floor warpline's. a kernel's `kernel_obligations` `floor` (bazel/measurements.bzl) points at
+the test, or says why a kernel has none."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@fsla_env//:flags.bzl", "VENV")
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("@warpline//:defs.bzl", "warpline_floor_test")
 
@@ -24,8 +25,9 @@ CARD = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json"
 #: THE WORK FUNCTIONS: every kernel's `<name>_work.py` in measure/floors, `work(descriptor, cell)` its work on a descriptor and a cell's facts
 WORKS = "//measure/floors:works"
 
-#: THE PINNED DATA'S RECORDS (fsla-results at MODULE.bazel's `environment.data`): where a kernel's stored `:time` is read
-RECORDS = "@fsla_data//:records"
+#: THE KERNEL'S TIME THE GATE READS: its `:time` session's device action (the split session's `:time.measured`), whose output is the
+#: sample directory -- its one member's median GPU time and the SM clock it ran at
+TIME = ":time.measured"
 
 def cell_facts(cell):
     """A central cell's facts (`@fsla_cells//:cells.bzl`'s `CELLS`: its sizes, routing and names), the object a work function
@@ -35,9 +37,9 @@ def cell_facts(cell):
     return CELLS[cell]
 
 def kernel_time_floor(name, work, cell, rates = CARD, factor = FACTOR, owed = None, **kwargs):
-    """A kernel's floor gate on its stored `:time` (docs/guides/floors.md#a-kernels-measurements), declared in the kernel's own
-    package next to its `:time`: `<name>` the test (warpline's `warpline_floor_test`), `<name>.time` its stored time,
-    `<name>.cell.json` the cell's facts.
+    """A kernel's floor gate on its `:time` output (docs/guides/floors.md#a-kernels-measurements), declared in the kernel's own
+    package next to its `:time`: `<name>` the test (warpline's `warpline_floor_test`), `<name>.time` the timing session's
+    output it reads (`TIME`), `<name>.cell.json` the cell's facts.
 
     Args:
       name: the test (`floor`).
@@ -57,9 +59,7 @@ def kernel_time_floor(name, work, cell, rates = CARD, factor = FACTOR, owed = No
     warpline_floor_test(
         name = name,
         work_function = work,
-        record = "@%s//%s:time" % (native.module_name(), native.package_name()),
-        records = RECORDS,
-        venv = VENV,
+        time = TIME,
         rates = rates,
         factor = factor,
         parameters = ":%s.cell.json" % name,

@@ -296,8 +296,8 @@ def _setup(name: str, obligation: str, value, at: str, family: str = "") -> list
         return [f"{at}: `{name}`'s time points at {value!r}, which is no kernel's `:time` (`//{SOURCES}/<package>:time`, a "
                 "package declaring `kernel_measurements`)"]
 
-    #: `stored`: THE RECORD'S LABEL is its producing target's, the kernel's `:time` (`@fsla`), which its `:floor` reads at the
-    #: pinned data, refusing by name where no sample is held
+    #: `stored`: THE RECORD'S LABEL is its producing target's, the kernel's `:time` (`@fsla`): the record of what was run,
+    #: which `:time.store` writes and no gate reads
     if isinstance(value, str) and measured(value, "time", "@fsla"):
         return []
     return [f"{at}: `{name}`'s stored record is {value!r}, which is no kernel's `:time` label "

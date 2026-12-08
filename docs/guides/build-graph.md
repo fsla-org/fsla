@@ -250,8 +250,7 @@ lands on a red check. The census is not among them: it is a report, on demand ([
 - WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held and warpline's
   comparison of each architecture refused nothing (`//:library_passed`, `bazel/checks.bzl`'s `library_checks`). Nothing the library hands a
   measurement's run asks for it; `//:wheels` does, so no wheel is written from a library a check refuses, and a kernel's `:time.store`
-  does (`requires`, the store step's inputs), so no time is stored, nor becomes the canonical time the floor gate reads, from a library a
-  check refuses.
+  does (`requires`, the store step's inputs), so no time is stored from a library a check refuses.
 
 ## <a id="census"></a>The census
 

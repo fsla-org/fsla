@@ -1,7 +1,7 @@
 """A KERNEL'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements), declared next to the kernel by one macro: `:time` (the
 iterative run and the canonical time: a devtools timing session over the kernel's timing entry, printed by `bazel build`,
 stored by `.store`, which requires every check of the library to have passed), `:inspect` (warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection) and `:floor`
-(the gate on the stored `:time`). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
+(the gate on the `:time` session's output, skipped where no GPU is served). Each of `:time` and `:inspect` is a target a clock of `clocks`: the card's own clock (`None`:
 the unsuffixed target, served anywhere, Modal for the fast loop) and each locked level (`.<mhz>`: `gpu_clock_lock` at that
 level, served where a lock is), `.clocks` building them all.
 
