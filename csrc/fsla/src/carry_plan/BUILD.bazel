@@ -109,6 +109,6 @@ kernel_obligations(
     floor = "//csrc/fsla/src/carry_plan:floor",
     unit = "tests/unit/test_carry_plan.py",
     integration = {"owed": "no integration test runs the planning launch in the prefill: T250's composition"},
-    first_run = "//tests:unit_cuda",
+    first_run = "unit",
     layout = {"exempt": "no swizzled tile: the search's arrays and the writers' stage are read where they are written, element by element, unswizzled"},
 )

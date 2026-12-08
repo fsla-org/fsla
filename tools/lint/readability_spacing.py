@@ -179,7 +179,7 @@ FIXDIR = ROOT / "tools" / "lint" / "fixtures"
 
 
 def self_test() -> int:
-    """The lint on its own fixture (`//tools/lint:lint_fixtures`); the gate's scan never reads the fixtures."""
+    """The lint on its own fixture (`//tools/lint:readability_spacing_fixtures`); the gate's scan never reads the fixtures."""
     ok = True
 
     cu = FIXDIR / "readability_long_body.cu"

@@ -12,11 +12,14 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "repo_checks", "tool_run", "tool_test", "tree_part", "tree_test", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_run", "tool_test", "tree_part", "variant_library", "VARIANT_SWITCHES")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
 exports_files([
+    #: the hermetic check's inputs, which each package's `package_hermetic_test` reads too
+    ".bazelrc",
+    "MODULE.bazel.lock",
     "BUILD.bazel",
     "pyproject.toml",
     ".clang-format",
@@ -312,7 +315,7 @@ compile_database(
 #: standards, the agent files and the declarations, each ratchet against its baseline -- and the checks of the commit, run in
 #: the checkout: what git knows
 
-tree_test(
+lint_test(
     name = "lint_standards",
     size = "small",
     cmd = ["python3", "tools/lint/lint_standards.py"],
@@ -331,7 +334,7 @@ graph_only_test(
     data = [":tree"],
 )
 
-tree_test(
+lint_test(
     name = "readability_spacing",
     size = "small",
     cmd = ["python3", "tools/lint/readability_spacing.py"],
@@ -343,7 +346,7 @@ tree_test(
 )
 
 #: NO LIBRARY KERNEL ISSUES A TENSOR STEP WIDER THAN 64 COLUMNS (docs/specs/kernels/carry-execution-tile.md): a `wgmma.mma_async` mnemonic of csrc/fsla with N over 64
-tree_test(
+lint_test(
     name = "wgmma_width",
     size = "small",
     cmd = ["python3", "tools/lint/wgmma_width.py"],
@@ -355,35 +358,36 @@ tree_test(
 
 #: THE HARD LINTS: zero findings on the tree and no baseline, so a finding fails the commit. Each is a lint of `tools/lint/` run on its own
 #: (rules: docs/rules/style/cuda.md, docs/rules/kernels/atoms.md, docs/rules/structure/layout.md)
-tree_test(
+lint_test(
     name = "inline_ptx",
     size = "small",
     cmd = ["python3", "tools/lint/device_discipline.py", "inline_ptx"],
     data = [":tree"],
 )
 
-tree_test(
+lint_test(
     name = "launch_bounds",
     size = "small",
     cmd = ["python3", "tools/lint/device_discipline.py", "launch_bounds"],
     data = [":tree"],
 )
 
-tree_test(
+lint_test(
     name = "warp_primitives",
     size = "small",
     cmd = ["python3", "tools/lint/device_discipline.py", "warp_primitives"],
     data = [":tree"],
 )
 
-tree_test(
+lint_test(
     name = "named_tiles",
+    commit = True,
     size = "small",
     cmd = ["python3", "tools/lint/device_discipline.py", "named_tiles"],
     data = [":tree"],
 )
 
-tree_test(
+lint_test(
     name = "index_at_entry",
     size = "small",
     cmd = ["python3", "tools/lint/device_discipline.py", "index_at_entry"],
@@ -408,6 +412,7 @@ ratchet_test(
 
 ratchet_test(
     name = "ratchet_coverage",
+    commit = True,
     size = "small",
     baseline = "tools/lint/baselines/coverage.json",
     data = [":tree"],
@@ -424,6 +429,7 @@ ratchet_test(
 
 ratchet_test(
     name = "ratchet_gate_gaps",
+    commit = True,
     size = "small",
     baseline = "tools/lint/baselines/gate_gaps.json",
     data = [":tree"],
@@ -432,6 +438,7 @@ ratchet_test(
 
 ratchet_test(
     name = "ratchet_facts_in_template",
+    commit = True,
     size = "small",
     baseline = "tools/lint/baselines/facts_in_template.json",
     data = [":tree"],
@@ -440,6 +447,7 @@ ratchet_test(
 
 ratchet_test(
     name = "ratchet_r9_enforcement",
+    commit = True,
     size = "small",
     baseline = "tools/lint/baselines/r9_enforcement.json",
     data = [":tree"],
@@ -483,53 +491,8 @@ ratchet_test(
 checkout_test(
     name = "ratchet_baselines",
     size = "small",
+    tags = ["lint", "commit"],
     cmd = ["python3", "-m", "fsla_devtools.ratchet", "--grown", "tools/lint/baselines"],
-)
-
-test_suite(
-    name = "lints",
-    tests = [
-        ":bazelversion",
-        ":stub",
-        ":ruff",
-        ":lint_standards",
-        ":graph_only",
-        ":readability_spacing",
-        ":wgmma_width",
-        ":declarations",
-        ":ratchet_burst_tier",
-        ":ratchet_constant_parameters",
-        ":ratchet_coverage",
-        ":ratchet_drift_guards",
-        ":ratchet_facts_in_template",
-        ":ratchet_gate_gaps",
-        ":ratchet_ownership",
-        ":inline_ptx",
-        ":index_at_entry",
-        ":launch_bounds",
-        ":ratchet_strong_types",
-        ":named_tiles",
-        ":warp_primitives",
-        ":ratchet_r9_enforcement",
-        ":stray_files",
-        ":ratchet_vulture",
-        ":ratchet_work_codes",
-        "//csrc/fsla:lints",
-        "//tools/lint:primitives_census",
-    ],
-)
-
-test_suite(
-    name = "commit_checks",
-    tests = [
-        ":docrefs",
-        ":flags",
-        ":ratchet_baselines",
-        ":readme",
-        ":rules",
-        ":starlark_layout",
-        ":support",
-    ],
 )
 
 #: the gate's refusal of a narrowed contract: it fails, naming it, under any `--//:contract` but `full` (docs/guides/building.md#narrowed)
@@ -549,10 +512,10 @@ measurement_switch_test(
 #: pinned commit's `bazel/bazel` byte for byte), ruff (one run, configured in `pyproject.toml`), the declarations, the rules, the
 #: doc references (every one pinned and read, under this tree's configuration: docs/guides/testing.md), the Starlark layout (the
 #: tree's .bzl keep the standard layout -- bazel/defs.bzl only re-exports, each rule family a file of bazel/private/), the stray
-#: files (docs/rules/structure/layout.md: every tracked file is named by a Bazel target or listed here with its reason),
-#: `//:results` (the measurements' record: the store's own command line, in the checkout on the graph's environment) and
-#: THE HERMETIC CHECK (docs/guides/build-graph.md#hermetic): every action under the gate's checks, the library, the CPU tier and
-#: the host measurements read whole -- no machine path, no machine tool but the allowlists' (fsla-devtools' default,
+#: files (docs/rules/structure/layout.md: every tracked file is named by a Bazel target or listed here with its reason), the
+#: aggregates (no target groups tests: none is kept), `//:results` (the measurements' record: the store's own command line, in
+#: the checkout on the graph's environment) and THE HERMETIC CHECK (docs/guides/build-graph.md#hermetic): every action under the
+#: gate's checks, the library and the host measurements read whole (each package's tests by its own `package_hermetic_test`) -- no machine path, no machine tool but the allowlists' (fsla-devtools' default,
 #: then `tools/hermetic.json`) -- with the lockfile, `.bazelrc` and the repository rules' Starlark. A target that needs
 #: a device (a device tier, an instrument on the device) is not among them: the gate runs where no device is; nor is a
 #: store target (`//measure:store_static_manifest`), compatible only where a store is mounted, so on a machine without one
@@ -598,13 +561,12 @@ repo_checks(
         ".github/**": "CI's workflow, read by GitHub",
     },
     hermetic = {"allowlist": "//tools:hermetic.json", "sandbox": True},
+    aggregates = {},
     targets = [
-        ":commit_checks",
         ":dev_env",
         ":flags_update",
         ":full_contract",
         ":library",
-        ":lints",
         ":listing",
         ":lock_update",
         ":readme_update",
@@ -614,14 +576,10 @@ repo_checks(
         "//measure:memory.program",
         "//measure:session_entmax.program",
         "//measure:side_oracle",
-        "//tests:cpu",
         "//tests:host_abi",
-        "//tools/lint:lint_fixtures",
     ],
 )
 
-#: THE TEST LANE: every tier (docs/guides/testing.md#running-it)
-test_suite(
-    name = "lane",
-    tests = ["//tests:lane"],
-)
+#: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): the
+#: lints, the ratchets and the checks of the commit, each read as soon as it is made, with no list to keep
+package_hermetic_test(name = "hermetic_tests")

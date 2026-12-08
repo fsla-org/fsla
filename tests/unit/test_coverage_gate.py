@@ -154,8 +154,10 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
                   "test_the_codec_places_each_field_where_the_accessor_says_and_round_trips")
     assert coverage._check("k", "layout", round_trip, "at") == []
     assert coverage._check("k", "layout", here, "at") != []                               # a file, not a round-trip test
-    assert coverage._check("k", "first_run", "//tests:oracle", "at") == []
-    assert coverage._check("k", "first_run", "//tests:no_such_tier", "at") != []
+    assert coverage._check("k", "first_run", "oracle", "at") == []
+    assert coverage._check("k", "first_run", "unit", "at") == []
+    assert coverage._check("k", "first_run", "no_such_tier", "at") != []
+    assert coverage._check("k", "first_run", "//tests:oracle", "at") != []
     assert coverage._check("k", "first_run", "tests/oracle", "at") != []
     assert coverage._check("k", "layout", {"owed": "no test"}, "at") == []
 

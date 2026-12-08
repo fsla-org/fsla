@@ -79,6 +79,6 @@ kernel_obligations(
     floor = "//csrc/fsla/src/carry:floor",
     unit = "tests/unit/test_carry_supply.py",
     integration = {"owed": "no integration test runs the carry in the prefill: the folds and the readout are stubs"},
-    first_run = "//tests:unit_cuda",
+    first_run = "unit",
     layout = {"owed": "the slot's value lines' swizzle has no round-trip test: the fold's step that reads them is a stub"},
 )

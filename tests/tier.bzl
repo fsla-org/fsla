@@ -1,9 +1,13 @@
 """A TEST FILE AS ONE TARGET (docs/guides/testing.md#running-it): `bazel/defs.bzl`'s `pytest_tier` over one file, depending on what the file reads
 and nothing else, so an edit reruns the files that read it. A CPU test is the file's rows that launch nothing, run with no device visible; a device
-test is its rows marked `cuda`, on the first platform that serves the build's architecture."""
+test is its rows marked `cuda`, on the first platform that serves the build's architecture. Each carries its tier's tag (`TIERS`, fsla-devtools'
+docs/guides/gate.md#the-tags), a device test `gpu` beside it, so a run selects a tier by its tag: `bazel test //... --test_tag_filters=oracle`."""
 
 load("//bazel:defs.bzl", "pytest_tier")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
+
+#: THE TEST TIERS, each a tag its tests carry (docs/rules/testing/tiers.md): a kernel's `first_run` names one (tools/lint/coverage.py)
+TIERS = ["unit", "integration", "oracle"]
 
 #: WHAT A DEVICE TEST NEEDS of its execution platform (fsla-devtools' README.md#gpu-routing): the build's architecture (`BUILT_ARCHS`)
 DEVICE_NEEDS = ["sm_%s" % arch for arch in BUILT_ARCHS]
@@ -16,10 +20,11 @@ DEVTOOLS_PINS = {
 }
 HOST_TOOLCHAIN = {"@host_toolchain//:binaries": "FSLA_HOST_TOOLCHAIN"}
 
-def cpu_test(name, data, repos = {}, **kwargs):
-    """The CPU rows of `tests/unit/<name>.py`: the file and `data`, which is what it reads (its trace)."""
+def cpu_test(name, data, repos = {}, tags = [], **kwargs):
+    """The CPU rows of `tests/unit/<name>.py`: the file and `data`, which is what it reads (its trace). Tagged `unit`."""
     pytest_tier(
         name = name,
+        tags = tags + ["unit"],
         size = "medium",
         tests = ["tests/unit/%s.py" % name],
         marks = "not cuda",
@@ -28,12 +33,13 @@ def cpu_test(name, data, repos = {}, **kwargs):
         **kwargs
     )
 
-def device_test(name, file, data, timeout = "moderate", **kwargs):
+def device_test(name, file, data, timeout = "moderate", tags = [], **kwargs):
     """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about three times its
     file's measured run on an H100 (a file's default: 11 s, 2026-11-30, with the solve's check on the producer's floor cell: its host model ~25 s on
     this box's CPU, unmeasured on the H100's host) or more."""
     pytest_tier(
         name = name,
+        tags = tags + ["unit"],
         size = "large",
         timeout = timeout,
         tests = ["tests/unit/%s.py" % file],
@@ -43,11 +49,14 @@ def device_test(name, file, data, timeout = "moderate", **kwargs):
         **kwargs
     )
 
-def dir_device_test(name, dir, data, timeout = "long", **kwargs):
+def dir_device_test(name, dir, data, timeout = "long", tags = [], **kwargs):
     """A device test file of `tests/<dir>/` (the oracle tier, the integration tier): the file, the built library and `data`, what the file
-    imports and reads (its trace on a device)."""
+    imports and reads (its trace on a device). Tagged with its tier, the directory's name."""
+    if dir not in TIERS:
+        fail("%s: `tests/%s` is no test tier (`TIERS`)" % (name, dir))
     pytest_tier(
         name = name,
+        tags = tags + [dir],
         size = "large",
         timeout = timeout,
         tests = ["tests/%s/%s.py" % (dir, name)],

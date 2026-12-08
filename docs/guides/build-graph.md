@@ -6,7 +6,7 @@ release and its digest), `bazel/` (the graph's machinery: its rules, the environ
 actions run) and `bazel/bazel` (the front door); each `BUILD.bazel` sits beside what it describes. The graph builds the
 extension (`//:library`, [below](#compile)), checks it with tests of its own ([below](#gates)) and runs the tree's checks ([below](#checks)).
 The gate is the whole graph less what needs a device (`bazel test --config=gate //...`, CI's on each push to master), and the
-test tiers are the graph's targets too (`//:lane`, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
+test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`build.md`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
 ([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
 action (`bazel build //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
@@ -286,17 +286,29 @@ whose record is no iteration build.
 
 ## <a id="checks"></a>The checks
 
-`bazel test --config=gate //...` runs every check the graph holds -- `//:lints`, the checks over files (the repo's own and
-`//csrc/fsla:lints`); `//tools/lint:lint_fixtures`, each lint firing on its own fixture; `//tests:cpu`, the CPU
-tier; and `//:commit_checks`, the checks of the commit. It runs them and every other target the CPU
-workers can serve (`--keep_going` among its options)
+`bazel test --config=gate //...` runs every check the graph holds -- the lints, the checks over files (the repo's own and
+the kernel tree's), each lint firing on its own fixture, the CPU tier and the checks of the commit. It runs them and every
+other target the CPU workers can serve (`--keep_going` among its options)
 with no device need served (a unit built on its own compiling for the build's architectures, `//:archs`; a device
 target skipped, since it runs in a GPU session), and CI runs it on each push to master (`.github/workflows/gate.yml`).
-At a commit only the
-content checks run: `tools/git-hooks/pre-commit` over the staged diff, `bazel/bazel --tripwire --staged` (the tree
-the commit's index, `GIT_INDEX_FILE`), and `tools/git-hooks/pre-push` over every commit pushed, `-- --range`: the full
-history is public, so a home path, another person's email, an IPv4 address, a credential format, a provider id or a
-ledger event id is refused before it is history.
+A target says what it is by its tags (fsla-devtools' docs/guides/gate.md#the-tags, the one vocabulary), set where it is made, and a
+run filters the whole graph by them; no target groups tests (`//:aggregates`):
+
+```bash
+bazel test //... --build_tests_only --test_tag_filters=lint          # every lint (`lint_test`, `ratchet_test`, `unit_lint_test`, the standard checks)
+bazel test //... --build_tests_only --test_tag_filters=commit        # what the commit hook runs
+bazel test //... --build_tests_only --test_tag_filters=check         # each kernel's compiled-code check (`kernel_checks`)
+bazel test //... --build_tests_only --test_tag_filters=unit,-gpu     # the CPU tier
+bazel test //... --build_tests_only --test_tag_filters=oracle        # a tier: `unit`, `oracle`, `integration` (tests/tier.bzl's `TIERS`)
+```
+
+At a commit, `tools/git-hooks/pre-commit` runs fsla-devtools' commit hook (`bazel/bazel --pre-commit`): the content checks
+over the staged diff (the tree the commit's index, `GIT_INDEX_FILE`), then the checks tagged `commit` -- the Bazel release,
+the stub, the declarations, the rules, the Starlark layout, the aggregates, the baselines never grown, the named tiles and
+the ratchets of the facts in the template, the uniform switch (R9), the gate's gaps and the obligations' coverage -- and it
+refuses the commit where either fails, naming each failing check and its rerun command; `tools/git-hooks/pre-push` runs the
+content checks over every commit pushed, `-- --range`: the full history is public, so a home path, another person's email,
+an IPv4 address, a credential format, a provider id or a ledger event id is refused before it is history.
 
 <a id="nightly-repro"></a>THE NIGHTLY REPRODUCIBILITY BUILD (`.github/workflows/nightly-repro.yml`, fsla-devtools' reusable `repro.yml` on the public repository's
 free runners): the gate's targets (`bazel build --config=gate //...`, the whole CPU graph), built twice, each on a fresh output base with no disk or
@@ -320,9 +332,9 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   PATH and no machine's dev config; a check that asks git what is tracked gets the copy as a git index of exactly
   those files. Cached on what it reads, it reruns only when one of those files changes.
 - THE LINTS live beside what they check, and the linters in `tools/lint` (its package: the scripts, their
-  configuration, the modes a person runs by hand and each linter's self-test on its fixtures). `//csrc/fsla:lints` are
-  the kernel tree's own: clang-format, ast-grep (`tools/lint/ast_grep_gate.py`), the template kernels no unit instantiates and the
-  unit lints below. `//:lints` adds the repo's policies over the whole tree: ruff (one run: the rules, the line length and the blank-line spacing), the
+  configuration, the modes a person runs by hand and each linter's self-test on its fixtures), each tagged `lint`. The kernel
+  tree's own (`//csrc/fsla`): clang-format, ast-grep (`tools/lint/ast_grep_gate.py`), the template kernels no unit instantiates and the
+  unit lints below. The root's are the repo's policies over the whole tree: ruff (one run: the rules, the line length and the blank-line spacing), the
   standards lint (`tools/lint/lint_standards.py`), the readability spacing, the path declarations and the agent files' portability
   (`fsla_devtools.mirror --check`), and each ratchet (fsla-devtools' `ratchet_test`: the lint's findings against its baseline, a new finding and a fixed one each red).
 - THE UNIT LINTS (`//csrc/fsla:clang_tidy_device`, `clang_tidy_host`, `host_warnings`; `bazel/defs.bzl`'s `unit_lints`
@@ -335,8 +347,9 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   libraries of the pinned C++ toolchain the unit compiled with (`tools/lint/unit_lints.py`'s `toolchain_flags`: its GCC
   installation and sysroot), never the machine's. `bazel build //:compile_commands` makes the editor's
   compile database (`.bazel/bin/compile_commands.json`, which `.clangd` names) from the same commands, for the first built architecture.
-- THE TEST TIERS (`//tests:cpu`, `unit_cuda`, `oracle`, `integration`; `//:lane` all four; `bazel/defs.bzl`'s
-  `pytest_tier`; `//tests:cpu` is in the gate, its checker the `@warpline` module's): each tier a suite of one target a test file (`tests/tier.bzl`), as pytest runs it ([`testing.md`](testing.md#running-it)), over the files the test reads (and the built library where it calls a kernel) copied into a real tree, every tier on the router's workers (a CPU tier on a CPU worker, a device tier
+- THE TEST TIERS (`unit`, `oracle`, `integration`: each a tag, `tests/tier.bzl`'s `TIERS`; a device test `gpu` beside it;
+  `bazel/defs.bzl`'s `pytest_tier`; the CPU rows of the unit tier are in the gate, its checker the `@warpline` module's): each
+  tier the tests carrying its tag, one target a test file (`tests/tier.bzl`), as pytest runs it ([`testing.md`](testing.md#running-it)), over the files the test reads (and the built library where it calls a kernel) copied into a real tree, every tier on the router's workers (a CPU tier on a CPU worker, a device tier
   on a card's, each under linux-sandbox in the one image's container: fsla-devtools' README.md#the-one-worker). The CPU tier is
   sharded by Bazel's protocol (`fsla_devtools.graph.pytest_shards`), each shard holding the quiet lock shared, and sees no device; a
   device tier takes the server's GPU (`resources:gpu:1`), its worker holding the card's GPU lock; it declares its needs (`sm_90a`),
@@ -348,7 +361,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   new toolkit reruns it) as `FSLA_CUDA_HOME`, which `dev_config.cuda_home()` returns; outside a tier it asks the graph for the same repository (`bazel query --output=location @cuda_tools//:bin/nvcc`). A kernel's sanitizer lane (`//csrc/fsla/src/<kernel>:sanitize`,
   `bazel/defs.bzl`'s `device_sanitize`, `manual`) runs as a device tier does, passing the toolkit's own compute-sanitizer
   and the toolkit pin by their paths, both inputs ([`testing.md`](testing.md#the-sanitizer-lane)).
-- THE CHECKS OF THE COMMIT (`//:commit_checks`, `bazel/defs.bzl`'s `checkout_test` and `docrefs_test`): what git
+- THE CHECKS OF THE COMMIT (`bazel/defs.bzl`'s `checkout_test` and `docrefs_test`): what git
   knows rather than a file set -- no ratchet's baseline grown against HEAD's (`fsla_devtools.ratchet --grown`), every
   doc reference pinned, read, current and resolving (`//:docrefs`, fsla-devtools' `fsla_devtools.docrefs`: nothing
   pending, unread or broken). Each runs in the
@@ -359,7 +372,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
 A file the repository commits that a tool writes (a generated block, a record of a measurement the graph's own build makes, a name) is ONE
 pattern, fsla-devtools' `committed_file(name, committed, generated)` (`bazel/defs.bzl`): the file is the output of a graph action (`generated`), and the
 pattern makes two targets from it. `bazel run //:<name>_update` writes the committed file from that output; the test
-`//:<name>` (fsla-devtools' `committed_file`, in `//:commit_checks`, so the gate) fails when the committed file differs from what the graph would
+`//:<name>` (fsla-devtools' `committed_file`, in the gate) fails when the committed file differs from what the graph would
 write, showing the difference and the update command. No tool writes a committed file by a mode of its own, and the file carries no
 date or host, so the same tree writes the same bytes.
 
@@ -510,7 +523,7 @@ names one).
     bazel run //:dev_env                                            # this checkout's venv, which its hooks run from
     bazel test --config=gate //...                                  # every check the graph holds (the gate)
     bazel build //:compile_commands                                 # the editor's .bazel/bin/compile_commands.json
-    bazel test //:lane                                              # every test tier
+    bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier
     bazel run //:library                                            # the shipped build, in .bazel/bin/fsla_cu13/
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)

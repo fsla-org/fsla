@@ -1,4 +1,4 @@
-"""THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; `//tests:integration` is the suite of them."""
+"""THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `integration` (`bazel test //... --test_tag_filters=integration`)."""
 
 load("//bazel:defs.bzl", "tree_part")
 load("//tests:tier.bzl", "dir_device_test")
@@ -173,20 +173,6 @@ DATA = {
     "test_state_facade",
     "test_stream_discipline_fixture",
 ]]
-
-test_suite(
-    name = "tests",
-    tests = [
-        ":test_l2_grain_device",
-        ":test_layer",
-        ":test_layer_segments",
-        ":test_poison_guard_vacuity_probe",
-        ":test_producer_sweep",
-        ":test_production_levels",
-        ":test_state_facade",
-        ":test_stream_discipline_fixture",
-    ],
-)
 
 #: this package's part of the tree the checks read
 tree_part()

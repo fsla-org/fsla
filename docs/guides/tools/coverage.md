@@ -23,7 +23,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its `:time` session's GPU time against warpline's floor of its work function (§28, [`floors.md`](../floors.md)) |
 | `unit` | a unit test of the kernel's components or planner, a `tests/unit` file or `file::test` (docs/rules/kernels/testing.md) |
 | `integration` | a test of the kernel inside its layer, under `tests/integration`; the carry, the planning launch and the intra owe it to the prefill's composition |
-| `first_run` | `//tests:<tier>`, the `pytest_tier` whose Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
+| `first_run` | a test tier, a tag of `tests/tier.bzl`'s `TIERS` (`unit`, `oracle`, `integration`), whose tests' Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
 | `layout` | the swizzle's round-trip test, `file::test` with `round_trip` in its name (docs/rules/kernels/memory-layout.md); exempt where the kernel has no shared-memory tile |
 
 An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, a unit or integration
