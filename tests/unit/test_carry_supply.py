@@ -103,7 +103,7 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
         index_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
-        word_at = index_at + (SLOT * 2 if side == 0 else 0)
+        word_at = index_at + SLOT * 2
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
                            stride=stride, tiles=tiles, lines=lines, routing_at=routing_at, scales_at=scales_at,
                            index_at=index_at, word_at=word_at, slot_bytes=-(-(word_at + 16) // 128) * 128)
@@ -161,9 +161,8 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
             if side == 1:
                 at = s["scales_at"] + (level * SLOT + i) * 4
                 slot[at:at + 4] = planes["scales"][level][0, t].view(1).view(torch.uint8)
-        if side == 0:
-            at = s["index_at"] + 2 * i
-            slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
+        at = s["index_at"] + 2 * i
+        slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
     flags = (TILE_ENDS if last else 0) | (WINDOW_ENDS if last and ends else 0)
     slot[s["word_at"]:s["word_at"] + 12] = torch.tensor(list(struct.pack("<3I", len(listed), tile, flags)), dtype=torch.uint8)
     return slot
@@ -183,9 +182,8 @@ def _written(sides, side, count, dv, levels):
         for level in range(levels):
             at = s["scales_at"] + level * SLOT * 4
             written[at:at + stepped * 4] = True
-    else:
-        #: the readers' indices are stored a lane a token: the 32 tokens of each half the steps reach
-        written[s["index_at"]:s["index_at"] + -(-stepped // 32) * 32 * 2] = True
+    #: the tokens' indices are stored a lane a token: the 32 tokens of each half the steps reach
+    written[s["index_at"]:s["index_at"] + -(-stepped // 32) * 32 * 2] = True
     written[s["word_at"]:s["word_at"] + 12] = True
     return written
 
