@@ -13,7 +13,8 @@ The rules (each a heuristic over text that says so in its own docstring: a findi
 
 - `host_dispatch_is_arm_switch` (docs/rules/kernels/uniform-switch.md): a host branch on the arm key outside `arm_switch`, in
   every file.
-- `tile_carved_at_run_time` (docs/rules/kernels/memory-layout.md): a byte tile handed to a helper or offset by arithmetic.
+- `tile_carved_at_run_time` (docs/rules/kernels/memory-layout.md): a byte tile handed to a helper or offset by arithmetic,
+  or its pointer, held by a name, offset by a run-time amount or handed to a function that does.
 - `literal_in_comparison` (docs/rules/kernels/facts-in-template.md): a design number inline in a comparison or a
   `static_assert`.
 - `table_by_card` (docs/rules/kernels/facts-in-template.md): a fact chosen by comparing the card's compute capability to a
@@ -39,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import drift_guards as dg  # noqa: E402
 import facts_in_template as fit  # noqa: E402
-from device_discipline import Kernel, code_of, device_files  # noqa: E402
+from device_discipline import Kernel, _arguments, code_of, device_files, matching  # noqa: E402
 from fsla_devtools import stray_files  # noqa: E402
 
 ROOT = dg.ROOT
@@ -122,6 +123,87 @@ _BYTE = r"(?:(?:std::)?u?int8_t|(?:unsigned |signed )?char|(?:std::)?byte)"
 _TILE_DECL = re.compile(rf"\b(?:Fixed|Share|One|Rest|Aligned)\s*<\s*(\w+)\s*,\s*{_BYTE}\s*[,>]")
 
 
+#: a pointer to a byte, as a declaration or a parameter spells it
+_BYTE_POINTER = rf"(?:const\s+)?{_BYTE}\s*\*\s*(?:const\s+)?"
+_CONSTANT_TERM = re.compile(r"(?:\w+::)*(?:template\s+)?k[A-Z]\w*(?:<[^<>]*>)?|\b(?:0[xX][0-9a-fA-F']+|\d[\d']*)[uUlL]*\b")
+_NOT_A_CALL = {"if", "for", "while", "switch", "return", "sizeof", "decltype", "static_assert"}
+
+
+def _offset_is_constant(expression: str) -> bool:
+    """Whether `expression` (an offset's text) is a number or a named constant, alone or in arithmetic and casts."""
+    bare = re.sub(r"static_cast\s*<[^<>]*>|sizeof\s*\([^()]*\)", " ", expression)
+    return re.fullmatch(r"[\s()+\-*/%<>&|~]*", _CONSTANT_TERM.sub(" ", bare)) is not None
+
+
+def _expression_after(code: str, at: int) -> str:
+    """The additive expression starting at `at`: up to the first `,` `;` `?` or closer that no opener of its own matches."""
+    depth = 0
+    for i in range(at, len(code)):
+        c = code[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0:
+                return code[at:i]
+        elif depth == 0 and c in ",;?":
+            return code[at:i]
+    return code[at:]
+
+
+def _run_time_offsets(code: str, name: str, start: int = 0, end: int | None = None) -> list[int]:
+    """Where `name` (a byte pointer), or its `smem_addr`, is offset by anything but a compile-time constant: the
+    index of each such operator in `code[start:end]`."""
+    pattern = re.compile(rf"(smem_addr\s*\(\s*)?\b{re.escape(name)}\b(?(1)\s*\))\s*([+\-])(?![+\-=>])")
+    out = []
+    for m in pattern.finditer(code, start, len(code) if end is None else end):
+        if not _offset_is_constant(_expression_after(code, m.end())):
+            out.append(m.start(2))
+    return out
+
+
+def _calls_with(code: str, name: str, start: int = 0, end: int | None = None):
+    """Each call in `code[start:end]` that passes `name` bare as an argument: (callee, argument index, index of the call)."""
+    for m in re.finditer(r"(\w+)\s*(?:<[^;(){}]*?>)?\s*\(", code[:end], re.S):
+        if m.start() < start or m.group(1) in _NOT_A_CALL:
+            continue
+        args = [a.strip() for a in _arguments(code[m.end():matching(code, m.end() - 1, "()")])]
+        for i, arg in enumerate(args):
+            if arg == name:
+                yield m.group(1), i, m.start()
+
+
+def _functions(code: str) -> list[tuple[str, list[str], int, int]]:
+    """Each function with a body: (name, its parameters' texts, where the body starts and ends)."""
+    out = []
+    for m in re.finditer(r"\b(\w+)\s*\(", code):
+        if m.group(1) in _NOT_A_CALL:
+            continue
+        close = matching(code, m.end() - 1, "()")
+        tail = re.match(r"\s*(?:const\s*)?(?:noexcept\s*)?\{", code[close + 1:close + 40])
+        if close < len(code) and tail:
+            at = close + 1 + tail.end() - 1
+            out.append((m.group(1), [a.strip() for a in _arguments(code[m.end():close])], at, matching(code, at)))
+    return out
+
+
+def _carving_parameters(code: str) -> dict[str, set[int]]:
+    """The byte-pointer parameters a function offsets by a run-time amount, or hands on to a function that does: `{function:
+    {parameter index}}`."""
+    functions = _functions(code)
+    carving: dict[str, set[int]] = {}
+    for _ in range(4):
+        for name, params, begin, end in functions:
+            for i, text in enumerate(params):
+                p = re.match(rf"{_BYTE_POINTER}(\w+)$", text)
+                if not p or i in carving.get(name, ()):
+                    continue
+                handed = any(i2 in carving.get(callee, ()) for callee, i2, _ in _calls_with(code, p.group(1), begin, end))
+                if handed or _run_time_offsets(code, p.group(1), begin, end):
+                    carving.setdefault(name, set()).add(i)
+    return carving
+
+
 def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the self-test passes its own files
     """A byte tile is not carved at run time (docs/rules/kernels/memory-layout.md, "Allocation not use"): every tile is a named
     allocation of one element type, known at compile time, and no tenant takes another tile's address bare.
@@ -129,8 +211,12 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
     Heuristic: a tile the file declares with a byte element type (`Rest<Ring, uint8_t>`, `Fixed<Lists, uint8_t, N>`), whose
     `get<Tag>()` is (a) an argument of a helper that is not an address or a cast (`layout_of(get<Table>(), z)`: the helper
     carves sub-tiles at run-time sizes), or (b) offset by arithmetic (`smem_addr(get<Ring>()) + n`, `get<Ring>() + n`: the
-    tenants' offsets by hand). A cast where the tile is taken is `named_tiles`' (device_discipline.py). It sees a tile by
-    the tag the same file declares, so a byte tile declared in one header and carved in another is missed.
+    tenants' offsets by hand). The tile's pointer bound to a name (`unsigned char* room = get<Room>()`) is followed by the
+    name through its function: (c) offset by anything but a number or a `kConstant` (`room + g.table_at[ring]`,
+    `smem_addr(room) + ring * kBytes`), or (d) handed to a function of the same file that offsets or hands on that
+    parameter so (`facts_of(room, ring)`). A cast where the tile is taken is `named_tiles`' (device_discipline.py). It sees a
+    tile by the tag the same file declares and follows a name by its text through the function that binds it, and a function by
+    its name alone, so a byte tile declared in one header and carved in another is missed.
     """
     findings = []
     for path in (device_scope() if files is None else files):
@@ -138,7 +224,8 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
         if rel.endswith(SMEM_LAYOUT):
             continue
         code = code_of(path.read_text())
-        for tag in sorted({m.group(1) for m in _TILE_DECL.finditer(code)}):
+        tags = sorted({m.group(1) for m in _TILE_DECL.finditer(code)})
+        for tag in tags:
             for m in re.finditer(rf"\bget\s*<\s*{tag}\s*>\s*\(\s*\)", code):
                 line = code.count("\n", 0, m.start()) + 1
                 before, after = code[:m.start()], code[m.end():]
@@ -152,10 +239,29 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
                             f"carves it at run "
                                     f"time: name a tile for each tenant (docs/rules/kernels/memory-layout.md)")
                     continue
-                if re.match(r"\s*\)?\s*[+\-](?![+\->=])", after):
+                if re.match(r"\s*\)?\s*[+\-](?![+\-=>])", after):
                     findings.append(f"{rel}:{line}: the byte tile `{tag}`'s address is offset by arithmetic: name a tile for "
                                     f"each tenant (docs/rules/kernels/memory-layout.md)")
-    return findings
+        if not tags:
+            continue
+        carving = _carving_parameters(code)
+        functions = _functions(code)
+        held = rf"(?:{_BYTE}|auto)\s*\*\s*(?:const\s+)?(\w+)\s*=\s*[\w:<>,\s]*?get\s*<\s*({'|'.join(tags)})\s*>\s*\(\s*\)"
+        bound = re.finditer(held, code)
+        for b in bound:
+            name, tag = b.group(1), b.group(2)
+            #: the name is followed in the function that binds it
+            around = [(begin, end) for _, _, begin, end in functions if begin < b.start() < end]
+            begin, end = min(around) if around else (0, len(code))
+            for at in _run_time_offsets(code, name, begin, end):
+                findings.append(f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as `{name}`, is offset "
+                                f"by a run-time amount: name a tile for each tenant (docs/rules/kernels/memory-layout.md)")
+            for callee, index, at in _calls_with(code, name, begin, end):
+                if index in carving.get(callee, ()):
+                    findings.append(f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as `{name}`, is "
+                                    f"handed to `{callee}`, which offsets it by a run-time amount: name a tile for each "
+                                    f"tenant (docs/rules/kernels/memory-layout.md)")
+    return sorted(set(findings))
 
 
 _INTEGER = re.compile(r"(?<![\w.'])(0[xX][0-9a-fA-F']+|\d[\d']*)[uUlL]*(?![\w.'])")
@@ -402,6 +508,42 @@ RULES = {
 }
 TREE_RULES = {"applies_to_reaches": rule_applies_to_reaches}
 
+#: a byte tile (`Rest<Room, unsigned char>`) whose pointer is bound to a name, then placed by integers a struct holds
+#: (`g.table_at[ring]`) -- far from where they were computed -- and handed to functions that add them: three findings
+_CARRY_FORM_BAD = """struct Room;
+struct Bars;
+using CarrySmem = SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, 8>, Rest<Room, unsigned char>>;
+struct Geometry { int table_at[2]; int ring_at[2]; };
+SmemAddr facts_of(unsigned char* room, int ring) {
+  return ops::smem_addr(room) + static_cast<SmemAddr>(ring * kFactBytes);
+}
+void table_ring(const Geometry& g, int ring, int lane, unsigned char* room) {
+  const SmemAddr row = ops::smem_addr(room + g.table_at[ring] + lane * kRowBytes);
+}
+void body() {
+  unsigned char* room = CarrySmem::template get<Room>();
+  const Geometry g = geometry_of(room_bytes);
+  table_ring(g, 0, lane, room);
+  const SmemAddr slots = ops::smem_addr(room + g.ring_at[1]);
+  const SmemAddr facts = facts_of(room, 1);
+  const SmemAddr head = ops::smem_addr(room + kFactBytes) + 16;
+}
+"""
+
+#: a tile named for each tenant, and a byte tile placed by constants alone: no findings
+_NAMED_TILES_OK = """struct Ring;
+using Named = SmemLayout<Bt, 1, Fixed<Sums, float, 8>, Fixed<Ring, std::uint8_t, 4096>>;
+SmemAddr slot_of(unsigned char* ring, int slot) {
+  return ops::smem_addr(ring) + kSlotBytes;
+}
+void named() {
+  float* const sums = Named::template get<Sums>();
+  unsigned char* const ring = Named::template get<Ring>();
+  const SmemAddr first = ops::smem_addr(ring + kHeaderBytes + 16);
+  const SmemAddr second = slot_of(ring, 1);
+}
+"""
+
 #: the failing case of each text rule and the good case beside it: `{rule: (file name, bad text, findings expected, good
 #: text)}`
 CASES = {
@@ -412,13 +554,14 @@ void f() {
   const Layout s = layout_of(Smem::template get<Table>(), z);
   auto base = ops::smem_addr(Smem::template get<Ring>()) + 16;
 }
-""", 2, """using Smem = SmemLayout<Bt, 1, Rest<Table, unsigned char>, Fixed<Ring, uint8_t, 64>, Fixed<Sums, float, 8>>;
+""" + _CARRY_FORM_BAD, 2 + 3, """using Smem = SmemLayout<Bt, 1, Rest<Table, unsigned char>, Fixed<Ring, uint8_t, 64>,
+                         Fixed<Sums, float, 8>>;
 void f() {
   auto where = ops::smem_addr(Smem::template get<Ring>());
   float* sums = Smem::template get<Sums>() + 4;
   const Layout s = layout_of(Smem::template get<Sums>(), z);
 }
-"""),
+""" + _NAMED_TILES_OK),
     "literal_in_comparison": (
         "literal.cuh",
         """static_assert(2 * kGroup * kFoldRegisters
