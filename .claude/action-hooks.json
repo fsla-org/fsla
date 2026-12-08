@@ -4,6 +4,6 @@
     {"matcher": "Bash", "command": ".claude/hooks/no_verify.py"},
     {"matcher": "Bash", "command": ".claude/hooks/graph_only.py"},
     {"matcher": ".*", "command": ".claude/hooks/guidance.py", "references": true},
-    {"matcher": ".*", "command": ".claude/hooks/rules.py", "references": true}
+    {"matcher": ".*", "command": ".claude/hooks/rules.py", "references": true, "parts": true}
   ]
 }
