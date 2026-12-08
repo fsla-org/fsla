@@ -1,11 +1,12 @@
-"""The SASS gate on compiled probes, through the command the library's gate actions run (warpline's `check`: its manifest and
-its comparison) with the declarations fsla writes (`bazel/gate_declarations.py`): a clean kernel, one whose runtime-indexed
-local array must go to local memory, one whose division calls its slow path (a call that is not one), and two whose MMA loops
-convert on the conversion unit or read global memory (§29's step lints) beside one that converts on the FMA pipe and stages by
+"""The compiled-code check on compiled probes, through the command a kernel's `:check` actions run (warpline's `check`:
+its manifest and its comparison) with the declarations fsla writes for a kernel's `:check`
+(`bazel/kernel_declarations.py`): a clean kernel, one whose runtime-indexed local array must go to local memory, one
+whose division calls its slow path (a call that is not one), and two whose MMA loops convert on the conversion unit or
+read global memory (§29's step lints) beside one that converts on the FMA pipe and stages by
 `cp.async` -- the gate's refusals are what it reads, proven on a cubin that has them. The step lints are the checker's rules
 (`mma.sync` read as steps of kind `sync`), and their cases on the lines are the checker's tests. What is fsla's is the
-declarations: the ones beside the kernels (the checker's form, `kernel` regex, `rule`, `allow`, `reason`), each arm and each
-source kernel as a presence, the notes, strict; the probes' are stated here.
+declarations: the allowances and bounds beside the kernels (`kernel_checks`' `allow` and `bound`), each arm and each source
+kernel as a presence, the notes, strict; the probes' are stated here.
 
 See docs/guides/ptxas-signatures.md, §29; docs/guides/ptxas-signatures.md.
 """
@@ -26,7 +27,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "bazel"))
 
 import dev_config  # noqa: E402
-import gate_declarations  # noqa: E402
+import kernel_declarations  # noqa: E402
 import kernels  # noqa: E402
 
 #: the probe, compiled by the graph's CUDA rule (tests/BUILD.bazel's `sass_gate_probe`), and its listing, warpline's
@@ -55,18 +56,22 @@ def cubin():
     return PROBE, found[0]
 
 
-def declare(kernel, rule, allow, reason="the cost the probe measures"):
-    return {"kernel": kernel, "rule": rule, "allow": allow, "reason": reason}
+def declare(kernel, rule, allow, reason="the cost the probe measures", arch=None):
+    """An allowance on a hand kernel, as `kernel_checks`' `allow(..., kernel = ...)` states it."""
+    return {"kernel": kernel, "rule": rule, "allow": allow, "reason": reason, "where": {}, "arch": arch}
+
+
+def arm(arch, family, i, pattern, row=()):
+    """An arm the build carries, as `kernel_declarations.arms_of` gives it."""
+    return {"arch": arch, "family": family, "arm": i, "key": ["levels"] if row else [], "row": list(row), "kernel": pattern}
 
 
 def written(cubin, *stated, arms=(), source=()):
-    """The probe architecture's declarations file as the library rule writes it: the stated entries, the arms (`(family, arm,
-    pattern)`) as an arm family's file, the source kernels (none: a library of probes), fsla's notes, strict."""
+    """The probe architecture's declarations file as a kernel's `:check` writes it: the stated entries, the arms (`(family,
+    arm, pattern)`), the source kernels (none: a library of probes), fsla's notes, strict."""
     _, arch = cubin
-    files = [{"declarations": [], "arms": [{"arch": arch, "family": f, "arm": i, "kernel": k} for f, i, k in arms]}]
-    return gate_declarations.declarations({"architectures": {arch: list(stated)}}, files, RULES, not source, list(source))[
-        arch
-    ]
+    return kernel_declarations.declarations(list(stated), [arm(arch, f, i, k) for f, i, k in arms],
+                                            [(k.name, k.where()) for k in source], RULES, [arch.removeprefix("sm_")])
 
 
 def check(cubin, tmp_path, doc, notices=""):
@@ -199,18 +204,17 @@ def test_a_declaration_the_sass_does_not_show_is_refused_and_so_is_an_arm_or_a_k
     assert "ghost_kernel" in present[2] and "names 0 kernel(s), at least 1 declared" in present[2]
 
 
-def test_the_declarations_file_holds_the_stated_then_the_arm_families_then_the_presences():
+def test_the_declarations_file_holds_the_stated_over_their_arms_then_the_presences():
     """The writer's order is the judgment's: the first declaration of a rule that names a kernel applies, so the stated come
-    first; an arm family's entries of another architecture are not this one's; the notes are the rules table's guidance and
-    strict is on."""
-    stated = {"architectures": {"sm_90a": [declare("^k\\(", "stack_memory", 8, "stated")]}}
-    files = [{"declarations": [{"arch": "sm_90a", **declare("^k\\(", "stack_memory", 16, "the family's")},
-                               {"arch": "sm_86", **declare("^k\\(", "stack_memory", 32, "another card's")}],
-              "arms": [{"arch": "sm_90a", "family": "f", "arm": 3, "kernel": "^void k<3>\\("},
-                       {"arch": "sm_86", "family": "f", "arm": 3, "kernel": "^void k<3>\\(.86"}]}]
-    source = [kernels.Kernel("k", "f", kernels.SRC / "f/k.cu", 7, True)]
-    doc = gate_declarations.declarations(stated, files, RULES, False, source)["sm_90a"]
+    first -- a hand kernel's, then each arm's that its architecture and `where` select (another architecture's is not this
+    one's); the notes are the rules table's guidance and strict is on."""
+    stated = [declare("^k\\(", "stack_memory", 8, "stated"),
+              {**declare(None, "stack_memory", 16, "the family's"), "where": {"levels": [3]}},
+              {**declare(None, "stack_memory", 32, "another card's"), "arch": "sm_86"}]
+    arms = [arm("sm_90a", "f", 3, "^void k<3>\\(", row=[3]), arm("sm_90a", "f", 2, "^void k<2>\\(", row=[2])]
+    doc = kernel_declarations.declarations(stated, arms, [("k", "csrc/fsla/src/f/k.cu:7")], RULES, ["90a"])
     assert [d.get("reason")[:6] for d in doc["declarations"][:2]] == ["stated", "the fa"]
+    assert doc["declarations"][1]["kernel"] == "^void k<3>\\("
     assert doc["declarations"][2] == {
         "kernel": "^void k<3>\\(",
         "check": "present",
@@ -218,20 +222,27 @@ def test_the_declarations_file_holds_the_stated_then_the_arm_families_then_the_p
         "reason": "arm f[3], which the build carries: its exact kernel pattern names one function",
     }
     assert (
-        doc["declarations"][3]["check"] == "present"
-        and doc["declarations"][3]["at_least"] == 1
-        and len(doc["declarations"]) == 4
+        doc["declarations"][4]["check"] == "present"
+        and doc["declarations"][4]["at_least"] == 1
+        and len(doc["declarations"]) == 5
     )
     assert doc["strict"] is True and doc["notes"] == {rule: e["guidance"] for rule, e in RULES["checker"].items()}
-    assert (
-        len(gate_declarations.declarations(stated, files, RULES, True, [])["sm_90a"]["declarations"]) == 3
-    )  # probes owe no kernel
+    assert len(kernel_declarations.declarations(stated, [], [], RULES, ["90a"])["declarations"]) == 1  # probes owe no kernel
+
+
+def test_a_bound_is_a_bound_over_each_arm_it_selects():
+    """A `bound` of `kernel_checks` is warpline's bound, over the arms its `where` selects."""
+    stated = [{"figure": "kernel/registers", "comparison": "at_most", "value": 128, "reason": "the budget", "where": {},
+               "arch": None, "kernel": None}]
+    doc = kernel_declarations.declarations(stated, [arm("sm_90a", "f", 0, "^void k<1>\\(", row=[1])], [], RULES, ["90a"])
+    assert doc["declarations"][0] == {"kernel": "^void k<1>\\(", "check": "bound", "figure": "kernel/registers",
+                                      "at_most": 128, "reason": "the budget"}
 
 
 def test_a_source_kernels_pattern_names_the_function_the_demangler_names():
     """`source_pattern` names the functions `tools/kernels.py`'s `function_name` gives the kernel's name: namespaces, the
     return type and template arguments around it, never a kernel whose name only holds it."""
-    pattern = gate_declarations.source_pattern("step_kernel")
+    pattern = kernel_declarations.source_pattern("step_kernel")
     for name in ("void fsla::decode::detail::step_kernel<fsla::arch::BuildTag<(int)900>, (int)32>(fsla::decode::DecodeParams)",
                  "fsla::step_kernel(long *)", "step_kernel"):
         assert re.search(pattern, name) and kernels.function_name(name) == "step_kernel", name

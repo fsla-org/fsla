@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE ARM FAMILIES' GENERATED FILES, written from a family's rows file (`{"key": [...], "arms": [[...], ...]}`): its selection
-header, its Python table and its declarations, which the SASS gate's declarations take in (`bazel/gate_declarations.py`). Run
-by `bazel/arms.bzl`'s rules; the rows are `arms_gen`'s (docs/specs/interface/descriptors.md). Docs:
-docs/guides/build-graph.md#arms.
+"""THE ARM FAMILIES' GENERATED FILES, written from a family's rows file (`{"key": [...], "arms": [[...], ...]}`): its
+selection header and its Python table, run by `bazel/arms.bzl`'s rules, and each arm's exact kernel pattern
+(`kernel_pattern`), which a kernel's checks take in (`bazel/kernel_declarations.py`); the rows are `arms_gen`'s
+(docs/specs/interface/descriptors.md). Docs: docs/guides/build-graph.md#arms.
 """
 from __future__ import annotations
 
@@ -83,33 +83,9 @@ def kernel_pattern(pattern: str, key: list[str], row: list[int], arch: str, spel
     return "".join(parts)
 
 
-def declarations(
-    family: str,
-    key: list[str],
-    rows: list[list[int]],
-    picked: list[int],
-    kernel: str,
-    declared: list[dict],
-    archs: list[str],
-    spellings: dict[str, list[str]],
-) -> dict:
-    found, arms = [], []
-    for arch in archs:
-        on = "sm_" + arch
-        for i in picked:
-            pattern = kernel_pattern(kernel, key, rows[i], arch, spellings)
-            arms.append({"arch": on, "family": family, "arm": i, "kernel": pattern})
-            for d in declared:
-                if d["arch"] in (None, on) and all(rows[i][key.index(f)] in wanted for f, wanted in d["where"].items()):
-                    found.append(
-                        {"arch": on, "kernel": pattern, "rule": d["rule"], "allow": d["allow"], "reason": d["reason"]}
-                    )
-    return {"declarations": found, "arms": arms}
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("selection", "table", "declarations"))
+    ap.add_argument("what", choices=("selection", "table"))
     ap.add_argument("--rows", type=Path)
     ap.add_argument("--family", default="")
     ap.add_argument("--includer", default="")
@@ -118,14 +94,6 @@ def main() -> int:
         default="all",
         help="the arms the header names: `all` (every row: the arms the build's contract reaches) or comma-separated indices "
              "(empty for none: a probe's)",
-    )
-    ap.add_argument("--kernel", default="")
-    ap.add_argument("--declared", action="append", default=[], help="a declaration, JSON")
-    ap.add_argument("--archs", default="")
-    ap.add_argument(
-        "--spellings",
-        default="{}",
-        help="JSON: for each key field whose template argument is a type, the type's spelling for each value of the field",
     )
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
@@ -137,20 +105,8 @@ def main() -> int:
             raise SystemExit(f"{a.family}: no such arm {i}; the list has {len(rows)} rows (0..{len(rows) - 1})")
     if a.what == "selection":
         a.out.write_text(selection(a.family, key, rows, picked, a.includer, knob))
-    elif a.what == "table":
-        a.out.write_text(table(a.family, key, rows))
     else:
-        out = declarations(
-            a.family,
-            key,
-            rows,
-            picked,
-            a.kernel,
-            [json.loads(d) for d in a.declared],
-            [x for x in a.archs.split(",") if x],
-            json.loads(a.spellings),
-        )
-        a.out.write_text(json.dumps(out, indent=1) + "\n")
+        a.out.write_text(table(a.family, key, rows))
     return 0
 
 

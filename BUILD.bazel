@@ -92,12 +92,9 @@ fsla_extension(
         "//tests/oracle:__pkg__",
         "//tests/unit:__pkg__",
     ],
-    #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's declarations and arm set, and the units that read the contract
-    #: or a selection header -- a family's dispatch unit, the planner's environment unit (tests/unit/test_scoped_units.py holds the list)
+    #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's arm set, and the units that read the contract or a selection
+    #: header -- a family's dispatch unit, the planner's environment unit (tests/unit/test_scoped_units.py holds the list)
     scoped_deps = [
-        "//csrc/fsla:%s_declarations" % family
-        for family in ARM_FAMILIES
-    ] + [
         "//csrc/fsla:%s_arm_set" % family
         for family in ARM_FAMILIES
     ] + [
@@ -126,8 +123,7 @@ distributed_library(
 )
 
 #: THE BUILD VARIANTS a kernel's measurements may name beside the tree's own library: `//:library` as a measurement-only switch
-#: builds it, laid out as the plugin's package, and its static manifests (judged by the SASS gate under the switch's own
-#: declarations)
+#: builds it, laid out as the plugin's package, and its static manifests (its figures)
 [(
     variant_library(
         name = "library_" + variant,
@@ -143,8 +139,8 @@ distributed_library(
     ),
 ) for variant in VARIANT_SWITCHES]
 
-#: EVERY LIBRARY'S CHECKS, ordinary tests (bazel/checks.bzl): warpline's comparison of its static manifest with its own declarations,
-#: closed-world rule 2, the arm table and its sweep, and the build's rules -- none an action of the library's build
+#: EVERY LIBRARY'S CHECKS, ordinary tests (bazel/checks.bzl): closed-world rule 2, the arm table and its sweep, and the build's rules,
+#: none an action of the library's build. Its kernels' compiled code is checked beside each kernel (`kernel_checks`' `:check`)
 [library_checks(
     name = name,
     library = ":" + name,
@@ -164,8 +160,8 @@ filegroup(
     ],
 )
 
-#: THE STATIC MANIFEST of the library, one file a built architecture (`fsla_cu13/sass_gate.<arch>.manifest.json`): warpline's, the build output
-#: the SASS gate's comparison judged, what each rule found and the figures of every kernel (docs/guides/ptxas-signatures.md)
+#: THE STATIC MANIFEST of the library, one file a built architecture (`fsla_cu13/sass_gate.<arch>.manifest.json`): warpline's, what each
+#: rule found and the figures of every kernel, judged by nothing (each kernel's `:check` judges its own units; docs/guides/ptxas-signatures.md)
 filegroup(
     name = "static_manifest",
     srcs = [":library"],
@@ -280,6 +276,10 @@ committed_file(
 #: `bazel run //:wheels` writes dist/
 fsla_wheels(
     name = "wheels",
+    checks = [
+        "//csrc/fsla/src/carry_plan:check.passed",
+        "//csrc/fsla/src/common:check.passed",
+    ],
     library = ":library_distributed",
 )
 

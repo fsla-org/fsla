@@ -1,25 +1,29 @@
-# ptxas signatures and the SASS gate
+# ptxas signatures and a kernel's check
 
-What the library's SASS gate reads, the cause behind each signature, and how a kernel declares what it
+What a kernel's compiled-code check reads, the cause behind each signature, and how a kernel declares what it
 keeps. The rule is [`rules/kernels/linting.md`](../rules/kernels/linting.md).
 
-## The gate
+## The check
 
-The library's SASS gate is warpline's check of the library's units, in two halves: the checker's MANIFEST of the binary,
-a build output of the library's rule (`bazel/private/extension.bzl`'s `_static_manifests`, warpline's `warpline_check_actions`,
-once a built architecture: every rule of its registry on every function, and the build's ptxas
-notices counted under the notice ledger's rules), then its COMPARISON with fsla's declarations, a TEST (`//:library_sass`, and
-each variant's: warpline's `warpline_compare_test`, [`build-graph.md`](build-graph.md#gates)). The library builds whatever
-the checker finds, so a kernel is measured while a rule is red; a refusal fails the test, and so the gate
-(`bazel test --config=gate //...`) and a landing, printing it: the kernel, the rule, the count found and declared, the declaration's
-reason or `undeclared`, the sites, the fix and fsla's note (`bazel/checker_guidance.json`). The rules, their counts and
-the one judgment (`warpline.declare.compare`) are warpline's; fsla's are the declarations, the notice ledger and the
-notes. Each architecture's manifest (`warpline-manifest/1`: every kernel's instructions, registers, stack, shared bytes,
-barriers, steps and loops, every rule's count and sites) is `//:static_manifest` (the tree's own library's: every arm, a
-kernel's stamped arm among them), data a store keeps beside a run. The same build checks closed-world rule 2: `cuobjdump --list-ptx`
-lists no PTX image. The library's SASS as text is warpline's (`bazel build //:listing --output_groups=+sass`), so a SASS diff
-of two commits is two builds and `diff`; whether two builds hold the same code is their manifests' `code`
-([`census.md`](census.md#the-same-code)).
+A kernel's compiled code is checked beside the kernel, by its `kernel_checks` (`bazel/checks.bzl`, in the kernel's
+BUILD.bazel): warpline's check of THE KERNEL'S OWN UNITS -- its arm family's arms as the library links them, and its package's
+hand units -- in two halves: the checker's MANIFEST of them, once a built architecture (`bazel/private/checks.bzl`'s
+`kernel_check`, warpline's `warpline_check_actions`: every rule of its registry on every function, and the units' ptxas notices
+counted under the notice ledger's rules), then its COMPARISON with the declarations the kernel's arguments generate, a TEST
+(`//csrc/fsla/src/<kernel>:check`, warpline's `warpline_compare_test`, [`build-graph.md`](build-graph.md#gates)). `bazel test
+//csrc/fsla/src/<kernel>/...` runs it with the kernel's `:lint`. The library builds whatever the checker finds, so a kernel is
+measured while a rule is red; a refusal fails the test, and so the gate (`bazel test --config=gate //...`) and a landing,
+printing it: the kernel, the rule, the count found and declared, the declaration's reason or `undeclared`, the sites, the fix
+and fsla's note (`bazel/checker_guidance.json`). THE SUMMARY is printed pass or fail: `:check.txt`'s action (warpline's
+`compare --summary`) prints a line an arm -- its registers, its stack bytes, each rule it has a finding of or an allowance names
+as its count of what is allowed, each bound -- whenever it runs, and the file stays to read when the build is cached; the test's
+log opens with the same lines. The rules, their counts and the one judgment (`warpline.declare.compare`) are warpline's; fsla's
+are the declarations, the notice ledger and the notes. The library's own static manifest (`warpline-manifest/1`: every
+kernel's instructions, registers, stack, shared bytes, barriers, steps and loops, every rule's count and sites) is
+`//:static_manifest` (the tree's own library's: every arm, a kernel's stamped arm among them), its figures, judged by nothing,
+data a store keeps beside a run. The library's checks test closed-world rule 2: `cuobjdump --list-ptx` lists no PTX image. The
+library's SASS as text is warpline's (`bazel build //:listing --output_groups=+sass`), so a SASS diff of two commits is two
+builds and `diff`; whether two builds hold the same code is their manifests' `code` ([`census.md`](census.md#the-same-code)).
 
 | signature | the checker's rule |
 |---|---|
@@ -75,17 +79,16 @@ loop or a conditional back-edge still counts.
 
 ## Declarations, beside the kernels
 
-A kernel states what it keeps beside the unit that compiles it (`bazel/cuda.bzl`'s `declaration(kernel, rule, allow,
-reason)` on `cuda_unit(declarations = [...])`), and a family states its arms' beside the arms:
-`csrc/fsla/src/<family>/arms.bzl` holds `<FAMILY>_KERNEL`, the arm's kernel name as the toolkit demangles it with
-`@<field>@` for each template argument of the key and `@cc@` for the architecture, and `<FAMILY>_DECLARATIONS`,
-`arm_declaration(rule, allow, reason, where = {field: [values]})`s over the arms they select. The build generates each
-arm's exact pattern for each arm and architecture it carries; nobody writes a kernel regex by hand for an arm.
+A kernel states what it keeps in its `kernel_checks`, the arguments of the check: `allow(rule, count, why, where = {field:
+[values]}, arch = ...)` over the arms `where` selects, or `allow(..., kernel = <regex>)` over a hand unit's kernel, and
+`bound(figure, why, at_most = ...)` (or `at_least`, `exactly`) on a figure of the manifest. A family's
+`csrc/fsla/src/<family>/arms.bzl` holds `<FAMILY>_KERNEL`, the arm's kernel name as the toolkit demangles it with `@<field>@`
+for each template argument of the key and `@cc@` for the architecture; the build generates each arm's exact pattern for each
+arm and architecture it carries, so nobody writes a kernel regex by hand for an arm.
 
-The library rule writes one declarations file a built architecture (`bazel/gate_declarations.py`): the units'
-declarations then the families' (the first that names a kernel applies); each arm as a presence (exactly one); each kernel
-the source defines (`tools/kernels.py`) as a presence (at least one: a gate that cannot see a kernel has not gated it);
-`strict` (a declaration allowing a count no function it names has is refused, so the declarations say only what is so);
-and the notes. A declaration may tighten as well as allow. A library of probes (`bazel/gate_declarations.py --probes`)
-owes none of the source's kernels, and keeps a signature only where its units' declarations name it as the cost it
-measures.
+The kernel's check writes its declarations file from them (`bazel/kernel_declarations.py`): the allowances and the bounds
+(the first that names a kernel applies); each arm as a presence (exactly one: the kernel's units carry exactly its declared
+arms); each kernel the kernel's sources define (`tools/kernels.py`) as a presence (at least one: a check that cannot see a
+kernel has not checked it); `strict` (an allowance of a count no function it names has is refused, so the declarations say
+only what is so); and the notes. An allowance may tighten as well as allow. The tree's probes (`tests/unit/test_sass_gate.py`)
+are checked with the same writer, stating the cost each measures.

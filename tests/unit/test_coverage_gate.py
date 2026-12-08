@@ -72,14 +72,17 @@ def test_an_owed_obligation_is_backlog_and_not_a_finding(monkeypatch):
     assert any("phases" in line for line in coverage.owed())
 
 
-def test_the_static_manifest_and_the_stamps_are_never_owed():
-    """A kernel lands with its static manifest and its stamps: an `owed` entry of either is a finding, an exemption is not."""
+def test_the_check_and_the_stamps_are_never_owed():
+    """A kernel lands with its `:check` and its stamps: an `owed` entry of either is a finding, an exemption is not; its
+    manifest is its own package's `:check`, a package that declares `kernel_checks`."""
     for obligation in coverage.NEVER_OWED:
         assert coverage._check("k", obligation, {"owed": "later"}, "at") != []
         assert coverage._check("k", obligation, {"exempt": "a stamp kernel"}, "at") == []
     assert coverage._check("k", "runs", {"owed": "one H100 hold"}, "at") == []
-    assert coverage._check("k", "manifest", "//:static_manifest", "at") == []
-    assert coverage._check("k", "manifest", "//:library", "at") != []
+    assert coverage._check("k", "manifest", "//csrc/fsla/src/carry_plan:check", "at", "carry_plan") == []
+    assert coverage._check("k", "manifest", "//csrc/fsla/src/common:check", "at", "carry_plan") != []
+    assert coverage._check("k", "manifest", "//csrc/fsla/src/decode:check", "at", "decode") != []
+    assert coverage._check("k", "manifest", "//:static_manifest", "at") != []
 
 
 def test_a_kernels_stamps_are_its_familys_stamped_arms_declarations(monkeypatch):
@@ -98,17 +101,18 @@ def test_a_kernels_stamps_are_its_familys_stamped_arms_declarations(monkeypatch)
     assert any("`sm_clock_kernel`'s stamps point at the tree's own library" in f for f in coverage.findings())
 
 
-def test_the_stamped_families_are_those_whose_declarations_declare_the_clocks_reads_on_a_stamp_level(tmp_path):
+def test_the_stamped_families_are_those_whose_checks_allow_the_clocks_reads_on_a_stamp_level(tmp_path):
     for family, text in (
-        ("stamped", 'STAMPED_DECLARATIONS = [arm_declaration("clock_read", 64, "its stamps", where = {"stamp": [1]})]\n'),
-        ("other_rule", 'OTHER_RULE_DECLARATIONS = [arm_declaration("expansion_wide_integer", 12, "counts", '
-                       'where = {"stamp": [1]})]\n'),
-        ("every_arm", 'EVERY_ARM_DECLARATIONS = [arm_declaration("clock_read", 4, "on no stamp level")]\n'),
-        ("other_field", 'OTHER_FIELD_DECLARATIONS = [arm_declaration("clock_read", 4, "by depth", '
-                        'where = {"levels": [2]})]\n'),
+        ("stamped", 'kernel_checks(kernel = "stamped", allow = [allow("clock_read", 64, "its stamps", '
+                    'where = {"stamp": [1]})])\n'),
+        ("other_rule", 'kernel_checks(kernel = "other_rule", allow = [allow("expansion_wide_integer", 12, "counts", '
+                       'where = {"stamp": [1]})])\n'),
+        ("every_arm", 'kernel_checks(kernel = "every_arm", allow = [allow("clock_read", 4, "on no stamp level")])\n'),
+        ("other_field", 'kernel_checks(kernel = "other_field", allow = [allow("clock_read", 4, "by depth", '
+                        'where = {"levels": [2]})])\n'),
     ):
         (tmp_path / family).mkdir()
-        (tmp_path / family / "arms.bzl").write_text(text)
+        (tmp_path / family / "BUILD.bazel").write_text(text)
     assert coverage.stamped_families(tmp_path) == ("stamped",)
 
 

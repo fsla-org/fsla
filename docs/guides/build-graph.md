@@ -34,7 +34,7 @@ results mount) the one host directory it writes.
 | the linker | mold at fsla-devtools' `pins/mold_pin.json`'s release (`@mold`) | the shared repository cache |
 | the lints' analyzer | clang-tidy at fsla-devtools' `pins/clang_tidy_pin.json`'s wheel, by the wheel's digest (`@clang_tidy`) | the shared repository cache |
 | the profiler | Nsight Compute at fsla-devtools' `pins/nsight_compute_pin.json`'s archive, by its digest, declared by warpline (its `@nsight_compute`, resolved from warpline's repository), which every profiled session (a kernel's `:inspect`) runs by default; fsla declares none | the shared repository cache |
-| the pinned toolkit, the one CUDA toolkit (the graph's compile takes nvcc, its headers and the runtime from it) | fsla-devtools' `pins/cuda_toolkit_pin.json`: NVIDIA's redistributable manifest by its digest, every component it names unpacked into one tree, `@cuda_tools` -- what the compile reads and every tool too, through `dev_config.cuda_home()` (`tests/unit/test_cuda_toolkit_pin.py` holds the manifest and the declared toolchain to the pin): the disassemblers the SASS gate reads with (cuobjdump, nvdisasm), compute-sanitizer (the sanitizer lane's) and the whole toolkit the test tiers hand their tests (`FSLA_CUDA_HOME`); beside it cuRAND's headers, the graph's alone (clang's CUDA front end includes one) | the shared repository cache |
+| the pinned toolkit, the one CUDA toolkit (the graph's compile takes nvcc, its headers and the runtime from it) | fsla-devtools' `pins/cuda_toolkit_pin.json`: NVIDIA's redistributable manifest by its digest, every component it names unpacked into one tree, `@cuda_tools` -- what the compile reads and every tool too, through `dev_config.cuda_home()` (`tests/unit/test_cuda_toolkit_pin.py` holds the manifest and the declared toolchain to the pin): the disassemblers a kernel's `:check` reads with (cuobjdump, nvdisasm), compute-sanitizer (the sanitizer lane's) and the whole toolkit the test tiers hand their tests (`FSLA_CUDA_HOME`); beside it cuRAND's headers, the graph's alone (clang's CUDA front end includes one) | the shared repository cache |
 | the host C++ toolchain, the one C++ toolchain (every rules_cc action's, and nvcc's host compiler, `-ccbin`) | PyTorch's own: the gcc-toolset of its CUDA 13 manylinux_2_28 builder (GCC 13.3.1 and binutils 2.40) on that builder's AlmaLinux 8 sysroot (glibc 2.28, the floor torch's wheels are built to; the toolset's libstdc++ links the system's GCC 8 `libstdc++.so.6` and the newer symbols statically), fsla-devtools' `host_toolchain` tag over `pins/host_toolchain_pin.json`'s RPMs by digest (`MODULE.bazel`), registered as the C++ toolchain; rules_cc never detects the machine's compiler (`.bazelrc`'s `BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`); its files key every compile whole; `//tests:host_toolchain` (fsla-devtools' `host_toolchain_test`) holds the version and sysroot a probe it compiled names to the pin's, and `//tests:host_abi` holds every symbol version `_C.abi3.so` needs to its floor (torch's `manylinux_2_28`: glibc 2.28, `GLIBCXX_3.4.25`) | the shared repository cache |
 | the devices' identity | each device's name, UUID, driver and compute capability from the dev config's `machine.devices` (never detected; `bazel --machine check` holds the config to nvidia-smi, [`setup.md`](setup.md#the-devices); a machine that names no device refuses), an input of no target: a device tier, an instrument on the device and a timing session are keyed on their execution platform, this machine's (`local`) carrying the devices as its `gpu_devices` | the output base | the output base |
 
@@ -51,7 +51,7 @@ THE COMMIT `MODULE.bazel` PINS (its `git_override` of `fsla_devtools`, checked o
 exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 
 - THE IN-KERNEL STAMP, THE CHECKER AND THE HARDWARE FACTS ARE WARPLINE'S MODULE: `MODULE.bazel` pins it at a public commit
-  (`git_override`, the one pin of warpline). The library's SASS gate runs its checker (`warpline.checker`) for every hazard one of
+  (`git_override`, the one pin of warpline). Each kernel's `:check` runs its checker (`warpline.checker`) for every hazard one of
   its rules computes, and what else reads compiled code is warpline's too (its census of the static manifests, a kernel's `code`
   for the same-code check, `warpline_listing` for the library's line listing and SASS, `//:listing`): no tool of this tree reads
   it. The stamp's headers
@@ -165,7 +165,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   cached, remotely run action. An arm family's units are therefore DIRECTORIES (its sources, objects, ptxas reports, SASS listings:
   `CudaUnitInfo.directories`), and whatever reads a unit reads a directory's files: the library's checks, warpline's manifests
   (`binary_directories`) and the unit lints (`CudaArmUnitsInfo`, [below](#checks)). A tool that reads a target's planned actions
-  finds no arm compile among them: it is given the directory. A key's field that is a type in the kernel's name is an integer code, and `arm_family`'s `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which type each code spells in the pattern the SASS gate holds the binary to. <a id="not-built"></a>A FAMILY WHOSE KERNEL IS
+  finds no arm compile among them: it is given the directory. A key's field that is a type in the kernel's name is an integer code, and `arm_family`'s `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which type each code spells in the pattern a kernel's `:check` holds its units to. <a id="not-built"></a>A FAMILY WHOSE KERNEL IS
   NOT BUILT is `arm_family`'d with `built = False`: its rows and its table stand, its
   selection header names no arm, and it has no unit, no kernel pattern and no declaration; its directory holds its `arms.bzl`
   alone (`csrc/fsla/src.bzl`'s `HEADER_DIRS` does not name it), and its op refuses by name (`fsla.ops._ext.not_built`).
@@ -190,14 +190,15 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   names its units on two lists: `deps`, the units that read neither the contract (`plan/<kernel>/contract.h`) nor a selection
   header, taken through a transition that resets the flag (`bazel/private/common.bzl`'s `tree_transition`), so both libraries
   link the one action's object; and `scoped_deps`, the units that read one -- a family's dispatch unit, the planner's environment
-  unit (`csrc/fsla/units.bzl`'s `SCOPED_UNITS`) -- with each family's declarations and arm set, made once a scope, and the
+  unit (`csrc/fsla/units.bzl`'s `SCOPED_UNITS`) -- with each family's arm set, made once a scope, and the
   stamped arms' operators (`//csrc/fsla:trace_registration`), which the tree's own library alone links. An arm is compiled once,
   from every descriptor's rows; under the flag `<family>_arm_set` hands the link THE PART of each directory its own rows name
   (`bazel/cuda.bzl`'s `arm_subset`, `bazel/arm_subset.py`: the files of those arms, under the names the tree's library gave
   them). An arm reaches its dispatch unit by its template arguments, never by its index, so the distributed selection header
   numbers its own rows. `tests/unit/test_scoped_units.py` derives the scoped units from the sources and holds the two lists to
   them: a unit on the wrong list is a distributed library that carries the tree's contract or names an arm it does not link.
-  Each library has its own checks (`library_checks`), and its build record says which it is (`distributed`).
+  Each library has its own checks (`library_checks`), and its build record says which it is (`distributed`); a kernel's compiled
+  code is checked once, its arms as the tree's own library links them (`kernel_checks`), the distributed library linking a part of the same objects.
 - `--threads` IS THE UNIT'S ARCHITECTURE COUNT (`bazel/cuda.bzl`): nvcc runs one cicc a `-gencode` target, so more buys
   nothing; it is the build's and never the machine's, so no compile is keyed by a machine. The machine's
   `host.nvcc_threads` is read only for an older commit a bundle builds by its own pins; a compile's CPUs are its
@@ -206,34 +207,53 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   and, by path, torch's `libc10.so` and `libtorch_cpu.so`, the CUDA runtime and the driver's stub: each NEEDED by its
   soname, no search path written (no unit carries a dynamic library; the units' CUDA runtime is its headers,
   `//bazel:cuda_headers`, the pinned toolkit's `include/` and `include/cccl`).
-- <a id="declarations"></a>DECLARATIONS BESIDE THE KERNELS: a kernel states what its SASS and the toolkit's notices may keep in Starlark, next to its unit (`cuda_unit(declarations = [declaration(...)])`,
-  a non-arm unit's) or its arms (`<FAMILY>_KERNEL`, the arm's demangled name with `@field@` for its template arguments, and `<FAMILY>_DECLARATIONS`: `arm_family` generates each arm's exact pattern for each
-  built arm and architecture). The library rule writes them, with each arm and each source kernel as a presence, fsla's notes and strict on, as one file a built architecture (`bazel/gate_declarations.py`, `<label>_<arch>.declarations.json`),
-  and the SASS gate's check of that architecture reads it with the units' ptxas reports and the checker's notice ledger: [`internals/tools/sass_gate.md`](ptxas-signatures.md).
+- <a id="declarations"></a>DECLARATIONS BESIDE THE KERNELS: a kernel states what its SASS and the toolkit's notices may keep as the
+  arguments of its `kernel_checks` (`bazel/checks.bzl`, in the kernel's BUILD.bazel): `allow(rule, count, why, where = ...)` over its
+  arms (`<FAMILY>_KERNEL` in its `arms.bzl`, the arm's demangled name with `@field@` for its template arguments: `arm_family`
+  generates each arm's exact pattern for each built arm and architecture) or `allow(..., kernel = ...)` over a hand unit's kernel,
+  and `bound(...)` on a figure. The kernel's check writes them, with each arm and each kernel its sources define as a presence,
+  fsla's notes and strict on, as its declarations file (`bazel/kernel_declarations.py`, `check.txt.declarations.json`), which its
+  comparison reads with its units' ptxas reports and the checker's notice ledger: [`internals/tools/sass_gate.md`](ptxas-signatures.md).
 - THE LIBRARY'S SASS AS TEXT: `bazel build //:listing --output_groups=+sass` (warpline's `warpline_listing`: `listing.sass`, and the
   line listing `listing.lines`).
 
-## <a id="gates"></a>The library's checks
+## <a id="gates"></a>The checks
 
-NONE OF THE LIBRARY'S CHECKS IS AN ACTION OF ITS BUILD (Blake, 2026-12-07): `//:library`, the distributed library and each measurement
-switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red; what a red check stops is a stored time (`:time.store` requires `//:library_passed`, below). Each check is an ordinary
-test (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own configuration), a refusal a
-test's failure named for its rule, and `bazel test --config=gate //...`, which the merge queue runs, holds every one: nothing
-lands on a red check. The census is not among them: it is a report, on demand ([below](#census)).
+NONE OF THE CHECKS IS AN ACTION OF THE LIBRARY'S BUILD (Blake, 2026-12-07): `//:library`, the distributed library and each measurement
+switch's build whenever their code compiles, so a kernel's `:time` and `:inspect` run while a check is red; what a red check stops is
+a stored time (`:time.store` requires the kernel's own `check.passed`, below). Each check is an ordinary test, a refusal a test's
+failure, and `bazel test --config=gate //...`, which the merge queue runs, holds every one: nothing lands on a red check. The census
+is not among them: it is a report, on demand ([below](#census)).
 
-- `//:library_sass` (and `//:library_distributed_sass`, each library's), WARPLINE'S COMPARISON (`docs/guides/ptxas-signatures.md`), once a built
-  architecture (`<library>_sass_sm_<arch>`, `@warpline//:defs.bzl`'s `warpline_compare_test`): the library's static manifest against
-  the architecture's declarations ([above](#declarations)). THE MANIFEST IS THE BUILD'S (`bazel/private/extension.bzl`'s
-  `_static_manifests`: `warpline_check_actions`), read a unit at a time with the graph's `cuobjdump`,
-  `nvdisasm` and `cu++filt` (`@cuda_tools`, the pinned toolkit) -- each unit's compiled object an action of its own, an arm family's
-  directory a manifest a file, the units in parallel and an edit to one unit re-reading that unit alone --, every function of
-  each unit and the unit's own ptxas notices, merged into the library's (`warpline merge-manifests`, `//:static_manifest`). THE
-  CLOCK RULE is one of the checker's (`clock_read`, [`measurement/stamps.md`](../specs/measurement/stamps.md)): an unstamped arm
-  reads no clock (none but the instrument's, declared beside it), and a kernel's family declares its stamps' reads on its arms at
-  a stamp level (`where = {"stamp": [...]}`), which the comparison, strict, requires in the stamped arm. There is no list of
-  stamped kernels.
-- THREE CAPTURED VERDICTS, each a test that reads it (`bazel/verdicts.py`): the library's rule runs the check as an action
-  whose one output is its text and its exit status (`_captured`), built only for its test and cached with the library.
+- A KERNEL'S CHECKS ARE DECLARED NEXT TO IT (Blake, 2026-12-08: "a kernel checks macro that you declare next to the rest of the
+  kernel that expands to all the checks needed ... and also prints our result summaries"): `kernel_checks` in the kernel's
+  BUILD.bazel (`bazel/checks.bzl`), so `bazel test //csrc/fsla/src/<kernel>/...` runs them, and a filter selects them by tag
+  (`--test_tag_filters=check`, `lint`). It makes:
+  - `:check` (tag `check`): WARPLINE'S COMPARISON (`docs/guides/ptxas-signatures.md`) of THE KERNEL'S OWN UNITS -- its arm
+    family's arm units as the library links them (an arm family's directory a manifest a file) and its package's hand units --
+    once a built architecture, against the declarations its arguments generate ([above](#declarations)): every arm present
+    once (the units carry exactly the declared arms), every kernel its sources define present, the allowances and the bounds.
+    The manifests are `bazel/private/checks.bzl`'s `kernel_check` (`warpline_check_actions`), read a unit at a time with the
+    graph's `cuobjdump`, `nvdisasm` and `cu++filt` (`@cuda_tools`, the pinned toolkit), each unit's object an action of its own,
+    an edit to one unit re-reading that unit alone. THE CLOCK RULE is one of the checker's (`clock_read`,
+    [`measurement/stamps.md`](../specs/measurement/stamps.md)): an unstamped arm reads no clock (none but the instrument's,
+    allowed beside it), and a kernel's checks allow its stamps' reads on its arms at a stamp level (`where = {"stamp": [...]}`),
+    which the comparison, strict, requires in the stamped arm. There is no list of stamped kernels.
+  - `:check.txt`: THE SUMMARY, a line an arm -- its registers, its stack bytes, each rule's count of what is allowed, each bound --
+    written and printed by its action whatever the comparison refused (warpline's `compare --summary`: Bazel prints an action's
+    output whenever it runs, where a test's log is shown on a failure alone), the file kept for a cached build; `:check`'s log opens
+    with it.
+  - `:check.passed`: warpline's comparison's report, which exists only where nothing was refused: what the kernel's
+    `:time.store` and the wheels require.
+  - `:lint` (tag `lint`): the source lints that are about a kernel, on the package's files (`bazel/checks.bzl`'s `KERNEL_LINTS`:
+    inline PTX, launch bounds, warp primitives, named tiles, indices at the entry; the step's width; the C++ layout). A lint of the
+    tree stays a root test, and so does a kernel lint held to a whole-tree baseline (a ratchet).
+- THE LIBRARY'S OWN CHECKS (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own
+  configuration), named for their rule. The library's static manifest (`bazel/private/extension.bzl`'s `_static_manifests`,
+  `//:static_manifest`) is its figures, judged by nothing: its kernels are judged beside them.
+- THREE CAPTURED VERDICTS, each a test that reads it from the library's output group (`bazel/verdicts.py`,
+  `library_verdict_test`): the library's rule runs the check as an action whose one output is its text and its exit status
+  (`_captured`), built only for its test and cached with the library.
   - `//:library_closed_world`: closed-world rule 2, a PTX image refused in any unit
     ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
   - `//:library_arms` (`bazel/gates.py`, `bazel/arms.py`), one family at a time, the families in parallel: the family's built arm
@@ -247,10 +267,10 @@ lands on a red check. The census is not among them: it is a report, on demand ([
     (`tools/build_record.py`'s `vendored_pin`).
 - THE RECORD (`bazel/record.py --out`, `tools/build_record.py`'s writer) is the library's output beside the binary: it states what
   the build used, whatever the rules find.
-- WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held and warpline's
-  comparison of each architecture refused nothing (`//:library_passed`, `bazel/checks.bzl`'s `library_checks`). Nothing the library hands a
-  measurement's run asks for it; `//:wheels` does, so no wheel is written from a library a check refuses, and a kernel's `:time.store`
-  does (`requires`, the store step's inputs), so no time is stored from a library a check refuses.
+- WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held, and a kernel's
+  `check.passed` only where its comparison refused nothing. Nothing the library hands a measurement's run asks for them;
+  `//:wheels` asks for both, so no wheel is written from a library or a kernel a check refuses, and a kernel's `:time.store` asks
+  for its own `check.passed` (`requires`, the store step's inputs), so no time is stored of a kernel its check refuses.
 
 ## <a id="census"></a>The census
 
