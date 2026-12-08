@@ -2,18 +2,6 @@
  "lint": "ownership",
  "findings": [
   {
-   "path": "bazel/measurements.bzl",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "26ab9f1fcc5d1352",
-   "count": 1
-  },
-  {
-   "path": "bazel/measurements.bzl",
-   "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
-   "line_sha256": "43c1696356202176",
-   "count": 2
-  },
-  {
    "path": "bazel/private/extension.bzl",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "033b7c0a577e8a70",

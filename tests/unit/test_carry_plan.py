@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from fsla.routing.masks import PREFILL, Masks  # noqa: E402
+from tests.unit.prefill_corners import corner_cells  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 #: the record's line and its flag line come first
@@ -113,30 +114,32 @@ def test_the_workspace_of_a_call_with_no_mask_is_the_record_and_its_flag_line_al
     assert face.plan_workspace((256, 256), (0, 0), (1, 1), 4096, "cpu").numel() == HEAD
 
 
-def _descriptor(widths, read_heads: int, tokens: int, dv: int):
-    """The prefill's descriptor of a call of one sequence and write head over ``widths`` (its levels in declared order, the
-    last innermost), ``read_heads`` read heads, ``tokens`` tokens and value width ``dv``: the one the planning launch's matcher
-    picks its arm from."""
+def _descriptor(widths, read_heads: int, tokens: int, dv: int, order=None, stateful: int = 0):
+    """The prefill's descriptor of a call of one sequence and write head over ``widths`` (its levels in declared order),
+    ``read_heads`` read heads, ``tokens`` tokens and value width ``dv``: the one the planning launch's matcher picks its arm
+    from. ``order`` is the declared levels in storage order (outermost first; the declared order, the last innermost, when
+    None), ``stateful`` whether a state is handed."""
     from fsla.ops.descriptor import descriptor
 
     D = len(widths)
-    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": 0, "levels": D,
+    order = tuple(range(D)) if order is None else order
+    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": stateful, "levels": D,
              "stamp": 0}
     for k in range(4):
         facts[f"width_bits_{k + 1}"] = int(widths[k]).bit_length() - 1 if k < D else 0
-        facts[f"stored_level_{k + 1}"] = k + 1 if k < D else 0
+        facts[f"stored_level_{k + 1}"] = order[k] + 1 if k < D else 0
     return descriptor(kernel="prefill", device="cuda", **facts)
 
 
 def _words(bits: torch.Tensor) -> torch.Tensor:
-    word = (bits.to(torch.int64) << torch.arange(32)).sum(-1)
+    word = (bits.to(torch.int64) << torch.arange(32, device=bits.device)).sum(-1)
     return word.where(word < 2**31, word - 2**32).to(torch.int32)
 
 
 def _cell(widths, write, read, tokens, seed=0):
     """A call's masks and density, ``read`` a kinds string a read head: a (head, level) `s` has a mask of each bit live at 4 /
     w (the density byte 1024 / w - 1), a `d` one none (255)."""
-    gen = torch.Generator().manual_seed(seed)
+    gen = torch.Generator(device="cuda").manual_seed(seed)
     words = -(-tokens // 32)
     rows = []
     density = torch.empty(len(read) + 1, len(widths), dtype=torch.uint8)
@@ -147,8 +150,8 @@ def _cell(widths, write, read, tokens, seed=0):
                 level_masks.append(None)
                 density[row, level] = 255
                 continue
-            bits = torch.rand(1, 1, words, w, 32, generator=gen) < 4 / w
-            level_masks.append(_words(bits).cuda())
+            bits = torch.rand(1, 1, words, w, 32, generator=gen, device="cuda") < 4 / w
+            level_masks.append(_words(bits))
             density[row, level] = 1024 // w - 1
         rows.append(tuple(level_masks))
     return Masks(PREFILL, tuple(rows[:-1]), rows[-1]), density.cuda()
@@ -175,11 +178,11 @@ def _side_words(masks, side, level, tokens, words, w):
     rows = [masks.G] if side == 1 else list(range(masks.G))
     if all(masks.entry(row, level) is None for row in rows):
         return None
-    live = torch.zeros(words * 32, dtype=torch.bool)
+    live = torch.zeros(words * 32, dtype=torch.bool, device="cuda")
     live[:tokens] = True
     dense = _words(live.view(words, 32)).unsqueeze(-1).expand(words, w)
     return torch.stack(
-        [dense if masks.entry(row, level) is None else masks.entry(row, level).reshape(words, w).cpu() for row in rows]
+        [dense if masks.entry(row, level) is None else masks.entry(row, level).reshape(words, w) for row in rows]
     )
 
 
@@ -195,11 +198,11 @@ def _range_words(masks, plan, widths, tokens, workspace, regions, words):
                 continue
             heads, t = want.shape[0], tile[level]
             want = want.reshape(heads, -1, w // t, t)
-            ored = torch.zeros(heads, want.shape[1], w // t, dtype=torch.int32)
+            ored = torch.zeros(heads, want.shape[1], w // t, dtype=torch.int32, device=want.device)
             for d in range(t):
                 ored |= want[..., d]
             at = regions[side * 4 + level]
-            got = workspace[at:at + heads * (w // t) * words * 4].cpu().view(torch.int32).reshape(heads, w // t, words)
+            got = workspace[at:at + heads * (w // t) * words * 4].view(torch.int32).reshape(heads, w // t, words)
             assert torch.equal(got[:, :, :ored.shape[1]], ored.permute(0, 2, 1)), (side, level)
             assert int(got[:, :, ored.shape[1]:].abs().sum()) == 0
 
@@ -209,32 +212,53 @@ def _present(masks):
             if masks.entry(row, level) is not None]
 
 
+#: the cells that are no descriptor's corner: the design cell (docs/specs/kernels/planning-launch.md), its value width 32, and
+#: two read heads of which one is dense on a level (the read side's mean over heads a whole 256th)
 CELLS = [
     ("design", [256, 256], "sd", ("ds",), 65536, 64),
-    ("sparse, 8 read heads", [256, 256], "ss", ("ss",) * 8, 65536, 64),
     ("two read heads, one dense on a level", [256, 256], "sd", ("ds", "dd"), 65536, 64),
-    ("dense", [256, 256], "dd", ("dd",), 65536, 64),
-    ("three levels", [64, 64, 16], "sss", ("sss",), 65536, 64),
-    ("four levels of 16, a short call", [16, 16, 16, 16], "sddd", ("dsdd",), 3000, 64),
     ("the design at d_v 32", [256, 256], "sd", ("ds",), 65536, 32),
-    ("one level", [256], "s", ("s",), 4096, 64),
 ]
+#: the corners of every active prefill descriptor, derived from the registry (tests/unit/prefill_corners.py)
+CORNERS = corner_cells("prefill")
+
+#: THE CORNER CELLS THE PLANNING LAUNCH DOES NOT SERVE YET, each a strict xfail (reported xfailed; a cell that passes, or fails
+#: another way, is a failure): the cell's name to the exception the call fails with and its reason. The launch refuses every
+#: depth-4 corner that has a level of more than 16 digits.
+_REFUSED = "carry_plan's search fits the card's shared memory"
+_CORNERS_OF_DEPTH_4 = ("middle", "widths=most", "widths=mixed", "read_heads=least", "read_heads=most", "tokens=1",
+                       "tokens=1024", "tokens=1025", "tokens=65536", "inner=first", "inner=last", "sides=none", "sides=all",
+                       "all most")
+OWED = {f"{name} {label}": (RuntimeError, _REFUSED)
+        for name, labels in {
+            "hopper_prefill_d4": _CORNERS_OF_DEPTH_4,
+            "hopper_prefill_narrow_d4": (*_CORNERS_OF_DEPTH_4, "d_v=least", "d_v=most"),
+            "hopper_prefill_wide_d4": (*_CORNERS_OF_DEPTH_4, "d_v=least", "d_v=most"),
+        }.items() for label in labels}
+#: and, at a channel share of 32, the cells whose levels are all dense: the device's search picks another box or tile than the
+#: host's search of the same cell (the device's tuple first, the host's second)
+OWED |= {
+    "hopper_prefill_narrow_d2 sides=none": (AssertionError, "box [64, 16] != [32, 32]"),
+    "hopper_prefill_narrow_d3 sides=none": (AssertionError, "fold_tile [1, 16, 16] != [2, 16, 16]"),
+    "hopper_prefill_narrow_d3 all least": (AssertionError, "fold_tile [4, 4, 16] != [8, 4, 16]"),
+    "hopper_prefill_narrow_d4 all least": (AssertionError, "fold_tile [4, 1, 4, 16] != [8, 1, 4, 16]"),
+}
 
 
-@pytest.mark.cuda
-@pytest.mark.parametrize("name, widths, write, read, tokens, dv", CELLS, ids=[c[0] for c in CELLS])
-@pytest.mark.parametrize("writers", [-1, 1])
-def test_the_record_is_the_host_search_and_the_range_words_the_masks_ors(name, widths, write, read, tokens, dv, writers):
+def _check_cell(widths, write, read, tokens, share, d_v, order, stateful, writer_counts):
+    """The planning launch over one cell, a real call of the op on the card, against the host's search and the masks' ORs;
+    then the call again over the same workspace at each of ``writer_counts`` writers (-1 the launch's default), each writing
+    the same."""
     from fsla.ops.carry_plan import plan_carry, read_plan
 
     G = len(read)
     masks, density = _cell(widths, write, read, tokens)
-    inner = len(widths) - 1
-    call = _descriptor(widths, G, tokens, dv)
-    workspace = plan_carry(masks, density, widths, (G, 1), tokens, inner, dv, call)
+    inner = order[-1]
+    call = _descriptor(widths, G, tokens, d_v, order, stateful)
+    workspace = plan_carry(masks, density, widths, (G, 1), tokens, inner, share, call)
     torch.cuda.synchronize()
     plan = read_plan(workspace)
-    want = _host_search(widths, density.cpu(), inner, G, tokens, dv)
+    want = _host_search(widths, density.cpu(), inner, G, tokens, share)
     assert (plan["box"], plan["fold_box"], plan["fold_tile"], plan["read_tile"]) == (
         want["box"], want["fold_box"], want["fold_tile"], want["read_tile"])
     assert plan["stream"] == want["binding"] and abs(plan["cycles"] - want["cycles"]) <= 1e-9 * want["cycles"]
@@ -246,15 +270,55 @@ def test_the_record_is_the_host_search_and_the_range_words_the_masks_ors(name, w
     # the flag words are left zero, so the next call over the same workspace needs no reset, and writes the same at any count
     # of writers
     assert int(workspace[128:136].abs().sum()) == 0
-    again = workspace.clone()
     from fsla.ops._ext import extension
     present = _present(masks)
-    extension().carry_plan(
-        [m for _, m in present], [s for s, _ in present], widths, [G, 1], tokens, inner, dv, writers, density, again,
-        list(call.words)
-    )
-    torch.cuda.synchronize()
-    assert torch.equal(again, workspace)
+    for writers in writer_counts:
+        again = workspace.clone()
+        extension().carry_plan(
+            [m for _, m in present], [s for s, _ in present], widths, [G, 1], tokens, inner, share, writers, density,
+            again, list(call.words)
+        )
+        torch.cuda.synchronize()
+        assert torch.equal(again, workspace)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("name, widths, write, read, tokens, dv", CELLS, ids=[c[0] for c in CELLS])
+@pytest.mark.parametrize("writers", [-1, 1])
+def test_the_record_is_the_host_search_and_the_range_words_the_masks_ors(name, widths, write, read, tokens, dv, writers):
+    _check_cell(widths, write, read, tokens, dv, dv, tuple(range(len(widths))), 0, (writers,))
+
+
+def test_every_active_descriptor_has_corner_cells_inside_its_ranges():
+    from hardware import registry
+
+    active = registry.descriptors(kernel="prefill")
+    by = {name: [c for c in CORNERS if c.name.startswith(name + " ")] for name in active}
+    assert all(by.values()) and sum(map(len, by.values())) == len(CORNERS)
+    for name, cells in by.items():
+        facts = {(f.facts["d_v"][0], f.facts["levels"][0]) for f in registry.expand(active[name], "prefill")}
+        assert {(c.d_v, len(c.widths)) for c in cells} <= facts
+        assert all(16 <= w <= 256 and 1 <= c.read_heads <= 8 and c.tokens >= 1 for c in cells for w in c.widths)
+        assert len(cells) <= 18
+    assert set(OWED) <= {c.name for c in CORNERS}, "an owed cell that is no derived corner"
+
+
+def _corner(cell):
+    owed = OWED.get(cell.name)
+    marks = [] if owed is None else [pytest.mark.xfail(strict=True, raises=owed[0], reason=owed[1])]
+    return pytest.param(cell, id=cell.name, marks=marks)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("cell", [_corner(c) for c in CORNERS])
+def test_every_active_descriptors_corners_are_real_calls_of_the_op(cell):
+    try:
+        _check_cell(list(cell.widths), cell.write, cell.masks[1], cell.tokens, cell.share, cell.d_v, cell.order, cell.stateful,
+                    (-1, 1))
+    except RuntimeError as refusal:
+        if cell.name in OWED and OWED[cell.name][1] not in str(refusal):
+            raise AssertionError(f"{cell.name} is refused with another text: {refusal}") from refusal
+        raise
 
 
 @pytest.mark.cuda
