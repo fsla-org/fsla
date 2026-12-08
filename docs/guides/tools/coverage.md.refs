@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "01bf7a2d7c264dc9", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "35bed1df577c", "reviewed": true, "sha256": "0eb1335192e7378b", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "269095e8d0b5f026", "target": "docs/guides/floors.md#the-stored-record"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/kernels.md"}
