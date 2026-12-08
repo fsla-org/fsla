@@ -14,7 +14,8 @@ The rules (each a heuristic over text that says so in its own docstring: a findi
 - `host_dispatch_is_arm_switch` (docs/rules/kernels/uniform-switch.md): a host branch on the arm key outside `arm_switch`, in
   every file.
 - `tile_carved_at_run_time` (docs/rules/kernels/memory-layout.md): a byte tile handed to a helper or offset by arithmetic,
-  or its pointer, held by a name, offset by a run-time amount or handed to a function that does.
+  or its pointer, held by a name, offset by a run-time amount or handed to a function that does, unless the tile is declared
+  `RUN-TIME TILE <Tag>:` beside the kernel; a declaration with no such tile or no run-time carve is stale.
 - `literal_in_comparison` (docs/rules/kernels/facts-in-template.md): a design number inline in a comparison or a
   `static_assert`.
 - `table_by_card` (docs/rules/kernels/facts-in-template.md): a fact chosen by comparing the card's compute capability to a
@@ -204,6 +205,32 @@ def _carving_parameters(code: str) -> dict[str, set[int]]:
     return carving
 
 
+_FORM = ("`// RUN-TIME TILE <Tag>: TENANTS <each tenant>; DECIDED BY <what places and sizes each>; "
+         "NOT COMPILE TIME BECAUSE <why>`")
+_HOW = (f"lay each tenant out as a named tile at compile time, or declare the tile that only run time can lay out "
+        f"beside the kernel, {_FORM} (docs/rules/kernels/memory-layout.md)")
+_RUN_TIME_TILE = re.compile(r"//:?\s*RUN-TIME TILE\s+(\w+)\s*:")
+_DECLARED_PARTS = (("TENANTS", r"\bTENANTS\s+\S"), ("DECIDED BY", r"\bDECIDED BY\s+\S"),
+                   ("NOT COMPILE TIME BECAUSE", r"\bNOT COMPILE TIME BECAUSE\s+\S"))
+
+
+def _declared_run_time_tiles(text: str) -> dict[str, tuple[int, str]]:
+    """The run-time tiles a file declares: `{tag: (line, the declaration's text)}`. A declaration is the comment block that
+    holds `RUN-TIME TILE <Tag>:`, read from that line to the end of the block."""
+    lines = text.split("\n")
+    out = {}
+    for i, line in enumerate(lines):
+        m = _RUN_TIME_TILE.search(line)
+        if not m:
+            continue
+        block, j = [line.strip()], i + 1
+        while j < len(lines) and lines[j].lstrip().startswith("//") and not _RUN_TIME_TILE.search(lines[j]):
+            block.append(lines[j].strip())
+            j += 1
+        out[m.group(1)] = (i + 1, " ".join(re.sub(r"^//:?\s*", "", b) for b in block))
+    return out
+
+
 def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the self-test passes its own files
     """A byte tile is not carved at run time (docs/rules/kernels/memory-layout.md, "Allocation not use"): every tile is a named
     allocation of one element type, known at compile time, and no tenant takes another tile's address bare.
@@ -214,7 +241,12 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
     tenants' offsets by hand). The tile's pointer bound to a name (`unsigned char* room = get<Room>()`) is followed by the
     name through its function: (c) offset by anything but a number or a `kConstant` (`room + g.table_at[ring]`,
     `smem_addr(room) + ring * kBytes`), or (d) handed to a function of the same file that offsets or hands on that
-    parameter so (`facts_of(room, ring)`). A cast where the tile is taken is `named_tiles`' (device_discipline.py). It sees a
+    parameter so (`facts_of(room, ring)`). A cast where the tile is taken is `named_tiles`' (device_discipline.py).
+
+    A tile that only run time can lay out is declared in a comment block beside the kernel: `RUN-TIME TILE <Tag>: TENANTS
+    <each tenant>; DECIDED BY <what places and sizes each>; NOT COMPILE TIME BECAUSE <why>`. Its findings are then passed. A
+    declaration that lacks one of the three parts, names no byte tile the file declares, or names a tile with no run-time
+    carve is a finding of its own (stale). It sees a
     tile by the tag the same file declares and follows a name by its text through the function that binds it, and a function by
     its name alone, so a byte tile declared in one header and carved in another is missed.
     """
@@ -225,6 +257,7 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
             continue
         code = code_of(path.read_text())
         tags = sorted({m.group(1) for m in _TILE_DECL.finditer(code)})
+        carved: list[tuple[str, str]] = []
         for tag in tags:
             for m in re.finditer(rf"\bget\s*<\s*{tag}\s*>\s*\(\s*\)", code):
                 line = code.count("\n", 0, m.start()) + 1
@@ -235,32 +268,40 @@ def rule_tile_carved_at_run_time(files=None) -> list[str]:  #: reserved: the sel
                 if call and not own and call.group(1) not in (
                     "smem_addr", "reinterpret_cast", "static_cast", "sizeof", "decltype"
                 ):
-                    findings.append(f"{rel}:{line}: the byte tile `{tag}` is handed to `{call.group(1)}`, which "
-                            f"carves it at run "
-                                    f"time: name a tile for each tenant (docs/rules/kernels/memory-layout.md)")
+                    carved.append((tag, f"{rel}:{line}: the byte tile `{tag}` is handed to `{call.group(1)}`, which "
+                                        f"carves it at run time: {_HOW}"))
                     continue
                 if re.match(r"\s*\)?\s*[+\-](?![+\-=>])", after):
-                    findings.append(f"{rel}:{line}: the byte tile `{tag}`'s address is offset by arithmetic: name a tile for "
-                                    f"each tenant (docs/rules/kernels/memory-layout.md)")
-        if not tags:
-            continue
-        carving = _carving_parameters(code)
-        functions = _functions(code)
-        held = rf"(?:{_BYTE}|auto)\s*\*\s*(?:const\s+)?(\w+)\s*=\s*[\w:<>,\s]*?get\s*<\s*({'|'.join(tags)})\s*>\s*\(\s*\)"
-        bound = re.finditer(held, code)
-        for b in bound:
-            name, tag = b.group(1), b.group(2)
-            #: the name is followed in the function that binds it
-            around = [(begin, end) for _, _, begin, end in functions if begin < b.start() < end]
-            begin, end = min(around) if around else (0, len(code))
-            for at in _run_time_offsets(code, name, begin, end):
-                findings.append(f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as `{name}`, is offset "
-                                f"by a run-time amount: name a tile for each tenant (docs/rules/kernels/memory-layout.md)")
-            for callee, index, at in _calls_with(code, name, begin, end):
-                if index in carving.get(callee, ()):
-                    findings.append(f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as `{name}`, is "
-                                    f"handed to `{callee}`, which offsets it by a run-time amount: name a tile for each "
-                                    f"tenant (docs/rules/kernels/memory-layout.md)")
+                    carved.append((tag, f"{rel}:{line}: the byte tile `{tag}`'s address is offset by arithmetic: {_HOW}"))
+        if tags:
+            carving = _carving_parameters(code)
+            functions = _functions(code)
+            held = rf"(?:{_BYTE}|auto)\s*\*\s*(?:const\s+)?(\w+)\s*=\s*[\w:<>,\s]*?get\s*<\s*({'|'.join(tags)})\s*>\s*\(\s*\)"
+            for b in re.finditer(held, code):
+                name, tag = b.group(1), b.group(2)
+                #: the name is followed in the function that binds it
+                around = [(begin, end) for _, _, begin, end in functions if begin < b.start() < end]
+                begin, end = min(around) if around else (0, len(code))
+                for at in _run_time_offsets(code, name, begin, end):
+                    carved.append((tag, f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as `{name}`, "
+                                        f"is offset by a run-time amount: {_HOW}"))
+                for callee, index, at in _calls_with(code, name, begin, end):
+                    if index in carving.get(callee, ()):
+                        carved.append((tag, f"{rel}:{code.count(chr(10), 0, at) + 1}: the byte tile `{tag}`, held as "
+                                            f"`{name}`, is handed to `{callee}`, which offsets it by a run-time amount: "
+                                            f"{_HOW}"))
+        declared = _declared_run_time_tiles(path.read_text())
+        findings += [message for tag, message in carved if tag not in declared]
+        for tag, (line, text) in sorted(declared.items()):
+            missing = [part for part, pattern in _DECLARED_PARTS if not re.search(pattern, text)]
+            if missing:
+                findings.append(f"{rel}:{line}: the declaration of the run-time tile `{tag}` lacks {', '.join(missing)}: "
+                                f"{_FORM}")
+            if tag not in tags:
+                findings.append(f"{rel}:{line}: stale declaration: the file declares no byte tile `{tag}`; delete it")
+            elif not any(t == tag for t, _ in carved):
+                findings.append(f"{rel}:{line}: stale declaration: the byte tile `{tag}` is no longer carved at run time; "
+                                f"delete it")
     return sorted(set(findings))
 
 
@@ -647,8 +688,41 @@ def _shared_header_test() -> list[str]:
     return bad
 
 
-def self_test() -> int:
+_RUN_TIME_CARVE = """using Smem = SmemLayout<Bt, 1, Rest<Table, unsigned char>>;
+void f() {
+  const Layout s = layout_of(Smem::template get<Table>(), z);
+}
+"""
+_DECLARATION = """//: RUN-TIME TILE Table: TENANTS the codes' arrays, then the boxes'; DECIDED BY the call's codes,
+//: read on the device; NOT COMPILE TIME BECAUSE the arrays' lengths are the codes' counts
+"""
+#: `{case: (text, findings expected, a word each finding holds)}`: the declared tile passes; the undeclared carve, a
+#: declaration of a tile the file does not hold, one of a tile no longer carved at run time and one with no reason are refused
+_DECLARED_CASES = {
+    "declared": (_DECLARATION + _RUN_TIME_CARVE, 0, ""),
+    "undeclared": (_RUN_TIME_CARVE, 1, "RUN-TIME TILE <Tag>"),
+    "no tile": (_DECLARATION.replace("Table", "Rows") + _RUN_TIME_CARVE, 2, "stale declaration"),
+    "not carved": (_DECLARATION + _RUN_TIME_CARVE.replace("layout_of(Smem::template get<Table>(), z)",
+                                                         "Smem::template get<Table>()"), 1, "no longer carved"),
+    "no reason": ("//: RUN-TIME TILE Table: TENANTS the arrays\n" + _RUN_TIME_CARVE, 1, "lacks DECIDED BY"),
+}
+
+
+def _declared_tile_test() -> list[str]:
     bad = []
+    with tempfile.TemporaryDirectory(prefix="gate_gaps_") as tmp:
+        for case, (text, want, word) in _DECLARED_CASES.items():
+            path = Path(tmp) / "declared.cuh"
+            path.write_text(text)
+            found = rule_tile_carved_at_run_time([path])
+            if len(found) != want or any(word not in f for f in found if want == 1):
+                bad.append(f"    tile_carved_at_run_time, {case}: {len(found)} findings, expected {want} naming "
+                           f"`{word}`: {found}")
+    return bad
+
+
+def self_test() -> int:
+    bad = _declared_tile_test()
     real, dg.ARM_DECLARATIONS = dg.ARM_DECLARATIONS, [dg.FIXTURES / "drift_arms.bzl"]
     try:
         hot = RULES["host_dispatch_is_arm_switch"]([dg.FIXTURES / "drift_host_bad.cpp"])
