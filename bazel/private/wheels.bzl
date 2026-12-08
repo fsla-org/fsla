@@ -20,9 +20,10 @@ def _wheels_impl(ctx):
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     env = _environment(ctx, ctx.attr._venv)
     ctx.actions.write(script, _WHEELS.format(venv = _venv_line(env), so = so.short_path, record = record.short_path), is_executable = True)
-    #: A WHEEL SHIPS, SO IT ASKS FOR EVERY CHECK: the library's `passed` output exists only where each of its checks held
-    #: (bazel/private/extension.bzl), so this target does not build -- and no wheel is written -- from a library a check refuses
-    passed = ctx.attr.library[OutputGroupInfo].passed
+    #: A WHEEL SHIPS, SO IT ASKS FOR EVERY CHECK: the library's `passed` output exists only where each of its captured verdicts held
+    #: (bazel/private/extension.bzl), and a kernel's `check.passed` only where its compiled code's check refused nothing
+    #: (`kernel_checks`), so this target does not build -- and no wheel is written -- from a library or a kernel a check refuses
+    passed = depset(transitive = [ctx.attr.library[OutputGroupInfo].passed] + [c[DefaultInfo].files for c in ctx.attr.checks])
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files = [so, record], transitive_files = passed).merge(env.runfiles))]
 
 fsla_wheels = rule(
@@ -30,6 +31,7 @@ fsla_wheels = rule(
     executable = True,
     attrs = VENV_ATTRS | {
         "library": attr.label(mandatory = True, doc = "the extension (`fsla_extension`), its library and record"),
+        "checks": attr.label_list(doc = "each kernel's `check.passed` (`kernel_checks`): the kernels' compiled code checked"),
     },
     doc = "`bazel run` the two wheels of the graph's library into the checkout's dist/ (docs/guides/building.md#wheels): a " +
           "clean commit, the record a shippable build's.",

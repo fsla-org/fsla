@@ -2,7 +2,7 @@
 
 THE QUESTION A GATE CANNOT ASK OF ITSELF: which kernels does it cover? Each gate is written against the kernels its
 author had in mind, and the inventory that preceded this lint found most of the kernel gates had narrowed to one family
-without anyone deciding so (the SASS gate read one cubin; a hand-written unit list had lost three kernels). This lint
+without anyone deciding so (the compiled-code check read one cubin; a hand-written unit list had lost three kernels). This lint
 asks the question across all of them, and the ratchet makes the answer hold.
 
 ## <a id="declaration"></a>The declaration
@@ -16,8 +16,8 @@ refusal of the call), and, per OBLIGATION, how it is met:
 | `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it (§22) |
-| `manifest` | the kernel in the library's STATIC MANIFEST, judged by its checkers as the build's validation, `//:static_manifest` ([`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of the declarations, so a refusal fails `//:library`) |
-| `stamps` | the kernel's coarse marks in its stamped arm, `//:library` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its family's declarations declare its stamps' clock reads on its arms at a stamp level (warpline's `clock_read`, `where = {"stamp": [...]}` in `<FAMILY>_DECLARATIONS`), which the library's SASS test requires in the stamped arm and refuses in every other. Never owed |
+| `manifest` | the kernel's CHECK, its package's `:check` (`//csrc/fsla/src/<package>:check`, a `kernel_checks` call in the same `BUILD.bazel`: [`sass_gate.md`](../ptxas-signatures.md): the kernel a presence of its declarations, so a kernel its units do not carry fails it) |
+| `stamps` | the kernel's coarse marks in its stamped arm, `//:library` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its `kernel_checks` allows its stamps' clock reads on its arms at a stamp level (warpline's `clock_read`, `allow("clock_read", ..., where = {"stamp": [...]})`), which its `:check` requires in the stamped arm and refuses in every other. Never owed |
 | `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: a `kernel_measurements` of its source package (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
 | `stored` | its `:time` STORED at its label and held by the pinned data, `@fsla//csrc/fsla/src/<kernel>:time`: the record of what was run, which no gate reads ([`floors.md`](../floors.md#the-gate-on-the-tree)) |
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its `:time` session's GPU time against warpline's floor of its work function (§28, [`floors.md`](../floors.md)) |
@@ -30,7 +30,7 @@ An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, 
 test file named for its family) is stale and a finding: the entry is replaced by the pointer, or says what the artifact lacks.
 
 A value is a POINTER (a file, or `file::test`, whose `def` must exist; for `sanitizer`, `time`, `stored` and `floor`, a
-target of a source package whose BUILD.bazel calls `kernel_measurements` (for `sanitizer`, one that states `sanitize = [...]`); for `manifest` and `stamps`, the root package's target), `{"exempt": reason}` -- a
+target of a source package whose BUILD.bazel calls `kernel_measurements` (for `sanitizer`, one that states `sanitize = [...]`); for `manifest`, the `:check` of a source package whose BUILD.bazel calls `kernel_checks`; for `stamps`, the root package's target), `{"exempt": reason}` -- a
 stamp kernel has no stream to bound -- or `{"owed": reason}`.
 
 <a id="warpline-setup"></a>**The warpline setup is five of them** (Blake, 2026-11-29: "each kernel, not just lab kernels, should

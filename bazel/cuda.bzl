@@ -12,13 +12,11 @@ load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
 load("//bazel/private:common.bzl", "cuda_specs")
 
 CudaUnitInfo = provider(
-    doc = "The units a target compiled or links, and what is declared beside them: the SASS gate reads their objects, the notices of " +
-          "their reports and the declarations of their kernels (bazel/private/extension.bzl's `_gated`).",
+    doc = "The units a target compiled or links: a kernel's checks read their objects and the notices of their reports " +
+          "(bazel/checks.bzl's `kernel_checks`), and the library their objects (bazel/private/extension.bzl).",
     fields = {
         "units": "depset of struct(source, report, object): each unit's source, nvcc's diagnostics and its object",
         "directories": "depset of struct(family, sources, reports, objects): an arm family's units, whose files the build knows only when it runs (`cuda_arm_units`): each a directory of the same files a unit has, a file an arm",
-        "declarations": "depset of struct(arch, kernel, rule, allow, reason): the declarations stated beside the units (`declaration`), an arm family's among them",
-        "declaration_files": "depset of the files an action wrote for an arm family whose rows are known only when the build runs (`arm_declarations`): the same declarations and arms as JSON, merged by the gate",
     },
 )
 
@@ -86,27 +84,6 @@ _EXEC_PROPERTIES = {
         ("EstimatedMemory", "%dMB" % compile_size(torch, archs).memory),
     )
 }
-
-def declaration(kernel, rule, allow, reason, arch = None):
-    """A declaration of a kernel's findings, stated beside the unit that compiles it (`cuda_unit(declarations = [...])`): the checker's form,
-    `kernel` a regex over the kernel's demangled name, `rule` a rule of the checker or a notice rule of the checker's ledger, `allow` the count
-    the kernel may keep (a rule's bound for a bound rule; 0 refuses what the ledger accepts by default), `reason` why.
-
-    The architecture is the attachment's, not the declaration's: `arch` (`sm_90a`) says the build target the declaration attaches to, none
-    every architecture the unit is built for; the gate reads each architecture's declarations apart. A declaration the SASS of its
-    architecture does not show (a count allowed where none is found) is red.
-    """
-    if type(kernel) != "string" or not kernel:
-        fail("declaration: the kernel regex is empty")
-    if type(rule) != "string" or not rule:
-        fail("declaration: the rule is empty")
-    if type(allow) != "int" or allow < 0:
-        fail("declaration of %s on %r: allow is a count, 0 or more (not %r)" % (rule, kernel, allow))
-    if type(reason) != "string" or not reason.strip():
-        fail("declaration of %s on %r: a reason is required" % (rule, kernel))
-    if arch != None and (type(arch) != "string" or not arch.startswith("sm_")):
-        fail("declaration of %s on %r: arch is `sm_XX` (not %r)" % (rule, kernel, arch))
-    return struct(kernel = kernel, rule = rule, allow = allow, reason = reason, arch = arch)
 
 def _regex_escape(text):
     """A regex that matches the text and nothing else."""
@@ -271,8 +248,6 @@ def _cuda_unit_impl(ctx):
         CudaUnitInfo(
             units = depset(units),
             directories = depset(),
-            declarations = depset([declaration(**json.decode(d)) for d in ctx.attr.declarations]),
-            declaration_files = depset(),
         ),
         cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [merged]),
     ]
@@ -285,7 +260,6 @@ _cuda_unit = rule(
         "copts": attr.string_list(doc = "nvcc's options (tools/build_flags.py's, through the committed bazel/flags.bzl)"),
         "hdrs": attr.label_list(allow_files = True, doc = "headers beside the units (candidates for pruning, like the deps')"),
         "archs": attr.string_list(doc = "the architectures as `compute_XX:sm_XX`; none: the build's (`--//bazel:cuda_archs`, written by the library's transition, else `--//:archs`)"),
-        "declarations": attr.string_list(doc = "the declarations of the units' kernels (`declaration`), each as JSON"),
         "_cuda_headers": attr.label(default = "//bazel:cuda_headers", providers = [CcInfo]),
         "_default_archs": attr.label(default = "//bazel:cuda_archs"),
         "_build_archs": attr.label(default = "//:archs"),
@@ -473,8 +447,6 @@ def _cuda_arm_units_impl(ctx):
         CudaUnitInfo(
             units = depset(),
             directories = depset([struct(family = ctx.attr.family, sources = arms, reports = made["reports"], objects = made["objects"])]),
-            declarations = depset(),
-            declaration_files = depset(),
         ),
         CudaArmUnitsInfo(family = ctx.attr.family, sources = arms, argv = argv, reads = context.headers, deps = merged),
         cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [merged]),
@@ -509,14 +481,13 @@ def cuda_arm_units(name, **kwargs):
     """A family's arm units from its rows file, each arm its own compile action (`_cuda_arm_units`), declared its size as a unit is."""
     _cuda_arm_units(name = name, exec_properties = _EXEC_PROPERTIES, **kwargs)
 
-def cuda_unit(name, declarations = [], **kwargs):
-    """CUDA units; `declarations` (`declaration`) the
-    findings their kernels keep, which the library's SASS gate holds them to. A unit's SASS is read by warpline (the library's
-    `//:listing`, `warpline_listing`), never by a rule of this tree.
+def cuda_unit(name, **kwargs):
+    """CUDA units, a compile a source. What their kernels keep is declared beside the kernel (`kernel_checks`), and a unit's SASS is
+    read by warpline (a kernel's `:check`, the library's `//:listing`), never by a rule of this tree.
 
     Each compile declares its size (`compile_size`): its architectures and its torch class, which is whether its deps' include roots
     hold torch's headers."""
-    _cuda_unit(name = name, declarations = [json.encode(d) for d in declarations], exec_properties = _EXEC_PROPERTIES, **kwargs)
+    _cuda_unit(name = name, exec_properties = _EXEC_PROPERTIES, **kwargs)
 
 
 def _cuda_unit_links_test_impl(ctx):

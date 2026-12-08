@@ -3,7 +3,7 @@ id: kernels/mma
 rule: A tensor step is one block no wider than 64 columns, an accumulator becomes the next GEMM's operand by relayout, and an MMA phase decides coarsely then bursts statically.
 applies-to:
   - "csrc/fsla/src/**"
-enforced-by: //:wgmma_width, //:ratchet_burst_tier; the library's SASS gate (a branch inside a step)
+enforced-by: //:wgmma_width, //:ratchet_burst_tier; each kernel's `:check` (a branch inside a step)
 guide: docs/guides/mma.md
 ---
 ## Good

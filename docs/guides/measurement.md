@@ -358,10 +358,10 @@ another `store.root` in the dev config.
 
 | target | records | keyed by |
 |---|---|---|
-| `//measure:store_static_manifest` | each built architecture's static manifest (`//:static_manifest`, warpline's, the build output the SASS gate's comparison judged: [`internals/tools/sass_gate.md`](ptxas-signatures.md)) | the library and warpline's checker |
+| `//measure:store_static_manifest` | each built architecture's static manifest (`//:static_manifest`, warpline's, the library's figures, each kernel's units judged by its own `:check`: [`internals/tools/sass_gate.md`](ptxas-signatures.md)) | the library and warpline's checker |
 | `//measure:store_oracle_tier` | the oracle tier on the device (`measure/oracle_tier.py`): the counts, WHICH cases failed (a red case is a stored fact), every per-slot comparison's margins (`--oracle-margins`) and the worst per output kind; a host without a CUDA device refuses | the tool, the library and the tree (the platform it ran on keys its build output) |
 
-The build's SASS signatures (`docs/guides/ptxas-signatures.md`) are no instrument: the library's SASS gate judges them on every build.
+The build's SASS signatures (`docs/guides/ptxas-signatures.md`) are no instrument: each kernel's `:check` judges its own on every build.
 
 A question about the machine itself, rather than a shipped kernel, is warpline's: its hardware facts and the rates its probes measure.
 

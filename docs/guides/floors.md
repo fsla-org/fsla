@@ -33,8 +33,8 @@ whichever the router places it on. devtools' one stopwatch gives every call its 
 device time, from activity tracing) and its breakdown (each kernel's window in the call's host window, and where the device
 waited on the host). `bazel build :time` measures and prints them, its rounds' spread, the clock and the box, storing
 nothing, so a tree with uncommitted changes is measured; `bazel build :time.store` stores the same measurement at its label,
-refusing uncommitted changes and a library any of whose checks refuses (the store requires `//:library_passed`, so the store
-step does not run unless every check held): the store is the record of what was run, and no gate reads it. The op's own `:time` is the same session over the
+refusing uncommitted changes and a kernel its own `:check` refuses (the store requires the kernel's `check.passed`,
+`kernel_checks`, so the store step does not run unless its compiled code's check held): the store is the record of what was run, and no gate reads it. The op's own `:time` is the same session over the
 whole call, and has no warpline run.
 
 `:floor` is the gate on the kernel's time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
@@ -56,6 +56,7 @@ coarse) --, overlapped into one view (warpline's set: each build's cost against 
 segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
 `clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
 
+    bazel test //csrc/fsla/src/carry_plan/...            # its checks: :check (its compiled arms, the summary printed) and :lint
     bazel build //csrc/fsla/src/carry_plan:time          # the planning launch, timed and printed
     bazel build //csrc/fsla/src/carry_plan:time.store    # the same, stored at @fsla//csrc/fsla/src/carry_plan:time
     bazel test //csrc/fsla/src/carry_plan:floor          # the tree's time against the floor, where a GPU is served
@@ -75,6 +76,6 @@ is refused by name.
 a kernel's `kernel_obligations` `time`, `stored` and `floor` obligations: a kernel points at its `:time`
 (`//csrc/fsla/src/<kernel>:time`), its stored record (`@fsla//csrc/fsla/src/<kernel>:time`) and its gate's test
 (`//csrc/fsla/src/<kernel>:floor`), which `tools/lint/coverage.py` resolves to a `kernel_measurements` call in that package's
-`BUILD.bazel`, or states why it has none. Beside them are the rest of a kernel's warpline setup: `manifest` and `stamps`,
-which every library kernel meets at the build. A launch too small to have a stream to bound (the stamp and clock kernels) is
+`BUILD.bazel`, or states why it has none. Beside them are the rest of a kernel's warpline setup: `manifest`, its package's
+`:check` (a `kernel_checks` call in the same `BUILD.bazel`), and `stamps`, which every library kernel meets at the build. A launch too small to have a stream to bound (the stamp and clock kernels) is
 exempt.

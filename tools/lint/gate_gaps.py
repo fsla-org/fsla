@@ -426,39 +426,28 @@ LOCAL_MEMORY_RULES = ("stack_memory", "register_spill", "local_memory_used")
 
 
 def rule_shipped_arm_keeps_local_memory(files=None) -> list[str]:  #: reserved: the self-test passes its own files
-    """A shipped arm's declaration may not allow a stack frame or a spill (docs/rules/kernels/linting.md, "Bad: a stack frame
-    in a
-    shipped function"; docs/rules/kernels/registers.md): the SASS gate refuses an undeclared finding, so a declaration is the
-    only way one ships, and it is the place to refuse it.
+    """A shipped arm's allowance may not allow a stack frame or a spill (docs/rules/kernels/linting.md, "Bad: a stack frame
+    in a shipped function"; docs/rules/kernels/registers.md): a kernel's `:check` refuses an undeclared finding, so an
+    allowance is the only way one ships, and it is the place to refuse it.
 
-    Heuristic: in each family's `arms.bzl`, a call naming `stack_memory`, `register_spill` or `local_memory_used`
-    (`arm_declaration(...)`, `_by_depth(...)`, `_by_arm(...)` with its counts a literal dict) that is not a measurement's: a
-    declaration list of a measurement-only variant (a name holding `EIGHT_WARPS`), or a call that selects a stamp level (its
-    `where` names `"stamp"`: a stamped arm's, an internal descriptor's alone, docs/specs/measurement/stamps.md),
-    unless every count it states is 0 (a tightening). It reads the rule's name in the call, so a rule named through a variable
-    is missed.
+    Heuristic: in each kernel's BUILD.bazel, an `allow(...)` of its `kernel_checks` naming `stack_memory`, `register_spill` or
+    `local_memory_used` with a count above 0 (a count of 0 is a tightening) that does not select a stamp level (its `where`
+    names `"stamp"`: a stamped arm's, an internal descriptor's alone, docs/specs/measurement/stamps.md). It reads the rule's
+    name and count in the call, so a rule or a count named through a variable is missed.
     """
     findings = []
-    for path in (sorted((dg.CSRC / "src").glob("*/arms.bzl")) if files is None else files):
-        owner = ""
+    for path in (sorted((dg.CSRC / "src").glob("*/BUILD.bazel")) if files is None else files):
         lines = path.read_text().splitlines()
         for i, line in enumerate(lines):
-            top = re.match(r"^(\w+)\s*=", line)
-            if top:
-                owner = top.group(1)
-            if "EIGHT_WARPS" in owner:
-                continue
-            for rule in LOCAL_MEMORY_RULES:
-                #: the counts: a tuple, a literal dict (its first line), or a number
-                counts = r"(\([^)]*\)|\{[^}]*\}?|\d+)"
-                for m in re.finditer(rf"\(\s*[\"']{rule}[\"']\s*,\s*" + counts, line):
-                    if all(int(c) == 0 for c in re.findall(r"\d+", m.group(1))):
-                        continue
-                    if re.search(r"where\s*=\s*\{[^}]*[\"']stamp[\"']", _call(lines, i, m.start())):
-                        continue
-                    findings.append(f"{_rel(path)}:{i + 1}: a shipped arm declares `{rule}`: a stack frame or a "
-                            f"spill in a shipped "
-                                    f"function is refused, not declared (docs/rules/kernels/linting.md)")
+            for m in re.finditer(r"\ballow\(", line):
+                call = _call(lines, i, m.end() - 1)
+                stated = re.match(r"\(\s*[\"'](\w+)[\"']\s*,\s*(\d+)", call)
+                if not stated or stated.group(1) not in LOCAL_MEMORY_RULES or int(stated.group(2)) == 0:
+                    continue
+                if re.search(r"where\s*=\s*\{[^}]*[\"']stamp[\"']", call):
+                    continue
+                findings.append(f"{_rel(path)}:{i + 1}: a shipped arm allows `{stated.group(1)}`: a stack frame or a spill "
+                                f"in a shipped function is refused, not declared (docs/rules/kernels/linting.md)")
     return findings
 
 
@@ -621,17 +610,32 @@ inline bool exact(const D& d) { return d.cc.lo == 900; }
 inline bool wide(const Card& card) { return card.cc >= 90; }
 """),
     "shipped_arm_keeps_local_memory": (
-        "arms.bzl",
-        """CARRY_DECLARATIONS = [
-    arm_declaration("register_spill", 1, _SPILL, arch = "sm_90a"),
-] + _by_depth("stack_memory", (8, 8, 16, 104), _SPILL, 0) + _by_arm("stack_memory", {(3, 64, 1): 24,
-    (4, 64, 1): 32}, _SPILL)
-""", 3, """CARRY_DECLARATIONS = [
-    arm_declaration("loop_convergence", 188, _LOOPS, arch = "sm_90a"),
-    arm_declaration("stack_memory", 0, "tightened", arch = "sm_90a"),
-    arm_declaration("stack_memory", 224, _STATE,
-                    where = {"stamp": [1]}, arch = "sm_90a"),
-]
+        "BUILD.bazel",
+        """kernel_checks(
+    allow = [
+        allow("register_spill", 1, _SPILL, arch = "sm_90a"),
+        allow(
+            "stack_memory",
+            104,
+            _SPILL,
+        ),
+        allow("local_memory_used", 32, _SPILL, where = {"levels": [4]}),
+    ],
+    kernel = "carry",
+)
+""", 3, """kernel_checks(
+    allow = [
+        allow("loop_convergence", 188, _LOOPS, arch = "sm_90a"),
+        allow("stack_memory", 0, "tightened", arch = "sm_90a"),
+        allow(
+            "stack_memory",
+            224,
+            _STATE,
+            where = {"stamp": [1]},
+        ),
+    ],
+    kernel = "carry",
+)
 """),
 }
 

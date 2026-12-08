@@ -60,7 +60,7 @@ placed past the edge that ends the last read.
 
 A warpgroup that issues its steps, commits and at once waits (`wgmma.wait_group 0`) idles its warps for the steps'
 whole run and the tensor pipe for the rest of the window. Work that reads none of the group's accumulators -- the next
-window's fill, a copy's issue, an arrival -- goes between the issue and the wait. The SASS gate's `wait_after_issue`
+window's fill, a copy's issue, an arrival -- goes between the issue and the wait. A kernel's `:check`'s `wait_after_issue`
 counts a `WARPGROUP.DEPBAR` leaving no group in flight whose nearest `HGMMA` is followed by no work of substance (a
 load or store, an asynchronous issue, a barrier arrival); a wait kept straight after its issue is declared with its
 reason.

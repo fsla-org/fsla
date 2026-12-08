@@ -16,7 +16,7 @@ bazel run @warpline//:checker_cli -- census "$PWD"/.bazel/bin/fsla_cu13/sass_gat
 ```
 
 The census is warpline's VIEW of the graph's static manifests (`warpline census`, warpline's docs/guides/checking.md#the-census):
-the SASS gate's own reading of the binary, with the spill bytes of the build's `ptxas -v` reports -- one compile, one reading,
+warpline's own reading of the binary, as each kernel's `:check` reads its units, with the spill bytes of the build's `ptxas -v` reports -- one compile, one reading,
 never a recompile with a flag list of its own. Per kernel it prints the instantiations, their registers, the register-side CTAs
 an SM (on the card's facts, at the CTA's threads), the spill stores and loads, and the local accesses inside a loop; the scope is
 the build's parameters (`--//:archs` and `--//:contract`), so an iteration build's census is the measurement of its subset. The
@@ -25,7 +25,7 @@ A spill is admissible when it is priced and worse than every alternative in hand
 makes it a number to read, and a change that moves one is read in the census before and after.
 
 It exits 1 on one thing, a launch bound the assembler discarded: `ptxas` reported *"Value of threads per SM … is out of
-range"* (the checker counts it under `launch_bound_discarded`, which the SASS gate refuses too), so that entry compiled
+range"* (the checker counts it under `launch_bound_discarded`, which a kernel's `:check` refuses too), so that entry compiled
 with no launch bound at all and the assembler was free to spend registers as it liked, whatever its spill count.
 
 <a id="the-same-code"></a>
