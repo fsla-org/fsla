@@ -28,14 +28,14 @@ def cpu_test(name, data, repos = {}, **kwargs):
         **kwargs
     )
 
-def device_test(name, file, data, **kwargs):
-    """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`."""
+def device_test(name, file, data, timeout = "moderate", **kwargs):
+    """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about three times its
+    file's measured run on an H100 (a file's default: 11 s, 2026-11-30, with the solve's check on the producer's floor cell: its host model ~25 s on
+    this box's CPU, unmeasured on the H100's host) or more."""
     pytest_tier(
         name = name,
         size = "large",
-        #: about three times its measured run on an H100 (11 s, 2026-11-30) with the solve's check on the producer's floor cell (its host model ~25 s on this
-        #: box's CPU, unmeasured on the H100's host) or more
-        timeout = "moderate",
+        timeout = timeout,
         tests = ["tests/unit/%s.py" % file],
         marks = "cuda",
         needs = DEVICE_NEEDS,
