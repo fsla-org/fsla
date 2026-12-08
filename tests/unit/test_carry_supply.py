@@ -106,7 +106,7 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         word_at = index_at + SLOT * 2
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
                            stride=stride, tiles=tiles, lines=lines, routing_at=routing_at, scales_at=scales_at,
-                           index_at=index_at, word_at=word_at, slot_bytes=-(-(word_at + 16) // 128) * 128)
+                           index_at=index_at, word_at=word_at, slot_bytes=-(-(word_at + 128) // 128) * 128)
     return sides, split, half
 
 

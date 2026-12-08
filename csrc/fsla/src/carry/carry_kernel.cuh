@@ -48,8 +48,8 @@ inline constexpr int kMostDepth = 16;
 inline constexpr int kLineBytes = 16, kRowTokens = 64, kPlaneBytes = kSlotTokens * kLineBytes;
 
 //: A SLOT'S WORD, beside its copies: its listed count, its tile's place among the box's tiles of its side, and its flags
-//: FIXED by the word's three fields and its line: 16 bytes
-inline constexpr int kWordBytes = 16;
+//: FIXED by the warp: a slot's word is a line a lane stores a field of, 4 bytes a lane (its three fields the first three lanes')
+inline constexpr int kWordBytes = 128;
 //: FIXED by the step's widest swizzle: a slot is whole 128-byte lines
 inline constexpr int kSlotGrain = 128;
 inline constexpr std::uint32_t kTileEnds = 1u, kWindowEnds = 2u;
@@ -191,8 +191,8 @@ struct alignas(64) TableRow {
 };
 
 //: a slot's job, the helper's: the slot, its tile's row, its count, its window, its flags
-struct alignas(32) JobCell {
-  std::uint32_t words[8];
+struct alignas(128) JobCell {
+  std::uint32_t words[kLanes];
 };
 
 template <int WINDOW>
@@ -724,15 +724,20 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
   step<STAMP>(stamps, sites::kD7, stamped);
   //: @region supply.close.word
   const SmemAddr word = slot + fact(facts, fact_at::kWordAt);
-  ops::store_shared_u32_if(word, static_cast<std::uint32_t>(count), lane == 0);
-  ops::store_shared_u32_if(word + 4, tile, lane == 0);
-  ops::store_shared_u32_if(word + 8, flags, lane == 0);
+  //: a lane a field, one store a line: no store is predicated on its lane (a predicated store is a branch and a join a slot)
+  const std::uint32_t counted = static_cast<std::uint32_t>(count);
+  ops::store_shared_u32(word + static_cast<SmemAddr>(lane * 4), lane == 0   ? counted
+                                                                : lane == 1 ? tile
+                                                                : lane == 2 ? flags
+                                                                            : 0u);
   //: THE SLOT'S JOB, the helper's: the slot, its tile's row, its count, its window and its flags, posted behind the indices
-  ops::store_shared_u32_if(job, static_cast<std::uint32_t>(slot), lane == 0);
-  ops::store_shared_u32_if(job + 4, static_cast<std::uint32_t>(row), lane == 0);
-  ops::store_shared_u32_if(job + 8, static_cast<std::uint32_t>(count), lane == 0);
-  ops::store_shared_u32_if(job + 12, window, lane == 0);
-  ops::store_shared_u32_if(job + 16, flags, lane == 0);
+  ops::store_shared_u32(job + static_cast<SmemAddr>(lane * 4),
+                        lane == 0   ? static_cast<std::uint32_t>(slot)
+                        : lane == 1 ? static_cast<std::uint32_t>(row)
+                        : lane == 2 ? counted
+                        : lane == 3 ? window
+                        : lane == 4 ? flags
+                                    : 0u);
   ops::publish_fence();
   ops::mbar_arrive(posted_edge(bars, ring, place.slot));
   phase<STAMP>(stamps, sites::kClose, stamped);
