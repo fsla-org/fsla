@@ -41,7 +41,26 @@ them, the next step's coefficients expanded into the second A buffer while this 
 lines into the box's accumulators. A slot is a tenant the copies write and the steps read: its completion edge is its
 barrier and its release edge the step's commit that last reads it. <a id="ring-depth"></a>A ring's depth is the stages its
 named tile holds of what the CTA's budget leaves after the image and the tables, never a literal
-([pipelines](../../rules/kernels/pipelines.md#depth)). <a id="self-pipelined"></a>THE TWO FOLD WARPGROUPS DO NOT TAKE TURNS on the
+([pipelines](../../rules/kernels/pipelines.md#depth)). <a id="rings"></a>THE RINGS ARE A RING A CONSUMER, a supply warp each: the readout's one ring
+always; the folds' two rings where the fold tile is one M block (the warpgroups alternate the tiles), one ring both warpgroups read
+where it is two M blocks or more (the same list and value lines, landed once) -- a uniform switch a call on the plan's tile.
+<a id="shared-memory"></a>THE CTA'S SHARED MEMORY: the launch reserves the card's whole budget a CTA, and the kernel lays it out. Every
+tenant but the rings is a named tile of a fixed size the arm decides (its levels, its channel share, the window) at a constant offset:
+
+| tenant | writer | reader | size |
+|---|---|---|---|
+| the barriers | the entry | every role | a full and an empty edge a slot, an edge a list buffer |
+| the rings' facts | one warp at the entry | the supply | a block a ring |
+| the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
+| the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
+| the list buffers | the supply | the supply | two a ring, each ONE read head's list of a (tile, window): a window's tokens, 2 bytes each |
+| the staged range words | the supply | the supply | a read head's words of a (tile, window) a masked level |
+
+THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
+digits of its side's tile on a level, its scales, its word), and a ring holds as many slots as fit, up to its barriers' sixteen. A plan
+whose slots leave a ring ONE slot is served: the ring works without overlap, and the planning launch prices that, so it is taken only where
+nothing deeper fits. No role needs two slots of one ring at once: a role takes its next slot where it is ready and never waits for it while
+holding another. <a id="self-pipelined"></a>THE TWO FOLD WARPGROUPS DO NOT TAKE TURNS on the
 tensor pipe: each warp pipelines itself, its next operands preloaded while its steps run.
 
 <a id="budget"></a>THE INSTRUCTION COUNTS are each component's SASS instructions in each arm's kernel by warpline's classes, read from the shipped
@@ -120,6 +139,12 @@ preloading it snext operand instead o actual ping pong"; (2026-11-25) "Obviously
 why publish has to order the smem state in a different orientation than the registers"; (2026-11-15) "we want to hit the
 floor of the current design's hardware when perfectly overlapped, as close as possible"; (2026-11-23) "if we run into
 that you need to stop nad let me know before doing it".
+
+Blake (2026-12-07), on the rings: "i think the important thing is the supply does not bind and the fold and readout groups are not blocked";
+asked "Does one ring per consumer, with a supply warp each, match how you picture it?": "yes". (2026-12-08), on the shared memory: "the compile
+time memory thing is just about compile time allocation, that doesnt mean you cant runtime address in that allocaitron"; "ok so basically the
+slots take the remainder of memory and at runtime we fit as much as we can into them"; on a ring of one slot, "if literally nothing fits except
+those that have one we should support it".
 
 Blake (2026-11-22): "many of the featurers you list i feel we plan to use or absolutely should be using, like wait group N, l2
 management, Programmatic dependent launch"; (2026-11-25) "Should we pre allocate the accumulator registers before

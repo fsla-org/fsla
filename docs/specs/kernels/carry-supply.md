@@ -8,7 +8,7 @@ applies-to:
 
 A carry CTA makes everything it uses, on both sides -- its tiles' token lists, its value lines and its coefficients'
 inputs -- from the bundle's planes and the planning launch's range words. THE SUPPLY does only the major loop's
-bookkeeping: the range words ANDed a tile, the live tokens compacted into each (tile, window)'s list, and EVERY
+bookkeeping: the range words ANDed a tile, the live tokens compacted into each (tile, window)'s list -- <a id="list-unit"></a>ONE READ HEAD'S LIST AT A TIME, so a list buffer is a window's tokens whatever the call's read heads ([shared memory](carry.md#shared-memory)) -- and EVERY
 ASYNCHRONOUS COPY, each step's operands landed in list order into ring slots: the value lines (the fold's B) and <a id="raw-bytes"></a>the RAW
 routing bytes (both sides' A) and the write side's scales, staged once in shared memory, which the consumers' warps read and expand there.
 It builds no coefficient and holds no accumulator; no expanded coefficient touches shared memory. THE CONSUMERS HOLD NO
