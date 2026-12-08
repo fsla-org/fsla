@@ -401,6 +401,9 @@ struct Staged {
 //: CTA of the kernel holds, so the writers' layout counts them too, and both roles' parts start at the same byte of what the launch reserves
 struct Sums;
 struct Densities;
+//: RUN-TIME TILE Table: TENANTS the search's arrays (the work sums, the factors, the codes' entries and items, the boxes' words, then the chunks' room), laid out
+//: by `layout_of` at the offsets `Sizes` holds; DECIDED BY the call's codes and boxes, known on the device, and the bytes the launch reserves; NOT COMPILE TIME
+//: BECAUSE each array is sized by the call's code count and box count, so only the tile's allocation, the bytes of shared memory left, is fixed
 struct Table;
 struct Stage;
 template <class Bt, class Part>
