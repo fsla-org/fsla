@@ -3,7 +3,7 @@ id: kernels/memory-layout
 rule: Every shared-memory buffer has a named layout whose swizzle is derived from its writers and readers, with a round-trip test; it is conflict-free by construction, and data stays in registers unless something stages it.
 applies-to:
   - "csrc/fsla/src/**"
-enforced-by: //:named_tiles (a byte tile reinterpreted per role, a tile carved at hand offsets), //:ratchet_gate_gaps (tile_carved_at_run_time: a byte tile handed to a helper or offset by arithmetic), //:ratchet_coverage (`layout`: each kernel's swizzle round-trip test, or its reason); review: that a swizzle is derived from its writers and readers, that a layout's access table is conflict-free by construction (held by review: no tool counts it), and the declared tenants and hand-off barriers of the allocation-not-use ruling (no text names them mechanically)
+enforced-by: //:named_tiles (a byte tile reinterpreted per role, a tile carved at hand offsets), //:ratchet_gate_gaps (tile_carved_at_run_time: a byte tile handed to a helper or offset by arithmetic, or held by a name and offset by a run-time amount or handed to a function that does), //:ratchet_coverage (`layout`: each kernel's swizzle round-trip test, or its reason); review: that a swizzle is derived from its writers and readers, that a layout's access table is conflict-free by construction (held by review: no tool counts it), and the declared tenants and hand-off barriers of the allocation-not-use ruling (no text names them mechanically)
 guide: docs/guides/memory-layout.md
 ---
 A conflict a layout keeps on purpose is named in the kernel's spec with its cost.
