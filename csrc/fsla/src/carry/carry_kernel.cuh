@@ -486,15 +486,31 @@ __device__ __forceinline__ void stage_words(const Args& a, SmemAddr facts, SmemA
   ops::mbar_arrive_landed(edge);
 }
 
+//: A (TILE, WINDOW)'S RANGE WORDS INTO REGISTERS (the write side's: one head, a word a masked level a lane; an unmasked level's is all ones): asked a
+//: tile ahead of the tile's list, as the staged ones are, with no copy, no landing edge and no wait -- the load is waited where the list first uses it
+template <int LEVELS, int WINDOW>
+__device__ __forceinline__ void load_words(const Args& a, SmemAddr row, std::uint32_t window_words,
+                                           int lane, std::uint32_t* out) {
+#pragma unroll
+  for (int l = 0; l < LEVELS; ++l) {
+    out[l] = 0xFFFFFFFFu;
+    if (a.region[kPlanWrite * kCarryMaxLevels + l] >= 0) {
+      const uint2 at = ops::load_shared_u64(row + static_cast<SmemAddr>(l * 8));
+      out[l] = ops::load_global_u32(reinterpret_cast<const std::uint32_t*>(
+          (static_cast<std::uint64_t>(at.y) << 32 | at.x) + window_words + lane * 4));
+    }
+  }
+}
+
 //: @region supply.list
-//: A (TILE, WINDOW)'S LIST from its staged range words: each lane a token word of the window, the side's masked levels' words ANDed (a dense level-side
+//: A (TILE, WINDOW)'S LIST from its range words (the read side's staged in `buffer`, the write side's in the registers `words`): each lane a token word of the window, the side's masked levels' words ANDed (a dense level-side
 //: has none), a token past the call's last dead; the live tokens compacted into `list` in order, a lane storing a token of its word at the token's rank,
 //: a trip a token of the fullest word (docs/specs/kernels/carry-supply.md). The read side lists its `read_heads` heads' readers head-major, a reader
 //: `g WINDOW + token`. Returns the listed count.
 template <int SIDE, int LEVELS, int WINDOW, int STAMP>
-__device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, std::uint32_t in_call,
-                                         int lane, SmemAddr list, Stamps<STAMP>& stamps,
-                                         bool stamped) {
+__device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, const std::uint32_t* words,
+                                         std::uint32_t in_call, int lane, SmemAddr list,
+                                         Stamps<STAMP>& stamps, bool stamped) {
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
   int listed = 0;
 #pragma unroll 1
@@ -502,7 +518,9 @@ __device__ __forceinline__ int list_tile(const Args& a, SmemAddr buffer, std::ui
     std::uint32_t live = in_call;
 #pragma unroll
     for (int l = 0; l < LEVELS; ++l) {
-      if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
+      if constexpr (SIDE == kPlanWrite) {
+        live &= words[l];
+      } else if (a.region[SIDE * kCarryMaxLevels + l] >= 0) {
         live &= ops::load_shared_u32(
             buffer + static_cast<SmemAddr>(((l * group + h) * kLanes + lane) * 4));
       }
@@ -749,8 +767,16 @@ __device__ inline void list_ring(const Args& a, SmemAddr facts, int ring, int la
   const std::int64_t tokens = a.tokens;
   //: THE STAGED WORDS run a tile ahead: tile `n` of the call's (window, tile)s in order is staged into buffer `n % 2` while tile `n - 1` is listed
   int staging = 0, entry = 0;
-  if (tiles > 0 && windows > 0)
-    stage_words<SIDE, LEVELS, WINDOW>(a, facts, table, 0u, lane, staged, words_edge(bars, ring, 0));
+  //: the write side's words are registers: the tile's now, the next tile's asked ahead
+  std::uint32_t words[LEVELS], ahead[LEVELS];
+  if (tiles > 0 && windows > 0) {
+    if constexpr (SIDE == kPlanWrite) {
+      load_words<LEVELS, WINDOW>(a, table, 0u, lane, ahead);
+    } else {
+      stage_words<SIDE, LEVELS, WINDOW>(a, facts, table, 0u, lane, staged,
+                                        words_edge(bars, ring, 0));
+    }
+  }
 #pragma unroll 1
   for (int window = 0; window < windows; ++window) {
     const std::int64_t left = tokens - (static_cast<std::int64_t>(window) * WINDOW + lane * 32);
@@ -769,16 +795,28 @@ __device__ inline void list_ring(const Args& a, SmemAddr facts, int ring, int la
                   next_window = k + 1 < tiles ? window : window + 1;
         const int now = staging & 1, round = staging >> 1;
         ++staging;
-        if (next_window < windows) {
-          const int then = staging & 1;
-          stage_words<SIDE, LEVELS, WINDOW>(
-              a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
-              static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u, lane,
-              staged + static_cast<SmemAddr>(then) * words_bytes, words_edge(bars, ring, then));
+        if constexpr (SIDE == kPlanWrite) {
+#pragma unroll
+          for (int l = 0; l < LEVELS; ++l) words[l] = ahead[l];
+          if (next_window < windows) {
+            load_words<LEVELS, WINDOW>(a, table + static_cast<SmemAddr>(next_k * kRowBytes),
+                                       static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u,
+                                       lane, ahead);
+          }
+          step<STAMP>(stamps, sites::kD1, stamped);
+          step<STAMP>(stamps, sites::kD2, stamped);
+        } else {
+          if (next_window < windows) {
+            const int then = staging & 1;
+            stage_words<SIDE, LEVELS, WINDOW>(
+                a, facts, table + static_cast<SmemAddr>(next_k * kRowBytes),
+                static_cast<std::uint32_t>(next_window) * (WINDOW / 32) * 4u, lane,
+                staged + static_cast<SmemAddr>(then) * words_bytes, words_edge(bars, ring, then));
+          }
+          step<STAMP>(stamps, sites::kD1, stamped);
+          ops::mbar_wait_suspended(words_edge(bars, ring, now), round & 1);
+          step<STAMP>(stamps, sites::kD2, stamped);
         }
-        step<STAMP>(stamps, sites::kD1, stamped);
-        ops::mbar_wait_suspended(words_edge(bars, ring, now), round & 1);
-        step<STAMP>(stamps, sites::kD2, stamped);
         //: the entry this tile lists into: the one after the held one, free once its copier released its last use
         const int at = entry + (held ? 1 : 0);
         const SmemAddr to = lists + static_cast<SmemAddr>(at % kListDepth) * entry_bytes;
@@ -787,7 +825,7 @@ __device__ inline void list_ring(const Args& a, SmemAddr facts, int ring, int la
                                    (at / kListDepth - 1) & 1);
         }
         const int listed = list_tile<SIDE, LEVELS, WINDOW, STAMP>(
-            a, staged + static_cast<SmemAddr>(now) * words_bytes, in_call, lane,
+            a, staged + static_cast<SmemAddr>(now) * words_bytes, words, in_call, lane,
             to + static_cast<SmemAddr>(kListHead), stamps, stamped);
         phase<STAMP>(stamps, sites::kList, stamped);
         if (listed == 0) continue;
@@ -993,12 +1031,13 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   //: THE ROLES, each its registers and then its body, nothing shared between them
   if (warp >= kSecondWarp) {
     ops::registers_down<kCopyRegisters>();
-    const int ring = (warp - kSecondWarp) % kSideRings;
+    //: EXPERIMENT (the sub-cores: a warp issues on sub-core `warp % 4`): a ring's lister and its copiers each on a sub-core of their own
+    const int ring = (warp - kSecondWarp + (warp - kSecondWarp) / kSideRings + 1) % kSideRings;
     further_copier<1, LEVELS, SHARE, WINDOW, STAMP>(
         a, facts_of(room, ring), ring, (warp - kSecondWarp) / kSideRings + 1, lane, bars, stamps);
   } else if (warp >= kCopyWarp) {
     ops::registers_down<kCopyRegisters>();
-    const int ring = warp - kCopyWarp;
+    const int ring = (warp - kCopyWarp + 2) % kRings;  // EXPERIMENT: off its lister's sub-core
     if (ring >= kSideRings) {
       copy_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP, 0, 1>(a, facts_of(room, ring), ring, lane,
                                                                bars, stamps);
