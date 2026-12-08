@@ -17,8 +17,8 @@ write and read are the dev config ([dev_config.md](dev_config.md)).
 **This tree's part** is its declaration, `.github/machine.json`, which the commands read: the tracked hooks' directory
 (`tools/git-hooks`: each checkout's `core.hooksPath` and its pre-commit hook, which runs the content checks -- the gate is
 `bazel test --config=gate //...`), the developer's pinned tools (Nsight Systems), the toolkit the graph fetches (`@cuda_tools`: `check`
-holds its nvcc to fsla-devtools' `pins/cuda_toolkit_pin.json`; Nsight Compute is the graph's, `@nsight_compute`, which a kernel's `:inspect`
-is handed), where the build leaves its output (`.bazel/bin`, whose `fsla_cu13` a checkout's venv finds) and the packages the venv must
+holds its nvcc to fsla-devtools' `pins/cuda_toolkit_pin.json`; Nsight Compute is warpline's, which a kernel's `:inspect`
+session runs by default), where the build leaves its output (`.bazel/bin`, whose `fsla_cu13` a checkout's venv finds) and the packages the venv must
 import (`fsla` from the checkout, `torch` from the graph's environment). `//:dev_env` is a `tool_run` of fsla-devtools'
 `fsla_devtools.machine` module, handed the checkout, the environment and its interpreter and uv.
 

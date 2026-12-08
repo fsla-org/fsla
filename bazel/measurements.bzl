@@ -37,8 +37,6 @@ INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
 PLAIN_PROFILE = "SourceCounters,WarpStateStats,PmSampling,clock-control=none"
 #: what the coarse session's profile collects: its time-sampled series, overlaid with the plain one's
 SAMPLED = "PmSampling,clock-control=none"
-#: the pinned profiler, a profiled session's
-NCU = ["@nsight_compute//:files", "@nsight_compute//:ncu"]
 #: the library every measurement runs, the output that exists only where each of its checks held (a stored time requires it:
 #: `:time.store` is refused for a library a check refuses), and the toolkit warpline lists it with (`warpline_listing`)
 LIBRARY = "//:library"
@@ -110,7 +108,6 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             kernel = kernel.replace("@stamp@", "0"),
             launch = 0,
             library = LIBRARY,
-            ncu = NCU,
             needs = INSPECT_NEEDS + locked,
             plain = True,
             profile = [PLAIN_PROFILE],
@@ -122,7 +119,6 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             name = "inspect%s.coarse" % suffix,
             entry = ":entry_stamped",
             kernel = kernel.replace("@stamp@", "1"),
-            ncu = NCU,
             needs = INSPECT_NEEDS + locked,
             profile = [SAMPLED],
             stamps = True,
