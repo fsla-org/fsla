@@ -617,6 +617,7 @@ __device__ __forceinline__ void issue_routing(SmemAddr facts, SmemAddr row, Smem
       ops::load_shared_u16(tokens + static_cast<SmemAddr>((kLanes + lane) * 2))};
   const bool live[2] = {lane < count, kLanes + lane < count};
   SmemAddr to = slot + fact(facts, fact_at::kRoutingAt) + static_cast<SmemAddr>(lane * kLineBytes);
+
 #pragma unroll
   for (int l = 0; l < LEVELS; ++l) {
     //: THE ROUTING LINES, a plane a 16-digit block under the tile on the level: a token's line is its row tile's, at its place in the tile
@@ -638,6 +639,7 @@ __device__ __forceinline__ void issue_routing(SmemAddr facts, SmemAddr row, Smem
       at[half] = (listed[half] / WINDOW) * head_bytes + (token / kRowTokens) * tile_bytes
                  + (token % kRowTokens) * kLineBytes;
     }
+
     //: the two tokens' first lines formed once a level; two planes a trip, their four copies back to back at constant displacements, the sources
     //: and the place advanced once a trip; an odd last plane after the loop. No plane past the level's last is issued: a copy switched off by its
     //: size still zero-fills its place
