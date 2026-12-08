@@ -28,7 +28,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "kernel_time_floor")
+load("//bazel:floor.bzl", "CARD", "kernel_time_floor")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
@@ -139,6 +139,8 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             library = LIBRARY,
             needs = INSPECT_NEEDS + locked,
             profile = [COUNTERS],
+            #: the run's floor: what the launch executed, priced at the card's best rates (warpline's, in the run manifest)
+            rates = CARD,
             reps = counter_reps,
             #: the kernel's regions are the `@region` markers of the sources its line info names: warpline finds them
             sources = SOURCES,
