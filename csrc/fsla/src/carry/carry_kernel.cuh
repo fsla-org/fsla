@@ -175,6 +175,8 @@ struct alignas(128) JobCell {
 template <int WINDOW>
 struct alignas(128) ListBuffer {
   std::uint16_t tokens[kSlotTokens + WINDOW];
+  //: a lane's own place for a store of no token, a word a lane (the dead lanes meet on no bank): the list's stores are never predicated
+  std::uint16_t dead[2 * kLanes];
 };
 
 //: RUN-TIME TILE Slots: TENANTS the rings' slots, a ring after a ring, each slot its value lines, routing planes, scales or reader indices and word;
@@ -497,8 +499,8 @@ __device__ __forceinline__ void load_words(const Args& a, SmemAddr facts, SmemAd
 //: rank, a trip four tokens of the fullest word (docs/specs/kernels/carry-supply.md#list-unit). A reader is `head WINDOW + token`. Returns the count.
 template <int SIDE, int LEVELS, int WINDOW, int STAMP>
 __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32_t in_call,
-                                         int head, int lane, SmemAddr list, Stamps<STAMP>& stamps,
-                                         bool stamped) {
+                                         int head, int lane, SmemAddr list, SmemAddr dead,
+                                         Stamps<STAMP>& stamps, bool stamped) {
   std::uint32_t live = in_call;
 #pragma unroll
   for (int l = 0; l < LEVELS; ++l) live &= words[l];
@@ -511,7 +513,7 @@ __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32
   step<STAMP>(stamps, sites::kD3, stamped);
 
   //: @region supply.list.stores
-  //: the four formed, each in its own register, then their stores back to back at constant displacements, the place advanced once a trip
+  //: the four formed, each in its own register, then their stores back to back, the place advanced once a trip
   constexpr int kStores = 4;
 #pragma unroll 1
   for (int k = 0; k < most; k += kStores) {
@@ -523,10 +525,15 @@ __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32
     live &= live - 1u;
     const std::uint32_t fourth = token + static_cast<std::uint32_t>(ops::first_set(live));
     live &= live - 1u;
-    ops::store_shared_u16_if(ops::after_values(at, second, third, fourth), first, k < count);
-    ops::store_shared_u16_if(at + static_cast<SmemAddr>(2), second, k + 1 < count);
-    ops::store_shared_u16_if(at + static_cast<SmemAddr>(4), third, k + 2 < count);
-    ops::store_shared_u16_if(at + static_cast<SmemAddr>(6), fourth, k + 3 < count);
+    //: a lane past its count stores to its own dead place: no store is predicated (a predicated store is a branch and a join a trip)
+    ops::store_shared_u16(k < count ? ops::after_values(at, second, third, fourth) : dead,
+                          static_cast<std::uint16_t>(first));
+    ops::store_shared_u16(k + 1 < count ? at + static_cast<SmemAddr>(2) : dead,
+                          static_cast<std::uint16_t>(second));
+    ops::store_shared_u16(k + 2 < count ? at + static_cast<SmemAddr>(4) : dead,
+                          static_cast<std::uint16_t>(third));
+    ops::store_shared_u16(k + 3 < count ? at + static_cast<SmemAddr>(6) : dead,
+                          static_cast<std::uint16_t>(fourth));
     at += kStores * 2;
   }
   return static_cast<int>(ops::lane_sum(static_cast<std::uint32_t>(count)));
@@ -789,6 +796,7 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
   ops::warp_sync();
   const int depth = c.depth;
   const SmemAddr lists = shared.lists + static_cast<SmemAddr>(ring * sizeof(ListBuffer<WINDOW>));
+  const SmemAddr dead = lists + static_cast<SmemAddr>((kSlotTokens + WINDOW) * 2 + lane * 4);
   const int ring_at = ring_place(c, ring), windows = a.windows;
   //: THE LEVELS' SOURCES at the call's first window, read from the ring's facts once
   Sources<LEVELS> sources;
@@ -841,7 +849,7 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
         step<STAMP>(stamps, sites::kD1, stamped);
         step<STAMP>(stamps, sites::kD2, stamped);
         const int listed = list_head<SIDE, LEVELS, WINDOW, STAMP>(
-            words, in_call, head, lane, lists + static_cast<SmemAddr>(pending * 2), stamps,
+            words, in_call, head, lane, lists + static_cast<SmemAddr>(pending * 2), dead, stamps,
             stamped);
         phase<STAMP>(stamps, sites::kList, stamped);
         if (listed == 0) continue;

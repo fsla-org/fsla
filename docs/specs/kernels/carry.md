@@ -53,7 +53,7 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | the rings' facts | one warp at the entry | the supply | a block a ring |
 | the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
-| the list buffers | the supply | the supply | one a ring: the listed tokens not yet in a slot (a slot's at most) and, behind them, ONE read head's list of a (tile, window), a window's tokens; 2 bytes each |
+| the list buffers | the supply | the supply | one a ring: the listed tokens not yet in a slot (a slot's at most) and, behind them, ONE read head's list of a (tile, window), a window's tokens, 2 bytes each; and a line of dead places, a word a lane, where a lane with no token left stores (no list store is predicated) |
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
 digits of its side's tile on a level, its scales, its word), and a ring holds as many slots as fit, up to its barriers' sixteen. A plan

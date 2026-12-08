@@ -27,8 +27,9 @@ is read at the caller's stride `d_v` ([true d_v](../interface/two-contracts.md#t
 `d_v` is never copied, its zeros the slot's from the CTA's start.
 
 THE TOKEN LIST'S STORES are the one store whose places the data picks: each lane stores a token of its mask word at the
-token's rank, a trip a token of the fullest word, so at worst 16 lanes meet on a bank. Blake accepts this conflict; its
-conflict-free forms cost more instructions.
+token's rank, a trip four tokens of the fullest word, so at worst 16 lanes meet on a bank. Blake accepts this conflict; its
+conflict-free forms cost more instructions. A lane with no token left in a trip stores to its own dead place in the list buffer, a word a
+lane, so no list store is predicated: a predicated store compiles to a branch and a join.
 
 ## Why
 
