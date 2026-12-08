@@ -42,7 +42,7 @@ def test_a_floor_pointer_is_a_kernels_floor_next_to_it():
 
 def test_the_obligations_are_the_macros_parameters_and_every_kernel_declares_each():
     wanted = coverage.obligations()
-    assert wanted[:3] == ("oracle", "sanitizer", "budget") and "floor" in wanted
+    assert wanted[:3] == ("oracle", "sanitizer", "phases") and "floor" in wanted
     for name, (entry, at) in coverage.declarations().items():
         assert set(entry) == set(wanted), (name, at)
 
@@ -67,9 +67,9 @@ def _declared(monkeypatch, kernel: str, **entries) -> None:
 
 def test_an_owed_obligation_is_backlog_and_not_a_finding(monkeypatch):
     assert not any("owes" in f for f in coverage.findings())
-    _declared(monkeypatch, "sm_clock_kernel", budget={"owed": "a budget not yet read"})
+    _declared(monkeypatch, "sm_clock_kernel", phases={"owed": "a ledger not yet read"})
     assert not any("owes" in f for f in coverage.findings())
-    assert any("budget" in line for line in coverage.owed())
+    assert any("phases" in line for line in coverage.owed())
 
 
 def test_the_static_manifest_and_the_stamps_are_never_owed():
@@ -134,9 +134,6 @@ def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding():
     assert coverage._check("sm_clock_kernel", "sanitizer", {"owed": "later"}, "at", "common") == []
     assert coverage._check("carry_plan_kernel", "sanitizer", "//csrc/fsla/src/carry_plan:sanitize", "at") == []
     assert coverage._check("sm_clock_kernel", "sanitizer", "//csrc/fsla/src/common:sanitize", "at") != []
-    #: tools/budgets/produce.json exists
-    assert coverage._check("produce_kernel", "budget", {"owed": "later"}, "at", "produce") != []
-    assert coverage._check("intra_kernel", "budget", {"owed": "later"}, "at", "intra") == []
     #: test_carry_plan.py exists
     assert coverage._check("carry_plan_kernel", "unit", {"owed": "later"}, "at", "carry_plan") != []
     assert coverage._check("sm_clock_kernel", "unit", {"owed": "later"}, "at", "common") == []

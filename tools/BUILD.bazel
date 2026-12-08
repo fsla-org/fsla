@@ -8,7 +8,6 @@ package(default_visibility = ["//visibility:public"])
 exports_files(glob([
     "*.py",
     "*.json",
-    "budgets/*.json",
 ]))
 
 #: the tools' Python and the lints', which the gates import

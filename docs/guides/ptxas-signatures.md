@@ -61,7 +61,7 @@ bounds once a declaration names one.
 - UNCOALESCED COPIES: a warp's copy tasks mapped so its lanes touch different rows make one request a copy; tasks are
   contiguous across a warp's lanes, read by `l1tex__t_requests` a sector.
 - ISSUE-BOUND STEPS: instructions executed an MMA above what the card's issue rate leaves beside its tensor pipe at the
-  design's warps a scheduler; the budget says which component.
+  design's warps a scheduler; the work function says which component.
 
 ## A branch inside a step
 

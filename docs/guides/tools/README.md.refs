@@ -1,7 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/record.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/budgets.md"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "1f13908ec1a240ee", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/building.md"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}

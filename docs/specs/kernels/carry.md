@@ -44,8 +44,8 @@ named tile holds of what the CTA's budget leaves after the image and the tables,
 ([pipelines](../../rules/kernels/pipelines.md#depth)). <a id="self-pipelined"></a>THE TWO FOLD WARPGROUPS DO NOT TAKE TURNS on the
 tensor pipe: each warp pipelines itself, its next operands preloaded while its steps run.
 
-<a id="budget"></a>THE BUDGET is each component's SASS instructions in each arm's kernel by warpline's classes, read from the shipped
-build, and who runs each line how often ([budgets](../../guides/budgets.md)). <a id="the-stamps"></a>THE STAMPS (docs/specs/measurement/stamps.md): in the stamped
+<a id="budget"></a>THE INSTRUCTION COUNTS are each component's SASS instructions in each arm's kernel by warpline's classes, read from the shipped
+build, and who runs each line how often ([floors](../../guides/floors.md#how-work-becomes-a-floor)). <a id="the-stamps"></a>THE STAMPS (docs/specs/measurement/stamps.md): in the stamped
 variant each warp stamps the CTA's prologue, its role's phase (`fold`, `read`, `supply`) after the plan is read and, inside the phase, in the call's
 middle eight windows (a record of every window is too heavy to store), a window at a time, its regions, waits and arrivals: a fold's setup, entry
 and exit, its wait at the image read, its publish, and a slot's wait at its full barrier and the slot; the readout's wait at the image ready, and a
@@ -55,7 +55,7 @@ tables' slack across the role's body and each group of stamps takes it back and 
 register at the folds' 184; a group the row has no room for is not stamped, the launch's end kept. The shipped build compiles no probe call
 (`FSLA_CARRY_STAMP`): even a call that does nothing moves ptxas's allocation. The sites, names and barriers are its stamps header's.
 
-<a id="platform-features"></a>THE PLATFORM'S STANDARD FEATURES are design lines, each priced in the budget: waits for fewer
+<a id="platform-features"></a>THE PLATFORM'S STANDARD FEATURES are design lines, each priced in the work function: waits for fewer
 groups (a wait_group of N above 0) so the next work overlaps the steps in flight; programmatic dependent launch
 across a call's chain of kernels. The copies carry no L2 policy: evict-first on a window's lines was measured to
 re-fetch from HBM the lines the window's later CTAs share.

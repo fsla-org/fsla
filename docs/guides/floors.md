@@ -9,7 +9,12 @@ which time, and the line. The pricing and the judging are warpline's (`warpline.
 
 - A kernel's WORK is declared by phase, each phase the whole launch's work on each stream: HBM bytes read and written,
   L2 bytes (each SM's own lines, or a table every CTA shares, by its footprint), shared-memory bytes, MMAs of a shape and
-  dtype, and warp instructions by class.
+  dtype, and warp instructions by class. The instructions are stated before the component is written, each component's
+  warp instructions a trip by class times its trips on the cell, and read after the build from the shipped SASS
+  (`bazel run @warpline//:cli -- manifest <binary> --text --kernel REGEX`): the planning launch's and the decode step's
+  are the tables beside their work functions (`measure/floors/carry_plan_instructions.json`,
+  `decode_step_instructions.json`). A kernel's regions (`:inspect`) are read against them
+  ([components](components.md#checking-it)).
 - The card's FACTS are warpline's, in their canonical units: an SM's own streams (tensor, issue, shared) a cycle an SM
   with no clock, the device's streams (HBM, L2) a nanosecond. A floor is therefore a function of the SM clock, and
   warpline.floor names the binding stream and the crossover clock where it changes; a stamped run records its effective
