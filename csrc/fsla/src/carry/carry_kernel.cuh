@@ -510,6 +510,36 @@ __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32
   return static_cast<int>(ops::lane_sum(static_cast<std::uint32_t>(count)));
 }
 
+//: @region supply.close.values
+//: A TRIP OF `ROUNDS` ROUNDS OF THE VALUE LINES from round `r`: the rounds' tokens read, their sources formed, each in its own registers, before the
+//: first copy of each four (no copy's source is rewritten behind it), then their copies back to back
+template <int ROUNDS, int SHARE>
+__device__ __forceinline__ void copy_values(const std::uint8_t* base, std::uint32_t stride,
+                                            SmemAddr from, SmemAddr even, SmemAddr odd, int r,
+                                            int first, int count, bool mine) {
+  constexpr int kPer = kLanes / (SHARE * 2 / kLineBytes);
+  std::uint32_t token[ROUNDS];
+#pragma unroll
+  for (int j = 0; j < ROUNDS; ++j) {
+    token[j] = ops::load_shared_u16(from + static_cast<SmemAddr>((r + j) * kPer * 2));
+  }
+  const void* source[ROUNDS];
+#pragma unroll
+  for (int j = 0; j < ROUNDS; ++j) source[j] = ops::gather_wide_here(base, token[j], stride);
+#pragma unroll
+  for (int j = 0; j < ROUNDS; ++j) {
+    const SmemAddr to =
+        (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2);
+    const int last = ROUNDS - 1;
+    const bool leads = j % 4 == 0 && j + 1 <= last;
+    ops::stage_tile_if(leads ? ops::after_formed(to, source[j + 1 <= last ? j + 1 : last],
+                                                 source[j + 2 <= last ? j + 2 : last],
+                                                 source[j + 3 <= last ? j + 3 : last])
+                             : to,
+                       source[j], mine && (r + j) * kPer + first < count);
+  }
+}
+
 //: @region supply.close
 //: ONE SLOT CLOSED: the ring's next slot waited empty (its consumers' releases of the round before), `count` listed tokens' operands issued into it in list
 //: order -- the value lines (the write side's: a lane a 16-byte piece, the row's pieces swizzled: piece `p` of row `i` at piece `p ^ (i % pieces)`, the
@@ -551,30 +581,22 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, int ring, SmemAddr ro
           + static_cast<SmemAddr>(first * SHARE * 2
                                   + ((piece ^ (first + kPer)) & (kPieces - 1)) * kLineBytes);
       const SmemAddr from = list + static_cast<SmemAddr>(first * 2);
-      //: the rounds the count needs, eight a trip: their tokens read, then their copies issued in fours, so no copy waits on the load before it
-      constexpr int kBatch = 8;
+      //: the rounds the count needs, eight a trip and then the four and the two that are left: a trip's tokens read, then its copies issued, so
+      //: no copy waits on the load before it and no round past the count is issued
       const int rounds = stepped / kPer;
+      int r = 0;
 #pragma unroll 1
-      for (int r = 0; r < rounds; r += kBatch) {
-        std::uint32_t token[kBatch];
-#pragma unroll
-        for (int j = 0; j < kBatch; ++j) {
-          token[j] = ops::load_shared_u16(from + static_cast<SmemAddr>((r + j) * kPer * 2));
-        }
-        //: the sources formed, each in its own registers, before the first copy of each four: no copy's source is rewritten behind it
-        const void* source[kBatch];
-#pragma unroll
-        for (int j = 0; j < kBatch; ++j) {
-          source[j] = ops::gather_wide_here(base, token[j], stride);
-        }
-#pragma unroll
-        for (int j = 0; j < kBatch; ++j) {
-          const SmemAddr to =
-              (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2);
-          ops::stage_tile_if(
-              j % 4 == 0 ? ops::after_formed(to, source[j + 1], source[j + 2], source[j + 3]) : to,
-              source[j], mine && (r + j) * kPer + first < count);
-        }
+      for (; r + 8 <= rounds; r += 8) {
+        copy_values<8, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+      }
+      if (r + 4 <= rounds) {
+        copy_values<4, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+        r += 4;
+      }
+      //: a round is 8 tokens at the 32-channel share, so a step of 16 tokens is two rounds there and four at 64
+      if constexpr (kPer == 8) {
+        if (r + 2 <= rounds)
+          copy_values<2, SHARE>(base, stride, from, even, odd, r, first, count, mine);
       }
     }
     step<STAMP>(stamps, sites::kD5, stamped);
