@@ -855,9 +855,9 @@ __device__ inline void supply_ring(const Args& a, const Geometry& g, int ring, i
 //: @region supply.helper
 //: THE HELPER, the supply's fourth warp: each slot a ring's warp posts, its shared copies issued -- a fold ring's value lines, the readout ring's
 //: routing lines -- and the slot's full edge arrived on their landing; the rings taken in turn as their jobs are posted
-template <int LEVELS, int SHARE, int WINDOW>
+template <int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ inline void supply_helper(const Args& a, const Geometry& g, int lane,
-                                     const Shared& shared) {
+                                     const Shared& shared, Stamps<STAMP>& stamps) {
   std::uint64_t* const bars = shared.bars;
   Place place[kRings] = {{0, 0}, {0, 0}, {0, 0}};
   bool done[kRings];
@@ -883,6 +883,9 @@ __device__ inline void supply_helper(const Args& a, const Geometry& g, int lane,
       const std::uint32_t flags = ops::load_shared_u32(job + 16);
       const SmemAddr facts = shared.facts + static_cast<SmemAddr>(r * sizeof(FactBlock));
       const SmemAddr tokens = slot + fact(facts, fact_at::kIndexAt);
+      //: a job's copies are its `take`, the wait for the next job its `wait full`
+      const bool stamped = stamped_window(static_cast<int>(window), a.windows);
+      phase<STAMP>(stamps, sites::kTake, stamped);
       if (count > 0) {
         if (r < kSideRings) {
           issue_values<SHARE, WINDOW>(facts, slot, tokens, count, window, lane);
@@ -891,6 +894,7 @@ __device__ inline void supply_helper(const Args& a, const Geometry& g, int lane,
         }
       }
       ops::mbar_arrive_landed(full_edge(bars, r, place[r].slot));
+      phase<STAMP>(stamps, sites::kFull, stamped);
       place[r] = next(place[r], g.side[side_of(r)].depth);
       done[r] = (flags & kWindowEnds) != 0u && static_cast<int>(window) + 1 == a.windows;
     }
@@ -1006,7 +1010,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     } else if (ring == kSideRings) {
       supply_ring<kPlanRead, LEVELS, SHARE, WINDOW, STAMP>(a, g, ring, lane, shared, room, stamps);
     } else if (ring > kSideRings) {
-      supply_helper<LEVELS, SHARE, WINDOW>(a, g, lane, shared);
+      supply_helper<LEVELS, SHARE, WINDOW, STAMP>(a, g, lane, shared, stamps);
     }
   } else if (warp >= kReadWarp) {
     ops::registers_down<kReadRegisters<SHARE>>();
