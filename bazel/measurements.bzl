@@ -61,8 +61,9 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
     Args:
       arm: the kernel's timing subject (`measure/subjects.py`), its timing entry `//measure:<arm>_<cell>`.
       cell: the central cell it is measured on.
-      kernel: the kernel's name as the profiler prints it, `:inspect`'s place, with `@stamp@` for its stamp level's template
-        argument: 0 in the plain session, 1 (coarse) in the stamped ones.
+      kernel: the kernel's name as the profiler prints it, with `@stamp@` for its stamp level's template argument: as given,
+        the kernel every `:inspect` session is of (warpline's `kernel`, one for the builds its overlap composes); with the
+        level, each session's place (0 in the plain session, 1, coarse, in the stamped ones).
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
@@ -105,10 +106,11 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         warpline_session(
             name = "inspect%s.plain" % suffix,
             entry = entry,
-            kernel = kernel.replace("@stamp@", "0"),
+            kernel = kernel,
             launch = 0,
             library = LIBRARY,
             needs = INSPECT_NEEDS + locked,
+            place = kernel.replace("@stamp@", "0"),
             plain = True,
             profile = [PLAIN_PROFILE],
             sources = SOURCES,
@@ -118,8 +120,9 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         warpline_session(
             name = "inspect%s.coarse" % suffix,
             entry = ":entry_stamped",
-            kernel = kernel.replace("@stamp@", "1"),
+            kernel = kernel,
             needs = INSPECT_NEEDS + locked,
+            place = kernel.replace("@stamp@", "1"),
             profile = [SAMPLED],
             stamps = True,
             **common
@@ -128,8 +131,9 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             name = "inspect%s.coarse_bare" % suffix,
             entry = ":entry_stamped",
             flush = True,
-            kernel = kernel.replace("@stamp@", "1"),
+            kernel = kernel,
             needs = TIME_NEEDS + locked,
+            place = kernel.replace("@stamp@", "1"),
             stamps = True,
             **common
         )

@@ -49,7 +49,9 @@ call on its cell, each one build under one setting of the instruments, its reps 
 sources, by the library's line listing, both warpline's --, its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
-([`stamps.md`](../specs/measurement/stamps.md)) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
+([`stamps.md`](../specs/measurement/stamps.md)); every session names one kernel, warpline's `kernel` (the macro's
+`kernel`, its stamp level's template argument left as `@stamp@`), and its build's place (the level filled in: 0 plain, 1
+coarse) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
 segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
 `clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
 

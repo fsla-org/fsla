@@ -69,7 +69,7 @@ struct CarryCard {
 
 //: THE ONE ACCESSOR of the card's facts: warpline's generated facts header of the card the floors price with (plan/card.h) at the floors' clock
 FSLA_CARRY_FN constexpr CarryCard carry_card() {
-  return CarryCard{card::clock_ghz, card::facts.view().sms, kCarryCardWindow};
+  return CarryCard{card::clock_ghz, card::sms, kCarryCardWindow};
 }
 
 namespace pricing = ::warpline::pricing;
