@@ -15,7 +15,7 @@ THE PHASES are the stamped ones (carry_plan_stamps.cuh's sites, each CTA's role 
   the plan's tile on the level written.
 The writers' staging runs beside the search (on other SMs), the writing after the flag: the classes' own SMs state both.
 
-THE INSTRUCTIONS are the budget's (tools/budgets/carry_plan.json): a component's warp instructions a trip of one warp by class,
+THE INSTRUCTIONS are the table's (carry_plan_instructions.json): a component's warp instructions a trip of one warp by class,
 read from the arm's SASS, times its trips on the cell -- the search's from its counts (`plan_tool --carry-carve`'s `search`:
 the codes, the keys with a sum, the chunks, the boxes and their pairs), the writers' from the workspace's
 items and the plan's tiles (a level's share of digits a warp, its range's extent: the ORs' runs). The spin on the search's
@@ -51,8 +51,8 @@ WARPS = 16
 LANES = 32
 #: FIXED by the writers' split (`kWarpBits`): an item's digits a share a warp, 16 warps
 WARP_BITS = 4
-#: the budget's lines (docs/guides/budgets.md)
-BUDGET = Path(__file__).resolve().parents[2] / "tools" / "budgets" / "carry_plan.json"
+#: the instruction table: each component's warp instructions a trip, by class, per arm
+INSTRUCTIONS = Path(__file__).with_name("carry_plan_instructions.json")
 
 
 def layout(call: dict, window: int) -> dict:
@@ -72,7 +72,7 @@ def _ceil(n: float, d: int) -> int:
 
 
 def search_trips(search: dict) -> dict:
-    """The search's trips a component on a call (the budget's `trips`), from the carve's counts: one batch of keys at a central
+    """The search's trips a component on a call (the table's `trips`), from the carve's counts: one batch of keys at a central
     cell, a side's entries on its own warps, and a warp a box, its pairs a pass of its lanes."""
     codes, sums, chunks, boxes = search["codes"], search["sums"], search["chunks"], search["boxes"]
     steps = max(sums, 1).bit_length()
@@ -124,7 +124,7 @@ def work(descriptor: dict, cell: dict) -> dict:
     plan = layout(call, found["call"]["window"])
     tiles = {"read": found["read_tile"], "write": found["fold_tile"]}
     levels = len(call["widths"])
-    lines = json.loads(BUDGET.read_text())["arms"][str(levels)]
+    lines = json.loads(INSTRUCTIONS.read_text())["arms"][str(levels)]
     writers, items = plan["writers"], plan["items"]
     staged = written = 0
     ors: dict = {}
@@ -171,7 +171,7 @@ def work(descriptor: dict, cell: dict) -> dict:
             "about": f"the planning launch on {call['widths']}, {call['tokens']} tokens: {search['boxes']} boxes of "
                      f"{search['codes']} codes, {search['entries']} entries, {search['chunks']} chunks, "
                      f"{search['pairs']} pairs; {items} writer items on {writers} writers "
-                     "(measure/floors/carry_plan_work.py, tools/budgets/carry_plan.json)",
+                     "(measure/floors/carry_plan_work.py, carry_plan_instructions.json)",
             "ctas_per_sm": 1,
             "classes": [
                 {"name": "searcher", "count": 1,

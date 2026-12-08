@@ -10,6 +10,7 @@ tree_part()
 exports_files(
     [
         "BUILD.bazel",
+        "carry_plan_instructions.json",
         "carry_plan_work.py",
         "carry_work.py",
         "decode_step_work.py",
@@ -22,8 +23,8 @@ py_library(
     srcs = glob(["*_work.py"]),
     data = [
         "//csrc/fsla:plan_tool",
-        "//tools:budgets/carry_plan.json",
-        "//tools:budgets/decode.json",
+        "carry_plan_instructions.json",
+        "decode_step_instructions.json",
     ],
     imports = ["."],
     visibility = ["//visibility:public"],

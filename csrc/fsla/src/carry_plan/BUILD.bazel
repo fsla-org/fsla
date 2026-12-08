@@ -62,7 +62,6 @@ kernel_obligations(
     kernel = "carry_plan_kernel",
     oracle = "tests/unit/test_carry_plan.py",
     sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
-    budget = "tools/budgets/carry_plan.json",
     phases = "tests/unit/test_carry_plan_stamps.py::test_a_record_names_its_roles_and_phases_as_the_work_function_does",
     manifest = "//:static_manifest",
     stamps = "//:library",

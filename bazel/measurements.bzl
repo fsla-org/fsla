@@ -152,7 +152,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             memory_gb = SANITIZE_MEMORY_GB,
         )
 
-def kernel_obligations(kernel, oracle, sanitizer, budget, phases, manifest, stamps, time, stored, floor, unit, integration, first_run, layout):
+def kernel_obligations(kernel, oracle, sanitizer, phases, manifest, stamps, time, stored, floor, unit, integration, first_run, layout):
     """HOW A KERNEL MEETS EACH OBLIGATION, declared beside it (docs/guides/tools/coverage.md): per obligation a POINTER to the
     artifact that meets it, `{"exempt": reason}` or `{"owed": reason}`. It makes no target: `tools/lint/coverage.py` reads the call
     and the signature's obligations from this file, and fails a kernel the source defines that no call names, a pointer to

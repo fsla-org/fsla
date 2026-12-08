@@ -3,8 +3,8 @@
 """Decode's step's work function (`decode_step_kernel`, csrc/fsla/src/decode/; docs/specs/kernels/decode.md): a cell's
 facts to the step's work by phase -- its HBM bytes from the state page's geometry (csrc/fsla/src/common/state_page.cuh,
 the mirrored record) and the L2 fetch grain, its L2 bytes past them, its shared bytes and copies, its instructions by class
-from its budget (tools/budgets/decode.json) -- at every value width and depth, in expectation over the cell's draw of the
-token's routing.
+from its instruction table (decode_step_instructions.json) -- at every value width and depth, in expectation over the cell's
+draw of the token's routing.
 
 THE CELL is a central decode cell (fsla-devtools' `decode.json`, docs/specs/kernels/decode.md#its-cells), or any central
 cell whose routing states each level-side's live digits as a count (`dense` or `k<N>`): ``B`` sequences, ``H`` write heads
@@ -34,7 +34,7 @@ the scales and the values; the finish writes the outputs. The queue's words and 
 
 THE GRID is `decode_grid`'s (decode_launch.h) on the card the planner is compiled for (`plan_tool --card`): each write head
 visited by the wave's CTAs beyond one a head, so a visit's prologue (the stage, the lists, the terms) and its finish run once a
-visit, the operands' sectors read from the L2 every visit and from HBM once. THE INSTRUCTIONS are the budget's: a line a
+visit, the operands' sectors read from the L2 every visit and from HBM once. THE INSTRUCTIONS are the table's: a line a
 component's SASS a warp's trip by class (a path-split component's mode a line), times its trips on the cell (`trips`); THE
 SHARED BYTES the lines' wavefronts (a warp's every lane, conflict-free) times their trips, a wavefront 128 bytes; THE COPIES
 the bytes the walk's `cp.async.cg` land (`landed`: a written whole atom's page, a read whole atom's chunks real where a leaf
@@ -81,11 +81,11 @@ WARPS = {1: 16, 2: 16, 4: 16, 8: 8}
 LANES = 32
 #: a shared wavefront's bytes
 WAVEFRONT = 128
-#: the budget's lines (docs/guides/budgets.md): a component's SASS a warp's trip by class and its shared wavefronts, each arm's
-BUDGET = Path(__file__).resolve().parents[2] / "tools" / "budgets" / "decode.json"
+#: the instruction table: a component's SASS a warp's trip by class and its shared wavefronts, each arm's
+INSTRUCTIONS = Path(__file__).with_name("decode_step_instructions.json")
 #: the planner's host tool (`//csrc/fsla:plan_tool`, in this package's `works` data): the card its grid is on
 TOOL = Path(__file__).resolve().parents[2] / "csrc" / "fsla" / "plan_tool"
-#: the budget's lines a phase's: the prologue's (with a CTA's glue and geometry), the walk's, the finish's
+#: the table's lines a phase's: the prologue's (with a CTA's glue and geometry), the walk's, the finish's
 PROLOGUE = ("glue", "geometry", "visits", "visits.queued", "stage", "lists", "list", "terms")
 WALK = ("take", "open", "resolve", "walk", "consume", "issue.whole", "issue.whole_written", "issue.whole_read",
         "issue.scattered", "consume.whole_written", "consume.whole_read", "consume.scattered", "consume.scattered_written",
@@ -364,7 +364,7 @@ def walk_units(cell: dict) -> Walk:
 
 
 def trips(cell: dict, units: Walk, visits: int, ctas: int) -> dict[str, float]:
-    """Each budget line's warp trips on the call (tools/budgets/decode.json's `trips`): a visit's prologue and finish every
+    """Each table line's warp trips on the call (decode_step_instructions.json's `trips`): a visit's prologue and finish every
     warp once, `terms` warp 0 once, a CTA's glue every warp once, the next ticket's where the grid is queued (fewer CTAs than
     visits), and the walk's lines by its positions, items and leaf trips over every
     stream (`walk_units`), the take a block of positions (`make_terms`' block) and each warp's first; a head of one visit's
@@ -494,11 +494,11 @@ def work(descriptor: dict, cell: dict) -> dict:
     grain, widths, _write, _read = _check(cell)
     B, H_w, G, dv = cell["B"], cell["H"], cell["group"], cell["dv"]
     stored = _stored(dv)
-    budget = json.loads(BUDGET.read_text())
+    table = json.loads(INSTRUCTIONS.read_text())
     key = f"{stored}/{len(widths)}/{G}"
-    if key not in budget["arms"]:
+    if key not in table["arms"]:
         raise ValueError(f"decode_step: d_v {dv} at {len(widths)} levels and G {G}: no arm `{key}` (`d_v/levels/group`) of "
-                         f"the step's budget, {sorted(budget['arms'])}")
+                         f"the step's instruction table, {sorted(table['arms'])}")
     streams, queries = B * H_w, B * H_w * G
     rows = sum((streams + queries) * -(-w // BLOCK_DIGITS) * grain for w in widths)
     scales = sum(_grains(streams * SCALE, grain) + _grains(queries * SCALE, grain) for _ in widths)
@@ -507,7 +507,7 @@ def work(descriptor: dict, cell: dict) -> dict:
     ctas, visits = grid(cell, card()["sms"])
     units = walk_units(cell)
     n = trips(cell, units, visits, ctas)
-    lines, waves = budget["arms"][key], budget["wavefronts"][key]
+    lines, waves = table["arms"][key], table["wavefronts"][key]
     port, l2_read, l2_write = landed(cell, units)
 
     every = streams * visits
@@ -527,7 +527,7 @@ def work(descriptor: dict, cell: dict) -> dict:
             "about": f"decode's step at d_v {dv}, G {G}, levels {list(widths)}: {ctas} CTAs, {visits} visit(s) a head; "
                      "its HBM bytes "
                      f"at the L2 fetch grain {grain}, its L2, shared and instructions (measure/floors/decode_step_work.py, "
-                     "tools/budgets/decode.json)",
+                     "decode_step_instructions.json)",
             "phases": [{"role": "visit", "phase": "phase.prologue",
                         "work": {"hbm": {"read": prologue_hbm},
                                  "l2": [{"pattern": "own", "bytes": max(0.0, every * staged - prologue_hbm)}],

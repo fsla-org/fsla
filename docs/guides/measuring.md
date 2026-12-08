@@ -39,7 +39,7 @@ How a measurement is taken, compared and read. The rules are
 
 ## A miss
 
-A component's theory -- what the form must do to its counts and why -- is written as its budget line before the build,
+A component's theory -- what the form must do to its counts and why -- is written as its work function's line before the build,
 and the measurement is read against it. A miss is explained by a measurement that ISOLATES the mechanism (a line, a
 counter, a life range, a variant that removes one thing) before anything is reverted; "it did not work" is no
 explanation. A form that loses stays open until a mechanism-level explanation closes it.

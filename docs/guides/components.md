@@ -1,15 +1,15 @@
-# Budgeting a kernel
+# Building a kernel's components
 
-How a kernel's components are budgeted before code, checked against the build and the run, and corrected. The rules
-are [`rules/kernels/instruction-budget.md`](../rules/kernels/instruction-budget.md) and
-[`rules/kernels/development-order.md`](../rules/kernels/development-order.md); a kernel states its budget in
-`tools/budgets/<kernel>.json`. A component's costs are computed by the floor model from the design against warpline's
-hardware facts ([floors](floors.md)), never stored as measured prices.
+How a kernel's components are stated before code, composed, checked against the build and the run, and corrected. The
+rules are [`rules/kernels/instruction-budget.md`](../rules/kernels/instruction-budget.md) and
+[`rules/kernels/development-order.md`](../rules/kernels/development-order.md); a kernel states what a component costs in its
+work function ([floors](floors.md#how-work-becomes-a-floor)), which warpline prices against its hardware facts, never
+stored as measured prices.
 
 ## Components and the skeleton
 
 A COMPONENT is a device function with one job (a head, a ring's issue, a step's body, a relayout, a sweep) -- whatever
-the kernel's `@region` markers name: a function, a struct or a struct's method. Each has a budget line before code:
+the kernel's `@region` markers name: a function, a struct or a struct's method. Each is stated in the work function before code:
 its floors (tensor: its MMAs at the card's rate; bandwidth: bytes over the stream's rate; latency: chain depth at the
 stated prefetch distance), its instructions by class derived from the design's own operation count, and who executes it
 how many times (a per-window job is done once a CTA, by one warp or split across warps -- never replicated on every
@@ -22,10 +22,10 @@ are then implemented one at a time into the skeleton, each read in the kernel's 
 next begins; a cross-phase lever (an overlap, a reorder around a barrier, a parallel form) is taken only after every
 phase it composes is at its floor, sparse and dense.
 
-## Building a budget
+## Stating a component
 
 1. Name the kernel's PHASES as its source does: each phase a `//:` heading in the kernel body (a device function is its
-   own phase), so the budget and the code share one outline.
+   own phase), so the work function and the code share one outline.
 2. Each phase's TRIPS per unit of work on each cell, from the kernel's spec -- a lane-divergent loop at the warp's
    longest lane, never the mean.
 3. Each trip's instructions by warpline's opcode classes (`warpline.checker.model.INSTRUCTION_CLASSES`: tensor, shared
@@ -33,7 +33,7 @@ phase it composes is at its floor, sparse and dense.
    control), read from a build's SASS where the form is new (`bazel run @warpline//:cli -- manifest <binary> --text
    --kernel REGEX`, or the library's SASS, `bazel build //:listing --output_groups=+sass`).
 4. The line is trips x instructions by class, per step plus each per-digit and per-window cost over the steps it
-   amortizes across; the budget states it, its `wavefronts` line and each component's peak live registers
+   amortizes across; the work function states it, with the component's wavefronts and its peak live registers
    before the code.
 5. HOIST BY FREQUENCY: every value is computed at the outermost level its inputs allow -- once a kernel, a window, a
    digit or list, a token, a step, an element -- and never again below it, within the register line
@@ -43,7 +43,7 @@ phase it composes is at its floor, sparse and dense.
 
 A kernel's REGIONS attribute a launch's executed instructions and stall samples to its components (its `:inspect`,
 [floors](floors.md#a-kernels-measurements): warpline groups the profiler's SourceCounters of each launch by the library's line
-listing into the regions file beside the kernel), so a miss is a component and a form rather than a total; the library builds
+listing into the regions file beside the kernel), so a miss against the work function's counts is a component and a form rather than a total; the library builds
 carry `-lineinfo`, and an inlined helper's instructions land on its own file's lines. Every entry is classified: (a) inherent, the design's own cost near its floor; (b) the mechanism right
 and its implementation above its floor -- fix to the floor; (c) work the cell does not need. Instruction counts never
 stand alone: time, IPC and stall reasons go beside them ([measuring](measuring.md)). Every run prints warpline's
@@ -53,13 +53,13 @@ by its span against the busiest scheduler over all windows.
 
 ## Correcting it
 
-A restated budget names the form or count that was wrong in the commit that reads it. Operations get counted where
+A restated line of the work function names the form or count that was wrong in the commit that reads it. Operations get counted where
 instructions are paid: a `redux.sync`'s move back from a uniform register, a run-time-indexed counter as a
 compare-select-add a word, both sides of a lane-dependent select.
 
 ## Forms
 
-The cheapest known form for recurring jobs; a budget line names the form it uses, or why it departs.
+The cheapest known form for recurring jobs; the work function names the form it uses, or why it departs.
 
 | job | the form |
 |---|---|

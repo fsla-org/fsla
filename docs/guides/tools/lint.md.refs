@@ -36,7 +36,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_drift_facts_rules.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_graph_only.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools"}
-{"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "tools/budgets/produce.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/baselines/facts_in_template.json"}

@@ -114,7 +114,7 @@ tell a real finding from a false one, so a human decides each, and the decision 
 | `drift_guards.py` | 0 (2026-11-28) | nothing: the table below is the inventory at 2026-09-14; the baseline is empty |
 | `facts_in_template.py` | 38 over 3 rules (2026-11-28) | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
 | `r9_enforcement.py` | 0 (2026-11-28) | nothing: no `switch` on a runtime value stands in a device function |
-| `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel no `kernel_obligations` names, a pointer to nothing); the owed obligations -- budgets, phase ledgers, sanitizers and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
+| `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel no `kernel_obligations` names, a pointer to nothing); the owed obligations -- phase ledgers, sanitizers and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
 | `burst_tier.py` | 0 (2026-11-09) | `docs/guides/ilp.md`: an MMA issued outside a `//: @burst` function or a vote, sync, barrier, `while`, data `if` or `unroll 1` inside one, over every device function (a `static` or `__host__` one among them); `//: @burst-exempt <reason>` names a debt (the dense fold's and the dense readout's loops over a chunk's slots, `steps_dense`, `read_dense`, `dense_den`). It reads only a function that issues an MMA itself: a loop above a burst function that hand-rolls what `Burst` units do is a debt it cannot see, named on that kernel's page (owed with the kernel) |
 
 <a id="device-discipline"></a>
@@ -141,7 +141,7 @@ What a text lint cannot see stays review: whether an index is passed in the righ
 <a id="stray-files"></a>
 ## The stray-file check
 
-`//:stray_files` is fsla-devtools' `stray_files_test` (`fsla_devtools.stray_files`) and fails (hard: no baseline, the tree at zero; `tools/budgets/produce.json`, its last finding, is named by `tools/BUILD.bazel`'s `budgets/*.json` glob) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
+`//:stray_files` is fsla-devtools' `stray_files_test` (`fsla_devtools.stray_files`) and fails (hard: no baseline, the tree at zero) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
 target when the build files' string literals (the package's `BUILD.bazel` and every `.bzl`) hold its path, its label, a directory above it (a
 test tier's `tests/oracle`), or a `glob` pattern that matches it. The exemptions are the `exempt` table of the root `BUILD.bazel`'s `stray_files` target, each with its reason
 (the root's configuration, the licenses, the READMEs, `docs/`, the lint fixtures, baselines and ast-grep rules, the git hooks); an

@@ -34,7 +34,7 @@ The step is measured and priced on DECODE CELLS, a cell kind of their own in fsl
 one step's input -- the token's routing at a stated density on each level-side (`dense`, or `k<n>` live digits), its
 depth, its write heads and the `G` read heads a write head, its value width -- and the state it steps from (`fresh`, the
 empty state, or `carried`, a drawn one). Its work function prices a decode cell (`measure/floors/decode_step_work.py`: its
-HBM, L2 and shared bytes from the page's geometry, its instructions and wavefronts from its budget, `tools/budgets/decode.json`,
+HBM, L2 and shared bytes from the page's geometry, its instructions and wavefronts from its instruction table, `measure/floors/decode_step_instructions.json`,
 each component's SASS a trip), its record names a visit's prologue, walk and finish and, inside them, each CTA barrier's
 wait (a rendezvous of the CTA's warps), the walk's copies and the ring wait that learns them done, its take reads and items
 computed, and the geometry's and the fences' spans (its stamps header), its
