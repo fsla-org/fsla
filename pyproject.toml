@@ -104,7 +104,7 @@ addopts = "-p no:cacheprovider -m 'not bench and not hypothesis_cells'"
 #: ("a hang here blocks the whole lock queue"). It is never a speed assertion: a bound no
 #: correct run on a loaded remote worker reaches. THE RULE: the default is at least 10x the
 #: slowest unmarked test measured on the desk's CPU tier (6.3 s,
-#: `bazel test //tests:cpu --test_arg=--durations=0`, 2026-12-02) and 3x the slowest seen
+#: the CPU tier with `--test_arg=--durations=0`, 2026-12-02) and 3x the slowest seen
 #: on a loaded remote worker (test_decode_work 37.5 s, T375): 120 s. A test that needs more
 #: states its own bound beside its measured run (`@pytest.mark.timeout`), 10x that run, and
 #: never more than its Bazel target's own timeout (tests/tier.bzl), the outer guard.

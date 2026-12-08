@@ -10,7 +10,7 @@ A check that does not run the code under test is a lint and lives in tools/lint/
 
 ## Good
 
-`bazel test //tests:oracle`, or one file's target.
+`bazel test //... --build_tests_only --test_tag_filters=oracle` (a tier is its tests' tag, `tests/tier.bzl`'s `TIERS`), or one file's target.
 
 ## Bad
 

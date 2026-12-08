@@ -16,7 +16,7 @@ package(default_visibility = [
     "//tests/unit:__pkg__",
 ])
 
-exports_files(["BUILD.bazel", "conftest.py", "descriptors.py"], visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
+exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
 
 #: THE ORACLE'S DIFF SIDES and what they import, which the sides' bundle carries (`//measure:side_bundle`)
 filegroup(
@@ -228,37 +228,6 @@ tool_test(
         "@host_toolchain//:readelf",
     ],
     tool = "//tools:host_abi.py",
-)
-
-#: THE UNIT TESTS, each file a target of `//tests/unit` (tests/tier.bzl): the CPU tier is the suite of their CPU rows, the device tier the suite of their `cuda` rows
-test_suite(
-    name = "cpu",
-    tests = ["//tests/unit:cpu"],
-)
-
-test_suite(
-    name = "unit_cuda",
-    tests = ["//tests/unit:unit_cuda"],
-)
-
-test_suite(
-    name = "oracle",
-    tests = ["//tests/oracle:tests"],
-)
-
-test_suite(
-    name = "integration",
-    tests = ["//tests/integration:tests"],
-)
-
-test_suite(
-    name = "lane",
-    tests = [
-        ":cpu",
-        ":integration",
-        ":oracle",
-        ":unit_cuda",
-    ],
 )
 
 #: this package's part of the tree the checks read

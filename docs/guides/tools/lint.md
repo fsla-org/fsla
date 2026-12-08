@@ -23,7 +23,7 @@ tree carried when it began gating are a baseline that only shrinks.
 | `fsla_devtools.stray_files` (hard: `//:stray_files`, fsla-devtools' `stray_files_test`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
 | `clang-format` (root `.clang-format`) | the formatting floor, including `MaxEmptyLinesToKeep: 1` and `SeparateDefinitionBlocks: Always` — the formatter's half of the readability rule above |
 
-<a id="primitives-census"></a>**The primitives census** (`//tools/lint:primitives_census`) is warpline's comparison of one probe's
+<a id="primitives-census"></a>**The primitives census** (`//tools/lint:primitives_census_sm_<arch>`, one a built architecture) is warpline's comparison of one probe's
 static manifest with the table beside it. The probe translation unit (`tools/lint/primitives_census_probe.cu`) calls each
 `common/ops.cuh` primitive from its own `__global__` kernel; the graph's CUDA rule compiles it for the build's architectures
 (`BUILT_ARCHS`), warpline writes each architecture's static manifest of the object (`warpline_check`: each kernel's opcode forms),
@@ -70,7 +70,7 @@ that matches none, and, on a Write that creates a file under `tools/`, `bazel/` 
 <a id="graph-only"></a>
 ## The graph runs the toolchain: `graph_only_test`
 
-fsla-devtools' `fsla_devtools.graph_only` (`bazel test //:graph_only`, in `//:lints`, over this repository's declaration `tools/lint/graph_only.json`; its self-test is fsla-devtools' `test_graph_only`) is the commit
+fsla-devtools' `fsla_devtools.graph_only` (`bazel test //:graph_only`, a lint, over this repository's declaration `tools/lint/graph_only.json`; its self-test is fsla-devtools' `test_graph_only`) is the commit
 gate of `docs/rules/build/graph-only.md`. It reads every tracked `*.py`, `*.sh`, `*.bzl`, `BUILD*` and shebang script (the hooks) as syntax and fails
 on a step that runs `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cu++filt`, `ncu`, `nsys`, `compute-sanitizer`, `cmake`, `make`, `ninja`, a cargo build (`cargo build`,
 `test`, `bench`, `check`, `clippy`, `run`, `doc`, `install`, `nextest`: the hook's list, whose route is `bazel --heavy`, a `bazel` command the lint passes), a pip or uv
@@ -302,7 +302,7 @@ configuration, whose generated `builds_header` (`hardware/registry.py`'s) carrie
 Every lint owns a fixture pair under `tools/lint/fixtures/` (a "must fire" case and a
 "must not fire" case, most often in one file). A rule that has never been shown to fire is a rule nobody knows is
 connected; one that has never been shown to stay quiet is a rule nobody can afford to make gating. The self-tests are
-the gate's `//tools/lint:lint_fixtures`: each Python lint's `--test-fixtures` mode, and the unit lints' fixtures
+the gate's `//tools/lint:<lint>_fixtures` (`bazel test //tools/lint:all` runs them, each tagged `lint`): each Python lint's `--test-fixtures` mode, and the unit lints' fixtures
 linted as units, each verdict holding exactly the fixture's expected findings.
 
 Fixtures are EXCLUDED from every lint's normal-mode scan (`readability_spacing.py`'s
@@ -315,7 +315,8 @@ exactly how a hook drifts into being silently disabled.
 
 ```bash
 bazel test --config=gate //...      # the whole roster: every check the gate runs
-bazel test //:lints                 # the checks over files alone
+bazel test //... --build_tests_only --test_tag_filters=lint     # the lints alone (fsla-devtools' docs/guides/gate.md#the-tags)
+bazel test //... --build_tests_only --test_tag_filters=commit   # what the commit hook runs
 
 bazel test //:ratchet_work_codes    # a ratchet's gate
 bazel run //tools/lint:lint_standards -- work_codes   # the lint alone: its inventory
