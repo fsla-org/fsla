@@ -50,6 +50,8 @@ inline constexpr int kLineBytes = 16, kRowTokens = 64, kPlaneBytes = kSlotTokens
 //: A SLOT'S WORD, beside its copies: its listed count, its tile's place among the box's tiles of its side, and its flags
 //: FIXED by the word's three fields and its line: 16 bytes
 inline constexpr int kWordBytes = 16;
+//: FIXED by the step's widest swizzle: a slot is whole 128-byte lines
+inline constexpr int kSlotGrain = 128;
 inline constexpr std::uint32_t kTileEnds = 1u, kWindowEnds = 2u;
 
 //: FIXED by the stamps, no card's fact: the entries a warp's row holds beyond warpline's head, and the windows stamped, the call's middle ones (a record
@@ -228,6 +230,27 @@ __device__ __forceinline__ int tile_digit(const Side& s, int tile, int level) {
 //: THE WRITE SIDE'S RINGS in use (docs/specs/kernels/carry.md#rings): one both folds read where a tile is both warpgroups', else one a fold
 __device__ __forceinline__ int write_rings(const Geometry& g) { return g.split ? 1 : kSideRings; }
 
+//: A SLOT'S PARTS for a side whose tile has `lines` routing planes a token: the write side's value lines, the routing planes, the write side's
+//: scales, the read side's reader indices, the word; whole 128-byte lines
+struct SlotParts {
+  int routing_at, scales_at, index_at, word_at, bytes;
+};
+
+template <int LEVELS, int SHARE>
+constexpr SlotParts slot_parts(int side, int lines) {
+  SlotParts p{};
+  p.routing_at = side == kPlanWrite ? kSlotTokens * SHARE * 2 : 0;
+  p.scales_at = p.routing_at + lines * kPlaneBytes;
+  p.index_at = p.scales_at + (side == kPlanWrite ? LEVELS * kSlotTokens * 4 : 0);
+  p.word_at = p.index_at + (side == kPlanRead ? kSlotTokens * 2 : 0);
+  p.bytes = (p.word_at + kWordBytes + kSlotGrain - 1) / kSlotGrain * kSlotGrain;
+  return p;
+}
+
+//: FIXED by the contract's widest level, 256 digits: the most routing planes a tile has, that level whole and a plane each other level
+template <int LEVELS>
+inline constexpr int kMostLines = 256 / kLineBytes + LEVELS - 1;
+
 //: @region entry
 //: THE GEOMETRY of CTA `cta` from the plan's record: the box by the state's leaf order, each side's tiles, the slots and the rings' depths over `room` bytes
 template <int LEVELS, int SHARE, int WINDOW>
@@ -272,16 +295,16 @@ __device__ inline Geometry geometry_of(const Args& a, const CarryPlan& plan, int
       s.tiles *= s.count[l];
       s.lines += tile[l] > kLineBytes ? tile[l] / kLineBytes : 1;
     }
-    const int values = side == kPlanWrite ? kSlotTokens * SHARE * 2 : 0;
-    s.routing_at = values;
-    s.scales_at = s.routing_at + s.lines * kPlaneBytes;
-    s.index_at = s.scales_at + (side == kPlanWrite ? LEVELS * kSlotTokens * 4 : 0);
-    s.word_at = s.index_at + (side == kPlanRead ? kSlotTokens * 2 : 0);
-    s.slot_bytes = (s.word_at + kWordBytes + 127) / 128 * 128;
+    const SlotParts parts = slot_parts<LEVELS, SHARE>(side, s.lines);
+    s.routing_at = parts.routing_at;
+    s.scales_at = parts.scales_at;
+    s.index_at = parts.index_at;
+    s.word_at = parts.word_at;
+    s.slot_bytes = parts.bytes;
     slots_bytes += (side == kPlanWrite ? write_rings(g) : 1) * s.slot_bytes;
   }
 
-  //: THE RINGS IN USE at one depth: the slots the tile holds, up to the barriers' (a depth of none is refused at the entry)
+  //: THE RINGS IN USE at one depth: the slots the tile holds, up to the barriers' (at least one: the entry's assert)
   const int depth = room / slots_bytes;
   int at = 0;
   for (int r = 0; r < kRings; ++r) {
@@ -872,6 +895,11 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   unsigned char* const room = Smem::template get<Slots>();
   std::uint64_t* const bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>);
+  //: a ring of one slot is served (docs/specs/kernels/carry.md#shared-memory), so every plan fits: its tiles are within these
+  static_assert(Smem::template kCount<Slots>
+                    >= kSideRings * slot_parts<LEVELS, SHARE>(kPlanWrite, kMostLines<LEVELS>).bytes
+                           + slot_parts<LEVELS, SHARE>(kPlanRead, kMostLines<LEVELS>).bytes,
+                "a slot a ring fits the slots' tile at the widest tiles");
   const uint4 zero = make_uint4(0u, 0u, 0u, 0u);
 #pragma unroll 1
   for (int line = tid; line < room_bytes / kLineBytes; line += kThreads) {
