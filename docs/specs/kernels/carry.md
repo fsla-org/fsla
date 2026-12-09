@@ -22,7 +22,7 @@ its role's head: <a id="register-split"></a>184 a thread for each fold, 80 for t
 blocks), adjustable if needed, the folds' accumulators set aside before anything else of a fold is
 written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET A
 PHASE, a thread's peak live against its role's line, the line being the split: a FOLD holds the box's state for the call
-(128 accumulators, and the den's 2 a block where the slice computes it: 8 at the 64-channel share, 16 at 32), two A
+(128 accumulators, and the den's: its step's 4 a block at the 64-channel share, 16, and a row's sum's 2 a block at 32, 16), two A
 fragments (8), its own places for the call (4: its line of a step's batch load, its two tokens' lines, where it puts their factors
 and where it loads its step's four), its two rows' leaf bits (2), the slot's control (about 12) and the expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
 straight between the state's plane and its accumulators, a loop of one trip the compiler cannot see through, so a row's words are
@@ -46,7 +46,8 @@ block) by the warp's lanes, two neighbouring tokens a lane -- their scales, toke
 load at 3 and 4, and a byte a token a level the warp's rows share -- and put in the warp's table ([expansion](#expansion-form));
 a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the warp
 ([batch loads](../../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
-the step issued; the rows' mass from the step's rounded words UNDER the step; the block's stage closed (a step left open across the blocks' branches or the
+the step issued, and beside it THE DEN'S STEP, the same words on a block of ones (at the 32-channel share the rows' sums of the
+step's rounded words, under the step: [den](carry-readout.md#den)); the block's stage closed (a step left open across the blocks' branches or the
 slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
 issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
 loads' registers are not the fold's to hold at its line.
@@ -78,6 +79,7 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion-form)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([graph](#fold-graph)): 1,024 bytes |
+| the den's ones | the entry | the folds' den steps | a block of bf16 ones, the den step's B ([den](carry-readout.md#den)): 512 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
@@ -147,8 +149,9 @@ units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, 
 - THE FOLD: the entry loads exactly (an s24 mantissa times a power of two). A step takes 16 of a (tile, window)'s listed
   tokens, the supply compacting 64 a slot, so an accumulator takes at most `W / 16` steps a window, `T / 16` a call; each
   leaves it within one unit in the last place (`2^-23`, a truncation) of its running magnitude. A leaf-channel of the
-  state is within `2^-8 + 20 u + (T / 16) 2^-23` of its magnitude, and the mass (the fp32 sum of the same bf16
-  coefficients: four adds a step, two across the row's threads) within `2^-8 + 20 u + (T / 16 + 4) u`.
+  state is within `2^-8 + 20 u + (T / 16) 2^-23` of its magnitude, and the mass (the den step's sum of the same bf16
+  coefficients, a step leaving it within one unit in the last place as a value's; at the 32-channel share their fp32 sum, four
+  adds a step and two across the row's threads) within `2^-8 + 20 u + (T / 16) 2^-23`.
 - THE IMAGE and the den plane round it to bf16 once: `2^-8`.
 - THE READOUT: the read coefficient (`2^-8 + 20 u`), then a step per 16 of a read tile's leaves and one fp32 add a tile
   at the output line, at most `N / 16` of each over the state's `N` leaves, every box's: `(N / 16) 3 u`.

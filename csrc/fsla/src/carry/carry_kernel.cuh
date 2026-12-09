@@ -176,6 +176,7 @@ struct Lists;
 struct Image;
 struct Factors;
 struct Blocks;
+struct Ones;
 struct Slots;
 
 //: a row of a ring's table
@@ -203,6 +204,12 @@ struct alignas(16) BlockRow {
 //: FIXED by the fold's 128 accumulators a thread at the narrowest share: the most blocks a fold holds
 inline constexpr int kMostBlocks = 8;
 
+//: THE DEN STEP'S B (docs/specs/kernels/carry-readout.md#den): a block of ones in bf16, every line of it the same, so a step reads ones
+//: whichever of its lines its operand names. FIXED by the step (64 by 8 by 16): two cores of eight 16-byte lines, and as many again
+inline constexpr int kOnesWords = 4 * 8 * kLineBytes / 4;
+//: FIXED by bf16: 1.0 is 0x3F80, a pair a word
+inline constexpr std::uint32_t kOnePair = 0x3F803F80u;
+
 //: RUN-TIME TILE Slots: TENANTS the rings' slots, a ring after a ring, each slot its value lines, routing planes, scales and word;
 //: DECIDED BY the plan's tiles a side (the routing planes a token) and the bytes the fixed tiles leave, which set a slot's size and a ring's depth;
 //: NOT COMPILE TIME BECAUSE the plan is made on the device a call, so a slot's size is known only there
@@ -212,11 +219,12 @@ using CarrySmem =
                Fixed<Tables, TableRow, kRings * kRingTiles>,
                Fixed<Lists, TokenList<WINDOW>, kRings>, Fixed<Image, std::uint16_t, 2 * 128 * 128>,
                Fixed<Factors, float, kFactorTables * kSlotTokens>,
-               Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>, Rest<Slots, unsigned char>>;
+               Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>,
+               Fixed<Ones, std::uint32_t, kOnesWords>, Rest<Slots, unsigned char>>;
 
 //: THE TILES' PLACES, every thread's alike: the fixed tiles' first elements and the slots' tile
 struct Shared {
-  SmemAddr bars, tables, lists, factors, blocks, slots;
+  SmemAddr bars, tables, lists, factors, blocks, ones, slots;
 };
 
 //: A ROLE'S HELD PLACES: each tile's address a value of the role's own registers, formed once behind its register count -- an address left a
@@ -226,8 +234,8 @@ __device__ __forceinline__ SmemAddr held(SmemAddr at) {
 }
 
 __device__ __forceinline__ Shared held(const Shared& s) {
-  return Shared{held(s.bars),    held(s.tables), held(s.lists),
-                held(s.factors), held(s.blocks), held(s.slots)};
+  return Shared{held(s.bars),   held(s.tables), held(s.lists), held(s.factors),
+                held(s.blocks), held(s.ones),   held(s.slots)};
 }
 
 //: a ring's side: the write side's rings first
@@ -1017,8 +1025,8 @@ __device__ inline void supply_helper(const Args& a, const Call& c, int lane, con
 //: @region fold.state
 //: A FOLD'S STATE in a thread's registers for the call (docs/specs/kernels/carry.md#register-budget): its accumulators, a 64-leaf block the
 //: step's own fragment -- float `i` of a block is row `lane / 4 + 8 ((i / 2) % 2)` of its warp's 16, channel `8 (i / 4) + 2 (lane % 4) + i % 2` --
-//: and each row's mass; a thread's two rows are its warp's leaves `2 (lane / 4)` and the next (`fold_rows`). FIXED by the fold's 128
-//: accumulators a thread: the blocks a warpgroup holds, half the box's leaves.
+//: and its rows' den (`kDenStep`); a thread's two rows are its warp's leaves `2 (lane / 4)` and the next (`fold_rows`). FIXED by the
+//: fold's 128 accumulators a thread: the blocks a warpgroup holds, half the box's leaves.
 template <int SHARE>
 inline constexpr int kBlockFloats = SHARE / 2;
 template <int SHARE>
@@ -1026,10 +1034,18 @@ inline constexpr int kFoldBlocks = 128 / kBlockFloats<SHARE>;
 //: FIXED by the tensor step: a block is the step's 64 rows (M), its leaves
 inline constexpr int kBlockLeavesBits = 6;
 
+//: THE DEN'S FORM a share (docs/specs/kernels/carry-readout.md#den): a tensor step's four accumulators a block where the fold's line holds
+//: them, the 64-channel share -- float `i` row `(i / 2) % 2` of the thread's two, column `2 (lane % 4) + i % 2` of the step's eight, a
+//: row's den its first column, the first lane's --; at 32 a row's sum of its thread's rounded coefficients, two a block
+template <int SHARE>
+inline constexpr bool kDenStep = SHARE == kWideShare;
+template <int SHARE>
+inline constexpr int kDenFloats = kDenStep<SHARE> ? 4 : 2;
+
 template <int SHARE>
 struct FoldState {
   float value[kFoldBlocks<SHARE>][kBlockFloats<SHARE>];
-  float mass[kFoldBlocks<SHARE>][2];
+  float den[kFoldBlocks<SHARE>][kDenFloats<SHARE>];
 };
 
 //: FIXED by the step's batch load: a warp's 16 rows of a block are 16 digits of one level, a line of its bytes
@@ -1190,7 +1206,9 @@ __device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>&
         const std::uint32_t* tail = reinterpret_cast<const std::uint32_t*>(page + g.tail(r));
         const std::uint32_t mass = ops::load_global_u32_if(tail, here, 0u);
         const std::uint32_t exponents = ops::load_global_u32_if(tail + 1, here, 0u);
-        s.mass[b][kHalf] = q == 0 && slice == 0 ? __uint_as_float(mass) : 0.0f;
+        s.den[b][kDenFloats<SHARE> / 2 * kHalf] =
+            q == 0 && slice == 0 ? __uint_as_float(mass) : 0.0f;
+        if constexpr (kDenStep<SHARE>) s.den[b][2 * kHalf + 1] = 0.0f;
         //: the row's two planes at the lane's first channel: a group's words are a constant past them, no address of its own
         const std::uint32_t* hi_row = static_cast<const std::uint32_t*>(
             ops::gather_ptr(page, g.hi(r) + 2u * static_cast<std::uint32_t>(at)));
@@ -1217,7 +1235,7 @@ __device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>&
 
 //: THE FOLD'S EXIT: a thread's rows stored to the state's plane handed out -- a (leaf, 32-channel group)'s exponent from its largest magnitude
 //: over the row's four lanes, each channel rounded once to its s24 mantissa at it, the hi and lo bytes a channel pair a store; the row's
-//: exponents and (the first slice) its mass, the lanes' sum, by the row's first lane. Every store is predicated, none branched around, and A
+//: exponents and (the first slice) its mass, the den's first column, by the row's first lane. Every store is predicated, none branched around, and A
 //: ROW IS A BLOCK, as at the entry: its stores are issued before the next row's mantissas are formed.
 template <int LEVELS, int SHARE>
 __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& rows, int head,
@@ -1239,9 +1257,12 @@ __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& 
         const std::uint32_t r = leaf % state_page::kLeaves;
         std::uint8_t* page = static_cast<std::uint8_t*>(
             ops::gather_wide(pages, leaf / state_page::kLeaves, g.atom()));
-        float mass = s.mass[b][kHalf];
-        mass += ops::lane_xor(mass, 1);
-        mass += ops::lane_xor(mass, 2);
+        //: the den step's first column is the row's mass; a row's sums are its four lanes'
+        float mass = s.den[b][kDenFloats<SHARE> / 2 * kHalf];
+        if constexpr (!kDenStep<SHARE>) {
+          mass += ops::lane_xor(mass, 1);
+          mass += ops::lane_xor(mass, 2);
+        }
         ops::store_global_u32_if(page + g.tail(r) + state_page::kMassAt, __float_as_uint(mass),
                                  here && q == 0 && slice == 0);
         std::uint8_t* hi_row = static_cast<std::uint8_t*>(
@@ -1505,9 +1526,11 @@ inline constexpr int kSteps = 24, kEnds = 28;
 //: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/specs/kernels/carry.md#fold-graph): a step's two loads, its coefficients in 4
 //: words of the step's layout, B the slot's value lines; the operand words two buffers; the mass under the step; the stage closed on every path
 template <int SHARE, int K>
-__device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], float (&mass)[2],
+__device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>],
+                                           float (&den)[kDenFloats<SHARE>],
                                            std::uint32_t (&operand)[2][4], std::uint64_t values,
-                                           SmemAddr lines, SmemAddr factors, int steps) {
+                                           std::uint64_t ones, SmemAddr lines, SmemAddr factors,
+                                           int steps) {
   std::uint32_t(&word)[4] = operand[K % 2];
   const uint2 bytes =
       ops::load_matrix_x2_transposed(lines + static_cast<SmemAddr>(K * kStepTokens * kLineBytes));
@@ -1538,18 +1561,21 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
   ops::steps_fence();
   ops::step_ra_rows<SHARE>(
       value, word, ops::step_operand_on(values, K * kStepTokens * SHARE * 2 / kLineBytes), true);
+  //: the den's step beside it, the same words on the ones; or a row's sum of the step's rounded words, under the step
+  if constexpr (kDenStep<SHARE>) ops::step_ra_n8(den, word, ones, true);
   ops::steps_commit();
-  //: a row's mass takes the step's rounded coefficients under the step: nothing of it waits on the step, and the step's words are read, not written
-  static_for<2>([&](auto pair) {
-    static_for<2>([&](auto h) {
-      const std::uint32_t packed = word[2 * decltype(pair)::value + decltype(h)::value];
-      mass[h] += ops::pair_lo(packed) + ops::pair_hi(packed);
+  if constexpr (!kDenStep<SHARE>) {
+    static_for<2>([&](auto pair) {
+      static_for<2>([&](auto h) {
+        const std::uint32_t packed = word[2 * decltype(pair)::value + decltype(h)::value];
+        den[h] += ops::pair_lo(packed) + ops::pair_hi(packed);
+      });
     });
-  });
+  }
 
   if constexpr (K + 1 < kSlotTokens / kStepTokens) {
     if (steps > K + 1) {
-      fold_block<SHARE, K + 1>(value, mass, operand, values, lines, factors, steps);
+      fold_block<SHARE, K + 1>(value, den, operand, values, ones, lines, factors, steps);
       return;
     }
   }
@@ -1564,7 +1590,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
 template <int LEVELS, int SHARE, int STAMP>
 __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS>& f, int lane,
                                            SmemAddr bars, SmemAddr slots, SmemAddr factors,
-                                           SmemAddr blocks, FoldState<SHARE>& s,
+                                           SmemAddr blocks, SmemAddr ones_at, FoldState<SHARE>& s,
                                            Stamps<STAMP>& stamps) {
   //: THE THREAD'S OWN for the call: its line of a step's matrix rows, its two tokens' lines, where it puts their factors and loads its four
   const int row_at = lane % 16 * kLineBytes;
@@ -1588,6 +1614,8 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
   const SmemAddr first = warp_held(slots + static_cast<SmemAddr>(ring * depth * parts.bytes));
   const SmemAddr edges = warp_held(full_edge(bars, ring, 0));
   const SmemAddr table = warp_held(fold_table_at(blocks, call));
+  //: the den step's operand: the ones, two cores of eight lines
+  const std::uint64_t ones = ops::step_operand(ones_at, ops::StepLines{8}, ops::StepLines{8});
   const int slot_bytes = ops::warp_uniform(parts.bytes);
   const int word_at = ops::warp_uniform(parts.word_at);
   const int scales_at = ops::warp_uniform(parts.scales_at);
@@ -1637,7 +1665,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
           token_factors<LEVELS>(put, rest, scales, a.unit);
           step<STAMP>(stamps, sites::kF2, stamped);
           std::uint32_t operand[2][4];
-          fold_block<SHARE, 0>(s.value[b], s.mass[b], operand, values, lines, mine, steps);
+          fold_block<SHARE, 0>(s.value[b], s.den[b], operand, values, ones, lines, mine, steps);
         }
       });
       step<STAMP>(stamps, sites::kF3, stamped);
@@ -1649,6 +1677,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
   }
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<kBlockFloats<SHARE>>([&](auto i) { ops::step_hold(s.value[b][i]); });
+    if constexpr (kDenStep<SHARE>) static_for<4>([&](auto i) { ops::step_hold(s.den[b][i]); });
   });
 }
 
@@ -1734,10 +1763,13 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   unsigned char* const tile = Smem::template get<Slots>();
   const int skew = static_cast<int>((0u - ops::smem_addr(tile)) & (kValueGroup<SHARE> - 1));
   unsigned char* const room = tile + skew;
-  const Shared shared{
-      ops::smem_addr(Smem::template get<Bars>()),   ops::smem_addr(Smem::template get<Tables>()),
-      ops::smem_addr(Smem::template get<Lists>()),  ops::smem_addr(Smem::template get<Factors>()),
-      ops::smem_addr(Smem::template get<Blocks>()), ops::smem_addr(room)};
+  const Shared shared{ops::smem_addr(Smem::template get<Bars>()),
+                      ops::smem_addr(Smem::template get<Tables>()),
+                      ops::smem_addr(Smem::template get<Lists>()),
+                      ops::smem_addr(Smem::template get<Factors>()),
+                      ops::smem_addr(Smem::template get<Blocks>()),
+                      ops::smem_addr(Smem::template get<Ones>()),
+                      ops::smem_addr(room)};
   const SmemAddr bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>) - skew;
   //: a ring of one slot is served (docs/specs/kernels/carry.md#shared-memory), so every plan fits: its tiles are within these
@@ -1756,7 +1788,12 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
         shared.factors + static_cast<SmemAddr>(kZeroFactors * kTableBytes + tid * kLineBytes),
         zero);
   }
-  //: the zeros are a step's to read (a slot's rows past its count): handed to the tensor pipe's view of the room
+  //: the den step's ones, a thread a line
+  if (tid < kOnesWords * 4 / kLineBytes) {
+    ops::store_shared_vec16(shared.ones + static_cast<SmemAddr>(tid * kLineBytes),
+                            make_uint4(kOnePair, kOnePair, kOnePair, kOnePair));
+  }
+  //: the zeros and the ones are a step's to read: handed to the tensor pipe's view of the room
   ops::async_fence();
   ops::dependency_wait();
   const CarryPlan plan = *reinterpret_cast<const CarryPlan*>(a.workspace);
@@ -1832,8 +1869,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
       const int again = ops::bit_count(ops::lanes_below());
       phase<STAMP>(stamps, sites::kHead, true);
       fold_steps<LEVELS, SHARE, STAMP>(a, facts, again, warp_held(bars), warp_held(shared.slots),
-                                       warp_held(shared.factors), warp_held(shared.blocks), state,
-                                       stamps);
+                                       warp_held(shared.factors), warp_held(shared.blocks),
+                                       warp_held(shared.ones), state, stamps);
       phase<STAMP>(stamps, sites::kExit, true);
       fold_exit<LEVELS, SHARE>(
           a, rows, facts.head,
