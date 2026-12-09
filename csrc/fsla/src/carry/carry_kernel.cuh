@@ -494,9 +494,8 @@ __device__ __forceinline__ void load_words(const Args& a, SmemAddr facts, SmemAd
 }
 
 //: @region supply.list
-//: ONE HEAD'S LIST of a (tile, window) from its range words `words` (`load_words`): each lane a token word of the window, the side's levels' words
-//: ANDed, a token past the call's last dead; the live tokens compacted into `list` in order, a lane a token of its word at the token's
-//: rank, a trip four tokens of the fullest word (docs/specs/kernels/carry-supply.md#list-unit). A reader is `head WINDOW + token`. Returns the count.
+//: ONE HEAD'S LIST of a (tile, window) from its range words (docs/specs/kernels/carry-supply.md#list-unit): the levels' words ANDed, the live
+//: tokens compacted into `list` in order, a lane a token of its word at the token's rank. A reader is `head WINDOW + token`. Returns the count.
 template <int SIDE, int LEVELS, int WINDOW, int STAMP>
 __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32_t in_call,
                                          int head, int lane, SmemAddr list, SmemAddr dead,
@@ -718,10 +717,8 @@ __device__ __forceinline__ void issue_lines(SmemAddr facts, const Sources<LEVELS
 }
 
 //: @region supply.close
-//: ONE SLOT CLOSED: the ring's next slot waited empty (its consumers' releases of the round before), `count` listed tokens' operands issued into it in list
-//: order -- the value lines (the write side's: a lane a 16-byte piece, the row's pieces swizzled: piece `p` of row `i` at piece `p ^ (i % pieces)`, the
-//: order the step's operand reads a row in), the routing lines (a lane a token), the write side's scales, the read side's reader indices -- its word
-//: stored, and the full edge armed on the copies' landing. Nothing waited for.
+//: ONE SLOT CLOSED (docs/specs/kernels/carry-supply.md): the ring's next slot waited empty, `count` listed tokens' operands issued into it in
+//: list order, its indices and word stored, its job posted and its full edge armed on the copies' landing. Nothing waited for.
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ __forceinline__ void close_slot(SmemAddr facts, const Sources<LEVELS>& sources, int ring,
                                            SmemAddr row, std::uint32_t tile, std::uint32_t window,
@@ -781,9 +778,8 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, const Sources<LEVELS>
 }
 
 //: @region supply.loop
-//: A SUPPLY WARP: ring `ring`'s tiles of every window, in order. A tile with no live token in a window closes no slot; the tile after the one being closed is
-//: listed first (the next list beside this one), so a window's last slot of the ring says it ends the window, and a window in which the ring has no live
-//: token ends in one empty slot. The warp runs ahead of its consumers as far as the ring's free slots let it, across windows.
+//: A SUPPLY WARP: ring `ring`'s tiles of every window, in order, ahead of its consumers as far as the ring's free slots let it. A tile with no
+//: live token closes no slot; a tile's last slot is held until the next live tile or the window's end says which it is.
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const Call& c, int ring,
                                    int lane, const Shared& shared, Stamps<STAMP>& stamps) {
