@@ -16,13 +16,13 @@ import dataclasses
 
 import pytest
 import torch
+from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.ops.produce import _composition, launch
 from fsla.routing.masks import density_of_masks, head_rows
 from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
 from fsla.routing.types import entmax, softmax, tied
-from tests.oracle.fixtures import assert_slots_close
 from tests.oracle.tolerances import PRODUCE_DIGIT, PRODUCE_GAIN, PRODUCE_LO_LEVELS, PRODUCE_SCALE, PRODUCE_VALUES
 
 pytestmark = [pytest.mark.cuda,

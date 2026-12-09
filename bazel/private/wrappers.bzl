@@ -4,8 +4,10 @@
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load(
     "@fsla_devtools//bazel:defs.bzl",
+    _arm = "arm",
     _checkout_test = "checkout_test",
     _committed_file = "committed_file",
+    _comparison = "comparison",
     _device_sanitize = "device_sanitize",
     _device_session = "device_session",
     _diff_side = "diff_side",
@@ -154,6 +156,15 @@ def pytest_tier(name, needs = [], **kwargs):
     machine's platforms that has it and keys its pass on that platform; it takes the server's GPU (`resources:gpu:1`),
     and a machine none of whose platforms has it skips it."""
     _pytest_tier(name = name, venv = VENV, needs = needs, **(_TIER_TOOLKIT | (_DEVICE if needs else {}) | kwargs))
+
+#: one arm of a pair's comparison: its registry cell, its parameters and its form (fsla-devtools' `arm`)
+arm = _arm
+
+def comparison(name, needs = [], **kwargs):
+    """A PAIR'S ARMS under the tolerance rules (fsla-devtools' `comparison`, docs/specs/measurement/comparison.md of
+    fsla-devtools): each arm a test tier as `pytest_tier` makes one, on this workspace's environment with the pinned
+    toolkit, a device arm routed by its `needs`."""
+    _comparison(name = name, venv = VENV, needs = needs, **(_TIER_TOOLKIT | (_DEVICE if needs else {}) | kwargs))
 
 def device_sanitize(name, **kwargs):
     """A kernel's sanitizer lane (fsla-devtools' `device_sanitize`): the pinned toolkit's own compute-sanitizer, held to the

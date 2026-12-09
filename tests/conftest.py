@@ -119,18 +119,18 @@ def pytest_terminal_summary(terminalreporter):
 def pytest_addoption(parser):
     parser.addoption("--oracle-margins", metavar="FILE", default=None,
                      help="append each per-slot oracle comparison's margins to FILE, one JSON line apiece "
-                          "(tests/oracle/tolerances.py); under Bazel a relative FILE is the test's undeclared output "
+                          "(`fsla_devtools.compare`); under Bazel a relative FILE is the test's undeclared output "
                           "(bazel-testlogs/<target>/test.outputs), the test's own tree being temporary")
 
 
 def pytest_configure(config):
-    from tests.oracle import tolerances
+    import fsla_devtools.compare
 
     margins = config.getoption("--oracle-margins")
     outputs = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
     if margins and outputs and not os.path.isabs(margins):
         margins = os.path.join(outputs, margins)
-    tolerances.MARGINS_FILE = margins
+    fsla_devtools.compare.MARGINS_FILE = margins
 
 
 _ORIGINAL_EMPTY = torch.empty

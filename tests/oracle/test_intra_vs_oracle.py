@@ -23,6 +23,7 @@ import dataclasses
 
 import pytest
 import torch
+from fsla_devtools.compare import Cell, assert_planted_errors_fail, assert_slots_close
 
 from fsla.ops import intra as intra_ops
 from fsla.ops.prefill import reader_factor
@@ -31,8 +32,7 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference
-from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close
-from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM, Cell
+from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")
 

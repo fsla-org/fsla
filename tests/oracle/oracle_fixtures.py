@@ -3,7 +3,7 @@
 Every tier that compares a kernel launch to `fsla.ops.naive.naive_fsla` builds
 the same three things: unit-sum simplex routing at a chosen density, a
 `Topology` over some widths, and (on the decay arm) per-level rate dials. The
-comparison itself is `tests.oracle.fixtures.assert_slots_close`, per slot.
+comparison itself is `fsla_devtools.compare.assert_slots_close`, per slot.
 
 Extracted here at P67 D2-b. The previous home was
 the retired `test_consumer_vs_oracle.py`, the TILED consumer's oracle

@@ -34,11 +34,12 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/stream_discipline.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle"}
 {"pinned_at": "e009c9a75142", "reviewed": true, "sha256": "5d7487181a0d6776", "target": "tests/oracle/depths.py::owed_depth"}
-{"pinned_at": "863c1cf6cc54", "reviewed": true, "sha256": "ca00a7e7c02b9ac9", "target": "tests/oracle/fixtures.py::assert_slots_close"}
 {"pinned_at": "863c1cf6cc54", "reviewed": true, "sha256": "f6e22a854cc361ec", "target": "tests/oracle/fixtures.py::stored_step"}
+{"pinned_at": "cb76d7489b9d", "reviewed": true, "sha256": "", "target": "tests/oracle/pairs/carry.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/sides.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/stored_vjp.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/test_carry_vs_oracle.py"}
+{"pinned_at": "cb76d7489b9d", "reviewed": true, "sha256": "", "target": "tests/oracle/test_oracle_arm.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/test_oracle_grouped.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/test_prefill_vs_oracle.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/tolerances.py"}
