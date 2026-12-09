@@ -39,7 +39,9 @@ blocks and rows it does not fill load, step and store nothing. The window is the
 
 <a id="fold-graph"></a>A FOLD'S SLOT, ITS GRAPH: the slot landed (its full edge); its word read, one load, its facts one value the warp
 shares (its tile both ways, its steps -- its listed tokens' sixteens --, whether it ends the window); a block of the slot's tile
-placed (the batch level's lines, the other levels' byte lines, the scales'); THE BLOCK'S TOKENS' FACTORS, formed once a (slot,
+placed BY ONE LOAD of its row of the warp's BLOCKS' TABLE -- where, in a slot of the block's tile, the warp's rows' lines are, the
+batch level's and each other level's, written once a call by the warp's lanes, a lane a block; the ring's places (its first slot
+and edges, a slot's size, its word's and scales' places) are the warp's for the call, so a slot derives nothing from the call's facts; THE BLOCK'S TOKENS' FACTORS, formed once a (slot,
 block) by the warp's lanes, two neighbouring tokens a lane -- their scales, token-major, one load at depth 1 and 2 and a token a
 load at 3 and 4, and a byte a token a level the warp's rows share -- and put in the warp's table ([expansion](#expansion-form));
 a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the warp
@@ -75,6 +77,7 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion-form)), and a table of zeros: 2,304 bytes |
+| the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([graph](#fold-graph)): 1,024 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16

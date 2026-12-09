@@ -38,15 +38,15 @@ tree_part()
 
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4672, 284),
-    ({"levels": [1], "share": [64]}, 5760, 472),
-    ({"levels": [2], "share": [32]}, 4992, 311),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 6080, 514),
-    ({"levels": [2], "share": [64], "stamp": [1, 2]}, 6080, 558),
-    ({"levels": [3], "share": [32]}, 5568, 337),
-    ({"levels": [3], "share": [64]}, 6656, 557),
-    ({"levels": [4], "share": [32]}, 5632, 371),
-    ({"levels": [4], "share": [64]}, 6720, 611),
+    ({"levels": [1], "share": [32]}, 4800, 283),
+    ({"levels": [1], "share": [64]}, 5888, 472),
+    ({"levels": [2], "share": [32]}, 5248, 305),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 6336, 511),
+    ({"levels": [2], "share": [64], "stamp": [1, 2]}, 6336, 555),
+    ({"levels": [3], "share": [32]}, 6080, 325),
+    ({"levels": [3], "share": [64]}, 7168, 547),
+    ({"levels": [4], "share": [32]}, 6144, 354),
+    ({"levels": [4], "share": [64]}, 7232, 596),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
@@ -141,13 +141,13 @@ kernel_checks(
     ] + [
         #: A FOLD STEP'S BOUNDS (docs/rules/kernels/batch-loads.md), the design's counts as built: the bytes a step moves at the shared
         #: port -- its value lines, one batch load of its rows' bytes and one load of its four factors a warp, a step's share of its
-        #: block's factors' formation -- and the arm's instructions a tensor step
+        #: block's row of the blocks' table and of its factors' formation -- and the arm's instructions a tensor step
         allow(
             rule,
             most,
             "a fold step moves its value lines, one batch load of its rows' bytes and one load of its tokens' factors a warp, and its " +
-            "share of a block's factors' formation; the arm's instructions a step are its compiled count: a step that moves or runs " +
-            "more is refused until its design's count is restated here",
+            "share of a block's placing (its row of the blocks' table) and of its factors' formation; the arm's instructions a step " +
+            "are its compiled count: a step that moves or runs more is refused until its design's count is restated here",
             where = dict(where, state = [1]),
         )
         for where, port, density in _STEP_BOUNDS
