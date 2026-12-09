@@ -22,12 +22,13 @@ import dataclasses
 
 import pytest
 import torch
+from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.ops.naive import naive_fsla
 from fsla.ops.window import window_of
 from fsla.routing.quant import ScaledBlock, tile_major
-from tests.oracle.fixtures import assert_slots_close, entry_rounding, prefill_readout_cell, state_quantum
+from tests.oracle.fixtures import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
 
 pytestmark = [pytest.mark.cuda,

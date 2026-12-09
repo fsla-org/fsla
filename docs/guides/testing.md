@@ -137,21 +137,21 @@ performance-only under drifting realized routing.
 ### Tolerance discipline
 
 1. **Every kernel-vs-oracle comparison is the kernel's output against the oracle's, SLOT BY SLOT**
-   (`tests.oracle.fixtures.assert_slots_close`), and nothing else. What a slot may be off by is its kernel's tolerance
+   (`fsla_devtools.compare.assert_slots_close`), and nothing else. What a slot may be off by is its kernel's tolerance
    RULE (`tests/oracle/tolerances.py`: `Rule`), a function of the oracle's output and the cell that returns, per slot,
    a tuple of CLAUSES; a clause is an `(atol, rtol)` pair, either optional, and a slot passes it when its absolute
    error is within `atol` OR its relative error within `rtol` (it may be off by `max(rtol * |oracle|, atol)`). A slot
    must pass EVERY clause, so the tightest binds and the failure names which; a slot with zero allowance is exact, a
    non-finite slot fails. The test consumes the rule blindly: no envelope, no second oracle run, no term of its own
    beside the rule -- what the cell derives (an upstream seam's declared error, the decode store's step allowance, the
-   projection's operand sizes) is in the rule's cell (`tolerances.Cell`). Clauses are measured with their frontier and
-   never tighter than the precision the kernel's contract states. Never a global max: the readout is a ratio whose
+   projection's operand sizes) is in the rule's cell (`fsla_devtools.compare.Cell`). Clauses are measured with their
+   frontier and never tighter than the precision the kernel's contract states. Never a global max: the readout is a ratio whose
    denominator is accumulated write mass, so `|y|` at the cold start exceeds the rest of the sequence by orders of
    magnitude, and a single normalizer set by that token was measured BIT-IDENTICAL between two arms it was supposed to
    separate.
 2. **A rule that cannot fail is the same defect as a tolerance that cannot fail**, so each gate plants errors on the
-   kernel's own output that must fail (`fixtures.assert_planted_errors_fail`), and `tests/unit/test_oracle_rule.py`
-   holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
+   kernel's own output that must fail (`fsla_devtools.compare.assert_planted_errors_fail`), and
+   `tests/unit/test_oracle_rule.py` holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
 3. **A kernel whose arithmetic is declared is graded against a reference that mirrors it** (the decode
    state's declared store, rounded once a leaf-channel at its group's quantum: `tests.oracle.fixtures.stored_step`,
    which derives each write's allowance, two quanta and the fp32 deposit's rounding, and adds nothing to a leaf no

@@ -11,15 +11,10 @@ from __future__ import annotations
 
 import pytest
 import torch
+from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_planted_errors_fail, assert_slots_close
 
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
-from tests.oracle.fixtures import (
-    allowances,
-    assert_planted_errors_fail,
-    assert_slots_close,
-    state_rounded,
-    stored_step,
-)
+from tests.oracle.fixtures import state_rounded, stored_step
 from tests.oracle.tolerances import (
     CARRY_NUM,
     CARRY_STATE,
@@ -31,9 +26,6 @@ from tests.oracle.tolerances import (
     PRODUCE_VALUES,
     PROJECTION_LOGITS,
     RULES,
-    Cell,
-    Clause,
-    Rule,
 )
 
 ONE_CLAUSE = Rule("one clause", clauses=(Clause(atol=1e-3, rtol=1e-2),))

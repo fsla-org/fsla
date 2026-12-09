@@ -44,6 +44,7 @@ from __future__ import annotations
 import pytest
 import torch
 from conftest import fuse_gain_columns, layout_of, produce_routing, raw_side_gain
+from fsla_devtools.compare import Cell, assert_planted_errors_fail, assert_slots_close
 
 import fsla.ops.produce as production_path
 from fsla.ops.produce import ProducerWeights, route_logits
@@ -52,7 +53,6 @@ from fsla.routing.producer import Routing
 from fsla.routing.projection import RouterLayout
 from fsla.routing.reference import routing_factor_levels as oracle_factor_levels
 from fsla.routing.types import Topology, entmax, softmax, tied
-from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close
 from tests.oracle.stored_vjp import gradient_from_stored
 from tests.oracle.tolerances import (
     ENTMAX_GRADIENTS,
@@ -61,7 +61,6 @@ from tests.oracle.tolerances import (
     ENTMAX_VALUES,
     PROJECTION_LOGITS,
     STORED_LEVELS,
-    Cell,
 )
 
 #: THE SEAM: a comparison that crosses the STORAGE boundary carries the bf16 operand
@@ -152,11 +151,11 @@ def _stress_logits(layout: RouterLayout, kind: str, *, device, seed: int) -> tor
 
 
 def _assert_levels_match(actual, expected, *, gradient=False, stored=False, extra_atol=0.0):
-    """Per slot under the output kind's clauses (`tests.oracle.fixtures.assert_slots_close`). ``extra_atol`` is a
-    DERIVED term the caller states, carried to the rule by its cell (`tolerances.Cell`), never a loosened constant. A bf16
-    ``actual`` that is not a ``stored`` level is the CUDA solve's own stored form: it is held to the reference's value ROUNDED
-    TO bf16, within one bf16 unit in the last place. A bf16 gradient is never held here: `_assert_gradients_from_stored` holds
-    it."""
+    """Per slot under the output kind's clauses (`fsla_devtools.compare.assert_slots_close`). ``extra_atol`` is a DERIVED term
+    the caller states, carried to the rule by its cell (`fsla_devtools.compare.Cell`), never a loosened constant. A bf16
+    ``actual`` that is not a ``stored`` level is the CUDA solve's own stored form: it is held to the reference's value
+    ROUNDED TO bf16, within one bf16 unit in the last place. A bf16 gradient is never held here:
+    `_assert_gradients_from_stored` holds it."""
     if actual.dtype is torch.bfloat16 and not stored:
         assert not gradient, "a bf16 gradient is held by `_assert_gradients_from_stored`"
         rule = ENTMAX_STORED_VALUES
@@ -368,7 +367,7 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
         dz <= 2^-8 * (2 * sum_k |x_k| |W_k|  +  |z|)    (the operands before cancellation, the output)
 
     The operand sum is the same projection run in fp64 on the parameters' magnitudes, so it
-    lands in the logits' own layout (`tests.oracle.fixtures.assert_slots_close`).
+    lands in the logits' own layout (`fsla_devtools.compare.assert_slots_close`).
     `_logit_floor` is this bound's max over the slots, the `dz` the downstream amplitude
     envelope is built from. MEASURED 2026-09-14: the worst slot sits at 0.40 of its
     allowance. The planted errors (a wiped logit, the smallest allowances exceeded) must

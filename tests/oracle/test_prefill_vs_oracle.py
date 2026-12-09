@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import pytest
 import torch
+from fsla_devtools.compare import allowances, assert_planted_errors_fail, assert_slots_close
 
 import fsla
 from fsla.ops.naive import naive_fsla
@@ -33,14 +34,7 @@ from measure.cells import by_name, carry_cells, realize
 from measure.subjects import bundle_of
 from tests.oracle import reference
 from tests.oracle.depths import owed_depth
-from tests.oracle.fixtures import (
-    allowances,
-    assert_planted_errors_fail,
-    assert_slots_close,
-    entry_rounding,
-    prefill_readout_cell,
-    prefill_state_cell,
-)
+from tests.oracle.fixtures import entry_rounding, prefill_readout_cell, prefill_state_cell
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")

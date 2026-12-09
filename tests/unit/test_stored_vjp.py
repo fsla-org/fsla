@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import pytest
 import torch
+from fsla_devtools.compare import assert_planted_errors_fail, assert_slots_close
 
 from fsla.routing.entmax.production import production_routing_levels
 from fsla.routing.entmax.reference import entmax
 from fsla.routing.reference import routing_factor_levels as oracle_factor_levels
 from fsla.routing.types import EntmaxActivation, SoftmaxActivation
 from tests.integration.test_production_levels import SHAPES, _routings, _spans, _stress_logits
-from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close
 from tests.oracle.stored_vjp import activation_vjp, gradient_from_stored
 from tests.oracle.tolerances import ENTMAX_GRADIENTS_FROM_STORED
 
