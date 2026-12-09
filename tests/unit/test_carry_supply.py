@@ -224,9 +224,52 @@ CELLS = [
 RING_FORMS: dict[str, bool] = {}
 
 
-@pytest.mark.parametrize("name, widths, write, read, tokens, dv, live, checked", CELLS, ids=[c[0] for c in CELLS])
-def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widths, write, read, tokens, dv, live,
-                                                                      checked):
+#: the workspace's layout (csrc/fsla/src/common/plan/carry_plan.h): the record, then a region a masked level-side, whole lines
+PLAN_HEAD, PLAN_LINE, FOLD_TILE_AT = 256, 128, 32
+
+
+def _shared_tile(plan, levels):
+    """A fold tile both fold warpgroups share, for the plan's box: the box's whole extent on the level the folds halve, and
+    on the other levels what keeps the tile within 256 leaves."""
+    half = [level for level in range(levels) if plan["fold_box"][level] != plan["box"][level]][-1]
+    tile, left = list(plan["fold_tile"]), 256 // plan["box"][half]
+    tile[half] = plan["box"][half]
+    for level in range(levels):
+        if level != half:
+            tile[level] = min(plan["box"][level], left)
+            left //= tile[level]
+    return tile
+
+
+def _force_fold_tile(workspace, tile, widths, masks, masked, heads, tokens):
+    """The workspace of a planning launch rewritten for the fold tile `tile`: the record's fold tile, and each masked write
+    level's range words -- a (range, token word) the OR of the level's mask over the range's digits, a range a run of the
+    tile's extent (a batch-head's ranges, a range's token words)."""
+    words = -(-tokens // W) * (W // 32)
+    workspace[FOLD_TILE_AT:FOLD_TILE_AT + 16] = torch.tensor(
+        list(struct.pack("<4i", *tile, *([0] * (4 - len(tile))))), dtype=torch.uint8, device=workspace.device)
+    at = PLAN_HEAD
+    for side in range(2):
+        for level in range(4):
+            if level >= len(widths) or not masked[side] >> level & 1:
+                continue
+            size = heads[side] * widths[level] * words * 4
+            if side == 1:
+                mask = masks.write[level].view(-1, widths[level])  # [token words, digits]
+                ranges = mask.view(mask.shape[0], widths[level] // tile[level], tile[level])
+                merged = ranges[..., 0].clone()
+                for digit in range(1, tile[level]):
+                    merged |= ranges[..., digit]
+                region = torch.zeros(merged.shape[1], words, dtype=torch.int32, device=workspace.device)
+                region[:, :merged.shape[0]] = merged.t()
+                raw = region.contiguous().view(-1).view(torch.uint8)
+                workspace[at:at + raw.numel()] = raw
+            at += -(-size // PLAN_LINE) * PLAN_LINE
+
+
+def _slots_are_exact(name, widths, write, read, tokens, dv, live, checked, shared):
+    """A call's slots against its operands; `shared`: the carry launched on a workspace rewritten for a fold tile both fold
+    warpgroups share (the carry is generic to its plan: the planning launch emits no such tile)."""
     from fsla.ops._ext import extension
     from fsla.ops.carry_plan import plan_workspace, present_masks, read_plan
 
@@ -241,9 +284,18 @@ def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widt
     dump = torch.zeros(boxes, RINGS, 1 << 21, dtype=torch.uint8, device="cuda")
     num = torch.zeros(1, tokens, G, dv, device="cuda")
     den = torch.zeros(1, tokens, G, device="cuda")
-    extension().carry(tensors, slots, [p.cuda() for p in planes["read"]], [p.cuda() for p in planes["write"]],
-                      [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order[-1], order,
-                      None, None, workspace, num, den, list(_descriptor(widths, G, tokens, dv).words), dump)
+    descriptor = list(_descriptor(widths, G, tokens, dv).words)
+    operands = (tensors, slots, [p.cuda() for p in planes["read"]], [p.cuda() for p in planes["write"]],
+                [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order[-1], order,
+                None, None, workspace, num, den, descriptor, dump)
+    if shared:
+        extension().carry_plan(tensors, slots, widths, [G, 1], tokens, order[-1], 32 if dv <= 32 else 64, -1, density,
+                               workspace, descriptor)
+        torch.cuda.synchronize()
+        _force_fold_tile(workspace, _shared_tile(read_plan(workspace), levels), widths, masks, masked, (G, 1), tokens)
+        extension().carry_launch(*operands)
+    else:
+        extension().carry(*operands)
     torch.cuda.synchronize()
     plan = read_plan(workspace)
     dump = dump.cpu()
@@ -266,11 +318,25 @@ def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widt
     assert not num.any() and not den.any()
 
 
-@pytest.mark.xfail(strict=True, reason="no plan the planning launch makes has a fold tile both fold warpgroups share: its "
-                   "fold tile is within a fold warpgroup's half of the box, so the folds' one-ring form is reached by no call")
+@pytest.mark.parametrize("name, widths, write, read, tokens, dv, live, checked", CELLS, ids=[c[0] for c in CELLS])
+def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widths, write, read, tokens, dv, live,
+                                                                      checked):
+    _slots_are_exact(name, widths, write, read, tokens, dv, live, checked, shared=False)
+
+
+#: the cells run again on a fold tile both fold warpgroups share: a dense write side (no range word) and a masked one
+SHARED = [cell for cell in CELLS if cell[0] in ("dense", "sparse on both levels, two read heads")]
+
+
+@pytest.mark.parametrize("name, widths, write, read, tokens, dv, live, checked", SHARED, ids=[c[0] for c in SHARED])
+def test_a_fold_tile_both_warpgroups_share_is_one_ring_of_the_same_slots(name, widths, write, read, tokens, dv, live,
+                                                                         checked):
+    _slots_are_exact(name + ", shared", widths, write, read, tokens, dv, live, checked, shared=True)
+
+
 def test_the_cells_meet_both_ring_forms():
     """The cells above cover the folds reading one ring and a ring each (docs/specs/kernels/carry.md#rings): the plan is the
     device's, so the cover is checked on what the runs met."""
-    if len(RING_FORMS) < len(CELLS):
+    if len(RING_FORMS) < len(CELLS) + len(SHARED):
         pytest.skip("not every cell ran in this session")
     assert set(RING_FORMS.values()) == {False, True}, RING_FORMS
