@@ -30,12 +30,7 @@ enum Site : std::uint32_t {
   kD7,
   kHead,
   kEntry,
-  kExit,
-  kF1,
-  kF2,
-  kF3,
-  kF4,
-  kF5
+  kExit
 };
 
 //: FIXED by the launch shape (carry_kernel.cuh): warps 0-7 the two folds, 8-11 the readout, 12-15 the supply
@@ -53,11 +48,6 @@ inline void declare(warpline::host::Record& rec) {
   rec.name(kHead, "head");
   rec.name(kEntry, "entry");
   rec.name(kExit, "exit");
-  rec.name(kF1, "slot: word read");
-  rec.name(kF2, "slot: block placed");
-  rec.name(kF3, "slot: steps issued");
-  rec.name(kF4, "slot: steps done");
-  rec.name(kF5, "slot: released");
   rec.name(kD1, "list: staged and waited");
   rec.name(kD2, "list: ranks");
   rec.name(kD3, "list: stores");
