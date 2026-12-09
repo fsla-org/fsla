@@ -22,8 +22,11 @@ not: the readout's sums leave the reader factor out ([operands](../interface/ope
 coefficient being its bytes times the digits' unit alone, and a reader at or past the slot's count (a pad the supply
 lists) zero; the supply copies no read scale. The per-token scale is never moved onto the values: the supply lays them tensor-ready and the step reads them as they
 land, where a scale on them would cost a shared-memory round trip. <a id="den"></a>THE DEN:
-each fold thread sums its A fragment's bf16-rounded coefficients (the values the step uses), reduced across the threads
-sharing a row: one form at every depth, no accumulator register. A head in slices computes and adds it in slice 0 alone
+at the 64-channel share a tensor step beside each value step, 64 leaves by 8 columns by 16 tokens, the same A words on a
+constant block of ones in shared memory, so it sums the same bf16-rounded coefficients the value step uses: four accumulators a
+block a thread, a row's den its first column. At the 32-channel share, whose eight blocks' sixteen more accumulators pass the
+fold's register line (the assembler serializes the steps), each fold thread sums its A fragment's bf16-rounded coefficients,
+reduced across the threads sharing a row. Either is one form at every depth. A head in slices loads and stores it in slice 0 alone
 ([channel share](carry-carve.md#channel-share)).
 
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,
@@ -38,7 +41,8 @@ in bf16.
 
 Blake (2026-11-29), asked "is it coefficients as register A, leaves on M, with values on B?": "yes"; "thats why i am
 saying we change readout to have image on B."; on the adds, "probably the first thing to try"; on the den, "\"The
-fragment sum everywhere\" is ok to start with"; the intra's plane, "ok"; (2026-11-23) "the reason that coefficnets can
+fragment sum everywhere\" is ok to start with", and (2026-12-09), on the den by a tensor step on a block of ones, "Ok to try den as
+tensor"; the intra's plane, "ok"; (2026-11-23) "the reason that coefficnets can
 afford to scatter is because we already need to load them into registers to expand them anyway"; (2026-11-11, 2026-11-13)
 the image whether the carves differ or are equal.
 

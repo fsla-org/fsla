@@ -37,17 +37,18 @@ header_units(
 tree_part()
 
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
+#: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)
 _STEP_BOUNDS = [
     ({"levels": [1], "share": [32]}, 4800, 281),
-    ({"levels": [1], "share": [64]}, 5888, 470),
-    ({"levels": [2], "share": [32]}, 5248, 303),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 6336, 509),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 6336, 543),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 6336, 557),
-    ({"levels": [3], "share": [32]}, 6080, 323),
-    ({"levels": [3], "share": [64]}, 7168, 544),
+    ({"levels": [1], "share": [64]}, 3072, 227),
+    ({"levels": [2], "share": [32]}, 5248, 304),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 246),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 264),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 271),
+    ({"levels": [3], "share": [32]}, 6080, 324),
+    ({"levels": [3], "share": [64]}, 3712, 265),
     ({"levels": [4], "share": [32]}, 6144, 352),
-    ({"levels": [4], "share": [64]}, 7232, 594),
+    ({"levels": [4], "share": [64]}, 3744, 289),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`

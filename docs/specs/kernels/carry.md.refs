@@ -8,11 +8,12 @@
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "3d0dff699370785a", "target": "docs/specs/kernels/carry-execution-tile.md#batch-level"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-readout.md"}
-{"pinned_at": "14e9c57681ab", "reviewed": true, "sha256": "7177e760f713ff2b", "target": "docs/specs/kernels/carry-readout.md#scales"}
+{"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "39680998de650742", "target": "docs/specs/kernels/carry-readout.md#den"}
+{"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "0e1edbcde55672e9", "target": "docs/specs/kernels/carry-readout.md#scales"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-supply.md"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "b800b6362d68ba38", "target": "docs/specs/kernels/carry-supply.md#token-list"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "bedced9d7548fdcd", "target": "docs/specs/kernels/carry-supply.md#value-loader"}
-{"pinned_at": "96face901e45", "reviewed": true, "sha256": "e7400a5338b4ff15", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "7261bd43ce7d", "reviewed": true, "sha256": "550686f578fab2ab", "target": "docs/specs/kernels/carry.md#fold-graph"}
+{"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "e18eedffdcf4cc74", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "6b70554b505750d0", "target": "docs/specs/kernels/carry.md#fold-graph"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/fixtures.py::carry_rule_cells"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
