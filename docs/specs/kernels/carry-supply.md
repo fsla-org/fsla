@@ -30,6 +30,11 @@ the list is moved or stored again. <a id="held-facts"></a>What a supply warp nee
 sources a level, its slot's parts, its places -- is in its registers for the call, formed once
 ([registers](../../guides/registers.md)).
 
+<a id="value-loader"></a>THE SUPPLY'S FOUR WARPS: a warp a ring lists its ring's tokens and issues its slots' routing
+lines and scales; the fourth, the VALUE LOADER, issues the fold rings' value lines. A ring's warp posts each slot it
+closes (the slot's posted edge), the loader takes the rings in turn as their slots are posted, and a fold slot is full on
+both warps' copies. The readout's ring has no value lines and no part of the loader.
+
 ITS VALUE LINES: a tile's live tokens' value lines of the CTA's slice, fetched by token index straight into a ring slot by
 asynchronous copies, a lane a 16-byte piece (8 lanes a line at a 64-channel share, 4 at 32), in list order; a line lands
 whole, a row of the slot in the order the step's swizzle reads (128-byte at 64 channels, 64-byte at 32); a token's line
@@ -48,7 +53,8 @@ Blake (2026-12-08), on the list's batch and the token stored once: "its about ho
 'loop step' has parts that depend on each other, they need to be in different loops. otherwise, they can share one";
 "ok, so can we do the deep dag restructure, end to end?"; "and any other cleanup / waste we can remove, such as the double
 store, the non held items, etc"; on the registers, "by default hold things, if you hit the line then start releasing the
-least important / cheapest ones".
+least important / cheapest ones". (2026-12-09), on the fourth supply warp issuing the fold rings' value lines: "if this is
+the distributed / shared load form thing, then yes".
 
 Blake (2026-11-25): "if we can drop the gather that would be great. If it is actually possible to do the in cta scatter
 loads for both sides it's ideal"; (2026-11-29) "Record your four design ideas as rulings", "ok"; (2026-11-26) "list as

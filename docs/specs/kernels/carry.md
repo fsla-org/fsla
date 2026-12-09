@@ -49,7 +49,7 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 
 | tenant | writer | reader | size |
 |---|---|---|---|
-| the barriers | the entry | every role | a full and an empty edge a slot |
+| the barriers | the entry | every role | a full and an empty edge a slot, and a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)) |
 | the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
