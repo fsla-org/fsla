@@ -5,7 +5,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/building.md"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
-{"pinned_at": "482473d08974", "reviewed": true, "sha256": "2706e7bb85ca7362", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "e1fab31c257e", "reviewed": true, "sha256": "a49ba20347347d32", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "2ea3739196af76b1", "target": "docs/guides/measurement.md#instruments"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev_config.md"}

@@ -132,9 +132,8 @@ inline constexpr int kRowBytes = 64, kRowBlocks = 32, kRowTile = 48;
 //: FIXED by the box: a ring holds at most 64 tiles (a 1,024-leaf box of 16-leaf read tiles)
 inline constexpr int kRingTiles = 64;
 
-//: THE LIST'S BATCH: the units -- a (tile, read head) of a window -- a supply warp lists together, a level of their work a loop across them
-//: (docs/guides/ilp.md#a-loop-a-level). FIXED by the token list: the most units whose densest lists (a window's tokens and a started region each)
-//: fit its 64 regions beside a ring's sixteen slots
+//: THE LIST'S BATCH: the units -- a (tile, read head) of a window -- a supply warp lists together (docs/specs/kernels/carry-supply.md#list-unit).
+//: FIXED by the token list: the most units whose densest lists fit its 64 regions beside a ring's sixteen slots
 inline constexpr int kBatch = 2;
 
 constexpr int pow2_at_least(int n) {
@@ -143,14 +142,13 @@ constexpr int pow2_at_least(int n) {
   return p;
 }
 
-//: A RING'S TOKEN LIST is REGIONS of a slot's tokens, in the order the ring closes its slots. FIXED by what may be listed and not released: the regions
-//: of a ring's unreleased slots (its depth at most), a tile's held last region and a batch's units' (a window's tokens and a started region each)
+//: A RING'S TOKEN LIST'S REGIONS, a slot's tokens each. FIXED by what may be listed and not released: a ring's unreleased slots' regions (its depth
+//: at most), a tile's held last region and a batch's units' (a window's tokens and a started region each)
 template <int WINDOW>
 inline constexpr int kListRegions =
     pow2_at_least(kMostDepth + 1 + kBatch * (WINDOW / kSlotTokens + 1));
 
-//: A REGION'S WORD, written where its tokens are listed and read where its slot is closed: its count, whether it is its tile's last, its tile's row in
-//: the ring's table and its tile's place among the box's
+//: A REGION'S WORD: its count, whether it is its tile's last, its tile's row in the ring's table and its tile's place among the box's
 namespace region_word {
 inline constexpr std::uint32_t kCount = 0x7Fu, kEnds = 0x80u, kRowMask = 0xFFu;
 inline constexpr int kRow = 8, kTile = 16;
@@ -168,8 +166,7 @@ struct alignas(64) TableRow {
   unsigned char bytes[kRowBytes];
 };
 
-//: A RING'S TOKEN LIST (docs/specs/kernels/carry-supply.md#token-list): its regions' tokens, 2 bytes each, stored once, a slot's its region; a word a
-//: region; and a lane's own place for a store that is switched off, a word a lane (such stores meet on no bank): no list store is predicated
+//: A RING'S TOKEN LIST (docs/specs/kernels/carry-supply.md#token-list): its regions' tokens, 2 bytes each; a word a region; a lane's dead place
 template <int WINDOW>
 struct alignas(128) TokenList {
   std::uint16_t tokens[kListRegions<WINDOW> * kSlotTokens];
@@ -208,8 +205,7 @@ __device__ __forceinline__ int side_of(int ring) {
 }
 
 //: A SLOT'S PARTS for a side whose tile has `lines` routing planes a token: the write side's value lines, the routing planes, the write side's
-//: scales, the word (the slot's count, its tile and its flags, a word each); whole 128-byte lines. A slot's tokens are not in it: they are its
-//: region of the ring's token list, the regions in the order of the ring's slots
+//: scales, the word (the slot's count, its tile and its flags, a word each); whole 128-byte lines
 struct SlotParts {
   int routing_at, scales_at, word_at, bytes;
 };
@@ -399,9 +395,8 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
   return count;
 }
 
-//: A RING'S SOURCES A LEVEL, its supply warp's for the call, held in registers and made the warp's (docs/guides/registers.md): a level's rows and (the
-//: write side) its scales at the window's first token and the CTA's first head of the side, advanced a window; a row tile's bytes, a head's rows' bytes
-//: and a read head's step in its range words (bytes); the routing planes under the tile
+//: A RING'S SOURCES A LEVEL, held by its supply warp for the call (docs/specs/kernels/carry-supply.md#held-facts): a level's rows and (the write
+//: side) scales at the window's first token, a row tile's and a head's rows' bytes, a read head's step in its range words, the planes under the tile
 template <int LEVELS>
 struct Sources {
   const std::uint8_t* rows[LEVELS];
@@ -447,8 +442,7 @@ __device__ __forceinline__ Unit next(Unit u, int tiles, int group) {
 
 //: @region supply.words
 //: A UNIT'S RANGE WORDS INTO REGISTERS: each lane its token word a masked level (an unmasked level's is all ones), by a global load asked a batch
-//: ahead of the unit's list and waited where the list first uses it -- no copy, no landing edge, no wait. A unit past the call's last window reads
-//: the last window's words, never used.
+//: ahead of the unit's list. A unit past the call's last window reads the last window's words, never used.
 template <int SIDE, int LEVELS, int WINDOW>
 __device__ __forceinline__ void load_words(const Args& a, const Sources<LEVELS>& s, SmemAddr table,
                                            Unit u, int windows, int lane,
@@ -659,8 +653,7 @@ struct Listed {
 
 //: @region supply.list
 //: A BATCH'S UNITS LISTED (docs/specs/kernels/carry-supply.md#list-unit): each unit's levels' words ANDed and its live tokens compacted into the ring's
-//: token list in order, a lane a token of its word at the token's rank, behind its tile's tokens so far (a tile's first token starts a region); and
-//: the word of every region its tokens reach written, a lane a region. A level of the work is a loop across the batch's units. A reader is
+//: token list in order, behind its tile's tokens so far, and the word of every region they reach written, a lane a region. A reader is
 //: `head WINDOW + token`.
 template <int LEVELS, int WINDOW, int STAMP>
 __device__ __forceinline__ void list_batch(const std::uint32_t (&words)[kBatch][LEVELS],
@@ -702,7 +695,7 @@ __device__ __forceinline__ void list_batch(const std::uint32_t (&words)[kBatch][
     state.tile_tokens = opens ? 0u : state.tile_tokens;
     state.open = opens ? unit[b].k : state.open;
     const std::uint32_t at = state.run + state.tile_tokens;
-    //: the tile's last region so far is written again: it may no longer be the tile's last
+    //: the tile's last region so far is written again: the unit's tokens may follow it
     const std::uint32_t first =
         ((state.tile_tokens > 0u ? state.tile_tokens : 1u) - 1u) / kSlotTokens;
     state.tile_tokens += total[b];
@@ -748,8 +741,7 @@ __device__ __forceinline__ void list_batch(const std::uint32_t (&words)[kBatch][
 
 //: @region supply.loop
 //: A SUPPLY WARP: ring `ring`'s units of every window, a batch at a time, ahead of its consumers as far as the ring's free slots let it -- a batch's
-//: units listed, then every slot they make closable closed. A tile with no live token closes no slot; a tile's last region is held until a later
-//: tile has a token or the window ends, which is what its slot's word says; a window in which no tile has a token ends in one empty slot.
+//: units listed, then every slot they make closable closed (docs/specs/kernels/carry-supply.md#token-list).
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const Call& c, int ring,
                                    int lane, const Shared& shared, Stamps<STAMP>& stamps) {

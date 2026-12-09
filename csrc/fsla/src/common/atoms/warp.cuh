@@ -113,8 +113,7 @@ __device__ __forceinline__ int lane_prefix_incl(int x) {
   return x;
 }
 
-//: THE SAME OF `K` VALUES AT ONCE, a level of the exchange across all of them before the next: no value's level waits behind another's
-//: (docs/guides/ilp.md#a-loop-a-level)
+//: THE SAME OF `K` VALUES AT ONCE, a level of the exchange across all of them before the next (docs/guides/ilp.md#a-loop-a-level)
 template <int N, int K>
 __device__ __forceinline__ void lane_prefix_incl_each(int (&x)[K]) {
 #pragma unroll
@@ -154,8 +153,7 @@ __device__ __forceinline__ uint32_t lane_sum(uint32_t x) {
 
 __device__ __forceinline__ int lane_max(int x) { return __reduce_max_sync(0xFFFFFFFFu, x); }
 
-//: A VALUE EVERY LANE HOLDS ALIKE, MADE THE WARP'S: the reduction's result is uniform to the compiler (a branch on it is no divergence) and is held, never
-//: formed again where it is used (docs/guides/registers.md)
+//: A VALUE EVERY LANE HOLDS ALIKE, MADE THE WARP'S: uniform to the compiler and held -- see docs/guides/registers.md
 __device__ __forceinline__ int warp_uniform(int x) { return lane_max(x); }
 
 }  // namespace ops
