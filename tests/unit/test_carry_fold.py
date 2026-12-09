@@ -1,8 +1,8 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE CARRY'S FOLD (csrc/fsla/src/carry/carry_kernel.cuh, docs/specs/kernels/carry.md), on a card: ITS STATE. A stateful
-call loads each CTA's box from the state's plane into its folds' accumulators at entry and stores it at exit, so while the
-folds step nothing the plane handed out is the plane handed in, bit for bit: every leaf of every box loaded and stored
+call loads each CTA's box from the state's plane into its folds' accumulators at entry and stores it at exit, so where the
+write side's rows are zero (every step adds nothing) the plane handed out is the plane handed in, bit for bit: every leaf of every box loaded and stored
 once, a (leaf, 32-channel group)'s mantissas at the exponent of its largest magnitude and its mass, at either channel
 share, for a head of two slices, and where a fold tile is both fold warpgroups'.
 
@@ -49,13 +49,15 @@ def _state(leaves: int, stored: int, seed: int) -> torch.Tensor:
 
 
 @pytest.mark.parametrize("name, widths, write, read, tokens, dv, live, shared", CELLS, ids=[c[0] for c in CELLS])
-def test_a_call_whose_folds_step_nothing_hands_its_entry_state_back_bit_for_bit(name, widths, write, read, tokens, dv, live,
+def test_a_call_whose_writes_are_zero_hands_its_entry_state_back_bit_for_bit(name, widths, write, read, tokens, dv, live,
                                                                                shared):
     from fsla.ops._ext import extension
     from fsla.ops.carry_plan import plan_workspace, present_masks, read_plan
 
     G, levels, order = len(read), len(widths), list(range(len(widths)))
     masks, density, _, planes = supply._call(widths, write, read, tokens, dv, live)
+    #: the write side's rows zero: every coefficient is zero, so the folds' steps run on real slots and add nothing
+    planes["write"] = [torch.zeros_like(p) for p in planes["write"]]
     tensors, slots, masked = present_masks(masks)
     workspace = plan_workspace(widths, masked, (G, 1), tokens, "cuda")
     leaves = 1

@@ -86,6 +86,9 @@ __device__ __forceinline__ void steps_wait() {
 //: A REGISTER A STEP WROTE, held behind the wait the compiler cannot see it depends on
 __device__ __forceinline__ void step_hold(float& r) { asm volatile("" : "+f"(r) : : "memory"); }
 
+//: A REGISTER A STEP READ (its A from the warpgroup's registers), held to the wait behind which it may be written again
+__device__ __forceinline__ void step_hold(uint32_t& r) { asm volatile("" : "+r"(r) : : "memory"); }
+
 #define FSLA_STEP_D8(d) \
   "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7])
 

@@ -103,7 +103,9 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
         word_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
-        slot_bytes = -(-(word_at + 128) // 128) * 128
+        #: whole 128-byte lines; a write slot whole 8-row groups of its value lines (the step's operand)
+        grain = 8 * dv * 2 if side == 1 else 128
+        slot_bytes = -(-(word_at + 128) // grain) * grain
         #: a stub's record of a slot: the slot, then its tokens' indices (2 bytes each) from the ring's token list
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
                            stride=stride, tiles=tiles, lines=lines, routing_at=routing_at, scales_at=scales_at,
@@ -150,7 +152,8 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
         if side == 1:
             line = planes["values"][0, t, 0].contiguous().view(torch.uint8).view(pieces, LINE)
             for p in range(pieces):
-                at = i * dv * 2 + (p ^ (i % pieces)) * LINE
+                #: a row's pieces turn by its address's bits 7 on: its index at 128-byte rows, half its index at 64
+                at = i * dv * 2 + (p ^ ((i * dv * 2 >> 7) % pieces)) * LINE
                 slot[at:at + LINE] = line[p]
         plane = 0
         for level in range(levels):
