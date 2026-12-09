@@ -23,8 +23,8 @@ blocks), adjustable if needed, the folds' accumulators set aside before anything
 written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET A
 PHASE, a thread's peak live against its role's line, the line being the split: a FOLD holds the box's state for the call
 (128 accumulators, and the den's 2 a block where the slice computes it: 8 at the 64-channel share, 16 at 32), two A
-fragments (8), its first row's bytes' place a level (1 to 4), its two rows' leaf bits (2), the slot's control (about 12) and the
-expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
+fragments (8), its own places for the call (4: its line of a step's batch load, its two tokens' lines, where it puts their factors
+and where it loads its step's four), its two rows' leaf bits (2), the slot's control (about 12) and the expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
 straight between the state's plane and its accumulators, a loop of one trip the compiler cannot see through, so a row's words are
 accumulators (or stored) before the next row's are formed ([a block bounds the schedule](../../guides/ilp.md#a-block-bounds-the-schedule)) --
 a row's two plane addresses its only ones, and the call's and the warp's facts the warp's across both. The READOUT holds a block's sums (16 or 32, the den
@@ -39,13 +39,22 @@ blocks and rows it does not fill load, step and store nothing. The window is the
 
 <a id="fold-graph"></a>A FOLD'S SLOT, ITS GRAPH: the slot landed (its full edge); its word read, one load, its facts one value the warp
 shares (its tile both ways, its steps -- its listed tokens' sixteens --, whether it ends the window); a block of the slot's tile
-placed (a level's byte lines' addresses, the scales'); a step's loads -- a byte a level both of a thread's rows share, a byte a
-row on the level that tells them apart (ordered last at the call), and its tokens' scales, token-major, two tokens a load at
-depth 1 and 2 and a token a load at 3 and 4 --; its factors, products and packed words; the step issued; the rows' mass from
-the step's rounded words UNDER the step; the block's stage closed (a step left open across the blocks' branches or the
+placed (the batch level's lines, the other levels' byte lines, the scales'); THE BLOCK'S TOKENS' FACTORS, formed once a (slot,
+block) by the warp's lanes, two neighbouring tokens a lane -- their scales, token-major, one load at depth 1 and 2 and a token a
+load at 3 and 4, and a byte a token a level the warp's rows share -- and put in the warp's table ([expansion](#expansion-form));
+a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the warp
+([batch loads](../../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
+the step issued; the rows' mass from the step's rounded words UNDER the step; the block's stage closed (a step left open across the blocks' branches or the
 slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
 issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
 loads' registers are not the fold's to hold at its line.
+
+<a id="fold-rows"></a>A FOLD WARP'S ROWS RUN ALONG ONE LEVEL, its tile's BATCH LEVEL
+([execution tile](carry-execution-tile.md#batch-level)): a warp's 16 rows of a block are 16 digits of it -- a line of a token's
+bytes -- and every other level's digit is one a warp. A thread's two rows are the two digits its step's batch load hands it,
+`2 (lane / 4)` and the next of the line, so the transposed load's word a pair of tokens holds its four coefficients' bytes; a
+tile's place counts the batch level's digits lowest, the other levels' above them. A thread whose rows are no leaf of its tile (a
+tile under a block's 64 leaves) holds no state.
 
 A WINDOW: (1) each fold warpgroup publishes its half of the state as of the window's start, bf16, in the readout's loop
 order, behind the readout's read of the window before (the IMAGE, the readout's B); (2) the readout takes a read tile at
@@ -65,6 +74,7 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | the barriers | the entry | every role | a full and an empty edge a slot, and a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)) |
 | the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
+| the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion-form)), and a table of zeros: 2,304 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
@@ -92,21 +102,25 @@ re-fetch from HBM the lines the window's later CTAs share.
 
 <a id="target"></a>THE TARGET is this design's hardware floor with every unit perfectly overlapped -- the shared-memory pipe, the issue
 slots, the output's adds, the tensor pipe -- read from the floor at the run's clock; the climb removes what keeps the
-units from overlapping, never changes the design to go under it.
+units from overlapping, never changes the design to go under it. On the H100, on
+`carry-alt-k4-256x256-T65536-s6276`, the whole carry at 260 to 280 microseconds is accepted.
 
-<a id="expansion-form"></a>THE EXPANSION AS BUILT is one form at every depth: a coefficient's bytes multiplied in pairs as integers (a pair
-under 2^16, so `2^23 +` the pair is one float's bits), the first pair's float times the token's FACTOR by one fused
-multiply-add, the second pair's float multiplied in, narrowed to bf16 -- at depth 1 and 2 a byte load a level, an integer
-multiply-add and a fused multiply-add a coefficient, at depth 3 and 4 an integer multiply-add (an add for a lone byte), an
-add and a multiply more. A writer's factor is its scales' product times the DIGITS' UNIT `255^-D` (the rows unit-max, a
+<a id="expansion-form"></a>THE EXPANSION AS BUILT is one form at every depth. A WRITE COEFFICIENT is its row's byte on the batch level
+times its token's FACTOR: `2^23 +` the byte as one float's bits by one byte permute of the batch-loaded word, times the factor
+by one fused multiply-add, narrowed to bf16 a pair of tokens a pack -- no scalar load and no integer multiply in a step. A
+token's factor, for a warp's rows of a block, is its scales' product times the DIGITS' UNIT `255^-D` (the rows unit-max, a
 digit `1 / 255` of its row's scale, [operands](../interface/operands.md); the host forms it to the call's depth, rounded
-to fp32 once), a multiply a token where its scales are read; a reader's factor is the unit alone, the reader factor left
-out ([scales](carry-readout.md#scales)). So every write coefficient, the state, its mass and the image are in the
+to fp32 once) times its bytes on the levels the warp's rows share -- two multiplied as integers (under 2^16, so `2^23 +` them
+is one float's bits) and taken by one fused multiply-add, a third multiplied in as a float. THE FACTORS ARE FORMED ONCE A
+(SLOT, BLOCK) AND PASS THROUGH SHARED MEMORY: a lane forms two neighbouring tokens', so the warp's 32 lanes form the slot's 64
+in one pass, and stores them in its warp's table in the order a step's thread loads its four in one load. A factor is no
+coefficient: no expanded coefficient touches shared memory. A thread whose rows are no leaf of its tile loads its factors from
+a table of zeros, so its words are zeros with no mask and no branch. A reader's factor is the unit alone, the reader factor
+left out ([scales](carry-readout.md#scales)). So every write coefficient, the state, its mass and the image are in the
 operands' units, the units the entry's state is loaded in, and `num` and `den` are in them over the reader factor.
 
-FREE AXES, answered in the kernel by measurement: the reuse of a partial product of the levels a thread's rows (or a
-k-step's leaves) share; the mapping of a fold warp's rows on its tile (square or along the
-tile's inner level); whether a readout warp's adds overlap its next block's steps; the memory path's budget shared by the
+FREE AXES, answered in the kernel by measurement: the reuse of a partial product of the levels a readout k-step's leaves
+share; whether a readout warp's adds overlap its next block's steps; the memory path's budget shared by the
 value lines', bytes' and scales' copies and the output's adds; which CTAs run together. Reader lists written once a head
 by another kernel are no fallback the build may take: that is Blake's to decide.
 <a id="expansion-by-depth"></a>The coefficients' expansion at depth 3 and 4 is a free axis inside the
@@ -119,10 +133,12 @@ bundle's own dequantized operands, is off by at most a share of its OPERAND MAGN
 entry's `|S|` (`tests/oracle/fixtures.py`'s `carry_rule_cells`), every weight being a nonnegative product of levels. In
 units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, at depth `D` up to 4:
 
-- A COEFFICIENT, either side, is its bytes' integer product (exact) times its fp32 factor (a writer's the scales'
-  product, `D - 1` roundings, times the digits' unit, itself rounded once: two more; a reader's the unit alone) by one
-  fused multiply-add, the second pair multiplied in (one), narrowed to bf16 once: within `2^-8 + 20 u` of the
-  reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
+- A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch
+  level's byte times its token's factor by one fused multiply-add (one rounding), the factor its scales' product (`D - 1`
+  roundings) times the digits' unit (itself rounded once: two more) times its other levels' bytes (two as an integer
+  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its bytes'
+  integer product times the unit by one fused multiply-add, the second pair multiplied in. Either is within
+  `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
   factor, the comparison's fp32 product of it, `D - 1`, counted in the `20 u`). A value is bf16 and a tensor step's
   products are exact.
 - THE FOLD: the entry loads exactly (an s24 mantissa times a power of two). A step takes 16 of a (tile, window)'s listed
@@ -164,6 +180,11 @@ writing anything else so we know what we are working with"; (2026-12-02) on the 
 adjust if needed"; on the expansion, "i dont mind D > 2 having a different expansion algorithm as long as the D=2 is
 actually better than the generic one in a meaningful way to justify the maintenance overhead"; (2026-12-02) on the
 oracle's rule, derived values taken as ruled: "just take my preapproval here, ill ask about them later if i care".
+
+Blake (2026-12-09), on the fold's step: "why cant they be laid out to be friendly, so we can ldmatrix / batch load?"; "shouldnt it be
+standard that using scattered individual loads is a red flag"; on the batch load with a thread's rows two neighbouring digits, the
+tokens' factors formed once a slot through shared memory and a fold tile holding 16 digits of one level: "your plan looks good, go
+do it"; on the target, "i would accept whole carry at 260 to 280".
 
 Blake (2026-12-09), on the fold's slot as a graph (the word one load, the scales token-major, the mass under the step, the den
 the fragment sum, the state's load and store kept): "all lgtm plus other stff you said".
