@@ -85,7 +85,7 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
   for (const std::optional<Tensor>* plane : {&state_in, &state_out}) {
     if (!plane->has_value()) continue;
     check_operand(**plane, Dtype::Byte, device, "carry's state plane");
-    STD_TORCH_CHECK(plan::prefill::Reader::stateful(d).lo > 0,
+    STD_TORCH_CHECK(launch.stateful,
                     "carry's call is stateless by its descriptor and takes no state plane");
     STD_TORCH_CHECK(
         (*plane)->numel() == batch * write_heads * (leaves / state_page::kLeaves) * page_bytes,

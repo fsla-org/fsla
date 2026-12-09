@@ -22,6 +22,12 @@ here): a value reloaded from shared memory takes a slot of its sub-core's shared
 (`short_sb`); one recomputed takes its instructions' slots of the integer pipe; one held costs nothing a use. A spill is
 never the signal (the kernel's `:check` reds it); the line is.
 
+A THREAD REGISTER HOLDS ONLY WHAT DIFFERS A THREAD. A fact every lane of the warp shares -- a field of the call, the warp's
+index, which role or half it is -- is held as the warp's (`ops::warp_uniform`), in the uniform registers, formed at the
+role's head before its state fills the thread's; a value formed from all of them and placed in the first load's order
+(`ops::after`) keeps their reductions from being sunk behind the state. The lane itself is read again from the
+hardware's own register where a later phase needs it (`ops::lanes_below`), never carried across a phase at the line.
+
 ## What turns registers into local memory
 
 - A run-time index into a register array or a struct member array (a layout struct indexed by a run-time level); a

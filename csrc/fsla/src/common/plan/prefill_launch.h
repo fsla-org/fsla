@@ -64,6 +64,7 @@ struct PrefillLaunch {
   int width_bits[kCarryMaxLevels];
   std::int64_t leaves;
   int stored;
+  bool stateful;
   int dv;
   int slices;
   int leaf_budget;
@@ -117,6 +118,7 @@ constexpr PrefillLaunch prefill_launch(const PrefillDescriptor& d) {
   p.inner = static_cast<int>(level_stored_at(d, levels - 1).lo) - 1;
   p.window = prefill_window(d);
   p.windows = (prefill::Reader::tokens(d).lo + p.window - 1) / p.window;
+  p.stateful = prefill::Reader::stateful(d).lo > 0;
   return p;
 }
 

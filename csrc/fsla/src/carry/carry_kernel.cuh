@@ -300,7 +300,7 @@ __device__ __forceinline__ Call warp_held(const Call& c) {
 }
 
 //: A VALUE FORMED FROM EVERY FIELD OF A HELD CALL: what is ordered after it (`ops::after`) is ordered after the whole call is the warp's, so
-//: nothing of the plan it was formed from is kept in a thread's registers behind it
+//: nothing of the plan the call comes from is kept in a thread's registers behind it
 __device__ __forceinline__ float formed(const Call& c) {
   return static_cast<float>(c.slice ^ c.head ^ c.box ^ (c.split ? 1 : 0) ^ c.write.routing_at
                             ^ c.write.scales_at ^ c.write.word_at ^ c.write.bytes
@@ -363,6 +363,7 @@ __device__ __forceinline__ Tiles<LEVELS> side_tiles(const Args& a, const CarryPl
                                                     const Call& c) {
   Tiles<LEVELS> t{};
   int box_bits[LEVELS], level_bits[LEVELS], start[LEVELS];
+
   static_for<LEVELS>([&](auto l) {
     box_bits[l] = ops::warp_uniform(ops::first_set(static_cast<std::uint32_t>(plan.box[l])));
     level_bits[l] = a.width_bits[l] - box_bits[l];
@@ -532,7 +533,7 @@ __device__ __forceinline__ void load_words(const Args& a, const Sources<LEVELS>&
 //: A round is a warp instruction, `32 / pieces` tokens of it; a lane's row advances `per` rows a round, so its swizzled piece alternates between two
 //: places where `per` is half the pieces. Every round's token is read and its source formed first; then the copies, a trip of eight rounds a straight
 //: block at constant places, a later trip issued where the count reaches it. A round past the count is switched off by its size and zero-fills
-//: its rows; a piece past the head's `d_v` likewise.
+//: its rows; a piece past the head's `d_v` likewise. A round's test is against the slot's count less its place, nothing of it the call's to hold.
 template <int SHARE>
 __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint32_t stride,
                                              bool mine, SmemAddr slot, SmemAddr tokens, int count,
@@ -567,7 +568,7 @@ __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint
         ops::stage_tile_if(r == 0 ? ops::after_formed(to, source[kRounds - 3], source[kRounds - 2],
                                                       source[kRounds - 1])
                                   : to,
-                           source[r], mine && r * kPer + first < count);
+                           source[r], mine && first < count - r * kPer);
       }
     }
   });
@@ -1086,9 +1087,10 @@ __device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>&
                                            int slice, int lane, int trip, float first_after,
                                            FoldState<SHARE>& s) {
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
-  const int q = lane % 4, first = slice * SHARE;
+  const int q = lane % 4, first = slice * SHARE, at = first + 2 * q;
   const bool loads = a.state_in != nullptr;
   const std::uint8_t* const pages = head_pages<LEVELS>(a, head, a.state_in);
+
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<2>([&](auto h) {
       constexpr int kHalf = decltype(h)::value;
@@ -1104,17 +1106,17 @@ __device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>&
         const std::uint32_t mass = ops::load_global_u32_if(tail, loads, 0u);
         const std::uint32_t exponents = ops::load_global_u32_if(tail + 1, loads, 0u);
         s.mass[b][kHalf] = q == 0 && slice == 0 ? __uint_as_float(mass) : 0.0f;
+        //: the row's two planes at the lane's first channel: a group's words are a constant past them, no address of its own
+        const std::uint32_t* hi_row = static_cast<const std::uint32_t*>(
+            ops::gather_ptr(page, g.hi(r) + 2u * static_cast<std::uint32_t>(at)));
+        const std::uint32_t* lo_row = static_cast<const std::uint32_t*>(
+            ops::gather_ptr(page, g.lo(r) + (static_cast<std::uint32_t>(at) & ~3u)));
         static_for<SHARE / 8>([&](auto k) {
           constexpr int kGroup = decltype(k)::value;
-          const std::uint32_t channel = static_cast<std::uint32_t>(first + 8 * kGroup + 2 * q);
           const bool has = loads && first + 8 * kGroup < a.stored;
-          const std::uint32_t hi = ops::load_global_u32_if(
-              static_cast<const std::uint32_t*>(ops::gather_ptr(page, g.hi(r) + 2u * channel)), has,
-              0u);
-          const std::uint32_t lows = ops::load_global_u32_if(
-              static_cast<const std::uint32_t*>(ops::gather_ptr(page, g.lo(r) + (channel & ~3u))),
-              has, 0u);
-          const std::uint32_t lo = lows >> (8u * (channel & 3u));
+          const std::uint32_t hi = ops::load_global_u32_if(hi_row + 4 * kGroup, has, 0u);
+          const std::uint32_t lows = ops::load_global_u32_if(lo_row + 2 * kGroup, has, 0u);
+          const std::uint32_t lo = lows >> (8u * (static_cast<std::uint32_t>(at) & 3u));
           const int e = static_cast<std::int8_t>(exponents >> (8 * ((first + 8 * kGroup) / 32)));
           const float unit = state_page::pow2(e);
           const int m0 = static_cast<std::int16_t>(hi) * 256 + static_cast<int>(lo & 0xFFu);
@@ -1137,9 +1139,10 @@ __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& 
                                           int slice, int lane, int trip,
                                           const FoldState<SHARE>& s) {
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
-  const int q = lane % 4, first = slice * SHARE;
+  const int q = lane % 4, first = slice * SHARE, at = first + 2 * q;
   const bool stores = a.state_out != nullptr;
   std::uint8_t* const pages = head_pages<LEVELS>(a, head, a.state_out);
+
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<2>([&](auto h) {
       constexpr int kHalf = decltype(h)::value;
@@ -1154,6 +1157,10 @@ __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& 
         mass += ops::lane_xor(mass, 2);
         ops::store_global_u32_if(page + g.tail(r) + state_page::kMassAt, __float_as_uint(mass),
                                  stores && q == 0 && slice == 0);
+        std::uint8_t* hi_row = static_cast<std::uint8_t*>(
+            ops::gather_ptr(page, g.hi(r) + 2u * static_cast<std::uint32_t>(at)));
+        std::uint8_t* lo_row = static_cast<std::uint8_t*>(
+            ops::gather_ptr(page, g.lo(r) + static_cast<std::uint32_t>(at)));
         static_for<SHARE / 32>([&](auto w) {
           constexpr int kWide = decltype(w)::value;
           const bool has = stores && first + 32 * kWide < a.stored;
@@ -1170,14 +1177,13 @@ __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& 
                                   static_cast<std::uint32_t>(e) & 0xFFu, has && q == 0);
           static_for<4>([&](auto k) {
             constexpr int kGroup = 4 * kWide + decltype(k)::value;
-            const std::uint32_t channel = static_cast<std::uint32_t>(first + 8 * kGroup + 2 * q);
             const int m0 = state_page::mantissa(s.value[b][4 * kGroup + 2 * kHalf], e);
             const int m1 = state_page::mantissa(s.value[b][4 * kGroup + 2 * kHalf + 1], e);
-            ops::store_global_u32_if(ops::gather_ptr(page, g.hi(r) + 2u * channel),
+            ops::store_global_u32_if(hi_row + 16 * kGroup,
                                      (static_cast<std::uint32_t>(m0 >> 8) & 0xFFFFu)
                                          | static_cast<std::uint32_t>(m1 >> 8) << 16,
                                      has);
-            ops::store_global_u16_if(ops::gather_ptr(page, g.lo(r) + channel),
+            ops::store_global_u16_if(lo_row + 8 * kGroup,
                                      (static_cast<std::uint32_t>(m0) & 0xFFu)
                                          | (static_cast<std::uint32_t>(m1) & 0xFFu) << 8,
                                      has);
@@ -1341,13 +1347,19 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
                                    fold, warp % kGroupWarps * 16 + lane / 4);
       //: one, a trip count the compiler cannot see and the warp shares: each row of the state's load and store is a block of its own
       const int trip = ops::warp_uniform(ops::once(true));
+      //: the warp's own facts held as the warp's, as its call is: a thread carries none of them across the entry
+      const int mine_fold = ops::warp_uniform(fold);
+      const bool mine_takes = ops::warp_uniform(takes ? 1 : 0) != 0;
       FoldState<SHARE> state;
       fold_entry<LEVELS, SHARE>(a, rows, call.head, call.slice, lane, trip, formed(call), state);
-      if (takes) {
-        stub_consumer<WINDOW, STAMP>(a, call, call.split ? 0 : fold, !call.split || fold == 0, cta,
-                                     lane, held(bars), held(shared.lists), room, stamps);
+      //: the lane read again from the hardware's own register: nothing of the thread's index is carried across the entry
+      const int again = ops::bit_count(ops::lanes_below());
+      if (mine_takes) {
+        stub_consumer<WINDOW, STAMP>(a, call, call.split ? 0 : mine_fold,
+                                     !call.split || mine_fold == 0, cta, again, held(bars),
+                                     held(shared.lists), room, stamps);
       }
-      fold_exit<LEVELS, SHARE>(a, rows, call.head, call.slice, lane, trip, state);
+      fold_exit<LEVELS, SHARE>(a, rows, call.head, call.slice, again, trip, state);
     } else if (takes) {
       stub_consumer<WINDOW, STAMP>(a, here, here.split ? 0 : fold, !here.split || fold == 0, cta,
                                    lane, held(bars), held(shared.lists), room, stamps);
