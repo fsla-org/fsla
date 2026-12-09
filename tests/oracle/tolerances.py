@@ -12,9 +12,9 @@ that can be widened in one file by somebody who did not have to say so in a
 diff a reviewer of the numeric contract would read.
 
 THE COMPARISON IS THE ORACLE'S OUTPUT AGAINST THE KERNEL'S, SLOT BY SLOT, and nothing else
-(`tests.oracle.fixtures.assert_slots_close`; Blake, 2026-12-02). What a slot may be off by is
-each kernel's RULE (`Rule` below), a function of the oracle's output and the cell that returns,
-for every slot, a tuple of CLAUSES. A clause is an ``(atol, rtol)`` pair, either optional, and
+(`fsla_devtools.compare.assert_slots_close`; Blake, 2026-12-02). What a slot may be off by is
+each kernel's RULE (`Rule`, the form `fsla_devtools.compare` states), a function of the oracle's output and the
+cell that returns, for every slot, a tuple of CLAUSES. A clause is an ``(atol, rtol)`` pair, either optional, and
 a slot PASSES it when its absolute error is at most ``atol`` OR its relative error (to the
 oracle's value) is at most ``rtol``: it may be off by ``max(rtol * |oracle|, atol)``, and a
 clause with one bound set is just that bound. A slot must pass EVERY clause, so its allowance
@@ -32,15 +32,12 @@ reads a random-signed entry state over up to 65536 leaves, so its terms cancel t
 fortieth of their sizes, which is why its clauses are absolute caps and not relative ones.
 The decode state is graded through the declared store (`fixtures.stored_step`), its clauses
 measured under it on an H100, 2026-11-29 (see `DECODE_STATE`): worst 0.436 of its allowance.
-The TEETH are planted on the kernels' own outputs (`fixtures.assert_planted_errors_fail`).
+The TEETH are planted on the kernels' own outputs (`fsla_devtools.compare.assert_planted_errors_fail`).
 """
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import NamedTuple
-
 import torch
+from fsla_devtools.compare import Clause, Rule
 
 #: The derived bf16 family budget. See the module docstring for the derivation.
 BF16_RTOL = 1e-2
@@ -57,47 +54,6 @@ ENTMAX_GRAD_RTOL, ENTMAX_GRAD_ATOL = 5e-5, 5e-6
 STORED_ROUTE_RTOL, STORED_ROUTE_ATOL = 4e-3, 2e-3
 
 
-class Clause(NamedTuple):
-    """ONE CLAUSE of a slot's rule: the slot passes it when its absolute error is at most ``atol`` OR its relative error
-    is at most ``rtol`` (so it may be off by ``max(rtol * |oracle|, atol)``); a bound left None is not set, and a clause
-    with one bound is just that bound. ``atol`` is a number or a tensor of the oracle's shape (a per-slot bound)."""
-
-    atol: float | torch.Tensor | None = None
-    rtol: float | None = None
-
-
-@dataclass(frozen=True)
-class Cell:
-    """THE FACTS OF THE CELL a rule reads, that the oracle's output does not carry: ``upstream_atol``, an absolute error
-    the cell's own upstream declares and derives (a seam's declared error, the decode store's derived step allowance), a
-    float or a tensor of the oracle's shape, added to every clause's atol (a clause with only an rtol gains an atol
-    of it); and ``magnitudes``, the operand-side sizes a rule that derives its own clause from them reads."""
-
-    upstream_atol: float | torch.Tensor = 0.0
-    magnitudes: torch.Tensor | None = None
-
-
-@dataclass(frozen=True)
-class Rule:
-    """ONE KERNEL'S TOLERANCE RULE (or that of anything else compared to an oracle): called with the oracle's output and
-    the cell it returns the tuple of `Clause` every slot of the output must pass. ``clauses`` are its measured or derived
-    clauses, the same for every slot; ``derive``, where the rule reads the output or the cell for a clause, returns more
-    (``derive(reference, cell)``). The cell's ``upstream_atol`` is added to every clause's atol. No gate states its own
-    numbers: every one names a rule here."""
-
-    name: str
-    clauses: tuple[Clause, ...]
-    derive: Callable[[torch.Tensor, Cell], tuple[Clause, ...]] | None = None
-
-    def __call__(self, reference: torch.Tensor, cell: Cell | None = None) -> tuple[Clause, ...]:
-        cell = cell if cell is not None else Cell()
-        clauses = self.clauses + (self.derive(reference, cell) if self.derive is not None else ())
-        up = cell.upstream_atol
-        if not isinstance(up, torch.Tensor) and up == 0.0:
-            return clauses
-        return tuple(Clause(atol=(0.0 if c.atol is None else c.atol) + up, rtol=c.rtol) for c in clauses)
-
-
 def _derive_projection(reference, cell):
     """The projection's declared class: a bf16-operand, fp32-accumulate, bf16-out GEMM is off by at most
     ``2^-8 (2 sum_k |x_k| |W_k| + |z|)`` a logit (the operand sum before cancellation, the output): the cell's
@@ -107,13 +63,13 @@ def _derive_projection(reference, cell):
 
 
 #: THE CLAUSES ARE MEASURED, and these are the measurements (`pytest --oracle-margins=FILE`, read with
-#: `fixtures.frontier_rtols`): for each relative error, the largest ABSOLUTE error any slot past it took on the whole
-#: battery, from the comparisons that passed. A clause declares that relative error with twice that absolute error, so
-#: no measured slot is inside a clause it fails; a re-measurement is read the same way. A rule's numbers are re-measured
-#: when the cells or the hardware change, and tightening is always the safe direction. MEASURED 2026-09-15 on RTX 3080 Ti
-#: (sm_86), the oracle, integration and entmax tiers: 2,700 comparisons, with the envelope of multilinear outputs held
-#: beside the clauses; the envelope is gone (2026-12-02), so a slot it alone bound is held by the clauses alone until
-#: a device run re-reads the frontier.
+#: `fsla_devtools.compare.frontier_rtols`): for each relative error, the largest ABSOLUTE error any slot past it took on the
+#: whole battery, from the comparisons that passed. A clause declares that relative error with twice that absolute error, so no
+#: measured slot is inside a clause it fails; a re-measurement is read the same way. A rule's numbers are re-measured when the
+#: cells or the hardware change, and tightening is always the safe direction. MEASURED 2026-09-15 on RTX 3080 Ti (sm_86), the
+#: oracle, integration and entmax tiers: 2,700 comparisons, with the envelope of multilinear outputs held beside the clauses;
+#: the envelope is gone (2026-12-02), so a slot it alone bound is held by the clauses alone until a device run re-reads the
+#: frontier.
 DECODE_Y = Rule("decode y", clauses=(Clause(atol=3.52e-3), Clause(atol=1.25e-3, rtol=1.0), Clause(atol=3.35e-4, rtol=1e2)))
 #: The gates grade the state against the mirrored store (`fixtures.stored_step`), whose derived allowance the cell
 #: carries (``upstream_atol``) and charges the int8 store's rounding, and these clauses are measured under it (Blake,
@@ -149,11 +105,10 @@ STORED_ROUTE = Rule(
     "stored route", clauses=(Clause(atol=2 * STORED_ROUTE_ATOL), Clause(atol=STORED_ROUTE_ATOL, rtol=STORED_ROUTE_RTOL))
 )
 
-#: THE FUSED PRODUCER'S PLANES (tests/oracle/test_produce_vs_composition.py), each against the fp64 composition on the
-#: launch's own bf16 inputs, SEEDED from the clauses that test held before it graded per slot (2026-12-02): STATED, not
-#: yet measured; the device run's margins (`--oracle-margins`, read with `fixtures.frontier_rtols`) are owed and tighten
-#: them. A stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the
-#: assert's own).
+#: THE FUSED PRODUCER'S PLANES (tests/oracle/test_produce_vs_composition.py), each against the fp64 composition on the launch's
+#: own bf16 inputs, SEEDED from the clauses that test held before it graded per slot (2026-12-02): STATED, not yet measured;
+#: the device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) are owed and tighten them. A
+#: stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the assert's own).
 PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=1e-3),))
 #: A u8 digit within one of ``rint(255 level / max)`` (a digit is an integer, so one digit is an absolute clause).
 PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=1.0),))
@@ -179,7 +134,7 @@ PRODUCE_GAIN = Rule("produce gain", clauses=(Clause(atol=1e-6, rtol=1e-3),))
 #: of the sum of the terms' sizes); every term is a nonnegative weight times a value, so a slot is off by at most `(2^-8
 #: + 2^-14 + 2^-21)` of its operand magnitude `sum_s P(t, s) |v(s)|` (the cell's ``magnitudes``, the same term on the
 #: values' magnitudes; the den's are its own sums), held at `2^-7` of it. The device run's margins (`--oracle-margins`,
-#: read with `fixtures.frontier_rtols`) are owed and tighten it.
+#: read with `fsla_devtools.compare.frontier_rtols`) are owed and tighten it.
 INTRA_MAGNITUDE = 2.0 ** -7
 
 
@@ -206,7 +161,7 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: (`2^-8 + 2^-12 < 2^-7`) of its magnitude, the cell's ``upstream_atol`` charging the store's rounding (twice the s24
 #: quantum, `fixtures.state_quantum`, as the decode state's); the chained call's readout adds the entry state's store
 #: rounding read through each reader's leaf weights (`fixtures.entry_rounding`). The device run's margins
-#: (`--oracle-margins`, read with `fixtures.frontier_rtols`) record the worst error a rule allows; they are owed.
+#: (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) record the worst error a rule allows; they are owed.
 PREFILL_MAGNITUDE = 2.0 ** -6
 PREFILL_STATE_MAGNITUDE = 2.0 ** -7
 
@@ -274,6 +229,3 @@ RULES = (
     CARRY_DEN,
     CARRY_STATE,
 )
-
-#: Where the per-slot check records its margins: `--oracle-margins`, set by `tests/conftest.py`; None records nothing.
-MARGINS_FILE = None

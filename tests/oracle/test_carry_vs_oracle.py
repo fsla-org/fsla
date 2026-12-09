@@ -27,6 +27,7 @@ import dataclasses
 
 import pytest
 import torch
+from fsla_devtools.compare import assert_planted_errors_fail, assert_slots_close
 
 import fsla
 from fsla.ops import carry as carry_ops
@@ -40,7 +41,7 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference
-from tests.oracle.fixtures import assert_planted_errors_fail, assert_slots_close, carry_rule_cells, relative, with_gain
+from tests.oracle.fixtures import carry_rule_cells, relative, with_gain
 from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")

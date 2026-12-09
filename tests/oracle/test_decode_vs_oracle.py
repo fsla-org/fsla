@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import pytest
 import torch
+from fsla_devtools.compare import Cell, assert_planted_errors_fail, assert_slots_close
 
 import fsla
 from fsla.engine import decode_step as engine
@@ -25,13 +26,8 @@ from fsla.ops.naive import naive_fsla
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
 from fsla.routing.factors import RouteFactors
 from fsla.routing.types import Topology, entmax, softmax
-from tests.oracle.fixtures import (
-    assert_planted_errors_fail,
-    assert_slots_close,
-    simplex,
-    stored_step,
-)
-from tests.oracle.tolerances import DECODE_STATE, DECODE_Y, Cell
+from tests.oracle.fixtures import simplex, stored_step
+from tests.oracle.tolerances import DECODE_STATE, DECODE_Y
 
 pytestmark = [
     pytest.mark.cuda,
