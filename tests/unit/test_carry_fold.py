@@ -32,6 +32,9 @@ CELLS = [
     ("the design's levels", [256, 256], "sd", ("ds",), 2048, 64, 4, False),
     ("three levels", [16, 16, 16], "sdd", ("dds",), 2048, 64, 4, False),
     ("a fold tile both warpgroups share", [64, 64], "dd", ("dd",), 2048, 64, 4, True),
+    ("a state of one box", [16, 16], "sd", ("ds",), 2048, 64, 4, False),
+    ("one level", [256], "d", ("d",), 2048, 64, 4, False),
+    ("a state under a block's leaves", [16], "d", ("d",), 2048, 32, 4, False),
 ]
 
 
