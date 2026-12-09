@@ -1006,21 +1006,43 @@ def _python_env_reads(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     return reads, strings
 
 
-def check_settings_come_from_the_dev_config() -> list[str]:
-    """§23 (1): every machine-dependent value is read through `tools/dev_config.py`. A Python environment read, or a
-    shell expansion of a `FSLA_*` variable (or `MOLD_PATH`), that the loader does not list as a handoff is a finding,
-    and so is a CUDA or Windows path spelled outside the loader in tools or benchmarks."""
-    sys.path.insert(0, str(ROOT / "tools"))
-    import dev_config
+#: Environment variables one of the tree's processes sets for a child it starts. Never a setting: the parent resolved
+#: the value (from the dev config or from its own state) and the child must use exactly that value.
+_HANDOFFS = {
+    "FSLA_DEV_CONFIG": "which config directory a child reads (set by a check of the commit from the checkout's "
+    "`.bazel/dev-config`, the front door's link; by a test tier to the machine's or its platform's backend's "
+    "config, an input; or by a test; never by a setting)",
+    "FSLA_SCRATCH": "the agent harness's campaign directory (.claude/settings.json), outside the repository",
+    "FSLA_CUDA_HOME": "the graph's copy of the pinned CUDA toolkit, which a test tier hands its tests (fsla-devtools' "
+                      "pytest_tier)",
+    "FSLA_DEVTOOLS": "the root of fsla-devtools' module in a test tier's runfiles, whose `pins/` a test reads (the tier's "
+                     "`repos`)",
+    "PATH": "the search path bazelisk hands what it runs, the front door's directory first (`check` finds the user's "
+    "`bazel` past it)",
+    "FSLA_HOST_TOOLCHAIN": "the pinned C++ toolchain's root (@host_toolchain), whose `c++filt` a tool that demangles runs "
+    "(tools/kernels.py's `demangle`), which the graph hands it (a check's or a tier's `repos`: the CPU tier)",
+    "TEST_SRCDIR": "the runfiles' root Bazel's test runner hands a test: where a tier's test, which runs a copy of the tree, "
+    "finds the pinned warpline's package and facts (`$TEST_SRCDIR/warpline+`: hardware/registry.py, "
+    "tests/unit/test_sass_gate.py)",
+    "TEST_UNDECLARED_OUTPUTS_DIR": "the directory Bazel's test runner hands a test for the files it keeps "
+    "(`bazel-testlogs/<target>/test.outputs`): a relative `--oracle-margins` file lands there "
+    "(tests/conftest.py)",
+    "FSLA_DATA": "the pinned data's root (@fsla_data, MODULE.bazel's `environment.data`), which the graph hands what reads "
+    "a stored record (a check's or a tier's `repos`; measure/data.py)",
+}
 
-    allowed = set(dev_config.HANDOFFS)
-    loader = ROOT / "tools" / "dev_config.py"
+
+def check_settings_come_from_the_dev_config() -> list[str]:
+    """§23 (1): every machine-dependent value is read through fsla-devtools' dev config (`fsla_devtools.config`). A
+    Python environment read, or a shell expansion of a `FSLA_*` variable (or `MOLD_PATH`), that `_HANDOFFS` does not list
+    as a handoff is a finding, and so is a CUDA or Windows path spelled outside the dev config in tools or benchmarks."""
+    allowed = set(_HANDOFFS)
     findings = []
     for path in _tracked_files():
         rel = path.relative_to(ROOT).as_posix()
         #: the tracked git hooks are shell scripts without a suffix
         hook = not path.suffix and rel.startswith("tools/git-hooks/")
-        if ((path.suffix not in (".py", ".sh") and not hook) or path in (loader, _PORTABILITY_LINT_SELF)
+        if ((path.suffix not in (".py", ".sh") and not hook) or path == _PORTABILITY_LINT_SELF
                 or rel.startswith("csrc/third_party/") or not path.is_file()):
             continue
         text = path.read_text()
@@ -1037,7 +1059,7 @@ def check_settings_come_from_the_dev_config() -> list[str]:
                      if m.group(1) not in allowed]
             paths = [(n, line.strip()) for n, line in code if _MACHINE_PATH_RE.search(line)]
         findings += [f"§23 dev config: {rel}:{n}: reads setting {s!r} from the environment -- declare it in "
-                     f"tools/dev_config.py SCHEMA and read it with dev_config.get" for n, s in names]
+                     f"fsla-devtools' dev config (fsla_devtools.config) and read it through it" for n, s in names]
         if not rel.startswith("tests/"):
             findings += [f"§23 dev config: {rel}:{n}: machine path spelled in the tree -- {s[:80]!r}; read it from "
                          f"the dev config" for n, s in paths]

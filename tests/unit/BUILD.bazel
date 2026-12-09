@@ -88,7 +88,6 @@ cpu_test(
         "//tests:fixture_selection",
         "//tests:fixture_table",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
         "//tools:kernels.py",
     ],
     repos = HOST_TOOLCHAIN,
@@ -250,7 +249,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -343,7 +341,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -360,7 +357,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -374,7 +370,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -523,16 +518,6 @@ cpu_test(
         "//:pyproject.toml",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_dev_config_scratch",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -695,7 +680,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
         "@warpline//:checker",
         "@warpline//:facts",
         "@warpline//:facts_files",
@@ -842,7 +826,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -926,7 +909,6 @@ cpu_test(
         "//measure:cells/__init__.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -962,7 +944,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -987,7 +968,6 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -1113,7 +1093,6 @@ cpu_test(
         "//tests/oracle:tolerances.py",
         "//tests:sass_gate_probe",
         "//tests:sass_gate_probe_listing",
-        "//tools:dev_config.py",
         "//tools:kernels.py",
         "@warpline//:checker",
         "@warpline//:facts",
@@ -1440,7 +1419,6 @@ device_test(
         "//fsla/routing:projection",
         "//fsla/routing:side_gain",
         "//fsla:layer",
-        "//tools:dev_config.py",
     ],
 )
 
@@ -1471,7 +1449,6 @@ device_test(
         "//fsla/routing:side_gain",
         "//fsla:init",
         "//fsla:layer",
-        "//tools:dev_config.py",
     ],
 )
 

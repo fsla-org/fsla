@@ -14,7 +14,6 @@ is its target's ([`measurement.md`](../measurement.md#instruments)).
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
-| [`dev_config.py`](dev_config.md) | every machine-dependent value, read from one directory of JSON files | every tool here, the tests | — |
 | [`build_flags.py`](../building.md) | THE ONE SOURCE of the nvcc flag list | the graph (`bazel/flags.py`) | — |
 | `build_record.py` | the build record `_build_config.py`, rule 3 (every architecture a built one) and rule 5 (the vendored tree's pin) | the graph (`bazel/record.py`), `wheels.py` | the record |
 | `csrc_stamp.py` | the csrc content hash and the header that compiles it into the binary as the device stamp | the graph's stamp action, `tests/unit/test_build_stamp.py` | the stamp header |

@@ -3,7 +3,7 @@
 `docs/rules/structure/self-contained.md`. The commands that set a machine up for this tree, check it and describe it are
 fsla-devtools', for every repository: the front door's `bazel --machine init|check|show|get|clock`, and `bazel run //:dev_env`
 for this checkout's venv, which needs the graph's environment (fsla-devtools' guide to the machine's commands). The settings they
-write and read are the dev config ([dev_config.md](dev_config.md)).
+write and read are the dev config (fsla-devtools' `fsla_devtools.config`).
 
     python3 bazel/bazel --bootstrap          # the pinned bazelisk and `bazel` (fsla-devtools' bootstrap), before any target
     bazel --machine init [--force]
