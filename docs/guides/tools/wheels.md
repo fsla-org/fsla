@@ -1,7 +1,7 @@
 # `tools/wheels.py` — the two wheels
 
 Mirrors `tools/wheels.py`. It packages the graph's library of a clean commit as the two distributions
-([`../../build.md#wheels`](../building.md#wheels)): `fsla`, pure Python, and `fsla-cu13`, the binary plugin.
+([`docs/guides/building.md#wheels`](../building.md#wheels)): `fsla`, pure Python, and `fsla-cu13`, the binary plugin.
 `bazel run //:wheels` runs it (`bazel/defs.bzl`'s `fsla_wheels`), handing it the library and its record from its
 runfiles.
 

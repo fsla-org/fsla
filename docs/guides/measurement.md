@@ -52,8 +52,8 @@ every member once, in a fresh random order, one call at a time: the next call is
 Each sample is one launch on the entry's own stopwatch, taken inside its worker, so the pipe between processes is never
 in a sample; an entry whose launch changes what its next call reads (a carried state, a decode step) is reset between
 two calls, untimed and never before the first, restoring only what a call changed to what the first call saw, so every
-call does the same work on the same data. A session runs 8
-rounds of 11 reps; reps are odd, so a round's median is one of its samples. The session keeps every sample in the order
+call does the same work on the same data. A session runs at least its declared rounds
+(8 of 11 reps) and then rounds until every member's noise settles; reps are odd, so a round's median is one of its samples. The session keeps every sample in the order
 taken, with its round, rep and position; which entry is the reference is chosen when the samples are read, never when
 they are taken. Each rep's order is drawn from a seed of the run's own identity, stored with the session, so two runs
 never walk one order. An entry that cannot set up (a kernel this binary lacks), or that fails a call, is recorded in the
@@ -94,28 +94,22 @@ program do each of these, and no flag skips one.
 
 ## The host a measurement runs on
 
-The local card runs no GPU test (`docs/rules/kernels/architecture-dependencies.md``, `docs/rules/kernels/architecture-dependencies.md`): master is Hopper only, and
-every GPU run -- test, gate, probe and measurement -- is taken on a rented H100. The bullets below are the rules a
-session on that card follows; sizing a cell to fit is the same arithmetic there.
+A session runs on a rented H100 through the router; its worker holds the card to itself. The rules below are the ones a
+session follows; sizing a cell to fit is the same arithmetic there.
 
 * **A session's whole member set fits the card, with headroom.** A session sets up every entry before timing and holds
-  them all resident at once, each in its bundle's worker, so what must fit is every arm on every cell of the session.
-  The card is shared with the host's display, and a near-full one pages and corrupts every time in the session without
-  a message. Size a local cell at scale smaller (fewer heads, or a group with one FSLA cell) and estimate each cell's
-  peak footprint on paper before launch: the test tiers cap their process's share of the card (`tests/conftest.py`), a
-  session's workers set no cap.
-* **A row near the card's cap is discarded, never caveated.** Under WSL2 the driver falls back to host memory over PCIe
-  when VRAM is exhausted (Blake: "if we measure above the vram size, it spills into system memory and then it is just
-  going to be slower"), so such a row times PCIe, not the kernel. Each entry's peak memory is a memory pass's sample
-  (`bazel build //measure:memory`, fsla-bench's `memory_<group>`), read beside its times; to fill a grid, raise the CTA
-  count without raising memory (more heads or batch at a shorter `L`).
-* **A foreign consumer of the GPU inflates every number.** Another context time-slices the card and stretches wall
-  time and `clock64` cycles alike (the counter runs while ours is preempted); the clock lock proves the SM clock, not
-  that our context owns the device, and under WSL the consumer is invisible to `nvidia-smi --query-compute-apps`.
-  Before reading an absolute number, and whenever a whole run shifts uniformly, read the idle utilization
-  (`nvidia-smi --query-gpu=utilization.gpu,utilization.memory --format=csv` with nothing launched); not ~0%, stop
-  measuring and tell the owner, who alone can find the host-side consumer. The 0x4 clock-event flag under sustained dense load (the card's
-  boost power limit) and the constant aperture-size reading are not this: rule out the repository's own processes first.
+  them all resident at once, each in its bundle's worker, so what must fit is every arm on every cell of the session. A
+  near-full card pages and corrupts every time in the session without a message. Estimate each cell's peak footprint on
+  paper before launch; the test tiers cap their process's share of the card (`tests/conftest.py`), a session's workers set
+  no cap. Each entry's peak memory is a memory pass's sample (`bazel build //measure:memory`, fsla-bench's
+  `memory_<group>`), read beside its times; to fill a grid, raise the CTA count without raising memory (more heads or
+  batch at a shorter `L`).
+* **A foreign consumer of the card inflates every number.** Another context time-slices the card and stretches wall time
+  and `clock64` cycles alike (the counter runs while ours is preempted); the clock lock proves the SM clock, not that
+  our context owns the device. Before reading an absolute number, and whenever a whole run shifts uniformly, read the
+  idle utilization (`nvidia-smi --query-gpu=utilization.gpu,utilization.memory --format=csv` with nothing launched); not
+  ~0%, stop measuring and tell the owner. The 0x4 clock-event flag under sustained dense load (the card's boost power
+  limit) is not this: rule out the repository's own processes first.
 
 ## The three levels, and what a comparison may cross
 
@@ -198,14 +192,14 @@ number labelled projected.
 
 There is one, it is named, and its name travels with every number.
 
-**`cuda_events` is launch-to-finish time.** A call synchronizes the device, records a start event, makes the launch's
-host call, records an end event and synchronizes again, and its sample is the time between the two events
-(`measure/provider.py`, fsla-bench's `attention.py`). The device is idle when the start event lands, so every host step
-the call takes before its last enqueue is inside the sample: on a kernel of a few hundredths of a millisecond the host's
-dispatch can be most of the number, and at scale it is a rounding error.
+**The stopwatch is devtools', `cuda_events+activity+l2_flush`.** Every timed call runs against a flushed L2 under CUDA activity
+tracing, between two CUDA events, and gives its host time (the events' span, the host's dispatch inside it), its GPU time
+(the union of its kernels' device spans) and its breakdown (`measure/provider.py`; `fsla_devtools.timing.stopwatch`,
+specified in fsla-devtools' docs/specs/measurement/timing.md). On a kernel of a few hundredths of a millisecond the
+host's dispatch can be most of the host time, and at scale it is a rounding error.
 
-Every timed entry names its stopwatch (`Timed.instrument`; fsla's arms and the attention entry time
-with `cuda_events`), a session
+Every timed entry names its stopwatch (`Timed.instrument`; fsla's arms time with
+devtools' one), a session
 refuses entries that name two, and its record names the one it used. ONE BARE-TIMING PATH (Blake, 2026-11-29): a
 launch's time is a session's sample and nothing else's -- a stamped run reads only a kernel's own clocks (a warp's
 cycles, a span, a `%globaltimer` mark), attribution as warpline's stamps are; a stamped or profiled run is
@@ -216,8 +210,9 @@ cross-check of a session's.
 <a id="comparing-two-builds"></a>
 ## Comparing two builds
 
-A change is judged against its baseline in ONE session: fsla-bench's `reference` bundle is the baseline commit (its
-MODULE.bazel names it, built by its own pins), its `candidate` the checkout the run names, and each group's session
+A change is judged against its baseline in ONE session: fsla-bench's `baseline` bundle is the commit a run names
+(`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of fsla's master), built by its own pins, its `candidate`
+the checkout the run names, and each group's session
 holds both bundles' entries of its arms (below, [bundles](#bundles)):
 
 ```bash
@@ -225,7 +220,7 @@ bazel build //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this che
 ```
 
 Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
-samples (`bazel run //:results -- verdict --reference @reference`). Times from two separate runs are never compared:
+samples (`bazel run //:results -- verdict --reference @baseline`). Times from two separate runs are never compared:
 the verdict pairs members inside one session only. The verdict reads a session whatever its clock state: the state is
 in the session's semantics and its clock reads in `timing_members`, where a reader holds it. Two builds are compared at the
 card's own clocks (`docs/guides/pipelining.md`): no session target needs `gpu_clock_lock`, so each runs at the card's own clocks
@@ -275,7 +270,7 @@ resolution (each member's calls all on one value), the gap between the two membe
     bazel run //:results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A] [--json]
 
 reads the stored timing sessions (the `timing_members` and `timing_samples` views). A member's label is its entry's
-repository or package (`@reference`, `@candidate`, `//measure`) and its arm the entry's name. In every session that timed
+repository or package (`@baseline`, `@candidate`, `//measure`) and its arm the entry's name. In every session that timed
 the reference label's arm on a cell, each other label's member of that arm on that cell is paired with it and judged
 inside the session. A unit is the arm, the cell, the two labels, the level, the device and the code each ran (its
 commit, the tree clean: [a stored number names a commit](#a-commit)); its sessions, oldest first, are the runs, and the newest is judged. A member whose provenance names
@@ -288,7 +283,7 @@ LABEL` is one run as a page.
 
 warpline's census of the library's static manifests and its same-code check of two builds' manifests are the instruments
 ([`census.md`](census.md#the-same-code)). Two binaries in a comparison may be built at different paths
-([`build.md#kernel-identity`](building.md#kernel-identity)): a kernel's `code` is of its instructions alone.
+([`docs/guides/building.md#kernel-identity`](building.md#kernel-identity)): a kernel's `code` is of its instructions alone.
 
 **Measuring a kernel's register DEMAND at a bound it does not ship at** is a
 scratch-tree edit — copy the tree, change the `__launch_bounds__` CTA argument at
@@ -308,13 +303,14 @@ bound is a tool that can report a number nobody ships.
 ## <a id="bundles"></a>Two commits in one session: bundles
 
 A timing compares only inside the session that interleaved it, so two commits are entries of ONE run. fsla-bench names
-two BUNDLES (fsla-devtools' `bundle` tag): `reference`, a commit of this repository its MODULE.bazel names, and
+two BUNDLES (fsla-devtools' `bundle` tag): `baseline`, a commit of this repository a run names (`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of
+fsla's master), and
 `candidate`, the checkout a run names (`--repo_env=FSLA_CANDIDATE=PATH`). Each is built in ITS OWN workspace through
 its front door (`bazel --bundle NAME [PATH]` in the bench, which a run naming the candidate does first) -- a commit
 checked out under the machine's bundle cache and built by its own pins, the machine's fsla-devtools override dropped;
 a checkout in place, with it, its lockfile held as it is -- and what `//measure:all` holds of `_timing_entry` targets
 (entries, the clock reader, diff sides) is kept by content in the bundle cache with this tree's environment lock
-(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@reference//:produce_<cell>`
+(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:produce_<cell>`
 is this tree's entry of that commit, its bundle the commit's own, on an environment the bench composes from that lock. A record names each member by that label and by its bundle's digest and stamp. A
 commit older than the `timing_entry` rule is no bundle, and a commit predating an arm contributes none of it to a
 session; the candidate must have every arm the bench's groups name, or the bench's analysis fails.
@@ -358,7 +354,7 @@ another `store.root` in the dev config.
 
 | target | records | keyed by |
 |---|---|---|
-| `//measure:store_static_manifest` | each built architecture's static manifest (`//:static_manifest`, warpline's, the library's figures, each kernel's units judged by its own `:check`: [`internals/tools/sass_gate.md`](ptxas-signatures.md)) | the library and warpline's checker |
+| `//measure:store_static_manifest` | each built architecture's static manifest (`//:static_manifest`, warpline's, the library's figures, each kernel's units judged by its own `:check`: [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)) | the library and warpline's checker |
 | `//measure:store_oracle_tier` | the oracle tier on the device (`measure/oracle_tier.py`): the counts, WHICH cases failed (a red case is a stored fact), every per-slot comparison's margins (`--oracle-margins`) and the worst per output kind; a host without a CUDA device refuses | the tool, the library and the tree (the platform it ran on keys its build output) |
 
 The build's SASS signatures (`docs/guides/ptxas-signatures.md`) are no instrument: each kernel's `:check` judges its own on every build.

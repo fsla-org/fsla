@@ -20,7 +20,7 @@ A device step's KILL timeout (a launch's wall on the card) is tightened as its r
 measured run (more than about 3x) sets it to about 3x in the same change, and the tool's own hang guard with it. The
 router budgets a start at the timeout, so a loose one overprices every start.
 
-A pytest per-test timeout is the other thing: a hang guard, never a speed assertion (T392). A correct run on a loaded
+A pytest per-test timeout is the other thing: a hang guard, never a speed assertion. A correct run on a loaded
 remote worker must never reach it: the default is at least 10x the slowest measured test (pyproject.toml states it), a
 marked test's bound is 10x its measured run capped at its Bazel target's timeout, and no test asserts its own wall.
 

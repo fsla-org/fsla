@@ -123,7 +123,7 @@ machine links with the byte-identical binary and no machine installs one.
 Each checkout needs its OWN `fsla` (its own library, matching its own commit), but installing the whole
 `requirements.lock` for every worktree is minutes of identical bytes. The graph composes the environment from the
 lock's wheels, held once in the shared repository cache (docs/guides/build-graph.md#environment), and `bazel run //:dev_env`
-writes each checkout a venv over the composed tree in its output base, `venv-<checkout>` beside the checkout ([`internals/tools/dev.md`](tools/dev.md)). It holds the
+writes each checkout a venv over the composed tree in its output base, `venv-<checkout>` beside the checkout ([`docs/guides/tools/dev.md`](tools/dev.md)). It holds the
 invariants that make it safe:
 
 - **It is the environment's interpreter**: the venv is made on the environment's Python (rules_python's), so the
@@ -136,7 +136,7 @@ invariants that make it safe:
   `bazel run //:library` copies into it.
 
 `bazel --worktree add <path> <ref>` adds the worktree, refused past the machine's cap on live worktrees
-(fsla-devtools' worktree tool, [`internals/tools/dev.md`](tools/dev.md)); run `bazel run //:dev_env` in it when an
+(fsla-devtools' worktree tool, [`docs/guides/tools/dev.md`](tools/dev.md)); run `bazel run //:dev_env` in it when an
 interactive Python session is wanted. Verify from inside the worktree: `python -c` puts its own working directory first
 on `sys.path`, so a check launched from another worktree imports that worktree's `fsla`.
 
