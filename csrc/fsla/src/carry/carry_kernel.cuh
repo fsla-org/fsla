@@ -434,6 +434,14 @@ __device__ __forceinline__ int box_tile(const Tiles<LEVELS>& t, int index, int r
   return t.halves ? halved : index;
 }
 
+//: A BOX'S TILE'S PLACE IN ITS RING'S ORDER, `box_tile`'s inverse: itself, or, where a write ring's tiles are its half's, the half's bit taken out
+template <int LEVELS>
+__device__ __forceinline__ int ring_tile(const Tiles<LEVELS>& t, int tile) {
+  const int span_bits = t.half_stride_bits + t.half_bits;
+  const int in_ring = ((tile >> (span_bits + 1)) << span_bits) + (tile & ((1 << span_bits) - 1));
+  return t.halves ? in_ring : tile;
+}
+
 //: @region supply.table
 //: A RING'S TILES, ITS TABLE WRITTEN, by its supply warp alone: a lane a tile of the ring's own, in the ring's order -- its side's every tile, or,
 //: where the write side's tiles are their half's, the tiles of its half on the level the folds halve -- its row stored (`kRowBytes`). Returns
@@ -1356,9 +1364,10 @@ __device__ __forceinline__ void fold_steps(const Args& a, const Call& c, const T
       phase<STAMP>(stamps, sites::kTake, stamped);
       const SmemAddr slot = ring_at + static_cast<SmemAddr>(place.slot * c.write.bytes);
       const SmemAddr word = slot + static_cast<SmemAddr>(c.write.word_at);
-      const int tile = ops::warp_uniform(static_cast<int>(ops::load_shared_u32(word + 4)));
+      //: the slot's tile among the box's (its word), and its place in the fold's ring's order
+      const int in_box = ops::warp_uniform(static_cast<int>(ops::load_shared_u32(word + 4)));
       const std::uint32_t flags = ops::load_shared_u32(word + 8);
-      const int in_box = box_tile(t, tile, fold);
+      const int tile = ring_tile(t, in_box);
       const SmemAddr scales = slot + static_cast<SmemAddr>(c.write.scales_at + pair * 2 * 4);
 
       static_for<kFoldBlocks<SHARE>>([&](auto b) {
