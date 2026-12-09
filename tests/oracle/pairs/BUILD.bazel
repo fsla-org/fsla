@@ -1,0 +1,12 @@
+"""THE KERNELS' PAIRS (bazel/oracle.bzl): a module a kernel, its call against its fp64 reference; each pair's trace is
+`//tests/oracle`'s `pair_<kernel>`."""
+
+load("//bazel:defs.bzl", "tree_part")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//tests/oracle:__pkg__"],
+)
+
+#: this package's part of the tree the checks read
+tree_part()

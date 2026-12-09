@@ -4,6 +4,7 @@ units (csrc/fsla/src.bzl)."""
 load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 
 package(default_visibility = ["//visibility:public"])
@@ -144,4 +145,27 @@ kernel_obligations(
     integration = {"owed": "no integration test runs the carry in the prefill: the readout is a stub"},
     first_run = "unit",
     layout = {"owed": "the value lines' swizzle has no round-trip test of its own: the exit state is held to the reference at both shares"},
+)
+
+#: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle/pairs/carry.py) on each cell
+_READOUT = "the readout is a stub: `num` and `den` are not written"
+_PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's descriptor check refuses them by name"
+
+kernel_oracle(
+    arms = [
+        arm("carry-write-k4-256-T2048-carried", owed = _READOUT),
+        arm("carry-write-k4-256-T2048-dv32-carried", owed = _READOUT),
+        arm("carry-alt-k4-16x16x16-T1536-carried", owed = _READOUT),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried", owed = _READOUT),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried", owed = _READOUT),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried", owed = _PLANNED),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried", owed = _PLANNED),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried", owed = _PLANNED),
+        arm("carry-dense-16x16x16-T2048-carried", owed = _READOUT),
+        arm("carry-dense-64x64-T2048-carried", owed = _READOUT),
+        arm("carry-dead-16x16-T64-carried"),
+        arm("carry-deposit-16x16-T64-carried"),
+    ],
+    data = ["//tests/oracle:pair_carry"],
+    pair = "tests.oracle.pairs.carry:carry",
 )
