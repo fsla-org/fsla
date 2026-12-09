@@ -28,6 +28,13 @@ role's head before its state fills the thread's; a value formed from all of them
 (`ops::after`) keeps their reductions from being sunk behind the state. The lane itself is read again from the
 hardware's own register where a later phase needs it (`ops::lanes_below`), never carried across a phase at the line.
 
+THE UNIFORM REGISTERS ARE ONE POOL A FUNCTION (63), every role's. A role that holds a field of its call a register and a
+value a level a register takes them from the other roles, whose warp-wide facts are then copied into thread registers
+(`IMAD.U32 R, RZ, RZ, UR`) and spilled at their own lines. So a role's facts are PACKED -- a word of its call, a word a
+level -- and a fact is read out of its word where it is used, through `ops::opaque`, so the compiler does not hoist the
+fields back into registers of their own; what is cheap to form at a slot's close from the call's arguments (a level's
+pointers and sizes) is formed there and not held.
+
 ## What turns registers into local memory
 
 - A run-time index into a register array or a struct member array (a layout struct indexed by a run-time level); a

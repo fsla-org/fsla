@@ -23,7 +23,7 @@ blocks), adjustable if needed, the folds' accumulators set aside before anything
 written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET A
 PHASE, a thread's peak live against its role's line, the line being the split: a FOLD holds the box's state for the call
 (128 accumulators, and the den's 2 a block where the slice computes it: 8 at the 64-channel share, 16 at 32), two A
-fragments (8), its lanes' offsets (4 at depth 1-2, 7 at 3-4), the slot's descriptor and control (about 12) and the
+fragments (8), its first row's bytes' place a level (1 to 4), its two rows' leaf bits (2), the slot's control (about 12) and the
 expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
 straight between the state's plane and its accumulators, a loop of one trip the compiler cannot see through, so a row's words are
 accumulators (or stored) before the next row's are formed ([a block bounds the schedule](../../guides/ilp.md#a-block-bounds-the-schedule)) --
@@ -34,7 +34,8 @@ batch's products formed at a slot's close. No shipped arm keeps a spill or a sta
 (`//:ratchet_gate_gaps`' `shipped_arm_keeps_local_memory`); an arm that cannot yet is declared beside the kernel with the
 phase that passes its line (its `kernel_checks`' allowances, csrc/fsla/src/carry/BUILD.bazel). Where a call has more CTAs than the card has multiprocessors they run in waves, the carve pricing the
 tail; carry CTAs meet only at the output's adds. A CTA loads its box from the state's plane at entry and stores what it
-wrote at exit. The window is the card's, global to every CTA.
+wrote at exit; where the state is under the folds' accumulators' leaves (a box of 256 leaves, a fold tile under a block's 64) the
+blocks and rows it does not fill load, step and store nothing. The window is the card's, global to every CTA.
 
 A WINDOW: (1) each fold warpgroup publishes its half of the state as of the window's start, bf16, in the readout's loop
 order, behind the readout's read of the window before (the IMAGE, the readout's B); (2) the readout takes a read tile at

@@ -96,6 +96,10 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
   if (state_in.has_value()) a.state_in = static_cast<const std::uint8_t*>(state_in->data_ptr());
   if (state_out.has_value()) a.state_out = static_cast<std::uint8_t*>(state_out->data_ptr());
   a.stored = launch.stored;
+  //: the digits' unit to the call's depth, rounded to fp32 once
+  double unit = 1.0;
+  for (int l = 0; l < levels; ++l) unit /= 255.0;
+  a.unit = static_cast<float>(unit);
   const int group = static_cast<int>(heads / write_heads);
   for (int l = 0; l < levels; ++l) {
     const std::size_t at = static_cast<std::size_t>(l);

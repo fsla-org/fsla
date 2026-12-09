@@ -103,7 +103,9 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
         word_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
-        slot_bytes = -(-(word_at + 128) // 128) * 128
+        #: whole 128-byte lines; a write slot whole 8-row groups of its value lines (the step's operand)
+        grain = 8 * dv * 2 if side == 1 else 128
+        slot_bytes = -(-(word_at + 128) // grain) * grain
         #: a stub's record of a slot: the slot, then its tokens' indices (2 bytes each) from the ring's token list
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
                            stride=stride, tiles=tiles, lines=lines, routing_at=routing_at, scales_at=scales_at,
@@ -139,7 +141,7 @@ def _listed(bits, sides, side, tile, window, tokens, G):
     return listed
 
 
-def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths, dv, levels):
+def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths, dv, levels, place=0):
     """The record of the slot for `listed` (at most 64) of a (tile, window): the slot's bytes, then its tokens' indices."""
     s = sides[side]
     slot = torch.zeros(s["record_bytes"], dtype=torch.uint8)
@@ -150,7 +152,8 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
         if side == 1:
             line = planes["values"][0, t, 0].contiguous().view(torch.uint8).view(pieces, LINE)
             for p in range(pieces):
-                at = i * dv * 2 + (p ^ (i % pieces)) * LINE
+                #: a row's pieces turn by its address's bits 7 on: its index at 128-byte rows, half its index at 64
+                at = i * dv * 2 + (p ^ ((i * dv * 2 >> 7) % pieces)) * LINE
                 slot[at:at + LINE] = line[p]
         plane = 0
         for level in range(levels):
@@ -166,7 +169,9 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
         at = s["index_at"] + 2 * i
         slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
     flags = (TILE_ENDS if last else 0) | (WINDOW_ENDS if last and ends else 0)
-    slot[s["word_at"]:s["word_at"] + 12] = torch.tensor(list(struct.pack("<3I", len(listed), tile, flags)), dtype=torch.uint8)
+    #: the word names the tile both ways: among the box's, and (`place`) in its ring's order
+    slot[s["word_at"]:s["word_at"] + 16] = torch.tensor(list(struct.pack("<4I", len(listed), tile, flags, place)),
+                                                         dtype=torch.uint8)
     return slot
 
 
@@ -187,7 +192,8 @@ def _written(sides, side, count, dv, levels):
             written[at:at + stepped * 4] = True
     #: the tokens' indices are the count's alone: a place past the count is whatever the list held
     written[s["index_at"]:s["index_at"] + count * 2] = True
-    written[s["word_at"]:s["word_at"] + 12] = True
+    #: an empty window's slot names no tile of its ring
+    written[s["word_at"]:s["word_at"] + (16 if count else 12)] = True
     return written
 
 
@@ -199,6 +205,7 @@ def _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G
     for window in range(-(-tokens // W)):
         mine = [(tile, _listed(bits, sides, side, tile, window, tokens, G)) for tile in range(sides[side]["tiles"])
                 if _ring_of(sides, split, half, side, tile) == ring]
+        order = [tile for tile, _ in mine]
         mine = [(tile, listed) for tile, listed in mine if listed]
         if not mine:
             out.append((_expected_slot(planes, sides, side, 0, window, [], True, True, widths, dv, levels), 0))
@@ -206,7 +213,8 @@ def _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G
             for at in range(0, len(listed), SLOT):
                 last = at + SLOT >= len(listed)
                 out.append((_expected_slot(planes, sides, side, tile, window, listed[at:at + SLOT], last,
-                                           n == len(mine) - 1, widths, dv, levels), len(listed[at:at + SLOT])))
+                                           n == len(mine) - 1, widths, dv, levels, order.index(tile)),
+                            len(listed[at:at + SLOT])))
     return out
 
 

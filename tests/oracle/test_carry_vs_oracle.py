@@ -142,8 +142,23 @@ def test_the_rule_fails_planted_errors_on_the_kernels_own_output():
     assert_planted_errors_fail(in_truth(num, routes), want, rule=CARRY_NUM, what=f"{spec.name} num", cell=cell)
 
 
-@pytest.mark.requires_kernel("carry")
-@pytest.mark.parametrize("spec", CARRIED, ids=[c.name for c in CARRIED])
+#: OUTSIDE THE CONTRACT: a call that is not whole 64-token row tiles is refused by the kernel's entry by name; the layer pads
+#: (docs/specs/interface/two-contracts.md)
+_RAGGED = pytest.mark.xfail(strict=True, raises=RuntimeError, reason="the carry takes whole 64-token row tiles")
+
+
+#: OWED to the planning launch: the depth-4 descriptors wait on it, and the call's descriptor check refuses them by name
+_DEPTH4 = pytest.mark.xfail(strict=True, raises=RuntimeError, reason="the depth-4 descriptors are owed to carry_plan")
+
+
+def _marked(cell):
+    """A carried cell with the mark its refusal owes: a call not of whole 64-token tiles, a depth the planner lacks."""
+    if cell.tokens % 64:
+        return pytest.param(cell, marks=_RAGGED)
+    return pytest.param(cell, marks=_DEPTH4) if len(cell.routing.topology) == 4 else cell
+
+
+@pytest.mark.parametrize("spec", [_marked(c) for c in CARRIED], ids=[c.name for c in CARRIED])
 def test_the_exit_state_is_the_fp64_reference(spec):
     """A carried cell's state at exit, every leaf's channels and mass as its planes hold them, against the recurrence's
     state after the call's

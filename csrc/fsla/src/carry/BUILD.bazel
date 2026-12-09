@@ -68,6 +68,48 @@ kernel_checks(
             "formed once a call a fold warp: 64-bit products of the call's extents (a tensor's bytes pass 32 bits)",
             where = {"state": [1]},
         ),
+        #: A STATEFUL ARM'S FOLDS STEP THEIR SLOTS (docs/specs/kernels/carry.md): what its loop of steps keeps, and why
+        allow(
+            "step_branches",
+            5,
+            "a slot's wait on its full edge and, a block of the fold's accumulators, one forward branch the warp shares on the slot's " +
+            "tile (the tile's blocks are stepped, the others passed): a block's four steps are one straight block behind it, no " +
+            "branch between a step's expansion and its step",
+            where = {"share": [64], "stamp": [0], "state": [1]},
+        ),
+        allow(
+            "step_branches",
+            9,
+            "the same at the 32-channel share: a fold holds eight blocks",
+            where = {"share": [32], "state": [1]},
+        ),
+        allow(
+            "step_branches",
+            7,
+            "the same in a stamped arm, and its two stamps' own branches a slot (a stamp is taken in a stamped window alone)",
+            where = {"share": [64], "stamp": [1, 2], "state": [1]},
+        ),
+        allow(
+            "wait_after_issue",
+            4,
+            "a block's steps close their stage inside the block's branch -- a stage left open across the blocks' joins is one the " +
+            "assembler serializes (C7515) -- and a slot is released behind its last step before the next is waited for: a ring of " +
+            "one slot is served (docs/specs/kernels/carry.md#shared-memory)",
+            where = {"share": [64], "state": [1]},
+        ),
+        allow(
+            "wait_after_issue",
+            8,
+            "the same at the 32-channel share: a fold holds eight blocks",
+            where = {"share": [32], "state": [1]},
+        ),
+        allow(
+            "store_unfenced",
+            1,
+            "the supply's slot word: plain stores announced by the slot's arrival and read by the consumers' shared loads alone; " +
+            "no tensor step reads a slot's word",
+            where = {"state": [1]},
+        ),
     ],
     kernel = "carry",
     sources = glob(["*.cu", "*.cuh"]),
@@ -75,7 +117,7 @@ kernel_checks(
 )
 
 #: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
-#: `:floor` on the stored time -- an owed gate: the folds and the readout are stubs, so the time is the supply's alone
+#: `:floor` on the stored time -- an owed gate: the readout is a stub
 kernel_measurements(
     arm = "carry",
     cell = "carry-alt-k4-256x256-T65536",
@@ -83,23 +125,23 @@ kernel_measurements(
              "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
-    owed = "the folds and the readout are stubs: the supply is measured alone",
+    owed = "the readout is a stub: the supply and the folds are measured without it",
     work = "carry_work:work",
 )
 
 #: HOW THE CARRY MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
 kernel_obligations(
     kernel = "carry_cta_kernel",
-    oracle = {"owed": "the folds and the readout are stubs: the kernel writes no output an oracle can be compared with"},
-    sanitizer = {"owed": "the supply's test runs under no sanitizer lane: the lane comes with the folds' first component"},
+    oracle = {"owed": "the readout is a stub: `num` and `den` are not written; the exit state alone is held to the reference"},
+    sanitizer = {"owed": "memcheck is clean on a one-box stateful call; synccheck overflows its tracking of the carry's barriers a CTA (its --num-cuda-barriers) and the call fails under it: the lane cannot pass a tool's option yet"},
     phases = {"owed": "no test compares a record's roles and phases with the work function's: the supply's phases alone are stamped"},
     manifest = "//csrc/fsla/src/carry:check",
     stamps = "//:library",
     time = "//csrc/fsla/src/carry:time",
-    stored = {"owed": "no time of this kernel is stored: the supply is measured alone"},
+    stored = {"owed": "no time of this kernel is stored: the readout is a stub"},
     floor = "//csrc/fsla/src/carry:floor",
     unit = "tests/unit/test_carry_supply.py",
-    integration = {"owed": "no integration test runs the carry in the prefill: the folds and the readout are stubs"},
+    integration = {"owed": "no integration test runs the carry in the prefill: the readout is a stub"},
     first_run = "unit",
-    layout = {"owed": "the slot's value lines' swizzle has no round-trip test: the fold's step that reads them is a stub"},
+    layout = {"owed": "the value lines' swizzle has no round-trip test of its own: the exit state is held to the reference at both shares"},
 )
