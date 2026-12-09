@@ -1368,58 +1368,63 @@ __device__ __forceinline__ void coefficients(float (&c)[2], const SmemAddr (&byt
   });
 }
 
-//: A BLOCK'S STEPS ON A SLOT: the slot's 64 tokens in four steps of 16 into the block's accumulators, A a thread's 8 coefficients of the step in
+//: A BLOCK'S STEPS ON A SLOT: the slot's listed tokens in `steps` steps of 16 (one to four, the warp's) into the block's accumulators, A a thread's 8 coefficients of the step in
 //: 4 words of the step's own layout -- its two rows (`bytes`, its first row's leaf's bytes' lines a level at its first token; `other` and
 //: `second`, its second row's, `coefficients`) by its tokens `2t`, `2t + 1` and the pair eight on -- B the slot's value lines at `values`; a row's mass takes the coefficients as the step reads them, rounded.
 //: THE OPERAND WORDS ARE TWO BUFFERS: a step's coefficients are expanded under the steps before it, and its buffer is written only behind
-//: the step that last read it. THE BLOCK'S STAGE CLOSES IN THE BLOCK: one left open across the blocks' branches the assembler serializes.
-template <int LEVELS, int SHARE>
+//: the step that last read it. STEP `K` AND THE STEPS AFTER IT: a step past the slot's tokens is not issued, and THE BLOCK'S STAGE CLOSES
+//: ON EVERY PATH OUT, behind its last step: one left open across a join of branches the assembler serializes.
+template <int LEVELS, int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], float (&mass)[2],
-                                           SmemAddr values, const SmemAddr (&bytes)[LEVELS],
-                                           SmemAddr other, int second,
-                                           const std::uint32_t (&keep)[2], SmemAddr scales,
-                                           float unit) {
-  std::uint32_t operand[2][4];
-
-  static_for<kSlotTokens / kStepTokens>([&](auto step) {
-    constexpr int k = decltype(step)::value;
-    std::uint32_t(&word)[4] = operand[k % 2];
-    float c[4][2];
-    static_for<4>([&](auto i) {
-      constexpr int kToken = k * kStepTokens + decltype(i)::value / 2 * 8 + decltype(i)::value % 2;
-      //: the token's factor: its levels' scales' product by the digits' unit
-      float factor = ops::load_shared_f32(scales + static_cast<SmemAddr>(kToken * 4));
-      static_for<LEVELS - 1>([&](auto l) {
-        factor *= ops::load_shared_f32(
-            scales + static_cast<SmemAddr>(((decltype(l)::value + 1) * kSlotTokens + kToken) * 4));
-      });
-      factor *= unit;
-      const float less = -kWhole * factor;
-      coefficients<LEVELS>(c[i], bytes, other, second, kToken * kLineBytes, factor, less);
+                                           std::uint32_t (&operand)[2][4], SmemAddr values,
+                                           const SmemAddr (&bytes)[LEVELS], SmemAddr other,
+                                           int second, const std::uint32_t (&keep)[2],
+                                           SmemAddr scales, float unit, int steps) {
+  std::uint32_t(&word)[4] = operand[K % 2];
+  float c[4][2];
+  static_for<4>([&](auto i) {
+    constexpr int kToken = K * kStepTokens + decltype(i)::value / 2 * 8 + decltype(i)::value % 2;
+    //: the token's factor: its levels' scales' product by the digits' unit
+    float factor = ops::load_shared_f32(scales + static_cast<SmemAddr>(kToken * 4));
+    static_for<LEVELS - 1>([&](auto l) {
+      factor *= ops::load_shared_f32(
+          scales + static_cast<SmemAddr>(((decltype(l)::value + 1) * kSlotTokens + kToken) * 4));
     });
-    if constexpr (k >= 2) {
-      ops::steps_wait<1>();
-      static_for<4>([&](auto j) { ops::step_hold(word[j]); });
-    }
-    static_for<2>([&](auto pair) {
-      static_for<2>([&](auto h) {
-        const std::uint32_t packed =
-            ops::pack_bf16x2(c[2 * decltype(pair)::value][h], c[2 * decltype(pair)::value + 1][h])
-            & keep[h];
-        word[2 * decltype(pair)::value + decltype(h)::value] = packed;
-        mass[h] += ops::pair_lo(packed) + ops::pair_hi(packed);
-      });
-    });
-    ops::steps_fence();
-    ops::step_ra_rows<SHARE>(
-        value, word,
-        ops::step_operand_rows<SHARE>(values + static_cast<SmemAddr>(k * kStepTokens * SHARE * 2)),
-        true);
-    ops::steps_commit();
+    factor *= unit;
+    const float less = -kWhole * factor;
+    coefficients<LEVELS>(c[i], bytes, other, second, kToken * kLineBytes, factor, less);
   });
+  if constexpr (K >= 2) {
+    ops::steps_wait<1>();
+    static_for<4>([&](auto j) { ops::step_hold(word[j]); });
+  }
+  static_for<2>([&](auto pair) {
+    static_for<2>([&](auto h) {
+      const std::uint32_t packed =
+          ops::pack_bf16x2(c[2 * decltype(pair)::value][h], c[2 * decltype(pair)::value + 1][h])
+          & keep[h];
+      word[2 * decltype(pair)::value + decltype(h)::value] = packed;
+      mass[h] += ops::pair_lo(packed) + ops::pair_hi(packed);
+    });
+  });
+  ops::steps_fence();
+  ops::step_ra_rows<SHARE>(
+      value, word,
+      ops::step_operand_rows<SHARE>(values + static_cast<SmemAddr>(K * kStepTokens * SHARE * 2)),
+      true);
+  ops::steps_commit();
 
+  if constexpr (K + 1 < kSlotTokens / kStepTokens) {
+    if (steps > K + 1) {
+      fold_block<LEVELS, SHARE, K + 1>(value, mass, operand, values, bytes, other, second, keep,
+                                       scales, unit, steps);
+      return;
+    }
+  }
   ops::steps_wait<0>();
-  static_for<2>([&](auto e) { static_for<4>([&](auto j) { ops::step_hold(operand[e][j]); }); });
+  static_for<K == 0 ? 1 : 2>([&](auto e) {
+    static_for<4>([&](auto j) { ops::step_hold(operand[decltype(e)::value][decltype(j)::value]); });
+  });
 }
 
 //: A FOLD'S WINDOWS (docs/specs/kernels/carry.md): its ring's slots in turn until one ends the window, each slot's tile's blocks stepped --
@@ -1473,12 +1478,16 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
       const std::uint32_t flags = ops::load_shared_u32(word + 8);
       const int tile = ops::warp_uniform(static_cast<int>(ops::load_shared_u32(word + 12)));
       const SmemAddr scales = slot + static_cast<SmemAddr>(parts.scales_at + pair * 2 * 4);
+      //: the slot's steps, its listed tokens' sixteens: a slot of no token is no block's (its place past every block's)
+      const int steps = ops::warp_uniform(
+          static_cast<int>((ops::load_shared_u32(word) + (kStepTokens - 1)) / kStepTokens));
+      const std::uint32_t none = steps > 0 ? 0u : ~0u;
 
       static_for<kFoldBlocks<SHARE>>([&](auto b) {
         constexpr int kBlock = decltype(b)::value;
         //: the block's place among the tile's blocks this fold holds, from the slot's tile: under their count where the block is the tile's
         const int held = kBlock - (tile << held_bits);
-        if (static_cast<std::uint32_t>(held) < (1u << held_bits)) {
+        if ((static_cast<std::uint32_t>(held) | none) < (1u << held_bits)) {
           const int in_tile = ((call_word::split(call) ? fold << held_bits : 0) + held)
                               << kBlockLeavesBits;
           //: the thread's second row is eight leaves on, a digit of one level: which (`second`, a bit a level), and its byte's line
@@ -1500,8 +1509,9 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
             other = eight != 0 ? bytes[l] + static_cast<SmemAddr>(eight) : other;
             second |= (eight != 0 ? 1 : 0) << decltype(l)::value;
           });
-          fold_block<LEVELS, SHARE>(s.value[b], s.mass[b], slot, bytes, other, second, keep, scales,
-                                    a.unit);
+          std::uint32_t operand[2][4];
+          fold_block<LEVELS, SHARE, 0>(s.value[b], s.mass[b], operand, slot, bytes, other, second,
+                                       keep, scales, a.unit, steps);
         }
       });
 
