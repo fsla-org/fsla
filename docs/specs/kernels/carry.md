@@ -59,6 +59,17 @@ bytes -- and every other level's digit is one a warp. A thread's two rows are th
 tile's place counts the batch level's digits lowest, the other levels' above them. A thread whose rows are no leaf of its tile (a
 tile under a block's 64 leaves) holds no state.
 
+<a id="image-publish"></a>THE IMAGE'S PUBLISH, ITS GRAPH, a fold warp at a window's start: the readout's read of the window before
+waited (the image's READ edge; the first window waits nothing); each block of its accumulators it fills narrowed to bf16, a pack
+a channel pair, and stored by MATRIX STORES, four matrices a store (its accumulator rows 0-7 and 8-15 by two 8-channel pieces:
+four stores a block at the 64-channel share, two at 32), a lane the address of an accumulator row's piece; the stores fenced and
+the image's READY edge arrived, every lane of both folds' warps. THE IMAGE is a row a leaf, the share's channels in bf16, in the
+READOUT'S order -- a leaf's read tile among the box's, then its place in the tile with the read tile's batch level's digits
+lowest, so a readout step's 16 leaves are 16 rows running --, on an 8-row group of the shared window and each row's pieces turned
+by the row as a step's rows form reads them. A leaf's row is its block's place ORed with its accumulator row's (disjoint bits), so
+a fold warp keeps a small table written once a call, a block's place and each of its 16 accumulator rows', and a publish forms no
+place. A row that is no leaf of its tile is stored at a row of its own past the box's leaves.
+
 A WINDOW: (1) each fold warpgroup publishes its half of the state as of the window's start, bf16, in the readout's loop
 order, behind the readout's read of the window before (the IMAGE, the readout's B); (2) the readout takes a read tile at
 a time ([readout](carry-readout.md)); (3) the fold takes a fold tile at a time, its slots in order as the supply lands
@@ -74,8 +85,9 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 
 | tenant | writer | reader | size |
 |---|---|---|---|
-| the barriers | the entry | every role | a full and an empty edge a slot, and a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)) |
-| the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
+| the barriers | the entry | every role | a full and an empty edge a slot, a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)), and the image's ready and read edges ([publish](#image-publish)) |
+| the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share, and an 8-row group's slack before it |
+| the image's places | a fold warp, once a call | the same warp | a table a fold warp, a block's place and its 16 accumulator rows' ([publish](#image-publish)): 768 bytes |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion-form)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([graph](#fold-graph)): 1,024 bytes |
