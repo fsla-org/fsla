@@ -4,10 +4,10 @@
 ring's first consumer takes, as the stub consumers record it, against the call's own operands, exactly -- a (tile, window)'s
 list is the AND of its side's masks over the tile's digits (a dense level-side every token), compacted in token order, 64
 listed tokens a slot; a slot holds its tokens' value lines (the write side's, a row's 16-byte pieces swizzled), routing lines
-and scales, or its readers' indices, written for its count's whole steps of 16 tokens (a place past the count in its last
-step zero bytes, a place past that step not written: no step reads it); its word is its count, its tile and whether it ends
-its tile and its window; a tile with no live token in a window closes no slot, and a window in which a ring has none ends in
-one empty slot.
+and scales, written for its count's whole steps of 16 tokens (a place past the count in its last step zero bytes, a place
+past that step not written: no step reads it); its word is its count, its tile, whether it ends its tile and its window, and
+where its tokens' indices are in the ring's token list (a stub records them behind the slot); a tile with no live token in
+a window closes no slot, and a window in which a ring has none ends in one empty slot.
 
 Symbols: ``w`` a level's digits, ``G`` the read heads a write head, ``W`` the window's tokens."""
 from __future__ import annotations
@@ -102,11 +102,13 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         lines = sum(max(1, tile[level] // LINE) for level in range(levels))
         routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
-        index_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
-        word_at = index_at + SLOT * 2
+        word_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
+        slot_bytes = -(-(word_at + 128) // 128) * 128
+        #: a stub's record of a slot: the slot, then its tokens' indices (2 bytes each) from the ring's token list
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
                            stride=stride, tiles=tiles, lines=lines, routing_at=routing_at, scales_at=scales_at,
-                           index_at=index_at, word_at=word_at, slot_bytes=-(-(word_at + 128) // 128) * 128)
+                           index_at=slot_bytes, word_at=word_at, slot_bytes=slot_bytes,
+                           record_bytes=slot_bytes + SLOT * 2)
     return sides, split, half
 
 
@@ -138,9 +140,9 @@ def _listed(bits, sides, side, tile, window, tokens, G):
 
 
 def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths, dv, levels):
-    """The slot's bytes for `listed` (at most 64) of a (tile, window)."""
+    """The record of the slot for `listed` (at most 64) of a (tile, window): the slot's bytes, then its tokens' indices."""
     s = sides[side]
-    slot = torch.zeros(s["slot_bytes"], dtype=torch.uint8)
+    slot = torch.zeros(s["record_bytes"], dtype=torch.uint8)
     pieces = dv * 2 // LINE
     for i, entry in enumerate(listed):
         g, token = divmod(entry, W)
@@ -169,9 +171,10 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
 
 
 def _written(sides, side, count, dv, levels):
-    """The slot's bytes a slot of `count` listed tokens writes: its whole steps' tokens' places in each part, and its word."""
+    """The record's bytes a slot of `count` listed tokens writes: its whole steps' tokens' places in each part, its word, and
+    its tokens' indices."""
     s = sides[side]
-    written = torch.zeros(s["slot_bytes"], dtype=torch.bool)
+    written = torch.zeros(s["record_bytes"], dtype=torch.bool)
     stepped = -(-count // 16) * 16
     if side == 1:
         written[:stepped * dv * 2] = True
@@ -182,8 +185,8 @@ def _written(sides, side, count, dv, levels):
         for level in range(levels):
             at = s["scales_at"] + level * SLOT * 4
             written[at:at + stepped * 4] = True
-    #: the tokens' indices are stored a lane a token: the 32 tokens of each half the steps reach
-    written[s["index_at"]:s["index_at"] + -(-stepped // 32) * 32 * 2] = True
+    #: the tokens' indices are the count's alone: a place past the count is whatever the list held
+    written[s["index_at"]:s["index_at"] + count * 2] = True
     written[s["word_at"]:s["word_at"] + 12] = True
     return written
 
@@ -246,13 +249,13 @@ def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widt
         for ring in range(RINGS):
             s = sides[1 if ring < 2 else 0]
             want = _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G, levels)
-            assert len(want) * s["slot_bytes"] <= dump.shape[2], "the test's record holds the ring's slots"
+            assert len(want) * s["record_bytes"] <= dump.shape[2], "the test's record holds the ring's slots"
             for n, (slot, count) in enumerate(want):
-                got = dump[cta, ring, n * s["slot_bytes"]:(n + 1) * s["slot_bytes"]]
+                got = dump[cta, ring, n * s["record_bytes"]:(n + 1) * s["record_bytes"]]
                 word = slice(s["word_at"], s["word_at"] + 12)
                 assert torch.equal(got[word], slot[word]), (name, cta, ring, n, "the slot's word")
                 written = _written(sides, 1 if ring < 2 else 0, count, dv, levels)
                 assert torch.equal(got[written], slot[written]), (name, cta, ring, n, "the slot's bytes")
-            after = dump[cta, ring, len(want) * s["slot_bytes"]:(len(want) + 1) * s["slot_bytes"]]
+            after = dump[cta, ring, len(want) * s["record_bytes"]:(len(want) + 1) * s["record_bytes"]]
             assert not after.any(), (name, cta, ring, "a slot past the ring's last")
     assert not num.any() and not den.any()

@@ -88,6 +88,14 @@ __device__ __forceinline__ int lowest_set_raw(uint32_t x) { return __ffs((int)x)
 //: THE OTHER END OF THE SAME VOTE, for a caller consuming its lanes from the top -- see docs/guides/atoms.md
 __device__ __forceinline__ int last_set(uint32_t x) { return 31 - __clz((int)x); }
 
+//: A WORD'S HIGHEST SET BIT TAKEN: its index returned and the bit cleared; an empty word stays empty and returns -1 (a use that is switched off)
+__device__ __forceinline__ int take_highest(uint32_t& x) {
+  int bit;
+  asm("{ .reg .u32 t; bfind.u32 %0, %1; shl.b32 t, 1, %0; not.b32 t, t; and.b32 %1, %1, t; }"
+      : "=&r"(bit), "+r"(x));
+  return bit;
+}
+
 //: THE LANE `delta` BELOW THIS ONE (lane 0's own value when none is), within each `width` lanes, every lane exchanging at once
 template <class T>
 __device__ __forceinline__ T lane_up(T x, int delta, int width = kBallotLanes) {
@@ -103,6 +111,22 @@ __device__ __forceinline__ int lane_prefix_incl(int x) {
     if ((int)(threadIdx.x & (kBallotLanes - 1)) >= d) x += up;
   }
   return x;
+}
+
+//: THE SAME OF `K` VALUES AT ONCE, a level of the exchange across all of them before the next: no value's level waits behind another's
+//: (docs/guides/ilp.md#a-loop-a-level)
+template <int N, int K>
+__device__ __forceinline__ void lane_prefix_incl_each(int (&x)[K]) {
+#pragma unroll
+  for (int d = 1; d < N; d <<= 1) {
+    int up[K];
+#pragma unroll
+    for (int k = 0; k < K; ++k) up[k] = lane_up(x[k], d);
+#pragma unroll
+    for (int k = 0; k < K; ++k) {
+      if ((int)(threadIdx.x & (kBallotLanes - 1)) >= d) x[k] += up[k];
+    }
+  }
 }
 
 //: one lane's value, read by all of the lanes of its `width` group (`src` an index within the group).
@@ -129,6 +153,10 @@ __device__ __forceinline__ uint32_t lane_sum(uint32_t x) {
 }
 
 __device__ __forceinline__ int lane_max(int x) { return __reduce_max_sync(0xFFFFFFFFu, x); }
+
+//: A VALUE EVERY LANE HOLDS ALIKE, MADE THE WARP'S: the reduction's result is uniform to the compiler (a branch on it is no divergence) and is held, never
+//: formed again where it is used (docs/guides/registers.md)
+__device__ __forceinline__ int warp_uniform(int x) { return lane_max(x); }
 
 }  // namespace ops
 }  // namespace fsla
