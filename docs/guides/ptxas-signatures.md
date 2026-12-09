@@ -49,7 +49,7 @@ bounds once a declaration names one.
 - A CONVERGENCE SUBROUTINE (`CALL.REL.NOINC $__internal_*`): ptxas outlines a collective it cannot prove convergent --
   under a branch on a loaded value, after a loop whose trip count it cannot prove uniform, inside a lambda with an early
   `return`. This ptxas emits the inline collective for a converged warp and reaches the subroutine only through a
-  `BRA.DIV` into a fallback block or past a `BRA.CONV`, so a guarded call is cold code; the gate counts only an unguarded
+  `BRA.DIV` into a fallback block or past a `BRA.CONV`, so a guarded call is cold code; the checker counts only an unguarded
   call. Control a branch around collectives reads belongs in the uniform datapath (kernel parameters indexed by block
   index, constants); a data-dependent loop exits on a vote. Two further causes: an OUTLINED LAMBDA (past the inliner's
   threshold its by-reference captures go to memory and every collective inside becomes a call -- read the

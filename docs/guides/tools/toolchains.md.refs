@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/record.py"}
-{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "c2852731f70caf85", "target": "docs/guides/bringup.md#changing-the-toolchain"}
+{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "73467404191c1ef4", "target": "docs/guides/bringup.md#changing-the-toolchain"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla_cu13/_build_config.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/supported.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/toolchains.py"}

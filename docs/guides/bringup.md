@@ -12,7 +12,7 @@ to open a pull request.
 
 A DEVICE PART of `hardware/parts/device` states each architecture whole: its `arch` and `family`, and the device facts of the device table (`hardware/schema.json`) (the INSTRUCTION
 capabilities its atoms read among them); the graph generates the header's `Caps`, `tabulated(cc)` and `caps_of(cc)` from it (`//csrc/fsla:hardware_header`;
-nothing checks the header in) ([`hardware.md`](../specs/platform/hardware-facts.md)). A card's rates and costs are warpline's card file's, its probe's run on the card.
+nothing checks the header in) ([`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)). A card's rates and costs are warpline's card file's, its probe's run on the card.
 
 Take the FACT fields (`smem_per_sm` from `cudaDevAttrMaxSharedMemoryPerMultiprocessor`,
 `max_threads_per_sm` from `cudaDeviceProp::maxThreadsPerMultiProcessor`, `regs_per_sm` from
@@ -28,12 +28,12 @@ the contract does not hold is refused by a user's first launch -- unless you adm
 Then ADMIT THE DEVICE to the contract: write its candidate part (`hardware/parts/device/<id>.candidate.json`) from the
 driver's reported facts and warpline's hardware facts (a probe that measures them is warpline's), complete what
 it names in `unestablished`, and commit it renamed to `<id>.json` with a descriptor composing it. The registry refuses a candidate file, so only a reviewed part
-counts; the build's contract check then covers it ([`internals/hardware/registry.md#candidate`](../specs/platform/contract.md)).
+counts; the build's contract check then covers it ([`docs/specs/platform/contract.md`](../specs/platform/contract.md)).
 
 ## 2. Add the architecture as a device part, and read the census
 
 An architecture is added as a device part: it is BUILT when a device part states it (`hardware.registry.built`,
-[`hardware.md`](../specs/platform/hardware-facts.md)); stating it is what makes `--//:archs`'s default name the
+[`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)); stating it is what makes `--//:archs`'s default name the
 architecture, the build gate's rule 3 admit it and the graph compile for it. Then:
 
 ```bash
@@ -96,7 +96,7 @@ change.
    (`tests/unit/test_cuda_toolkit_pin.py` holds the manifest to the pin's version and its toolchain to the binary plugin's name), and
    `bazel --machine check` holds its nvcc to the pin. The archives place
    libraries in `lib/`, where `nvcc` and torch look in `lib64/`, so the pin's `links` add `lib64 -> lib`.
-2. **Name its tools in the pin** (`version_texts`, [`internals/tools/toolchains.md`](tools/toolchains.md)): the
+2. **Name its tools in the pin** (`version_texts`, [`docs/guides/tools/toolchains.md`](tools/toolchains.md)): the
    whole `ptxas --version` output, the whole `--version` output of the readers (`cuobjdump`, `nvdisasm`: the
    disassemblers the gates read with) and of compute-sanitizer (the sanitizer lane's), the CUDA major (`cuda_major`),
    the PyTorch wheel index for that major (`torch_index`). A torch of another major is refused.

@@ -8,8 +8,8 @@ never spells a machine path in a tool.
 **The directory** is `~/.config/fsla/`, or the directory the `FSLA_DEV_CONFIG` variable names (a test). It holds one JSON file per section. A missing file or key takes its declared default. An undeclared file
 or key is refused, so a typo fails instead of silently taking the default.
 
-**The reader is fsla-devtools'** (`fsla_devtools.config`), and so are the `host` and `clock` sections: the machine's
-locks (`fsla_devtools.locks`) read them, for every repository and container on the host, and so is the `workspace` section. This
+**The reader is fsla-devtools'** (`fsla_devtools.config`), and so are its sections (`machine`, `agent`, `front_door`, `router`, `clock`, `store` and `workspace`): the
+machine's locks (`fsla_devtools.locks`) read them, for every repository and container on the host. This
 loader declares no section of its own and, owning the directory, refuses a file no section declares (a machine's file that still
 names a retired section, `toolchain.json`, is refused by name). fsla-devtools is a development
 dependency, pinned in `MODULE.bazel` (its module's `git_override`): the graph's environment carries it from the module's
@@ -18,8 +18,8 @@ pin's, under the build cache; `workspace.devtools` overrides it).
 
 | file | keys |
 |---|---|
-| `readers/<reader>.json` (`machine`, `agent`, `front_door`; the router's file is the router's owner's alone, never read here) | `build_limit` ("server" or "machine": the build's limit, [setup](../setup.md#the-build-limit)), `nvcc_threads` (handed to an older commit a bundle builds), `disk_cache_max_gb` and `repo_contents_max_age_days` (Bazel's caches' bounds), `agent_dir` and `agent_idle_secs` (the host agent, which holds every lock: the GPU, quiet and clock locks and the named file locks), `gpu_shared_slots`, `nice`, `locks_trace`, `scratch`, `build_cache` (the build systems' caches: the graph's under `bazel/`), `tools_dir` and `bazel` (the pinned tools' folder and `bazel`'s link, [the bootstrap](#bootstrap)), `repositories`, `worktree_cap` and `bazel_output_roots` (the machine's worktree cap and where a worktree's output base is), `free_floor_gb` and `watched_filesystems` (the free-space floor under every build), `downloads_max_age_days` (the repository cache's download trim) -- the machine's disk, fsla-devtools' (its README's "The machine's disk") -- `windows_system32`, `wsl_lib` |
-| `clock.json` | `ghz`, `lock`, `unlock` (null `ghz`: the host measures unlocked) |
+| `readers/<reader>.json` (`machine`, `agent`, `front_door`; the router's file is the router's owner's alone, never read here) | `build_limit` ("server" or "machine": the build's limit, [setup](../setup.md#the-build-limit)), `disk_cache_gc_max_size` and `repo_contents_cache_gc_max_age` (Bazel's caches' bounds), `agent_dir` and `agent_idle_secs` (the host agent, which holds every lock: the GPU, quiet and clock locks and the named file locks), `gpu_shared_slots`, `nice`, `locks_trace`, `scratch`, `build_cache` (the build systems' caches: the graph's under `bazel/`), `tools_dir` and `bazel` (the pinned tools' folder and `bazel`'s link, [the bootstrap](#bootstrap)), `repositories`, `worktree_cap` and `bazel_output_roots` (the machine's worktree cap and where a worktree's output base is), `free_floor_gb` and `watched_filesystems` (the free-space floor under every build), `downloads_max_age_days` (the repository cache's download trim) -- the machine's disk, fsla-devtools' (its README's "The machine's disk") -- `windows_system32`, `wsl_lib` |
+| `clock.json` | `levels` (each card model's default SM clock lock, in MHz) |
 | `store.json` | `root` (the measurements store: a checkout of the data repository, fsla-results; fsla-devtools' section, with no default, which `init` writes as the sibling `fsla-results`; read, and checked, by the commands that store, not by `check`) |
 | `workspace.json` | `devtools` (the override of every checkout's pinned fsla-devtools, for developing fsla-devtools: unset, each front door runs and each venv links its pin's checkout), `worktrees` (the one folder worktrees live in), `hook_roots` (the folders the action-hook dispatcher may run a checkout's hooks under; null: this repository's checkouts and `worktrees`) |
 

@@ -170,7 +170,6 @@ The same question — do two geometries of one computation agree — asked one f
 
 | file | the pair it relates |
 |---|---|
-| `test_decode_bc_blindness.py` | one decode step across prefill boxes that differ in `BC` |
 | `test_stream_discipline_fixture.py` | the crossing paths (below) |
 
 The census of instantiation axes lives on the binary's side: each family's `arms()` answers out of the running
@@ -201,7 +200,7 @@ Two prohibitions, both of which have cost this project time:
 A pair is (a) or (b), and where one comparison carries both, those are separate assertions with separate
 preconditions. The decode step is the live example: its STATE is class (a) — the write positions partition the leaves,
 so a written leaf's bytes are a function of its old bytes and the token alone — while its `y` is class (b), each head's
-partials added in arrival order ([`internals/decode/decode.md#determinism`](../specs/kernels/decode.md)).
+partials added in arrival order ([`docs/specs/kernels/decode.md`](../specs/kernels/decode.md)).
 
 ## The build-shape gates
 
@@ -232,7 +231,7 @@ the build names) and the host arm switch's probe over a synthetic selection head
 ## The documentation gates
 
 A document nothing checks is a document that drifts. These run in the gate (`bazel test --config=gate //...`), read files and never touch a device
-([`internals/tools/lint.md`](tools/lint.md)):
+([`docs/guides/tools/lint.md`](tools/lint.md)):
 
 - **The doc references (`//:docrefs`)**: every citation a doc makes of the tree is pinned to its target's content in
   the lock beside it (`<doc>.refs`); a new citation is read and accepted, and a commit that changes a cited target re-reads
@@ -261,12 +260,12 @@ The engine's host steps are host-only, so their battery is too.
 per-sequence scratch: one build a key `(descriptor, BH, device)`, no sharing between two live sequences, the weakness itself (a dropped
 sequence drops its buffers), the refusal of a second scratch for one state, and the TRANSIENTS-ONLY discipline (the build runs against a
 state that raises on any attribute read). The step's capture property (no host read of a device value, no allocation a step) is stated in
-[`internals/engine/decode_step.md#capturable`](../specs/interface/engine.md).
+[`docs/specs/interface/engine.md`](../specs/interface/engine.md).
 
 **`tests/unit/test_facts_rules.py`** holds the RULE layer: every rule fed plain values and asserted on its
 decision. The
 run table is derived over all eight liveness bytes against every row of
-[`internals/engine/rules.md#run-table`](../specs/interface/engine.md), whose row lines are matched against the
+[`docs/specs/interface/engine.md`](../specs/interface/engine.md), whose row lines are matched against the
 rule. It must pass under `CUDA_VISIBLE_DEVICES=""`, and it asserts that the battery never resolved the compiled
 extension.
 
@@ -288,9 +287,8 @@ bazel test //tests/oracle:test_carry_vs_oracle --test_filter=carry_fold --test_o
 A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`, tagged `unit` and not `gpu`): an oracle or integration row needs the device whatever its marker (with none
 visible, such rows fail rather than skip), so the oracle tier runs `tests/oracle` whole. A unit row marked `cuda` is one that needs the driver, a kernel launch or not: a row that reads the loaded extension (`fsla.ops._ext.extension()`) carries the mark, because the extension links `libcuda.so.1`, which a machine with no device lacks.
 
-**The commit lane is the whole battery above, inside five minutes.** The build-shape gates and the census run
-additionally at a batch tip (and always when csrc or codegen flags moved); the latency gate and the sanitizer
-lane run on their own cadence, never per-commit. **Never `pytest tests/` unscoped.**
+**The commit hook runs the content checks and the checks tagged `commit`; the whole battery above is `bazel test --config=gate //...`
+and the tier filters.** The latency gate (the `bench` marker) and the sanitizer lane run on their own cadence, never per commit. **Never `pytest tests/` unscoped.**
 
 **No test takes a lock: its worker enforces its declared needs** (fsla-devtools' README.md#the-one-worker). A CPU
 tier runs on the router's workers, opting out of none: each shard's step holds the machine's quiet lock shared beside
@@ -372,7 +370,7 @@ bazel/measurements.bzl) runs fsla-devtools' sanitizer primitive (`fsla_devtools.
 names, each (test, tool) pair in its own process under a kill timeout, with the toolkit's own `compute-sanitizer` (`@cuda_tools`, the
 release the library is built by; the primitive refuses any whose `--version` is not the toolkit pin's, and takes none from PATH), its
 worker holding the card's GPU lock. A kernel with no such test declares its exemption in its `kernel_obligations`
-([`coverage.md`](tools/coverage.md)). The lane is `manual`: no suite holds it. It declares a large memory need (`memory_gb = 4`, its
+([`coverage.md`](tools/coverage.md)). The lane is `manual`: no pattern runs it. It declares a large memory need (`memory_gb = 4`, its
 `EstimatedMemory`: an estimate until its first run's peak is read), which the router places on and the card's worker holds against its
 part of the machine's memory budget, so the lane runs beside only what fits.
 It runs **when a component lands, before a census, and on a schedule, never per commit**

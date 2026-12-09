@@ -2,7 +2,7 @@
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "", "target": ".github/machine.json::tools"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
-{"pinned_at": "482473d08974", "reviewed": true, "sha256": "f9ebb62e43bb9b14", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "71530b5de12dd41f", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/building.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/testing.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/dev.md"}

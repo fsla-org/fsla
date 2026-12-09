@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "246010b46542", "reviewed": true, "sha256": "0300f4b70c879716", "target": "docs/guides/components.md#checking-it"}
+{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "a2c9b7a4a84176ef", "target": "docs/guides/components.md#checking-it"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "measure/floors/carry_plan_instructions.json"}

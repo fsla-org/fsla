@@ -4,7 +4,7 @@ rule: Every kernel holds every obligation -- oracle test, sanitizer, stamped run
 applies-to:
   - "csrc/fsla/src/**"
   - "csrc/fsla/src/**/BUILD.bazel"
-enforced-by: //:ratchet_coverage (a row a kernel, each pointer resolves -- its `manifest` its package's `:check`, a `kernel_checks` beside it --, an `owed` whose artifact exists is refused; the timing entry is `runs`, `phases` and `stored`)
+enforced-by: //:ratchet_coverage (a row a kernel, each pointer resolves -- its `manifest` its package's `:check`, a `kernel_checks` beside it --, an `owed` whose artifact exists is refused; the timing entry is `time`, `phases` and `stored`)
 ---
 The kernel list is derived from the source, never written; no kernel is privileged.
 
