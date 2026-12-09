@@ -17,6 +17,7 @@ load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
 exports_files([
+    ".claude/hooks/rules.py",
     #: the hermetic check's inputs, which each package's `package_hermetic_test` reads too
     ".bazelrc",
     "MODULE.bazel.lock",
@@ -521,6 +522,8 @@ measurement_switch_test(
 #: store target (`//measure:store_static_manifest`), compatible only where a store is mounted, so on a machine without one
 #: it would make this check skip itself: its source is read instead
 repo_checks(
+    hooks = "//tools:git-hooks",
+    rules_hook = "//:.claude/hooks/rules.py",
     docrefs = {
         "data": "@fsla_data//:root",
         "packages": {

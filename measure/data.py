@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-#: the handoff that names the pinned data's root (tools/dev_config.py's HANDOFFS)
+#: the handoff that names the pinned data's root (`_HANDOFFS` in tools/lint/lint_standards.py)
 VARIABLE = "FSLA_DATA"
 
 

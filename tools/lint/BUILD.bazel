@@ -119,7 +119,6 @@ lint_test(
     cmd = ["python3", "tools/lint/unused_instantiations.py", "--test-fixtures"],
     data = [
         ":tracked",
-        "//tools:dev_config.py",
         "//tools:kernels.py",
     ],
     #: the pinned toolchain's root, whose c++filt the check demangles with (tools/kernels.py's `demangle`)

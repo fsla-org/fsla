@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "bazel"))
 
-import dev_config  # noqa: E402
 import kernel_declarations  # noqa: E402
 import kernels  # noqa: E402
 
@@ -83,7 +82,7 @@ def check(cubin, tmp_path, doc, notices=""):
     decl, manifest, log = tmp_path / "d.json", tmp_path / "m.json", tmp_path / "ptxas.txt"
     decl.write_text(json.dumps(doc))
     log.write_text(notices)
-    argv = ["check", str(cubin[0]), "--arch", cubin[1], "--toolkit", dev_config.cuda_home(), "--declare", str(decl),
+    argv = ["check", str(cubin[0]), "--arch", cubin[1], "--toolkit", os.environ["FSLA_CUDA_HOME"], "--declare", str(decl),
             "--notices", str(log), "--manifest", str(manifest)]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The rules and specs hook: fsla_devtools.rules' hook, from the fsla-devtools commit this checkout pins."""
+"""The rules and specs edit hook: fsla_devtools.rules' hook, from the fsla-devtools commit this checkout pins. This is
+fsla-devtools' one copy (`bazel/rules_hook.py`); every repository's `.claude/hooks/rules.py` is this file byte for byte."""
 import importlib.util
 import sys
 from importlib.machinery import SourceFileLoader

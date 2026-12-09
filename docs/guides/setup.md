@@ -18,7 +18,7 @@ Everything this tree needs from a machine -- the CUDA toolkit, Nsight Compute,
 the build's limit, the lock files, the SM
 clock, the measurements store and the worktrees folder -- is one
 directory of JSON files, the dev config (`~/.config/fsla/`,
-`docs/guides/tools/dev_config.md`, `docs/rules/structure/self-contained.md`). One command sets a
+`docs/rules/structure/self-contained.md`). One command sets a
 machine up and checks it (fsla-devtools' machine commands, `docs/guides/tools/dev.md`):
 
 Every setup command is the front door's (`bazel --machine ...`) but `//:dev_env`, which needs the graph's environment: `python3 bazel/bazel --bootstrap`, by the machine's own python3,
@@ -189,7 +189,7 @@ install.
 
 | Tool | Source | Role |
 |---|---|---|
-| the CUDA toolkit: `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cu++filt`, `compute-sanitizer` | fsla-devtools' `pins/cuda_toolkit_pin.json` (NVIDIA's redistributable components, by the manifest's digest), fetched by the graph as `@cuda_tools` and read through `dev_config.cuda_home()`; on no PATH (torch takes its toolkit from the nvcc on PATH without following links) | the ratified toolchain (`docs/guides/building.md` rule 1, `cu13`: CUDA 13.5, V13.5.37) for every tool outside the graph's own rules; the same copy is the test tiers' and the binary gates' |
+| the CUDA toolkit: `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cu++filt`, `compute-sanitizer` | fsla-devtools' `pins/cuda_toolkit_pin.json` (NVIDIA's redistributable components, by the manifest's digest), fetched by the graph as `@cuda_tools` and read through `FSLA_CUDA_HOME`; on no PATH (torch takes its toolkit from the nvcc on PATH without following links) | the ratified toolchain (`docs/guides/building.md` rule 1, `cu13`: CUDA 13.5, V13.5.37) for every tool outside the graph's own rules; the same copy is the test tiers' and the binary gates' |
 | `mold` 2.42.0 | fsla-devtools' `pins/mold_pin.json`, the graph's `@mold` | the extension's only linker |
 | Nsight Compute 2026.4 | fsla-devtools' `pins/nsight_compute_pin.json` (NVIDIA's redistributable component at the toolkit's manifest, by digest), declared by warpline, which resolves it in the graph | the profiler every profiled run takes: a kernel's `:inspect` |
 | Nsight Systems 2026.5 | fsla-devtools' `pins/nsight_systems_pin.json` (NVIDIA's redistributable component at the toolkit's manifest, by digest), init | timelines |

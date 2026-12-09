@@ -18,6 +18,7 @@ Docs: docs/guides/tools/kernels.md
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -134,12 +135,10 @@ def units_of(kernel: Kernel) -> list[Path]:
 
 def demangle(mangled: list[str]) -> list[str]:
     """Each mangled symbol's signature, by the pinned binutils' `c++filt` (`@host_toolchain`'s, whose root the graph hands
-    in: `dev_config.host_toolchain`), never the machine's: the demangled names are what a check compares."""
+    in: `FSLA_HOST_TOOLCHAIN`), never the machine's: the demangled names are what a check compares."""
     if not mangled:
         return []
-    import dev_config  # here, not at the top: the graph's actions that import this module declare it alone
-
-    root = dev_config.host_toolchain()
+    root = os.environ.get("FSLA_HOST_TOOLCHAIN")
     if not root:
         raise SystemExit("kernels: no FSLA_HOST_TOOLCHAIN: the pinned toolchain's c++filt demangles, which the graph's "
                          "target hands in (`@host_toolchain//:binaries`); run it through its target")
