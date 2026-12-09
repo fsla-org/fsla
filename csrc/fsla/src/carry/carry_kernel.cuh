@@ -1038,11 +1038,11 @@ __device__ __forceinline__ std::uint32_t fold_leaf(const Args& a, const Tiles<LE
 }
 
 //: A FOLD THREAD'S ROWS, all it holds of where its leaves are: a leaf's bits are disjoint fields of its block and of its row in the block, so a
-//: block's leaves are the block's first leaf (`block`, the warp's; `second` its second rows', eight leaves on) with the thread's row's bits (`mine`)
+//: block's leaves are the block's first leaf (`block`, the warp's) with one of the thread's two rows' bits (`mine`)
 template <int SHARE>
 struct FoldRows {
-  std::uint32_t block[kFoldBlocks<SHARE>], second[kFoldBlocks<SHARE>];
-  std::uint32_t mine;
+  std::uint32_t block[kFoldBlocks<SHARE>];
+  std::uint32_t mine[2];
 };
 
 template <int LEVELS, int SHARE>
@@ -1053,13 +1053,10 @@ __device__ __forceinline__ FoldRows<SHARE> fold_rows(const Args& a, const Tiles<
     rows.block[b] = static_cast<std::uint32_t>(
         ops::warp_uniform(static_cast<int>(fold_leaf<LEVELS>(a, t, split, fold, b, 0))));
   });
-  rows.mine = fold_leaf<LEVELS>(a, t, split, fold, 0, row) ^ rows.block[0];
-  //: a block's second rows' first leaf: a row's leaf is then one of the warp's values with the thread's bits, never two of the warp's
-  const std::uint32_t eight = fold_leaf<LEVELS>(a, t, split, fold, 0, 8) ^ rows.block[0];
-  static_for<kFoldBlocks<SHARE>>([&](auto b) {
-    rows.second[b] =
-        static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(rows.block[b] | eight)));
-  });
+  //: the thread's two rows' bits, each its own register: a row's leaf is one of the warp's values with one of the thread's, never two of the
+  //: warp's (which the compiler would copy into a thread's register and hold)
+  rows.mine[0] = fold_leaf<LEVELS>(a, t, split, fold, 0, row) ^ rows.block[0];
+  rows.mine[1] = fold_leaf<LEVELS>(a, t, split, fold, 0, row + 8) ^ rows.block[0];
   return rows;
 }
 
@@ -1092,7 +1089,7 @@ __device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>&
       constexpr bool kFirst = decltype(b)::value == 0 && kHalf == 0;
 #pragma unroll 1
       for (int once = trip; once > 0; --once) {
-        const std::uint32_t bits = (kHalf != 0 ? rows.second[b] : rows.block[b]) | rows.mine;
+        const std::uint32_t bits = rows.block[b] | rows.mine[kHalf];
         const std::uint32_t leaf = kFirst ? ops::after(bits, first_after) : bits;
         const std::uint32_t r = leaf % state_page::kLeaves;
         const std::uint8_t* page = static_cast<const std::uint8_t*>(
@@ -1136,14 +1133,15 @@ __device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& 
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
   const int q = lane % 4, first = slice * SHARE, at = first + 2 * q;
   const bool stores = a.state_out != nullptr;
-  std::uint8_t* const pages = head_pages<LEVELS>(a, head, a.state_out);
+  //: the head read here: the plane's pages are formed at the exit, none of them the steps' to hold
+  std::uint8_t* const pages = head_pages<LEVELS>(a, ops::opaque(head), a.state_out);
 
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<2>([&](auto h) {
       constexpr int kHalf = decltype(h)::value;
 #pragma unroll 1
       for (int once = trip; once > 0; --once) {
-        const std::uint32_t leaf = (kHalf != 0 ? rows.second[b] : rows.block[b]) | rows.mine;
+        const std::uint32_t leaf = rows.block[b] | rows.mine[kHalf];
         const std::uint32_t r = leaf % state_page::kLeaves;
         std::uint8_t* page = static_cast<std::uint8_t*>(
             ops::gather_wide(pages, leaf / state_page::kLeaves, g.atom()));
@@ -1274,8 +1272,7 @@ __device__ __forceinline__ float formed(const FoldFacts<LEVELS>& f, const FoldRo
   int all = f.slot_bytes ^ f.word_at ^ f.routing_at ^ f.scales_at ^ f.depth ^ f.ring_at ^ f.fold
             ^ f.held_bits ^ (f.split ? 1 : 0) ^ head ^ slice;
   static_for<LEVELS>([&](auto l) { all ^= static_cast<int>(f.level[l]); });
-  static_for<kFoldBlocks<SHARE>>(
-      [&](auto b) { all ^= static_cast<int>(rows.block[b] ^ rows.second[b]); });
+  static_for<kFoldBlocks<SHARE>>([&](auto b) { all ^= static_cast<int>(rows.block[b]); });
   return static_cast<float>(all);
 }
 
