@@ -540,15 +540,13 @@ __device__ __forceinline__ int list_head(const std::uint32_t* words, std::uint32
 }
 
 //: @region supply.close.values
-//: A TRIP OF `ROUNDS` ROUNDS OF THE VALUE LINES from round `FROM`: the rounds' tokens read, their sources formed, each in its own registers, before the
+//: A TRIP OF `ROUNDS` ROUNDS OF THE VALUE LINES from round `r`: the rounds' tokens read, their sources formed, each in its own registers, before the
 //: first copy of each four (no copy's source is rewritten behind it), then their copies back to back
-template <int ROUNDS, int SHARE, int FROM>
+template <int ROUNDS, int SHARE>
 __device__ __forceinline__ void copy_values(const std::uint8_t* base, std::uint32_t stride,
-                                            SmemAddr from, SmemAddr even, SmemAddr odd, int first,
-                                            int count, bool mine) {
+                                            SmemAddr from, SmemAddr even, SmemAddr odd, int r,
+                                            int first, int count, bool mine) {
   constexpr int kPer = kLanes / (SHARE * 2 / kLineBytes);
-  //: the trip's first round is the arm's: every place of the trip is a constant displacement, no pointer advanced behind a copy
-  constexpr int r = FROM;
   std::uint32_t token[ROUNDS];
 #pragma unroll
   for (int j = 0; j < ROUNDS; ++j) {
@@ -594,17 +592,23 @@ __device__ __forceinline__ void issue_values(SmemAddr facts, SmemAddr slot, Smem
       + static_cast<SmemAddr>(first * SHARE * 2
                               + ((piece ^ (first + kPer)) & (kPieces - 1)) * kLineBytes);
   const SmemAddr from = tokens + static_cast<SmemAddr>(first * 2);
-  //: THE ROUNDS THE COUNT NEEDS, a slot's trips of eight each a straight block at constant places: a whole trip, or a trip of four for what
-  //: is left; a round past the count in a trip is switched off by its size and zero-fills its rows, which no step reads
+  //: the rounds the count needs, eight a trip and then the four and the two that are left: a trip's tokens read, then its copies issued, so
+  //: no copy waits on the load before it and no round past the count is issued
   const int rounds = stepped / kPer;
-  static_for<kSlotTokens / kPer / 8>([&](auto trip) {
-    constexpr int kAt = decltype(trip)::value * 8;
-    if (rounds > kAt + 4) {
-      copy_values<8, SHARE, kAt>(base, stride, from, even, odd, first, count, mine);
-    } else if (rounds > kAt) {
-      copy_values<4, SHARE, kAt>(base, stride, from, even, odd, first, count, mine);
-    }
-  });
+  int r = 0;
+#pragma unroll 1
+  for (; r + 8 <= rounds; r += 8) {
+    copy_values<8, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+  }
+  if (r + 4 <= rounds) {
+    copy_values<4, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+    r += 4;
+  }
+  //: a round is 8 tokens at the 32-channel share, so a step of 16 tokens is two rounds there and four at 64
+  if constexpr (kPer == 8) {
+    if (r + 2 <= rounds)
+      copy_values<2, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+  }
 }
 
 //: A RING'S SOURCES A LEVEL, held by its supply warp for the call and advanced a window: a level's rows and (the write side) its scales at the
