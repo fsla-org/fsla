@@ -11,6 +11,10 @@ The tile grows in the side's density order, from the density tensor alone:
 
 - FREE UP TO THE STEP'S GRANULARITY: the fold's tile is its leaves on M, to 64; the readout's is its readers on M, to 64,
   <a id="readers-together"></a>the `G` read heads of one write head counted together (they read one image).
+- <a id="batch-level"></a>A FOLD TILE HOLDS 16 DIGITS OF ONE LEVEL, its BATCH LEVEL, along which a fold warp's 16 rows run and a
+  step's bytes are loaded in a batch ([rows](carry.md#fold-rows)): the fold's free tile takes 16 digits of the first level in
+  its order whose extent in the folds' half holds them, then grows in its order, and a box whose folds' half holds 16 digits of
+  no level (nor a level's whole width) is not searched. A half under 16 leaves is its one tile, one level's.
 - PAST IT, THE TILES ARE THE PAIR WITH THE LEAST BINDING TOTAL: each side's tile is its free tile doubled along its levels,
   within its box and its cap (a doubling halves the tiles and grows each tile's token list by the expected union growth from
   the density tensor), and of every fold tile and readout tile a box admits, the pair whose bound unit's total over the box
@@ -33,3 +37,6 @@ Blake (2026-11-29): "we need to drop the concept of groups ... the density tells
 tensor steps per minor loop ... and cant you apply this same heuristic to reaodut, in terms of balencing tokens into its
 M=64 granularity"; "if the execution carve is bigger than M, split it across the warpgroups. sure, thats fine. but if its
 equal to M, you need to split the major loop and not the execution carve".
+
+Blake (2026-12-09), on a fold tile holding one level at least 16 digits wide, a warp's rows running along it: "your plan looks
+good, go do it".

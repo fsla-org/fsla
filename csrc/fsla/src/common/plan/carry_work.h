@@ -876,19 +876,6 @@ FSLA_CARRY_FN inline int carry_code_of(const CarryCodes& k, const int* t) {
   return code;
 }
 
-//: A BOX OF THE SEARCH: its extents fill the box's leaves, and the storage-innermost level holds 16 digits or its whole width
-FSLA_CARRY_FN inline bool carry_box_at(const CarryCell& c, const CarryCodes& k, int code,
-                                       int* box) {
-  carry_shape_of(k, code, box);
-  bool inner = true;
-  FSLA_CARRY_UNROLL
-  for (int l = 0; l < kCarryMaxLevels; ++l) {
-    const int least = c.width[l] < 16 ? c.width[l] : 16;
-    inner = inner & ((l != c.inner) | (box[l] >= least));
-  }
-  return (carry_product(box, c.levels) == carry_box_leaves(c)) & inner;
-}
-
 //: THE FOLDS' HALF of a box: along its first write-sparse level of two digits or more, else its first level of two
 FSLA_CARRY_FN inline void carry_fold_box(const CarryCell& c, const int* box, int* half) {
   int at = -1;
@@ -901,6 +888,26 @@ FSLA_CARRY_FN inline void carry_fold_box(const CarryCell& c, const int* box, int
   FSLA_CARRY_UNROLL
   for (int l = 0; l < kCarryMaxLevels; ++l)
     half[l] = l < c.levels ? box[l] >> (l == at ? 1 : 0) : 1;
+}
+
+//: FIXED by the fold's batch load (docs/specs/kernels/carry-execution-tile.md#batch-level): a fold tile holds 16 digits of one level
+inline constexpr int kCarryBatchBits = 4;
+
+//: A BOX OF THE SEARCH: its extents fill the box's leaves, the storage-innermost level holds 16 digits or its whole width, and the folds' half
+//: holds 16 digits of one level or its whole width (or is under 16 leaves): a fold tile's batch level
+FSLA_CARRY_FN inline bool carry_box_at(const CarryCell& c, const CarryCodes& k, int code,
+                                       int* box) {
+  carry_shape_of(k, code, box);
+  int half[kCarryMaxLevels];
+  carry_fold_box(c, box, half);
+  bool inner = true, batch = carry_product(half, c.levels) < (1 << kCarryBatchBits);
+  FSLA_CARRY_UNROLL
+  for (int l = 0; l < kCarryMaxLevels; ++l) {
+    const int least = c.width[l] < (1 << kCarryBatchBits) ? c.width[l] : 1 << kCarryBatchBits;
+    inner = inner & ((l != c.inner) | (box[l] >= least));
+    batch = batch | ((l < c.levels) & (half[l] >= least));
+  }
+  return (carry_product(box, c.levels) == carry_box_leaves(c)) & inner & batch;
 }
 
 //: THE PRICER a search reads a tile's work from (`code` the tile's code): the work function itself; `p` a tile's share
@@ -971,6 +978,25 @@ FSLA_CARRY_FN inline void carry_prefix(const int* bb, const int* rank, int level
   }
 }
 
+//: A FOLD'S K-TH PREFIX: 16 digits of its BATCH LEVEL first -- the first level in its order whose extent holds them -- then the order's
+//: prefix of what is left; a half under 16 leaves has the order's prefix alone
+FSLA_CARRY_FN inline void carry_fold_prefix(const int* bb, const int* rank, int levels, int k,
+                                            int* bits) {
+  int batch = -1, best = kCarryMaxLevels, left[kCarryMaxLevels];
+  FSLA_CARRY_UNROLL
+  for (int l = 0; l < kCarryMaxLevels; ++l) {
+    const bool can = (l < levels) & (bb[l] >= kCarryBatchBits) & (rank[l] < best);
+    batch = can ? l : batch;
+    best = can ? rank[l] : best;
+  }
+  const int first = (batch >= 0) & (k >= kCarryBatchBits) ? kCarryBatchBits : 0;
+  FSLA_CARRY_UNROLL
+  for (int l = 0; l < kCarryMaxLevels; ++l) left[l] = bb[l] - (l == batch ? first : 0);
+  carry_prefix(left, rank, levels, k - first, bits);
+  FSLA_CARRY_UNROLL
+  for (int l = 0; l < kCarryMaxLevels; ++l) bits[l] += l == batch ? first : 0;
+}
+
 //: WHETHER A READOUT'S K-TH PREFIX IS FREE: below 16 leaves, or its doubling (the k+1-th prefix) holds at most 64 readers; one prefix's test, the others
 //: apart (the device's a lane each)
 template <class Pricer>
@@ -1027,7 +1053,11 @@ FSLA_CARRY_FN inline void carry_free_tile(const CarryCell& c, int side, const in
     read += alive ? 1 : 0;
   }
   const int fold = most < kCarryFoldFreeBits ? most : kCarryFoldFreeBits;
-  carry_prefix(bb, rank, c.levels, side == kCarryFold ? fold : read, bits);
+  if (side == kCarryFold) {
+    carry_fold_prefix(bb, rank, c.levels, fold, bits);
+  } else {
+    carry_prefix(bb, rank, c.levels, read, bits);
+  }
   FSLA_CARRY_UNROLL
   for (int l = 0; l < kCarryMaxLevels; ++l) out[l] = 1 << bits[l];
 }

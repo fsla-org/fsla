@@ -210,6 +210,18 @@ __device__ __forceinline__ uint4 load_shared_v4(SmemAddr a) {
   return v;
 }
 
+//: TWO 8x8 MATRICES OF 16-BIT ELEMENTS, TRANSPOSED, one collective load of the whole warp: a lane's `row` is a matrix row's 16 bytes' address
+//: (lanes 0-7 the first matrix's rows, 8-15 the second's), and lane `l` receives, a matrix a word, column `l / 4`'s element of row
+//: `2 (l % 4)` in the low half and of row `2 (l % 4) + 1` in the high. -- see docs/guides/atoms.md
+__device__ __forceinline__ uint2 load_matrix_x2_transposed(SmemAddr row) {
+  uint2 v;
+  asm volatile("ldmatrix.sync.aligned.m8n8.x2.trans.shared.b16 {%0,%1}, [%2];"
+               : "=r"(v.x), "=r"(v.y)
+               : "r"(row)
+               : "memory");
+  return v;
+}
+
 //: one amplitude out of a staged factor row, by ADDRESS.  Its index is a digit, so -- see docs/guides/atoms.md
 __device__ __forceinline__ void store_shared_u64(SmemAddr a, uint32_t lo, uint32_t hi) {
   asm volatile("st.shared.v2.u32 [%0], {%1, %2};" ::"r"(a), "r"(lo), "r"(hi) : "memory");

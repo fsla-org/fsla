@@ -61,6 +61,12 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   range its caller states (the prefill's readout, whose denominator is at least the readout's eps).
 - A SUM PAST A BOUND (`sum_past_least`, `sum_past_greatest`) is one compare and its adds in one `asm`, each add predicated
   in the instruction on the compare: a value's count, sum, square and running extreme cost no select and no branch.
+- A TRANSPOSED MATRIX LOAD (`load_matrix_x2_transposed`, `ldmatrix ... x2.trans ... b16`) is one collective load of the whole
+  warp: lanes 0-7 and 8-15 give the 16-byte rows of two 8x8 matrices of 16-bit elements, and lane `l` receives, a matrix a
+  word, column `l / 4`'s element of rows `2 (l % 4)` (the low half) and the next. Over token-major lines -- a row a token, an
+  element two neighbouring bytes -- a thread's two words are its step's four tokens' bytes at two neighbouring places: a
+  tensor step's register operand's bytes in the operand's own layout, no scalar load ([batch loads](../rules/kernels/batch-loads.md)).
+  With 2^23's bytes as the second word, one `prmt` (selector `0x7650` and the byte's place) makes `2^23 + byte` a float's bits.
 - `prmt.b32` picks four of two words' eight bytes by a selector nibble each: an int8 operand row from four gathered words
   without shifts or masks; an fp32's top half is its bf16 truncation, one `prmt` (selector `0x7632`), which truncates where
   `pack_bf16x2` rounds to nearest even. A register array is never address-taken (one `&run[i]` puts the whole run in local
