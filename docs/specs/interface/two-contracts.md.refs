@@ -6,3 +6,4 @@
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "9647e3c0ee5b8e84", "target": "fsla/__init__.py::dense_state"}
 {"pinned_at": "36ca19d27580", "reviewed": true, "sha256": "dcf263e71ffde5b9", "target": "fsla/ops/prefill.py::VALUE_PIECE"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "tests/oracle/test_padding_seam.py"}
+{"pinned_at": "6a0aec719a09", "reviewed": true, "sha256": "", "target": "tests/unit/test_carry_contract.py"}

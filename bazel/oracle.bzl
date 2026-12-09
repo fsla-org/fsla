@@ -13,7 +13,8 @@ load("//tests:tier.bzl", "DEVICE_NEEDS")
 ORACLE_TEST = "tests/oracle/test_oracle_arm.py"
 
 #: one arm: a central cell, its parameters, and its form -- `refuses` (the text the kernel's refusal must match), `owed`
-#: (why it fails today: it fails once it passes) or `teeth` (planted errors on the first slot)
+#: (why it fails today, with how: `failing`, the slots whose comparison fails, or `raises`, a pattern its failure matches; it
+#: fails once it passes or fails another way) or `teeth` (planted errors on the first slot)
 arm = _arm
 
 def kernel_oracle(pair, arms, data, timeout = "long"):

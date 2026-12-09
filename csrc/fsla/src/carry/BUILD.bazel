@@ -43,9 +43,10 @@ kernel_checks(
         #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
         allow(
             "clock_read",
-            72,
-            "the kernel's stamps, its launch's edges and its warps' phases in the call's middle windows (and, at detail, a phase's " +
-            "steps): each mark reads the cycle counter and the global timer (docs/specs/measurement/stamps.md)",
+            82,
+            "the kernel's stamps, its launch's edges, each role's start, a fold's state load and store and its warps' phases in the " +
+            "call's middle windows (and, at detail, a phase's steps): each mark reads the cycle counter and the global timer " +
+            "(docs/specs/measurement/stamps.md)",
             where = {"stamp": [1, 2]},
         ),
         #: ONCE A CALL, in a supply warp's prologue, never in the windows' loop
@@ -67,26 +68,38 @@ kernel_checks(
             26,
             "the call's operand addresses, formed once a call a supply warp, and a fold's batch-head's pages in the state's two planes, " +
             "formed once a call a fold warp: 64-bit products of the call's extents (a tensor's bytes pass 32 bits)",
-            where = {"state": [1]},
+            where = {"levels": [1, 2, 3], "state": [1]},
+        ),
+        allow(
+            "expansion_wide_integer",
+            26,
+            "the same at depth 4 and the 32-channel share",
+            where = {"levels": [4], "share": [32], "state": [1]},
+        ),
+        allow(
+            "expansion_wide_integer",
+            29,
+            "the same at depth 4 and the 64-channel share, where the compiler forms a fold's pages on three paths of its entry",
+            where = {"levels": [4], "share": [64], "state": [1]},
         ),
         #: A STATEFUL ARM'S FOLDS STEP THEIR SLOTS (docs/specs/kernels/carry.md): what its loop of steps keeps, and why
         allow(
             "step_branches",
-            5,
+            17,
             "a slot's wait on its full edge and, a block of the fold's accumulators, one forward branch the warp shares on the slot's " +
-            "tile (the tile's blocks are stepped, the others passed): a block's four steps are one straight block behind it, no " +
-            "branch between a step's expansion and its step",
+            "tile (the tile's blocks are stepped, the others passed) and one behind each of its first three steps on the slot's " +
+            "count (a step past the slot's tokens is not issued): no branch between a step's expansion and its step",
             where = {"share": [64], "stamp": [0], "state": [1]},
         ),
         allow(
             "step_branches",
-            9,
+            33,
             "the same at the 32-channel share: a fold holds eight blocks",
             where = {"share": [32], "state": [1]},
         ),
         allow(
             "step_branches",
-            7,
+            19,
             "the same in a stamped arm, and its two stamps' own branches a slot (a stamp is taken in a stamped window alone)",
             where = {"share": [64], "stamp": [1, 2], "state": [1]},
         ),
@@ -121,7 +134,7 @@ kernel_checks(
 #: `:floor` on the stored time -- an owed gate: the readout is a stub
 kernel_measurements(
     arm = "carry",
-    cell = "carry-alt-k4-256x256-T65536",
+    cell = "carry-alt-k4-256x256-T65536-s6276",
     kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
              "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
@@ -149,61 +162,66 @@ kernel_obligations(
 
 #: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle/pairs/carry.py) on each cell
 _READOUT = "the readout is a stub: `num` and `den` are not written"
-_PLANNED = "the depth-4 descriptors are owed to the planning launch (`carry_plan`), which does not serve them"
+_PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's descriptor check refuses them by name"
+
+#: how each owed arm fails, which its failure is held to: the stub's two sums' comparisons (the state's holds), and the
+#: descriptor check's refusal by name
+_READOUT_FAILS = ["num", "den"]
+_PLANNED_RAISES = "RuntimeError: .*the contract's OWED descriptors"
 
 kernel_oracle(
     arms = [
-        arm("carry-alt-k16-256x256-T1024"),
-        arm("carry-alt-k2-16x16x16x16-T2048-carried", owed = _PLANNED),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried", owed = _PLANNED),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried", owed = _PLANNED),
-        arm("carry-alt-k2-16x16x16x16-T256", owed = _PLANNED),
-        arm("carry-alt-k4-16x16-T1024"),
-        arm("carry-alt-k4-16x16-T64"),
-        arm("carry-alt-k4-16x16x16-T1536-carried", owed = _READOUT),
-        arm("carry-alt-k4-16x16x16-T2048-dv32-carried", owed = _READOUT),
-        arm("carry-alt-k4-16x16x16-T2048-dv96-carried", owed = _READOUT),
-        arm("carry-alt-k4-16x16x16-T256"),
-        arm("carry-alt-k4-256x256-T1024"),
-        arm("carry-alt-k4-256x256-T1024-dv128"),
-        arm("carry-alt-k4-256x256-T1024-dv32"),
-        arm("carry-alt-k4-256x256-T1024-q4"),
-        arm("carry-alt-k4-256x256-T1792", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv128-carried", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv32-carried", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv40", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv40-carried", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv96", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T2048-dv96-carried", owed = _READOUT),
-        arm("carry-alt-k4-256x256-T4096", owed = _READOUT, teeth = True),
-        arm("carry-anti-64x64-T1024-carried", owed = _READOUT),
-        arm("carry-cohort-k16-c64-256x256-T1024"),
-        arm("carry-cohort-k4-c64-256x256-T1024"),
-        arm("carry-cold-64x64-T1024-sup0.125-carried", owed = _READOUT),
-        arm("carry-concentrated-256x256-T1024"),
-        arm("carry-dead-16x16-T16-carried", refuses = "whole 64-token row tiles"),
-        arm("carry-dead-16x16-T64-carried"),
-        arm("carry-dense-16x16-T1024"),
-        arm("carry-dense-16x16-T32", refuses = "whole 64-token row tiles"),
-        arm("carry-dense-16x16x16-T2048-carried", owed = _READOUT),
-        arm("carry-dense-16x16x16-T256"),
-        arm("carry-dense-16x16x16x16-T256", owed = _PLANNED),
-        arm("carry-dense-256x256-T1024"),
-        arm("carry-dense-256x256-T1024-sup0.5"),
-        arm("carry-dense-64x64-T128-carried", owed = _READOUT),
-        arm("carry-dense-64x64-T2048-carried", owed = _READOUT),
-        arm("carry-dense-64x64-T256-sup0.25"),
-        arm("carry-dense-64x64-T256-sup0.25-carried", owed = _READOUT),
-        arm("carry-deposit-16x16-T16", refuses = "whole 64-token row tiles"),
-        arm("carry-deposit-16x16-T64-carried"),
-        arm("carry-flip-256x256-T1536", owed = _READOUT),
-        arm("carry-onehot-16x16-T1024"),
-        arm("carry-read-k4-256x256-T1024"),
-        arm("carry-readonly-64x64-T1024-carried", owed = _READOUT),
-        arm("carry-tied-k4-256x256-T1024"),
-        arm("carry-write-k4-256-T2048-carried", owed = _READOUT),
-        arm("carry-write-k4-256-T2048-dv32-carried", owed = _READOUT),
-        arm("carry-write-k4-256x256-T1024"),
+        arm("carry-alt-k16-256x256-T1024-s16783"),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k4-16x16-T1024-s59245"),
+        arm("carry-alt-k4-16x16-T64-s45259"),
+        arm("carry-alt-k4-16x16x16-T1536-carried-s57279", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T256-s18771"),
+        arm("carry-alt-k4-256x256-T1024-s26361"),
+        arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
+        arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
+        arm("carry-alt-k4-256x256-T1024-q4-s63104"),
+        arm("carry-alt-k4-256x256-T1792-s5695", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T4096-s39032", owed = _READOUT, failing = _READOUT_FAILS, teeth = True),
+        arm("carry-anti-64x64-T1024-carried-s28813", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-cohort-k16-c64-256x256-T1024-s61237"),
+        arm("carry-cohort-k4-c64-256x256-T1024-s26362"),
+        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-concentrated-256x256-T1024-s24995"),
+        arm("carry-dead-16x16-T16-carried-s12256", refuses = "whole 64-token row tiles"),
+        arm("carry-dead-16x16-T64-carried-s17184"),
+        arm("carry-dense-16x16-T1024-s3777"),
+        arm("carry-dense-16x16-T32-s38382", refuses = "whole 64-token row tiles"),
+        arm("carry-dense-16x16x16-T2048-carried-s28992", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-dense-16x16x16-T256-s59466"),
+        arm("carry-dense-16x16x16x16-T256-s54980", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-dense-256x256-T1024-s37409"),
+        arm("carry-dense-256x256-T1024-sup0.5-s32062"),
+        arm("carry-dense-64x64-T128-carried-s24883", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-dense-64x64-T2048-carried-s10952", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-dense-64x64-T256-sup0.25-s59002"),
+        arm("carry-dense-64x64-T256-sup0.25-carried-s48269", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-deposit-16x16-T16-s5783", refuses = "whole 64-token row tiles"),
+        arm("carry-deposit-16x16-T64-carried-s45305"),
+        arm("carry-flip-256x256-T1536-s51937", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-onehot-16x16-T1024-s64903"),
+        arm("carry-read-k4-256x256-T1024-s48337"),
+        arm("carry-readonly-64x64-T1024-carried-s25978", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-tied-k4-256x256-T1024-s35906"),
+        arm("carry-write-k4-256-T2048-carried-s27004", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-write-k4-256-T2048-dv32-carried-s27004", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-write-k4-256x256-T1024-s25398"),
     ],
     data = ["//tests/oracle:pair_carry"],
     pair = "tests.oracle.pairs.carry:carry",

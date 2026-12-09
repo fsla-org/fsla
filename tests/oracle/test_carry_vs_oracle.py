@@ -62,7 +62,7 @@ def test_the_decomposition_is_exact():
     from fsla.ops.naive import naive_fsla
     from tests.oracle.oracle_fixtures import _topology
 
-    spec = next(c for c in carry_cells(tier="oracle") if c.name == "carry-dense-16x16-T1024")
+    spec = next(c for c in carry_cells(tier="oracle") if c.name == "carry-dense-16x16-T1024-s3777")
     read, write, gain, v = realize(spec).doubles()
     tot = None
     for W in (1, 8, 64):

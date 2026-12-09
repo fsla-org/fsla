@@ -102,7 +102,8 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         lines = sum(max(1, tile[level] // LINE) for level in range(levels))
         routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
-        word_at = scales_at + (levels * SLOT * 4 if side == 1 else 0)
+        #: a write slot's scales are token-major, a token's place a power of two (carry_kernel.cuh's `kScaleStride`)
+        word_at = scales_at + (SLOT * _scale_stride(levels) if side == 1 else 0)
         #: whole 128-byte lines; a write slot whole 8-row groups of its value lines (the step's operand)
         grain = 8 * dv * 2 if side == 1 else 128
         slot_bytes = -(-(word_at + 128) // grain) * grain
@@ -164,7 +165,7 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
                 slot[at:at + LINE] = planes["read" if side == 0 else "write"][level][g, t // 64, block + k, t % 64]
                 plane += 1
             if side == 1:
-                at = s["scales_at"] + (level * SLOT + i) * 4
+                at = s["scales_at"] + i * _scale_stride(len(s["tile"])) + level * 4
                 slot[at:at + 4] = planes["scales"][level][0, t].view(1).view(torch.uint8)
         at = s["index_at"] + 2 * i
         slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
@@ -188,8 +189,9 @@ def _written(sides, side, count, dv, levels):
         written[at:at + stepped * LINE] = True
     if side == 1:
         for level in range(levels):
-            at = s["scales_at"] + level * SLOT * 4
-            written[at:at + stepped * 4] = True
+            for token in range(stepped):
+                at = s["scales_at"] + token * _scale_stride(levels) + level * 4
+                written[at:at + 4] = True
     #: the tokens' indices are the count's alone: a place past the count is whatever the list held
     written[s["index_at"]:s["index_at"] + count * 2] = True
     #: an empty window's slot names no tile of its ring
@@ -247,6 +249,11 @@ def _shared_tile(plan, levels):
             tile[level] = min(plan["box"][level], left)
             left //= tile[level]
     return tile
+
+
+def _scale_stride(levels):
+    """A token's place in a write slot's scales: its levels' scales side by side, 4, 8 or 16 bytes a token."""
+    return {1: 4, 2: 8}.get(levels, 16)
 
 
 def _force_fold_tile(workspace, tile, widths, masks, masked, heads, tokens):

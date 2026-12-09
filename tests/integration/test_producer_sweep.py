@@ -16,8 +16,8 @@ from measure.cells import by_name
 from measure.cells.layer import build
 
 #: THE SWEEP, by rising gain
-SWEEP = ("layer-alt-entmax1.5-64x64-T128-h4-g0.25-fp32", "layer-alt-entmax1.5-64x64-T128-h4-fp32",
-         "layer-alt-entmax1.5-64x64-T128-h4-g4-fp32", "layer-alt-entmax1.5-64x64-T128-h4-g16-fp32")
+SWEEP = ("layer-alt-entmax1.5-64x64-T128-h4-g0.25-fp32-s201", "layer-alt-entmax1.5-64x64-T128-h4-fp32-s201",
+         "layer-alt-entmax1.5-64x64-T128-h4-g4-fp32-s201", "layer-alt-entmax1.5-64x64-T128-h4-g16-fp32-s201")
 
 pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the producer is built on the GPU")]
