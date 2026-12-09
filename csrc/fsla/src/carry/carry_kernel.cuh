@@ -1288,6 +1288,9 @@ __device__ __forceinline__ int plane(std::uint32_t w) {
 }
 }  // namespace level_word
 
+//: FIXED by the step's fragment (a thread's two rows of a block are eight apart): the bit of a tile's place that tells them
+inline constexpr int kRowsApartBit = 3;
+
 template <int LEVELS>
 __device__ __forceinline__ FoldFacts<LEVELS> fold_facts(const Call& c, const Tiles<LEVELS>& t,
                                                         int fold, int warp) {
@@ -1320,6 +1323,14 @@ __device__ __forceinline__ FoldFacts<LEVELS> fold_facts(const Call& c, const Til
         | ops::bit_count(static_cast<std::uint32_t>(t.digits[l])) << level_word::kDigits
         | t.first[l] << level_word::kFirst | plane[l] << level_word::kPlane));
   });
+  //: THE LEVEL OF A THREAD'S TWO ROWS IS THE LAST: its rows are eight leaves apart, a digit of the one level whose bits of a tile's place hold
+  //: the eight's (none where a tile is under sixteen leaves), and the words' order is no level's order -- each names its own planes
+  static_for<LEVELS - 1>([&](auto l) {
+    const bool apart = at[l] <= kRowsApartBit && kRowsApartBit < at[l] + t.tile_bits[l];
+    const std::uint32_t last = f.level[LEVELS - 1];
+    f.level[LEVELS - 1] = apart ? f.level[l] : last;
+    f.level[l] = apart ? last : f.level[l];
+  });
   return f;
 }
 
@@ -1345,41 +1356,43 @@ inline constexpr std::uint32_t kWholeBits = 0x4B000000u;
 inline constexpr float kWhole = 8388608.0f;
 
 //: A TOKEN'S TWO COEFFICIENTS, its thread's two rows' (docs/specs/kernels/carry.md#expansion-form): a row's is its leaf's byte a level of the
-//: token, the first pair's integer product times the token's `factor` by one fused multiply-add (`less` is `-2^23 factor`), the second pair's
-//: multiplied in. THE TWO ROWS ARE EIGHT LEAVES APART, ONE LEVEL'S DIGIT: the second row's bytes are the first's but on that level (`second`,
-//: the warp's, a bit a level), read once at `other`.
+//: token times the token's `factor`. THE TWO ROWS ARE EIGHT LEAVES APART, A DIGIT OF THE LAST LEVEL (`fold_facts`): every other level's byte
+//: is read once for both (`bytes`), the last's once a row (`bytes[LEVELS - 1]` and `other`). A row's pair -- its byte and the first shared
+//: level's -- is one integer product, times the factor by one fused multiply-add (`less` is `-2^23 factor`); at depth 3 and 4 the second
+//: pair, both rows', is one float multiplied in.
 template <int LEVELS>
 __device__ __forceinline__ void coefficients(float (&c)[2], const SmemAddr (&bytes)[LEVELS],
-                                             SmemAddr other, int second, int at, float factor,
-                                             float less) {
-  std::uint32_t b[2][LEVELS];
-  const std::uint32_t apart = ops::load_shared_u8(other + static_cast<SmemAddr>(at));
-  static_for<LEVELS>([&](auto l) {
-    b[0][l] = ops::load_shared_u8(bytes[l] + static_cast<SmemAddr>(at));
-    b[1][l] = (second >> decltype(l)::value & 1) != 0 ? apart : b[0][l];
+                                             SmemAddr other, int at, float factor, float less) {
+  std::uint32_t both[LEVELS > 1 ? LEVELS - 1 : 1];
+  static_for<LEVELS - 1>([&](auto l) {
+    both[decltype(l)::value] = ops::load_shared_u8(bytes[l] + static_cast<SmemAddr>(at));
   });
+  const std::uint32_t row[2] = {ops::load_shared_u8(bytes[LEVELS - 1] + static_cast<SmemAddr>(at)),
+                                ops::load_shared_u8(other + static_cast<SmemAddr>(at))};
   static_for<2>([&](auto h) {
-    const std::uint32_t first = LEVELS == 1 ? b[h][0] : b[h][0] * b[h][LEVELS > 1 ? 1 : 0];
+    const std::uint32_t first = LEVELS == 1 ? row[h] : both[0] * row[h];
     c[h] = fmaf(__uint_as_float(kWholeBits + first), factor, less);
-    if constexpr (LEVELS > 2) {
-      const std::uint32_t last = LEVELS == 3 ? b[h][2] : b[h][2] * b[h][LEVELS - 1];
-      c[h] *= __uint_as_float(kWholeBits + last) - kWhole;
-    }
   });
+  if constexpr (LEVELS > 2) {
+    const std::uint32_t second = LEVELS == 3 ? both[1] : both[1] * both[2];
+    const float rest = __uint_as_float(kWholeBits + second) - kWhole;
+    static_for<2>([&](auto h) { c[h] *= rest; });
+  }
 }
 
 //: A BLOCK'S STEPS ON A SLOT: the slot's listed tokens in `steps` steps of 16 (one to four, the warp's) into the block's accumulators, A a thread's 8 coefficients of the step in
-//: 4 words of the step's own layout -- its two rows (`bytes`, its first row's leaf's bytes' lines a level at its first token; `other` and
-//: `second`, its second row's, `coefficients`) by its tokens `2t`, `2t + 1` and the pair eight on -- B the slot's value lines at `values`; a row's mass takes the coefficients as the step reads them, rounded.
+//: 4 words of the step's own layout -- its two rows (`bytes`, its first row's leaf's bytes' lines a level at its first token; `other`,
+//: its second row's on the last level, `coefficients`) by its tokens `2t`, `2t + 1` and the pair eight on -- B the slot's value lines at `values`; a row's mass takes the coefficients as the step reads them, rounded.
 //: THE OPERAND WORDS ARE TWO BUFFERS: a step's coefficients are expanded under the steps before it, and its buffer is written only behind
 //: the step that last read it. STEP `K` AND THE STEPS AFTER IT: a step past the slot's tokens is not issued, and THE BLOCK'S STAGE CLOSES
 //: ON EVERY PATH OUT, behind its last step: one left open across a join of branches the assembler serializes.
-template <int LEVELS, int SHARE, int K>
+template <int LEVELS, int SHARE, int K, int STAMP>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], float (&mass)[2],
                                            std::uint32_t (&operand)[2][4], SmemAddr values,
                                            const SmemAddr (&bytes)[LEVELS], SmemAddr other,
-                                           int second, const std::uint32_t (&keep)[2],
-                                           SmemAddr scales, float unit, int steps) {
+                                           const std::uint32_t (&keep)[2], SmemAddr scales,
+                                           float unit, int steps, Stamps<STAMP>& stamps,
+                                           bool stamped) {
   std::uint32_t(&word)[4] = operand[K % 2];
   float c[4][2];
   static_for<4>([&](auto i) {
@@ -1392,7 +1405,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
     });
     factor *= unit;
     const float less = -kWhole * factor;
-    coefficients<LEVELS>(c[i], bytes, other, second, kToken * kLineBytes, factor, less);
+    coefficients<LEVELS>(c[i], bytes, other, kToken * kLineBytes, factor, less);
   });
   if constexpr (K >= 2) {
     ops::steps_wait<1>();
@@ -1416,12 +1429,14 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
 
   if constexpr (K + 1 < kSlotTokens / kStepTokens) {
     if (steps > K + 1) {
-      fold_block<LEVELS, SHARE, K + 1>(value, mass, operand, values, bytes, other, second, keep,
-                                       scales, unit, steps);
+      fold_block<LEVELS, SHARE, K + 1, STAMP>(value, mass, operand, values, bytes, other, keep,
+                                              scales, unit, steps, stamps, stamped);
       return;
     }
   }
+  step<STAMP>(stamps, sites::kF3, stamped);
   ops::steps_wait<0>();
+  step<STAMP>(stamps, sites::kF4, stamped);
   static_for<K == 0 ? 1 : 2>([&](auto e) {
     static_for<4>([&](auto j) { ops::step_hold(operand[decltype(e)::value][decltype(j)::value]); });
   });
@@ -1482,6 +1497,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
       const int steps = ops::warp_uniform(
           static_cast<int>((ops::load_shared_u32(word) + (kStepTokens - 1)) / kStepTokens));
       const std::uint32_t none = steps > 0 ? 0u : ~0u;
+      step<STAMP>(stamps, sites::kF1, stamped);
 
       static_for<kFoldBlocks<SHARE>>([&](auto b) {
         constexpr int kBlock = decltype(b)::value;
@@ -1490,9 +1506,8 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
         if ((static_cast<std::uint32_t>(held) | none) < (1u << held_bits)) {
           const int in_tile = ((call_word::split(call) ? fold << held_bits : 0) + held)
                               << kBlockLeavesBits;
-          //: the thread's second row is eight leaves on, a digit of one level: which (`second`, a bit a level), and its byte's line
+          //: the thread's second row is eight leaves on, a digit of the last level: its byte's line (`other`)
           SmemAddr bytes[LEVELS], other = 0;
-          int second = 0;
           static_for<LEVELS>([&](auto l) {
             const std::uint32_t w =
                 static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.level[l])));
@@ -1504,18 +1519,20 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
                               & (kLineBytes - 1);
             const int at =
                 parts.routing_at + level_word::plane(w) + plane_place(w, in_tile) + first;
-            const int eight = plane_place(w, 8);
             bytes[l] = slot + static_cast<SmemAddr>(at + mine[l]);
-            other = eight != 0 ? bytes[l] + static_cast<SmemAddr>(eight) : other;
-            second |= (eight != 0 ? 1 : 0) << decltype(l)::value;
+            if constexpr (decltype(l)::value == LEVELS - 1) {
+              other = bytes[l] + static_cast<SmemAddr>(plane_place(w, 1 << kRowsApartBit));
+            }
           });
           std::uint32_t operand[2][4];
-          fold_block<LEVELS, SHARE, 0>(s.value[b], s.mass[b], operand, slot, bytes, other, second,
-                                       keep, scales, a.unit, steps);
+          step<STAMP>(stamps, sites::kF2, stamped);
+          fold_block<LEVELS, SHARE, 0, STAMP>(s.value[b], s.mass[b], operand, slot, bytes, other,
+                                              keep, scales, a.unit, steps, stamps, stamped);
         }
       });
 
       ops::mbar_arrive(empty_edge(bars, ring, place.slot));
+      step<STAMP>(stamps, sites::kF5, stamped);
       ended = ops::lane_any((flags & kWindowEnds) != 0u);
       place = next(place, call_word::depth(call));
     }
