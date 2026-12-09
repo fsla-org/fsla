@@ -71,7 +71,8 @@ register.
 ## <a id="one-warp-first"></a>A warp that stalls is fixed in the warp
 
 Blake (2026-12-07): "more warps is generally not any different from just making an individual warp execute better".
-A warp's scheduler issues at most one instruction of it a cycle, and what keeps a warp under that is its own dependences --
+A warp issues at most what its sub-core's pipes take (an integer instruction every two cycles, a float one nearly every cycle:
+warpline's `issue.placed` rows of the card), and what keeps a warp under that is its own dependences --
 a consumer too close behind its producer (`wait`), a value fed from memory (`long_sb`, `short_sb`), a register a memory
 operation still holds ([above](#held-operands)), a spill. A second warp doing the same work has the same dependences: it
 buys what interleaving independent chains inside the one warp buys, at a warp's registers and a role's place in the CTA
@@ -79,6 +80,33 @@ for each, and it hides the cause. So a slow role is first read by instruction (i
 made to issue; warps are added for work that is independent at the algorithm's level and still over the role's budget
 when its one warp issues. The record: the supply at the design cell issued a quarter of its samples with no memory queue
 ever full, and the cause was in its chains.
+
+## <a id="a-loop-a-level"></a>A step's graph is run a loop a level
+
+Blake (2026-12-08): "its about how to generically execute a DAG. if the 'loop step' has parts that depend on each other, they
+need to be in different loops. otherwise, they can share one"; "the work that is needed is executed, and you dont ever block
+future work on a loop step that it doesnt depend on (e.g. if you bundle 5 'nodes' into one loop, it shouldnt be one slow node
+blocks the dependencies of the remaining 4)".
+
+A loop's step is a graph of operations an item: a token's index loaded, its address formed from the index, its copy issued
+at the address. Written as one loop over the items, each item's chain is issued link by link, and every link waits out the
+one before it (`short_sb` behind a shared load, `wait` behind an integer result). Two rules run it:
+
+- PARTS THAT DEPEND ON EACH OTHER ARE DIFFERENT LOOPS: the graph's levels in order, each one burst over N items, so every
+  instruction of a burst is ready when it issues. Parts of one level that do not depend on each other share its loop,
+  whatever pipes they use.
+- NOTHING WAITS ON WHAT IT DOES NOT DEPEND ON: a loop's boundary holds back only what needs its results. The next batch's
+  first level (its loads) depends on nothing of this batch, so it is issued under this batch's later levels, not after them;
+  a slow node of a level does not hold the dependents of the level's other nodes.
+
+No pipe is kept full for its own sake. The time is bounded by the pipe with the most work for its rate (the floor,
+[floors](floors.md)) and by the graph's longest chain; filling another pipe earlier only moves its idle time later, at the cost
+of loops of uneven counts. What crosses a level's boundary is held for all N items at once (N addresses between forming and
+copying), counted in the role's budget ([registers](registers.md)).
+
+ptxas schedules by its own model and folds levels back together: a level's first instruction is ordered behind the level
+before it by a data dependency (`ops::after_formed`, `ops::after_values`), never by source order alone
+([above](#held-operands)). The decide and burst tiers below are this rule for a phase that issues MMAs.
 
 ## Decide coarsely, burst statically
 
