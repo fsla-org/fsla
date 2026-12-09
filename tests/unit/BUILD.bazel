@@ -1393,6 +1393,39 @@ device_test(
 )
 
 device_test(
+    name = "test_carry_fold_device",
+    file = "test_carry_fold",
+    data = [
+        "//:library",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:state_format",
+        "//tests/unit:test_carry_supply.py",
+        "//fsla/routing:masks",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//:warpline/_pricing.so",
+        "@warpline//:shared",
+        "@warpline//:checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+    ],
+)
+
+device_test(
     name = "test_closed_world_arch_gate_device",
     file = "test_closed_world_arch_gate",
     data = [

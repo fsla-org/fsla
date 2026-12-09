@@ -75,12 +75,27 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
           && static_cast<int>(write_rows.size()) == levels
           && static_cast<int>(write_scales.size()) == levels,
       "carry takes the descriptor's ", levels, " levels of rows, scales, widths and order");
-  //: the state's planes are checked and left as they are: the folds, which load and store them, are stubs
-  for (const std::optional<Tensor>* plane : {&state_in, &state_out}) {
-    if (plane->has_value()) check_operand(**plane, Dtype::Byte, device, "carry's state plane");
-  }
-
   detail::Args a{};
+  //: THE STATE'S PLANES, each the dense state's pages at the stored width: uint8 [B H_w, N / 16, page bytes]; a stateful arm's folds load the one
+  //: handed in and store the one handed out, and a stateless arm takes neither
+  std::int64_t leaves = 1;
+  for (const std::int64_t width : widths) leaves *= width;
+  const std::int64_t page_bytes =
+      state_page::Geometry{static_cast<std::uint32_t>(launch.stored)}.atom();
+  for (const std::optional<Tensor>* plane : {&state_in, &state_out}) {
+    if (!plane->has_value()) continue;
+    check_operand(**plane, Dtype::Byte, device, "carry's state plane");
+    STD_TORCH_CHECK(launch.stateful,
+                    "carry's call is stateless by its descriptor and takes no state plane");
+    STD_TORCH_CHECK(
+        (*plane)->numel() == batch * write_heads * (leaves / state_page::kLeaves) * page_bytes,
+        "carry's state plane is uint8 [B H_w, N / 16, ", page_bytes, "]");
+    STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>((*plane)->data_ptr()) % 16 == 0,
+                    "carry's state plane is 16-byte aligned");
+  }
+  if (state_in.has_value()) a.state_in = static_cast<const std::uint8_t*>(state_in->data_ptr());
+  if (state_out.has_value()) a.state_out = static_cast<std::uint8_t*>(state_out->data_ptr());
+  a.stored = launch.stored;
   const int group = static_cast<int>(heads / write_heads);
   for (int l = 0; l < levels; ++l) {
     const std::size_t at = static_cast<std::size_t>(l);

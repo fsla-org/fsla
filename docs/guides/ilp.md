@@ -45,6 +45,26 @@ block between the next step's loads and this step's MMAs.
 Each kernel's `:check` refuses a convergence barrier or a forward conditional branch in the innermost loop that issues
 MMAs, on every function of every build ([ptxas signatures](ptxas-signatures.md#a-branch-inside-a-step)).
 
+## <a id="a-block-bounds-the-schedule"></a>A block bounds the schedule
+
+ptxas schedules inside a basic block and nothing bounds how far it runs ahead there. In a long straight-line block of a
+role at its register line -- a state's load or store, a unit of work after a unit -- it issues the dependent chain first and
+leaves what hangs off it for later: a store is sunk past the units behind it, a conversion is deferred behind the loads of
+the units ahead, an address or a constant of every unit is formed at the block's top, and each waits in a register until
+none is left; then it spills. An ordering chain (`ops::after`) holds only what is on the chain: a sibling value off it
+is still deferred, and a store never is on it.
+
+1. A UNIT OF WORK IS A BLOCK OF ITS OWN where the role is at its line: a loop of one trip whose count the compiler cannot
+   see through (`ops::once`, made the warp's by `ops::warp_uniform` and formed once a role, so the branch is uniform and
+   no shuffle inside loses convergence), `#pragma unroll 1`. What is live across a unit's end is what the source keeps;
+   inside it ptxas issues the unit's loads together, which is the order wanted (loads first, then the arithmetic). Its
+   price is a taken branch a unit.
+2. A UNIT'S ADDRESSES ARE CONSTANTS PAST ONE BASE: the base formed once a unit through the address atom, each access a
+   compile-time offset from it, so the access is the instruction's own immediate and holds no address register. An
+   offset added before the widening is an address of its own a access.
+3. A LOOP'S TEST IS WRITTEN AGAINST WHAT CHANGES A TRIP: `first < count - place`, never `place + first < count`, whose
+   left side is the call's and is formed for every place ahead of the loop and held.
+
 ## <a id="held-operands"></a>A memory operation holds the registers it reads
 
 Read off the carry's supply (its per-instruction profile, 2026-12-07: the unstamped arm at the design cell, the supply's

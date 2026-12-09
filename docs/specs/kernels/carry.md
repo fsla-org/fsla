@@ -24,8 +24,10 @@ written, so that every other component is built against what is left. <a id="reg
 PHASE, a thread's peak live against its role's line, the line being the split: a FOLD holds the box's state for the call
 (128 accumulators, and the den's 2 a block where the slice computes it: 8 at the 64-channel share, 16 at 32), two A
 fragments (8), its lanes' offsets (4 at depth 1-2, 7 at 3-4), the slot's descriptor and control (about 12) and the
-expansion's temporaries; its ENTRY loads a block's values at a time (the next block's facts read after the block before's
-values, `ops::after`), its EXIT stores a block a trip of a rolled loop. The READOUT holds a block's sums (16 or 32, the den
+expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
+straight between the state's plane and its accumulators, a loop of one trip the compiler cannot see through, so a row's words are
+accumulators (or stored) before the next row's are formed ([a block bounds the schedule](../../guides/ilp.md#a-block-bounds-the-schedule)) --
+a row's two plane addresses its only ones, and the call's and the warp's facts the warp's across both. The READOUT holds a block's sums (16 or 32, the den
 step's 4), a tile's facts (its levels' bytes and shapes two levels a word), two A fragments and the expansion's pairs. The
 SUPPLY holds its ring's counts and words, its form's step a constant (a uniform switch on the folds' share) and the
 batch's products formed at a slot's close. No shipped arm keeps a spill or a stack frame

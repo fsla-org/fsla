@@ -58,6 +58,15 @@ kernel_checks(
             17,
             "the call's operand addresses, formed once a call a supply warp: a head's rows, scales, values and range words at 64-bit " +
             "products of the call's extents (a tensor's bytes pass 32 bits)",
+            where = {"state": [0]},
+        ),
+        #: A STATEFUL ARM'S: the same, and its folds' two state planes
+        allow(
+            "expansion_wide_integer",
+            26,
+            "the call's operand addresses, formed once a call a supply warp, and a fold's batch-head's pages in the state's two planes, " +
+            "formed once a call a fold warp: 64-bit products of the call's extents (a tensor's bytes pass 32 bits)",
+            where = {"state": [1]},
         ),
     ],
     kernel = "carry",
