@@ -322,7 +322,8 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
   const int group = SIDE == kPlanRead ? a.read_heads : 1;
   int box_bits[LEVELS], level_bits[LEVELS], start[LEVELS];
   static_for<LEVELS>([&](auto l) {
-    box_bits[l] = ops::first_set(static_cast<std::uint32_t>(plan.box[l]));
+    //: the plan's extents, made the warp's: what derives from them is uniform and held in no thread's registers
+    box_bits[l] = ops::warp_uniform(ops::first_set(static_cast<std::uint32_t>(plan.box[l])));
     level_bits[l] = a.width_bits[l] - box_bits[l];
     start[l] = 0;
   });
@@ -345,8 +346,8 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
   static_for<LEVELS>([&](auto i) {
     constexpr int l = LEVELS - 1 - decltype(i)::value;
     const int tile = SIDE == kPlanWrite ? plan.fold_tile[l] : plan.read_tile[l];
-    tile_bits[l] = ops::first_set(static_cast<std::uint32_t>(tile));
-    first[l] = start[l] >> tile_bits[l];
+    tile_bits[l] = ops::warp_uniform(ops::first_set(static_cast<std::uint32_t>(tile)));
+    first[l] = ops::warp_uniform(start[l] >> tile_bits[l]);
     stride_bits[l] = tiles_bits;
     digits[l] = (1 << (box_bits[l] - tile_bits[l])) - 1;
     tiles_bits += box_bits[l] - tile_bits[l];
@@ -358,7 +359,9 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
       half_bits = box_bits[l] - tile_bits[l] - 1;
     }
   });
-  const bool halves = SIDE == kPlanWrite && !c.split;
+  half_stride_bits = ops::warp_uniform(half_stride_bits);
+  half_bits = ops::warp_uniform(half_bits);
+  const bool halves = SIDE == kPlanWrite && ops::warp_uniform(c.split ? 1 : 0) == 0;
   const int count = (1 << tiles_bits) >> (halves ? 1 : 0);
 
 #pragma unroll 1
@@ -373,7 +376,7 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
              + (((below >> half_stride_bits) + (ring << half_bits)) << half_stride_bits)
              + (below & ((1 << half_stride_bits) - 1));
     }
-    if (index >= count) continue;
+    //: a lane past the ring's tiles writes its own row of the table's 64, which nothing reads: no lane leaves the loop's body
     const SmemAddr row = table + static_cast<SmemAddr>(index * kRowBytes);
     static_for<LEVELS>([&](auto l) {
       const std::int64_t region = a.region[SIDE * kCarryMaxLevels + l];

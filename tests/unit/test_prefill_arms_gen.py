@@ -31,7 +31,7 @@ TOOL = ROOT / "csrc" / "fsla" / "arms_gen"
 #: their arms
 REACHED = {
     "carry_plan": [[levels, 0] for levels in (1, 2, 3)],
-    "carry": [[levels, share, 1024, state] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
+    "carry": [[levels, share, 1024, state, 0] for levels in (1, 2, 3, 4) for share in (32, 64) for state in (0, 1)],
     "intra": [[channels, 1024] for channels in (32, 64, 96, 128)],
     "readout": [[levels] for levels in (1, 2, 3, 4)],
 }

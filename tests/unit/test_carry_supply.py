@@ -220,6 +220,10 @@ CELLS = [
 ]
 
 
+#: each cell's ring form as its run met it: whether the folds read one ring (a fold tile both warpgroups share) or a ring each
+RING_FORMS: dict[str, bool] = {}
+
+
 @pytest.mark.parametrize("name, widths, write, read, tokens, dv, live, checked", CELLS, ids=[c[0] for c in CELLS])
 def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widths, write, read, tokens, dv, live,
                                                                       checked):
@@ -246,6 +250,7 @@ def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widt
     assert max(checked) < boxes
     for cta in checked:
         sides, split, half = _geometry(plan, widths, order, cta, boxes, dv, G, levels)
+        RING_FORMS[name] = split
         for ring in range(RINGS):
             s = sides[1 if ring < 2 else 0]
             want = _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G, levels)
@@ -259,3 +264,13 @@ def test_every_slot_a_ring_closes_is_its_tiles_listed_tokens_operands(name, widt
             after = dump[cta, ring, len(want) * s["record_bytes"]:(len(want) + 1) * s["record_bytes"]]
             assert not after.any(), (name, cta, ring, "a slot past the ring's last")
     assert not num.any() and not den.any()
+
+
+@pytest.mark.xfail(strict=True, reason="no plan the planning launch makes has a fold tile both fold warpgroups share: its "
+                   "fold tile is within a fold warpgroup's half of the box, so the folds' one-ring form is reached by no call")
+def test_the_cells_meet_both_ring_forms():
+    """The cells above cover the folds reading one ring and a ring each (docs/specs/kernels/carry.md#rings): the plan is the
+    device's, so the cover is checked on what the runs met."""
+    if len(RING_FORMS) < len(CELLS):
+        pytest.skip("not every cell ran in this session")
+    assert set(RING_FORMS.values()) == {False, True}, RING_FORMS
