@@ -15,15 +15,16 @@ routing bytes (both sides' A) and the write side's scales, staged once in shared
 It builds no coefficient and holds no accumulator; no expanded coefficient touches shared memory. THE CONSUMERS HOLD NO
 LIST STATE: each takes its slots in order, each slot's WORD beside its copies -- its listed count (the pads' places zero
 bytes), its tile's place among the ring's tiles, whether it is its tile's last slot of the window and whether it ends the
-window, and where its tokens' indices are in its ring's token list, 2 bytes each (the readout's readers, and what a fold
-slot's value lines are issued from). A TILE WITH NO LIVE TOKEN IN A WINDOW CLOSES NO SLOT
+window. Its tokens' indices, 2 bytes each (the readout's readers, and what a fold slot's value lines are issued from),
+are its region of its ring's token list. A TILE WITH NO LIVE TOKEN IN A WINDOW CLOSES NO SLOT
 ([execution tile](carry-execution-tile.md)): a tile's last slot is held until a later tile lists a token or the window
 ends, so its word can say it ends the window, and a window in which no tile has a live token ends in one empty slot.
 
 <a id="token-list"></a>A TOKEN IS STORED ONCE, in its ring's TOKEN LIST ([shared memory](carry.md#shared-memory)): the
 list is REGIONS of a slot's tokens in the order the ring closes its slots, a tile's first token of a window starting a
 region, and a region has a word -- its count, whether it is its tile's last, its tile -- written where its tokens are
-listed and read where its slot is closed. A batch's units are listed, then every slot they make closable is closed: the
+listed and read where its slot is closed; a ring's slots and its regions go round in step, so a slot's taker finds its
+tokens by counting its slots. A batch's units are listed, then every slot they make closable is closed: the
 regions before the open tile's last, and at the window's end every region. A slot's close reads its region and nothing of
 the list is moved or stored again. <a id="held-facts"></a>What a supply warp needs of the call and the plan -- its
 sources a level, its slot's parts, its places -- is in its registers for the call, formed once

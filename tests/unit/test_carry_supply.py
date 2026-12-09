@@ -5,9 +5,9 @@ ring's first consumer takes, as the stub consumers record it, against the call's
 list is the AND of its side's masks over the tile's digits (a dense level-side every token), compacted in token order, 64
 listed tokens a slot; a slot holds its tokens' value lines (the write side's, a row's 16-byte pieces swizzled), routing lines
 and scales, written for its count's whole steps of 16 tokens (a place past the count in its last step zero bytes, a place
-past that step not written: no step reads it); its word is its count, its tile, whether it ends its tile and its window, and
-where its tokens' indices are in the ring's token list (a stub records them behind the slot); a tile with no live token in
-a window closes no slot, and a window in which a ring has none ends in one empty slot.
+past that step not written: no step reads it); its word is its count, its tile and whether it ends its tile and its window;
+its tokens' indices are its region of the ring's token list (a stub records them behind the slot); a tile with no live token
+in a window closes no slot, and a window in which a ring has none ends in one empty slot.
 
 Symbols: ``w`` a level's digits, ``G`` the read heads a write head, ``W`` the window's tokens."""
 from __future__ import annotations
