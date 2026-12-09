@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE CARRY'S FOLD (csrc/fsla/src/carry/carry_kernel.cuh, docs/specs/kernels/carry.md), on a card: ITS STATE. A stateful
 call loads each CTA's box from the state's plane into its folds' accumulators at entry and stores it at exit, so where the
-write side's rows are zero (every step adds nothing) the plane handed out is the plane handed in, bit for bit: every leaf of every box loaded and stored
+write side's rows are zero (every step adds nothing) the plane handed out is the plane handed in, bit for bit: every
+leaf of every box loaded and stored
 once, a (leaf, 32-channel group)'s mantissas at the exponent of its largest magnitude and its mass, at either channel
 share, for a head of two slices, and where a fold tile is both fold warpgroups'.
 

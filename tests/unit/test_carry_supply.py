@@ -141,7 +141,7 @@ def _listed(bits, sides, side, tile, window, tokens, G):
     return listed
 
 
-def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths, dv, levels):
+def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths, dv, levels, place=0):
     """The record of the slot for `listed` (at most 64) of a (tile, window): the slot's bytes, then its tokens' indices."""
     s = sides[side]
     slot = torch.zeros(s["record_bytes"], dtype=torch.uint8)
@@ -169,7 +169,9 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
         at = s["index_at"] + 2 * i
         slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
     flags = (TILE_ENDS if last else 0) | (WINDOW_ENDS if last and ends else 0)
-    slot[s["word_at"]:s["word_at"] + 12] = torch.tensor(list(struct.pack("<3I", len(listed), tile, flags)), dtype=torch.uint8)
+    #: the word names the tile both ways: among the box's, and (`place`) in its ring's order
+    slot[s["word_at"]:s["word_at"] + 16] = torch.tensor(list(struct.pack("<4I", len(listed), tile, flags, place)),
+                                                         dtype=torch.uint8)
     return slot
 
 
@@ -190,7 +192,8 @@ def _written(sides, side, count, dv, levels):
             written[at:at + stepped * 4] = True
     #: the tokens' indices are the count's alone: a place past the count is whatever the list held
     written[s["index_at"]:s["index_at"] + count * 2] = True
-    written[s["word_at"]:s["word_at"] + 12] = True
+    #: an empty window's slot names no tile of its ring
+    written[s["word_at"]:s["word_at"] + (16 if count else 12)] = True
     return written
 
 
@@ -202,6 +205,7 @@ def _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G
     for window in range(-(-tokens // W)):
         mine = [(tile, _listed(bits, sides, side, tile, window, tokens, G)) for tile in range(sides[side]["tiles"])
                 if _ring_of(sides, split, half, side, tile) == ring]
+        order = [tile for tile, _ in mine]
         mine = [(tile, listed) for tile, listed in mine if listed]
         if not mine:
             out.append((_expected_slot(planes, sides, side, 0, window, [], True, True, widths, dv, levels), 0))
@@ -209,7 +213,8 @@ def _expected_ring(bits, planes, sides, split, half, ring, tokens, widths, dv, G
             for at in range(0, len(listed), SLOT):
                 last = at + SLOT >= len(listed)
                 out.append((_expected_slot(planes, sides, side, tile, window, listed[at:at + SLOT], last,
-                                           n == len(mine) - 1, widths, dv, levels), len(listed[at:at + SLOT])))
+                                           n == len(mine) - 1, widths, dv, levels, order.index(tile)),
+                            len(listed[at:at + SLOT])))
     return out
 
 
