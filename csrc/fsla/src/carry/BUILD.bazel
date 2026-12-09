@@ -121,7 +121,7 @@ kernel_checks(
 #: `:floor` on the stored time -- an owed gate: the readout is a stub
 kernel_measurements(
     arm = "carry",
-    cell = "carry-alt-k4-256x256-T65536",
+    cell = "carry-alt-k4-256x256-T65536-s6276",
     kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
              "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
@@ -158,18 +158,18 @@ _PLANNED_RAISES = "RuntimeError: .*the contract's OWED descriptors"
 
 kernel_oracle(
     arms = [
-        arm("carry-write-k4-256-T2048-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-write-k4-256-T2048-dv32-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-alt-k4-16x16x16-T1536-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-alt-k4-16x16x16-T2048-dv32-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-alt-k4-16x16x16-T2048-dv96-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-alt-k2-16x16x16x16-T2048-carried", owed = _PLANNED, raises = _PLANNED_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried", owed = _PLANNED, raises = _PLANNED_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried", owed = _PLANNED, raises = _PLANNED_RAISES),
-        arm("carry-dense-16x16x16-T2048-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-dense-64x64-T2048-carried", owed = _READOUT, failing = _READOUT_FAILS),
-        arm("carry-dead-16x16-T64-carried"),
-        arm("carry-deposit-16x16-T64-carried"),
+        arm("carry-write-k4-256-T2048-carried-s27004", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-write-k4-256-T2048-dv32-carried-s27004", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T1536-carried-s57279", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),
+        arm("carry-dense-16x16x16-T2048-carried-s28992", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-dense-64x64-T2048-carried-s10952", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-dead-16x16-T64-carried-s17184"),
+        arm("carry-deposit-16x16-T64-carried-s45305"),
     ],
     data = ["//tests/oracle:pair_carry"],
     pair = "tests.oracle.pairs.carry:carry",

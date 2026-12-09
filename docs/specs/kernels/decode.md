@@ -40,7 +40,7 @@ wait (a rendezvous of the CTA's warps), the walk's copies and the ring wait that
 computed, and the geometry's and the fences' spans (its stamps header), its
 timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
 `measure/cells/decode.py`), and its `:time` and `:floor`, declared next to it when it is rebuilt, are on
-`decode-alt-k4-256x256-carried-h4`. A layer cell's decoded token is the layer's (`layer_decode`), not the step's.
+`decode-alt-k4-256x256-carried-h4-s7106`. A layer cell's decoded token is the layer's (`layer_decode`), not the step's.
 
 ## Why
 

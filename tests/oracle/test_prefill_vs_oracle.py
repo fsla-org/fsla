@@ -97,7 +97,7 @@ def test_a_chained_call_equals_one_long_call():
     """THE STATE IS THE WHOLE CONTRACT of a chunked prefill: two calls over the halves, one state between them, give
     the long call's readout and final state, each against the oracle's one long run; the second half's readout also
     carries the store's rounding of the state it enters with (`fixtures.entry_rounding`)."""
-    spec = by_name("carry-alt-k4-256x256-T4096")
+    spec = by_name("carry-alt-k4-256x256-T4096-s39032")
     half = spec.tokens // 2
     routes, values, _masks, _density = operands(spec)
     state = state_of(routes, values)
@@ -117,7 +117,7 @@ def test_a_chained_call_equals_one_long_call():
 def test_the_rule_fails_planted_errors_on_the_ops_own_output():
     """THE RULE HAS TEETH on the op's readout: on a real cell over two windows the op's output passes, and a wiped
     median slot and the smallest slots moved past their allowance fail."""
-    routes, values, _masks, _density = operands_ = operands(by_name("carry-alt-k4-256x256-T4096"))
+    routes, values, _masks, _density = operands_ = operands(by_name("carry-alt-k4-256x256-T4096-s39032"))
     y, _ = call(operands_)
     want_y, _ = oracle(routes, values)
     assert_planted_errors_fail(y, want_y, rule=PREFILL_READOUT, what="prefill y",
@@ -127,7 +127,7 @@ def test_the_rule_fails_planted_errors_on_the_ops_own_output():
 def test_the_per_slot_rule_fails_what_a_global_max_passes():
     """The rule the cells are graded in can fail (docs/guides/testing.md): the slot held tightest moved by a hundredth
     of the readout's largest magnitude passes a global max-relative test at 2% and fails per slot."""
-    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024"))
+    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024-s26361"))
     want_y, _ = oracle(routes, values)
     cell = prefill_readout_cell(routes, values, want_y)
     allowance, _ = allowances(want_y, PREFILL_READOUT, cell)
@@ -144,7 +144,7 @@ def test_the_per_slot_rule_fails_what_a_global_max_passes():
 def test_the_intra_term_is_actually_present():
     """NON-VACUITY: the inter term alone fails the op's gate on a multi-window cell, so a call that dropped the intra
     (or the carry) could not pass. Runs no kernel."""
-    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024"))
+    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024-s26361"))
     read, write = routes.dequantized()
     num, den, _ = reference.inter_reference(
         tuple(x.double() for x in read), tuple(x.double() for x in write), values.double(), routes.topology.widths, window_of()
@@ -160,7 +160,7 @@ def test_a_prefill_with_a_decay_is_outside_the_contract():
     its descriptor is made -- as a call outside the contract, before any kernel could run."""
     from tests.descriptors import prefill_descriptor
 
-    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024"))
+    routes, values, _masks, _density = operands(by_name("carry-alt-k4-256x256-T1024-s26361"))
     with pytest.raises(RuntimeError, match="outside FSLA's prefill contract"):
         prefill_descriptor(
             routes.topology,

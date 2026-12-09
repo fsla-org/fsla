@@ -61,4 +61,4 @@ def _cell() -> dict:
 
     from fsla_devtools.cells import facts
 
-    return json.loads(json.dumps(facts()["carry-alt-k4-256x256-T65536"]))
+    return json.loads(json.dumps(facts()["carry-alt-k4-256x256-T65536-s6276"]))

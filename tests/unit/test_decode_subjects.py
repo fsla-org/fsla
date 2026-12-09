@@ -110,7 +110,7 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
     prepared by the step's own `prepare`; each reset puts back the bytes the cell's state put in the plane."""
     import dataclasses
 
-    cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32"), state=state)
+    cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32-s7102"), state=state)
     calls: dict[str, list] = {"scratch": [], "step": []}
     monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a: "descriptor"))
     monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
@@ -142,7 +142,7 @@ def test_a_carried_decode_cells_state_is_its_entry():
 
     from fsla_devtools.cells.decode import realize
 
-    cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32"), state="carried")
+    cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32-s7102"), state="carried")
     _routes, _values, state = decode_cells.step(cell, device="cpu")
     entry = realize(cell, device="cpu").entry.reshape(state.shape)
     torch.testing.assert_close(state.materialize(), entry, rtol=0.0, atol=float(entry.abs().max()) * 2.0 ** -22)

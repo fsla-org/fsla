@@ -82,7 +82,7 @@ kernel_checks(
 #: and known over its bound, its trial climb meets it, then flips it
 kernel_measurements(
     arm = "carry_plan",
-    cell = "carry-alt-k4-256x256-T65536",
+    cell = "carry-alt-k4-256x256-T65536-s6276",
     kernel = "void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
              "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)",
     owed = "the planning launch was restored from the archive as it was, 7x its floor",

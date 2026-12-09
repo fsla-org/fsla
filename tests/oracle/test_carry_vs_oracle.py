@@ -136,7 +136,7 @@ def test_the_rule_fails_planted_errors_on_the_kernels_own_output():
     """THE RULE HAS TEETH on the carry's numerator: on a real cell the kernel's output passes, and a wiped median slot
     and the smallest slots moved past their allowance fail."""
     #: two windows at least, at the card's W: a one-window call's inter term is identically zero, nothing to plant
-    base = next(c for c in BUILT if c.name == "carry-alt-k4-256x256-T1024")
+    base = next(c for c in BUILT if c.name == "carry-alt-k4-256x256-T1024-s26361")
     spec = dataclasses.replace(base, tokens=max(base.tokens, 2 * window_of()))
     routes, values, num, _den, entry, _exit = run(spec)
     (want, _, _), (cell, _, _) = ref(routes, values, entry)
@@ -201,7 +201,7 @@ def test_the_decomposition_is_exact():
     from fsla.ops.naive import naive_fsla
     from tests.oracle.oracle_fixtures import _topology
 
-    spec = next(c for c in ORACLE_CELLS if c.name == "carry-dense-16x16-T1024")
+    spec = next(c for c in ORACLE_CELLS if c.name == "carry-dense-16x16-T1024-s3777")
     read, write, gain, v = realize(spec).doubles()
     tot = None
     for W in (1, 8, 64):
