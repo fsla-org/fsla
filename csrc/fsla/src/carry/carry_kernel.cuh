@@ -1380,6 +1380,22 @@ __device__ __forceinline__ void coefficients(float (&c)[2], const SmemAddr (&byt
   }
 }
 
+//: a fold's facts read out of their words again: what the compiler formed from the earlier read is not held across this one
+template <int LEVELS>
+__device__ __forceinline__ FoldFacts<LEVELS> read_again(const FoldFacts<LEVELS>& f) {
+  FoldFacts<LEVELS> again{};
+  again.call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.call)));
+  again.head = f.head;
+  static_for<LEVELS>([&](auto l) {
+    again.level[l] = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.level[l])));
+  });
+  return again;
+}
+
+//: FIXED by the fold's register line: the depths at which a window holds what follows from its facts
+template <int LEVELS>
+inline constexpr bool kFactsHeld = LEVELS <= 2;
+
 //: a slot's facts in one value (`fold_steps`): its tile among the box's and in its ring's order, its steps, whether it ends its window
 namespace slot_word {
 inline constexpr int kTile = 12, kSteps = 24, kEnds = 28;
@@ -1496,9 +1512,13 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
     const bool stamped = stamped_window(window, a.windows);
     phase<STAMP>(stamps, sites::kRest, !stamped && stamped_window(window - 1, a.windows));
     bool ended = false;
+    //: THE FACTS ARE HELD A WINDOW WHERE THE FOLD'S LINE HOLDS THEM (docs/guides/registers.md): read out of their words once a
+    //: window at depth 1 and 2, once a slot at 3 and 4, where what follows from them does not fit beside the accumulators
+    const FoldFacts<LEVELS> window_facts = kFactsHeld<LEVELS> ? read_again(f) : f;
 #pragma unroll 1
     while (!ended) {
-      const std::uint32_t call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.call)));
+      const FoldFacts<LEVELS> now = kFactsHeld<LEVELS> ? window_facts : read_again(f);
+      const std::uint32_t call = now.call;
       const SlotParts parts = slot_parts<LEVELS, SHARE>(kPlanWrite, call_word::lines(call));
       const int held_bits = call_word::held(call), fold = call_word::fold(call);
       const int ring = call_word::split(call) ? 0 : fold;
@@ -1532,8 +1552,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
           //: the thread's second row is eight leaves on, a digit of the last level: its byte's line (`other`)
           SmemAddr bytes[LEVELS], other = 0;
           static_for<LEVELS>([&](auto l) {
-            const std::uint32_t w =
-                static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.level[l])));
+            const std::uint32_t w = now.level[l];
             //: a level whose tile is under a line's digits: the tile's first digit's place in its line
             const int digits = (1 << level_word::field(w, level_word::kDigits)) - 1;
             const int first = ((level_word::first(w)
