@@ -123,9 +123,16 @@ __device__ __forceinline__ uint32_t pack_bf16x2(float lo, float hi) {
   return *reinterpret_cast<const uint32_t*>(&p);
 }
 
-__device__ __forceinline__ float pair_lo(uint32_t p) { return __uint_as_float(p << 16); }
+//: FIXED by the byte permute's selector: a pair's low or high half as a float's upper two bytes, zeros under them
+inline constexpr uint32_t kPairLo = 0x1044u, kPairHi = 0x3244u;
 
-__device__ __forceinline__ float pair_hi(uint32_t p) { return __uint_as_float(p & 0xFFFF0000u); }
+__device__ __forceinline__ float pair_lo(uint32_t p) {
+  return __uint_as_float(prmt(p, 0u, kPairLo));
+}
+
+__device__ __forceinline__ float pair_hi(uint32_t p) {
+  return __uint_as_float(prmt(p, 0u, kPairHi));
+}
 
 //: THE ACCUMULATOR'S TOP HALVES, TAKEN AS A bf16 PAIR. -- see docs/guides/atoms.md
 __device__ __forceinline__ uint16_t hi_bf16(float v) {

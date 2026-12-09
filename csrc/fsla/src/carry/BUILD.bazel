@@ -38,15 +38,16 @@ tree_part()
 
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4800, 283),
-    ({"levels": [1], "share": [64]}, 5888, 472),
-    ({"levels": [2], "share": [32]}, 5248, 305),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 6336, 511),
-    ({"levels": [2], "share": [64], "stamp": [1, 2]}, 6336, 555),
-    ({"levels": [3], "share": [32]}, 6080, 325),
-    ({"levels": [3], "share": [64]}, 7168, 547),
-    ({"levels": [4], "share": [32]}, 6144, 354),
-    ({"levels": [4], "share": [64]}, 7232, 596),
+    ({"levels": [1], "share": [32]}, 4800, 281),
+    ({"levels": [1], "share": [64]}, 5888, 470),
+    ({"levels": [2], "share": [32]}, 5248, 303),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 6336, 509),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 6336, 543),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 6336, 557),
+    ({"levels": [3], "share": [32]}, 6080, 323),
+    ({"levels": [3], "share": [64]}, 7168, 544),
+    ({"levels": [4], "share": [32]}, 6144, 352),
+    ({"levels": [4], "share": [64]}, 7232, 594),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
@@ -56,7 +57,7 @@ kernel_checks(
         #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
         allow(
             "clock_read",
-            82,
+            94,
             "the kernel's stamps, its launch's edges, each role's start, a fold's state load and store and its warps' phases in the " +
             "call's middle windows (and, at detail, a phase's steps): each mark reads the cycle counter and the global timer " +
             "(docs/specs/measurement/stamps.md)",
@@ -114,7 +115,13 @@ kernel_checks(
             "step_branches",
             19,
             "the same in a stamped arm, and its two stamps' own branches a slot (a stamp is taken in a stamped window alone)",
-            where = {"share": [64], "stamp": [1, 2], "state": [1]},
+            where = {"share": [64], "stamp": [1], "state": [1]},
+        ),
+        allow(
+            "step_branches",
+            25,
+            "the same at detail: a slot's marks of its blocks' placing, its steps and its release, each its own branch",
+            where = {"share": [64], "stamp": [2], "state": [1]},
         ),
         allow(
             "wait_after_issue",

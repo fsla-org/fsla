@@ -1506,7 +1506,7 @@ inline constexpr int kSteps = 24, kEnds = 28;
 //: words of the step's layout, B the slot's value lines; the operand words two buffers; the mass under the step; the stage closed on every path
 template <int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], float (&mass)[2],
-                                           std::uint32_t (&operand)[2][4], SmemAddr values,
+                                           std::uint32_t (&operand)[2][4], std::uint64_t values,
                                            SmemAddr lines, SmemAddr factors, int steps) {
   std::uint32_t(&word)[4] = operand[K % 2];
   const uint2 bytes =
@@ -1537,9 +1537,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
   });
   ops::steps_fence();
   ops::step_ra_rows<SHARE>(
-      value, word,
-      ops::step_operand_rows<SHARE>(values + static_cast<SmemAddr>(K * kStepTokens * SHARE * 2)),
-      true);
+      value, word, ops::step_operand_on(values, K * kStepTokens * SHARE * 2 / kLineBytes), true);
   ops::steps_commit();
   //: a row's mass takes the step's rounded coefficients under the step: nothing of it waits on the step, and the step's words are read, not written
   static_for<2>([&](auto pair) {
@@ -1617,6 +1615,9 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
       const SmemAddr scales =
           slot + static_cast<SmemAddr>(scales_at + tokens_at / (kLineBytes / kScaleStride<LEVELS>));
       const std::uint32_t none = steps > 0 ? 0u : ~0u;
+      //: the slot's value lines as a step's operand, formed once: a step's is lines on from it
+      const std::uint64_t values = ops::step_operand_rows<SHARE>(slot);
+      step<STAMP>(stamps, sites::kF1, stamped);
 
       static_for<kFoldBlocks<SHARE>>([&](auto b) {
         constexpr int kBlock = decltype(b)::value;
@@ -1634,10 +1635,12 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
           });
           const SmemAddr lines = slot + row.w + static_cast<SmemAddr>(row_at);
           token_factors<LEVELS>(put, rest, scales, a.unit);
+          step<STAMP>(stamps, sites::kF2, stamped);
           std::uint32_t operand[2][4];
-          fold_block<SHARE, 0>(s.value[b], s.mass[b], operand, slot, lines, mine, steps);
+          fold_block<SHARE, 0>(s.value[b], s.mass[b], operand, values, lines, mine, steps);
         }
       });
+      step<STAMP>(stamps, sites::kF3, stamped);
 
       ops::mbar_arrive(edge + static_cast<SmemAddr>(sizeof(std::uint64_t)));
       ended = (facts >> slot_word::kEnds & 1u) != 0u;

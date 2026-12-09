@@ -45,6 +45,12 @@ __device__ __forceinline__ uint64_t step_operand_rows(SmemAddr a) {
   return step_operand(a, StepLines{R::kGroupLines}, StepLines{R::kGroupLines}) | R::kSwizzle;
 }
 
+//: THE SAME OPERAND `lines` 16-byte lines on: its line field alone moves, one add. FIXED by the descriptor: the line field is its low 14
+//: bits, which a CTA's shared window's lines stay within -- see docs/guides/atoms.md
+__device__ __forceinline__ uint64_t step_operand_on(uint64_t operand, uint32_t lines) {
+  return (operand & ~uint64_t{0xffffffffu}) | uint64_t{static_cast<uint32_t>(operand) + lines};
+}
+
 //: A K-MAJOR STEP OPERAND THROUGH THE 128-BYTE SWIZZLE, a row 128 bytes -- see docs/guides/atoms.md
 __device__ __forceinline__ uint64_t step_operand_k128(SmemAddr a) {
   constexpr uint32_t kAtomLines = 64;
