@@ -111,7 +111,7 @@ TIMING_NEEDS = ["sm_90a", "gpu_exclusive"]
 device_session(
     name = "session_entmax",
     clock = ":clock",
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048")],
+    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048-s0")],
     needs = TIMING_NEEDS,
 )
 
@@ -119,7 +119,7 @@ device_session(
 device_session(
     name = "session_entmax_256",
     clock = ":clock",
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4")],
+    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
     needs = TIMING_NEEDS,
 )
 

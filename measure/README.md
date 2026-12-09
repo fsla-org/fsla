@@ -7,8 +7,8 @@ is `docs/guides/testing.md`. This file is the map.
 input -- a carry cell's routing amplitudes, gain, values and the state it enters with; a layer cell's hidden states and
 values, and the routing and logit gain its layer is built with; a decode cell's one step, its routing at a stated
 density, its values and the state it steps from -- with its draw and the regime it proves, every kind in one form
-(`fsla_devtools.cells.form.Cell`) and named by its own fields (`carry-alt-k4-256x256-T1024`,
-`layer-alt-entmax1.5-64x64-T2048`, `decode-alt-k4-256x256-carried-h4`), so a name means one input everywhere it
+(`fsla_devtools.cells.form.Cell`) and named by its own fields (`carry-alt-k4-256x256-T1024-s26361`,
+`layer-alt-entmax1.5-64x64-T2048-s0`, `decode-alt-k4-256x256-carried-h4-s7106`), so a name means one input everywhere it
 appears, in fsla and in the libraries fsla is compared against. A cell's routing is stated in `fsla.Routing`'s terms:
 the topology, a write entry a level, a read tuple a read head. A cell names nothing fsla runs it with. `measure/cells/`
 is fsla's reading:

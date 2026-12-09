@@ -107,7 +107,7 @@ def test_the_intra_adds_into_the_planes_it_is_given():
     """THE SAME PLANE AS THE CARRY: the intra adds into what the planes hold, never overwrites it -- a slot is one
     item's, added once, so a launch into planes of ones is bit for bit a launch into zeros plus one (the same fp32 add
     of the same sum)."""
-    spec = next(c for c in BUILT if c.name == "carry-alt-k4-16x16-T64")
+    spec = next(c for c in BUILT if c.name == "carry-alt-k4-16x16-T64-s45259")
     _routes, _values, num0, den0 = run(spec)
     _routes, _values, num1, den1 = run(spec, fill=1.0)
     assert torch.equal(num1, num0 + 1.0)
@@ -118,7 +118,7 @@ def test_the_intra_adds_into_the_planes_it_is_given():
 def test_the_rule_fails_planted_errors_on_the_kernels_own_output():
     """THE RULE HAS TEETH on the intra's numerator: on a real cell over two windows the kernel's output passes, and a
     wiped median slot and the smallest slots moved past their allowance fail."""
-    base = next(c for c in BUILT if c.name == "carry-alt-k4-256x256-T1024")
+    base = next(c for c in BUILT if c.name == "carry-alt-k4-256x256-T1024-s26361")
     spec = dataclasses.replace(base, tokens=max(base.tokens, 2 * window_of()))
     routes, values, num, _den = run(spec)
     num_ref, _den_ref, magnitude = ref(routes, values)
