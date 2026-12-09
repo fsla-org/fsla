@@ -14,8 +14,8 @@ ASYNCHRONOUS COPY, each step's operands landed in list order into ring slots: th
 routing bytes (both sides' A) and the write side's scales, staged once in shared memory, which the consumers' warps read and expand there.
 It builds no coefficient and holds no accumulator; no expanded coefficient touches shared memory. THE CONSUMERS HOLD NO
 LIST STATE: each takes its slots in order, each slot's WORD beside its copies -- its listed count (the pads' places zero
-bytes), its tile's place among the ring's tiles, whether it is its tile's last slot of the window and whether it ends the
-window. Its tokens' indices, 2 bytes each (the readout's readers, and what a fold slot's value lines are issued from),
+bytes), its tile named both ways (its place among the box's tiles and its place in its ring's order), whether it is its tile's
+last slot of the window and whether it ends the window. Its tokens' indices, 2 bytes each (the readout's readers, and what a fold slot's value lines are issued from),
 are its region of its ring's token list. A TILE WITH NO LIVE TOKEN IN A WINDOW CLOSES NO SLOT
 ([execution tile](carry-execution-tile.md)): a tile's last slot is held until a later tile lists a token or the window
 ends, so its word can say it ends the window, and a window in which no tile has a live token ends in one empty slot.
@@ -27,8 +27,9 @@ listed and read where its slot is closed; a ring's slots and its regions go roun
 tokens by counting its slots. A batch's units are listed, then every slot they make closable is closed: the
 regions before the open tile's last, and at the window's end every region. A slot's close reads its region and nothing of
 the list is moved or stored again. <a id="held-facts"></a>What a supply warp needs of the call and the plan -- its
-sources a level, its slot's parts, its places -- is in its registers for the call, formed once
-([registers](../../guides/registers.md)).
+side's tile's bits a level and its batch-head, packed, its slot's parts, its places -- is in its registers for the call,
+formed once; a level's rows and scales at a window, its sizes and the planes under its tile are formed from them at a slot's
+close, the cheapest to form again released at the supply's register line ([registers](../../guides/registers.md)).
 
 <a id="value-loader"></a>THE SUPPLY'S FOUR WARPS: a warp a ring lists its ring's tokens and issues its slots' routing
 lines and scales; the fourth, the VALUE LOADER, issues the fold rings' value lines. A ring's warp posts each slot it
@@ -37,7 +38,8 @@ both warps' copies. The readout's ring has no value lines and no part of the loa
 
 ITS VALUE LINES: a tile's live tokens' value lines of the CTA's slice, fetched by token index straight into a ring slot by
 asynchronous copies, a lane a 16-byte piece (8 lanes a line at a 64-channel share, 4 at 32), in list order; a line lands
-whole, a row of the slot in the order the step's swizzle reads (128-byte at 64 channels, 64-byte at 32); a token's line
+whole, a row of the slot in the order the step's swizzle reads (128-byte at 64 channels, 64-byte at 32: a piece turns by its
+row's address, so a write slot is whole 8-row groups of its value lines and the slots start on one); a token's line
 is read at the caller's stride `d_v` ([true d_v](../interface/two-contracts.md#true-d-v)), and a piece past the head's
 `d_v` is never copied, its zeros the slot's from the CTA's start.
 
@@ -48,6 +50,8 @@ stores to its own dead place in the token list, a word a lane, so no list store 
 compiles to a branch and a join.
 
 ## Why
+
+Blake (2026-12-09), on a slot's word: "the word names the tile both ways" ok.
 
 Blake (2026-12-08), on the list's batch and the token stored once: "its about how to generically execute a DAG. if the
 'loop step' has parts that depend on each other, they need to be in different loops. otherwise, they can share one";

@@ -117,7 +117,7 @@ kernel_checks(
 )
 
 #: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
-#: `:floor` on the stored time -- an owed gate: the readout is a stub; `:sanitize`, its one-CTA call under the compute sanitizer
+#: `:floor` on the stored time -- an owed gate: the readout is a stub
 kernel_measurements(
     arm = "carry",
     cell = "carry-alt-k4-256x256-T65536",
@@ -126,11 +126,6 @@ kernel_measurements(
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
     owed = "the readout is a stub: the supply and the folds are measured without it",
-    sanitize = [
-        #: a state of one box: the folds' entry, their steps on real slots and their exit, the supply beside them
-        "tests/unit/test_carry_fold.py::test_a_call_whose_writes_are_zero_hands_its_entry_state_back_bit_for_bit" +
-        "[a state of one box]",
-    ],
     work = "carry_work:work",
 )
 
@@ -138,7 +133,7 @@ kernel_measurements(
 kernel_obligations(
     kernel = "carry_cta_kernel",
     oracle = {"owed": "the readout is a stub: `num` and `den` are not written; the exit state alone is held to the reference"},
-    sanitizer = "//csrc/fsla/src/carry:sanitize",
+    sanitizer = {"owed": "memcheck is clean on a one-box stateful call; synccheck overflows its tracking of the carry's barriers a CTA (its --num-cuda-barriers) and the call fails under it: the lane cannot pass a tool's option yet"},
     phases = {"owed": "no test compares a record's roles and phases with the work function's: the supply's phases alone are stamped"},
     manifest = "//csrc/fsla/src/carry:check",
     stamps = "//:library",
