@@ -20,8 +20,8 @@ from measure.cells import by_name  # noqa: E402
 from measure.subjects import SUBJECTS  # noqa: E402
 
 #: a layer cell that takes decode steps, and a decode cell (one step's input)
-LAYER_DECODE = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32"
-DECODE_CELL = "decode-alt-k4-64x64-q2-dv32"
+LAYER_DECODE = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
+DECODE_CELL = "decode-alt-k4-64x64-q2-dv32-s7102"
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def binary(monkeypatch):
 
 
 def test_a_cells_arms_are_the_subjects_it_takes(binary):
-    names = set(provider.arms(by_name("carry-alt-k4-256x256-T1024")))
+    names = set(provider.arms(by_name("carry-alt-k4-256x256-T1024-s26361")))
     assert all(name in SUBJECTS for name in names)
     #: the op's prefill, the carry's planning launch and the intra are offered on every carry cell the intra reads
     assert {"prefill", "carry_plan", "intra"} <= names
@@ -51,7 +51,7 @@ def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
     assert {"produce", "layer_decode"} <= names <= {"produce", "layer_decode", "layer_prefill", "layer_op"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
-    assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048"))
+    assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 
 
 def test_a_decode_cells_arm_is_the_decode_step(binary):
@@ -102,24 +102,24 @@ def test_a_subject_applies_by_the_cells_facts_never_its_name():
     assert "layer_decode" in subjects.applicable(layer)
     assert "layer_decode" not in subjects.applicable(dataclasses.replace(layer, decode_steps=0))
     assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step"]
-    assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024"), backing="paged"))
+    assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
     #: the intra reads one to four levels, each a power of two from 16 to 256, at the caller's d_v of whole 8-channel
     #: pieces up to 128, never padded: a cell outside its law takes no prefill
-    assert "prefill" in subjects.applicable(by_name("carry-alt-k4-16x16x16-T256"))
-    assert "prefill" in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024"), dv=40))
-    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024"), dv=36))
-    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024"), dv=136))
+    assert "prefill" in subjects.applicable(by_name("carry-alt-k4-16x16x16-T256-s18771"))
+    assert "prefill" in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=40))
+    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=36))
+    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=136))
 
 
 def test_a_cell_is_refused_by_its_facts(binary):
     import dataclasses
 
-    assert "prefill" not in provider.arms(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024"), dv=136))
+    assert "prefill" not in provider.arms(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=136))
     with pytest.raises(TypeError, match="fsla's runner takes a central carry, layer or decode cell, got a qkv cell"):
         provider.arms(by_name("qkv-L1024-dv64"))
     binary.decode = []
     with pytest.raises(RuntimeError, match="lacks the declared arms"):
-        provider.arms(by_name("carry-alt-k4-256x256-T1024"))
+        provider.arms(by_name("carry-alt-k4-256x256-T1024-s26361"))
 
 
 def test_the_declared_arms_are_the_graphs_generated_table_and_its_absence_names_the_bundle(tmp_path, monkeypatch):
@@ -157,7 +157,7 @@ def test_a_layer_fixture_builds_only_the_parts_an_arm_reads_so_the_solve_never_r
     monkeypatch.setitem(layer.PARTS, "layer", part("layer", lambda fx: SimpleNamespace(routing="R")))
     monkeypatch.setitem(layer.PARTS, "drawn", part("drawn", lambda fx: SimpleNamespace(x="X", v="V")))
     monkeypatch.setitem(layer.PARTS, "routes", part("routes", lambda fx: (fx["layer"], fx["x"])))
-    cell = by_name("layer-alt-entmax1.5-64x64-T2048")
+    cell = by_name("layer-alt-entmax1.5-64x64-T2048-s0")
     fx = layer.build(cell)
     assert built == []
     assert (fx["cell"], fx["layer"].routing) == (cell, "R")
@@ -169,7 +169,7 @@ def test_a_layer_fixture_builds_only_the_parts_an_arm_reads_so_the_solve_never_r
     with pytest.raises(KeyError):
         fx["v_prefill"]
     with pytest.raises(TypeError, match="a layer is built on a layer cell"):
-        layer.build(by_name("carry-alt-k4-256x256-T1024"))
+        layer.build(by_name("carry-alt-k4-256x256-T1024-s26361"))
 
 
 def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
@@ -177,9 +177,9 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
     from fsla import Routing, entmax, softmax
     from measure.cells.layer import routing
 
-    assert routing(by_name("layer-alt-entmax1.5-64x64-T2048")) == Routing(
+    assert routing(by_name("layer-alt-entmax1.5-64x64-T2048-s0")) == Routing(
         topology=(64, 64), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
-    assert routing(by_name("layer-dense-softmax-256-T128-h2-dec8-fp32")) == Routing(
+    assert routing(by_name("layer-dense-softmax-256-T128-h2-dec8-fp32-s10")) == Routing(
         topology=(256,), write=(softmax(),), read=((softmax(),),))
 
 
@@ -194,7 +194,7 @@ def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch
     #: the bundle's checks of the binary (its generated arm tables, its build record) are the timing bundle's, not this test's
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
-    timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536")), {"arm": "carry_plan"})
+    timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": "carry_plan"})
     assert timed.instrument == "cuda_events+activity"
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
