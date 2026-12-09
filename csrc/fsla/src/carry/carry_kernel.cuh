@@ -299,6 +299,15 @@ __device__ __forceinline__ Call warp_held(const Call& c) {
   return u;
 }
 
+//: A VALUE FORMED FROM EVERY FIELD OF A HELD CALL: what is ordered after it (`ops::after`) is ordered after the whole call is the warp's, so
+//: nothing of the plan it was formed from is kept in a thread's registers behind it
+__device__ __forceinline__ float formed(const Call& c) {
+  return static_cast<float>(c.slice ^ c.head ^ c.box ^ (c.split ? 1 : 0) ^ c.write.routing_at
+                            ^ c.write.scales_at ^ c.write.word_at ^ c.write.bytes
+                            ^ c.read.routing_at ^ c.read.scales_at ^ c.read.word_at ^ c.read.bytes
+                            ^ c.depth ^ c.ring0_at ^ c.ring1_at ^ c.ring2_at);
+}
+
 //: @region end
 //: A SLOT'S TWO EDGES in the barriers' tile: its full edge (its copies landed), then its empty edge (its consumers' releases)
 __device__ __forceinline__ SmemAddr full_edge(SmemAddr bars, int ring, int slot) {
@@ -1036,45 +1045,69 @@ __device__ __forceinline__ std::uint32_t fold_leaf(const Args& a, const Tiles<LE
   return leaf;
 }
 
+//: A FOLD THREAD'S ROWS, all it holds of where its leaves are: a leaf's bits are disjoint fields of its block and of its row in the block, so a
+//: block's leaves are the block's first leaf (`block`, the warp's) with the thread's row's bits (`mine`) and, its second row, `eight` more
+template <int SHARE>
+struct FoldRows {
+  std::uint32_t block[kFoldBlocks<SHARE>];
+  std::uint32_t mine, eight;
+};
+
+template <int LEVELS, int SHARE>
+__device__ __forceinline__ FoldRows<SHARE> fold_rows(const Args& a, const Tiles<LEVELS>& t,
+                                                     bool split, int fold, int row) {
+  FoldRows<SHARE> rows;
+  static_for<kFoldBlocks<SHARE>>([&](auto b) {
+    rows.block[b] = static_cast<std::uint32_t>(
+        ops::warp_uniform(static_cast<int>(fold_leaf<LEVELS>(a, t, split, fold, b, 0))));
+  });
+  rows.mine = fold_leaf<LEVELS>(a, t, split, fold, 0, row) ^ rows.block[0];
+  rows.eight = static_cast<std::uint32_t>(ops::warp_uniform(
+      static_cast<int>(fold_leaf<LEVELS>(a, t, split, fold, 0, 8) ^ rows.block[0])));
+  return rows;
+}
+
 //: THE CTA'S BATCH-HEAD'S PAGES in a state plane, formed once a role: a leaf's page is its atom from there, one widening multiply-add
 template <int LEVELS, class Plane>
-__device__ __forceinline__ Plane* head_pages(const Args& a, const Call& c, Plane* plane) {
+__device__ __forceinline__ Plane* head_pages(const Args& a, int head, Plane* plane) {
   int leaf_bits = 0;
   static_for<LEVELS>([&](auto l) { leaf_bits += a.width_bits[l]; });
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
-  return ops::pin_address(plane
-                          + (static_cast<std::int64_t>(c.head) << (leaf_bits - 4)) * g.atom());
+  return ops::pin_address(plane + (static_cast<std::int64_t>(head) << (leaf_bits - 4)) * g.atom());
 }
 
 //: THE FOLD'S ENTRY: a thread's rows of its fold's half of the box loaded from the state's plane into its accumulators -- a (leaf, 32-channel
 //: group)'s s24 mantissas `hi << 8 | lo` at the group's exponent, exact in fp32 -- and each row's mass into the row's first lane; a call with no
-//: state handed in starts from zero. A channel group past the stored width is zero (a second slice's of a 96-channel head).
+//: state handed in starts from zero. A channel group past the stored width is zero (a second slice's of a 96-channel head). Its first load is
+//: ordered after `first_after`.
 template <int LEVELS, int SHARE>
-__device__ __forceinline__ void fold_entry(const Args& a, const Call& c, const Tiles<LEVELS>& t,
-                                           int fold, int warp, int lane, FoldState<SHARE>& s) {
+__device__ __forceinline__ void fold_entry(const Args& a, const FoldRows<SHARE>& rows, int head,
+                                           int slice, int lane, float first_after,
+                                           FoldState<SHARE>& s) {
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
-  const int q = lane % 4, row = warp * 16 + lane / 4, first = c.slice * SHARE;
+  const int q = lane % 4, first = slice * SHARE;
   const bool loads = a.state_in != nullptr;
-  const std::uint8_t* const pages = head_pages<LEVELS>(a, c, a.state_in);
+  const std::uint8_t* const pages = head_pages<LEVELS>(a, head, a.state_in);
   //: A CHANNEL GROUP AT A TIME: a group's two words are asked after the group before's values are accumulators (its place formed from them), so
   //: a thread at its register line holds no more loaded words than one group's
-  float before = 0.0f;
+  float before = first_after;
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<2>([&](auto h) {
       constexpr int kHalf = decltype(h)::value;
       const std::uint32_t leaf =
-          ops::after(fold_leaf<LEVELS>(a, t, c.split, fold, b, row + 8 * kHalf), before);
+          ops::after(rows.block[b] | rows.mine | (kHalf != 0 ? rows.eight : 0u), before);
       const std::uint32_t r = leaf % state_page::kLeaves;
       const std::uint8_t* page = static_cast<const std::uint8_t*>(
           ops::gather_wide(pages, leaf / state_page::kLeaves, g.atom()));
       const std::uint32_t* tail = reinterpret_cast<const std::uint32_t*>(page + g.tail(r));
       const std::uint32_t mass = ops::load_global_u32_if(tail, loads, 0u);
       const std::uint32_t exponents = ops::load_global_u32_if(tail + 1, loads, 0u);
-      s.mass[b][kHalf] = q == 0 && c.slice == 0 ? __uint_as_float(mass) : 0.0f;
+      s.mass[b][kHalf] = q == 0 && slice == 0 ? __uint_as_float(mass) : 0.0f;
       static_for<SHARE / 8>([&](auto k) {
         constexpr int kGroup = decltype(k)::value;
+        //: the lane's channel of the group, its group's part added behind the order: no group's channel is formed ahead and held
         const std::uint32_t channel =
-            ops::after(static_cast<std::uint32_t>(first + 8 * kGroup + 2 * q), before);
+            ops::after(static_cast<std::uint32_t>(first + 2 * q), before) + 8u * kGroup;
         const bool has = loads && first + 8 * kGroup < a.stored;
         const std::uint32_t hi = ops::load_global_u32_if(
             static_cast<const std::uint32_t*>(ops::gather_ptr(page, g.hi(r) + 2u * channel)), has,
@@ -1090,7 +1123,8 @@ __device__ __forceinline__ void fold_entry(const Args& a, const Call& c, const T
             static_cast<std::int16_t>(hi >> 16) * 256 + static_cast<int>(lo >> 8 & 0xFFu);
         s.value[b][4 * kGroup + 2 * kHalf] = static_cast<float>(m0) * unit;
         s.value[b][4 * kGroup + 2 * kHalf + 1] = static_cast<float>(m1) * unit;
-        before = s.value[b][4 * kGroup + 2 * kHalf + 1];
+        //: both of the group's values: one alone would leave the other's words waiting in registers
+        before = s.value[b][4 * kGroup + 2 * kHalf] + s.value[b][4 * kGroup + 2 * kHalf + 1];
       });
     });
   });
@@ -1098,32 +1132,34 @@ __device__ __forceinline__ void fold_entry(const Args& a, const Call& c, const T
 
 //: THE FOLD'S EXIT: a thread's rows stored to the state's plane handed out -- a (leaf, 32-channel group)'s exponent from its largest magnitude
 //: over the row's four lanes, each channel rounded once to its s24 mantissa at it, the hi and lo bytes a channel pair a store; the row's
-//: exponents and (the first slice) its mass, the lanes' sum, by the row's first lane. Every store is predicated, none branched around.
+//: exponents and (the first slice) its mass, the lanes' sum, by the row's first lane. Every store is predicated, none branched around, and a
+//: channel group is formed after the group before's is stored (its exponent taken through it): a thread holds one group's words at a time.
 template <int LEVELS, int SHARE>
-__device__ __forceinline__ void fold_exit(const Args& a, const Call& c, const Tiles<LEVELS>& t,
-                                          int fold, int warp, int lane, const FoldState<SHARE>& s) {
+__device__ __forceinline__ void fold_exit(const Args& a, const FoldRows<SHARE>& rows, int head,
+                                          int slice, int lane, const FoldState<SHARE>& s) {
   const state_page::Geometry g{static_cast<std::uint32_t>(a.stored)};
-  const int q = lane % 4, row = warp * 16 + lane / 4, first = c.slice * SHARE;
+  const int q = lane % 4, first = slice * SHARE;
   const bool stores = a.state_out != nullptr;
-  std::uint8_t* const pages = head_pages<LEVELS>(a, c, a.state_out);
+  std::uint8_t* const pages = head_pages<LEVELS>(a, head, a.state_out);
+  float before = 0.0f;
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
     static_for<2>([&](auto h) {
       constexpr int kHalf = decltype(h)::value;
-      //: formed here, after the row's own values: none of a row's places is kept from the entry across the fold's body
-      const std::uint32_t leaf = ops::after(
-          fold_leaf<LEVELS>(a, t, c.split, fold, b, row + 8 * kHalf), s.value[b][2 * kHalf]);
+      const std::uint32_t leaf =
+          ops::after(rows.block[b] | rows.mine | (kHalf != 0 ? rows.eight : 0u), before);
       const std::uint32_t r = leaf % state_page::kLeaves;
       std::uint8_t* page =
           static_cast<std::uint8_t*>(ops::gather_wide(pages, leaf / state_page::kLeaves, g.atom()));
-      float mass = s.mass[b][kHalf];
+      //: a row's sums and exchanges start behind the row before's last store: none is formed ahead and held
+      float mass = s.mass[b][kHalf] + static_cast<float>(ops::after(0u, before));
       mass += ops::lane_xor(mass, 1);
       mass += ops::lane_xor(mass, 2);
       ops::store_global_u32_if(page + g.tail(r) + state_page::kMassAt, __float_as_uint(mass),
-                               stores && q == 0 && c.slice == 0);
+                               stores && q == 0 && slice == 0);
       static_for<SHARE / 32>([&](auto w) {
         constexpr int kWide = decltype(w)::value;
         const bool has = stores && first + 32 * kWide < a.stored;
-        float most = 0.0f;
+        float most = static_cast<float>(ops::after(0u, before));
         static_for<8>([&](auto i) {
           constexpr int kAt =
               4 * (4 * kWide + decltype(i)::value / 2) + 2 * kHalf + decltype(i)::value % 2;
@@ -1131,22 +1167,25 @@ __device__ __forceinline__ void fold_exit(const Args& a, const Call& c, const Ti
         });
         most = fmaxf(most, ops::lane_xor(most, 1));
         most = fmaxf(most, ops::lane_xor(most, 2));
-        const int e = state_page::group_exponent(most);
+        const int exponent = state_page::group_exponent(most);
         ops::store_global_u8_if(page + g.tail(r) + state_page::kExpAt + first / 32 + kWide,
-                                static_cast<std::uint32_t>(e) & 0xFFu, has && q == 0);
+                                static_cast<std::uint32_t>(exponent) & 0xFFu, has && q == 0);
         static_for<4>([&](auto k) {
           constexpr int kGroup = 4 * kWide + decltype(k)::value;
-          const int channel = first + 8 * kGroup + 2 * q;
+          const int e = static_cast<int>(ops::after(static_cast<std::uint32_t>(exponent), before));
+          const std::uint32_t channel =
+              ops::after(static_cast<std::uint32_t>(first + 2 * q), before) + 8u * kGroup;
           const int m0 = state_page::mantissa(s.value[b][4 * kGroup + 2 * kHalf], e);
           const int m1 = state_page::mantissa(s.value[b][4 * kGroup + 2 * kHalf + 1], e);
-          ops::store_global_u32_if(page + g.hi(r) + 2 * channel,
+          ops::store_global_u32_if(ops::gather_ptr(page, g.hi(r) + 2u * channel),
                                    (static_cast<std::uint32_t>(m0 >> 8) & 0xFFFFu)
                                        | static_cast<std::uint32_t>(m1 >> 8) << 16,
                                    has);
-          ops::store_global_u16_if(page + g.lo(r) + channel,
+          ops::store_global_u16_if(ops::gather_ptr(page, g.lo(r) + channel),
                                    (static_cast<std::uint32_t>(m0) & 0xFFu)
                                        | (static_cast<std::uint32_t>(m1) & 0xFFu) << 8,
                                    has);
+          before = static_cast<float>(m1);
         });
       });
     });
@@ -1299,16 +1338,18 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     //: a stateful arm's fold holds its half of the box from its entry to its exit; its slots are a stub's until its steps are built
     if constexpr (STATE != 0) {
-      //: the fold's tiles and call, the warp's: beside its accumulators a fold thread has few registers of its own
-      const Tiles<LEVELS> tiles = side_tiles<kPlanWrite, LEVELS>(a, mine, here);
+      //: the fold's call and its rows' leaves, the warp's: beside its accumulators a fold thread has few registers of its own
       const Call call = warp_held(here);
+      const FoldRows<SHARE> rows =
+          fold_rows<LEVELS, SHARE>(a, side_tiles<kPlanWrite, LEVELS>(a, mine, here), call.split,
+                                   fold, warp % kGroupWarps * 16 + lane / 4);
       FoldState<SHARE> state;
-      fold_entry<LEVELS, SHARE>(a, call, tiles, fold, warp % kGroupWarps, lane, state);
+      fold_entry<LEVELS, SHARE>(a, rows, call.head, call.slice, lane, formed(call), state);
       if (takes) {
         stub_consumer<WINDOW, STAMP>(a, call, call.split ? 0 : fold, !call.split || fold == 0, cta,
                                      lane, held(bars), held(shared.lists), room, stamps);
       }
-      fold_exit<LEVELS, SHARE>(a, call, tiles, fold, warp % kGroupWarps, lane, state);
+      fold_exit<LEVELS, SHARE>(a, rows, call.head, call.slice, lane, state);
     } else if (takes) {
       stub_consumer<WINDOW, STAMP>(a, here, here.split ? 0 : fold, !here.split || fold == 0, cta,
                                    lane, held(bars), held(shared.lists), room, stamps);

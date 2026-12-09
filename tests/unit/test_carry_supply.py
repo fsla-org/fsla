@@ -30,11 +30,11 @@ W, SLOT, LINE, RINGS = 1024, 64, 16, 3
 TILE_ENDS, WINDOW_ENDS = 1, 2
 
 
-def _descriptor(widths, read_heads, tokens, dv):
+def _descriptor(widths, read_heads, tokens, dv, stateful=0):
     from fsla.ops.descriptor import descriptor
 
     D = len(widths)
-    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": 0, "levels": D,
+    facts = {"d_v": dv, "decay": 0, "tokens": tokens, "batch_heads": read_heads, "stateful": stateful, "levels": D,
              "stamp": 0}
     for k in range(4):
         facts[f"width_bits_{k + 1}"] = int(widths[k]).bit_length() - 1 if k < D else 0
