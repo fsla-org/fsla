@@ -13,7 +13,8 @@ namespace sites {
 
 //: a warp's phase begins at its site's stamp and ends at its next. A SUPPLY WARP: a tile's list, its wait at a slot's empty edge, a slot's close, and
 //: the rest of the call past the stamped windows; A CONSUMER: its wait at a slot's full edge and its take of the slot; EVERY ROLE: the windows
-//: before the stamped ones from its body's start (`head`), and a fold its state's load and store (`entry`, `exit`)
+//: before the stamped ones from its body's start (`head`), a fold its state's load and store (`entry`, `exit`), and at detail a fold's
+//: slot in its parts (`kF1` to `kF3`)
 enum Site : std::uint32_t {
   kList = 1,
   kEmpty,
@@ -30,7 +31,10 @@ enum Site : std::uint32_t {
   kD7,
   kHead,
   kEntry,
-  kExit
+  kExit,
+  kF1,
+  kF2,
+  kF3
 };
 
 //: FIXED by the launch shape (carry_kernel.cuh): warps 0-7 the two folds, 8-11 the readout, 12-15 the supply
@@ -55,6 +59,9 @@ inline void declare(warpline::host::Record& rec) {
   rec.name(kD5, "close: routing");
   rec.name(kD6, "close: scales");
   rec.name(kD7, "close: word and fence");
+  rec.name(kF1, "slot: blocks and factors");
+  rec.name(kF2, "slot: steps");
+  rec.name(kF3, "slot: release");
 }
 
 }  // namespace sites
