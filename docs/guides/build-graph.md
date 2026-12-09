@@ -7,7 +7,7 @@ actions run) and `bazel/bazel` (the front door); each `BUILD.bazel` sits beside 
 extension (`//:library`, [below](#compile)), checks it with tests of its own ([below](#gates)) and runs the tree's checks ([below](#checks)).
 The gate is the whole graph less what needs a device (`bazel test --config=gate //...`, CI's on each push to master), and the
 test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
-[`build.md`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
+[`docs/guides/building.md#wheels`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
 ([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
 action (`bazel build //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
@@ -75,7 +75,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
   (`--bazelrc`). Nothing in the checkout names a machine.
 - EVERY BUILD RUNS WITHIN THE BUILD'S LIMIT (fsla-devtools' `build_limit`, [`setup.md`](setup.md#the-build-limit)):
   each server is told the machine's budget (`--local_resources` cpu, memory and the GPU's shared slots), every compile
-  declares its size (`bazel/cuda.bzl`, [`build.md`](building.md#compile-ledger)) and a device test the GPU
+  declares its size (`bazel/cuda.bzl`, [`docs/guides/building.md#compile-ledger`](building.md#compile-ledger)) and a device test the GPU
   (`resources:gpu:1`); under `machine.build_limit` "machine" every server runs in the systemd slice `fsla-build.slice`,
   started there by the front door, and under "server" a command is refused while another server builds.
 - NO ACTION TAKES A LOCK, AND THE FRONT DOOR TAKES NONE: every action's worker takes, on its own machine, every lock
@@ -99,12 +99,12 @@ both where the build wrote them (`.bazel/bin/fsla_cu13/`: a build output is neve
 checkout's venv imports it from there, `docs/guides/building.md#wheels`), and copies the build's generated headers into `build/generated`. `common/hardware.cuh` is one of the graph's generated headers and is checked in nowhere:
 the genrule `//csrc/fsla:hardware_header` writes it from the registry's device parts (`hardware/emit.py --arch-header`) into
 the include path every unit reads (`//csrc/fsla:headers`), whatever the build's parameters
-([`internals/common/hardware.md`](../specs/platform/hardware-facts.md)).
+([`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)).
 
 - THE BUILD'S PARAMETERS are the root package's settings: `--//:archs` (default the committed `bazel/flags.bzl`'s
   `BUILT_ARCHS`, the registry's built architectures: those a device part of `hardware/parts/device` states,
   [`docs/specs/kernels/families.md`](../specs/kernels/families.md)), and `--//:contract` (default `full`: the contract the build compiles against, or a declared narrowed contract of
-  `hardware/kernels/<kernel>/descriptors/dev/`, [`build.md#narrowed`](building.md#narrowed)). Any value but a default makes an iteration build, which its record says; the gate
+  `hardware/kernels/<kernel>/descriptors/dev/`, [`docs/guides/building.md#narrowed`](building.md#narrowed)). Any value but a default makes an iteration build, which its record says; the gate
   (`full_contract`) refuses a non-default `--//:contract`.
 - A CUDA UNIT'S OBJECTS ARE BOTH FORMS: nvcc's object is position-independent, and `cuda_unit` names it as the unit's
   PIC and non-PIC object alike, so a binary links it in every compilation mode -- under `-c opt`, the exec
@@ -157,7 +157,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `CONTRACT_FAMILIES` (`bazel/arms.bzl`: decode, carry_plan, carry, intra, readout and produce, each with the kernel registries it reads,
   decode's, the prefill's, or the producer's forward and backward profiles') `arms_gen` (`//csrc/fsla:<family>_plan`) evaluates the family's matcher -- its launch function's arm half, `decode_launch.h`'s,
   `prefill_arms.h`'s or `produce_arms.h`'s -- over those kernels' active descriptors (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor
-  no arm covers ([`internals/common/plan/arms_gen.md`](../specs/interface/descriptors.md)). EVERY FAMILY READS THE ROWS FILE ITS PLAN WRITES
+  no arm covers ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)). EVERY FAMILY READS THE ROWS FILE ITS PLAN WRITES
   (`arms_file`, `//csrc/fsla:<family>_plan`'s `<family>_arm_rows.json`): no arm is written in the tree. A built family's units are
   compiled from that file BY DYNAMIC ACTIONS (`bazel/cuda.bzl`'s `cuda_arm_units`): one action writes a directory of arm sources, a
   file an arm (`bazel/arm_sources.py`), and the graph then declares one compile and one SASS listing a file of it
@@ -213,7 +213,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   generates each arm's exact pattern for each built arm and architecture) or `allow(..., kernel = ...)` over a hand unit's kernel,
   and `bound(...)` on a figure. The kernel's check writes them, with each arm and each kernel its sources define as a presence,
   fsla's notes and strict on, as its declarations file (`bazel/kernel_declarations.py`, `check.txt.declarations.json`), which its
-  comparison reads with its units' ptxas reports and the checker's notice ledger: [`internals/tools/sass_gate.md`](ptxas-signatures.md).
+  comparison reads with its units' ptxas reports and the checker's notice ledger: [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md).
 - THE LIBRARY'S SASS AS TEXT: `bazel build //:listing --output_groups=+sass` (warpline's `warpline_listing`: `listing.sass`, and the
   line listing `listing.lines`).
 
@@ -255,7 +255,7 @@ is not among them: it is a report, on demand ([below](#census)).
   `library_verdict_test`): the library's rule runs the check as an action whose one output is its text and its exit status
   (`_captured`), built only for its test and cached with the library.
   - `//:library_closed_world`: closed-world rule 2, a PTX image refused in any unit
-    ([`internals/tools/sass_gate.md`](ptxas-signatures.md)).
+    ([`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)).
   - `//:library_arms` (`bazel/gates.py`, `bazel/arms.py`), one family at a time, the families in parallel: the family's built arm
     table against its declared arms, and the coverage sweep -- the binary asked what it carries, loaded by the environment's
     interpreter against the toolkit's driver stub, so the answer is the binary's on any machine. It runs on the environment's
@@ -340,7 +340,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
 - THE UNIT LINTS (`//csrc/fsla:clang_tidy_device`, `clang_tidy_host`, `host_warnings`; `bazel/defs.bzl`'s `unit_lints`
   aspect and `unit_lint_test`): clang-tidy's two profiles and the host warnings, each run on one unit's own compile
   action -- its command line and its inputs -- so a lint reads what the build compiled
-  ([`internals/tools/lint.md`](tools/lint.md#unit-lints)). The units are the library's own (the aspect follows
+  ([`docs/guides/tools/lint.md#unit-lints`](tools/lint.md#unit-lints)). The units are the library's own (the aspect follows
   its deps; an arm family's compiles are declared when the build runs, so the aspect declares each arm's lint from the directory
   of its sources, `_lint_each_arm`), read in one configuration a built architecture (a split transition), whose generated headers are that architecture's build set; each verdict is
   cached on its unit's compile and carries no clock (Bazel's profile holds the time it took); clang reads the C and C++
@@ -434,12 +434,12 @@ names one).
 2. NO MACHINE IN THE CHECKOUT: `.bazelrc` holds the graph's settings and names no path; the machine's come from the dev
    config through the front door. Startup options are never inside a `--config`.
 3. THE DISK CACHE IS BOUNDED, AND ITS BOUND RUNS: `--experimental_disk_cache_gc_max_size` caps the shared cache at
-   the machine's `host.disk_cache_max_gb` (15 GB, the front door's machine rc file; the extracted repositories'
-   `--repo_contents_cache_gc_max_age` at `host.repo_contents_max_age_days`, 3 days): a full build of `//:library` puts
-   34 MB in it (measured 2026-11-08), so the bound holds ~450 builds' outputs across every worktree of a machine, and
-   the collector runs only after
-   the server has idled `--experimental_disk_cache_gc_idle_delay` (5 minutes), so the server's `--max_idle_secs` (15
-   minutes) stays above that delay -- below it the cache grows without bound.
+   the front door's `front_door.disk_cache_gc_max_size` (8 GiB by default) and the extracted repositories'
+   `--repo_contents_cache_gc_max_age` at `front_door.repo_contents_cache_gc_max_age` (3 days), both in the machine rc file:
+   a full build of `//:library` puts 34 MB in it (measured 2026-11-08), and the collector runs only after the server has
+   idled `--experimental_disk_cache_gc_idle_delay`, which the rc sets to a third of `front_door.server_idle_secs` (180 s), so
+   a server that exits when idle still lets it run -- a collector that never runs lets the cache grow without bound
+   (fsla-devtools' docs/specs/machine/disk.md).
    The repository cache's path never moves: Bazel 9 keeps every fetched repository's contents inside it
    (`contents/`), and each output base links into them, so a moved cache breaks every output base until it is
    expunged.
@@ -473,7 +473,7 @@ names one).
    network), so an action runs on one shell and one glibc (2.35) on any host OS, and its key names that image's digest.
    The named opt-outs -- the checks of the commit, the doc references, the editor's
    compile database (`tools/hermetic.json`'s `file:bazel/private/lints.bzl`, whose why holds the finding that no hermetic
-   `compile_commands.json` resolves in clangd: [`internals/tools/lint.md`](tools/lint.md#compile-commands)) -- and a `bazel
+   `compile_commands.json` resolves in clangd: [`docs/guides/tools/lint.md#compile-commands`](tools/lint.md#compile-commands)) -- and a `bazel
    run` keep the machine's own `/bin` and `/usr`: their one host dependency.
 5. A GPU TEST'S RESULT IS ITS PLATFORM'S: its key carries the exec properties of the execution platform it ran on (its
    architecture and grants; this machine's also its devices, each one's name, UUID, driver and compute capability, the
@@ -486,7 +486,7 @@ names one).
    listed or imported (`tests/tier.bzl`), the libraries it imports among them ([the Python's](#python)), never the whole
    tree or the whole of the kernel sources or of the package unless the check walks them (the docrefs, the lints, a test
    that reads every source); a device test's data was traced on a device, and its library is `//:library` beside the
-   modules it imports. The tiers and areas are suites of those targets; each target states its timeout.
+   modules it imports. Each target states its timeout; a tier is the tag its tests carry.
 8. A RUN TARGET READS `$BUILD_WORKSPACE_DIRECTORY`: `bazel run` starts in the runfiles tree, not the checkout.
 9. WORKSPACES AND OUTPUT BASES LIVE ON THE LINUX DISK, never under `/mnt` (WSL's Windows mounts: slow, and file
    watching is undefined there).

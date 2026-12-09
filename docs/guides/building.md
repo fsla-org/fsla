@@ -11,7 +11,7 @@ The kernels are compiled **ahead of time** into a fatbin containing
 `code=sm_XX` images only. There is no JIT, no PTX for the driver to compile, and no
 runtime autotuning. Everything the binary can execute has been assembled by a
 `ptxas` the pinned toolchain names, for an architecture the registry builds
-([`ratification.md`](census.md)).
+([`docs/guides/census.md`](census.md)).
 
 That is a deliberate trade. A JIT-and-autotune build (Triton's model) adapts to
 hardware nobody tested, at the cost of shipping codegen nobody looked at; the
@@ -41,7 +41,7 @@ declares its size, a cicc at the [ledger](#compile-ledger)'s peak and a CPU an a
 
 The library's checks ([`build-graph.md`](build-graph.md#gates): ordinary tests, none an action of the library's build, each held
 by the gate) refuse a landing that breaks a
-closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
+closed-world rule ([`docs/guides/census.md#the-closed-world-rules`](census.md#the-closed-world-rules)):
 
 1. **R2 — cubins only.** Each architecture is compiled `code=sm_XX` alone (the library's transition writes the compile's
    spec `compute_XX:sm_XX`, `//bazel:cuda_archs`), and `//:library_closed_world` refuses a library carrying a PTX image. A `code=compute_XX` entry would
@@ -51,7 +51,7 @@ closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
    (`tools/build_record.py`'s `rule3`). A lookup in the registry the kernel's header is generated from, the cheapest check, which must never be
    tempting to skip.
 3. **R1 — toolchain.** The graph's `ptxas --version` must be fsla-devtools' toolkit pin's `version_texts.ptxas`,
-   whitespace-normalized ([`internals/tools/toolchains.md`](tools/toolchains.md)); another refuses; the
+   whitespace-normalized ([`docs/guides/tools/toolchains.md`](tools/toolchains.md)); another refuses; the
    disassemblers the gates read with (`cuobjdump`, `nvdisasm`) must report the pin's texts byte for byte; torch must be built for the toolchain's
    CUDA major (`tools/toolchains.py`'s `rule1`). The whole output, not a parsed release number: the build string
    distinguishes two shipments of one nominal release, and it is exactly those that can move an allocation while the
@@ -59,12 +59,12 @@ closed-world rule ([`ratification.md`](census.md#the-closed-world-rules)):
    `PIN.json` digest.
 4. **The arm table.** The selection header names exactly the arms this build selected, of the table the graph generated
    from the declaration, and the built `_C` carries exactly those
-   ([`ratification.md#arm-switch`](census.md#arm-switch)).
+   ([`docs/guides/census.md#arm-switch`](census.md#arm-switch)).
 5. **Each kernel's `:check`.** warpline's check of the kernel's own units, beside the kernel (`kernel_checks`,
    `docs/guides/ptxas-signatures.md`): local memory, convergence subroutines, predicated HMMA, the step lints, a clock read
    nobody allowed, an arm the units do not carry once, and a kernel the sources define that no function carries. Its
    comparison is a test and its summary a printed build output; the library's own manifest is its figures
-   (`//:static_manifest`, [`internals/tools/sass_gate.md`](ptxas-signatures.md)).
+   (`//:static_manifest`, [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)).
 6. **`fsla_cu13/_build_config.py`**, the record: the archs, the assembler, the torch version and ABI flag, the
    vendored pin, whether it is an iteration build, and
    `ptx_jit_fallback: False`.
@@ -87,7 +87,7 @@ bazel run //:library --//:archs=90a --//:contract=decode_d32_l2
 ```
 
 A narrowed contract is a descriptor of its own in one kernel's registry (`hardware/kernels/<kernel>/descriptors/dev/<name>.json`, marked narrowed, composing a subset of that kernel's call parts; it narrows that kernel alone;
-[`internals/hardware/registry.md#narrowed`](../specs/platform/contract.md)); `--//:contract` names it, and `arms_gen` compiles exactly the arms it
+[`docs/specs/platform/contract.md`](../specs/platform/contract.md)); `--//:contract` names it, and `arms_gen` compiles exactly the arms it
 reaches (`decode_d32_l2`: 2 of the full contract's 16). There is no index into an arm list. Any parameter but a default makes an ITERATION build
 (`bazel/arms.py`'s `is_iteration`, which the record states), and three properties make it safe to have:
 
@@ -162,7 +162,7 @@ instructions and their encoding words, and two worktrees' manifests are the same
 so a kernel's name is a function of source content and toolchain only: an anonymous-namespace kernel's mangled name
 embeds a discriminator hashed from the source's path (its execution-root path in this graph, an absolute one in another
 build), so a move or a rename renames it, and the ast-grep rule refuses one
-([`internals/tools/lint.md`](tools/lint.md)).
+([`docs/guides/tools/lint.md`](tools/lint.md)).
 
 **`--split-compile` is REJECTED, measured.** It changes the assembled code of most entries (1,073 of 1,228 when
 measured), which under the closed-world policy is a kernel change, and it is slower besides:
@@ -203,7 +203,7 @@ codegen-affecting flag change is one edit in one file ([`ratification.md`'s clos
 
 ```bash
 python -c "from fsla_cu13 import _build_config; print(_build_config.show())"
-bazel build //:static_manifest                         # its signatures: every rule's count at every kernel, the gate's manifest
+bazel build //:static_manifest                         # its figures: every rule's count at every kernel, judged by each kernel's own `:check`
 bazel run @warpline//:checker_cli -- census <manifest> --card h100-80gb-hbm3 --threads 256   # its registers and spills
 ```
 
@@ -214,7 +214,7 @@ side effect; it is R2, checked by `//:library_closed_world` (`cuobjdump --list-p
 
 The extension is built against torch's **stable** C shim and header-only types and against nothing of torch's C++ ABI:
 every kernel's host code goes through `csrc/fsla/src/common/torch_seam.cuh`, and the registration TU declares operators
-(`torch.ops.fsla.*`) instead of binding a pybind module ([`internals/fsla_api.md`](../specs/build/stable-abi.md)).
+(`torch.ops.fsla.*`) instead of binding a pybind module ([`docs/specs/build/stable-abi.md`](../specs/build/stable-abi.md)).
 `tools/build_flags.py` pins the targeted minimum (`TORCH_MIN = (2, 13)`, passed as `-DTORCH_TARGET_VERSION`, so any
 stable call newer than the minimum fails to compile), and every unit compiles against Python's limited API
 (`-DPy_LIMITED_API`, torch's minimum CPython; the `_C.abi3.so` name). One binary therefore loads under every torch from 2.13 on and every CPython from 3.10 on.
@@ -256,7 +256,7 @@ version and the toolchain and is no iteration build. It writes
 `dist/fsla-<v>-py3-none-any.whl` and `dist/fsla_cu13-<v>-cp310-abi3-linux_x86_64.whl`, byte-reproducible for a commit
 (fixed member order and timestamps). `bazel run //tools:wheels -- --check dist` installs them into a scratch venv over
 the environment's torch and requires `fsla` alone to refuse naming the extra, and both together to load and name
-the decode kernel's call facts ([`internals/tools/wheels.md`](tools/wheels.md)).
+the decode kernel's call facts ([`docs/guides/tools/wheels.md`](tools/wheels.md)).
 
 The platform tag is the build host's, `linux_x86_64`: the wheels install on a machine whose glibc is at least the build
 host's. A `manylinux` tag, which PyPI requires, is not claimed.
@@ -272,4 +272,4 @@ The rules (`docs/rules/`) are enforced by the lint family under `tools/lint/` �
 the two pinned clang-tidy profiles and the ratchets — run by `bazel test --config=gate //...` (the gate: the whole graph less what needs a device), run by CI through
 the graph (`.github/workflows/gate.yml`). Its roster, how each gates, how the clang-tidy
 profiles read each unit's own compile and how to run them by hand are
-[`internals/tools/lint.md`](tools/lint.md).
+[`docs/guides/tools/lint.md`](tools/lint.md).

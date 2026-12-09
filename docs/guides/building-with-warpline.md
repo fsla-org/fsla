@@ -27,10 +27,9 @@ further stamps at the same or a finer level.
 
 ## 2. Check statically, in the gate
 
-Every build of the library checks it: warpline's check runs on the linked library, every arm against its family's
-declarations ([ptxas signatures](ptxas-signatures.md)), and writes the STATIC MANIFEST of what it judged
-(`//:static_manifest`). The gate builds them with no device: a commit that breaks a
-kernel's static checks is refused there.
+Each kernel's `:check` (declared beside it by `kernel_checks`) runs warpline's comparison of the kernel's own units against
+its declarations ([ptxas signatures](ptxas-signatures.md)); `bazel test --config=gate //...` runs it with no device, so a
+commit that breaks a kernel's static checks is refused.
 
 ## 3. Price from SASS
 

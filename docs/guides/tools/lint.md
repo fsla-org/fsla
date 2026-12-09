@@ -11,8 +11,8 @@ tree carried when it began gating are a baseline that only shrinks.
 
 | lint | rule |
 |---|---|
-| `ast_grep_gate.py` + `rules/*.yml` | the standards' shapes an AST can see (§12 fences and collectives, a torch header in a per-arm translation unit, an anonymous-namespace kernel, a width-shaped `if`) |
-| `lint_standards.py` | unroll discipline (§6), the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the vendored pin, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
+| `ast_grep_gate.py` + `rules/*.yml` | the standards' shapes an AST can see (fences and collectives, a torch header in a per-arm translation unit, an anonymous-namespace kernel, a width-shaped `if`) |
+| `lint_standards.py` | unroll discipline, the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the vendored pin, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
 | `unit_lints.py` + `.clang-tidy`, `clang-tidy-device.yaml` | the pinned clang-tidy (fsla-devtools' `pins/clang_tidy_pin.json`) on every unit the library links, for each built architecture: `.clang-tidy` on the host units (every finding fails), `clang-tidy-device.yaml` on the device units through clang's CUDA front end (dead stores, unused parameters, redundant expressions); and the host units' `-Wall -Wextra -Wunused` front-end compile. A finding in the unit's own package fails, and so does any compiler error -- a unit the compiler cannot parse is a unit no lint read ([below](#unit-lints)) |
 | `unused_instantiations.py` | every `__global__` function template must demangle-match a kernel the library's static manifests name (the census's, `bazel test //csrc/fsla:unused_instantiations`). `__device__` templates are found, counted and explicitly NOT checked: the manifests hold entry functions only, and a wrapped-once helper has no standalone symbol |
 | `ruff check` (`//:ruff`, configured entirely in `pyproject.toml`) | one run: the selected rules, E501 at `line-length` (127; hard, no baseline: the tree is at zero) and pycodestyle's blank-line family E301-E306, which ruff gates behind preview and `pyproject.toml` selects by exact code under `explicit-preview-rules`, so no other preview rule runs |
@@ -109,10 +109,10 @@ tell a real finding from a false one, so a human decides each, and the decision 
 |---|---|---|
 | `lint_standards.check_no_campaign_work_codes` (`//:ratchet_work_codes`) | 558; 75 (2026-11-28) | prose: the test and tool docstrings |
 | `constant_parameters.py` | 134; 63 (2026-09-29) | a ruling per finding: inline the constant, or mark the parameter `reserved:` with its reason. The tests count as callers of the public surface (the names `fsla` exports), and a constructor's parameters are keyed by its class -- keyed `__init__`, they matched no call and every class shared one key, which filed 17 exercised options as dead. Callers outside the tree and positional calls are invisible, so it over-reports |
-| `run_vulture.sh` | 60 | a ruling per finding: delete the dead code, or whitelist a demonstrated dynamic use (name-dispatched methods, fixtures, a library's reads) |
+| `run_vulture.sh` | 0 | a ruling per finding: delete the dead code, or whitelist a demonstrated dynamic use (name-dispatched methods, fixtures, a library's reads) |
 | `device_discipline.py` | `strong_types` 1 (2026-12-02: the atoms' `SmemAddr` alias, a carry-wide design change); `inline_ptx`, `launch_bounds`, `warp_primitives`, `named_tiles` and `index_at_entry` are hard, at zero | each kernel's conversion to the rules: [the device-discipline lints](#device-discipline) |
 | `drift_guards.py` | 0 (2026-11-28) | nothing: the table below is the inventory at 2026-09-14; the baseline is empty |
-| `facts_in_template.py` | 38 over 3 rules (2026-11-28) | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
+| `facts_in_template.py` | 1 (`kHopperWindow`) | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
 | `r9_enforcement.py` | 0 (2026-11-28) | nothing: no `switch` on a runtime value stands in a device function |
 | `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel no `kernel_obligations` names, a pointer to nothing); the owed obligations -- phase ledgers, sanitizers and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
 | `burst_tier.py` | 0 (2026-11-09) | `docs/guides/ilp.md`: an MMA issued outside a `//: @burst` function or a vote, sync, barrier, `while`, data `if` or `unroll 1` inside one, over every device function (a `static` or `__host__` one among them); `//: @burst-exempt <reason>` names a debt (the dense fold's and the dense readout's loops over a chunk's slots, `steps_dense`, `read_dense`, `dense_den`). It reads only a function that issues an MMA itself: a loop above a burst function that hand-rolls what `Burst` units do is a debt it cannot see, named on that kernel's page (owed with the kernel) |
@@ -195,7 +195,7 @@ inventory nobody flips.
 `device_switch_is_uniform` and `r9_enforcement.py` overlap on purpose and are not the
 same rule: `r9_enforcement.py` asks whether a structure branch has a trapping default and
 a case-set marker, and this one asks whether it is a `uniform_switch` at all — which is
-the form the constitution now requires. They find the same site from two directions,
+the form [`docs/rules/kernels/uniform-switch.md`](../../rules/kernels/uniform-switch.md) requires. They find the same site from two directions,
 which is the corroboration that both are connected; reconciling them into one rule waits
 on the fix, so that the flip can decide which message a finding carries.
 
@@ -203,10 +203,9 @@ on the fix, so that the flip can decide which message a finding carries.
 ### The facts-in-the-template rules
 
 Three rules of their own lint, `facts_in_template.py` (ratchet target `//:ratchet_facts_in_template`, fixtures target
-`//tools/lint:facts_in_template_fixtures`, baseline `tools/lint/baselines/facts_in_template.json`), enforce [`docs/rules/kernels/architecture-dependencies.md``](../../rules/kernels/architecture-dependencies.md)'s "FACTS IN THE TEMPLATE, DECISIONS IN THE
-KERNEL": the card's facts reach a kernel as constants of its build, every quantity the card decides is derived from them
+`//tools/lint:facts_in_template_fixtures`, baseline `tools/lint/baselines/facts_in_template.json`), enforce [`docs/rules/kernels/facts-in-template.md`](../../rules/kernels/facts-in-template.md): the card's facts reach a kernel as constants of its build, every quantity the card decides is derived from them
 at compile time, and a kernel's shared memory is declared only through `SmemLayout`, whose sizes are expressions and
-never numbers ([`../common/smem_layout.md`](../../rules/kernels/facts-in-template.md)). Their scope is `csrc/fsla/src/**/*.cu` and `*.cuh`
+never numbers ([`docs/rules/kernels/facts-in-template.md`](../../rules/kernels/facts-in-template.md)). Their scope is `csrc/fsla/src/**/*.cu` and `*.cuh`
 and the planner's headers `csrc/fsla/src/common/plan/*.h` (the planner is where the window and a CTA's leaves are
 written, and a rule's own definition is no unexplained number either); not the host tools `plan_tool.cpp` and `arms_gen.cpp`. Comments are blanked before any
 match, `//` and `/* */`. Each has its fixture pair `drift_facts_bad.cuh` / `drift_facts_ok.cuh` and its tests in
@@ -227,8 +226,7 @@ match, `//` and `/* */`. Each has its fixture pair `drift_facts_bad.cuh` / `drif
   other types (`bool`, `float`, `unsigned int`, an alias), a split declaration and several declarators on a line; a
   trailing comment does not state the reason.
 
-Their findings on the tree are in the baseline: 0 of the first rule (the entmax forward's and the decode step's shared
-memory are tiles of `SmemLayout`); 0 of the second (those tiles' counts are expressions); and 65 of the third.
+The baseline holds one finding of the third rule (`kHopperWindow`, in `common/plan/levels.h`); the first two are at zero.
 
 <a id="gate-gaps"></a>
 ### The gate gaps: `gate_gaps.py`
@@ -237,14 +235,14 @@ Checks of the parts of a rule that its first check did not see, gated by `//:rat
 baseline `tools/lint/baselines/gate_gaps.json`). Each rule has its failing case, planted in the script's self-test, which it must catch and stay
 quiet beside its good case. The rules that read device code (`tile_carved_at_run_time`, `literal_in_comparison`, `table_by_card`) read the same device files (`device_scope`: `device_files` and the planner's headers), and their self-test plants each bad case as a macro-marked `.h` (found) and an unmarked one (not). Each is a heuristic over text and says so in its docstring.
 
-| rule | the rule it enforces | what it refuses | baseline owner |
-|---|---|---|---|
-| `host_dispatch_is_arm_switch` | kernels/uniform-switch | a host `==`/`!=`, `switch` or ternary on a key field, or a ternary between two instantiations of one launch, in any file (a file that mentions `arm_switch` is read too) | T275/T307 |
-| `tile_carved_at_run_time` | kernels/memory-layout, facts-in-template | a byte tile handed to a helper (`layout_of(get<Table>(), z)`), offset by arithmetic, or its pointer held by a name and offset by a run-time amount (`room + g.table_at[ring]`) or handed to a function of the file that does, unless a comment block beside the kernel declares the tile (`// RUN-TIME TILE <Tag>: TENANTS ...; DECIDED BY ...; NOT COMPILE TIME BECAUSE ...`); a declaration that lacks a part, names no byte tile of its file or names a tile no longer carved at run time is refused as stale | T275/T307 |
-| `literal_in_comparison` | kernels/facts-in-template | a number of 64 or more inline in an `==`/`!=`/`<=`/`>=` or a `static_assert` naming a size or constant, unless `FIXED <why>` is stated above | T275/T307 |
-| `table_by_card` | kernels/facts-in-template | a fact chosen by a comparison of the compute capability (`window_of_cc`, a Hopper fork) | T275/T307 |
-| `shipped_arm_keeps_local_memory` | kernels/linting, kernels/registers | a shipped arm's allowance (`allow(...)` in its kernel's `kernel_checks`) of `stack_memory`, `register_spill` or `local_memory_used` (a stamped arm's, selected on the stamp level, is a measurement's) | T307 |
-| `applies_to_reaches` | the rules' and specs' `applies-to` | a kernel's seam outside `interface/seam-refuses`, a kernel file outside every `kernels/*` spec, a `*_stamps.cuh` outside `measurement/stamps`, a window-keyed family's `arms.bzl` outside `kernels/window` | none (at zero) |
+| rule | the rule it enforces | what it refuses |
+|---|---|---|
+| `host_dispatch_is_arm_switch` | kernels/uniform-switch | a host `==`/`!=`, `switch` or ternary on a key field, or a ternary between two instantiations of one launch, in any file (a file that mentions `arm_switch` is read too) |
+| `tile_carved_at_run_time` | kernels/memory-layout, facts-in-template | a byte tile handed to a helper (`layout_of(get<Table>(), z)`), offset by arithmetic, or its pointer held by a name and offset by a run-time amount (`room + g.table_at[ring]`) or handed to a function of the file that does, unless a comment block beside the kernel declares the tile (`// RUN-TIME TILE <Tag>: TENANTS ...; DECIDED BY ...; NOT COMPILE TIME BECAUSE ...`); a declaration that lacks a part, names no byte tile of its file or names a tile no longer carved at run time is refused as stale |
+| `literal_in_comparison` | kernels/facts-in-template | a number of 64 or more inline in an `==`/`!=`/`<=`/`>=` or a `static_assert` naming a size or constant, unless `FIXED <why>` is stated above |
+| `table_by_card` | kernels/facts-in-template | a fact chosen by a comparison of the compute capability (`window_of_cc`, a Hopper fork) |
+| `shipped_arm_keeps_local_memory` | kernels/linting, kernels/registers | a shipped arm's allowance (`allow(...)` in its kernel's `kernel_checks`) of `stack_memory`, `register_spill` or `local_memory_used` (a stamped arm's, selected on the stamp level, is a measurement's) |
+| `applies_to_reaches` | the rules' and specs' `applies-to` | a kernel's seam outside `interface/seam-refuses`, a kernel file outside every `kernels/*` spec, a `*_stamps.cuh` outside `measurement/stamps`, a window-keyed family's `arms.bzl` outside `kernels/window` |
 
 The drift guards' two rules beside them (`switch_keeps_its_layers`: the count assert, exhaustiveness, refusal and trap in `arm_switch` and `uniform_switch`;
 `every_family_dispatches_through_its_set`: the seam of each declared family calls `arm_switch` over its set) are at zero.
@@ -253,22 +251,22 @@ The drift guards' two rules beside them (`switch_keeps_its_layers`: the count as
 
 **`ast_grep_gate.py`** scopes `ast-grep scan --config sgconfig.yml` to `csrc/`: a bare scan defaults to the whole repo
 and re-fires every rule's must-fire fixture under `tools/lint/fixtures/` as a gating error. Each rule's `message` names
-its standards section and incident; `--test-fixtures` is the separate self-test that each rule still fires on its own
+the rule or guide it enforces; `--test-fixtures` is the separate self-test that each rule still fires on its own
 fixture.
 
-**`lint_standards.py`** carries what ast-grep cannot express: the unroll discipline (§6: a dynamic-bound loop in device
+**`lint_standards.py`** carries what ast-grep cannot express: the unroll discipline (a dynamic-bound loop in device
 code carries `#pragma unroll 1`, scoped to `__global__`/`__device__` bodies by brace counting), the torch include as a
 text belt to the ast-grep rule, a CTA or grid barrier inside a declared barrier-free region (`__syncwarp` is intra-warp
 and excluded), a committed doc or script wrapping a command in an external `flock` on the GPU lock path (scoped
-to `docs/`, `measure/`, `tools/`, `CLAUDE.md` and `README.md`, the standards among them), the
+to `docs/`, `measure/`, `tools/`, `CLAUDE.md` and `README.md`), the
 file-reading checks
 (`check_vendored_pin`, a function of the
 tree's files, never of an imported `fsla`), `check_facts_reader_confined` (no file under `csrc/` outside `csrc/fsla/src/common/plan/` names
-`Reader`, the planner's accessor of the facts: [`../common/plan/planner.md#the-reader`](../../specs/interface/descriptors.md)), and
-`check_repo_portability` (§17): every tracked file scanned for an absolute home-directory path, a citation of an
+`Reader`, the planner's accessor of the facts: [`docs/specs/interface/descriptors.md`](../../specs/interface/descriptors.md)), and
+`check_repo_portability`: every tracked file scanned for an absolute home-directory path, a citation of an
 out-of-repo journal by path, a real worktree path or a session's scratch path, with no allowlist (its own source is
-excluded by name, because its patterns spell what they catch). Every finding prints its section, `file:line` and the
-incident.
+excluded by name, because its patterns spell what they catch). Every finding prints the rule, `file:line` and the
+reason.
 
 <a id="compile-commands"></a>**The compile database.** `bazel build //:compile_commands` makes `compile_commands.json`
 under `.bazel/bin` for an editor, which the tracked `.clangd` names (`CompilationDatabase: .bazel/bin`): each unit's
