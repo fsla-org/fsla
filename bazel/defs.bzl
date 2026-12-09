@@ -3,9 +3,9 @@
 (`headers.bzl`), the library with its static manifest and captured verdicts (`extension.bzl`, docs/guides/build-graph.md#compile), a
 kernel's compiled-code check and a library verdict's test (`checks.bzl`, docs/guides/build-graph.md#gates), the wheels
 (`wheels.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
-and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers, the timing
+and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers and the comparisons, the timing
 entries and sessions, the instruments and the records' stores, docs/guides/measurement.md). The CUDA rule (`cuda.bzl`), the arm
-families (`arms.bzl`), the floor (`floor.bzl`), a kernel's measurements (`measurements.bzl`) and its checks (`checks.bzl`) are their own
+families (`arms.bzl`), the floor (`floor.bzl`), a kernel's measurements (`measurements.bzl`), its checks (`checks.bzl`) and its oracle (`oracle.bzl`) are their own
 files beside this one."""
 
 load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
@@ -28,8 +28,10 @@ load("//bazel/private:wheel_files.bzl", _wheel_files = "wheel_files")
 load("//bazel/private:wheels.bzl", _fsla_wheels = "fsla_wheels")
 load(
     "//bazel/private:wrappers.bzl",
+    _arm = "arm",
     _checkout_test = "checkout_test",
     _committed_file = "committed_file",
+    _comparison = "comparison",
     _device_sanitize = "device_sanitize",
     _diff_side = "diff_side",
     _graph_only_test = "graph_only_test",
@@ -77,7 +79,9 @@ distributed_library = _distributed_library
 variant_library = _variant_library
 VARIANT_SWITCHES = _VARIANT_SWITCHES
 
+arm = _arm
 checkout_test = _checkout_test
+comparison = _comparison
 device_sanitize = _device_sanitize
 diff_side = _diff_side
 graph_only_test = _graph_only_test
