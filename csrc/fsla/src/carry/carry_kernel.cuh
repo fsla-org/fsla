@@ -175,6 +175,7 @@ struct Tables;
 struct Lists;
 struct Image;
 struct Factors;
+struct Blocks;
 struct Slots;
 
 //: a row of a ring's table
@@ -190,10 +191,17 @@ struct alignas(128) TokenList {
   std::uint32_t dead[kLanes];
 };
 
-//: THE FOLDS' FACTORS (docs/specs/kernels/carry.md#expansion-form): a table a fold warp, its slot's 64 tokens' factors in the order a step's
-//: thread loads its four in, and a table of zeros no warp writes, which a thread whose rows are no leaf of its tile loads from
+//: THE FOLDS' FACTORS (docs/specs/kernels/carry.md#expansion-form): a table a fold warp, and a table of zeros no warp writes
 inline constexpr int kFactorTables = 2 * kGroupWarps + 1, kZeroFactors = 2 * kGroupWarps;
 inline constexpr int kTableBytes = kSlotTokens * 4;
+
+//: THE FOLDS' BLOCKS' TABLES (docs/specs/kernels/carry.md#fold-graph): a table a fold warp, a row a block of its accumulators
+struct alignas(16) BlockRow {
+  std::uint32_t at[4];
+};
+
+//: FIXED by the fold's 128 accumulators a thread at the narrowest share: the most blocks a fold holds
+inline constexpr int kMostBlocks = 8;
 
 //: RUN-TIME TILE Slots: TENANTS the rings' slots, a ring after a ring, each slot its value lines, routing planes, scales and word;
 //: DECIDED BY the plan's tiles a side (the routing planes a token) and the bytes the fixed tiles leave, which set a slot's size and a ring's depth;
@@ -203,11 +211,12 @@ using CarrySmem =
     SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 3>,
                Fixed<Tables, TableRow, kRings * kRingTiles>,
                Fixed<Lists, TokenList<WINDOW>, kRings>, Fixed<Image, std::uint16_t, 2 * 128 * 128>,
-               Fixed<Factors, float, kFactorTables * kSlotTokens>, Rest<Slots, unsigned char>>;
+               Fixed<Factors, float, kFactorTables * kSlotTokens>,
+               Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>, Rest<Slots, unsigned char>>;
 
 //: THE TILES' PLACES, every thread's alike: the fixed tiles' first elements and the slots' tile
 struct Shared {
-  SmemAddr bars, tables, lists, factors, slots;
+  SmemAddr bars, tables, lists, factors, blocks, slots;
 };
 
 //: A ROLE'S HELD PLACES: each tile's address a value of the role's own registers, formed once behind its register count -- an address left a
@@ -217,7 +226,8 @@ __device__ __forceinline__ SmemAddr held(SmemAddr at) {
 }
 
 __device__ __forceinline__ Shared held(const Shared& s) {
-  return Shared{held(s.bars), held(s.tables), held(s.lists), held(s.factors), held(s.slots)};
+  return Shared{held(s.bars),    held(s.tables), held(s.lists),
+                held(s.factors), held(s.blocks), held(s.slots)};
 }
 
 //: a ring's side: the write side's rings first
@@ -1025,9 +1035,8 @@ struct FoldState {
 //: FIXED by the step's batch load: a warp's 16 rows of a block are 16 digits of one level, a line of its bytes
 inline constexpr int kWarpRowsBits = 4;
 
-//: WHERE A LEVEL'S DIGIT IS IN A TILE'S PLACE (docs/specs/kernels/carry.md#fold-rows): the BATCH level's bits the lowest -- the last level
-//: that holds a warp's 16 rows (16 digits of it in the tile, or the whole of a tile under 16 leaves), along which a step's rows' bytes are
-//: loaded in a batch -- and the others' above it, the last level's the lowest of them
+//: WHERE A LEVEL'S DIGIT IS IN A TILE'S PLACE (docs/specs/kernels/carry.md#fold-rows): the batch level's bits the lowest -- the last level
+//: that holds a warp's 16 rows --, the others' above it, the last level's the lowest of them
 template <int LEVELS>
 struct TileFields {
   int at[LEVELS];
@@ -1099,10 +1108,8 @@ __device__ __forceinline__ int line_shift(const Tiles<LEVELS>& t, int batch, int
   return shift;
 }
 
-//: A FOLD THREAD'S ROWS, all it holds of where its leaves are: a leaf's bits are disjoint fields of its block and of its row in the block, so a
-//: block's leaves are the block's first leaf (`block`, the warp's) with one of the thread's two rows' bits (`mine`). A THREAD'S TWO ROWS ARE THE
-//: TWO DIGITS OF ITS WARP'S LINE ITS BATCH LOAD HANDS IT (docs/specs/kernels/carry.md#fold-rows): digits `2 (lane / 4)` and the next of the
-//: line's 16, a tile's place less the tile's first digit's place in the line; a row that is no leaf of its tile is `kNoRow`.
+//: A FOLD THREAD'S ROWS (docs/specs/kernels/carry.md#fold-rows): a block's leaves are the block's first leaf (`block`, the warp's) with one of
+//: the thread's two rows' bits (`mine`), its warp's line's digits `2 (lane / 4)` and the next; a row that is no leaf of its tile is `kNoRow`.
 //: FIXED by a leaf's bits (a state is at most 2^32 leaves less one): every bit set is no leaf's
 inline constexpr std::uint32_t kNoRow = 0xFFFFFFFFu;
 
@@ -1114,8 +1121,7 @@ struct FoldRows {
   int blocks;
 };
 
-//: the place in a block of the first of the two rows of column `column` (`lane / 4`) of warp `warp` of a fold whose tile has `rows` rows a
-//: block and starts `shift` digits into its line; negative or past `rows` where the thread's rows are no leaf of the tile
+//: the place in a block of the first of a thread's two rows; negative or past the tile's rows where they are no leaf of it
 __device__ __forceinline__ int row_place(int warp, int column, int shift) {
   return warp * (1 << kWarpRowsBits) + 2 * column - shift;
 }
@@ -1410,10 +1416,8 @@ inline constexpr float kWhole = 8388608.0f;
 //: FIXED by the byte permute's selector: the low byte one of a word's four (add its place), the bytes above it 2^23's (`kWholeBits`) upper three
 inline constexpr std::uint32_t kByteUnderWhole = 0x7650u;
 
-//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/specs/kernels/carry.md#expansion-form), a lane two tokens that are neighbours
-//: (their lines at `rest`, a level the warp's rows share each, and their scales at `scales`): a token's levels' scales' product by the digits'
-//: unit and by its bytes on the shared levels -- two multiplied as integers (under 2^16, so `2^23 +` them is one float's bits) and taken by one
-//: fused multiply-add, a third multiplied in --, put where a step's thread loads its four tokens' in one load
+//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/specs/kernels/carry.md#expansion-form), a lane two neighbouring tokens (their
+//: lines at `rest`, their scales at `scales`), put where a step's thread loads its four tokens' in one load
 template <int LEVELS>
 __device__ __forceinline__ void token_factors(SmemAddr put,
                                               const SmemAddr (&rest)[LEVELS > 1 ? LEVELS - 1 : 1],
@@ -1451,32 +1455,55 @@ __device__ __forceinline__ void token_factors(SmemAddr put,
   ops::store_shared_f32x2(put, factor[0], factor[1]);
 }
 
-//: a fold's facts read out of their words again: what the compiler formed from the earlier read is not held across this one
-template <int LEVELS>
-__device__ __forceinline__ FoldFacts<LEVELS> read_again(const FoldFacts<LEVELS>& f) {
-  FoldFacts<LEVELS> again{};
-  again.call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.call)));
-  again.head = f.head;
-  static_for<LEVELS>([&](auto l) {
-    again.level[l] = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.level[l])));
+//: A FOLD WARP'S BLOCKS' TABLE, written once a call, a lane a block (docs/specs/kernels/carry.md#fold-graph): a level's line's place in a slot
+//: of the block's tile, the warp's 16 rows' (a warp past the tile's rows takes the first's lines: its threads' factors are the zeros)
+template <int LEVELS, int SHARE>
+__device__ __forceinline__ void fold_table(const Tiles<LEVELS>& t, const FoldFacts<LEVELS>& f,
+                                           int lane, SmemAddr table) {
+  const std::uint32_t call = f.call;
+  const SlotParts parts = slot_parts<LEVELS, SHARE>(kPlanWrite, call_word::lines(call));
+  const int held_bits = call_word::held(call), fold = call_word::fold(call);
+  const int warp_rows = call_word::warp(call) << kWarpRowsBits;
+  const int rows_at = warp_rows < call_word::rows(call) ? warp_rows : 0;
+  const int in_box = box_tile(t, lane >> held_bits, fold);
+  const int in_tile =
+      (((call_word::split(call) ? fold << held_bits : 0) + (lane & ((1 << held_bits) - 1)))
+       << kBlockLeavesBits)
+      + rows_at;
+  std::uint32_t at[4] = {0u, 0u, 0u, 0u};
+  static_for<LEVELS - 1>([&](auto l) {
+    const std::uint32_t w = f.level[l];
+    const int digits = (1 << level_word::field(w, level_word::kDigits)) - 1;
+    const int first =
+        ((level_word::first(w) + ((in_box >> level_word::field(w, level_word::kStride)) & digits))
+         << level_word::field(w, level_word::kBits))
+        & (kLineBytes - 1);
+    at[decltype(l)::value] = static_cast<std::uint32_t>(parts.routing_at + level_word::plane(w)
+                                                        + plane_place(w, in_tile) + first);
   });
-  return again;
+  const std::uint32_t along = f.level[LEVELS - 1];
+  at[3] = static_cast<std::uint32_t>(parts.routing_at + level_word::plane(along)
+                                     + plane_place(along, in_tile));
+  if (lane < kFoldBlocks<SHARE>) {
+    ops::store_shared_vec16(table + static_cast<SmemAddr>(lane * sizeof(BlockRow)),
+                            make_uint4(at[0], at[1], at[2], at[3]));
+  }
 }
 
-//: FIXED by the fold's register line: the depths at which a window holds what follows from its facts
-template <int LEVELS>
-inline constexpr bool kFactsHeld = LEVELS <= 2;
+//: a fold warp's table in the blocks' tile
+__device__ __forceinline__ SmemAddr fold_table_at(SmemAddr blocks, std::uint32_t call) {
+  return blocks
+         + static_cast<SmemAddr>((call_word::fold(call) * kGroupWarps + call_word::warp(call))
+                                 * kMostBlocks * sizeof(BlockRow));
+}
 
-//: a slot's facts in one value (`fold_steps`): its tile among the box's and in its ring's order, its steps, whether it ends its window
+//: a slot's facts in one value (`fold_steps`): its tile in its ring's order, its steps, whether it ends its window
 namespace slot_word {
-inline constexpr int kTile = 12, kSteps = 24, kEnds = 28;
+inline constexpr int kSteps = 24, kEnds = 28;
 }
 
-//: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/specs/kernels/carry.md#fold-graph): a step's loads -- its rows' bytes on the
-//: batch level, one batch load (the thread's two rows' of its four tokens, a pair of tokens a word), and its four tokens' factors, one load --,
-//: its coefficients (`2^23 + byte` by one permute, times the factor by one fused multiply-add) in 4 words of the step's layout, B the slot's
-//: value lines; the operand words two buffers, one written only behind the step that last read it; the mass under the step; the block's stage
-//: closed on every path out.
+//: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/specs/kernels/carry.md#fold-graph): a step's two loads, its coefficients in 4
+//: words of the step's layout, B the slot's value lines; the operand words two buffers; the mass under the step; the stage closed on every path
 template <int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], float (&mass)[2],
                                            std::uint32_t (&operand)[2][4], SmemAddr values,
@@ -1534,22 +1561,19 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>], 
   });
 }
 
-//: A FOLD'S WINDOWS (docs/specs/kernels/carry.md): its ring's slots in turn until one ends the window, each slot's tile's blocks stepped --
-//: block `b` of the fold's accumulators is tile `b >> held` of its ring, a block's steps under a branch the warp shares -- and the slot
-//: released behind its last step by every warp of the fold (a ring of one slot is served: a slot is released before the next is waited
-//: for); the accumulators are read behind the last. EVERY FACT IS READ OUT OF ITS WORD A SLOT: none is the call's to hold beside the words.
+//: A FOLD'S WINDOWS (docs/specs/kernels/carry.md#fold-graph): its ring's slots in turn until one ends the window, each slot's tile's blocks
+//: stepped under a branch the warp shares and the slot released behind its last step by every warp of the fold
 template <int LEVELS, int SHARE, int STAMP>
 __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS>& f, int lane,
                                            SmemAddr bars, SmemAddr slots, SmemAddr factors,
-                                           FoldState<SHARE>& s, Stamps<STAMP>& stamps) {
-  //: THE THREAD'S OWN, each a register for the call: its line of a step's matrix rows; the first of its two tokens of a slot's 64, whose
-  //: factors it forms (step `lane / 8`'s, the pair a step's thread `lane % 8 / 2` loads, the second eight's where the lane is odd), as a line;
-  //: where it puts them; and where it loads its step's four -- its warp's table, or the zeros where its rows are no leaf of its tile
+                                           SmemAddr blocks, FoldState<SHARE>& s,
+                                           Stamps<STAMP>& stamps) {
+  //: THE THREAD'S OWN for the call: its line of a step's matrix rows, its two tokens' lines, where it puts their factors and loads its four
   const int row_at = lane % 16 * kLineBytes;
   const int tokens_at = (lane / 8 * kStepTokens + lane % 2 * 8 + lane % 8 / 2 * 2) * kLineBytes;
+  const std::uint32_t call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.call)));
   SmemAddr put, mine;
   {
-    const std::uint32_t call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(f.call)));
     const int warp = call_word::warp(call);
     const SmemAddr table =
         factors + static_cast<SmemAddr>((call_word::fold(call) * kGroupWarps + warp) * kTableBytes);
@@ -1559,6 +1583,16 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
     mine = (leaf ? table : factors + static_cast<SmemAddr>(kZeroFactors * kTableBytes))
            + static_cast<SmemAddr>(lane % 4 * 16);
   }
+  //: THE WARP'S OWN for the call: its ring's first slot and edges, a slot's size and parts' places, its blocks' table
+  const SlotParts parts = slot_parts<LEVELS, SHARE>(kPlanWrite, call_word::lines(call));
+  const int depth = call_word::depth(call), held_bits = call_word::held(call);
+  const int ring = call_word::split(call) ? 0 : call_word::fold(call);
+  const SmemAddr first = warp_held(slots + static_cast<SmemAddr>(ring * depth * parts.bytes));
+  const SmemAddr edges = warp_held(full_edge(bars, ring, 0));
+  const SmemAddr table = warp_held(fold_table_at(blocks, call));
+  const int slot_bytes = ops::warp_uniform(parts.bytes);
+  const int word_at = ops::warp_uniform(parts.word_at);
+  const int scales_at = ops::warp_uniform(parts.scales_at);
   Place place{0, 0};
 
 #pragma unroll 1
@@ -1566,77 +1600,48 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
     const bool stamped = stamped_window(window, a.windows);
     phase<STAMP>(stamps, sites::kRest, !stamped && stamped_window(window - 1, a.windows));
     bool ended = false;
-    //: THE FACTS ARE HELD A WINDOW WHERE THE FOLD'S LINE HOLDS THEM (docs/guides/registers.md): read out of their words once a
-    //: window at depth 1 and 2, once a slot at 3 and 4, where what follows from them does not fit beside the accumulators
-    const FoldFacts<LEVELS> window_facts = kFactsHeld<LEVELS> ? read_again(f) : f;
 #pragma unroll 1
     while (!ended) {
-      const FoldFacts<LEVELS> now = kFactsHeld<LEVELS> ? window_facts : read_again(f);
-      const std::uint32_t call = now.call;
-      const SlotParts parts = slot_parts<LEVELS, SHARE>(kPlanWrite, call_word::lines(call));
-      const int held_bits = call_word::held(call), fold = call_word::fold(call);
-      const int ring = call_word::split(call) ? 0 : fold;
+      const SmemAddr edge = edges + static_cast<SmemAddr>(place.slot * 2 * sizeof(std::uint64_t));
       phase<STAMP>(stamps, sites::kFull, stamped);
-      ops::mbar_wait_suspended(full_edge(bars, ring, place.slot), place.round & 1);
+      ops::mbar_wait_suspended(edge, place.round & 1);
       phase<STAMP>(stamps, sites::kTake, stamped);
-      const SmemAddr slot =
-          slots + static_cast<SmemAddr>((ring * call_word::depth(call) + place.slot) * parts.bytes);
-      const SmemAddr word = slot + static_cast<SmemAddr>(parts.word_at);
+      const SmemAddr slot = first + static_cast<SmemAddr>(place.slot * slot_bytes);
       //: the slot's word, one load, its facts one value the warp shares (`slot_word`)
-      const uint4 read = ops::load_shared_v4(word);
+      const uint4 read = ops::load_shared_v4(slot + static_cast<SmemAddr>(word_at));
       const std::uint32_t facts = static_cast<std::uint32_t>(ops::warp_uniform(
-          static_cast<int>(read.y | read.w << slot_word::kTile
-                           | (read.x + (kStepTokens - 1)) / kStepTokens << slot_word::kSteps
+          static_cast<int>(read.w | (read.x + (kStepTokens - 1)) / kStepTokens << slot_word::kSteps
                            | ((read.z & kWindowEnds) != 0u ? 1u : 0u) << slot_word::kEnds)));
-      const int in_box = static_cast<int>(facts & ((1u << slot_word::kTile) - 1u));
-      const int tile =
-          static_cast<int>(facts >> slot_word::kTile & ((1u << slot_word::kTile) - 1u));
+      const int tile = static_cast<int>(facts & ((1u << slot_word::kSteps) - 1u));
       const int steps = static_cast<int>(facts >> slot_word::kSteps & 7u);
       const SmemAddr scales =
-          slot
-          + static_cast<SmemAddr>(parts.scales_at
-                                  + tokens_at / (kLineBytes / kScaleStride<LEVELS>));
+          slot + static_cast<SmemAddr>(scales_at + tokens_at / (kLineBytes / kScaleStride<LEVELS>));
       const std::uint32_t none = steps > 0 ? 0u : ~0u;
-      //: the warp's 16 rows' place in a block; a warp past the tile's rows reads the first's lines (its threads' factors are the zeros)
-      const int warp_rows = call_word::warp(call) << kWarpRowsBits;
-      const int rows_at = warp_rows < call_word::rows(call) ? warp_rows : 0;
 
       static_for<kFoldBlocks<SHARE>>([&](auto b) {
         constexpr int kBlock = decltype(b)::value;
         //: the block's place among the tile's blocks this fold holds, from the slot's tile: under their count where the block is the tile's
         const int held = kBlock - (tile << held_bits);
         if ((static_cast<std::uint32_t>(held) | none) < (1u << held_bits)) {
-          const int in_tile =
-              (((call_word::split(call) ? fold << held_bits : 0) + held) << kBlockLeavesBits)
-              + rows_at;
-          //: a level the warp's rows share: its byte's line at the lane's first token (a level whose tile is under a line's digits: the
-          //: tile's first digit's place in its line)
+          //: the block's lines in the slot (`fold_table`): a level the warp's rows share at the lane's first token, the batch level at
+          //: the lane's line of a step's matrix rows
+          const uint4 row =
+              ops::load_shared_v4(table + static_cast<SmemAddr>(kBlock * sizeof(BlockRow)));
+          const std::uint32_t at[3] = {row.x, row.y, row.z};
           SmemAddr rest[LEVELS > 1 ? LEVELS - 1 : 1];
           static_for<LEVELS - 1>([&](auto l) {
-            const std::uint32_t w = now.level[l];
-            const int digits = (1 << level_word::field(w, level_word::kDigits)) - 1;
-            const int first = ((level_word::first(w)
-                                + ((in_box >> level_word::field(w, level_word::kStride)) & digits))
-                               << level_word::field(w, level_word::kBits))
-                              & (kLineBytes - 1);
-            rest[l] = slot
-                      + static_cast<SmemAddr>(parts.routing_at + level_word::plane(w)
-                                              + plane_place(w, in_tile) + first + tokens_at);
+            rest[l] = slot + at[decltype(l)::value] + static_cast<SmemAddr>(tokens_at);
           });
-          //: the batch level: the warp's 16 digits' plane, a token a line, the lane's line of a step's matrix rows
-          const std::uint32_t along = now.level[LEVELS - 1];
-          const SmemAddr lines = slot
-                                 + static_cast<SmemAddr>(parts.routing_at + level_word::plane(along)
-                                                         + plane_place(along, in_tile) + row_at);
+          const SmemAddr lines = slot + row.w + static_cast<SmemAddr>(row_at);
           token_factors<LEVELS>(put, rest, scales, a.unit);
           std::uint32_t operand[2][4];
           fold_block<SHARE, 0>(s.value[b], s.mass[b], operand, slot, lines, mine, steps);
         }
       });
 
-      ops::mbar_arrive(empty_edge(bars, ring, place.slot));
+      ops::mbar_arrive(edge + static_cast<SmemAddr>(sizeof(std::uint64_t)));
       ended = (facts >> slot_word::kEnds & 1u) != 0u;
-      place = next(place, call_word::depth(call));
+      place = next(place, depth);
     }
   }
   static_for<kFoldBlocks<SHARE>>([&](auto b) {
@@ -1726,10 +1731,10 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   unsigned char* const tile = Smem::template get<Slots>();
   const int skew = static_cast<int>((0u - ops::smem_addr(tile)) & (kValueGroup<SHARE> - 1));
   unsigned char* const room = tile + skew;
-  const Shared shared{ops::smem_addr(Smem::template get<Bars>()),
-                      ops::smem_addr(Smem::template get<Tables>()),
-                      ops::smem_addr(Smem::template get<Lists>()),
-                      ops::smem_addr(Smem::template get<Factors>()), ops::smem_addr(room)};
+  const Shared shared{
+      ops::smem_addr(Smem::template get<Bars>()),   ops::smem_addr(Smem::template get<Tables>()),
+      ops::smem_addr(Smem::template get<Lists>()),  ops::smem_addr(Smem::template get<Factors>()),
+      ops::smem_addr(Smem::template get<Blocks>()), ops::smem_addr(room)};
   const SmemAddr bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>) - skew;
   //: a ring of one slot is served (docs/specs/kernels/carry.md#shared-memory), so every plan fits: its tiles are within these
@@ -1814,6 +1819,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
           fold_rows<LEVELS, SHARE>(a, tiles, here.split, fold, warp % kGroupWarps, lane / 4);
       //: one, a trip count the compiler cannot see and the warp shares: each row of the state's load and store is a block of its own
       const int trip = ops::warp_uniform(ops::once(true));
+      fold_table<LEVELS, SHARE>(tiles, facts, lane,
+                                fold_table_at(warp_held(shared.blocks), facts.call));
       FoldState<SHARE> state;
       phase<STAMP>(stamps, sites::kEntry, true);
       fold_entry<LEVELS, SHARE>(a, rows, facts.head, call_word::slice(facts.call), lane, trip,
@@ -1822,7 +1829,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
       const int again = ops::bit_count(ops::lanes_below());
       phase<STAMP>(stamps, sites::kHead, true);
       fold_steps<LEVELS, SHARE, STAMP>(a, facts, again, warp_held(bars), warp_held(shared.slots),
-                                       warp_held(shared.factors), state, stamps);
+                                       warp_held(shared.factors), warp_held(shared.blocks), state,
+                                       stamps);
       phase<STAMP>(stamps, sites::kExit, true);
       fold_exit<LEVELS, SHARE>(
           a, rows, facts.head,
