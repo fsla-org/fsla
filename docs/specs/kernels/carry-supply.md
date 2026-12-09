@@ -11,7 +11,9 @@ inputs -- from the bundle's planes and the planning launch's range words. THE SU
 bookkeeping: the range words ANDed a tile -- <a id="range-words"></a>a (tile, read head)'s words loaded straight into the supply warp's
 registers a batch ahead of its list, never staged in shared memory --, the live tokens compacted into each (tile, window)'s list -- <a id="list-unit"></a>A (TILE, READ HEAD) OF A WINDOW IS THE LIST'S UNIT AND TWO UNITS ARE A BATCH: a level of a batch's work (the words' AND, the lanes' running counts, the tokens' stores) is one loop across its units, so no unit's chain waits behind the other's ([a loop a level](../../guides/ilp.md#a-loop-a-level)) -- and EVERY
 ASYNCHRONOUS COPY, each step's operands landed in list order into ring slots: the value lines (the fold's B) and <a id="raw-bytes"></a>the RAW
-routing bytes (both sides' A) and the write side's scales, staged once in shared memory, which the consumers' warps read and expand there.
+routing bytes (both sides' A) and the write side's scales, staged once in shared memory, which the consumers' warps read and expand there
+(a write slot's scales TOKEN-MAJOR -- a token's levels' scales side by side, 4, 8 or 16 bytes a token -- so a step's thread reads its
+tokens' in wide loads).
 It builds no coefficient and holds no accumulator; no expanded coefficient touches shared memory. THE CONSUMERS HOLD NO
 LIST STATE: each takes its slots in order, each slot's WORD beside its copies -- its listed count (the pads' places zero
 bytes), its tile named both ways (its place among the box's tiles and its place in its ring's order), whether it is its tile's

@@ -37,6 +37,16 @@ tail; carry CTAs meet only at the output's adds. A CTA loads its box from the st
 wrote at exit; where the state is under the folds' accumulators' leaves (a box of 256 leaves, a fold tile under a block's 64) the
 blocks and rows it does not fill load, step and store nothing. The window is the card's, global to every CTA.
 
+<a id="fold-graph"></a>A FOLD'S SLOT, ITS GRAPH: the slot landed (its full edge); its word read, one load, its facts one value the warp
+shares (its tile both ways, its steps -- its listed tokens' sixteens --, whether it ends the window); a block of the slot's tile
+placed (a level's byte lines' addresses, the scales'); a step's loads -- a byte a level both of a thread's rows share, a byte a
+row on the level that tells them apart (ordered last at the call), and its tokens' scales, token-major, two tokens a load at
+depth 1 and 2 and a token a load at 3 and 4 --; its factors, products and packed words; the step issued; the rows' mass from
+the step's rounded words UNDER the step; the block's stage closed (a step left open across the blocks' branches or the
+slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
+issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
+loads' registers are not the fold's to hold at its line.
+
 A WINDOW: (1) each fold warpgroup publishes its half of the state as of the window's start, bf16, in the readout's loop
 order, behind the readout's read of the window before (the IMAGE, the readout's B); (2) the readout takes a read tile at
 a time ([readout](carry-readout.md)); (3) the fold takes a fold tile at a time, its slots in order as the supply lands
@@ -154,3 +164,6 @@ writing anything else so we know what we are working with"; (2026-12-02) on the 
 adjust if needed"; on the expansion, "i dont mind D > 2 having a different expansion algorithm as long as the D=2 is
 actually better than the generic one in a meaningful way to justify the maintenance overhead"; (2026-12-02) on the
 oracle's rule, derived values taken as ruled: "just take my preapproval here, ill ask about them later if i care".
+
+Blake (2026-12-09), on the fold's slot as a graph (the word one load, the scales token-major, the mass under the step, the den
+the fragment sum, the state's load and store kept): "all lgtm plus other stff you said".

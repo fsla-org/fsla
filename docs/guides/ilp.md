@@ -128,6 +128,54 @@ ptxas schedules by its own model and folds levels back together: a level's first
 before it by a data dependency (`ops::after_formed`, `ops::after_values`), never by source order alone
 ([above](#held-operands)). The decide and burst tiers below are this rule for a phase that issues MMAs.
 
+## <a id="do-and-dont"></a>Do and don't
+
+A CHAIN AN ITEM against A LOOP A LEVEL. Each item's load, product and store one after another makes every link wait out
+the one before it; the levels as loops make every instruction of a burst ready when it issues.
+
+```cpp
+// don't: an item's whole chain, item by item
+for (int i = 0; i < n; ++i) {
+  const auto index = load(list + i);
+  const auto address = base + index * stride;
+  copy(slot + i, address);
+}
+// do: a level a loop over the batch
+static_for<N>([&](auto i) { index[i] = load(list + i); });
+static_for<N>([&](auto i) { address[i] = base + index[i] * stride; });
+static_for<N>([&](auto i) { copy(slot + i, address[i]); });
+```
+
+A WAIT RIGHT BEHIND ITS ISSUE against WORK UNDER THE STEP. What does not depend on a step's result is placed between its
+issue and its wait.
+
+```cpp
+// don't: the step waited at once, then work that never needed it
+issue_step(accumulators, operand);
+wait_steps();
+mass += sum_of(operand);
+// do: the same work under the step
+issue_step(accumulators, operand);
+mass += sum_of(operand);
+wait_steps();
+```
+
+A STAGE START TO FINISH against THE NEXT STAGE'S LOADS UNDER THIS ONE'S WORK. The next batch's first level depends on
+nothing of this batch.
+
+```cpp
+// don't: each batch loaded, worked and stored before the next is touched
+for (batch) { words = load(batch); work(words); store(batch); }
+// do: the next batch's loads asked under this batch's work
+auto next = load(first);
+for (batch) { const auto words = next; next = load(batch + 1); work(words); store(batch); }
+```
+
+WHAT THE TOOLCHAIN REFUSES: a tensor step left open across a join of branches (a branch a block of accumulators, a loop's
+back edge) is one the assembler serializes, so a step's stage closes before the join and the work that overlaps it is the
+work placed under it inside the branch. What a stage ahead holds in registers is counted before it is written
+([registers](registers.md)): a stage a role's line cannot hold is not staged.
+
 ## Decide coarsely, burst statically
 
 A phase that issues MMAs is split in the source into a DECIDE tier (everything data-dependent, run at a boundary into a
