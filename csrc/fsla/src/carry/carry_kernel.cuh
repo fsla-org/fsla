@@ -738,14 +738,11 @@ __device__ __forceinline__ void close_slot(SmemAddr facts, const Sources<LEVELS>
   const SmemAddr slot = slots + static_cast<SmemAddr>(ring_at)
                         + static_cast<SmemAddr>(place.slot) * fact(facts, fact_at::kSlotBytes);
   if (count > 0) {
-    //: a fold ring's routing lines and scales are its ring warp's own copies and its value lines the helper's; the readout's ring carries its
-    //: list and word alone, its routing lines the readout's own loads (docs/specs/kernels/carry-readout.md)
+    //: the slot's routing lines and the write side's scales are the ring warp's own copies; a fold ring's value lines are the helper's
     const std::uint32_t listed[2] = {
         ops::load_shared_u16(list + static_cast<SmemAddr>(lane * 2)),
         ops::load_shared_u16(list + static_cast<SmemAddr>((kLanes + lane) * 2))};
-    if constexpr (SIDE == kPlanWrite) {
-      issue_lines<SIDE, LEVELS, WINDOW>(facts, sources, row, slot, listed, count, lane, wide);
-    }
+    issue_lines<SIDE, LEVELS, WINDOW>(facts, sources, row, slot, listed, count, lane, wide);
     step<STAMP>(stamps, sites::kD6, stamped);
     //: @region supply.close.indices
     //: THE TOKENS' INDICES, 2 bytes a token: the readout's readers, and what the helper reads a slot's tokens from
@@ -954,65 +951,29 @@ __device__ inline void supply_helper(const Args& a, const Call& c, int lane, con
 }
 
 //: @region consumers
-//: THE READOUT'S OWN ROUTING LOADS of one slot, from the slot's listed readers (docs/specs/kernels/carry-readout.md): its sources at the slot's
-//: window formed from the ring's facts, its copies issued and waited. The stub's form: the readout proper issues them slots ahead of its steps.
-template <int LEVELS, int WINDOW>
-__device__ __forceinline__ void load_readers(const Call& c, const Shared& places, int ring,
-                                             SmemAddr slot, std::uint32_t window, int lane) {
-  const SmemAddr facts = places.facts + static_cast<SmemAddr>(ring * sizeof(FactBlock));
-  const SmemAddr word = slot + static_cast<SmemAddr>(c.read.word_at);
-  const int count = static_cast<int>(ops::load_shared_u32(word));
-  const std::uint32_t tile = ops::load_shared_u32(word + static_cast<SmemAddr>(4));
-  if (count == 0) return;
-  Sources<LEVELS> sources;
-  bool wide = false;
-  static_for<LEVELS>([&](auto l) {
-    const SmemAddr level = facts + static_cast<SmemAddr>(l * fact_at::kLevel);
-    sources.tile_bytes[l] = fact(level, fact_at::kTileBytes);
-    sources.rows[l] =
-        reinterpret_cast<const std::uint8_t*>(fact_wide(level, fact_at::kRows))
-        + static_cast<std::uint64_t>(window) * (WINDOW / kRowTokens) * sources.tile_bytes[l];
-    sources.scales[l] = nullptr;
-    wide = wide || fact(level, fact_at::kUnder) > 1u;
-  });
-  const SmemAddr index = slot + static_cast<SmemAddr>(c.read.index_at + lane * 2);
-  const std::uint32_t listed[2] = {ops::load_shared_u16(index),
-                                   ops::load_shared_u16(index + static_cast<SmemAddr>(kLanes * 2))};
-  const SmemAddr row =
-      places.tables + static_cast<SmemAddr>((ring * kRingTiles + tile) * kRowBytes);
-  issue_lines<kPlanRead, LEVELS, WINDOW>(facts, sources, row, slot, listed, count, lane, wide);
-  ops::stage_commit();
-  ops::stage_wait<0>();
-}
-
 //: A STUB CONSUMER'S TAKE OF A SLOT: the slot waited full, its word read, the slot copied out where the supply's test records it (`dump`, this consumer the
-//: ring's first; the readout's ring first loaded with its own routing lines there), and released. Returns the word's flags.
-template <int LEVELS, int WINDOW, int STAMP>
+//: ring's first), and released. Returns the word's flags.
+template <int STAMP>
 __device__ inline std::uint32_t take_slot(const Args& a, const Call& c, int ring, Place place,
-                                          std::uint32_t window, bool records, int cta,
-                                          std::int64_t& recorded, int lane, const Shared& places,
-                                          unsigned char* room, Stamps<STAMP>& stamps,
+                                          bool records, int cta, std::int64_t& recorded, int lane,
+                                          SmemAddr bars, unsigned char* room, Stamps<STAMP>& stamps,
                                           bool stamped) {
   //: the ring's slot and place, selected: a consumer's ring is the call's
   const bool writes = ring < kSideRings;
   const int slot_bytes = writes ? c.write.bytes : c.read.bytes,
             word_at = writes ? c.write.word_at : c.read.word_at;
-  const SmemAddr bars = places.bars;
   phase<STAMP>(stamps, sites::kFull, stamped);
   ops::mbar_wait_suspended(full_edge(bars, ring, place.slot), place.round & 1);
   phase<STAMP>(stamps, sites::kTake, stamped);
-  const int at = ring_place(c, ring) + place.slot * slot_bytes;
-  const unsigned char* slot = room + at;
-  const SmemAddr held_slot = places.slots + static_cast<SmemAddr>(at);
-  const std::uint32_t flags = ops::load_shared_u32(held_slot + static_cast<SmemAddr>(word_at + 8));
+  const unsigned char* slot = room + ring_place(c, ring) + place.slot * slot_bytes;
+  const std::uint32_t flags = ops::load_shared_u32(ops::smem_addr(slot + word_at + 8));
   if (records && a.dump != nullptr && recorded + slot_bytes <= a.dump_bytes) {
-    if (!writes) load_readers<LEVELS, WINDOW>(c, places, ring, held_slot, window, lane);
     std::uint8_t* to =
         a.dump + (static_cast<std::int64_t>(cta) * kRings + ring) * a.dump_bytes + recorded;
     const int lines = slot_bytes / kLineBytes;
 #pragma unroll 1
-    for (int at_line = 0; at_line < lines; at_line += kLanes) {
-      const int line = at_line + lane < lines ? at_line + lane : lines - 1;
+    for (int at = 0; at < lines; at += kLanes) {
+      const int line = at + lane < lines ? at + lane : lines - 1;
       ops::copy_shared_to_global_16b(to + line * kLineBytes, slot + line * kLineBytes);
     }
     recorded += slot_bytes;
@@ -1022,9 +983,9 @@ __device__ inline std::uint32_t take_slot(const Args& a, const Call& c, int ring
 }
 
 //: A STUB CONSUMER of one ring, a window at a time: its slots in turn until one ends the window
-template <int LEVELS, int WINDOW, int STAMP>
+template <int STAMP>
 __device__ inline void stub_consumer(const Args& a, const Call& c, int ring, bool records, int cta,
-                                     int lane, const Shared& places, unsigned char* room,
+                                     int lane, SmemAddr bars, unsigned char* room,
                                      Stamps<STAMP>& stamps) {
   Place place{0, 0};
   std::int64_t recorded = 0;
@@ -1035,9 +996,8 @@ __device__ inline void stub_consumer(const Args& a, const Call& c, int ring, boo
     bool ended = false;
 #pragma unroll 1
     while (!ended) {
-      const std::uint32_t flags = take_slot<LEVELS, WINDOW, STAMP>(
-          a, c, ring, place, static_cast<std::uint32_t>(window), records, cta, recorded, lane,
-          places, room, stamps, stamped);
+      const std::uint32_t flags = take_slot<STAMP>(a, c, ring, place, records, cta, recorded, lane,
+                                                   bars, room, stamps, stamped);
       place = next(place, c.depth);
       ended = (flags & kWindowEnds) != 0u;
     }
@@ -1115,8 +1075,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const CarryPlan mine = *reinterpret_cast<const CarryPlan*>(a.workspace + ops::opaque(0));
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     if (takes) {
-      stub_consumer<LEVELS, WINDOW, STAMP>(a, here, kSideRings, true, cta, lane, held(shared), room,
-                                           stamps);
+      stub_consumer<STAMP>(a, here, kSideRings, true, cta, lane, held(bars), room, stamps);
     }
   } else {
     ops::registers_up<kFoldRegisters<SHARE>>();
@@ -1125,8 +1084,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const CarryPlan mine = *reinterpret_cast<const CarryPlan*>(a.workspace + ops::opaque(0));
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     if (takes) {
-      stub_consumer<LEVELS, WINDOW, STAMP>(a, here, here.split ? 0 : fold, !here.split || fold == 0,
-                                           cta, lane, held(shared), room, stamps);
+      stub_consumer<STAMP>(a, here, here.split ? 0 : fold, !here.split || fold == 0, cta, lane,
+                           held(bars), room, stamps);
     }
   }
   if constexpr (STAMP > 0) {

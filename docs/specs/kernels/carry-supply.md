@@ -1,6 +1,6 @@
 ---
 id: kernels/carry-supply
-spec: A light supply of four warps holds the schedule: it ANDs the planning launch's range words a tile, compacts each (tile, window)'s live tokens, and issues the folds' asynchronous copies; the readout issues its own from the supply's list; there is no gather pass.
+spec: A light supply of four warps holds the schedule: it ANDs the planning launch's range words a tile, compacts each (tile, window)'s live tokens, and issues every asynchronous copy; there is no gather pass.
 applies-to:
   - "csrc/fsla/src/carry/**"
 ---
@@ -9,10 +9,9 @@ applies-to:
 A carry CTA makes everything it uses, on both sides -- its tiles' token lists, its value lines and its coefficients'
 inputs -- from the bundle's planes and the planning launch's range words. THE SUPPLY does only the major loop's
 bookkeeping: the range words ANDed a tile -- <a id="range-words"></a>a (tile, read head)'s words loaded straight into the supply warp's
-registers a unit ahead of its list, never staged in shared memory --, the live tokens compacted into each (tile, window)'s list -- <a id="list-unit"></a>ONE READ HEAD'S LIST AT A TIME, so a list buffer is a window's tokens whatever the call's read heads ([shared memory](carry.md#shared-memory)) -- and THE FOLDS'
-ASYNCHRONOUS COPIES, each step's operands landed in list order into ring slots: the value lines (the fold's B) and <a id="raw-bytes"></a>the write side's RAW
-routing bytes (the fold's A) and its scales, staged once in shared memory, which the folds' warps read and expand there. <a id="readout-lists"></a>THE READOUT'S RING CARRIES ITS LISTS
-AND WORDS ALONE: the readout issues its own routing loads from its slots' listed readers ([readout](carry-readout.md#own-loads)), and the supply's warps share the folds' loads.
+registers a unit ahead of its list, never staged in shared memory --, the live tokens compacted into each (tile, window)'s list -- <a id="list-unit"></a>ONE READ HEAD'S LIST AT A TIME, so a list buffer is a window's tokens whatever the call's read heads ([shared memory](carry.md#shared-memory)) -- and EVERY
+ASYNCHRONOUS COPY, each step's operands landed in list order into ring slots: the value lines (the fold's B) and <a id="raw-bytes"></a>the RAW
+routing bytes (both sides' A) and the write side's scales, staged once in shared memory, which the consumers' warps read and expand there.
 It builds no coefficient and holds no accumulator; no expanded coefficient touches shared memory. THE CONSUMERS HOLD NO
 LIST STATE: each takes its slots in order, each slot's WORD beside its copies -- its listed count (the pads' places zero
 bytes), its tile's place among the ring's tiles, whether it is its tile's last slot of the window and whether it ends the
@@ -33,9 +32,6 @@ conflict-free forms cost more instructions. A lane with no token left in a trip 
 lane, so no list store is predicated: a predicated store compiles to a branch and a join.
 
 ## Why
-
-Blake (2026-12-08), on who loads for the readout: "readout already needs to load the lists for its write back, so its not unreasoanble it just loads
-for itself, and the supply doesnt load for it, only for fold in a distributed manner"; "i think its worth trying this form".
 
 Blake (2026-11-25): "if we can drop the gather that would be great. If it is actually possible to do the in cta scatter
 loads for both sides it's ideal"; (2026-11-29) "Record your four design ideas as rulings", "ok"; (2026-11-26) "list as

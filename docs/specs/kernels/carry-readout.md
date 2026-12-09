@@ -17,10 +17,6 @@ coefficients are register A, the readers on M, expanded in the readout warpgroup
 into its coefficients. <a id="image-either-carve"></a>The state reaches the readout through the image, stored once a window, whether the two sides'
 carves differ or are equal; the image is never ringed (a snapshot at the window's top).
 
-<a id="own-loads"></a>THE READOUT'S ROUTING LOADS ARE ITS OWN: the supply lists a read tile's readers into the readout's ring and copies nothing
-for it; the readout, which reads that list for its output's adds, issues its readers' routing lines from it into the slot, ahead of the
-steps that expand them.
-
 <a id="scales"></a>THE SCALES: a write row's bytes are multiplied by the row's fp32 scale where its coefficient is formed. A read row's are
 not: the readout's sums leave the reader factor out ([operands](../interface/operands.md#reader-factor)), a read
 coefficient being its bytes times the digits' unit alone, and a reader at or past the slot's count (a pad the supply
@@ -45,9 +41,6 @@ saying we change readout to have image on B."; on the adds, "probably the first 
 fragment sum everywhere\" is ok to start with"; the intra's plane, "ok"; (2026-11-23) "the reason that coefficnets can
 afford to scatter is because we already need to load them into registers to expand them anyway"; (2026-11-11, 2026-11-13)
 the image whether the carves differ or are equal.
-
-Blake (2026-12-08), on its own loads: "readout already needs to load the lists for its write back, so its not unreasoanble it just loads for
-itself, and the supply doesnt load for it, only for fold in a distributed manner".
 
 Blake (2026-12-02), on the reader factor: "leave it out of the math for now i guess, in the future if we add non normalized we might need to change, but for now
 finre".

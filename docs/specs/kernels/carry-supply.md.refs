@@ -1,5 +1,4 @@
 {"python": "3.11"}
 {"pinned_at": "e826ae80f025", "reviewed": true, "sha256": "5789705a1982237c", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "52a703f0f220", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
-{"pinned_at": "fdf6a83b1aaa", "reviewed": true, "sha256": "ee55468583334276", "target": "docs/specs/kernels/carry-readout.md#own-loads"}
 {"pinned_at": "615735745975", "reviewed": true, "sha256": "0b2205ff1cdba676", "target": "docs/specs/kernels/carry.md#shared-memory"}

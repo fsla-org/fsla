@@ -42,7 +42,7 @@ lines into the box's accumulators. A slot is a tenant the copies write and the s
 barrier and its release edge the step's commit that last reads it. <a id="ring-depth"></a>A ring's depth is the stages its
 named tile holds of what the CTA's budget leaves after the image and the tables, never a literal
 ([pipelines](../../rules/kernels/pipelines.md#depth)). <a id="rings"></a>THE RINGS ARE A RING A CONSUMER, a supply warp each: the readout's one ring
-always, its slots its lists and words alone (the readout lands its own routing lines in them, [supply](carry-supply.md#readout-lists)); the folds' two rings where the fold tile is one M block (the warpgroups alternate the tiles), one ring both warpgroups read
+always; the folds' two rings where the fold tile is one M block (the warpgroups alternate the tiles), one ring both warpgroups read
 where it is two M blocks or more (the same list and value lines, landed once) -- a uniform switch a call on the plan's tile.
 <a id="shared-memory"></a>THE CTA'S SHARED MEMORY: the launch reserves the card's whole budget a CTA, and the kernel lays it out. Every
 tenant but the rings is a named tile of a fixed size the arm decides (its levels, its channel share, the window) at a constant offset:
