@@ -1654,6 +1654,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     const Shared places = held(shared);
     const int ring = warp - kSupplyWarp;
+    phase<STAMP>(stamps, sites::kHead, true);
     if (ring < write_rings(here)) {
       supply_ring<kPlanWrite, LEVELS, SHARE, WINDOW, STAMP>(a, mine, here, ring, lane, places,
                                                             stamps);
@@ -1668,6 +1669,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const CarryPlan mine = *reinterpret_cast<const CarryPlan*>(a.workspace + ops::opaque(0));
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     if (takes) {
+      phase<STAMP>(stamps, sites::kHead, true);
       stub_consumer<WINDOW, STAMP>(a, here, kSideRings, true, cta, lane, held(bars),
                                    held(shared.lists), room, stamps);
     }
@@ -1687,12 +1689,15 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
       //: one, a trip count the compiler cannot see and the warp shares: each row of the state's load and store is a block of its own
       const int trip = ops::warp_uniform(ops::once(true));
       FoldState<SHARE> state;
+      phase<STAMP>(stamps, sites::kEntry, true);
       fold_entry<LEVELS, SHARE>(a, rows, facts.head, call_word::slice(facts.call), lane, trip,
                                 formed(facts, rows), state);
       //: the lane read again from the hardware's own register: nothing of the thread's index is carried across the entry
       const int again = ops::bit_count(ops::lanes_below());
+      phase<STAMP>(stamps, sites::kHead, true);
       fold_steps<LEVELS, SHARE, STAMP>(a, facts, again, warp_held(bars), warp_held(shared.slots),
                                        state, stamps);
+      phase<STAMP>(stamps, sites::kExit, true);
       fold_exit<LEVELS, SHARE>(
           a, rows, facts.head,
           call_word::slice(static_cast<std::uint32_t>(ops::opaque(static_cast<int>(facts.call)))),
