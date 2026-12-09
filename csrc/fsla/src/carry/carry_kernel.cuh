@@ -467,46 +467,17 @@ __device__ __forceinline__ void load_words(const Args& a, const Sources<LEVELS>&
 }
 
 //: @region supply.close.values
-//: A TRIP OF `ROUNDS` ROUNDS OF THE VALUE LINES from round `r`: the rounds' tokens read, their sources formed, each in its own registers, before the
-//: first copy of each four (no copy's source is rewritten behind it), then their copies back to back
-template <int ROUNDS, int SHARE>
-__device__ __forceinline__ void copy_values(const std::uint8_t* base, std::uint32_t stride,
-                                            SmemAddr from, SmemAddr even, SmemAddr odd, int r,
-                                            int first, int count, bool mine) {
-  constexpr int kPer = kLanes / (SHARE * 2 / kLineBytes);
-  std::uint32_t token[ROUNDS];
-#pragma unroll
-  for (int j = 0; j < ROUNDS; ++j) {
-    token[j] = ops::load_shared_u16(from + static_cast<SmemAddr>((r + j) * kPer * 2));
-  }
-  const void* source[ROUNDS];
-#pragma unroll
-  for (int j = 0; j < ROUNDS; ++j) source[j] = ops::gather_wide_here(base, token[j], stride);
-#pragma unroll
-  for (int j = 0; j < ROUNDS; ++j) {
-    const SmemAddr to =
-        (j % 2 != 0 ? odd : even) + static_cast<SmemAddr>((r + j) * kPer * SHARE * 2);
-    const int last = ROUNDS - 1;
-    const bool leads = j % 4 == 0 && j + 1 <= last;
-    ops::stage_tile_if(leads ? ops::after_formed(to, source[j + 1 <= last ? j + 1 : last],
-                                                 source[j + 2 <= last ? j + 2 : last],
-                                                 source[j + 3 <= last ? j + 3 : last])
-                             : to,
-                       source[j], mine && (r + j) * kPer + first < count);
-  }
-}
-
-//: @region supply.close.values
-//: A SLOT'S VALUE LINES ISSUED (the write side's): `count` tokens' lines from the window's values at `base` (the lane's piece), their indices read at
-//: `tokens`, a lane a 16-byte piece
+//: A SLOT'S VALUE LINES ISSUED (the write side's): `count` tokens' lines from the window's values at `base` (the lane's piece), a lane a 16-byte piece.
+//: A round is a warp instruction, `32 / pieces` tokens of it; a lane's row advances `per` rows a round, so its swizzled piece alternates between two
+//: places where `per` is half the pieces. Every round's token is read first; then a trip of eight rounds is a straight block at constant places --
+//: its sources formed, each in its own registers, then its copies back to back -- and a later trip is issued where the count reaches it. A round
+//: past the count is switched off by its size and zero-fills its rows; a piece past the head's `d_v` likewise.
 template <int SHARE>
 __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint32_t stride,
                                              bool mine, SmemAddr slot, SmemAddr tokens, int count,
                                              int lane) {
-  const int stepped = (count + 15) / 16 * 16;
-  //: THE VALUE LINES: a round a warp instruction, `32 / pieces` tokens of it, a lane one piece of one of them; a piece past the head's `d_v` is
-  //: never copied. A lane's row advances `per` rows a round, so its swizzled piece alternates between two places where `per` is half the pieces
   constexpr int kPieces = SHARE * 2 / kLineBytes, kPer = kLanes / kPieces;
+  constexpr int kRounds = kSlotTokens / kPer, kTrip = 8;
   const int piece = lane % kPieces, first = lane / kPieces;
   const SmemAddr even =
       slot
@@ -516,23 +487,29 @@ __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint
       + static_cast<SmemAddr>(first * SHARE * 2
                               + ((piece ^ (first + kPer)) & (kPieces - 1)) * kLineBytes);
   const SmemAddr from = tokens + static_cast<SmemAddr>(first * 2);
-  //: the rounds the count needs, eight a trip and then the four and the two that are left: a trip's tokens read, then its copies issued, so
-  //: no copy waits on the load before it and no round past the count is issued
-  const int rounds = stepped / kPer;
-  int r = 0;
-#pragma unroll 1
-  for (; r + 8 <= rounds; r += 8) {
-    copy_values<8, SHARE>(base, stride, from, even, odd, r, first, count, mine);
+  std::uint32_t token[kRounds];
+#pragma unroll
+  for (int r = 0; r < kRounds; ++r) {
+    token[r] = ops::load_shared_u16(from + static_cast<SmemAddr>(r * kPer * 2));
   }
-  if (r + 4 <= rounds) {
-    copy_values<4, SHARE>(base, stride, from, even, odd, r, first, count, mine);
-    r += 4;
-  }
-  //: a round is 8 tokens at the 32-channel share, so a step of 16 tokens is two rounds there and four at 64
-  if constexpr (kPer == 8) {
-    if (r + 2 <= rounds)
-      copy_values<2, SHARE>(base, stride, from, even, odd, r, first, count, mine);
-  }
+  static_for<kRounds / kTrip>([&](auto trip) {
+    constexpr int kAt = decltype(trip)::value * kTrip;
+    if (count > kAt * kPer) {
+      const void* source[kTrip];
+#pragma unroll
+      for (int j = 0; j < kTrip; ++j) {
+        source[j] = ops::gather_wide_here(base, token[kAt + j], stride);
+      }
+#pragma unroll
+      for (int j = 0; j < kTrip; ++j) {
+        const int r = kAt + j;
+        const SmemAddr to = (r % 2 != 0 ? odd : even) + static_cast<SmemAddr>(r * kPer * SHARE * 2);
+        ops::stage_tile_if(
+            j % 4 == 0 ? ops::after_formed(to, source[j + 1], source[j + 2], source[j + 3]) : to,
+            source[j], mine && r * kPer + first < count);
+      }
+    }
+  });
 }
 
 //: @region supply.close.routing
@@ -940,7 +917,7 @@ __device__ inline void supply_helper(const Args& a, const Call& c, int lane, con
       phase<STAMP>(stamps, sites::kFull, stamped);
       place[r] = next(place[r], depth);
       //: a slot that ends its window: the ring's values move a window on
-      const bool ended = ops::lane_any((flags & kWindowEnds) != 0u);
+      const bool ended = (flags & kWindowEnds) != 0u;
       window[r] += ended ? 1 : 0;
       base[r] =
           static_cast<const std::uint8_t*>(ops::gather_ptr(base[r], ended ? WINDOW * held : 0u));
