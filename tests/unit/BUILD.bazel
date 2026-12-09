@@ -1393,6 +1393,41 @@ device_test(
 )
 
 device_test(
+    name = "test_carry_contract_device",
+    file = "test_carry_contract",
+    data = [
+        "//:library",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+device_test(
     name = "test_carry_fold_device",
     file = "test_carry_fold",
     data = [

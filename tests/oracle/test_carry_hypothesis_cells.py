@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """A hypothesis-drawn cell space over the carry oracle's REGISTRY.
 
-A SUPPLEMENT to `test_carry_vs_oracle.py`'s fixed named cells (the fixed cells stay the default battery), not a
+A SUPPLEMENT to the carry's arms on the fixed named cells (the fixed cells stay the default battery), not a
 replacement: an oracle red yields a minimal failing (widths, k_tok, seed, cohort, d_v) by shrinking, rather than only at
 whichever fixed point someone named. Opt-in (the `hypothesis_cells` marker, deselected by default beside `bench`:
 `pyproject.toml`'s `addopts`), so its search runs on request, never inside the default battery's budget.
 
 The strategy draws only over shapes the registry declares (widths, tokens and value width together) and over
 properties of the DRAW the kernel is never told (``k_tok``, ``seed``, ``cohort``), over the form the carry builds (depth 1
-to 4, every value width the registry declares, a fresh state: `test_carry_vs_oracle.py`'s `BUILT`).
+to 4, every value width the registry declares, a fresh state), through the carry's pair (`tests/oracle/pairs/carry.py`).
 """
 from __future__ import annotations
 
@@ -17,11 +17,13 @@ import pytest
 import torch
 from fsla_devtools.cells.carry import declared_sparsity
 from fsla_devtools.cells.form import Cell, Routing
+from fsla_devtools.compare import assert_slots_close
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from measure.cells import carry_cells as registry_cells
-from tests.oracle.test_carry_vs_oracle import check, run
+from tests.oracle.pairs.carry import carry
+from tests.oracle.tolerances import CARRY_NUM
 
 pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required"),
@@ -60,6 +62,9 @@ def drawn_cells(draw) -> Cell:
 @settings(deadline=None, max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(spec=drawn_cells())
 def test_the_inter_numerator_is_the_fp64_reference_on_a_drawn_cell(spec):
-    """The tier's own comparison over a drawn cell: the same `run` and `check`, per slot against the same rule --
-    only the cell is drawn, never the assertion."""
-    check(spec, *run(spec))
+    """The carry's numerator over a drawn cell, through the carry's pair, per slot against its rule -- only the cell is
+    drawn, never the assertion."""
+    call = carry.prepare(spec, {})
+    got = carry.subject(call)
+    want, cells = carry.reference(call)
+    assert_slots_close(got["num"], want["num"], rule=CARRY_NUM, what=f"{spec.name} num", cell=cells["num"])
