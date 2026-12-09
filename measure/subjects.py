@@ -121,47 +121,56 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
 
 
 def carry(fx) -> Launch:
-    """THE CARRY on this cell's bundle (`fsla.ops.carry.carry`, docs/specs/kernels/carry.md): the planning launch and the carry
-    launched dependent on it, from the state the cell binds, its outputs and workspace made zeroed by the op each call; a form
-    the op does not build is refused by name.
+    """THE CARRY'S KERNEL ALONE on this cell's bundle (`fsla.ops.carry.carry_launch`, docs/specs/kernels/carry.md): one launch,
+    the carry's, over a workspace the planning launch wrote once here and planes made once here -- the kernel's own time, as
+    the planning launch's subject is its own (the composed call is the op's subject's). A form the op does not build is
+    refused by name.
 
     A cell that binds a state (`fresh`: empty; `carried`: its drawn entry, `measure.cells.decode.seed`) runs the stateful form
-    on a dense state's plane, read at entry and stored at exit in place, so the launch's reset restores ONLY that plane to the
-    bytes the cell put there; a cell that binds none (`none`) runs the stateless form. The carry's work function prices the
-    same (measure/floors/carry_work.py)."""
+    on a dense state's plane, read at entry and stored at exit in place; a cell that binds none (`none`) runs the stateless
+    form. The launch's reset restores ONLY what a call changed: its `num` and `den` to zero, and a bound state's plane to the
+    bytes the cell put there. The carry's work function prices the same (measure/floors/carry_work.py)."""
     import fsla
+    from fsla._state import level_order
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import carry as carry_op
+    from fsla.ops.carry import carry_launch
+    from fsla.ops.carry_plan import plan_carry
     from measure.cells import realize
     from measure.cells.decode import seed
 
     spec = fx["cell"]
     drawn = realize(spec)
     routes, values, masks, density = bundle_of(spec, drawn)
-    if spec.state == "none":
-        call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
-                                            stamp=stamp_level(fx)))
-
-        def run():
-            return carry_op(routes, values, masks, density, call)
-
-        run()
-        return Launch(call=run)
-    state = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads, d_v=values.shape[-1],
-                             device=values.device)
-    if drawn.entry is not None:
-        seed(state, drawn.entry.to(values.device))
-    plane = state._plane
-    entry = plane.clone()
+    values = values.contiguous()
+    B, T, H, H_w = routes.batch, routes.tokens, routes.heads, routes.write_heads
+    state, plane, entry = None, None, None
+    if spec.state != "none":
+        state = fsla.dense_state(routes.topology, batch=B, write_heads=H_w, d_v=values.shape[-1], device=values.device)
+        if drawn.entry is not None:
+            seed(state, drawn.entry.to(values.device))
+        plane = state._plane
+        entry = plane.clone()
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
                                         stamp=stamp_level(fx)))
+    #: the plan, written once: the planning launch at the same call's descriptor, its arm's channel share the host's
+    share = max((n for n in (8, 16, 32, 64) if values.shape[-1] % n == 0), default=0)
+    widths = [int(w) for w in routes.aligned_topology.widths]
+    workspace = plan_carry(masks, density, widths, [B * H, B * H_w], T, level_order(routes.topology)[-1], share, call)
+    num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
+    den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
 
-    def run_stateful():
-        return carry_op(routes, values, masks, density, call, state_in=plane, state_out=plane)
+    def run():
+        carry_launch(routes, values, masks, density, call, workspace, num, den, state_in=plane, state_out=plane)
 
-    run_stateful()
-    plane.copy_(entry)
-    return Launch(call=run_stateful, reset=lambda: plane.copy_(entry))
+    def reset():
+        num.zero_()
+        den.zero_()
+        if plane is not None:
+            plane.copy_(entry)
+
+    run()
+    reset()
+    return Launch(call=run, reset=reset)
 
 
 def carry_plan(fx) -> Launch:

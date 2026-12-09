@@ -1,11 +1,14 @@
-"""THE `src/carry` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
-header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
+"""THE `src/carry` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand unit and its headers' self-check
+units (csrc/fsla/src.bzl)."""
 
+load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]))
+exports_files(glob(["*"]))
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -13,5 +16,81 @@ filegroup(
     srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: the directory's headers, under the include roots `//csrc/fsla:headers` names
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: the dispatch unit; the family's arms are the units `//csrc/fsla:carry_arm_set` builds
+cuda_src_units(
+    name = "units",
+    srcs = glob(["*.cu"]),
+)
+
+header_units(
+    headers = glob(["*.cuh"], allow_empty = True),
+)
+
 #: this package's part of the tree the checks read
 tree_part()
+
+#: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
+kernel_checks(
+    allow = [
+        #: THE STAMPED ARMS' (a stamp level above none): a mark reads the SM's cycle counter and the global timer (warpline's `clock_read`),
+        #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
+        allow(
+            "clock_read",
+            72,
+            "the kernel's stamps, its launch's edges and its warps' phases in the call's middle windows (and, at detail, a phase's " +
+            "steps): each mark reads the cycle counter and the global timer (docs/specs/measurement/stamps.md)",
+            where = {"stamp": [1, 2]},
+        ),
+        #: ONCE A CALL, in a supply warp's prologue, never in the windows' loop
+        allow(
+            "expansion_integer_division",
+            1,
+            "the value loader's batch and write head from the CTA's batch-head, once a call: the write heads are no power of two",
+        ),
+        allow(
+            "expansion_wide_integer",
+            17,
+            "the call's operand addresses, formed once a call a supply warp: a head's rows, scales, values and range words at 64-bit " +
+            "products of the call's extents (a tensor's bytes pass 32 bits)",
+        ),
+    ],
+    kernel = "carry",
+    sources = glob(["*.cu", "*.cuh"]),
+    units = [":units"],
+)
+
+#: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
+#: `:floor` on the stored time -- an owed gate: the folds and the readout are stubs, so the time is the supply's alone
+kernel_measurements(
+    arm = "carry",
+    cell = "carry-alt-k4-256x256-T65536",
+    kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
+             "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
+    #: the supply's climb reads its phases' steps (the kernel's detail marks)
+    detail = True,
+    owed = "the folds and the readout are stubs: the supply is measured alone",
+    work = "carry_work:work",
+)
+
+#: HOW THE CARRY MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
+kernel_obligations(
+    kernel = "carry_cta_kernel",
+    oracle = {"owed": "the folds and the readout are stubs: the kernel writes no output an oracle can be compared with"},
+    sanitizer = {"owed": "the supply's test runs under no sanitizer lane: the lane comes with the folds' first component"},
+    phases = {"owed": "no test compares a record's roles and phases with the work function's: the supply's phases alone are stamped"},
+    manifest = "//csrc/fsla/src/carry:check",
+    stamps = "//:library",
+    time = "//csrc/fsla/src/carry:time",
+    stored = {"owed": "no time of this kernel is stored: the supply is measured alone"},
+    floor = "//csrc/fsla/src/carry:floor",
+    unit = "tests/unit/test_carry_supply.py",
+    integration = {"owed": "no integration test runs the carry in the prefill: the folds and the readout are stubs"},
+    first_run = "unit",
+    layout = {"owed": "the slot's value lines' swizzle has no round-trip test: the fold's step that reads them is a stub"},
+)

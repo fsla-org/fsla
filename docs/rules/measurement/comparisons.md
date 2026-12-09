@@ -1,6 +1,6 @@
 ---
 id: measurement/comparisons
-rule: Two builds compare only in one interleaved session at real clocks, at both ends at scale, on the same grid with the baseline's own schedule and counts beside time.
+rule: A published or paper-grade comparison of two builds is one interleaved session at real clocks, at both ends at scale, on the same grid with the baseline's own schedule and counts beside time; a climb's working decisions may compare separate sessions' times.
 applies-to:
   - "measure/**"
   - "bazel/measurements.bzl"
@@ -9,10 +9,21 @@ guide: docs/guides/measuring.md
 ---
 A cross-system comparison lives in fsla-bench.
 
+## A climb's working decisions
+
+While a kernel is climbed, a change is judged by its `:time` against the time before it, each its own session, on whatever
+box served it: enough to keep or drop a step. Such a pair is never reported as a result. A difference near the sessions'
+spread is settled by timing the two again, or by one interleaved session.
+
+Blake (2026-12-08), on two times from two sessions on two boxes: "this is generally fine IMO, but for paper-grade results we
+cant do it".
+
 ## Good
 
-Both commits as bundles of one session, the sparse and the dense cell at scale, counts read beside time.
+A stored or published comparison: both commits as bundles of one session, the sparse and the dense cell at scale, counts read
+beside time. In a climb: a step kept because its `:time` fell 6% against the step before, the two re-timed when a later
+change's time contradicted them.
 
 ## Bad
 
-Two times from two sessions on different days compared as a speedup.
+Two times from two sessions on different days reported as a speedup.

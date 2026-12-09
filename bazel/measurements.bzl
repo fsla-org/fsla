@@ -7,11 +7,13 @@ level, served where a lock is), `.clocks` building them all.
 
 `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools'
 harness over a timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action):
-`inspect.plain` (the unstamped arm profiled: its source page in the kernel's regions -- the `//: @region NAME` markers of its
-sources, which warpline finds from the library's line info: no regions file --, its time-sampled series),
+`inspect.plain` (the unstamped arm profiled: its time-sampled series),
 `inspect.coarse` (the coarse-stamped arm's twin entry profiled: its records and series) and `inspect.coarse_bare` (the stamped
 arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's timeline). One box serves the three
-(their affinity key). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
+(their affinity key). Beside them, and no part of the overlap, `inspect.counters`: the unstamped arm's per-instruction
+counters grouped into the kernel's regions (the `//: @region NAME` markers in its sources, which warpline finds from the
+binary's line info: no regions file), a few reps (a rep's counters are the rep before's, and the profiler replays a
+launch eleven-odd times for them). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's): a stamped session's entry
 asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor states:
 docs/specs/measurement/stamps.md), never for another binary. `:lines` is the library's line listing and its SASS (warpline's
 `warpline_listing`), for a person reading the kernel's code.
@@ -23,19 +25,22 @@ exemption in its `kernel_obligations`."""
 
 load("@fsla_devtools//bazel:defs.bzl", devtools_timing_entry = "timing_entry")
 load("@fsla_env//:flags.bzl", "VENV")
-load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_session")
+load("@warpline//:defs.bzl", "warpline_listing", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "kernel_time_floor")
+load("//bazel:floor.bzl", "CARD", "FACTOR", "TIME", "kernel_time_floor")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
 #: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
-#: what the plain session's profile collects: the source page the regions group, and the time-sampled series; the profiler locks
-#: no clock of its own (`clock-control=none`): the clock is the card's own, or the one the router locked for the target
-PLAIN_PROFILE = "SourceCounters,WarpStateStats,PmSampling,clock-control=none"
-#: what the coarse session's profile collects: its time-sampled series, overlaid with the plain one's
+#: what the counters session's profile collects: the source page the regions group (each instruction's executions and its
+#: warps' states). The profiler replays a launch a pass a counter group -- about eleven for these, each saving and restoring the
+#: process's device memory --, and a rep's counters are the rep before's, so the session is a few reps (`counter_reps`). The
+#: profiler locks no clock of its own (`clock-control=none`): the clock is the card's own, or the one the router locked
+COUNTERS = "SourceCounters,WarpStateStats,clock-control=none"
+#: what a sampled session's profile collects: its time-sampled series (four or five passes a launch), the plain session's and
+#: the coarse one's overlaid over the reps
 SAMPLED = "PmSampling,clock-control=none"
 #: the library every measurement runs, and the toolkit warpline lists it with (`warpline_listing`)
 LIBRARY = "//:library"
@@ -56,7 +61,7 @@ SANITIZE_MEMORY_GB = 4
 def _suffix(clock):
     return "" if clock == None else ".%d" % clock
 
-def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, reps = 30, sanitize = [], sanitize_exceptions = {}):
+def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, reps = 30, counter_reps = 3, detail = False, sanitize = [], sanitize_exceptions = {}):
     """`:time`, `:inspect` (a target a clock each), `:floor` and, where the kernel has tests to sanitize, `:sanitize` of the kernel `arm` on the central cell `cell`.
 
     Args:
@@ -64,11 +69,15 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
       cell: the central cell it is measured on.
       kernel: the kernel's name as the profiler prints it, with `@stamp@` for its stamp level's template argument: as given,
         the kernel every `:inspect` session is of (warpline's `kernel`, one for the builds its overlap composes); with the
-        level, each session's place (0 in the plain session, 1, coarse, in the stamped ones).
+        level, each session's place (0 in the plain and the counters' session, 1, coarse, and 2, detail, in the stamped ones).
       work: the kernel's work function, `<stem>_work:work`, which `:floor` prices.
       clocks: `None` (the card's own clock) and the levels to lock, MHz: a `:time` and an `:inspect` each.
       owed: why the kernel is known to be over its bound (`:floor` an owed gate).
-      reps: the call's repetitions in each `:inspect` session.
+      reps: the call's repetitions in each session the overlap stacks (the sampled and the stamped ones).
+      counter_reps: the call's repetitions in `inspect.counters`, the per-instruction counters' own short session.
+      detail: the kernel has a detail stamp level (a phase's steps, its climb's: docs/specs/measurement/stamps.md):
+        `inspect.detail_bare`, its arm at detail outside the profiler, the L2 flushed, is made beside the three. It is no
+        part of the overlap: the steps' marks are read from its records while the kernel is climbed.
       sanitize: the pytest node ids `:sanitize` runs under compute-sanitizer, each a test of the kernel; none: no `:sanitize`.
       sanitize_exceptions: the kernel's declared exceptions (`fsla_devtools.sanitize.exceptions_of`: `allowed_api`, `asserted`).
     """
@@ -84,6 +93,15 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         params = {"arm": arm, "stamp_level": 1},
         tags = ["manual"],
     )
+    if detail:
+        devtools_timing_entry(
+            name = "entry_detailed",
+            bundle = "//measure:bundle",
+            cells = ["@fsla_cells//:" + cell],
+            executor = "measure.provider:timed",
+            params = {"arm": arm, "stamp_level": 2},
+            tags = ["manual"],
+        )
     for clock in clocks:
         locked = [] if clock == None else ["gpu_clock_lock"]
         suffix = _suffix(clock)
@@ -100,7 +118,6 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         common = {
             "affinity": "%s:inspect%s" % (native.package_name(), suffix),
             "clock_mhz": clock,
-            "reps": reps,
             "tags": ["manual"],
             "venv": VENV,
         }
@@ -108,12 +125,28 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             name = "inspect%s.plain" % suffix,
             entry = entry,
             kernel = kernel,
+            place = kernel.replace("@stamp@", "0"),
+            needs = INSPECT_NEEDS + locked,
+            plain = True,
+            profile = [SAMPLED],
+            reps = reps,
+            **common
+        )
+
+        #: THE PER-INSTRUCTION COUNTERS, a short session of their own and no part of the overlap: the kernel's regions table
+        warpline_session(
+            name = "inspect%s.counters" % suffix,
+            entry = entry,
+            kernel = kernel,
+            place = kernel.replace("@stamp@", "0"),
             launch = 0,
             library = LIBRARY,
             needs = INSPECT_NEEDS + locked,
-            place = kernel.replace("@stamp@", "0"),
-            plain = True,
-            profile = [PLAIN_PROFILE],
+            profile = [COUNTERS],
+            #: the run's floor: what the launch executed, priced at the card's best rates (warpline's, in the run manifest)
+            rates = CARD,
+            reps = counter_reps,
+            #: the kernel's regions are the `@region` markers of the sources its line info names: warpline finds them
             sources = SOURCES,
             toolkit = TOOLKIT,
             **common
@@ -122,10 +155,11 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             name = "inspect%s.coarse" % suffix,
             entry = ":entry_stamped",
             kernel = kernel,
-            needs = INSPECT_NEEDS + locked,
             place = kernel.replace("@stamp@", "1"),
+            needs = INSPECT_NEEDS + locked,
             profile = [SAMPLED],
             stamps = True,
+            reps = reps,
             **common
         )
         warpline_session(
@@ -133,11 +167,24 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             entry = ":entry_stamped",
             flush = True,
             kernel = kernel,
-            needs = TIME_NEEDS + locked,
             place = kernel.replace("@stamp@", "1"),
+            needs = TIME_NEEDS + locked,
             stamps = True,
+            reps = reps,
             **common
         )
+        if detail:
+            warpline_session(
+                name = "inspect%s.detail_bare" % suffix,
+                entry = ":entry_detailed",
+                flush = True,
+                kernel = kernel,
+                place = kernel.replace("@stamp@", "2"),
+                needs = TIME_NEEDS + locked,
+                stamps = True,
+                reps = reps,
+                **common
+            )
         warpline_overlap(
             name = "inspect" + suffix,
             sessions = [":inspect%s.%s" % (suffix, s) for s in ("plain", "coarse", "coarse_bare")],
@@ -146,6 +193,18 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
     native.filegroup(name = "time.clocks", srcs = [":time" + _suffix(c) for c in clocks], tags = ["manual"])
     native.filegroup(name = "inspect.clocks", srcs = [":inspect" + _suffix(c) for c in clocks], tags = ["manual"])
     kernel_time_floor(name = "floor", cell = cell, owed = owed, work = work)
+
+    #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
+    #: run), within the project's factor -- nothing stalled, where `:floor` says the design's budget is met; owed with it
+    warpline_run_floor_test(
+        name = "run_floor",
+        factor = FACTOR,
+        owed = owed,
+        rates = CARD,
+        run = ":inspect.counters",
+        tags = ["manual"],
+        time = TIME,
+    )
     if sanitize:
         device_sanitize(
             name = "sanitize",

@@ -33,7 +33,7 @@ load("//bazel/private:common.bzl", "tree_transition")
 #: THE FAMILIES A BUILD SHIPS, each `arm_family`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its kernel
 #: (`csrc/fsla/src/<family>/arms.bzl`): the build rules read this list and no other. The planning launch's alone is built: every other
 #: family of `CONTRACT_FAMILIES` is `arm_family`'d with `built = False`
-ARM_FAMILIES = ["carry_plan"]
+ARM_FAMILIES = ["carry_plan", "carry"]
 
 #: THE FAMILIES WHOSE ARMS THE CONTRACT REACHES, each with the kernel registries whose descriptors its matcher
 #: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer

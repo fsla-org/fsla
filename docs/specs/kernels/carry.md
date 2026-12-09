@@ -49,12 +49,10 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 
 | tenant | writer | reader | size |
 |---|---|---|---|
-| the barriers | the entry | every role | a full and an empty edge a slot, an edge a list buffer |
-| the rings' facts | one warp at the entry | the supply | a block a ring |
+| the barriers | the entry | every role | a full and an empty edge a slot, and a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)) |
 | the image | the folds | the readout | the leaf budget by the channel share, bf16: 64 KB at either share |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
-| the list buffers | the supply | the supply | two a ring, each ONE read head's list of a (tile, window): a window's tokens, 2 bytes each |
-| the staged range words | the supply | the supply | a read head's words of a (tile, window) a masked level |
+| the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
 digits of its side's tile on a level, its scales, its word), and a ring holds as many slots as fit, up to its barriers' sixteen. A plan
@@ -144,7 +142,8 @@ Blake (2026-12-07), on the rings: "i think the important thing is the supply doe
 asked "Does one ring per consumer, with a supply warp each, match how you picture it?": "yes". (2026-12-08), on the shared memory: "the compile
 time memory thing is just about compile time allocation, that doesnt mean you cant runtime address in that allocaitron"; "ok so basically the
 slots take the remainder of memory and at runtime we fit as much as we can into them"; on a ring of one slot, "if literally nothing fits except
-those that have one we should support it".
+those that have one we should support it". On the range words loaded straight into registers, the staged
+words no tenant of the shared memory: "ok".
 
 Blake (2026-11-22): "many of the featurers you list i feel we plan to use or absolutely should be using, like wait group N, l2
 management, Programmatic dependent launch"; (2026-11-25) "Should we pre allocate the accumulator registers before

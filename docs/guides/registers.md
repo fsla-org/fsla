@@ -11,10 +11,16 @@ registers live at each loop, by the source line that made them) and the static m
 argument cites the peak live at the program point, never the allocation. Allocation is in eights a thread against a
 scheduler's register partition, so the warps a scheduler a count buys is arithmetic.
 
-Hoisting by frequency stops at the register line: a value whose hoisting would pass a phase's line is re-derived at its
-use (`ops::opaque` keeps ptxas from hoisting it back), a few instructions there instead of a register held across the
-window. A re-derivation is a priced line of the budget, beside the register it saves. A spill is never the signal (the
-kernel's `:check` reds it); the line is.
+HOLD BY DEFAULT, RELEASE THE CHEAPEST AT THE LINE (Blake, 2026-12-08: "by default hold things, if you hit the line then
+start releasing the least important / cheapest ones"). A value a loop reads again is held in a register for as long as it
+is read, formed at the lowest frequency that changes it (once a call, a window, a tile). Only where a phase's peak would
+pass its role's line are values released, the cheapest first: the one whose re-derivation costs least a window, its cost a
+use times its uses. A released value is re-derived at its use (`ops::opaque` keeps ptxas from hoisting it back): its
+instructions are counted in the kernel's work function, which the floor prices ([floors](floors.md)), and the register it
+frees is stated in the phase's register budget in the kernel's spec. The prices are the card's (warpline's facts, never a number kept
+here): a value reloaded from shared memory takes a slot of its sub-core's shared-load pipe and stalls what consumes it
+(`short_sb`); one recomputed takes its instructions' slots of the integer pipe; one held costs nothing a use. A spill is
+never the signal (the kernel's `:check` reds it); the line is.
 
 ## What turns registers into local memory
 
