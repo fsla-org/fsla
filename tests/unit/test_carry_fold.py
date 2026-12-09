@@ -149,6 +149,7 @@ def _image_is_the_entry_state(name: str, plan: dict, widths: list[int], state_in
         have = values[leaf, slice_ * 64:slice_ * 64 + share]
         want[:, :have.shape[1]] = have
         want = want.to(torch.bfloat16).view(torch.int16).reshape(-1, share).contiguous().view(torch.uint8)
+        assert want.any(1).all(), (name, cta, "a leaf's entry row is zero: the image's check compares nothing there")
         differ = (got != want.reshape(-1, row_bytes)).any(1).nonzero()
         assert differ.numel() == 0, (name, plan, cta, differ.shape[0], leaf[differ[:4, 0]].tolist(),
                                      row[differ[:4, 0]].tolist())
