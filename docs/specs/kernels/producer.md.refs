@@ -1,5 +1,5 @@
 {"python": "3.11"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}
-{"pinned_at": "7a31bfc10332", "reviewed": true, "sha256": "1119f90e2be44b68", "target": "docs/specs/state/format.md#two-topologies"}
+{"pinned_at": "0cc269baae29", "reviewed": true, "sha256": "89a6e48d7a09318e", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "003ff3ea56f81ba0", "target": "fsla/ops/produce.py::launch"}
 {"pinned_at": "dd3ebbcb3668", "reviewed": true, "sha256": "b579b1f90bfccae7", "target": "fsla/ops/produce.py::produce_prefill"}

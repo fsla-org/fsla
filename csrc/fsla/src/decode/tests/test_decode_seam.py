@@ -15,12 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from tests.conftest import reference_produce
 
 import fsla
 from fsla.engine import decode_step
 from fsla.ops import decode as bodies
 from fsla.routing.quant import tile_shape
+from tests.conftest import reference_produce
 
 
 class _Entry:

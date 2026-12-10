@@ -10,4 +10,3 @@
 {"pinned_at": "60f60d37b1a9", "reviewed": true, "sha256": "75c41d3ea231f433", "target": "fsla/ops/state_format.py::PageLayout"}
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "b256a61517151e75", "target": "fsla/routing/topology.py::padded_level_width"}
 {"pinned_at": "f5003be5ccf0", "reviewed": true, "sha256": "df9424cc45a46ad8", "target": "measure/floors/decode_step_work.py::Page"}
-{"pinned_at": "60f60d37b1a9", "reviewed": true, "sha256": "", "target": "tests/unit/test_state_page_layout.py"}

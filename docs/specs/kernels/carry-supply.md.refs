@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "e1fab31c257e", "reviewed": true, "sha256": "0992766fef63325c", "target": "docs/guides/ilp.md#a-loop-a-level"}
 {"pinned_at": "e1fab31c257e", "reviewed": true, "sha256": "", "target": "docs/guides/registers.md"}
-{"pinned_at": "6a0aec719a09", "reviewed": true, "sha256": "e428e3aa94d2a1df", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
+{"pinned_at": "0cc269baae29", "reviewed": true, "sha256": "8e014fdbc6243646", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "52a703f0f220", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "a0308cc99179", "reviewed": true, "sha256": "362fe23384a32d2f", "target": "docs/specs/kernels/carry.md#shared-memory"}
