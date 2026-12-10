@@ -38,24 +38,6 @@
    "count": 1
   },
   {
-   "path": "tests/oracle/fixtures.py",
-   "message": "names the work code 'K31'",
-   "line_sha256": "07f0d00500c0a5d2",
-   "count": 1
-  },
-  {
-   "path": "tests/oracle/oracle_fixtures.py",
-   "message": "names the work code 'D2-b'",
-   "line_sha256": "1686c18fa19a04f4",
-   "count": 1
-  },
-  {
-   "path": "tests/oracle/oracle_fixtures.py",
-   "message": "names the work code 'P67'",
-   "line_sha256": "1686c18fa19a04f4",
-   "count": 1
-  },
-  {
    "path": "tests/oracle/reference.py",
    "message": "names the work code 'K31'",
    "line_sha256": "1148f34562a3c15d",

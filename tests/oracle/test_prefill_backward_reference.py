@@ -18,7 +18,7 @@ from tests.oracle.backward_reference import (
     intra_backward_reference,
     readout_seeds,
 )
-from tests.oracle.fixtures import simplex, with_gain
+from tests.oracle.cells import simplex, with_gain
 from tests.oracle.reference import inter_reference, intra_reference
 
 #: `L % W == 0` is the combined operator's own refusal, so the cells honor it.

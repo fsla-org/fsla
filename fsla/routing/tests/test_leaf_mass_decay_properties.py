@@ -46,7 +46,7 @@ from fsla.routing.types import (
     Topology,
     softmax,
 )
-from tests.oracle.fixtures import with_gain
+from tests.oracle.cells import with_gain
 
 
 def _topology(widths) -> Topology:

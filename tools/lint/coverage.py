@@ -20,7 +20,7 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   `first_run` that is not a test tier (a tag of `tests/tier.bzl`'s `TIERS`, whose tests' Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
 - an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
-  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/unit/prefill_corners`, imported and called by the named test
+  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/oracle/prefill_corners`, imported and called by the named test
   module), not a hand list;
 - an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
   with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
@@ -161,7 +161,7 @@ def _selects_a_stamp_level(call: ast.Call) -> bool:
 
 
 #: THE OP A FAMILY'S ORACLE TEST CORNERS (docs/rules/kernels/testing.md): the registry kernel whose active descriptors' corner
-#: cells (`tests/unit/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
+#: cells (`tests/oracle/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
 #: named is its own op
 CORNERS_MODULE = "prefill_corners"
 OP_OF = {"carry_plan": "prefill", "carry": "prefill", "intra": "prefill", "readout": "prefill"}
@@ -197,7 +197,7 @@ def findings() -> list[str]:
         oracle, family = entry.get("oracle"), source[name].family
         if isinstance(oracle, str) and family != "common" and not takes_corners(oracle, OP_OF.get(family, family)):
             out.append(f"{at}: `{name}`'s oracle test {oracle!r} does not take its cells from the corners' derivation "
-                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/unit/{CORNERS_MODULE}, "
+                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/oracle/{CORNERS_MODULE}, "
                        "docs/rules/kernels/testing.md): a corner it does not serve is an owed mark, never a hand list")
     pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()

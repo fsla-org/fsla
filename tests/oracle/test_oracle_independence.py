@@ -27,8 +27,8 @@ import torch
 
 from fsla.ops.naive import _leaf_capacity, _radix_strides, naive_fsla
 from fsla.routing.types import Topology
-from tests.oracle.fixtures import with_gain
-from tests.oracle.oracle_fixtures import _topology
+from tests.oracle.cells import with_gain
+from tests.oracle.draws import _topology
 
 #: Every shape the two derivations must agree on: depth 1-4 (the validated range) over
 #: widths spanning 1, the powers of two, and non-powers that make a stride product

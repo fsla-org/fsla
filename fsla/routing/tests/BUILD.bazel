@@ -89,7 +89,7 @@ cpu_test(
         "//fsla:layer",
         "//:pyproject.toml",
         "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
     ],

@@ -13,7 +13,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
-| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
+| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/oracle/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_sanitize` of its source package that states the tests to sanitize (`tests = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it |
 | `manifest` | the kernel's CHECK, its package's `:check` (`//csrc/fsla/src/<package>:check`, a `kernel_checks` call in the same `BUILD.bazel`: [`docs/guides/ptxas-signatures.md`](../ptxas-signatures.md): the kernel a presence of its declarations, so a kernel its units do not carry fails it) |

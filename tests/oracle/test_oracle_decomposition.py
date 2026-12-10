@@ -19,7 +19,7 @@ from fsla.ops.window import window_of
 from measure.cells import by_name, carry_cells, realize
 from measure.subjects import bundle_of
 from tests.oracle import reference
-from tests.oracle.fixtures import prefill_readout_cell, relative, with_gain
+from tests.oracle.cells import prefill_readout_cell, relative, with_gain
 from tests.oracle.tolerances import PREFILL_READOUT
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")
@@ -29,7 +29,7 @@ def test_the_decomposition_is_exact():
     """``inter(W) + intra(W)`` is the SAME full recurrence for every ``W``, and equals the canonical fp64 oracle: the
     no-double-count claim, and the reason an inter-only kernel can be gated at all. It runs no kernel."""
     from fsla.ops.constants import READOUT_EPS
-    from tests.oracle.oracle_fixtures import _topology
+    from tests.oracle.draws import _topology
 
     spec = next(c for c in carry_cells(tier="oracle") if c.name == "carry-dense-16x16-T1024-s3777")
     read, write, gain, v = realize(spec).doubles()

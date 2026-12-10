@@ -167,7 +167,7 @@ the generic one is kept only where it is meaningfully better, to justify its upk
 <a id="oracle-rule"></a>THE ORACLE'S RULE, derived from the arithmetic as built, not measured, and ruled
 (`tests/oracle/tolerances.py`'s `CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE`). Each output, against the fp64 inter term on the
 bundle's own dequantized operands, is off by at most a share of its OPERAND MAGNITUDE: the same inter term on `|v|` and the
-entry's `|S|` (`tests/oracle/fixtures.py`'s `carry_rule_cells`), every weight being a nonnegative product of levels. In
+entry's `|S|` (`tests/oracle/cells.py`'s `carry_rule_cells`), every weight being a nonnegative product of levels. In
 units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, at depth `D` up to 4:
 
 - A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch

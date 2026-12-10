@@ -28,9 +28,9 @@ import torch
 
 from fsla.ops.naive import naive_fsla
 from fsla.ops.padding import pad_routes, pad_v
-from tests.oracle.fixtures import with_gain
-from tests.oracle.oracle_fixtures import _simplex
-from tests.oracle.oracle_fixtures import _topology as _dense_topology
+from tests.oracle.cells import with_gain
+from tests.oracle.draws import _simplex
+from tests.oracle.draws import _topology as _dense_topology
 
 
 def _padded_case(widths, d_v, *, B=2, T=5, H=2, seed=0):

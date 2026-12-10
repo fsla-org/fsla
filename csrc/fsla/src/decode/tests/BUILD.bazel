@@ -39,7 +39,7 @@ filegroup(
         "//hardware:registry",
         "//measure:cells/__init__.py",
         "//measure:cells/decode.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",

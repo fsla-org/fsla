@@ -8,7 +8,7 @@ load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
 
 package(default_visibility = ["//tests:__pkg__"])
 
-exports_files(glob(["test_*.py", "prefill_corners.py"]), visibility = ["//:__subpackages__"])
+exports_files(glob(["test_*.py"]), visibility = ["//:__subpackages__"])
 
 #: every test file of the directory, for the two checks that hold a document's named tests to the files that exist (the coverage gate)
 filegroup(
@@ -251,7 +251,7 @@ cpu_test(
         "//fsla:layer",
         "//:pyproject.toml",
         "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
     ],
@@ -276,7 +276,7 @@ cpu_test(
         "//fsla:layer",
         "//:pyproject.toml",
         "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
     ],
@@ -348,7 +348,7 @@ cpu_test(
         "//:pyproject.toml",
         "//tests:conftest.py",
         "//tests/integration:test_production_levels.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:stored_vjp.py",
         "//tests/oracle:tolerances.py",

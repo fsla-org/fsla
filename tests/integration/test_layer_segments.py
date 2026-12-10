@@ -11,7 +11,7 @@ A SEGMENTED CALL AGAINST THE WHOLE CALL IS A CONSISTENCY CHECK, not a measuremen
 to `2^-20` of the largest output (fp32 ULPs of a different summation order) plus the store's rounding of each state the
 segmented call stores between its segments and the whole call does not, read through the readers' leaf weights where a
 readout is compared, and each readout's one rounding to bf16 (docs/specs/interface/op.md#bf16-output). The store's
-rounding is the declared store (`tests.oracle.fixtures.state_quantum`, twice an s24 quantum a store, `entry_rounding`
+rounding is the declared store (`tests.oracle.cells.state_quantum`, twice an s24 quantum a store, `entry_rounding`
 read through the readers); its error against the fp64 recurrence is measured by the oracle tier (the prefill op's pair,
 `hardware/kernels/prefill/tests/oracle_pair.py`: the handed-back state under PREFILL_STATE, the chained call's readout
 under PREFILL_READOUT, the worst error a rule allows recorded with `--oracle-margins`). A split sits on a window boundary: a
@@ -28,7 +28,7 @@ import fsla
 from fsla.ops.naive import naive_fsla
 from fsla.ops.window import window_of
 from fsla.routing.quant import ScaledBlock, tile_major
-from tests.oracle.fixtures import entry_rounding, prefill_readout_cell, state_quantum
+from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
 
 pytestmark = [pytest.mark.cuda,

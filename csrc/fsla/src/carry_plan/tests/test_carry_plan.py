@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
 
 from fsla.routing.masks import PREFILL, Masks  # noqa: E402
-from tests.unit.prefill_corners import corner_cells  # noqa: E402
+from tests.oracle.prefill_corners import corner_cells  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 #: the record's line and its flag line come first
@@ -220,7 +220,7 @@ CELLS = [
     ("the design at d_v 32", [256, 256], "sd", ("ds",), 65536, 32),
 ]
 #: the corners of every prefill descriptor the planning launch's call lies in (the active ones, and the owed ones that do not
-#: wait on it), derived from the registry (tests/unit/prefill_corners.py)
+#: wait on it), derived from the registry (tests/oracle/prefill_corners.py)
 CORNERS = corner_cells("prefill", "carry_plan")
 
 #: and, at a channel share of 32, the cells whose levels are all dense: the device's search picks another box or tile than the

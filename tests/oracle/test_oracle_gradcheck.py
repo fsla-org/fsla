@@ -13,8 +13,8 @@ from __future__ import annotations
 import torch
 
 from fsla.ops.naive import naive_fsla
-from tests.oracle.fixtures import with_gain
-from tests.oracle.oracle_fixtures import _topology as _softmax_topology
+from tests.oracle.cells import with_gain
+from tests.oracle.draws import _topology as _softmax_topology
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 

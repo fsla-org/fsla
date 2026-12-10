@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""K31 the cells: the routing draws, the plane crossings, and the build stamp gate.
+"""THE ORACLE'S CELLS: the routing draws, the declared store's rounding and the readout's and carry's tolerance cells.
 
 ``k_tok`` (a token's nonzero digits per level, the routing sparsity) is a property
 of the DRAW here and of nothing in the kernel -- which is the design's whole claim,

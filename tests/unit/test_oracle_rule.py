@@ -14,7 +14,7 @@ import torch
 from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_planted_errors_fail, assert_slots_close
 
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
-from tests.oracle.fixtures import state_rounded, stored_step
+from tests.oracle.cells import state_rounded, stored_step
 from tests.oracle.tolerances import (
     CARRY_NUM,
     CARRY_STATE,

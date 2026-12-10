@@ -1,16 +1,9 @@
-"""SHARED ORACLE FIXTURES — the tensors every oracle gate draws.
+"""THE ORACLE'S DRAWS — the tensors every oracle gate draws.
 
 Every tier that compares a kernel launch to `fsla.ops.naive.naive_fsla` builds
 the same three things: unit-sum simplex routing at a chosen density, a
 `Topology` over some widths, and (on the decay arm) per-level rate dials. The
 comparison itself is `fsla_devtools.compare.assert_slots_close`, per slot.
-
-Extracted here at P67 D2-b. The previous home was
-the retired `test_consumer_vs_oracle.py`, the TILED consumer's oracle
-gate, which retires with that consumer; four other files imported these helpers
-from it. They are fixtures, not that gate's claims, so they outlive
-it. VERBATIM: the bodies are unchanged from that file, which is what makes this a
-move rather than a rewrite of a shared reference.
 
 The numeric BAND lives next door in `tolerances.py`.
 """
