@@ -9,7 +9,7 @@ margins (so the clauses' headroom is on the record) and the worst margin per slo
     python measure/oracle_tier.py --json tier.json      # in the instrument's tree (fsla_devtools.instrument)
 
 The batches are the instrument's data: a device action each, built where a platform serves their needs. `bazel test //...
---test_tag_filters=oracle` is the gate; this is the tier's record.
+--build_tests_only --test_tag_filters=oracle` is the gate; this is the tier's record.
 """
 from __future__ import annotations
 

@@ -69,6 +69,7 @@ def _kernel_floor_impl(name, visibility, work, cells, rates, factor, owed):
             visibility = visibility,
             tier = "integration",
             size = "medium",
+            tags = ["gpu"],
             work_function = work,
             time = cell_time(cell),
             rates = rates,
@@ -79,7 +80,7 @@ def _kernel_floor_impl(name, visibility, work, cells, rates, factor, owed):
         )
 
     #: the first cell's suffixed name, the unsuffixed test's
-    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
+    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name, tags = ["manual"])
 
 kernel_floor = macro(
     doc = """A kernel's floor gates on its `:time` session's cells (docs/guides/floors.md#a-kernels-measurements), declared in the
