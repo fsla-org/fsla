@@ -116,37 +116,37 @@
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "30066f47884f0409",
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "3681c9ac63c2fcd5",
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "45fdd1b4e51eedf5",
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "63654aad93668085",
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "afbfaf2cf1fd14f6",
    "count": 1
   },
   {
-   "path": "tests/unit/test_toolchains.py",
+   "path": "tools/tests/test_toolchains.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "f3043edc6ef06503",
    "count": 1
