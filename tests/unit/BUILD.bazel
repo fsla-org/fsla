@@ -219,26 +219,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_producer",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:reference",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_verdicts",
     data = [
         "//:pyproject.toml",
@@ -303,19 +283,6 @@ cpu_test(
         "//tools:toolchains.py",
     ],
     repos = DEVTOOLS_PINS,
-)
-
-cpu_test(
-    name = "test_produce_arms_gen",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:arms_gen",
-        "//csrc/fsla:produce_arm_plan",
-        "//hardware:contract.bzl",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
 )
 
 cpu_test(
@@ -826,83 +793,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_produce_descriptor",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:descriptor",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//csrc/fsla:plan_tool",
-        "//csrc/fsla:sources",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_produce_oracle_compare",
-    data = [
-        "//csrc/fsla/src/produce/tests:oracle_pair.py",
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//measure:__init__.py",
-        "//measure:cells/__init__.py",
-        "//measure:cells/layer.py",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
-        "//tests/oracle:reference.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_produce_plan_facts",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_requires_kernel",
     data = [
         "//fsla/ops:_ext",
@@ -1141,26 +1031,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_topology_padding",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:padding",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_scoped_units",
     data = [
         "//:BUILD.bazel",
@@ -1284,37 +1154,6 @@ device_test(
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests:descriptors.py",
-        "//tests/oracle:tolerances.py",
-        "@warpline//:facts_files",
-    ],
-)
-
-device_test(
-    name = "test_produce_contract_device",
-    file = "test_produce_contract",
-    data = [
-        "//:library",
-        "//fsla/engine:core",
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:factors",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:layer",
-        "//hardware:registry",
-        "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
     ],

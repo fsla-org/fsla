@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import layout_of, produce_routing, raw_side_gain
+from tests.conftest import layout_of, produce_routing, raw_side_gain
 
 from fsla.ops.naive import naive_fsla
 from fsla.routing.types import Topology, entmax, softmax
