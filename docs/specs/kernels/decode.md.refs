@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "bb82865871ef", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/plan/decode_launch.h"}
-{"pinned_at": "bb00aa0ecf7b", "reviewed": true, "sha256": "84d4e5dd49415317", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "ce01622c51bb", "reviewed": true, "sha256": "602f17c3965c4357", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "0cc269baae29", "reviewed": true, "sha256": "29d418d77fd8734d", "target": "docs/specs/state/format.md#value-layout"}
 {"pinned_at": "bb82865871ef", "reviewed": true, "sha256": "", "target": "measure/cells/decode.py"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "measure/floors/decode_step_instructions.json"}

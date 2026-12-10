@@ -13,7 +13,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "FACTOR", "cell_time", "checked_cells")
+load("//bazel:floor.bzl", "CARD", "FACTOR", "cell_target", "cell_time", "checked_cells")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
@@ -39,6 +39,9 @@ SANITIZE_DATA = ["//:library", "//:tree", "//csrc/fsla:plan_tool", "@warpline//:
 #: the lane's tests run beside a torch process under the tools' instrumentation, which holds far more than a worker slot's share
 #: (an estimate: the lane's first run on a device reads its peak)
 SANITIZE_MEMORY_GB = 4
+
+#: the name of a kernel's inspection (`kernel_inspect`), whose cells' counters sessions its run floors read
+INSPECT = "inspect"
 
 #: the clock reader each kernel's timing session names (devtools' `device_session` `clock`)
 CLOCK = "//measure:clock"
@@ -75,7 +78,22 @@ kernel_time = macro(
 def _suffix(clock):
     return "" if not clock else ".%d" % clock
 
-def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, reps, counter_reps, detail):
+def session_identity(package, cell):
+    """THE IDENTITY OF A KERNEL'S SESSIONS ON A CELL (warpline's `identity`, the caller's own text, never read as a kernel's name):
+    the kernel's package and the cell. Each session's place, the kernel it is of, is warpline's, read from what ran."""
+    return "%s@%s" % (package, cell)
+
+def _kernel_inspect_impl(name, visibility, arm, cells, package, clocks, reps, counter_reps, detail):
+    for cell in checked_cells(name, cells):
+        _cell_sessions(cell_target(name, cells, cell), visibility, arm, cell, package, clocks, reps, counter_reps, detail)
+
+    #: the first cell's suffixed name, the unsuffixed overlap's
+    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
+
+def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_reps, detail):
+    """One cell's sessions and their overlap, `name` the cell's target (`cell_target`): its timing entry's arm `arm`, every
+    session of the cell's identity (`session_identity`)."""
+    identity = session_identity(package, cell)
     entry = "//measure:%s_%s" % (arm, cell)
 
     #: THE STAMPED TWIN ENTRY: the timing entry at the stamp level coarse, the arm the stamped sessions run
@@ -106,8 +124,7 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
         warpline_session(
             name = session + ".plain",
             entry = entry,
-            kernel = kernel,
-            place = kernel.replace("@stamp@", "0"),
+            identity = identity,
             needs = INSPECT_NEEDS + locked,
             plain = True,
             profile = [SAMPLED],
@@ -121,8 +138,7 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
             name = session + ".counters",
             visibility = visibility,
             entry = entry,
-            kernel = kernel,
-            place = kernel.replace("@stamp@", "0"),
+            identity = identity,
             launch = 0,
             library = LIBRARY,
             needs = INSPECT_NEEDS + locked,
@@ -139,8 +155,7 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
         warpline_session(
             name = session + ".coarse",
             entry = ":%s.entry_stamped" % name,
-            kernel = kernel,
-            place = kernel.replace("@stamp@", "1"),
+            identity = identity,
             needs = INSPECT_NEEDS + locked,
             profile = [SAMPLED],
             stamps = True,
@@ -152,8 +167,7 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
             name = session + ".coarse_bare",
             entry = ":%s.entry_stamped" % name,
             flush = True,
-            kernel = kernel,
-            place = kernel.replace("@stamp@", "1"),
+            identity = identity,
             needs = TIME_NEEDS + locked,
             stamps = True,
             reps = reps,
@@ -165,8 +179,7 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
                 name = session + ".detail_bare",
                 entry = ":%s.entry_detailed" % name,
                 flush = True,
-                kernel = kernel,
-                place = kernel.replace("@stamp@", "2"),
+                identity = identity,
                 needs = TIME_NEEDS + locked,
                 stamps = True,
                 reps = reps,
@@ -181,8 +194,11 @@ def _kernel_inspect_impl(name, visibility, arm, cell, kernel, package, clocks, r
         )
 
 kernel_inspect = macro(
-    doc = """`:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection: a target a clock of `clocks` (0: the
-    card's own clock; a level in MHz: `.<mhz>`).
+    doc = """`:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection, on each of its cells, one cell a run:
+    the first cell's under `inspect` (`inspect.<first cell>` an alias of the overlap), each other's under `inspect.<cell>`, and under each a
+    target a clock of `clocks` (0: the card's own clock; a level in MHz: `.<mhz>`). Every session of a cell names its IDENTITY, the
+    kernel's package and the cell (`session_identity`), the caller's own text: the kernel it is of, its place, is warpline's, read from
+    what ran (the profile's one kernel; a stamped-only run's, the harness's probe of its launch). No kernel's name is declared here.
 
     `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools' harness over a
     timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action): `inspect.plain` (the unstamped arm
@@ -196,11 +212,8 @@ kernel_inspect = macro(
     implementation = _kernel_inspect_impl,
     attrs = {
         "arm": attr.string(mandatory = True, configurable = False, doc = "the kernel's timing subject (`measure/subjects.py`)"),
-        "cell": attr.string(mandatory = True, configurable = False, doc = "the central cell it is measured on"),
-        "kernel": attr.string(mandatory = True, configurable = False, doc = "the kernel's name as the profiler prints it, with `@stamp@` for its stamp level's template argument: as given, " +
-                                                                              "the kernel every session is of (warpline's `kernel`); with the level, each session's place (0 in the plain and " +
-                                                                              "counters' session, 1, coarse, and 2, detail, in the stamped ones)"),
-        "package": attr.string(mandatory = True, configurable = False, doc = "the kernel's package, from the root (`package_name()`): the sessions' affinity key"),
+        "cells": attr.string_list(mandatory = True, configurable = False, doc = "the cells it runs on, `:time`'s list, in its order"),
+        "package": attr.string(mandatory = True, configurable = False, doc = "the kernel's package, from the root (`package_name()`): the sessions' affinity key and the first part of their identity"),
         "clocks": attr.int_list(default = [0], configurable = False, doc = "0, the card's own clock, and the levels to lock, MHz: an `:inspect` each"),
         "reps": attr.int(default = 30, configurable = False, doc = "the call's repetitions in each session the overlap stacks (the sampled and the stamped ones)"),
         "counter_reps": attr.int(default = 3, configurable = False, doc = "the call's repetitions in `inspect.counters`, the per-instruction counters' own short session"),
@@ -208,7 +221,14 @@ kernel_inspect = macro(
     },
 )
 
-def _kernel_run_floor_impl(name, visibility, cell, owed):
+def _kernel_run_floor_impl(name, visibility, cells, owed):
+    for cell in checked_cells(name, cells):
+        _cell_run_floor(cell_target(name, cells, cell), visibility, cell, cell_target(INSPECT, cells, cell), owed)
+
+    #: the first cell's suffixed name, the unsuffixed test's
+    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
+
+def _cell_run_floor(name, visibility, cell, inspect, owed):
     #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
     #: run), within the project's factor -- nothing stalled, where `:floor` says the design's budget is met; owed with it
     warpline_run_floor_test(
@@ -219,18 +239,19 @@ def _kernel_run_floor_impl(name, visibility, cell, owed):
         factor = FACTOR,
         owed = owed or None,
         rates = CARD,
-        run = ":inspect.counters",
+        run = ":%s.counters" % inspect,
         tags = ["manual"],
         time = cell_time(cell),
     )
 
 kernel_run_floor = macro(
-    doc = """`:run_floor`, the kernel's time on `cell` (its record of the `:time` session, `:time.<cell>`) against what its launch executed at
-    the card's best rates (`:inspect.counters`' priced run, the inspection's cell), within the project's factor; `owed`: why the kernel is known
-    to be over its bound.""",
+    doc = """`:run_floor` and `:run_floor.<cell>`, a test a cell (`:run_floor` the first's, `:run_floor.<first cell>` an alias of it): the
+    kernel's time on the cell (its record of the `:time` session, `:time.<cell>`) against what its launch executed at the card's best rates
+    (the cell's counters session, `:inspect.counters` or `:inspect.<cell>.counters`, priced), within the project's factor; `owed`: why the
+    kernel is known to be over its bound.""",
     implementation = _kernel_run_floor_impl,
     attrs = {
-        "cell": attr.string(mandatory = True, configurable = False, doc = "the cell `:inspect` runs on, one of `:time`'s"),
+        "cells": attr.string_list(mandatory = True, configurable = False, doc = "the cells `:inspect` runs on, in its order"),
         "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound"),
     },
 )

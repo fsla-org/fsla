@@ -51,17 +51,21 @@ it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
 warpline's `--owed`, a strict expected failure): it passes while the kernel is over and fails once it is within, so a
 kernel that arrives flips it.
 
-`:run_floor` (`kernel_run_floor`, bazel/measurements.bzl) is the first cell's time (`:time.<cell>`) against what the launch executed: `inspect.counters`' run priced at the card's best rates (warpline's `floor --run`: each stream's usage, rate and cycles, the binding one, each region's floor) and `:time` judged within the project's factor of it. Where `:floor` holds and `:run_floor` does not, the time over it is stalls and missed overlap.
+`:run_floor` and `:run_floor.<cell>` (`kernel_run_floor`, bazel/measurements.bzl) are each cell's time (`:time.<cell>`) against what the launch executed: the cell's counters session (`inspect.counters`, `inspect.<cell>.counters`), its run priced at the card's best rates (warpline's `floor --run`: each stream's usage, rate and cycles, the binding one, each region's floor) and `:time` judged within the project's factor of it. Where `:floor` holds and `:run_floor` does not, the time over it is stalls and missed overlap.
 
 `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
-call on its first cell, one cell a run (the profiler's passes are a session's cost, and a profile is one cell's), each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
+call on each of its cells, one cell a run (the profiler's passes are a session's cost, and a profile is one cell's): the first
+cell's under `inspect` (`inspect.<first cell>` an alias of the overlap), each other's under `inspect.<cell>` (`inspect.<cell>.counters`,
+`inspect.<cell>.coarse`, ...), each over the same cells list as `:time`. Every session of a cell names its IDENTITY, the kernel's
+package and the cell (`csrc/fsla/src/carry@carry-alt-k4-16x16-T1024-s59245`: `kernel_inspect`'s `session_identity`), the caller's
+own text, never a kernel's name: no kernel's name is declared in a kernel's measurements, and the kernel a session is of, its
+place, is warpline's, read from what ran (the profile's one kernel; a stamped-only run's, the harness's probe of its launch). Each session is one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
 `inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `inspect.entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
-([`stamps.md`](../specs/measurement/stamps.md)); every session names one kernel, warpline's `kernel` (the macro's
-`kernel`, its stamp level's template argument left as `@stamp@`), and its build's place (the level filled in: 0 plain, 1
-coarse, 2 detail) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
+([`stamps.md`](../specs/measurement/stamps.md)); every session of the cell is of its one identity, its builds at the places
+warpline read (the plain, coarse and detail arms the stamp levels 0, 1 and 2 launch) --, overlapped into one view (warpline's set: each build's cost against plain, the samples folded over each build's
 segments -- its whole call where it stamps none -- beside every record's phases, every session's conditions beside it). <a id="counters"></a>THE PER-INSTRUCTION COUNTERS are a short session of their own, `inspect.counters`, no part of the overlap: the unstamped
 arm's source page (each instruction's executions and its warps' states) grouped into THE KERNEL'S REGIONS, a few reps
 (`counter_reps`) -- a rep's counters are the rep before's, and the profiler replays a launch about eleven times for them
@@ -81,7 +85,8 @@ own clock); `:time` is `kernel_time`'s session, and a locked one is a `device_se
     bazel build //csrc/fsla/src/carry_plan:time.store    # the session, stored at @fsla//csrc/fsla/src/carry_plan:time
     bazel test //csrc/fsla/src/carry_plan:floor          # the central cell's time against the floor, where a GPU is served
     bazel test //csrc/fsla/src/carry_plan:floor.carry-alt-k4-16x16-T1024-s59245   # another cell's
-    bazel build //csrc/fsla/src/carry_plan:inspect       # the sessions and their overlap, in .bazel/bin/.../inspect
+    bazel build //csrc/fsla/src/carry_plan:inspect       # the central cell's sessions and their overlap, in .bazel/bin/.../inspect
+    bazel build //csrc/fsla/src/carry_plan:inspect.carry-alt-k4-16x16-T1024-s59245.counters   # another cell's counters session
 
 ## <a id="the-gate-on-the-tree"></a>The gate on the tree
 
