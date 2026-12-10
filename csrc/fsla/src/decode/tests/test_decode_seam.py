@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from conftest import reference_produce
+from tests.conftest import reference_produce
 
 import fsla
 from fsla.engine import decode_step

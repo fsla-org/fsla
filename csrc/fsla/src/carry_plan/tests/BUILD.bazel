@@ -1,0 +1,94 @@
+"""THE PLANNING LAUNCH'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): a file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+load("//bazel:defs.bzl", "tree_part")
+
+package(default_visibility = ["//tests:__pkg__"])
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_carry_plan",
+    data = [
+        "//hardware:registry",
+        "//tests/unit:prefill_corners.py",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//csrc/fsla:plan_tool",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_carry_plan_stamps",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:plan_tool",
+        "//csrc/fsla/src/carry_plan:sources",
+        "//measure/floors:carry_plan_instructions.json",
+        "//measure/floors:carry_plan_work.py",
+        "//measure/floors:carry_work.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:warpline_checker",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//:recorder",
+        "@warpline//:shared",
+        "@warpline//warpline:_pricing.so",
+    ],
+)
+
+device_test(
+    name = "test_carry_plan_device",
+    file = "test_carry_plan",
+    #: about three times its measured run on an H100 (15 s, 2026-12-08: the hand cells and every active prefill descriptor's corner cells, each a real call of the op)
+    timeout = "short",
+    data = [
+        "//hardware:registry",
+        "//tests/unit:prefill_corners.py",
+        "//:library",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry_plan",
+        "//fsla/routing:masks",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//warpline:_pricing.so",
+        "@warpline//:shared",
+        "//tests:warpline_checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

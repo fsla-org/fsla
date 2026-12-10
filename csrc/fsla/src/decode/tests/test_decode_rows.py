@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import reference_produce
+from tests.conftest import reference_produce
 
 import fsla
 from fsla.routing.quant import BLOCK_DIGITS, TILE_TOKENS

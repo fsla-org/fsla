@@ -165,8 +165,8 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
 
 def test_an_oracle_test_over_a_hand_list_is_a_finding_and_the_corners_derivation_is_not():
     here = "tests/unit/test_coverage_gate.py"
-    assert coverage.takes_corners("tests/unit/test_carry_plan.py", "prefill")
-    assert not coverage.takes_corners("tests/unit/test_carry_plan.py", "decode")  # another op's corners
+    assert coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "prefill")
+    assert not coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "decode")  # another op's corners
     assert not coverage.takes_corners(here, "prefill")  # a module that names the derivation is not one that imports it
     assert not coverage.takes_corners("tests/unit/no_such_file.py", "prefill")
     declared = coverage.declarations()
