@@ -7,7 +7,7 @@ The suite answers **different questions**, and conflating them is how a real bug
 |---|---|---|
 | **`tests/oracle`** | Does the kernel compute the right function, over the whole DISTRIBUTION SPACE the model can put through it? | the kernels against the **fp64 oracle**, per slot, at DECLARED regime cells |
 | **`tests/integration`** | Does the COMPOSITION work, GIVEN that the kernels are trustworthy? | the layer against the op, a dispatch fork against what it dispatched to, and — the two-branches-agree class — a kernel against **itself** across geometries |
-| **`tests/unit`** | Does each file honour its own public contract? | one file's surface, under assumptions about how the others behave |
+| **`tests/unit`** | Does each file honour its own public contract? | one file's surface, under assumptions about how the others behave; a package's own are in its `tests/` subfolder (`csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`), `tests/unit` holds what crosses packages or tests the repository's machinery |
 
 **There is no fourth tier**, and a campaign name never appears in a test path: `tools/lint/lint_standards.py` refuses
 any directory under `tests/` other than `unit/`, `integration/` or `oracle/`. **A check that does not execute the code
@@ -285,12 +285,12 @@ extension.
 ## Running it
 
 Each tier is a tag of the build graph's tests (`tests/tier.bzl`'s `TIERS`, fsla-devtools' docs/guides/gate.md#the-tags; [`build-graph.md`](build-graph.md#checks)), each test ONE TARGET A TEST FILE
-(`tests/unit/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //hardware/kernels/prefill/tests:test_density` runs one file) carrying its
+(`tests/unit/BUILD.bazel` and each package's `tests/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //hardware/kernels/prefill/tests:test_density` runs one file) carrying its
 tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 
 ```bash
-bazel test //... --build_tests_only --test_tag_filters=unit,-gpu      # tests/unit -m "not cuda", with no device visible, the checker on their path
-bazel test //tests/unit:all --test_tag_filters=gpu                     # tests/unit's CUDA-marked rows
+bazel test //... --build_tests_only --test_tag_filters=unit,-gpu      # the unit tier -m "not cuda", with no device visible, the checker on their path
+bazel test //... --test_tag_filters=unit,gpu                          # the unit tier's CUDA-marked rows
 bazel test //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
 bazel test //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
 bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # all of them

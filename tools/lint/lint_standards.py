@@ -462,7 +462,7 @@ def check_tests_tier_directories() -> list[str]:
     `tests/` other than `unit/`, `integration/` or `oracle/` (a campaign name --
     `tests/k31/` was one -- is exactly the shape of the violation this catches),
     and no Python under `csrc/` or `hardware/kernels/` outside a package's `tests/`
-    subfolder (docs/rules/testing/tiers.md).
+    subfolder and no `test_*.py` outside a `tests/` folder (docs/rules/testing/tiers.md).
     Hidden directories (e.g. `__pycache__`, `.pytest_cache`) are not test tiers
     and are exempt."""
     findings = []
@@ -473,6 +473,14 @@ def check_tests_tier_directories() -> list[str]:
                     f"docs/rules/testing/tiers.md: {path.relative_to(ROOT)} is Python under {root.relative_to(ROOT)}/ "
                     f"outside a package's tests/ subfolder -- a package's tests (a kernel's oracle pair) live in its tests/"
                 )
+    for path in _tracked_files():
+        rel = path.relative_to(ROOT)
+        if path.suffix == ".py" and path.name.startswith("test_") and "tests" not in rel.parent.parts:
+            findings.append(
+                f"docs/rules/testing/tiers.md: {rel} is a test file outside a `tests/` folder -- a package's unit tests live in "
+                f"its own `tests/` subfolder (a kernel's `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`) "
+                f"and the tiers' in `tests/unit`, `tests/integration` and `tests/oracle`"
+            )
     if not TESTS_ROOT.is_dir():
         return findings
     for child in sorted(TESTS_ROOT.iterdir()):

@@ -1,6 +1,6 @@
-"""THE UNIT TESTS, one target a file (tests/tier.bzl): each depends on what the file reads -- its trace, the files the file opened, listed or imported
+"""THE UNIT TESTS THAT CROSS PACKAGES OR TEST THE REPOSITORY'S OWN MACHINERY, one target a file (tests/tier.bzl; a package's own are beside it, docs/rules/testing/tiers.md): each depends on what the file reads -- its trace, the files the file opened, listed or imported
 in the tier's tree -- and the file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`, each tagged `unit` (a device row `gpu` too):
-`bazel test //... --test_tag_filters=unit,-gpu` runs the CPU rows, `bazel test //tests/unit:all --test_tag_filters=gpu` the device's."""
+`bazel test //... --test_tag_filters=unit,-gpu` runs the CPU rows, `bazel test //... --test_tag_filters=unit,gpu` the device's."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test")
