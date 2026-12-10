@@ -108,7 +108,6 @@ filegroup(
         "//fsla/ops:init",
         "//fsla/ops:intra",
         "//fsla/ops:naive",
-        "//fsla/ops:padding",
         "//fsla/ops:prefill",
         "//fsla/ops:produce",
         "//fsla/ops:readout",

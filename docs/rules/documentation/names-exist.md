@@ -12,7 +12,7 @@ A citation in code font is a reference `//:checks.docrefs` resolves and pins; a 
 
 ## Good
 
-`fsla/ops/padding.py` pads every operand once, on the host.
+`fsla/routing/factors.py` writes every level at its aligned width.
 
 ## Bad
 

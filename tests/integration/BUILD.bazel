@@ -25,7 +25,6 @@ DATA = {
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:naive",
-        "//fsla/ops:padding",
         "//fsla/ops:produce",
         "//fsla/ops:state_format",
         "//fsla/ops:window",
@@ -36,9 +35,6 @@ DATA = {
         "//fsla/routing:side_gain",
         "//fsla:init",
         "//fsla:layer",
-        "//tests/oracle:cells.py",
-        "//tests/oracle:draws.py",
-        "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
@@ -215,11 +211,10 @@ dir_device_test(
     timeout = "moderate",
 )
 
-dir_device_test(
+cpu_test(
     name = "test_padding_seam",
-    dir = "integration",
     data = DATA["test_padding_seam"],
-    timeout = "long",
+    timeout = "short",
 )
 
 dir_device_test(

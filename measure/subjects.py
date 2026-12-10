@@ -208,26 +208,24 @@ def carry_plan(fx) -> Launch:
 
 def intra(fx) -> Launch:
     """THE INTRA on this cell's bundle (`fsla.ops.intra.intra`, docs/specs/kernels/intra.md): every within-window pair
-    added into zeroed planes, made once and zeroed by each call as the carry's op makes its own, the values padded to their
-    stored width as the call pads them; a form the op does not build is refused by name."""
-    from fsla._state import stored_width
+    added into zeroed planes, made once and zeroed by each call as the carry's op makes its own, the values and the planes
+    at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.intra import intra as intra_op
-    from fsla.ops.padding import pad_v
     from measure.cells import realize
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)))
-    stored = pad_v(values, stored_width(int(values.shape[-1]))).contiguous()
+    values = values.contiguous()
     B, T, H = routes.batch, routes.tokens, routes.heads
-    num = torch.zeros((B, T, H, stored.shape[-1]), dtype=torch.float32, device=values.device)
+    num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
 
     def run():
         num.zero_()
         den.zero_()
-        intra_op(routes, stored, num, den, call)
+        intra_op(routes, values, num, den, call)
         return num, den
 
     run()
