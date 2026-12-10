@@ -355,7 +355,7 @@ another `store.root` in the dev config.
 | target | records | keyed by |
 |---|---|---|
 | `//measure:store_static_manifest` | each built architecture's static manifest (`//:static_manifest`, warpline's, the library's figures, each kernel's units judged by its own `:check`: [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)) | the library and warpline's checker |
-| `//measure:store_oracle_tier` | the oracle tier on the device (`measure/oracle_tier.py`): the counts, WHICH cases failed (a red case is a stored fact), every per-slot comparison's margins (`--oracle-margins`) and the worst per output kind; a host without a CUDA device refuses | the tool, the library and the tree (the platform it ran on keys its build output) |
+| `//measure:store_oracle_tier` | the oracle tier (`measure/oracle_tier.py`): every arm's result file from the kernels' oracle batches (`:oracle.batch<i>`), read on a CPU -- the arms that failed or ended without an outcome (a stored fact), every per-slot comparison's margins and the worst per slot; the batches are device actions, built where a platform serves their needs | the tool, the library and the tree (the platform it ran on keys its build output) |
 
 The build's SASS signatures (`docs/guides/ptxas-signatures.md`) are no instrument: each kernel's `:check` judges its own on every build.
 

@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "c9f7190f4c9e7352becbf3e4a19e0f842cbd825a",
+    commit = "8b599aaf574a2efdc4f0a4a427fe045c3313e7e0",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -58,6 +58,7 @@ environment.pinned(
     pin = "@fsla_devtools//pins:clang_tidy_pin.json",
 )
 environment.tree(name = "fsla_tree")
+environment.tree(name = "devtools_tree")
 environment.cuda_toolkit(
     name = "cuda_tools",
     #: cuRAND's headers, the graph's alone: its libraries are not the graph's
@@ -95,7 +96,7 @@ environment.host_toolchain(
     pin = "@fsla_devtools//pins:host_toolchain_pin.json",
     python = "@python_3_14_host//:python",
 )
-use_repo(environment, "clang_tidy", "cuda_tools", "docrefs", "fsla_cells", "fsla_data", "host_toolchain", "mold", "fsla_env", "fsla_tree", "uv")
+use_repo(environment, "clang_tidy", "cuda_tools", "docrefs", "fsla_cells", "fsla_data", "host_toolchain", "mold", "fsla_env", "fsla_tree", "devtools_tree", "uv")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.14", is_default = True)

@@ -22,7 +22,6 @@ load(
     "timing_entry",
     "tree_part",
 )
-load("//bazel:flags.bzl", "BUILT_ARCHS")
 load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
@@ -149,18 +148,25 @@ results_store(
     ],
 )
 
-#: THE ORACLE TIER ON THE DEVICE (`oracle_tier.py`): the battery's counts, its failed cases and every comparison's
-#: margins, keyed by the library and the tree; a device action on the build's architecture, keyed on its platform
+#: THE ORACLE TIER (`oracle_tier.py`): what each kernel's oracle batches recorded -- every arm's result file, read on a CPU: the
+#: arms that failed and every comparison's margins, keyed by the batches' inputs; the batches are device actions on the
+#: build's architecture, each kernel's `:oracle.batch<i>` (`bazel build //csrc/fsla/src/<kernel>:oracle.batch0`)
 instrument(
     name = "oracle_tier",
     visibility = ["//:__subpackages__"],
     data = [
-        "//:library",
-        "//:tree",
+        "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
+    ] + [
+        "//csrc/fsla/src/decode:oracle.batch%d" % i for i in range(5)
+    ] + [
+        "//csrc/fsla/src/intra:oracle.batch%d" % i for i in range(4)
+    ] + [
+        "//csrc/fsla/src/produce:oracle.batch%d" % i for i in range(2)
+    ] + [
+        "//csrc/fsla/src/readout:oracle.batch%d" % i for i in range(4)
+    ] + [
+        "//hardware/kernels/prefill/tests:oracle.batch%d" % i for i in range(2)
     ],
-    needs = ["sm_%s" % arch for arch in BUILT_ARCHS],
-    #: past the tool's own hour (`oracle_tier.py`'s `TIMEOUT_S`), so the tool's timeout is the one that names the hang
-    timeout_s = 3900,
     tool = "oracle_tier.py",
 )
 
