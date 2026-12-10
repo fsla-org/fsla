@@ -226,26 +226,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_ext_plugin",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:fsla_cu13/__init__.py",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_facts_rules",
     data = [
         "//fsla/engine/rules:core",

@@ -63,7 +63,7 @@ def test_importing_fsla_loads_no_extension_until_a_kernel_is_called():
     probe = ("import sys, fsla; assert not [m for m in sys.modules if m.startswith('fsla_cu13')], 'loaded at import'; "
              "from fsla.ops import _ext; assert _ext._loaded.cache_info().currsize == 0; _ext.is_available(); "
              "assert _ext._loaded.cache_info().currsize == 1")
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[3]
     done = subprocess.run([sys.executable, "-c", probe], cwd=root, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
@@ -78,7 +78,7 @@ def test_the_plugin_build_first_on_the_import_path_is_the_one_loaded(tmp_path):
     import sys
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[3]
     first, tree = tmp_path / "first" / "fsla_cu13", tmp_path / "tree" / "fsla_cu13"
     for place, name in ((first, "first"), (tree, "tree")):
         place.mkdir(parents=True)
