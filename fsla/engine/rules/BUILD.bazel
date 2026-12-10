@@ -1,8 +1,9 @@
 """THE `fsla/engine/rules` MODULES, a target each (a cycle of them through the package's `__init__` is `core`): a target holds the module's file and its direct imports' targets (its own package's `__init__` counted: python runs it first; docs/guides/build-graph.md#python)."""
 
-load("//bazel:python_tree.bzl", "tree_part")
+load("@fsla_devtools//bazel:defs.bzl", "tree_part")
+load("@devtools_tree//:tree.bzl", "TRACKED")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
 filegroup(
     name = "core",
@@ -15,4 +16,7 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

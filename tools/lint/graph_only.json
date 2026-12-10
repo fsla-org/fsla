@@ -36,22 +36,6 @@
       "quote": "THE GRAPH'S CUDA COMPILE ACTION (`bazel/cuda.bzl`'s `cuda_unit`)"
     },
     {
-      "path": "measure/oracle_tier.py",
-      "where": "tier",
-      "tool": "pytest",
-      "kind": "rule",
-      "label": "//measure:oracle_tier (`instrument`), a device action its store target `//measure:store_oracle_tier` records",
-      "quote": "THE ORACLE TIER ON THE DEVICE (`oracle_tier.py`)"
-    },
-    {
-      "path": "measure/oracle_tier.py",
-      "where": "tier",
-      "tool": "temporary directory",
-      "kind": "rule",
-      "label": "//measure:oracle_tier (`instrument`), a device action its store target `//measure:store_oracle_tier` records",
-      "quote": "THE ORACLE TIER ON THE DEVICE (`oracle_tier.py`)"
-    },
-    {
       "path": "tools/wheels.py",
       "where": "check",
       "tool": "pip install",

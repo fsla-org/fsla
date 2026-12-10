@@ -71,7 +71,7 @@ py_targets_test(
     ],
     doc = "docs/guides/build-graph.md#python",
     files = {"fsla/routing/entmax/pin.py": ["PIN.json"]},
-    load_from = "//bazel:python_tree.bzl",
+    load_from = "@fsla_devtools//bazel:defs.bzl",
     package = "fsla",
     write = "write",
 )

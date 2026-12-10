@@ -131,9 +131,10 @@ THE WHOLE-CALL GATES run on those cells: a test that needs a kernel the library 
 <a id="oracle-arms"></a>
 A KERNEL'S ORACLE ARMS are declared beside it (`bazel/oracle.bzl`'s `kernel_oracle`, over fsla-devtools' `comparison`):
 its PAIR (the kernel's tests/oracle_pair.py, beside it in the kernel's `tests/` subfolder ([tiers](../rules/testing/tiers.md)): how a
-central cell becomes the kernel's call, the kernel, its fp64 reference and each slot's rule) and an `arm` a central cell, each a device test of the oracle tier, `:oracle.<cell>`, that runs the
-one oracle test (`tests/oracle/test_oracle_arm.py`) on the arm it is handed: the call prepared once, the kernel and the
-reference run once each and every slot the reference makes compared under its rule. An arm that `refuses` passes only
+central cell becomes the kernel's call, the kernel, its fp64 reference and each slot's rule) and an `arm` a central cell, each a test of the oracle tier, `:oracle.<cell>`, that judges on a CPU what its batch
+recorded: the arms run up to 16 to a batch, one device action a batch (`:oracle.batch<i>`) that runs each arm in a process of its own under its own
+timeout (`arm_timeout_s`, 30 s, or the arm's `timeout_s`) and writes one result file an arm -- the call prepared once, the kernel and the
+reference run once each and every slot the reference makes compared under its rule, with its margins. An arm that `refuses` passes only
 where the kernel refuses the call by its text; one that is `owed` states why it fails and how -- the slots whose
 comparison fails (`failing`) or the text its failure matches (`raises`) -- and fails where it fails another way or passes. The
 carry's pair (`csrc/fsla/src/carry/tests/oracle_pair.py`) runs the stateful call wherever the cell binds a state -- a zeroed plane for
