@@ -263,6 +263,45 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_masks",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_producer",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:reference",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
     name = "test_verdicts",
     data = [
         "//:pyproject.toml",

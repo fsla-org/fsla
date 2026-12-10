@@ -162,7 +162,7 @@ DATA = {
         "//tests:conftest.py",
         "//tests:descriptors.py",
     ],
-    "test_masks": [
+    "test_oracle_masks": [
         "//fsla/ops:_ext",
         "//fsla/ops:naive",
         "//fsla/ops:produce",
@@ -344,21 +344,6 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
-    "test_producer": [
-        "//fsla/ops:_ext",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:reference",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//tests/oracle:tolerances.py",
-        "//tests:conftest.py",
-    ],
     "test_readout_vs_model": [
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
@@ -406,15 +391,14 @@ DATA = {
     "test_carry_vs_oracle",
     "test_decode_vs_oracle",
     "test_intra_vs_oracle",
-    "test_masks",
     "test_oracle_gradcheck",
     "test_oracle_grouped",
     "test_oracle_independence",
+    "test_oracle_masks",
     "test_padding_seam",
     "test_prefill_backward_reference",
     "test_prefill_vs_oracle",
     "test_produce_vs_composition",
-    "test_producer",
     "test_readout_vs_model",
 ]]
 
