@@ -44,25 +44,32 @@ in the warp's table, a thread loading its two readers' in one load; the pass's K
 a K-step's loads -- its row of the warp's places, then by that row its readers' lines on the batch level, ONE BATCH LOAD the warp
 ([batch loads](../../rules/kernels/batch-loads.md)), and its pair's factors, EACH ISSUED A K-STEP AHEAD of its use: the row ahead of the
 products of the K-step before, the line and the factors behind those products and ahead of that K-step's step --, its eight products and four packed words, the
-step issued on the image's run at the K-step's place (the tile's place and the K-step's, its row's word and an add) and beside it THE
-DEN'S STEP on the run's den pieces; two K-steps in flight, their operand words two buffers; the chunk's stage closed (a step
-is never open across a rolled loop). The slot's first K-step sets the sums and the others add to them. The slot is released
-behind its last step, and ITS SUMS ARE ADDED from registers ([adds](#output-adds)); the image is released (its READ edge)
-behind the window's last slot. A slot of no reader issues nothing.
+step issued on the image's run at the K-step's place (the tile's place and the K-step's, its row's word and an add), ONE STEP
+of the share's columns and THE DEN'S PIECE beside them (72 columns at the 64-channel share, 40 at 32: the run's den piece is the
+step's last 8 columns at the run's own strides); two K-steps in flight, their operand words two buffers; a chunk's stage closed at
+its end (a step is never open across a rolled loop's edge) BUT THE SLOT'S LAST CHUNK'S, open under the next slot's head and drained
+behind it, its words held to the wait. The slot's first K-step sets the sums and the others add to them. TWO SLOTS IN FLIGHT: the slot's tokens
+loaded and THE SLOT RELEASED behind its last K-step's loads (the steps read their words from registers and the image), THE NEXT
+SLOT'S HEAD TAKEN UNDER ITS STEPS -- the next slot waited, its word, its facts, its tile placed and its mask --, then its steps
+drained, the image released (its READ edge) where it ends the window, and ITS SUMS ADDED from registers
+([adds](#output-adds)). A slot of no reader issues no step.
 
 A NARROW TILE -- under 16 digits of its batch level -- is the same form: its line's bytes outside the tile are a neighbouring
 tile's, so each thread masks its loaded words to the tile's bytes, its mask formed a slot (an AND a word a K-step), and the
 step's run starts where the tile's digits' columns fall, reading rows outside its run under zero coefficients (the image is
 zeroed at the CTA's start, with a guard each side).
 
-THE READOUT'S REGISTERS, a thread's peak against its line (80 at either share): its two readers' sums (32 or
-16) and their den step's 4, two operand buffers (8), its line's mask, a K-step's two loaded words, two factors and
+THE READOUT'S REGISTERS, a thread's peak against its line (80 at either share): its two readers' sums and their den piece
+(36 or 20), two operand buffers (8), a slot's head (its facts, its slot, its tile's place and its mask) and the next slot's while
+the steps drain, its two readers' tokens, its line's mask, a K-step's two loaded words, two factors and
 eight products, the next K-step's row and then its loaded words and factors, and its own places for the call (its line of a batch load, where it puts a factor and loads its pair); the
 tile's shape, the ring's places, the call's output line and the warp's place among the readout's four are the warp's.
 
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,
 each warp owning whole channel spans so an add is a full 32-byte sector, by the widest vector reduction the span allows
-(`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. The lines are at the
+(`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. A row's den is in each of its four
+lanes' sums: one reduction a warp adds them, the first lane of four its first row's, the second its second row's and the other two a
+zero (a predicated reduction compiles to a branch and a join). The lines are at the
 caller's stride `d_v` and an 8-channel group past it is not added (a CTA-uniform bound a group,
 [true d_v](../interface/two-contracts.md#true-d-v)). The output's line across CTAs
 is fp32, and the intra adds into the same plane. The adds leave the multiprocessor by its global-memory queue for the L2's reduction units, each 128 bytes costing it the card's `global.reduce` cycles of `red.global.add.v2.f32` (`rows` `own` where the lines are the CTA's, `spread` where every CTA's share them). THE FINISH sums `num` and `den` in fp32 and divides and writes `y` once,
@@ -84,3 +91,8 @@ Blake (2026-12-01): "we are not doing that, stop saying that, it requires smem r
 laid out by supply tensor ready".
 
 Blake (2026-12-09), on stating each role's sub-core, streams and hand-off costs in the kernel's own spec: "accept".
+
+Blake (2026-12-10), on a step's width: "64 column rule is fine to change, the point wasn't being specifically 64 it's about that we
+don't need to couple our wgmma execution with the execution tile size. if it fits registers and smem etc in our regimes fine with
+me"; on the readout's graph (the den in the value step, two slots in flight, one drain a slot, the adds' tokens at the slot's head
+and the den added by one lane a row): "Rebuild readout".

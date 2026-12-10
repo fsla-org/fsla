@@ -173,7 +173,7 @@ __device__ __forceinline__ void step_k<64>(float (&d)[32], uint64_t a, uint64_t 
       : "l"(a), "l"(b), "r"(static_cast<int>(add)));
 }
 
-//: 64 BY N BY 16 WITH A FROM THE WARPGROUP'S REGISTERS and B M|N-major rows (`step_operand_rows<N>`), `N` 32 or 64: a thread's 8 bf16 of A as 4
+//: 64 BY N BY 16 WITH A FROM THE WARPGROUP'S REGISTERS and B M|N-major rows (`step_operand_rows<N>`), `N` 32, 40, 64 or 72: a thread's 8 bf16 of A as 4
 //: words in an accumulator's layout (word 0 row g columns 2t, 2t + 1; word 1 row g + 8; words 2, 3 the same at columns 8 on); `d` += A B, or
 //: `d` = A B -- see docs/guides/atoms.md
 template <int N>
@@ -230,6 +230,32 @@ __device__ __forceinline__ void step_ra_n8_rows(float (&d)[4], const uint32_t (&
 }
 
 #define FSLA_STEP_D4_AT(d, o) "+f"(d[o + 0]), "+f"(d[o + 1]), "+f"(d[o + 2]), "+f"(d[o + 3])
+
+template <>
+__device__ __forceinline__ void step_ra_rows<40>(float (&d)[20], const uint32_t (&a)[4], uint64_t b,
+                                                 bool add) {
+  asm volatile(
+      "{ .reg .pred p; setp.ne.b32 p, %25, 0;\n"
+      "wgmma.mma_async.sync.aligned.m64n40k16.f32.bf16.bf16 {"
+      "%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19"
+      "}, {%20, %21, %22, %23}, %24, p, 1, 1, 1; }"
+      : FSLA_STEP_D8_AT(d, 0), FSLA_STEP_D8_AT(d, 8), FSLA_STEP_D4_AT(d, 16)
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(b), "r"(static_cast<int>(add)));
+}
+
+template <>
+__device__ __forceinline__ void step_ra_rows<72>(float (&d)[36], const uint32_t (&a)[4], uint64_t b,
+                                                 bool add) {
+  asm volatile(
+      "{ .reg .pred p; setp.ne.b32 p, %41, 0;\n"
+      "wgmma.mma_async.sync.aligned.m64n72k16.f32.bf16.bf16 {"
+      "%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, "
+      "%16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35"
+      "}, {%36, %37, %38, %39}, %40, p, 1, 1, 1; }"
+      : FSLA_STEP_D8_AT(d, 0), FSLA_STEP_D8_AT(d, 8), FSLA_STEP_D8_AT(d, 16),
+        FSLA_STEP_D8_AT(d, 24), FSLA_STEP_D4_AT(d, 32)
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(b), "r"(static_cast<int>(add)));
+}
 
 //: 64 BY N BY 16 WITH A FROM THE WARPGROUP'S REGISTERS and B M|N-major unswizzled (`step_operand`: a line one K's 8 columns, K 8-15 `lbo` lines
 //: on, the next 8 columns `sbo` lines on), `N` 8 to 64 in eights (no step is wider, docs/specs/kernels/carry-execution-tile.md): A as

@@ -71,8 +71,8 @@ that is no leaf of its tile is stored at a place of its own past the box's leave
 <a id="image-layout"></a>THE IMAGE'S LAYOUT is derived from its writers and its reader. ITS READER is a readout step, B through
 the step's descriptor in the unswizzled rows form: a RUN is a step's 16 rows, a row a leaf's channels of the share in bf16, an
 8-channel piece a 16-byte line, a piece's 8 rows 8 lines running, a row's pieces 128 bytes apart, rows 8-15 after rows 0-7 at
-the descriptor's stride. A ROW'S LAST PIECE IS ITS DEN'S, the den step's 8 columns ([den](carry-readout.md#den)), read by the
-readout's den step at the run's same strides. The image is in the READOUT'S order: a leaf's place is its read tile among the box's, then its place in
+the descriptor's stride. A ROW'S LAST PIECE IS ITS DEN'S, the den step's 8 columns ([den](carry-readout.md#den)), read as the
+readout step's last 8 columns at the run's same strides. The image is in the READOUT'S order: a leaf's place is its read tile among the box's, then its place in
 the tile with the read tile's batch level's digits lowest; a run is 16 places, and in its run a place's row is the K column the
 readout's batch load hands its digit -- a reader's line's byte `4 t + j` is the step's column `2 t + (j & 1) + 8 (j >> 1)`. ITS
 WRITERS are the folds' matrix stores, each 8 accumulator rows' one piece: 8 lines, which are one wavefront where they are 8 bank

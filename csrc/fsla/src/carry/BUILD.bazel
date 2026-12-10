@@ -50,19 +50,21 @@ tree_part(
     files = TRACKED[package_name()],
 )
 
-#: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
-#: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)
+#: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step.
+#: The port is the readout's: one step a K-step, its 72- or 40-column B (the image's run with its den's piece) and its warps' row, line
+#: and factor loads, and the slot's last chunk's step, a straight region with the next slot's head, carries that head's loads (its
+#: ring's row, its word, its tile's place and shape, its tokens), once a slot, which the count charges to the one step
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4800, 252),
-    ({"levels": [1], "share": [64]}, 3200, 210),
-    ({"levels": [2], "share": [32]}, 5248, 274),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 231),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 246),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 252),
-    ({"levels": [3], "share": [32]}, 6080, 297),
-    ({"levels": [3], "share": [64]}, 3712, 250),
-    ({"levels": [4], "share": [32]}, 6144, 325),
-    ({"levels": [4], "share": [64]}, 3744, 275),
+    ({"levels": [1], "share": [32]}, 7424, 258),
+    ({"levels": [1], "share": [64]}, 8448, 215),
+    ({"levels": [2], "share": [32]}, 7424, 280),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 235),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 251),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 257),
+    ({"levels": [3], "share": [32]}, 7424, 302),
+    ({"levels": [3], "share": [64]}, 8448, 256),
+    ({"levels": [4], "share": [32]}, 7424, 330),
+    ({"levels": [4], "share": [64]}, 8448, 280),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
@@ -74,9 +76,10 @@ kernel_checks(
         #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
         allow(
             "clock_read",
-            100,
+            104,
             "the kernel's stamps, its launch's edges, each role's start, a fold's state load and store and its warps' phases in the " +
-            "call's middle windows (and, at detail, a phase's steps): each mark reads the cycle counter and the global timer " +
+            "call's middle windows (and, at detail, a phase's steps; the readout's slot head stamped where the window's first slot's " +
+            "is taken and where the next slot's is taken under the steps): each mark reads the cycle counter and the global timer " +
             "(docs/specs/measurement/stamps.md)",
             where = {"stamp": [1, 2]},
         ),
@@ -163,6 +166,22 @@ kernel_checks(
             "the same at the 32-channel share: a fold holds eight blocks",
             where = {"share": [32], "state": [1]},
         ),
+    ] + [
+        #: the arms whose compiled chunks put work after that wait (the others' do not)
+        allow(
+            "wait_all_with_work",
+            3,
+            "the readout's chunks but a slot's last close their stage at their end (a step is never open across a rolled loop's edge, " +
+            "the assembler serializing it otherwise), and the next chunk's row and loads follow that wait: the chunk's K-steps keep two " +
+            "in flight inside it (docs/specs/kernels/carry-readout.md#readout-graph)",
+            where = dict(where, state = [1]),
+        )
+        for where in (
+            {"share": [32]},
+            {"share": [64], "levels": [3]},
+            {"share": [64], "levels": [2], "stamp": [1, 2]},
+        )
+    ] + [
         allow(
             "store_unfenced",
             3,
@@ -178,9 +197,10 @@ kernel_checks(
         allow(
             rule,
             most,
-            "a fold step moves its value lines, one batch load of its rows' bytes and one load of its tokens' factors a warp, and its " +
-            "share of a block's placing (its row of the blocks' table) and of its factors' formation; the arm's instructions a step " +
-            "are its compiled count: a step that moves or runs more is refused until its design's count is restated here",
+            "a readout step moves its 72- or 40-column B and its warps' row, line and factor loads, and the slot's last chunk's step " +
+            "the next slot's head's loads beside them, once a slot; a fold step its value lines, one batch load of its rows' bytes and " +
+            "one load of its tokens' factors a warp, and its share of a block's placing and of its factors' formation; the arm's " +
+            "instructions a step are its compiled count: a step that moves or runs more is refused until its design's count is restated here",
             where = dict(where, state = [1]),
         )
         for where, port, density in _STEP_BOUNDS
