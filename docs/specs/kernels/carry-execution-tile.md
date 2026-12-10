@@ -25,7 +25,7 @@ The tile grows in the side's density order, from the density tensor alone:
   token is stepped.
 
 A step is never wider than the tile: a fold step is the tile's 64 leaves (M) by `d_v` channels (N) by 16 tokens (K); a
-readout step is 64 readers (M) by the image's channels (N) by 16 leaves (K). No tensor step is wider than 64 columns.
+readout step is 64 readers (M) by the image's channels (N) by 16 leaves (K).
 
 <a id="shared-carve"></a>THE TWO FOLD WARPGROUPS SHARE ONE EXECUTION CARVE: a fold tile of two M blocks or more is split by its blocks between
 them -- the same token list and B tile, equal steps, each holding its blocks' state, half the box; a tile of one block

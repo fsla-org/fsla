@@ -363,17 +363,6 @@ lint_test(
     ],
 )
 
-#: NO LIBRARY KERNEL ISSUES A TENSOR STEP WIDER THAN 64 COLUMNS (docs/specs/kernels/carry-execution-tile.md): a `wgmma.mma_async` mnemonic of csrc/fsla with N over 64
-lint_test(
-    name = "wgmma_width",
-    size = "small",
-    cmd = ["python3", "tools/lint/wgmma_width.py"],
-    data = [
-        "//tools/lint:tracked",
-        "//csrc/fsla:tracked_tree",
-    ],
-)
-
 #: THE HARD LINTS: zero findings on the tree and no baseline, so a finding fails the commit. Each is a lint of `tools/lint/` run on its own
 #: (rules: docs/rules/style/cuda.md, docs/rules/kernels/atoms.md, docs/rules/structure/layout.md)
 lint_test(

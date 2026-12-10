@@ -113,13 +113,6 @@ lint_test(
 )
 
 lint_test(
-    name = "wgmma_width_fixtures",
-    size = "small",
-    cmd = ["python3", "tools/lint/wgmma_width.py", "--test-fixtures"],
-    data = [":tracked"],
-)
-
-lint_test(
     name = "unused_instantiations_fixtures",
     size = "small",
     cmd = ["python3", "tools/lint/unused_instantiations.py", "--test-fixtures"],
@@ -265,11 +258,6 @@ tool_run(
 tool_run(
     name = "unused_instantiations",
     tool = "tools/lint/unused_instantiations.py",
-)
-
-tool_run(
-    name = "wgmma_width",
-    tool = "tools/lint/wgmma_width.py",
 )
 
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): each lint's

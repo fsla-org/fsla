@@ -30,7 +30,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/structure/self-contained.md"}
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "docs/rules/style/cuda.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "hardware/registry.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "measure"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools"}
