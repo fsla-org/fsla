@@ -1,7 +1,8 @@
 """A TEST FILE AS ONE TARGET (docs/guides/testing.md#running-it): `bazel/defs.bzl`'s `pytest_tier` over one file, depending on what the file reads
 and nothing else, so an edit reruns the files that read it. A CPU test is the file's rows that launch nothing, run with no device visible; a device
 test is its rows marked `cuda`, on the first platform that serves the build's architecture. Each carries its tier's tag (`TIERS`, fsla-devtools'
-docs/guides/gate.md#the-tags), a device test `gpu` beside it, so a run selects a tier by its tag: `bazel test //... --test_tag_filters=oracle`."""
+docs/guides/gate.md#the-tags), a device test `gpu` beside it, so a run selects a tier by its tag: `bazel test //... --test_tag_filters=oracle`. A unit test's file is in the package its call is in:
+`tests/unit` or a package's own `tests/` folder (docs/rules/testing/tiers.md)."""
 
 load("//bazel:defs.bzl", "pytest_tier")
 load("//bazel:flags.bzl", "BUILT_ARCHS")

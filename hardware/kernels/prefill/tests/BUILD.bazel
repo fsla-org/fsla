@@ -5,6 +5,7 @@ marked `cuda` `<file>_device`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test")
 load("//tests:tier.bzl", "cpu_test", "device_test")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
@@ -148,6 +149,48 @@ device_test(
         "//tests:descriptors.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
+    ],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_masks",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_density",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
     ],
 )
 

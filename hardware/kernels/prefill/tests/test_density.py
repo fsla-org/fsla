@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import build_layer
 
 import fsla
 from fsla.ops.naive import naive_fsla
 from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks, density_of_masks, head_rows, masks_and_density, pack_tokens
 from fsla.routing.types import OpaqueActivation, Topology, entmax, softmax, tied
+from tests.conftest import build_layer
 
 
 def _topology(widths, read_heads=1):
