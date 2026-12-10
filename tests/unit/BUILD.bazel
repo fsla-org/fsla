@@ -17,25 +17,6 @@ filegroup(
 )
 
 cpu_test(
-    name = "test_activation_registry",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing/entmax:reference",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_api_contract",
     data = [
         "//fsla/engine:core",
@@ -245,45 +226,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_entmax_pin",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing/entmax:init",
-        "//fsla/routing/entmax:pin",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_entmax_production",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing/entmax:production",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_ext_plugin",
     data = [
         "//fsla/ops:_ext",
@@ -422,32 +364,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_leaf_mass_decay_properties",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
-        "//tests/oracle:reference.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_oracle_contract",
     data = [
         "//fsla/ops:_ext",
@@ -499,48 +415,12 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_packed_projection",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_requires_kernel",
     data = [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
         "//fsla/routing/entmax:init",
         "//fsla/routing/entmax:production",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_routing_types",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
         "//fsla/routing:core",
         "//fsla/routing:decay",
         "//fsla/routing:producer",

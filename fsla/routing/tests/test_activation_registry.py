@@ -214,7 +214,8 @@ def test_no_module_outside_the_registry_branches_on_an_activation_type():
     offenders = []
     for path in sorted(package.rglob("*.py")):
         relative = str(path.relative_to(package))
-        if relative in _ALLOWED_TO_NAME_ACTIVATIONS:
+        #: a package's own `tests/` folder holds tests, no module of the package
+        if relative in _ALLOWED_TO_NAME_ACTIVATIONS or "tests" in path.relative_to(package).parts[:-1]:
             continue
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
