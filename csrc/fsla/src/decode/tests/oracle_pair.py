@@ -7,7 +7,7 @@ slot by slot under decode's rules (`tests/oracle/tolerances.py`: DECODE_Y, DECOD
 A cell's call is `measure.cells.decode.steps`: each step's bundle and values over the cell's topology (its declared level
 order where it states one) and the dense state it steps from, its carried entry seeded in. The reference starts from what
 the state holds before the first step (`materialize()`), and each step's oracle state goes through the declared store
-(`tests.oracle.fixtures.stored_step`), each leaf a step writes allowed the store's derived rounding and an unwritten one
+(`tests.oracle.cells.stored_step`), each leaf a step writes allowed the store's derived rounding and an unwritten one
 the clauses alone, summed over the chain. Its slots: ``y``, every step's readout over the query heads, and ``state``, the
 state after the last step, its cell's ``upstream_atol`` that derived allowance.
 
@@ -25,7 +25,7 @@ from fsla_devtools.compare.pair import Pair
 import fsla
 from fsla.ops.naive import naive_fsla
 from measure.cells.decode import steps, topology
-from tests.oracle.fixtures import stored_step
+from tests.oracle.cells import stored_step
 from tests.oracle.tolerances import DECODE_STATE, DECODE_Y
 
 

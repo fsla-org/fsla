@@ -75,7 +75,7 @@ csrc_stamp(
     sources = [":stamped_sources"],
 )
 
-#: the list of the files the device stamp digested, for the check that recomputes it (`tests/unit/test_build_stamp.py`)
+#: the list of the files the device stamp digested, for the check that recomputes it (`tests/integration/test_build_stamp.py`)
 filegroup(
     name = "stamp_sources",
     srcs = [":stamp_header"],

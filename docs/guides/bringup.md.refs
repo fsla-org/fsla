@@ -6,4 +6,4 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/hardware-facts.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "hardware/schema.json"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_cuda_toolkit_pin.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_cuda_toolkit_pin.py"}

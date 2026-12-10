@@ -1,0 +1,40 @@
+"""THE TOOLS' UNIT TESTS beside them (docs/rules/testing/tiers.md; tests/tier.bzl): the kernel list and the toolchain's version checks; a file's CPU rows are `<file>`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "HOST_TOOLCHAIN", "cpu_test")
+
+package(default_visibility = ["//tests:__pkg__"])
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_kernel_list",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:kernels.py",
+    ],
+    repos = HOST_TOOLCHAIN,
+)
+
+cpu_test(
+    name = "test_toolchains",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:toolchains.py",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

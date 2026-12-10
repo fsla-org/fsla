@@ -7,7 +7,7 @@ import pytest
 from fsla_devtools import graph_policy
 from fsla_devtools.hooks import graph_only
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 REDIRECTS = graph_policy.load(ROOT / "tools" / "lint" / "graph_only.json").redirects
 
 
@@ -59,7 +59,7 @@ def test_a_toolchain_or_install_command_is_refused_with_its_target(command, targ
     'GRAPH_OVERRIDE="probe" nvcc -arch=sm_90a x.cu',
     "nvcc --version  # GRAPH_OVERRIDE=probe",
     "pip list",
-    "python3 -m pytest tests/unit",
+    "python3 -m pytest tests/integration",
     "ls /opt/cuda/bin/nvcc-notes",
     "git commit -m 'make it so'",
     "git worktree list",

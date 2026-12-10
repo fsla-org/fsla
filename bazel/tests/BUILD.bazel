@@ -1,0 +1,81 @@
+"""THE BAZEL RULES' UNIT TESTS beside them (docs/rules/testing/tiers.md; tests/tier.bzl): the arm family macro, the arm subset, the CUDA compile action, the checker guidance and the library check's verdicts; a file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "HOST_TOOLCHAIN", "cpu_test")
+
+package(default_visibility = ["//tests:__pkg__"])
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_arm_family",
+    data = [
+        "//tests:warpline_checker",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//:recorder",
+        "@warpline//:shared",
+        "@warpline//warpline:_pricing.so",
+        "//:pyproject.toml",
+        "//bazel:arms.py",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests:fixture_arm_set",
+        "//tests:fixture_arms_manifests",
+        "//tests:fixture_selection",
+        "//tests:fixture_table",
+        "//tests/oracle:tolerances.py",
+        "//tools:kernels.py",
+    ],
+    repos = HOST_TOOLCHAIN,
+)
+
+cpu_test(
+    name = "test_arm_subset",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:arm_subset.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_cuda_compile",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:cuda_compile.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_guidance_hook",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:checker_guidance.json",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_verdicts",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:verdicts.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

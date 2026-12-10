@@ -1,2 +1,2 @@
 {"python": "3.11"}
-{"pinned_at": "9adeb90c9366", "reviewed": true, "sha256": "", "target": "tests/unit/prefill_corners.py"}
+{"pinned_at": "9adeb90c9366", "reviewed": true, "sha256": "", "target": "tests/oracle/prefill_corners.py"}

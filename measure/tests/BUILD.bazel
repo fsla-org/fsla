@@ -134,7 +134,7 @@ cpu_test(
         "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:conftest.py",
-        "//tests/oracle:fixtures.py",
+        "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:sides.py",
         "//tests/oracle:tolerances.py",

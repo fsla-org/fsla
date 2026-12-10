@@ -5,7 +5,7 @@
 No CUDA/GPU anywhere in this file: `fsla.routing.topology.padded_level_width` and
 `Topology.padded_widths`/`.padded()` are pure Python/dataclass derivations, and
 `fsla.ops.padding`'s helpers are plain `torch` tensor ops that run identically on
-CPU. `tests/oracle/test_padding_seam.py` is the fp64 oracle's half, `csrc/fsla/src/carry/tests/test_carry_contract.py` the
+CPU. `tests/integration/test_padding_seam.py` is the fp64 oracle's half, `csrc/fsla/src/carry/tests/test_carry_contract.py` the
 kernel boundary's.
 
 Symbols, each at first use: `b_l` a level's LOGICAL width (any int the caller

@@ -8,8 +8,8 @@ A cell's call is its bundle (`measure.subjects.bundle_of`), and its state the be
 (``fresh``: a zeroed plane; ``carried``: its drawn entry, `measure.cells.decode.seed`) runs the stateful call, read at
 entry and stored at exit, and a cell that binds none (``none``) the stateless call, which has no state slot. The kernel's
 ``num`` and ``den`` leave each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it
-(`tests.oracle.fixtures.in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
-`materialize()`), and each slot's rule reads the cell `tests.oracle.fixtures.carry_rule_cells` derives: a share of the
+(`tests.oracle.cells.in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
+`materialize()`), and each slot's rule reads the cell `tests.oracle.cells.carry_rule_cells` derives: a share of the
 slot's operand magnitude (docs/specs/kernels/carry.md#oracle-rule). A call that is not whole 64-token row tiles is
 outside the kernel's contract, refused at its entry by name; the layer pads (docs/specs/interface/two-contracts.md).
 
@@ -32,7 +32,7 @@ from measure.cells.decode import seed
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference as oracle
-from tests.oracle.fixtures import carry_rule_cells, in_truth
+from tests.oracle.cells import carry_rule_cells, in_truth
 from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
 #: the carry's row tile: a call of another length is refused at the kernel's entry by this text

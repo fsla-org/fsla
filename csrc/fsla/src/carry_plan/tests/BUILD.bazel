@@ -15,7 +15,7 @@ cpu_test(
     name = "test_carry_plan",
     data = [
         "//hardware:registry",
-        "//tests/unit:prefill_corners.py",
+        "//tests/oracle:prefill_corners.py",
         "//fsla/ops:_ext",
         "//fsla/ops:carry_plan",
         "//fsla/ops:produce",
@@ -61,7 +61,7 @@ device_test(
     timeout = "short",
     data = [
         "//hardware:registry",
-        "//tests/unit:prefill_corners.py",
+        "//tests/oracle:prefill_corners.py",
         "//:library",
         "//fsla/ops:_ext",
         "//fsla/ops:carry_plan",

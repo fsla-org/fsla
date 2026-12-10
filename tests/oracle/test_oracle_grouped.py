@@ -15,8 +15,8 @@ import torch
 
 from fsla.ops.naive import naive_fsla
 from fsla.routing.types import LeafMassDecay
-from tests.oracle.fixtures import with_gain
-from tests.oracle.oracle_fixtures import _decay_dials, _simplex, _topology
+from tests.oracle.cells import with_gain
+from tests.oracle.draws import _decay_dials, _simplex, _topology
 
 _B, _T, _DV = 2, 12, 5
 _RTOL, _ATOL = 1e-12, 1e-14

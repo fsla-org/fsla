@@ -245,7 +245,7 @@ def poison_torch_memory(request):
             patch('torch.empty_like', new=_guarded_empty_like), \
             patch('torch.Tensor.new_empty', new=_guarded_new_empty):
         yield
-        if hasattr(device_torch_lib, 'synchronize'):
+        if torch.cuda.is_available():
             device_torch_lib.synchronize()
 
 

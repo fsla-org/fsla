@@ -2,7 +2,7 @@
 
 The readout epsilon appeared four times as a bare literal -- in the oracle, the
 fused consumer, decode and the then-public `fsla_func` -- and the four defaults
-merely happened to agree (audit finding F6). Four agreeing literals are
+merely happened to agree (an audit finding). Four agreeing literals are
 indistinguishable from four independent decisions until one of them is edited, at
 which point the oracle and the kernel compute different functions and every Tier 1
 gate reports the difference as a kernel bug.
@@ -80,7 +80,7 @@ def test_every_eps_default_is_the_named_constant_not_a_literal(relative, functio
     assert isinstance(node, ast.Name), (
         f"{relative}::{function} defaults `eps` to "
         f"{ast.dump(node)} -- it must be the imported name `READOUT_EPS`, so the "
-        f"definition has one home (audit F6)"
+        f"definition has one home"
     )
     assert node.id == "READOUT_EPS"
 

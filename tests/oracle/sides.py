@@ -37,7 +37,7 @@ from fsla_devtools.cells import build as build_cell
 from fsla_devtools.cells import carry as carry_cells
 from fsla_devtools.cells import producer as producer_cells
 
-from tests.oracle.fixtures import with_gain
+from tests.oracle.cells import with_gain
 
 #: "this input received NO gradient", as a tensor: an EMPTY one, never a zero one, because `None` and `0.0` are
 #: different answers and a shape mismatch is how the comparison reports the difference

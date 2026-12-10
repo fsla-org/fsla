@@ -1,5 +1,5 @@
-"""The arm macro (`bazel/arms.bzl`'s `arm_family`) on the fixture family (tests/unit/fixtures/fixture_arm_rows.json), which is
-not a shipped family: the graph made the Python table, the selection header and one unit an arm for each built
+"""The arm macro (`bazel/arms.bzl`'s `arm_family`) on the fixture family (tests/integration/fixtures/fixture_arm_rows.json),
+which is not a shipped family: the graph made the Python table, the selection header and one unit an arm for each built
 architecture, each with the kernel its arm names and no other. The generated files are the graph's
 (tests/BUILD.bazel's `fixture`), read
 here as data; the objects are the units' own compiles, whose kernels are warpline's static manifest of them
@@ -23,7 +23,7 @@ import arms  # noqa: E402
 from hardware import registry  # noqa: E402
 
 GENERATED = ROOT / "tests" / "generated"
-#: the rows of tests/unit/fixtures/fixture_arm_rows.json, as the table must carry them
+#: the rows of tests/integration/fixtures/fixture_arm_rows.json, as the table must carry them
 EXPECTED_ROWS = ((32, 1, 0), (32, 1, 1), (64, 2, 1))
 
 

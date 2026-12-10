@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "d3f9e8123df3", "reviewed": true, "sha256": "", "target": "bazel/tests"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/carry/tests/oracle_pair.py"}
 {"pinned_at": "4363613bebdf", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/carry/tests/test_carry_fold.py"}
@@ -14,4 +15,5 @@
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "tests"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "tests/integration"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "tests/oracle"}
-{"pinned_at": "4363613bebdf", "reviewed": true, "sha256": "", "target": "tests/unit"}
+{"pinned_at": "d3f9e8123df3", "reviewed": true, "sha256": "", "target": "tools/lint/tests"}
+{"pinned_at": "d3f9e8123df3", "reviewed": true, "sha256": "", "target": "tools/tests"}

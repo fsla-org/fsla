@@ -76,11 +76,11 @@ CSRC_FSLA = ROOT / "csrc" / "fsla"
 TORCH_RULE = ROOT / "tools" / "lint" / "rules" / "torch_include_in_arm_tu.yml"
 TESTS_ROOT = ROOT / "tests"
 
-#: docs/guides/testing.md: "there is no fourth tier". A test answers one of exactly three
-#: questions (oracle/integration/unit), so it lives in exactly one of these three
-#: directories -- never a fourth bucket, campaign-named or otherwise (`tests/k31/`
-#: was exactly that, folded into the tier each of its tests actually answered).
-TESTS_ALLOWED_TIERS = {"unit", "integration", "oracle"}
+#: docs/guides/testing.md: "there is no fourth tier". The top-level `tests/` holds the oracle's shared library
+#: (`oracle/`) and the tests that cross packages or read the whole build (`integration/`): a unit test is one package's
+#: own and lives in that package's `tests/` folder, so no `unit/` and no bucket of any other name sits under `tests/`
+#: (a campaign-named one was exactly that, folded into the tier each of its tests actually answered).
+TESTS_ALLOWED_TIERS = {"integration", "oracle"}
 #: docs/rules/testing/tiers.md: a package's own tests are its `tests/` subfolder (a kernel's oracle pair beside the kernel,
 #: the prefill op's beside its descriptors), so no Python under these roots sits outside a folder named `tests`
 PACKAGE_TEST_ROOTS = (ROOT / "csrc", ROOT / "hardware" / "kernels")
@@ -459,8 +459,8 @@ def check_no_long_comment_blocks() -> list[str]:
 
 def check_tests_tier_directories() -> list[str]:
     """docs/guides/testing.md "there is no fourth tier": no directory directly under
-    `tests/` other than `unit/`, `integration/` or `oracle/` (a campaign name --
-    `tests/k31/` was one -- is exactly the shape of the violation this catches),
+    `tests/` other than `integration/` or `oracle/` (a campaign name, or a `unit/` of tests
+    that belong to a package's own `tests/` folder, is exactly the shape of the violation this catches),
     and no Python under `csrc/` or `hardware/kernels/` outside a package's `tests/`
     subfolder and no `test_*.py` outside a `tests/` folder (docs/rules/testing/tiers.md).
     Hidden directories (e.g. `__pycache__`, `.pytest_cache`) are not test tiers
@@ -479,7 +479,8 @@ def check_tests_tier_directories() -> list[str]:
             findings.append(
                 f"docs/rules/testing/tiers.md: {rel} is a test file outside a `tests/` folder -- a package's unit tests live "
                 f"in its own `tests/` subfolder (a kernel's `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, "
-                f"`measure/tests/`) and the tiers' in `tests/unit`, `tests/integration` and `tests/oracle`"
+                f"`measure/tests/`, `tools/tests/`), a test across packages in `tests/integration` and the "
+                f"oracle's own checks in `tests/oracle`"
             )
     if not TESTS_ROOT.is_dir():
         return findings
@@ -1043,7 +1044,7 @@ _HANDOFFS = {
     "(tools/kernels.py's `demangle`), which the graph hands it (a check's or a tier's `repos`: the CPU tier)",
     "TEST_SRCDIR": "the runfiles' root Bazel's test runner hands a test: where a tier's test, which runs a copy of the tree, "
     "finds the pinned warpline's package and facts (`$TEST_SRCDIR/warpline+`: hardware/registry.py, "
-    "tests/unit/test_sass_gate.py)",
+    "tests/integration/test_sass_gate.py)",
     "TEST_UNDECLARED_OUTPUTS_DIR": "the directory Bazel's test runner hands a test for the files it keeps "
     "(`bazel-testlogs/<target>/test.outputs`): a relative `--oracle-margins` file lands there "
     "(tests/conftest.py)",
@@ -1080,7 +1081,7 @@ def check_settings_come_from_the_dev_config() -> list[str]:
             paths = [(n, line.strip()) for n, line in code if _MACHINE_PATH_RE.search(line)]
         findings += [f"§23 dev config: {rel}:{n}: reads setting {s!r} from the environment -- declare it in "
                      f"fsla-devtools' dev config (fsla_devtools.config) and read it through it" for n, s in names]
-        if not rel.startswith("tests/"):
+        if not (rel.startswith("tests/") or "/tests/" in rel):
             findings += [f"§23 dev config: {rel}:{n}: machine path spelled in the tree -- {s[:80]!r}; read it from "
                          f"the dev config" for n, s in paths]
     return findings

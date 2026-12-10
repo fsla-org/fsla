@@ -110,6 +110,17 @@ device_test(
     ],
 )
 
+cpu_test(
+    name = "test_arm_switch",
+    data = [
+        "//:pyproject.toml",
+        "//tests:arm_switch_probe_built",
+        "//tests:arm_switch_probe_empty",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

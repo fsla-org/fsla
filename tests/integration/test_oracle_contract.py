@@ -18,7 +18,7 @@ The contract, in four claims:
    actually nonzero. A test that only checked `is not None` would pass against a
    manufactured edge no matter what.
 4. **BOTH OUTPUTS ARE fp64**, whatever the inputs were. `y` used to be cast back to
-   `v.dtype` while the final state stayed fp64 (audit finding F2), so "the fp64
+   `v.dtype` while the final state stayed fp64 (an audit finding), so "the fp64
    oracle" handed an fp32 caller two claims about one run in two precisions -- and an
    accuracy gate comparing against it would have been comparing against a reference
    that had itself been rounded. The cast belongs to the caller who knows why.
@@ -36,7 +36,7 @@ from fsla.routing.types import (
     Topology,
     softmax,
 )
-from tests.oracle.fixtures import with_gain
+from tests.oracle.cells import with_gain
 
 WIDTHS = (4, 4)
 _TOPOLOGY = Topology(widths=WIDTHS, write=(softmax(),) * len(WIDTHS), read=((softmax(),) * len(WIDTHS),))
@@ -167,7 +167,7 @@ def test_the_oracle_declares_the_none_answer_in_its_docstring():
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float64])
 def test_both_outputs_are_fp64_whatever_the_inputs_were(dtype):
-    """Claim 4 (audit F2): the fp64 oracle returns fp64, and the two agree."""
+    """Claim 4: the fp64 oracle returns fp64, and the two agree."""
     operands, _write, run = _case(decay_on=True)
     lowered = {}
     for key, tensor in operands.items():

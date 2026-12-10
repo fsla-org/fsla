@@ -10,10 +10,10 @@ hide.
 Its slots: ``y`` of a STATELESS call, and ``state``, the state a STATEFUL call from a zeroed state hands back, leaf by
 leaf in canonical order (`FSLAState.materialize`), under the composed prefill's ruled rules (`tests/oracle/tolerances.py`:
 PREFILL_READOUT, PREFILL_STATE), each slot's allowance a share of its operand magnitude
-(`tests.oracle.fixtures.prefill_readout_cell`, `prefill_state_cell`). An arm with ``{"chained": true}`` also makes
+(`tests.oracle.cells.prefill_readout_cell`, `prefill_state_cell`). An arm with ``{"chained": true}`` also makes
 the call as two calls over the cell's halves, one state between them (THE STATE IS THE WHOLE CONTRACT of a chunked
 prefill): ``chained_y`` and ``chained_state`` against the one long oracle run, the second half's readout also carrying
-the store's rounding of the state it enters with (`tests.oracle.fixtures.entry_rounding`).
+the store's rounding of the state it enters with (`tests.oracle.cells.entry_rounding`).
 
 The op's cells are the fresh oracle cells (a carried cell's entry state reaches the op through a chained call). Symbols:
 ``y`` the op's output ``[B, T, H, d_v]``.
@@ -31,7 +31,7 @@ import fsla
 from fsla.ops.naive import naive_fsla
 from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
-from tests.oracle.fixtures import entry_rounding, prefill_readout_cell, prefill_state_cell
+from tests.oracle.cells import entry_rounding, prefill_readout_cell, prefill_state_cell
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
 
 

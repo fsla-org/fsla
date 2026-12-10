@@ -2,7 +2,7 @@
 and nothing else, so an edit reruns the files that read it. A CPU test is the file's rows that launch nothing, run with no device visible; a device
 test is its rows marked `cuda`, on the first platform that serves the build's architecture. Each carries its tier's tag (`TIERS`, fsla-devtools'
 docs/guides/gate.md#the-tags), a device test `gpu` beside it, so a run selects a tier by its tag: `bazel test //... --test_tag_filters=oracle`. A unit test's file is in the package its call is in:
-`tests/unit` or a package's own `tests/` folder (docs/rules/testing/tiers.md)."""
+a package's own `tests/` folder (tagged `unit`) or `tests/integration` (tagged `integration`, docs/rules/testing/tiers.md)."""
 
 load("//bazel:defs.bzl", "pytest_tier")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
@@ -13,13 +13,17 @@ TIERS = ["unit", "integration", "oracle"]
 #: WHAT A DEVICE TEST NEEDS of its execution platform (fsla-devtools' README.md#gpu-routing): the build's architecture (`BUILT_ARCHS`)
 DEVICE_NEEDS = ["sm_%s" % arch for arch in BUILT_ARCHS]
 
-#: fsla-devtools' shared pins (the toolkit pin tests/unit/test_cuda_toolkit_pin.py reads, the action environment's image tests/unit/test_devbox_base.py
+#: fsla-devtools' shared pins (the toolkit pin tests/integration/test_cuda_toolkit_pin.py reads, the action environment's image tests/integration/test_devbox_base.py
 #: holds `devbox_base` to), and the pinned toolchain's root, whose c++filt tools/kernels.py's `demangle` runs
 DEVTOOLS_PINS = {
     "@fsla_devtools//pins:cuda_toolkit_pin.json": "FSLA_DEVTOOLS",
     "@fsla_devtools//pins:devbox_base_pin.json": "FSLA_DEVTOOLS",
 }
 HOST_TOOLCHAIN = {"@host_toolchain//:binaries": "FSLA_HOST_TOOLCHAIN"}
+
+def _tier_of_package():
+    """The tier a file's rows are in: `integration` for the top-level `tests/integration` package, `unit` for a package's own `tests/` folder."""
+    return "integration" if native.package_name() == "tests/integration" else "unit"
 
 def _given(kwargs):
     """The attributes the caller gave: an inherited one left alone is None."""
@@ -33,12 +37,12 @@ def _home(file):
     env = {} if package.startswith("tests/") else {"PYTEST_ADDOPTS": "-p tests.conftest"}
     return ["%s/%s.py" % (package, file)], "//%s:%s.py" % (package, file), env
 
-def _cpu_test_impl(name, visibility, data, **kwargs):
+def _cpu_test_impl(name, visibility, data, tier, **kwargs):
     tests, label, env = _home(name)
     pytest_tier(
         name = name,
         visibility = visibility,
-        tier = "unit",
+        tier = tier or _tier_of_package(),
         size = "medium",
         tests = tests,
         marks = "not cuda",
@@ -48,12 +52,12 @@ def _cpu_test_impl(name, visibility, data, **kwargs):
     )
 
 cpu_test = macro(
-    doc = """The CPU rows of `<name>.py` of the package the call is in (`tests/unit/` or a package's own `tests/`): the file and `data`, which is what it reads (its trace). Tagged `unit`.""",
+    doc = """The CPU rows of `<name>.py` of the package the call is in (a package's own `tests/` or `tests/integration/`): the file and `data`, which is what it reads (its trace). Tagged `unit`, or `integration` in `tests/integration/`.""",
     implementation = _cpu_test_impl,
     inherit_attrs = pytest_tier,
     attrs = {
         "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
-        "tier": None,
+        "tier": attr.string(default = "", values = ["", "unit", "integration", "oracle"], configurable = False, doc = "the tier tag where the file is not its package's default (a kernel-vs-oracle check beside its kernel is `oracle`)"),
         "size": None,
         "tests": None,
         "marks": None,
@@ -62,12 +66,12 @@ cpu_test = macro(
     },
 )
 
-def _device_test_impl(name, visibility, file, data, **kwargs):
+def _device_test_impl(name, visibility, file, data, tier, **kwargs):
     tests, label, env = _home(file)
     pytest_tier(
         name = name,
         visibility = visibility,
-        tier = "unit",
+        tier = tier or _tier_of_package(),
         size = "large",
         tests = tests,
         marks = "cuda",
@@ -87,7 +91,7 @@ device_test = macro(
         "file": attr.string(mandatory = True, configurable = False, doc = "the test file's name, in the package the call is in"),
         "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
         "timeout": attr.string(default = "moderate", configurable = False, doc = "the kill timeout"),
-        "tier": None,
+        "tier": attr.string(default = "", values = ["", "unit", "integration", "oracle"], configurable = False, doc = "the tier tag where the file is not its package's default (a kernel-vs-oracle check beside its kernel is `oracle`)"),
         "size": None,
         "tests": None,
         "marks": None,

@@ -15,13 +15,13 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   kernel's
   family): a stale backlog line, which stands forever unless the gate refuses it;
 - a pointer of the test obligations of docs/rules/kernels/testing.md and memory-layout.md that is not of its kind: a `unit`
-  test outside `tests/unit` and a package's own `tests/` folder, an `integration` test outside `tests/integration`, a `layout`
+  test outside a package's own `tests/` folder, an `integration` test outside `tests/integration`, a `layout`
   test outside a `tests/` folder or whose name is no round trip, a
   `first_run` that is not a test tier (a tag of `tests/tier.bzl`'s `TIERS`, whose tests' Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
 - an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
-  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/unit/prefill_corners`, imported and called by the named test
-  module), not a hand list;
+  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/oracle/prefill_corners`, imported and called by the
+  named test module), not a hand list;
 - an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
   with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
   that the declaration does not point at.
@@ -161,7 +161,7 @@ def _selects_a_stamp_level(call: ast.Call) -> bool:
 
 
 #: THE OP A FAMILY'S ORACLE TEST CORNERS (docs/rules/kernels/testing.md): the registry kernel whose active descriptors' corner
-#: cells (`tests/unit/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
+#: cells (`tests/oracle/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
 #: named is its own op
 CORNERS_MODULE = "prefill_corners"
 OP_OF = {"carry_plan": "prefill", "carry": "prefill", "intra": "prefill", "readout": "prefill"}
@@ -197,7 +197,7 @@ def findings() -> list[str]:
         oracle, family = entry.get("oracle"), source[name].family
         if isinstance(oracle, str) and family != "common" and not takes_corners(oracle, OP_OF.get(family, family)):
             out.append(f"{at}: `{name}`'s oracle test {oracle!r} does not take its cells from the corners' derivation "
-                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/unit/{CORNERS_MODULE}, "
+                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/oracle/{CORNERS_MODULE}, "
                        "docs/rules/kernels/testing.md): a corner it does not serve is an owed mark, never a hand list")
     pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()
@@ -221,16 +221,16 @@ def tier_exists(tier: str) -> bool:
 #: THE TEST OBLIGATIONS' KINDS (docs/rules/kernels/testing.md, memory-layout.md, docs/rules/testing/first-run.md): the
 #: directory a pointer's
 #: test file lives in (and a name it must carry), so a pointer is a test of the kind it claims
-TEST_KINDS = {"unit": ("tests/unit/", ""), "integration": ("tests/integration/", ""), "layout": ("tests/", "round_trip")}
+TEST_KINDS = {"unit": ("", ""), "integration": ("tests/integration/", ""), "layout": ("tests/", "round_trip")}
 
 
 def in_home(obligation: str, node: str) -> bool:
-    """`node` is in the folder of its kind: a `unit` test is `tests/unit/`'s or a package's own `tests/` folder's, a `layout`
+    """`node` is in the folder of its kind: a `unit` test is a package's own `tests/` folder's, a `layout`
     test is in a `tests/` folder (docs/rules/testing/tiers.md), an `integration` test `tests/integration/`'s."""
     path = node.partition("::")[0]
     parts = path.split("/")
     if obligation == "unit":
-        return path.startswith("tests/unit/") or (parts[0] != "tests" and "tests" in parts[:-1])
+        return parts[0] != "tests" and "tests" in parts[:-1]
     if obligation == "layout":
         return "tests" in parts[:-1]
     return path.startswith(TEST_KINDS[obligation][0])
@@ -246,7 +246,7 @@ def stale_owed(name: str, obligation: str, family: str) -> str | None:
     #: a family's own kernel (`<family>_kernel`): a family's stamp kernel is not covered by the tests named for the family
     if obligation in ("unit", "integration") and name == f"{family}_kernel":
         package_tests = sorted((ROOT / SOURCES).glob("*/tests")) + sorted((ROOT / "hardware/kernels").glob("*/tests"))
-        homes = [ROOT / "tests" / obligation] + (package_tests if obligation == "unit" else [])
+        homes = package_tests if obligation == "unit" else [ROOT / "tests" / obligation]
         held = sorted(path for home in homes for path in home.glob(f"test_{family}*.py"))
         if held:
             return f"{held[0].relative_to(ROOT)} exists"

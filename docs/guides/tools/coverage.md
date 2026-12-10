@@ -13,7 +13,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
-| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
+| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/oracle/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_sanitize` of its source package that states the tests to sanitize (`tests = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it |
 | `manifest` | the kernel's CHECK, its package's `:check` (`//csrc/fsla/src/<package>:check`, a `kernel_checks` call in the same `BUILD.bazel`: [`docs/guides/ptxas-signatures.md`](../ptxas-signatures.md): the kernel a presence of its declarations, so a kernel its units do not carry fails it) |
@@ -21,7 +21,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 | `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: the `kernel_time` named `time` of its source package, one session over its cells (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
 | `stored` | its `:time` STORED at its label and held by the pinned data, `@fsla//csrc/fsla/src/<kernel>:time`: the record of what was run, which no gate reads ([`floors.md`](../floors.md#the-gate-on-the-tree)) |
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its `:time` session's GPU time against warpline's floor of its work function ([`floors.md`](../floors.md)) |
-| `unit` | a unit test of the kernel's components or planner, a `tests/unit` file or a file of a package's own `tests/` folder (`csrc/fsla/src/<kernel>/tests/`), or `file::test` (docs/rules/kernels/testing.md) |
+| `unit` | a unit test of the kernel's components or planner, a file of a package's own `tests/` folder (`csrc/fsla/src/<kernel>/tests/`), or `file::test` (docs/rules/kernels/testing.md) |
 | `integration` | a test of the kernel inside its layer, under `tests/integration`; the carry, the planning launch and the intra owe it to the prefill's composition |
 | `first_run` | a test tier, a tag of `tests/tier.bzl`'s `TIERS` (`unit`, `oracle`, `integration`), whose tests' Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
 | `layout` | the swizzle's round-trip test, `file::test` with `round_trip` in its name (docs/rules/kernels/memory-layout.md); exempt where the kernel has no shared-memory tile |

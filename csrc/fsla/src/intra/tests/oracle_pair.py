@@ -6,7 +6,7 @@ own dequantized operands), slot by slot under the intra's rules -- the numerator
 units.
 
 The intra reads no state, so a cell's entry state changes nothing it computes. The kernel's ``num`` and ``den`` leave
-each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it (`tests.oracle.fixtures.in_truth`)
+each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it (`tests.oracle.cells.in_truth`)
 before it is compared. The numerator's rule reads the same term on the values' magnitudes, the denominator's its own
 (`tests/oracle/tolerances.py`: INTRA_NUM, INTRA_DEN). The intra's contract is depth 1 to 4, every level a power of two
 from 16 to 256 digits and a value width of whole 8-channel pieces up to 128 (`fsla.ops.intra.reads`); a cell of another
@@ -29,7 +29,7 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference as oracle
-from tests.oracle.fixtures import in_truth
+from tests.oracle.cells import in_truth
 from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM
 
 #: the text the op's entry refuses a form outside the intra's contract by

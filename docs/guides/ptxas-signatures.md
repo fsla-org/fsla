@@ -90,5 +90,5 @@ The kernel's check writes its declarations file from them (`bazel/kernel_declara
 (the first that names a kernel applies); each arm as a presence (exactly one: the kernel's units carry exactly its declared
 arms); each kernel the kernel's sources define (`tools/kernels.py`) as a presence (at least one: a check that cannot see a
 kernel has not checked it); `strict` (an allowance of a count no function it names has is refused, so the declarations say
-only what is so); and the notes. An allowance may tighten as well as allow. The tree's probes (`tests/unit/test_sass_gate.py`)
+only what is so); and the notes. An allowance may tighten as well as allow. The tree's probes (`tests/integration/test_sass_gate.py`)
 are checked with the same writer, stating the cost each measures.
