@@ -31,7 +31,7 @@ package(default_visibility = [
     "//csrc/fsla/src:__subpackages__",
 ])
 
-#: the modules the unit tests import (`measure/` is on their path, tests/conftest.py), each its own file
+#: the modules the tests and the kernels' oracle pairs import (`measure/` is on their path, tests/conftest.py), each its own file
 exports_files(
     [
         "__init__.py",
@@ -42,7 +42,7 @@ exports_files(
         "provider.py",
         "subjects.py",
     ],
-    visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
+    visibility = ["//csrc/fsla/src:__subpackages__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
 )
 
 

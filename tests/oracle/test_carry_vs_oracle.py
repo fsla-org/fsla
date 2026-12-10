@@ -4,7 +4,7 @@
 gate rests on.
 
 The carry's oracle is its arms (`csrc/fsla/src/carry/BUILD.bazel`'s `kernel_oracle`, its pair
-`tests/oracle/pairs/carry.py`): ``num``, ``den`` and the state at exit, each a slot under the carry's rule. While the
+`csrc/fsla/src/carry/tests/oracle_pair.py`): ``num``, ``den`` and the state at exit, each a slot under the carry's rule. While the
 readout is a stub, an arm whose ``num`` the stub fails is owed whole, so this file holds the one slot the fold writes,
 the state at exit of every carried cell: the entry loaded, every window's writes folded, stored once at the page
 format's rounding, against the recurrence's state after the call's last window (`CARRY_STATE`), through the pair's own
@@ -21,7 +21,7 @@ from fsla_devtools.compare import assert_slots_close
 from measure.cells import carry_cells, realize
 from tests.oracle import reference
 from tests.oracle.fixtures import relative, with_gain
-from tests.oracle.pairs.carry import carry
+from csrc.fsla.src.carry.tests.oracle_pair import carry
 from tests.oracle.tolerances import CARRY_STATE
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required")
