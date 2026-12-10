@@ -212,8 +212,6 @@ _CELLS = [
     "carry-alt-k4-16x16-T1024-s59245",
     "carry-alt-k4-16x16x16-T256-s18771",
 ]
-_KERNEL = ("void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
-           "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)")
 _OWED = "the whole carry is over its bound: the readout is its first form, measured and not climbed"
 
 #: the library's line listing and its SASS, for a person reading the kernel's code
@@ -237,11 +235,9 @@ kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = _ARM,
-    #: the central cell: the profiled sessions filter on its compiled kernel, `_KERNEL`
-    cell = _CELLS[0],
+    cells = _CELLS,
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
-    kernel = _KERNEL,
     package = package_name(),
 )
 
@@ -256,7 +252,7 @@ kernel_floor(
 kernel_run_floor(
     name = "run_floor",
     visibility = ["//:__subpackages__"],
-    cell = _CELLS[0],
+    cells = _CELLS,
     owed = _OWED,
 )
 

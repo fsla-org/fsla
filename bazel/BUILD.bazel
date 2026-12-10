@@ -48,6 +48,7 @@ exports_files([
     "arms.py",
     "flags.bzl",
     "flags.py",
+    "floor.bzl",
     "kernel_declarations.py",
     "gates.py",
     "verdicts.py",

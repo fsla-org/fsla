@@ -115,8 +115,6 @@ _CELLS = [
     "carry-alt-k4-16x16-T1024-s59245",
     "carry-alt-k4-16x16x16-T256-s18771",
 ]
-_KERNEL = ("void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
-           "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)")
 _OWED = "the planning launch was restored from the archive as it was, 7x its floor"
 
 #: the library's line listing and its SASS, for a person reading the kernel's code
@@ -140,9 +138,7 @@ kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = _ARM,
-    #: the central cell: the profiled sessions filter on its compiled kernel, `_KERNEL`
-    cell = _CELLS[0],
-    kernel = _KERNEL,
+    cells = _CELLS,
     package = package_name(),
 )
 
@@ -157,7 +153,7 @@ kernel_floor(
 kernel_run_floor(
     name = "run_floor",
     visibility = ["//:__subpackages__"],
-    cell = _CELLS[0],
+    cells = _CELLS,
     owed = _OWED,
 )
 
