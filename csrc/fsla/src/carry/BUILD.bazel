@@ -176,7 +176,7 @@ kernel_checks(
 )
 
 #: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
-#: `:floor` on the stored time -- an owed gate: the readout is a stub
+#: `:floor` on the stored time -- an owed gate: the whole carry is over its bound
 kernel_measurements(
     arm = "carry",
     cell = "carry-alt-k4-256x256-T65536-s6276",
@@ -184,23 +184,23 @@ kernel_measurements(
              "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
-    owed = "the readout is a stub: the supply and the folds are measured without it",
+    owed = "the whole carry is over its bound: the readout is its first form, measured and not climbed",
     work = "carry_work:work",
 )
 
 #: HOW THE CARRY MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
 kernel_obligations(
     kernel = "carry_cta_kernel",
-    oracle = {"owed": "the readout is a stub: `num` and `den` are not written; the exit state alone is held to the reference"},
+    oracle = {"owed": "its arms are the registry's central cells, each held to the reference: the corners derived from the descriptors are not its cells (docs/rules/kernels/testing.md)"},
     sanitizer = {"owed": "memcheck is clean on a one-box stateful call; synccheck overflows its tracking of the carry's barriers a CTA (its --num-cuda-barriers) and the call fails under it: the lane cannot pass a tool's option yet"},
     phases = {"owed": "no test compares a record's roles and phases with the work function's: the supply's phases alone are stamped"},
     manifest = "//csrc/fsla/src/carry:check",
     stamps = "//:library",
     time = "//csrc/fsla/src/carry:time",
-    stored = {"owed": "no time of this kernel is stored: the readout is a stub"},
+    stored = {"owed": "no time of this kernel is stored: it is over its bound"},
     floor = "//csrc/fsla/src/carry:floor",
     unit = "tests/unit/test_carry_supply.py",
-    integration = {"owed": "no integration test runs the carry in the prefill: the readout is a stub"},
+    integration = {"owed": "no integration test runs the carry in the prefill: the intra is not built"},
     first_run = "unit",
     layout = {"owed": "the value lines' swizzle has no round-trip test of its own: the exit state is held to the reference at both shares"},
 )
@@ -208,8 +208,7 @@ kernel_obligations(
 #: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle/pairs/carry.py) on each cell
 _PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's descriptor check refuses them by name"
 
-#: how each owed arm fails, which its failure is held to: the stub's two sums' comparisons (the state's holds), and the
-#: descriptor check's refusal by name
+#: how each owed arm fails, which its failure is held to: the descriptor check's refusal by name
 _PLANNED_RAISES = "RuntimeError: .*the contract's OWED descriptors"
 
 kernel_oracle(
