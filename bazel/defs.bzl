@@ -25,7 +25,9 @@ load(
     _unit_lints = "unit_lints",
 )
 load("@fsla_devtools//bazel:defs.bzl", _tree_part = "tree_part")
+load("//bazel/private:stamp.bzl", _csrc_stamp = "csrc_stamp")
 load("//bazel/private:runfiles_files.bzl", _runfiles_files = "runfiles_files")
+load("//bazel/private:tool_output.bzl", _tool_output = "tool_output")
 load("//bazel/private:wheel_files.bzl", _wheel_files = "wheel_files")
 load("//bazel/private:wheels.bzl", _fsla_wheels = "fsla_wheels")
 load(
@@ -68,6 +70,8 @@ library_verdict_test = _library_verdict_test
 fsla_wheels = _fsla_wheels
 wheel_files = _wheel_files
 runfiles_files = _runfiles_files
+csrc_stamp = _csrc_stamp
+tool_output = _tool_output
 
 UnitLintInfo = _UnitLintInfo
 compile_database = _compile_database

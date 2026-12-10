@@ -8,17 +8,17 @@ asks the question across all of them, and the ratchet makes the answer hold.
 ## <a id="declaration"></a>The declaration
 
 Each kernel the source defines ([`kernels.md`](kernels.md)) declares, beside itself, a `kernel_obligations` call in its source package's
-`BUILD.bazel` (`bazel/measurements.bzl`, next to `kernel_measurements`: the macro's parameters are the obligations, so one left out is Bazel's
+`BUILD.bazel` (`bazel/measurements.bzl`, next to `kernel_inspect`: the function's parameters are the obligations, so one left out is Bazel's
 refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
 | `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from `tests/unit/prefill_corners.py` and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
-| `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_measurements` of its source package that states the tests to sanitize (`sanitize = [...]`, run by fsla-devtools' `device_sanitize`) |
+| `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_sanitize` of its source package that states the tests to sanitize (`tests = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it |
 | `manifest` | the kernel's CHECK, its package's `:check` (`//csrc/fsla/src/<package>:check`, a `kernel_checks` call in the same `BUILD.bazel`: [`docs/guides/ptxas-signatures.md`](../ptxas-signatures.md): the kernel a presence of its declarations, so a kernel its units do not carry fails it) |
 | `stamps` | the kernel's coarse marks in its stamped arm, `//:library` ([`measurement/stamps.md`](../../specs/measurement/stamps.md)): its `kernel_checks` allows its stamps' clock reads on its arms at a stamp level (warpline's `clock_read`, `allow("clock_read", ..., where = {"stamp": [...]})`), which its `:check` requires in the stamped arm and refuses in every other. Never owed |
-| `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: a `kernel_measurements` of its source package (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
+| `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: the `device_session` named `time` of its source package (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
 | `stored` | its `:time` STORED at its label and held by the pinned data, `@fsla//csrc/fsla/src/<kernel>:time`: the record of what was run, which no gate reads ([`floors.md`](../floors.md#the-gate-on-the-tree)) |
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its `:time` session's GPU time against warpline's floor of its work function ([`floors.md`](../floors.md)) |
 | `unit` | a unit test of the kernel's components or planner, a `tests/unit` file or `file::test` (docs/rules/kernels/testing.md) |
@@ -30,7 +30,7 @@ An `owed` entry whose artifact exists (the `:sanitize` of the kernel's package, 
 test file named for its family) is stale and a finding: the entry is replaced by the pointer, or says what the artifact lacks.
 
 A value is a POINTER (a file, or `file::test`, whose `def` must exist; for `sanitizer`, `time`, `stored` and `floor`, a
-target of a source package whose BUILD.bazel calls `kernel_measurements` (for `sanitizer`, one that states `sanitize = [...]`); for `manifest`, the `:check` of a source package whose BUILD.bazel calls `kernel_checks`; for `stamps`, the root package's target), `{"exempt": reason}` -- a
+target of a source package whose BUILD.bazel makes it (`time`: a `device_session` named `time`; `floor`: `kernel_floor`; `sanitizer`: `kernel_sanitize`); for `manifest`, the `:check` of a source package whose BUILD.bazel calls `kernel_checks`; for `stamps`, the root package's target), `{"exempt": reason}` -- a
 stamp kernel has no stream to bound -- or `{"owed": reason}`.
 
 <a id="warpline-setup"></a>**The warpline setup is four of them** (Blake, 2026-11-29: "each kernel, not just lab kernels, should

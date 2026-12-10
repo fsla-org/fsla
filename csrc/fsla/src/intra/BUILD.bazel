@@ -5,9 +5,9 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]))
+exports_files(glob(["*"], exclude = ["BUILD.bazel"]), visibility = ["//:__subpackages__"])
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -27,6 +27,8 @@ _NOT_BUILT = "the intra kernel is not built: `fsla.ops.intra.intra` refuses ever
 _NOT_BUILT_RAISES = "KernelNotBuilt: the intra kernel is not built"
 
 kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),

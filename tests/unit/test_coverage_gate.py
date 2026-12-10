@@ -32,7 +32,7 @@ def test_a_test_node_that_is_gone_does_not_resolve():
 
 
 def test_a_floor_pointer_is_a_kernels_floor_next_to_it():
-    assert coverage.measured("//csrc/fsla/src/carry_plan:floor", "floor")  # the planning launch's (kernel_measurements)
+    assert coverage.measured("//csrc/fsla/src/carry_plan:floor", "floor")  # the planning launch's (kernel_floor)
     assert not coverage.measured("//csrc/fsla/src/carry_plan:bound", "floor")
     assert not coverage.measured("//csrc/fsla/src/common:floor", "floor")    # a package that declares no measurements
     assert not coverage.measured("//measure/floors:carry_plan_floor", "floor")
@@ -51,9 +51,10 @@ def test_every_sanitizer_test_a_kernel_declares_exists():
     """A `:sanitize` of a package names tests that exist: the lane would launch nothing otherwise."""
     for build in sorted((ROOT / coverage.SOURCES).glob("*/BUILD.bazel")):
         text = build.read_text()
-        start = text.find("sanitize = [")
-        if start < 0:
+        call = text.find("kernel_sanitize(")
+        if call < 0:
             continue
+        start = text.find("tests = [", call)
         for node in re.findall(r'"(tests/[^"]+::[^"]+)"', text[start:text.index("]", start)]):
             assert coverage.test_node_exists(node), node
 

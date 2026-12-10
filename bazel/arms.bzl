@@ -28,7 +28,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
 load(":cuda.bzl", "CudaUnitInfo", "arm_subset", "cuda_arm_units", "kernel_pattern")
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
-load("//bazel/private:common.bzl", "tree_transition")
+load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 
 #: THE FAMILIES A BUILD SHIPS, each `arm_family`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its kernel
 #: (`csrc/fsla/src/<family>/arms.bzl`): the build rules read this list and no other. The planning launch's alone is built: every other
@@ -38,7 +38,7 @@ ARM_FAMILIES = ["carry_plan", "carry"]
 #: THE FAMILIES WHOSE ARMS THE CONTRACT REACHES, each with the kernel registries whose descriptors its matcher
 #: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer
 #: its forward profile's and its backward profile's): `arms_gen` evaluates the matcher over those kernels' contexts
-#: (`//hardware:<family>_<kernel>_contexts`: the contract's and the contexts of the owed descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_plan`). A family with no
+#: (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A family with no
 #: per-arm unit reads them as its rows file (`arms_file`); each family does, built or not
 CONTRACT_FAMILIES = {
     "decode": ["decode"],
@@ -90,13 +90,13 @@ ArmKernelInfo = provider(
 )
 
 def _arm_kernel_impl(ctx):
-    return [ArmKernelInfo(family = ctx.attr.family, rows = ctx.file.rows, key = ctx.attr.key, kernel = ctx.attr.kernel, spellings = ctx.attr.spellings)]
+    return [ArmKernelInfo(family = ctx.attr.family, rows = rows_file(ctx), key = ctx.attr.key, kernel = ctx.attr.kernel, spellings = ctx.attr.spellings)]
 
 arm_kernel = rule(
     implementation = _arm_kernel_impl,
     attrs = {
         "family": attr.string(mandatory = True),
-        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file"),
+        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file"),
         "key": attr.string_list(mandatory = True, doc = "the fields of a row, in order"),
         "kernel": attr.string(mandatory = True, doc = "the arm's kernel pattern (`cuda.bzl`'s `kernel_pattern`)"),
         "spellings": attr.string(doc = "JSON: the spelling of each key field whose template argument is a type, by value"),
@@ -108,14 +108,14 @@ arm_kernel = rule(
 def _selection_impl(ctx):
     header = ctx.actions.declare_file("%s/%s_selection.inc" % (ctx.attr.dir, ctx.attr.family))
     args = ["--selected=" + ",".join(ctx.attr.selected)]
-    _emit(ctx, "selection", ctx.file.rows, header, ["--includer", ctx.attr.includer] + args, "Writing %s's arm selection")
+    _emit(ctx, "selection", rows_file(ctx), header, ["--includer", ctx.attr.includer] + args, "Writing %s's arm selection")
     return [DefaultInfo(files = depset([header]))]
 
 arm_selection = rule(
     implementation = _selection_impl,
     attrs = _EMIT_ATTRS | {
         "family": attr.string(mandatory = True),
-        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file"),
+        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file"),
         "includer": attr.string(mandatory = True, doc = "who includes the header, for its own comment"),
         "selected": attr.string_list(default = ["all"], doc = "the arms the header names: every row of the rows file (`all`), which is the arms the build's contract reaches, none (`[]`: a family whose kernel is not built), or a fixed selection of indices (a probe's)"),
         "dir": attr.string(default = "generated", doc = "the directory the header is written to, in the package"),
@@ -125,14 +125,14 @@ arm_selection = rule(
 
 def _table_impl(ctx):
     out = ctx.actions.declare_file("generated/%s_arms.py" % ctx.attr.family)
-    _emit(ctx, "table", ctx.file.rows, out, [], "Writing %s's arm table")
+    _emit(ctx, "table", rows_file(ctx), out, [], "Writing %s's arm table")
     return [DefaultInfo(files = depset([out]))]
 
 arm_table = rule(
     implementation = _table_impl,
     attrs = _EMIT_ATTRS | {
         "family": attr.string(mandatory = True),
-        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file"),
+        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file"),
     },
     doc = "The Python table of one arm family: its key and its rows, read by the build's gates and the measurement.",
 )
@@ -150,8 +150,8 @@ def _arm_set_impl(ctx):
             ctx,
             "%s.%s" % (ctx.label.name, unit.label.name),
             unit,
-            ctx.file.rows,
-            ctx.files.all_rows[0],
+            rows_file(ctx),
+            [f for f in ctx.files.all_rows if f.basename.endswith("_arm_rows.json")][0],
             ctx.file._subset,
             ctx.attr._python,
         ) for unit in chosen]
@@ -174,8 +174,8 @@ _arm_set = rule(
     attrs = {
         "family": attr.string(mandatory = True),
         "units": attr.label_keyed_string_dict(providers = [CcInfo, CudaUnitInfo], cfg = tree_transition, doc = "each architecture's units (`cuda_arm_units`), in the tree's own scope, and its architecture (JSON)"),
-        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file in the build's scope: the arms this library links"),
-        "all_rows": attr.label(mandatory = True, allow_single_file = True, cfg = tree_transition, doc = "the family's rows file in the tree's own scope: the arms the units compile"),
+        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file in the build's scope: the arms this library links"),
+        "all_rows": attr.label(mandatory = True, allow_files = True, cfg = tree_transition, doc = "the family's rows file in the tree's own scope: the arms the units compile"),
         "archs_flag": attr.label(default = "//:archs", providers = [BuildSettingInfo]),
         "distributed_flag": attr.label(default = "//:distributed", providers = [BuildSettingInfo]),
         "_subset": attr.label(default = "//bazel:arm_subset.py", allow_single_file = True),
@@ -189,43 +189,55 @@ _arm_set = rule(
           "`--//:distributed`, of those units -- compiled once, for every descriptor -- the arms the distributed descriptors reach.",
 )
 
-def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel = None, spellings = {}, built = True):
-    """One kernel's arm family: its selection header, its Python table and, when `unit` is given, one translation unit
-    per arm and built architecture.
+def _arm_plan_impl(ctx):
+    rows = ctx.actions.declare_file("%s_plan/%s_arm_rows.json" % (ctx.attr.family, ctx.attr.family))
+    record = ctx.actions.declare_file("%s_plan/%s_selection_record.txt" % (ctx.attr.family, ctx.attr.family))
+    arguments = ctx.actions.args()
+    arguments.add("--family", ctx.attr.family)
+    for context in ctx.files.contexts:
+        arguments.add("--contexts", context)
+    arguments.add("--out-dir", rows.dirname)
+    ctx.actions.run(
+        executable = ctx.executable._arms_gen,
+        arguments = [arguments],
+        inputs = ctx.files.contexts,
+        outputs = [rows, record],
+        mnemonic = "FslaArmPlan",
+        progress_message = "Planning %s's arms" % ctx.attr.family,
+    )
+    return [DefaultInfo(files = depset([rows, record]))]
 
-    Args:
-      name: the family's name (`decode`): `<name>_selection`, `<name>_table` and `<name>_arm_set` are its targets.
-      key: the fields of a row, in order.
-      includer: who includes the selection header, for the header's comment.
-      built_archs: the architectures the units are made for (`BUILT_ARCHS`); a build compiles those its `--//:archs` names.
-      arms_file: a label of the rows file (`{"key", "arms"}`), which `arms_gen` writes over the family's descriptors: the arms are known when
-        the build runs, so a family's per-arm units are declared then (`cuda_arm_units`).
-      unit: None, or a dict(arm_header, define, copts, deps): the header that defines the arm macro, the macro
-        (`<NAME>_ARM_DEFINE`) and the CUDA rule's options and dependencies.
-      kernel: None, or the arm's kernel name up to its parameter list, as the toolkit demangles it, with `@<field>@` for a template argument
-        and `@cc@` for the architecture (`bazel/cuda.bzl`'s `kernel_pattern`): `<name>_kernel` then carries it, from which the kernel's checks
-        (`kernel_checks`) hold the kernel's units to every arm carried once and to the allowances and bounds beside the kernel.
-      spellings: `{field: [spelling of value 0, of value 1, ...]}` for each key field whose template argument is a type (`float`, `__nv_bfloat16`), a code in
-        the key: the arm's pattern spells that argument as the type its value indexes, and the host maps the code back to the type in the arm's body.
-      built: False for a family whose kernel is not built: its rows and its table stand, its selection names no arm, and it takes no
-        `unit` or `kernel`.
-    """
-    if not built and (unit != None or kernel != None):
+arm_plan = rule(
+    implementation = _arm_plan_impl,
+    attrs = {
+        "family": attr.string(mandatory = True, doc = "the family: its matcher is evaluated by the generator"),
+        "contexts": attr.label_list(mandatory = True, allow_files = True, doc = "the contexts of the kernels whose descriptors its matcher reads, a file each (`//hardware:contexts.<family>_<kernel>`)"),
+        "_arms_gen": attr.label(default = "//csrc/fsla:arms_gen", executable = True, cfg = "exec"),
+    },
+    doc = "A family's plan: its contexts evaluated by the generator (`arms_gen`) into the family's rows file and the selection record (`<family>_plan/<family>_arm_rows.json`, `<family>_plan/<family>_selection_record.txt`).",
+)
+
+def _arm_family_impl(name, visibility, key, includer, built_archs, arms_file, unit, kernel, spellings, built):
+    visibility = visibility or ["//:__subpackages__"]
+    unit = json.decode(unit) if unit else None
+    if not built and (unit != None or kernel):
         fail("%s: a family whose kernel is not built has no unit or kernel" % name)
     rows = arms_file
-    arm_selection(name = name + "_selection", family = name, rows = rows, includer = includer, selected = ["all"] if built else [])
-    arm_table(name = name + "_table", family = name, rows = rows)
+    arm_selection(name = name + "_selection", visibility = visibility, family = name, rows = rows, includer = includer, selected = ["all"] if built else [])
+    arm_table(name = name + "_table", visibility = visibility, family = name, rows = rows)
     if kernel:
         arm_kernel(
             name = name + "_kernel",
+            visibility = visibility,
             family = name,
             rows = rows,
             key = list(key),
             kernel = kernel_pattern(kernel),
-            spellings = json.encode(spellings) if spellings else "",
+            spellings = spellings,
         )
     if unit == None:
         return
+
     #: THE ARMS' UNITS, an architecture a target: each arm of the rows file its own compile action, declared when the build runs
     #: (bazel/cuda.bzl's `cuda_arm_units`), so the rows may be the matcher's, written by the build
     units = {}
@@ -233,6 +245,7 @@ def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel 
         target = "%s_arms_sm_%s" % (name, arch)
         cuda_arm_units(
             name = target,
+            visibility = visibility,
             rows = rows,
             family = name,
             arm_header = unit["arm_header"],
@@ -242,4 +255,21 @@ def arm_family(name, key, includer, built_archs, arms_file, unit = None, kernel 
             deps = unit["deps"],
         )
         units[":" + target] = json.encode({"arch": arch})
-    _arm_set(name = name + "_arm_set", family = name, units = units, rows = rows, all_rows = rows)
+    _arm_set(name = name + "_arm_set", visibility = visibility, family = name, units = units, rows = rows, all_rows = rows)
+
+arm_family = macro(
+    doc = """One kernel's arm family: its selection header, its Python table and, when `unit` is given, one translation unit per arm and built
+    architecture. `<name>_selection`, `<name>_table` and `<name>_arm_set` are its targets, `<name>_kernel` where it has a kernel and
+    `<name>_arms_sm_<arch>` its units; visible to the repository's packages unless the caller says more.""",
+    implementation = _arm_family_impl,
+    attrs = {
+        "key": attr.string_list(mandatory = True, configurable = False, doc = "the fields of a row, in order"),
+        "includer": attr.string(mandatory = True, configurable = False, doc = "who includes the selection header, for the header's comment"),
+        "built_archs": attr.string_list(mandatory = True, configurable = False, doc = "the architectures the units are made for (`BUILT_ARCHS`); a build compiles those its `--//:archs` names"),
+        "arms_file": attr.label(mandatory = True, allow_files = True, configurable = False, doc = "the rows file (`{\"key\", \"arms\"}`), which `arms_gen` writes over the family's descriptors: the arms are known when the build runs, so a family's per-arm units are declared then (`cuda_arm_units`)"),
+        "unit": attr.string(configurable = False, doc = "none, or JSON text of {arm_header, define, copts, deps}: the header that defines the arm macro, the macro (`<NAME>_ARM_DEFINE`) and the CUDA rule's options and dependencies"),
+        "kernel": attr.string(configurable = False, doc = "none, or the arm's kernel name up to its parameter list, as the toolkit demangles it, with `@<field>@` for a template argument and `@cc@` for the architecture (`bazel/cuda.bzl`'s `kernel_pattern`): `<name>_kernel` then carries it, from which the kernel's checks (`kernel_checks`) hold the kernel's units to every arm carried once and to the allowances and bounds beside the kernel"),
+        "spellings": attr.string(configurable = False, doc = "JSON text of {field: [spelling of value 0, of value 1, ...]} for each key field whose template argument is a type (`float`, `__nv_bfloat16`), a code in the key: the arm's pattern spells that argument as the type its value indexes, and the host maps the code back to the type in the arm's body"),
+        "built": attr.bool(default = True, configurable = False, doc = "False for a family whose kernel is not built: its rows and its table stand, its selection names no arm, and it takes no `unit` or `kernel`"),
+    },
+)

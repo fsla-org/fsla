@@ -15,7 +15,7 @@ filegroup(
 
 exports_files(
     glob(["*.py"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 DATA = {
@@ -255,22 +255,68 @@ DATA = {
     ],
 }
 
-[dir_device_test(
-    name = name,
+dir_device_test(
+    name = "test_carry_hypothesis_cells",
     dir = "oracle",
-    data = DATA[name],
+    data = DATA["test_carry_hypothesis_cells"],
     timeout = "long",
-) for name in [
-    "test_carry_hypothesis_cells",
-    "test_decode_vs_oracle",
-    "test_oracle_decomposition",
-    "test_oracle_gradcheck",
-    "test_oracle_grouped",
-    "test_oracle_independence",
-    "test_oracle_masks",
-    "test_padding_seam",
-    "test_prefill_backward_reference",
-]]
+)
+
+dir_device_test(
+    name = "test_decode_vs_oracle",
+    dir = "oracle",
+    data = DATA["test_decode_vs_oracle"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_oracle_decomposition",
+    dir = "oracle",
+    data = DATA["test_oracle_decomposition"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_oracle_gradcheck",
+    dir = "oracle",
+    data = DATA["test_oracle_gradcheck"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_oracle_grouped",
+    dir = "oracle",
+    data = DATA["test_oracle_grouped"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_oracle_independence",
+    dir = "oracle",
+    data = DATA["test_oracle_independence"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_oracle_masks",
+    dir = "oracle",
+    data = DATA["test_oracle_masks"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_padding_seam",
+    dir = "oracle",
+    data = DATA["test_padding_seam"],
+    timeout = "long",
+)
+
+dir_device_test(
+    name = "test_prefill_backward_reference",
+    dir = "oracle",
+    data = DATA["test_prefill_backward_reference"],
+    timeout = "long",
+)
 
 #: this package's part of the tree the checks read
 tree_part(

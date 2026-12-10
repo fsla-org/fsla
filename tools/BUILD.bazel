@@ -4,15 +4,24 @@ actions run."""
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "py_targets_test", "tool_run", "tree_part")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob([
-    "*.py",
-    "*.json",
-]) + [
-    "git-hooks/pre-commit",
-    "git-hooks/pre-push",
-])
+exports_files(
+    glob([
+        "*.py",
+        "*.json",
+    ]),
+    visibility = ["//:__subpackages__"],
+)
+
+#: the git hooks `checks` holds to fsla-devtools' copy, which its macro package reads
+exports_files(
+    [
+        "git-hooks/pre-commit",
+        "git-hooks/pre-push",
+    ],
+    visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"],
+)
 
 #: the tools' Python and the lints', which the gates import
 filegroup(
@@ -28,13 +37,15 @@ tree_part(
 
 #: THE TREE'S TOOLS, each a run target (bazel/defs.bzl's `tool_run`): `bazel run //tools:<name> -- <its arguments>`, in
 #: the checkout on the graph's environment (docs/guides/build-graph.md#use)
-[tool_run(
-    name = name,
-    tool = "tools/%s.py" % name,
-) for name in [
-    "kernels",
-    "supported",
-]]
+tool_run(
+    name = "kernels",
+    tool = "tools/kernels.py",
+)
+
+tool_run(
+    name = "supported",
+    tool = "tools/supported.py",
+)
 
 #: THE WHEELS' CHECK (`bazel run //tools:wheels -- --check dist`): on the graph's environment, handed the graph's pinned uv
 #: (`--uv`) for the scratch venv it makes, never a `uv` found on PATH

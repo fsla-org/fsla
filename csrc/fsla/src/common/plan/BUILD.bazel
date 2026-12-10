@@ -2,12 +2,12 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//csrc/fsla:units.bzl", "RUNTIME_UNITS")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]))
+exports_files(glob(["*"], exclude = ["BUILD.bazel"]), visibility = ["//:__subpackages__"])
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -26,7 +26,15 @@ cuda_src_units(
     srcs = [unit.removeprefix("src/common/plan/") for unit in RUNTIME_UNITS if unit.startswith("src/common/plan/")],
 )
 
-header_units(
+#: the directory's `.cuh` headers
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"], allow_empty = True),
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
     headers = glob(["*.cuh"], allow_empty = True),
 )
 

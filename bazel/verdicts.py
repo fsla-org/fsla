@@ -4,8 +4,8 @@
 """A LIBRARY CHECK'S TEST: reads the verdicts the library's rule captured (bazel/private/extension.bzl's `_captured`: a
 check's output, then `exit <status>`), prints each, and fails when any check refused. The checks are the library's own
 actions, cached with it and built only for this test, so the library builds whenever its code compiles and a refusal is a
-test's failure, named for its rule (`library_checks`: `//:library_closed_world`, `//:library_arms`,
-`//:library_build_rules`, and each variant's).
+test's failure, named for its rule (`library_checks`: `//:library_checks.closed_world`, `//:library_checks.arms`,
+`//:library_checks.build_rules`, and each variant's).
 
     verdicts.py VERDICT...
 

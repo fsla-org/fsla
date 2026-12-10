@@ -59,7 +59,7 @@ and `FSLA_<FAMILY>_ARM_DECLARED` are both emitted, because the refusal has to te
 wheel does not carry that arm* from *nothing builds that arm in any configuration*.
 
 `bazel/arms.py`'s `check_built_arm_table` and `sweep_binary` are where the layers become checked facts -- the library's
-arm check runs them (`bazel/gates.py`, `//:library_arms`) -- and they run **after** the link because what they check is what the build
+arm check runs them (`bazel/gates.py`, `//:library_checks.arms`) -- and they run **after** the link because what they check is what the build
 produced:
 
 1. The selection header the build compiled against names exactly the arms the build
@@ -102,7 +102,7 @@ question: whether the loaded binary's struct sizes are the ones this source decl
 | Rule | Refused | Enforced by |
 |---|---|---|
 | **R1** | building under an assembler, disassemblers or torch fsla-devtools' toolkit pin does not name | `tools/toolchains.py::rule1` (the graph's record action) |
-| **R2** | emitting `code=compute_XX` — any PTX a driver could JIT | the library's architecture spec (`compute_XX:sm_XX`, `bazel/private/extension.bzl`'s `archs_transition`), asserted on the library's units by `//:library_closed_world` (`cuobjdump --list-ptx` lists **0 PTX images**) |
+| **R2** | emitting `code=compute_XX` — any PTX a driver could JIT | the library's architecture spec (`compute_XX:sm_XX`, `bazel/private/extension.bzl`'s `archs_transition`), asserted on the library's units by `//:library_checks.closed_world` (`cuobjdump --list-ptx` lists **0 PTX images**) |
 | **R3** | an architecture in the fatbin that is not built | `tools/build_record.py::rule3` (the graph's record action, whose refusal hands over no library): a device part of `hardware/parts/device` must state the architecture ([`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)) |
 | **R4** | launching on a device the kernel's arch table does not describe | `common/arch_runtime.cu`'s `check_arch_table()` at run time (first statement of every family's launching entry), `static_assert` at compile time |
 | **R5** | building from a vendored codegen input (the CUTLASS/CuTe headers under `csrc/third_party/`) that does not match its recorded pin | `tools/build_record.py::vendored_pin` (the graph's record action); the pin is stamped into `_build_config.py` |

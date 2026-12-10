@@ -6,7 +6,7 @@ load("//bazel:defs.bzl", "tree_part")
 
 exports_files(
     glob(["*.py"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE CARRY'S PAIR and what it imports and reads on a device, which the carry's `kernel_oracle` hands its arms
@@ -51,7 +51,7 @@ filegroup(
         "//tests:conftest.py",
         "//tests:descriptors.py",
     ],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: this package's part of the tree the checks read

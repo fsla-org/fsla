@@ -33,7 +33,7 @@ own launch) is refused only if the descriptor waits on that kernel. The build's 
 family's matcher -- its launch function's arm half, exact over a descriptor's ranges -- over the contexts its kernel reads:
 decode's over decode's, the planning launch's, the carry's, the intra's and the readout's (`common/plan/prefill_arms.h`)
 over the prefill's, each reading the part of the descriptor its arm is keyed by, a family's contexts being the active
-descriptors' and those of the owed descriptors that do not wait on its kernel (`//hardware:<family>_<kernel>_contexts`). A
+descriptors' and those of the owed descriptors that do not wait on its kernel (`//hardware:contexts.<family>_<kernel>`). A
 descriptor no arm covers fails the build, naming a
 point of it; the arms the descriptors reach are the family's arms, so a listed arm no descriptor reaches cannot be built
 (the build compiles a unit for each arm the matcher's output names, when it runs:

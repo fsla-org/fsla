@@ -15,13 +15,13 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/private"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "73d3d5f9c6d85fee", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "b85799f223ad9612", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "ce48b69168587669", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "f780e367f632", "reviewed": true, "sha256": "59d613dc68428a30", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "633a0a4d2aeb7739", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "93284526de5bc779", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "71530b5de12dd41f", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "d8dea27b3ecb833d", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "fa7f81a7804d39c8", "target": "docs/guides/building.md#narrowed"}
@@ -34,7 +34,7 @@
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "dd5baf0fb9d96b8c", "target": "docs/guides/setup.md#the-devices"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "6d549c95d5cfae37", "target": "docs/guides/testing.md#running-it"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "f631b811a10b6ff5", "target": "docs/guides/testing.md#the-sanitizer-lane"}
+{"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "6258cea59aae484e", "target": "docs/guides/testing.md#the-sanitizer-lane"}
 {"pinned_at": "60b1efcca8b7", "reviewed": true, "sha256": "7fe2a350a23529aa", "target": "docs/guides/tools/lint.md#compile-commands"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "45713d1eeb8a8894", "target": "docs/guides/tools/lint.md#unit-lints"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}

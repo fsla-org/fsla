@@ -9,7 +9,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolcha
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
-load("//bazel/private:common.bzl", "cuda_specs")
+load("//bazel/private:common.bzl", "cuda_specs", "rows_file")
 
 CudaUnitInfo = provider(
     doc = "The units a target compiled or links: a kernel's checks read their objects and the notices of their reports " +
@@ -333,7 +333,7 @@ def arm_subset(ctx, name, unit, rows, all_rows, script, python):
     directories = struct(family = held.family, sources = part["sources"], reports = part["reports"], objects = part["objects"])
     return directories, cc_common.merge_cc_infos(direct_cc_infos = [CcInfo(linking_context = linking)], cc_infos = [deps])
 
-#: A FAMILY'S ARMS BY DYNAMIC ACTIONS (Blake, 2026-12-07): the matcher's rows (`//csrc/fsla:<family>_plan`) written as a directory of
+#: A FAMILY'S ARMS BY DYNAMIC ACTIONS (Blake, 2026-12-07): the matcher's rows (`//csrc/fsla:<family>_arm_plan`) written as a directory of
 #: arm sources (bazel/arm_sources.py), then ONE COMPILE ACTION A FILE of it, declared once the directory exists
 #: (`ctx.actions.map_directory`) -- the graph learns how many arms there are from the matcher's output, never from a committed list
 
@@ -390,8 +390,8 @@ def _cuda_arm_units_impl(ctx):
     arms = ctx.actions.declare_directory(ctx.label.name + ".sources")
     ctx.actions.run(
         executable = ctx.file._python,
-        arguments = [ctx.file._arm_sources.path, "--rows", ctx.file.rows.path, "--family", ctx.attr.family, "--arm-header", ctx.attr.arm_header, "--define", ctx.attr.define, "--out", arms.path],
-        inputs = python_inputs(ctx.attr._python, [ctx.file.rows, ctx.file._arm_sources]),
+        arguments = [ctx.file._arm_sources.path, "--rows", rows_file(ctx).path, "--family", ctx.attr.family, "--arm-header", ctx.attr.arm_header, "--define", ctx.attr.define, "--out", arms.path],
+        inputs = python_inputs(ctx.attr._python, [rows_file(ctx), ctx.file._arm_sources]),
         outputs = [arms],
         mnemonic = "ArmSources",
         progress_message = "The arm sources of %{label}",
@@ -455,7 +455,7 @@ def _cuda_arm_units_impl(ctx):
 _cuda_arm_units = rule(
     implementation = _cuda_arm_units_impl,
     attrs = {
-        "rows": attr.label(mandatory = True, allow_single_file = True, doc = "the family's rows file (`{\"key\", \"arms\"}`), its matcher's over its descriptors"),
+        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file (`{\"key\", \"arms\"}`), its matcher's over its descriptors"),
         "family": attr.string(mandatory = True),
         "arm_header": attr.string(mandatory = True, doc = "the header that defines the kernel at an arm"),
         "define": attr.string(mandatory = True, doc = "the macro an arm's unit instantiates the kernel with"),
@@ -477,17 +477,34 @@ _cuda_arm_units = rule(
     doc = "A family's arms compiled from its matcher's rows: a directory of arm sources, one compile action a file.",
 )
 
-def cuda_arm_units(name, **kwargs):
-    """A family's arm units from its rows file, each arm its own compile action (`_cuda_arm_units`), declared its size as a unit is."""
-    _cuda_arm_units(name = name, exec_properties = _EXEC_PROPERTIES, **kwargs)
+def _given(kwargs):
+    """The attributes the caller gave: an inherited one left alone is None."""
+    return {key: value for key, value in kwargs.items() if value != None}
 
-def cuda_unit(name, **kwargs):
-    """CUDA units, a compile a source. What their kernels keep is declared beside the kernel (`kernel_checks`), and a unit's SASS is
+def _cuda_arm_units_macro(name, visibility, **kwargs):
+    _cuda_arm_units(name = name, visibility = visibility or ["//:__subpackages__"], exec_properties = _EXEC_PROPERTIES, **_given(kwargs))
+
+cuda_arm_units = macro(
+    doc = """A family's arm units from its rows file, each arm its own compile action (`_cuda_arm_units`), declared its size as a unit is;
+    visible to the repository's packages unless the caller says more.""",
+    implementation = _cuda_arm_units_macro,
+    inherit_attrs = _cuda_arm_units,
+    attrs = {"exec_properties": None},
+)
+
+def _cuda_unit_macro(name, visibility, **kwargs):
+    _cuda_unit(name = name, visibility = visibility or ["//:__subpackages__"], exec_properties = _EXEC_PROPERTIES, **_given(kwargs))
+
+cuda_unit = macro(
+    doc = """CUDA units, a compile a source. What their kernels keep is declared beside the kernel (`kernel_checks`), and a unit's SASS is
     read by warpline (a kernel's `:check`, the library's `//:listing`), never by a rule of this tree.
 
     Each compile declares its size (`compile_size`): its architectures and its torch class, which is whether its deps' include roots
-    hold torch's headers."""
-    _cuda_unit(name = name, exec_properties = _EXEC_PROPERTIES, **kwargs)
+    hold torch's headers. Visible to the repository's packages unless the caller says more.""",
+    implementation = _cuda_unit_macro,
+    inherit_attrs = _cuda_unit,
+    attrs = {"exec_properties": None},
+)
 
 
 def _cuda_unit_links_test_impl(ctx):
