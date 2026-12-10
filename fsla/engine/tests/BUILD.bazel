@@ -1,0 +1,37 @@
+"""THE ENGINE'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): a file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//tests:tier.bzl", "cpu_test")
+load("//bazel:defs.bzl", "tree_part")
+
+package(default_visibility = ["//tests:__pkg__"])
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_facts_rules",
+    data = [
+        "//fsla/engine/rules:core",
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

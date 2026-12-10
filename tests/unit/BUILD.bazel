@@ -226,25 +226,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_facts_rules",
-    data = [
-        "//fsla/engine/rules:core",
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_gain_surface",
     data = [
         "//fsla/ops:_ext",
