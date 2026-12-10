@@ -477,9 +477,9 @@ def check_tests_tier_directories() -> list[str]:
         rel = path.relative_to(ROOT)
         if path.suffix == ".py" and path.name.startswith("test_") and "tests" not in rel.parent.parts:
             findings.append(
-                f"docs/rules/testing/tiers.md: {rel} is a test file outside a `tests/` folder -- a package's unit tests live in "
-                f"its own `tests/` subfolder (a kernel's `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`) "
-                f"and the tiers' in `tests/unit`, `tests/integration` and `tests/oracle`"
+                f"docs/rules/testing/tiers.md: {rel} is a test file outside a `tests/` folder -- a package's unit tests live "
+                f"in its own `tests/` subfolder (a kernel's `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, "
+                f"`measure/tests/`) and the tiers' in `tests/unit`, `tests/integration` and `tests/oracle`"
             )
     if not TESTS_ROOT.is_dir():
         return findings
