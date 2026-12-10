@@ -76,8 +76,14 @@ def python_files(roots=None) -> list[Path]:
         if not base.is_dir():
             continue
         out += [p for p in sorted(base.rglob("*.py"))
-                if FIXTURES not in p.parents and "__pycache__" not in p.parts]
+                if FIXTURES not in p.parents and "__pycache__" not in p.parts
+                and (roots is not None or "tests" not in p.relative_to(base).parts[:-1])]
     return out
+
+
+def caller_files() -> list[Path]:
+    """The tests: `tests/` and each package's own `tests/` folder (docs/rules/testing/tiers.md)."""
+    return python_files(CALLER_ROOTS) + [p for p in python_files(ROOTS) if "tests" in p.relative_to(ROOT).parts[:-1]]
 
 
 #: The literal kinds a value can be COMPARED as: hashable, so two call sites passing the
@@ -204,7 +210,7 @@ def collect(files: list[Path], callers: list[Path] = (), public: set[str] = froz
 
 
 def findings(files: list[Path] | None = None) -> list[str]:
-    callers = python_files(CALLER_ROOTS) if files is None else []
+    callers = caller_files() if files is None else []
     files = python_files() if files is None else files
     declarations, values, unknown = collect(files, callers, public_names())
     out = []
