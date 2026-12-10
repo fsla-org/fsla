@@ -43,7 +43,11 @@ directory holds its median GPU time and the clock it ran at, read by warpline), 
 warpline's floor at that clock (`warpline floor --timing`): within the project's factor (`FACTOR`) of the floor and not under
 it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
 warpline's `--owed`, a strict expected failure): it passes while the kernel is over and fails once it is within, so a
-kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
+kernel that arrives flips it.
+
+`:run_floor` (`kernel_run_floor`, bazel/measurements.bzl) is the time against what the launch executed: `inspect.counters`' run priced at the card's best rates (warpline's `floor --run`: each stream's usage, rate and cycles, the binding one, each region's floor) and `:time` judged within the project's factor of it. Where `:floor` holds and `:run_floor` does not, the time over it is stalls and missed overlap.
+
+`:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
 `inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `inspect.entry_stamped`, profiled: its records and series) and
@@ -61,7 +65,7 @@ line `//: @region NAME` opens a region, which runs to the file's next marker or 
 top is the whole header; markers inside a long function split it into its steps). There is no regions file and nothing to
 keep in step: warpline finds the markers in the sources the binary's line info names (the listing is `nvdisasm -gi`'s) and
 groups the samples; an instruction of an inlined helper no region marks -- an atom -- is counted in the region of the line
-that called it. A profiled rep is the kernel's
+that called it. `python -m warpline regions` prints the regions, the most sampled first, each with its samples, executions, wavefronts and stall reasons, and `python -m warpline lines` a region's source lines by samples (`--instructions` its instructions, each with its stall reasons); both refuse a profile and a listing of two builds. A profiled rep is the kernel's
 call alone: its reset, its rows' binding and a flush are outside the profiler's region (fsla-devtools' harness). `:inspect` is a target a clock of `kernel_inspect`'s `clocks` (`:inspect.<mhz>` locked by the router; the unsuffixed one at the card's
 own clock); `:time` is a `device_session`, and a locked one is a call of its own.
 
