@@ -5,11 +5,13 @@ applies-to:
   - "tests/**"
   - "measure/**"
   - "csrc/fsla/src/*/tests/**"
+  - "hardware/kernels/*/tests/**"
 enforced-by: //:lint_standards (check_tests_tier_directories)
 ---
 A check that does not run the code under test is a lint and lives in tools/lint/. A package's own tests live in its
 `tests/` subfolder, a BUILD file of its own beside them: a kernel's oracle pair is `csrc/fsla/src/<kernel>/tests/oracle_pair.py`,
-its arms declared in the kernel's BUILD file (`kernel_oracle`). `tests/oracle/` is the oracle's shared library: the one test every arm
+its arms declared in the kernel's BUILD file (`kernel_oracle`); the prefill op, several kernels and no kernel directory,
+keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/`). `tests/oracle/` is the oracle's shared library: the one test every arm
 runs, the tolerances, the references and the reference's own checks; `tests/integration/` holds what crosses packages.
 No Python under `csrc/` or `hardware/kernels/` sits outside a `tests/` subfolder.
 

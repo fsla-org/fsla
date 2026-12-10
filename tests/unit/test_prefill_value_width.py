@@ -8,7 +8,8 @@ projection, the same GEMM), and it reads the op's `y` back as a view of its firs
 
 No device: the call runs on CPU operands up to its launch, whose stand-in records what the kernels are handed and hands
 back the readout of planes of its own (or the fp64 oracle's readout of the handed operands), and the descriptor is
-recorded where it is made. What the kernels compute is the oracle tier's (`tests/oracle/test_prefill_vs_oracle.py`).
+recorded where it is made. What the kernels compute is the oracle tier's (the op's pair,
+`hardware/kernels/prefill/tests/oracle_pair.py`).
 
 Symbols: ``B`` batch, ``T`` tokens, ``H_w`` write heads, ``H`` query heads, ``d_v`` the caller's value channels, ``DV`` the
 state's stored width.

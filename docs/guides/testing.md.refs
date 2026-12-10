@@ -21,7 +21,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "4d62d999ac6e2bb8", "target": "docs/specs/kernels/carry.md#oracle-rule"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}
-{"pinned_at": "e009c9a75142", "reviewed": true, "sha256": "22d3d5ed49e3e216", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "9147ec79360c", "reviewed": true, "sha256": "41fb8b545e6cfb7b", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "51f7acfb2d34c7cf", "target": "fsla/__init__.py::naive_fsla"}
 {"pinned_at": "4e1aa3dc842f", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "164600ef62f1fce1", "target": "fsla/ops/_ext.py::KernelNotBuilt"}
@@ -29,6 +29,7 @@
 {"pinned_at": "0f69a69c2fe2", "reviewed": true, "sha256": "1a803281327bac56", "target": "fsla/ops/_ext.py::not_built"}
 {"pinned_at": "e009c9a75142", "reviewed": true, "sha256": "102df86c5eb38b40", "target": "fsla/ops/_ext.py::owed_descriptor"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla/ops/naive.py"}
+{"pinned_at": "9147ec79360c", "reviewed": true, "sha256": "", "target": "hardware/kernels/prefill/tests/oracle_pair.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/conftest.py"}
 {"pinned_at": "dd3ebbcb3668", "reviewed": true, "sha256": "a5178262d3cfc868", "target": "tests/conftest.py::reference_produce"}
@@ -43,7 +44,6 @@
 {"pinned_at": "6a0aec719a09", "reviewed": true, "sha256": "", "target": "tests/oracle/test_carry_hypothesis_cells.py"}
 {"pinned_at": "cb76d7489b9d", "reviewed": true, "sha256": "", "target": "tests/oracle/test_oracle_arm.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/test_oracle_grouped.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/test_prefill_vs_oracle.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/tolerances.py"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
 {"pinned_at": "9a9f69d4588e", "reviewed": true, "sha256": "", "target": "tests/unit/prefill_corners.py"}

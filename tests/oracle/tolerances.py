@@ -127,14 +127,14 @@ PRODUCE_LO_LEVELS = Rule(
 #: The gain plane, the exact softplus of the gain's logit, within 1e-3 over a 1e-6 floor.
 PRODUCE_GAIN = Rule("produce gain", clauses=(Clause(atol=1e-6, rtol=1e-3),))
 
-#: THE INTRA'S PLANES (tests/oracle/test_intra_vs_oracle.py), each against the fp64 within-window term on the bundle's
-#: own dequantized operands, DERIVED, not measured: a pair's weight is its levels' exact integer products multiplied in
-#: fp32 with the writer's factor (at most seven fp32 roundings at four levels, under 2^-21 of it), rounded once to bf16
-#: (`U_BF16` of it), times a raw bf16 value exactly, summed in fp32 over at most a window's 1,024 writers (under 2^-14
-#: of the sum of the terms' sizes); every term is a nonnegative weight times a value, so a slot is off by at most `(2^-8
-#: + 2^-14 + 2^-21)` of its operand magnitude `sum_s P(t, s) |v(s)|` (the cell's ``magnitudes``, the same term on the
-#: values' magnitudes; the den's are its own sums), held at `2^-7` of it. The device run's margins (`--oracle-margins`,
-#: read with `fsla_devtools.compare.frontier_rtols`) are owed and tighten it.
+#: THE INTRA'S PLANES (its oracle pair, csrc/fsla/src/intra/tests/oracle_pair.py), each against the fp64 within-window term on
+#: the bundle's own dequantized operands, DERIVED, not measured: a pair's weight is its levels' exact integer products
+#: multiplied in fp32 with the writer's factor (at most seven fp32 roundings at four levels, under 2^-21 of it), rounded once
+#: to bf16 (`U_BF16` of it), times a raw bf16 value exactly, summed in fp32 over at most a window's 1,024 writers (under 2^-14
+#: of the sum of the terms' sizes); every term is a nonnegative weight times a value, so a slot is off by at most `(2^-8 +
+#: 2^-14 + 2^-21)` of its operand magnitude `sum_s P(t, s) |v(s)|` (the cell's ``magnitudes``, the same term on the values'
+#: magnitudes; the den's are its own sums), held at `2^-7` of it. The device run's margins (`--oracle-margins`, read with
+#: `fsla_devtools.compare.frontier_rtols`) are owed and tighten it.
 INTRA_MAGNITUDE = 2.0 ** -7
 
 
@@ -147,21 +147,21 @@ def _derive_intra(reference, cell):
 INTRA_NUM = Rule("intra num", clauses=(), derive=_derive_intra)
 INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 
-#: THE COMPOSED PREFILL'S READOUT AND STATE (tests/oracle/test_prefill_vs_oracle.py), each against the fp64 recurrence
-#: on the bundle's own dequantized operands, DERIVED, not measured, and RULED (Blake, 2026-12-02: these values). Every
-#: pair's weight is a nonnegative product of its levels, so each sum is off by at most a share of its OPERAND MAGNITUDE,
-#: the same sum on the values' magnitudes. The carry's path rounds three times to bf16 (the write coefficient's
-#: expansion, the published image of the state, the read coefficient's expansion: `U_BF16` of a term or of a leaf's
-#: `|S|`, which is at most its terms' magnitude) and sums in fp32 (the fold over the windows, the readout over a box,
-#: the CTAs' reductions: under 2^-12 of the magnitude at 64K tokens); the intra's is under `INTRA_MAGNITUDE`. So `num`
-#: and `den` are each off by at most `PREFILL_MAGNITUDE` (`3 * 2^-8 + 2^-12 < 2^-6`) of their magnitudes, and the
-#: readout `y = num / (den + eps)` by at most `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of `(M + |y| den) / (den +
-#: eps)`, `M` the numerator's magnitude (the cell's ``magnitudes``, the test's `readout_magnitude`). The state the call
-#: hands back is the fold's sums alone, one bf16 rounding (the expansion) and fp32 sums: `PREFILL_STATE_MAGNITUDE`
-#: (`2^-8 + 2^-12 < 2^-7`) of its magnitude, the cell's ``upstream_atol`` charging the store's rounding (twice the s24
-#: quantum, `fixtures.state_quantum`, as the decode state's); the chained call's readout adds the entry state's store
-#: rounding read through each reader's leaf weights (`fixtures.entry_rounding`). The device run's margins
-#: (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) record the worst error a rule allows; they are owed.
+#: THE COMPOSED PREFILL'S READOUT AND STATE (the op's oracle pair, hardware/kernels/prefill/tests/oracle_pair.py), each against
+#: the fp64 recurrence on the bundle's own dequantized operands, DERIVED, not measured, and RULED (Blake, 2026-12-02: these
+#: values). Every pair's weight is a nonnegative product of its levels, so each sum is off by at most a share of its OPERAND
+#: MAGNITUDE, the same sum on the values' magnitudes. The carry's path rounds three times to bf16 (the write coefficient's
+#: expansion, the published image of the state, the read coefficient's expansion: `U_BF16` of a term or of a leaf's `|S|`,
+#: which is at most its terms' magnitude) and sums in fp32 (the fold over the windows, the readout over a box, the CTAs'
+#: reductions: under 2^-12 of the magnitude at 64K tokens); the intra's is under `INTRA_MAGNITUDE`. So `num` and `den` are each
+#: off by at most `PREFILL_MAGNITUDE` (`3 * 2^-8 + 2^-12 < 2^-6`) of their magnitudes, and the readout `y = num / (den + eps)`
+#: by at most `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of `(M + |y| den) / (den + eps)`, `M` the numerator's magnitude
+#: (the cell's ``magnitudes``, the test's `readout_magnitude`). The state the call hands back is the fold's sums alone, one
+#: bf16 rounding (the expansion) and fp32 sums: `PREFILL_STATE_MAGNITUDE` (`2^-8 + 2^-12 < 2^-7`) of its magnitude, the cell's
+#: ``upstream_atol`` charging the store's rounding (twice the s24 quantum, `fixtures.state_quantum`, as the decode state's);
+#: the chained call's readout adds the entry state's store rounding read through each reader's leaf weights
+#: (`fixtures.entry_rounding`). The device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`)
+#: record the worst error a rule allows; they are owed.
 PREFILL_MAGNITUDE = 2.0 ** -6
 PREFILL_STATE_MAGNITUDE = 2.0 ** -7
 
@@ -205,6 +205,10 @@ CARRY_NUM = Rule("carry num", clauses=(), derive=_derive_carry)
 CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry)
 CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 
+#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, the kernel's arithmetic operation for operation, each fp32
+#: operation rounded once): every slot EQUAL, an allowance of zero.
+READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
+
 #: EVERY RULE, for the test that holds each to declaring its clauses and their measurement.
 RULES = (
     DECODE_Y,
@@ -225,6 +229,7 @@ RULES = (
     INTRA_DEN,
     PREFILL_READOUT,
     PREFILL_STATE,
+    READOUT_MODEL,
     CARRY_NUM,
     CARRY_DEN,
     CARRY_STATE,

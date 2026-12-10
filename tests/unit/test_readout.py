@@ -3,7 +3,7 @@
 """THE PREFILL'S READOUT ON THE HOST (fsla/ops/readout.py; docs/specs/kernels/intra.md#readout): the host model, the kernel's
 arithmetic operation for operation, is the readout's definition ``y = num / (den + eps / r)`` within its one bf16 rounding,
 and a token that reads nothing reads zero; the arms are the levels. The kernel against the model on the device is
-`tests/oracle/test_readout_vs_model.py`, owed while the readout's kernel is not built. No GPU.
+its oracle pair (`csrc/fsla/src/readout/tests/oracle_pair.py`), owed while the readout's kernel is not built. No GPU.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value width, ``r`` a token's reader factor.
 """
