@@ -62,7 +62,8 @@ fsla_headers(
     arm_families = [":%s_%s" % (family, part) for family in ARM_FAMILIES for part in ("selection", "table")],
 )
 
-#: the device stamp: the digest of every file under src/ but its markdown, as `tools/csrc_stamp.py` computes it
+#: the device stamp: the digest of every file under src/ but its markdown, BUILD files and Python, as `tools/csrc_stamp.py`
+#: computes it
 genrule(
     name = "stamp_header",
     srcs = [":sources"],
