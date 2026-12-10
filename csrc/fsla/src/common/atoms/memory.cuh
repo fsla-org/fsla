@@ -37,6 +37,18 @@ __device__ __forceinline__ void store_matrix_x4(SmemAddr a, uint32_t r0, uint32_
                : "memory");
 }
 
+//: TWO 8 BY 8 MATRICES OF 16-BIT VALUES LOADED in their own layout (`ldmatrix` x2), one collective load of the whole warp: lanes 0-7 and
+//: 8-15 give the matrices' 16-byte rows, and lane `l` receives, a matrix a word, row `l / 4`'s elements `2 (l % 4)` and the next -- see
+//: docs/guides/atoms.md
+__device__ __forceinline__ uint2 load_matrix_x2(SmemAddr row) {
+  uint2 v;
+  asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0,%1}, [%2];"
+               : "=r"(v.x), "=r"(v.y)
+               : "r"(row)
+               : "memory");
+  return v;
+}
+
 //: TWO 8 BY 8 MATRICES the same way (`stmatrix` x2): lanes 0-15 the addresses of their rows -- see docs/guides/atoms.md
 __device__ __forceinline__ void store_matrix_x2(SmemAddr a, uint32_t r0, uint32_t r1) {
   asm volatile("stmatrix.sync.aligned.m8n8.x2.shared.b16 [%0], {%1, %2};" ::"r"(a), "r"(r0), "r"(r1)
