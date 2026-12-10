@@ -59,6 +59,7 @@ DATA = {
         "//tests:descriptors.py",
     ],
     "test_decode_vs_oracle": [
+        "//csrc/fsla/src/decode/tests:oracle_pair.py",
         "//fsla/engine:core",
         "//fsla/engine:decode_step",
         "//fsla/ops:_ext",
@@ -79,6 +80,9 @@ DATA = {
         "//fsla:_state",
         "//fsla:init",
         "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
         "//tests/oracle:fixtures.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
@@ -248,27 +252,6 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
-    "test_produce_vs_composition": [
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//tests/oracle:fixtures.py",
-        "//tests/oracle:reference.py",
-        "//tests/oracle:tolerances.py",
-        "//tests:conftest.py",
-    ],
 }
 
 [dir_device_test(
@@ -286,7 +269,6 @@ DATA = {
     "test_oracle_masks",
     "test_padding_seam",
     "test_prefill_backward_reference",
-    "test_produce_vs_composition",
 ]]
 
 #: this package's part of the tree the checks read

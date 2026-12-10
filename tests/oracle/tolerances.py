@@ -105,10 +105,11 @@ STORED_ROUTE = Rule(
     "stored route", clauses=(Clause(atol=2 * STORED_ROUTE_ATOL), Clause(atol=STORED_ROUTE_ATOL, rtol=STORED_ROUTE_RTOL))
 )
 
-#: THE FUSED PRODUCER'S PLANES (tests/oracle/test_produce_vs_composition.py), each against the fp64 composition on the launch's
-#: own bf16 inputs, SEEDED from the clauses that test held before it graded per slot (2026-12-02): STATED, not yet measured;
-#: the device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) are owed and tighten them. A
-#: stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the assert's own).
+#: THE FUSED PRODUCER'S PLANES (its pair, csrc/fsla/src/produce/tests/oracle_pair.py), each against the fp64 composition on the
+#: launch's own bf16 inputs, SEEDED from the clauses that test held before it graded per slot (2026-12-02): STATED, not yet
+#: measured; the device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) are owed and
+#: tighten them. A stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the
+#: assert's own).
 PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=1e-3),))
 #: A u8 digit within one of ``rint(255 level / max)`` (a digit is an integer, so one digit is an absolute clause).
 PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=1.0),))
