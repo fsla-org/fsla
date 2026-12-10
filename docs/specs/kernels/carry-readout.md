@@ -32,6 +32,33 @@ columns the step's sums without the entry's mass, which no reader takes), at 32 
 -- published with the row ([layout](carry.md#image-layout)). A head in slices loads and stores it in slice 0 alone
 ([channel share](carry-carve.md#channel-share)).
 
+<a id="readout-graph"></a>THE READOUT'S SLOT, ITS GRAPH, its four warps together (a warp 16 of the slot's 64 readers, a thread
+two of them): the window's image waited (its READY edge), once a window; the slot landed (its full edge); its word read, one
+load, its facts one value the warp shares (its count, its tile, whether it ends the window); THE TILE PLACED BY ONE LOAD of its
+row of the warp's PLACES -- where its first run is in the image, and its first digit's low bits a level -- written once a call;
+A K-STEP IS 16 LEAVES ALONG THE READ TILE'S BATCH LEVEL, a line of a reader's bytes, and every other level's digit one a
+K-step: a COMBINATION of the other levels' digits is the K-steps of the batch level's lines (one, or one a 16 digits). THE
+READERS' FACTORS, formed a PASS of two combinations by the warp's lanes, a lane a reader -- the digits' unit times its bytes on
+the other levels at the combination's digits ([expansion](carry.md#expansion-form)), zero at or past the slot's count -- and put
+in the warp's table, a thread loading its two readers' in one load; the pass's K-steps in CHUNKS of four, a straight block:
+a K-step's loads -- its readers' lines on the batch level, ONE BATCH LOAD the warp
+([batch loads](../../rules/kernels/batch-loads.md)), and its pair's factors --, its eight products and four packed words, the
+step issued on the image's run at the K-step's place (the tile's place and the K-step's, a load and an add) and beside it THE
+DEN'S STEP on the run's den pieces; two K-steps in flight, their operand words two buffers; the chunk's stage closed (a step
+is never open across a rolled loop). The slot's first K-step sets the sums and the others add to them. The slot is released
+behind its last step, and ITS SUMS ARE ADDED from registers ([adds](#output-adds)); the image is released (its READ edge)
+behind the window's last slot. A slot of no reader issues nothing.
+
+A NARROW TILE -- under 16 digits of its batch level -- is the same form: its line's bytes outside the tile are a neighbouring
+tile's, so each thread masks its loaded words to the tile's bytes, its mask formed a slot (an AND a word a K-step), and the
+step's run starts where the tile's digits' columns fall, reading rows outside its run under zero coefficients (the image is
+zeroed at the CTA's start, with a guard each side).
+
+THE READOUT'S REGISTERS, a thread's peak against its line (80 at either share): its two readers' sums (32 or
+16) and their den step's 4, two operand buffers (8), its line's mask, a K-step's two loaded words, two factors and
+eight products, and its own places for the call (its line of a batch load, where it puts a factor and loads its pair); the
+tile's shape, the ring's places and the call's output line are the warp's.
+
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,
 each warp owning whole channel spans so an add is a full 32-byte sector, by the widest vector reduction the span allows
 (`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. The lines are at the

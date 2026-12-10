@@ -67,6 +67,10 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   element two neighbouring bytes -- a thread's two words are its step's four tokens' bytes at two neighbouring places: a
   tensor step's register operand's bytes in the operand's own layout, no scalar load ([batch loads](../rules/kernels/batch-loads.md)).
   With 2^23's bytes as the second word, one `prmt` (selector `0x7650` and the byte's place) makes `2^23 + byte` a float's bits.
+- A MATRIX LOAD (`load_matrix_x2`, `ldmatrix ... x2 ... b16`) is the same collective load in the matrices' own layout: lane `l`
+  receives, a matrix a word, row `l / 4`'s elements `2 (l % 4)` and the next -- over reader-major lines, a thread's four bytes `4 t`
+  to `4 t + 3` of its two readers' lines, which are a readout step's K columns `2 t`, `2 t + 1`, `2 t + 8`, `2 t + 9` of its register
+  operand: the image's rows are laid in that column order ([the image's layout](../specs/kernels/carry.md#image-layout)).
 - A MATRIX STORE (`store_matrix_x4`, `store_matrix_x2`, `stmatrix ... b16`) is one collective store of the whole warp from an
   accumulator's layout: register `i` a thread's two values of matrix `i` (row `lane / 4`, columns `2 (lane % 4)` and the next), lane
   `l` the address of matrix `l / 8`'s 16-byte row `l % 8`. A matrix is one wavefront where its 8 rows are 8 bank groups
