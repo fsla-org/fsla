@@ -16,9 +16,9 @@
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-supply.md"}
 {"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "869d5076a1c28298", "target": "docs/specs/kernels/carry-supply.md#token-list"}
 {"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "c97cfe9516ec8faf", "target": "docs/specs/kernels/carry-supply.md#value-loader"}
-{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "d11bc51b756af279", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "014d57693af599ac", "target": "docs/specs/kernels/carry.md#fold-graph"}
-{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "8b870da576c1b596", "target": "docs/specs/kernels/carry.md#image-layout"}
-{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "1ae7c3b503d573ad", "target": "docs/specs/kernels/carry.md#image-publish"}
+{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "25fcfa7441040a6a", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "55e68fd94a2fb370", "target": "docs/specs/kernels/carry.md#fold-graph"}
+{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "a915cac191b91806", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "ddcfa28fc02e1c26", "target": "docs/specs/kernels/carry.md#image-publish"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/cells.py::carry_rule_cells"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
