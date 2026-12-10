@@ -2288,8 +2288,8 @@ __device__ __forceinline__ uint2 read_tokens(SmemAddr tokens, int index, int lan
 //: A SLOT'S ADDS (docs/specs/kernels/carry-readout.md#output-adds): a thread's two readers' sums from its registers at their output lines,
 //: a vector add a channel pair: a warp's 8 rows are skipped where all are at or past the count (a branch the warp shares), a row past it
 //: among them adds its zeros at the window's first line, an 8-channel group past the head's `d_v` is a branch the warp shares; the den
-//: (slice 0's, a row's in its four lanes) one add a warp, the first lane of four its first row's, the second its second's, the others a
-//: zero (a predicated add compiles to a branch and a join)
+//: (slice 0's, its den piece's first column) one add a warp, the first lane of four its first row's, the second its second's, the
+//: others a zero (a predicated add compiles to a branch and a join)
 template <int SHARE, int WINDOW>
 __device__ __forceinline__ void read_adds(const Args& a, const ReadSums<SHARE>& s, uint2 listed,
                                           int index, int lane, int count, std::int64_t line,
@@ -2321,11 +2321,15 @@ __device__ __forceinline__ void read_adds(const Args& a, const ReadSums<SHARE>& 
       }
     }
   });
+  //: a row's den is its den piece's first column, which the first lane of four holds for both its rows (the other columns are a
+  //: carried call's sums without the entry's mass): the second lane takes the first's second row, a shuffle under no branch
+  const float second = ops::lane_up(s.num[kBlockFloats<SHARE> + 2], 1);
   if (slice == 0) {
     const int h = lane & 1;
-    const float den = h != 0 ? s.num[kBlockFloats<SHARE> + 2] : s.num[kBlockFloats<SHARE>];
     ops::red_global_add_f32(a.den + (h != 0 ? at[1] : at[0]),
-                            (lane & 2) == 0 && index * 16 + h * 8 < count ? den : 0.0f);
+                            (lane & 2) == 0 && index * 16 + h * 8 < count
+                                ? (h != 0 ? second : s.num[kBlockFloats<SHARE>])
+                                : 0.0f);
   }
 }
 

@@ -67,9 +67,10 @@ tile's shape, the ring's places, the call's output line and the warp's place amo
 
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,
 each warp owning whole channel spans so an add is a full 32-byte sector, by the widest vector reduction the span allows
-(`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. A row's den is in each of its four
-lanes' sums: one reduction a warp adds them, the first lane of four its first row's, the second its second row's and the other two a
-zero (a predicated reduction compiles to a branch and a join). The lines are at the
+(`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. A row's den is its den piece's first
+column (at the 64-channel share the other columns are a carried call's sums without the entry's mass), which the first lane of four
+holds for both its rows: one reduction a warp adds them, the first lane its first row's, the second its second row's taken from the
+first by a shuffle, the other two a zero (a predicated reduction compiles to a branch and a join). The lines are at the
 caller's stride `d_v` and an 8-channel group past it is not added (a CTA-uniform bound a group,
 [true d_v](../interface/two-contracts.md#true-d-v)). The output's line across CTAs
 is fp32, and the intra adds into the same plane. The adds leave the multiprocessor by its global-memory queue for the L2's reduction units, each 128 bytes costing it the card's `global.reduce` cycles of `red.global.add.v2.f32` (`rows` `own` where the lines are the CTA's, `spread` where every CTA's share them). THE FINISH sums `num` and `den` in fp32 and divides and writes `y` once,
