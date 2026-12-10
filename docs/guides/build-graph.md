@@ -299,6 +299,7 @@ bazel test //... --build_tests_only --test_tag_filters=lint          # every lin
 bazel test //... --build_tests_only --test_tag_filters=commit        # what the commit hook runs
 bazel test //... --build_tests_only --test_tag_filters=check         # each kernel's compiled-code check (`kernel_checks`)
 bazel test //... --build_tests_only --test_tag_filters=unit,-gpu     # the CPU tier
+bazel test //... --build_tests_only --test_tag_filters=integration,-gpu   # the integration files' CPU rows
 bazel test //... --build_tests_only --test_tag_filters=oracle        # a tier: `unit`, `oracle`, `integration` (tests/tier.bzl's `TIERS`)
 ```
 

@@ -291,6 +291,7 @@ tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 
 ```bash
 bazel test //... --build_tests_only --test_tag_filters=unit,-gpu      # the unit tier -m "not cuda", with no device visible, the checker on their path
+bazel test //... --build_tests_only --test_tag_filters=integration,-gpu   # the integration files' CPU rows (`cpu_test`), no device
 bazel test //... --test_tag_filters=unit,gpu                          # the unit tier's CUDA-marked rows
 bazel test //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
 bazel test //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
