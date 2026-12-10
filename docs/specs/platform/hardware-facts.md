@@ -15,7 +15,7 @@ the build graph (`//csrc/fsla:hardware_header`, `hardware/emit.py --arch-header`
 nowhere. A BUILD is the key a kernel compiles at, `Build{cc}`, one an architecture a device part states; a device runs its
 architecture's build, so a kernel compiles once an architecture, never once a product, and an architecture no part states is
 not tabulated. A card's measured RATES and COSTS are not facts a kernel selects code on: they are warpline's, each card's file
-(`@warpline//:warpline/facts/cards/<card>.json`), measured by warpline's probes (the measurement primitives of its
+(`@warpline//warpline/facts/cards:<card>.json`), measured by warpline's probes (the measurement primitives of its
 `probes/common/` mapped by its per-architecture descriptor, `probes/sm90a.cu`) in their canonical units -- an SM's streams
 a cycle an SM, the device's a nanosecond -- and read by the floors through `warpline.facts`. A model the build compiles
 (the carry's carve) reads the card the floors price with (`bazel/floor.bzl`'s `CARD`) through the card header

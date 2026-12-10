@@ -65,7 +65,7 @@ def timing_entries():
                 name = entry_name(arm, cell),
                 cells = ["@fsla_cells//:" + cell],
                 executor = "measure.provider:timed",
-                params = {"arm": arm},
+                params = json.encode({"arm": arm}),
             )
             names.append(entry_name(arm, cell))
     return names

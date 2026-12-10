@@ -1,6 +1,7 @@
 """THE FUSED PRODUCER'S TESTS beside it (docs/rules/testing/tiers.md): its oracle pair (`oracle_pair.py`), which its
 `kernel_oracle` names, and what the pair imports and reads on a device."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 
 exports_files(
@@ -41,4 +42,7 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

@@ -7,6 +7,7 @@ THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl: `:check`, its compiled arms agai
     bazel build //csrc/fsla/src/carry_plan:time.store     # the same, stored at its label
     bazel test //csrc/fsla/src/carry_plan:floor           # the stored time against the floors (csrc/fsla/src.bzl)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
@@ -39,7 +40,10 @@ header_units(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl): its arms (`//csrc/fsla:carry_plan_arm_set`) and its dispatch unit against what each
 #: arm keeps: the work function's 64-bit counts (`carry_product`'s leaves, the binomial's trials), the one text the host's search

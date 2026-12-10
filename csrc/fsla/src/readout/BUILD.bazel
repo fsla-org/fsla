@@ -1,6 +1,7 @@
 """THE `src/readout` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
 header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
@@ -15,7 +16,10 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: THE READOUT'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the readout's pair (tests/oracle_pair.py) on each oracle cell,
 #: the kernel against its host model bit for bit; owed whole while the kernel is not built, failing by its refusal

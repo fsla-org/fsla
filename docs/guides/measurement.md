@@ -117,7 +117,7 @@ Blake, 2026-09-15: the LAYER holds the projections and produces the routing (FSL
 bare operands and a state and produces the next state and the readout -- the facts, the storage format, the packing and the
 kernels; a KERNEL runs its own launches and nothing around them. Every subject states the level it prices
 (`Subject.level`) and every member records it, so a reading pairs entries of ONE level and
-`bazel run //:results -- verdict` refuses a pair of two.
+`bazel run //:checks.results -- verdict` refuses a pair of two.
 A comparison between this library and another is therefore a LAYER comparison: FSLA's
 own layer against attention's, because FSLA's number includes the state its capacity buys.
 
@@ -220,7 +220,7 @@ bazel build //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this che
 ```
 
 Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
-samples (`bazel run //:results -- verdict --reference @baseline`). Times from two separate runs are never compared:
+samples (`bazel run //:checks.results -- verdict --reference @baseline`). Times from two separate runs are never compared:
 the verdict pairs members inside one session only. The verdict reads a session whatever its clock state: the state is
 in the session's semantics and its clock reads in `timing_members`, where a reader holds it. Two builds are compared at the
 card's own clocks (`docs/guides/pipelining.md`): no session target needs `gpu_clock_lock`, so each runs at the card's own clocks
@@ -267,7 +267,7 @@ resolution (each member's calls all on one value), the gap between the two membe
 
 ## Which samples are judged
 
-    bazel run //:results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A] [--json]
+    bazel run //:checks.results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A] [--json]
 
 reads the stored timing sessions (the `timing_members` and `timing_samples` views). A member's label is its entry's
 repository or package (`@baseline`, `@candidate`, `//measure`) and its arm the entry's name. In every session that timed
@@ -276,7 +276,7 @@ inside the session. A unit is the arm, the cell, the two labels, the level, the 
 commit, the tree clean: [a stored number names a commit](#a-commit)); its sessions, oldest first, are the runs, and the newest is judged. A member whose provenance names
 no commit is not read; a pair of two levels is a refused row of its own; a pair whose medians differ by no more than
 the larger of its members' spreads across processes is `within_spread`, never judged. Nothing is stored: a verdict is a
-reading of the records, taken again whenever it is asked for. `bazel run //:results -- dashboard --out FILE --reference
+reading of the records, taken again whenever it is asked for. `bazel run //:checks.results -- dashboard --out FILE --reference
 LABEL` is one run as a page.
 
 ## SASS
@@ -367,14 +367,14 @@ Every measuring tool stores what it measured through one library, fsla-devtools'
 data repository, fsla-results, which holds data and no code: `store.root` in the dev config (`bazel --machine init` names
 the `fsla-results` checkout beside the checkouts), its `records/` the store's backend. A result measured in any
 worktree of a machine lands in that one checkout, visible to every other at once, and reaches another machine's by git
-(`bazel run //:results -- commit`, then a push and a pull). The store refuses a sample whose stored output or provenance holds a home
+(`bazel run //:checks.results -- commit`, then a push and a pull). The store refuses a sample whose stored output or provenance holds a home
 directory's path (`/home/<user>`, `/Users/<user>`, `/root`, a Windows user's directory), and a timing sample whose
 provenance does not name, for every checkout it ran, that checkout's commit (`checkouts.<owner>.git_sha`).
 
 <a id="the-data"></a>THE DATA THIS TREE READS AND CITES is the data repository at ONE commit, pinned in `MODULE.bazel`
 (fsla-devtools' `environment.data` tag, `@fsla_data`, by the commit's archive digest), never the live checkout: a doc
 cites a record by a sample's output, `data:records/<workspace>/<package>/<target>/<run>/output.json` (fixed bytes: a
-stored sample is never rewritten), which `//:docrefs` resolves inside the pin, and a tool that reads a record reads it there,
+stored sample is never rewritten), which `//:checks.docrefs` resolves inside the pin, and a tool that reads a record reads it there,
 a check handed its root by the graph (`FSLA_DATA`, `measure/data.py`); no gate reads a record (a kernel's floor gate judges its
 `:time` session's output, [`floors.md`](floors.md#the-gate-on-the-tree)). A
 kernel's stored time is a device action routed by its needs, whose output is the sample
@@ -411,14 +411,14 @@ and a timing only compares within the session that interleaved it.
 
 Reading across runs is a join, never a parser: `instrument_metrics` is every number every instrument recorded in
 long form (run, cell, dotted metric, value), `diff_cells` every stored diff's verdict per cell and quantity, and
-`bazel run //:results -- instruments --baseline RUN` is one run's numbers beside another's as deltas; the dashboard
+`bazel run //:checks.results -- instruments --baseline RUN` is one run's numbers beside another's as deltas; the dashboard
 (`--baseline RUN`) renders the same. Which run is the baseline, like which label is the reference, is the reader's.
-A result is read from the store (`bazel run //:results -- show`, `history`, `latest`, `instruments`), never from a
+A result is read from the store (`bazel run //:checks.results -- show`, `history`, `latest`, `instruments`), never from a
 terminal print.
 
-`bazel run //:results -- sql "..."` queries every label through a derived SQLite index in the machine's cache
+`bazel run //:checks.results -- sql "..."` queries every label through a derived SQLite index in the machine's cache
 (`history` and `latest` for one label; views flatten the stored outputs: `cells`, `diff_cells`,
 `instrument_metrics`, `memory_rows`, `timing_members`, `timing_samples`);
-`bazel run //:results -- verdict` is the regression judgement above; `bazel run //:results -- check` holds every
-sample to its label's folder and its key; `bazel run //:results -- commit -m <message>` commits the records, after that
+`bazel run //:checks.results -- verdict` is the regression judgement above; `bazel run //:checks.results -- check` holds every
+sample to its label's folder and its key; `bazel run //:checks.results -- commit -m <message>` commits the records, after that
 check. Pushing is the owner's act.

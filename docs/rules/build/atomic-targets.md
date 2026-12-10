@@ -15,4 +15,4 @@ enforced-by: //tools:py_targets_check (fsla-devtools' `py_targets_test`: the Pyt
 
 `//:package` or `//:tree` in a test that reads two modules; a `glob("src/**")` across directories that have a BUILD file of their own; one `cuda_unit` over every family's dispatch unit; an umbrella label (`//csrc/fsla:sources`, `//fsla:package`, `//:tree`) as a dependency of a test that does not walk the whole of it.
 
-A new import is a target to write (`bazel run //tools:py_targets`), never a reason to widen the test's data.
+A new import is a target to write (`bazel run //tools:py_targets_check.write`), never a reason to widen the test's data.

@@ -246,7 +246,7 @@ the build names) and the host arm switch's probe over a synthetic selection head
 A document nothing checks is a document that drifts. These run in the gate (`bazel test --config=gate //...`), read files and never touch a device
 ([`docs/guides/tools/lint.md`](tools/lint.md)):
 
-- **The doc references (`//:docrefs`)**: every citation a doc makes of the tree is pinned to its target's content in
+- **The doc references (`//:checks.docrefs`)**: every citation a doc makes of the tree is pinned to its target's content in
   the lock beside it (`<doc>.refs`); a new citation is read and accepted, and a commit that changes a cited target re-reads
   its citations and re-pins them in the same commit: the gate fails on any pending, unread or broken reference. The
   checker is fsla-devtools' `fsla_devtools.docrefs`. A reference is, outside fenced code blocks: a possessive (a path in
@@ -254,16 +254,16 @@ A document nothing checks is a document that drifts. These run in the gate (`baz
   package roots (the longest prefix that is a module, the rest a primitive in it); a path in code font with a known
   suffix or a trailing `/`; a `data:` path in code font (that file of the pinned data, checked only to exist); a
   markdown link (the file, or the section its anchor names). On a mirror page a bare name in code font is a primitive
-  of the mirrored source. `bazel run //:docrefs -- move OLD NEW` re-pins the citations of a moved target, its
+  of the mirrored source. `bazel run //:checks.docrefs -- move OLD NEW` re-pins the citations of a moved target, its
   functions and sections included. `BUILD.bazel`'s `docrefs` target is this tree's configuration -- the package roots a dotted name
   resolves under and the pinned data a `data:` citation resolves in ([`measurement.md`](measurement.md#the-data)).
 - **`tools/lint/lint_standards.py`'s doc checks**: every doc a kernel source cites exists, a hazard stub's slug is named by
   the rule it cites, and docs/ holds only README.md and the three kinds' folders.
-- **`//:rules`**: every rule and spec in its form, folder and id, each of its globs matching a tracked file.
+- **`//:checks.rules`**: every rule and spec in its form, folder and id, each of its globs matching a tracked file.
 - **`//:readme`** and **`//:support`**: the README's generated block (the support summary) and docs/specs/platform/support.md's (the
   contract, every fact) are what the graph writes (`tools/supported.py --readme`); each committed file must equal it
   ([`build-graph.md#committed-files`](build-graph.md#committed-files)).
-- **`fsla_devtools.mirror --check`** (`//:declarations`): every tracked path is declared, and the agent files name no machine path.
+- **`fsla_devtools.mirror --check`** (`//:checks.declarations`): every tracked path is declared, and the agent files name no machine path.
 
 ## The host-structure gates
 
@@ -319,7 +319,7 @@ platforms that has it: this machine's own device (`machine.devices`) first, then
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
 device) a pattern skips the device tests (`SKIPPED`) and runs the CPU rows, and a run that names a device test
-(`bazel test //tests/unit:test_planner_device`) is refused as incompatible, naming the need (`no_platform_serves_sm_90a`).
+(`bazel test //tests/unit:test_planner_device`) is refused as incompatible, naming the need (`need_set.no_platform_serves_sm_90a`).
 
 **THE `cuda` MARKER IS NOT THE LOCK'S QUESTION.** The marker's job is *collection-time deselection* — it lets the first
 tier avoid initializing a CUDA context at all. It is **not** a device partition: `tests/integration` carries rows that

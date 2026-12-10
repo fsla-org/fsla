@@ -15,12 +15,12 @@ tree carried when it began gating are a baseline that only shrinks.
 | `lint_standards.py` | unroll discipline, the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the vendored pin, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
 | `unit_lints.py` + `.clang-tidy`, `clang-tidy-device.yaml` | the pinned clang-tidy (fsla-devtools' `pins/clang_tidy_pin.json`) on every unit the library links, for each built architecture: `.clang-tidy` on the host units (every finding fails), `clang-tidy-device.yaml` on the device units through clang's CUDA front end (dead stores, unused parameters, redundant expressions); and the host units' `-Wall -Wextra -Wunused` front-end compile. A finding in the unit's own package fails, and so does any compiler error -- a unit the compiler cannot parse is a unit no lint read ([below](#unit-lints)) |
 | `unused_instantiations.py` | every `__global__` function template must demangle-match a kernel the library's static manifests name (the census's, `bazel test //csrc/fsla:unused_instantiations`). `__device__` templates are found, counted and explicitly NOT checked: the manifests hold entry functions only, and a wrapped-once helper has no standalone symbol |
-| `ruff check` (`//:ruff`, configured entirely in `pyproject.toml`) | one run: the selected rules, E501 at `line-length` (127; hard, no baseline: the tree is at zero) and pycodestyle's blank-line family E301-E306, which ruff gates behind preview and `pyproject.toml` selects by exact code under `explicit-preview-rules`, so no other preview rule runs |
+| `ruff check` (`//:checks.ruff`, configured entirely in `pyproject.toml`) | one run: the selected rules, E501 at `line-length` (127; hard, no baseline: the tree is at zero) and pycodestyle's blank-line family E301-E306, which ruff gates behind preview and `pyproject.toml` selects by exact code under `explicit-preview-rules`, so no other preview rule runs |
 | `readability_spacing.py` | a function or kernel body of forty lines or more with ZERO blank lines in it, and a run of blank lines in `csrc` (Python's own two-line convention is ruff's `E303` territory). The rule asks for segmentation and does not say where |
 | `python -m fsla_devtools.mirror --check` | every tracked path is under a `ships` entry of `.github/declarations.json`, so a new file is never left undeclared (the tool is fsla-devtools', linked into the venvs; its README describes the declarations and the tripwire) |
 | `wgmma_width.py` | no library kernel issues a tensor step wider than 64 columns (`docs/specs/kernels/carry-execution-tile.md`): a `wgmma.mma_async` mnemonic of `csrc/fsla` with a shape `m<M>n<N>k<K>` of N over 64 fails, comments excepted; its fixtures, `wgmma_width_wide.txt` (three wide steps, and one in a comment that must not fire) and `wgmma_width_narrow.txt`, are run by `//tools/lint:wgmma_width_fixtures`, the lint on the tree by `//:wgmma_width` |
 | `device_discipline.py` (hard: `//:inline_ptx`, `//:launch_bounds`, `//:warp_primitives`, `//:named_tiles`, `//:index_at_entry`; ratchet `//:ratchet_strong_types`) | the device-code disciplines of [`docs/rules/style/cuda.md`](../../rules/style/cuda.md) and the shared-memory layout rules, over `csrc/fsla`: [below](#device-discipline) |
-| `fsla_devtools.stray_files` (hard: `//:stray_files`, fsla-devtools' `stray_files_test`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
+| `fsla_devtools.stray_files` (hard: `//:checks.stray_files`, fsla-devtools' `stray_files_test`) | every tracked file is named by a Bazel target or listed as an exemption ([`docs/rules/structure/layout.md`](../../rules/structure/layout.md)): [below](#stray-files) |
 | `clang-format` (root `.clang-format`) | the formatting floor, including `MaxEmptyLinesToKeep: 1` and `SeparateDefinitionBlocks: Always` — the formatter's half of the readability rule above |
 
 <a id="primitives-census"></a>**The primitives census** (`//tools/lint:primitives_census_sm_<arch>`, one a built architecture) is warpline's comparison of one probe's
@@ -44,7 +44,7 @@ is red too; a fixture's verdict must hold exactly its expected findings ([below]
 <a id="portable-agent-files"></a>
 ## The agent files are portable
 
-fsla-devtools' tripwire (`fsla_devtools.mirror`, run by this repository's `//:declarations` over the tracked tree and by the commit and
+fsla-devtools' tripwire (`fsla_devtools.mirror`, run by this repository's `//:checks.declarations` over the tracked tree and by the commit and
 push hooks over each diff; `docs/rules/structure/self-contained.md`, gating) refuses an agent file -- everything under
 `.claude/` and every `CLAUDE.md` -- that names a machine's own path: a home directory, a mount, a drive. The hooks and
 `CLAUDE.md` ship with the code to every clone and worktree, so they cite repo-relative paths, hooks resolve
@@ -141,7 +141,7 @@ What a text lint cannot see stays review: whether an index is passed in the righ
 <a id="stray-files"></a>
 ## The stray-file check
 
-`//:stray_files` is fsla-devtools' `stray_files_test` (`fsla_devtools.stray_files`) and fails (hard: no baseline, the tree at zero) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
+`//:checks.stray_files` is fsla-devtools' `stray_files_test` (`fsla_devtools.stray_files`) and fails (hard: no baseline, the tree at zero) on a tracked file that no Bazel target names and no exemption lists. A file belongs to a
 target when the build files' string literals (the package's `BUILD.bazel` and every `.bzl`) hold its path, its label, a directory above it (a
 test tier's `tests/oracle`), or a `glob` pattern that matches it. The exemptions are the `exempt` table of the root `BUILD.bazel`'s `stray_files` target, each with its reason
 (the root's configuration, the licenses, the READMEs, `docs/`, the lint fixtures, baselines and ast-grep rules, the git hooks); an
@@ -151,7 +151,7 @@ file under it, so the rule's own Bad (a directory kept by a `.gitkeep`) would pa
 <a id="line-length"></a>
 ## The line-length check
 
-`//:ruff` is one `ruff check` run configured in `pyproject.toml`: E501 is selected beside the other rules, so a line past `line-length`
+`//:checks.ruff` is one `ruff check` run configured in `pyproject.toml`: E501 is selected beside the other rules, so a line past `line-length`
 (127) fails it (hard: the tree is at zero, with no baseline), and the blank-line family (E301-E306) is selected by exact code, which ruff's
 `explicit-preview-rules` takes as a preview rule asked for by name and no other.
 

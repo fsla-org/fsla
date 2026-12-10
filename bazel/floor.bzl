@@ -20,7 +20,7 @@ CLOCK_GHZ = "1.98"
 
 #: THE CARD THE FLOORS AND THE CARRY'S CARVE PRICE WITH: warpline's H100 card, its facts and measured rates; the carve reads it at `CLOCK_GHZ`
 #: through the hardware descriptor's card header (`//hardware:card`, `plan/card.h`)
-CARD = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json"
+CARD = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json"
 
 #: THE WORK FUNCTIONS: every kernel's `<name>_work.py` in measure/floors, `work(descriptor, cell)` its work on a descriptor and a cell's facts
 WORKS = "//measure/floors:works"
