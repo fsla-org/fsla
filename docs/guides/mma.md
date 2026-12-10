@@ -40,8 +40,9 @@ stores.
 
 ## Step width and grouping
 
-A tensor step is never wider than 64 columns: a wgmma step's shape pins its accumulator's registers, and past 64 columns
-a wider step buys no tensor time on the H100 (`//:wgmma_width` refuses a wider one in the source).
+A tensor step's width is chosen for its operands, not tied to the execution tile; three things decide it: its accumulator's
+registers (N/2 a thread), the operand's shared memory, and the card's price for the step's shape (warpline's tensor facts
+price a step by its shape). No width is capped.
 
 - Several asynchronous steps with register operands: every step's operand in its own registers, all written before the
   group's first step. A register written between two steps that read it makes the later wait out the earlier (the steps

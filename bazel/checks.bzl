@@ -23,7 +23,6 @@ KERNEL_LINTS = ["inline_ptx", "launch_bounds", "warp_primitives", "named_tiles",
 
 _LINT = """status=0
 for lint in {lints}; do python3 tools/lint/device_discipline.py "$lint" || status=1; done
-python3 tools/lint/wgmma_width.py || status=1
 find -L {package} -maxdepth 1 -type f \\( -name '*.cu' -o -name '*.cuh' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \\) -print0 \\
   | sort -z | xargs -0 -r clang-format --style=file --dry-run --Werror || status=1
 exit $status"""
