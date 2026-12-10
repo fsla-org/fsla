@@ -9,9 +9,9 @@
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "3d0dff699370785a", "target": "docs/specs/kernels/carry-execution-tile.md#batch-level"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-readout.md"}
-{"pinned_at": "fce5d9e46722", "reviewed": true, "sha256": "bbbbfda7fabb1797", "target": "docs/specs/kernels/carry-readout.md#den"}
-{"pinned_at": "fce5d9e46722", "reviewed": true, "sha256": "e4e2537a59927c1f", "target": "docs/specs/kernels/carry-readout.md#readout-graph"}
-{"pinned_at": "fce5d9e46722", "reviewed": true, "sha256": "7ffe98a9a9774888", "target": "docs/specs/kernels/carry-readout.md#scales"}
+{"pinned_at": "380ed4a46ca3", "reviewed": true, "sha256": "4f7114ebbdabf41b", "target": "docs/specs/kernels/carry-readout.md#den"}
+{"pinned_at": "380ed4a46ca3", "reviewed": true, "sha256": "878d8a05c7d16e12", "target": "docs/specs/kernels/carry-readout.md#readout-graph"}
+{"pinned_at": "380ed4a46ca3", "reviewed": true, "sha256": "c1283a7f54d622b1", "target": "docs/specs/kernels/carry-readout.md#scales"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-supply.md"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "b800b6362d68ba38", "target": "docs/specs/kernels/carry-supply.md#token-list"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "bedced9d7548fdcd", "target": "docs/specs/kernels/carry-supply.md#value-loader"}

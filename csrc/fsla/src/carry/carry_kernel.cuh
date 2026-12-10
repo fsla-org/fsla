@@ -2187,16 +2187,21 @@ struct ReadSums {
 };
 
 //: A CHUNK'S K-STEPS, step `K` and those after it (docs/specs/kernels/carry-readout.md#readout-graph): a K-step's loads are issued a
-//: K-step ahead of their use -- its row of the warp's places behind the products of the one before, and by that row, behind that one's
-//: step, its readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, so this one's are here: its `run`
-//: from the tile's, its `bytes`, its `pair`. Its 8 coefficients (a line's byte by a selector its place names, a word masked to the
-//: tile's bytes: `mask`) in 4 words of the step's layout, B the image's run at the K-step's place and its den's piece; the operand
-//: words two buffers; the stage closed on every path
+//: K-step ahead of their use -- its row of the warp's places ahead of the products of the one before, and by that row, behind those
+//: products and ahead of that one's step, its readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, so
+//: this one's are here: its `run` from the tile's, its `bytes`, its `pair`. Its 8 coefficients (a line's byte by a selector its place
+//: names, a word masked to the tile's bytes: `mask`) in 4 words of the step's layout, B the image's run at the K-step's place and its
+//: den's piece; the operand words two buffers; the stage closed on every path
 template <int SHARE, int K>
 __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&operand)[2][4],
                                            std::uint32_t mask, SmemAddr lines, SmemAddr factors,
                                            SmemAddr places, std::uint32_t tile, int count,
                                            bool fresh, std::uint32_t run, uint2 bytes, uint2 pair) {
+  //: the K-step after this one's row, ahead of this one's products
+  [[maybe_unused]] uint4 next{};
+  if constexpr (K + 1 < kReadChunk) {
+    next = ops::load_shared_v4(places + static_cast<SmemAddr>((K + 1) * 16));
+  }
   std::uint32_t(&word)[4] = operand[K % 2];
   if constexpr (K >= 2) {
     ops::steps_wait<1>();
@@ -2216,10 +2221,11 @@ __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&o
                less));
     });
   });
-  //: the K-step after this one's row, behind this one's products: no load is held under a product
-  [[maybe_unused]] uint4 next{};
+  //: its loads, by its row, behind this one's products and ahead of its step
+  [[maybe_unused]] uint2 next_bytes{}, next_pair{};
   if constexpr (K + 1 < kReadChunk) {
-    next = ops::load_shared_v4(places + static_cast<SmemAddr>((K + 1) * 16));
+    next_bytes = ops::load_matrix_x2(lines + next.y);
+    next_pair = ops::load_shared_u64(factors + next.z);
   }
   ops::steps_fence();
   //: the step's operand: the tile's first line and the K-step's from it in its low word; its strides the layout's, a constant
@@ -2237,9 +2243,6 @@ __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&o
 
   if constexpr (K + 1 < kReadChunk) {
     if (count > K + 1) {
-      //: its loads, by its row, behind this one's step
-      const uint2 next_bytes = ops::load_matrix_x2(lines + next.y);
-      const uint2 next_pair = ops::load_shared_u64(factors + next.z);
       read_steps<SHARE, K + 1>(s, operand, mask, lines, factors, places, tile, count, fresh, next.x,
                                next_bytes, next_pair);
       return;
@@ -2617,7 +2620,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
     //: a stateful arm's readout is its four warps'; a stateless arm's is a stub, its first warp
     if constexpr (STATE != 0) {
-      const int index = warp - kReadWarp;
+      //: the warp's place among the readout's, a value the warp shares: held for the call in no thread's register
+      const int index = ops::warp_uniform(warp - kReadWarp);
       //: the readout's tiles from its places' tile: constants of the layout
       const unsigned char* const steps =
           reinterpret_cast<const unsigned char*>(Smem::template get<Steps>());
