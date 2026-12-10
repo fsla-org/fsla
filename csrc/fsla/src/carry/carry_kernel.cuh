@@ -262,9 +262,12 @@ inline constexpr int kImageGuard = kImageHalf<SHARE> + 2 * kPieceStride;
 //: level but the batch level (`read_other`), then the shape's own (`read_shape`). FIXED by the box: a 1,024-leaf box of read tiles
 //: whose batch level holds 8 digits is 128 K-steps
 inline constexpr int kReadSteps = 128;
+//: FIXED by a stage: the K-steps a straight block issues, two in flight, before it closes its stage. A chunk loads its K-steps' rows
+//: ahead of its count, so the table holds a chunk's rows past its last K-step's, never stepped
+inline constexpr int kReadChunk = 4;
 
 struct alignas(16) ReadPlaces {
-  std::uint32_t step[kReadSteps][4];
+  std::uint32_t step[kReadSteps + kReadChunk][4];
   std::uint32_t tile[kRingTiles][2];
   std::uint32_t shape[4];
   //: the warp's ring -- its first slot, a slot's bytes, its word's place, its depth -- and the call's output: its first line (64
@@ -273,8 +276,9 @@ struct alignas(16) ReadPlaces {
   std::uint32_t out[4];
 };
 
-inline constexpr int kReadTileAt = kReadSteps * 16, kReadShapeAt = kReadTileAt + kRingTiles * 8,
-                     kReadRingAt = kReadShapeAt + 16, kReadOutAt = kReadRingAt + 16;
+inline constexpr int kReadTileAt = (kReadSteps + kReadChunk) * 16,
+                     kReadShapeAt = kReadTileAt + kRingTiles * 8, kReadRingAt = kReadShapeAt + 16,
+                     kReadOutAt = kReadRingAt + 16;
 
 //: A LEVEL OF A READ TILE BUT ITS BATCH LEVEL, a word: its digits in a tile less one, its digit's place in a combination of the other
 //: levels' digits, and the planes before its own in a slot
@@ -2060,7 +2064,7 @@ __device__ __forceinline__ void read_places(int fold_batch, const Tiles<LEVELS>&
   const int line_bits = batch_bits > kLineBits ? batch_bits - kLineBits : 0;
 
 #pragma unroll 1
-  for (int step = lane; step < kReadSteps; step += kLanes) {
+  for (int step = lane; step < kReadSteps + kReadChunk; step += kLanes) {
     const std::uint32_t place = static_cast<std::uint32_t>(step) << step_bits;
     const SmemAddr row = at + static_cast<SmemAddr>(step * 16);
     ops::store_shared_u32(
@@ -2175,9 +2179,6 @@ __device__ __forceinline__ void reader_factor(SmemAddr shape, SmemAddr rows, std
 }
 
 //: @region readout.steps
-//: FIXED by a stage: the K-steps a straight block issues, two in flight, before it closes its stage
-inline constexpr int kReadChunk = 4;
-
 //: A READOUT THREAD'S SUMS of a slot: its two readers' channels of the share and their den step's columns
 template <int SHARE>
 struct ReadSums {
@@ -2185,20 +2186,18 @@ struct ReadSums {
   float den[4];
 };
 
-//: A CHUNK'S K-STEPS, step `K` and those after it (docs/specs/kernels/carry-readout.md#readout-graph): a K-step's three loads -- its places' row (`places` the chunk's first), its
-//: readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, its 8 coefficients (a line's byte by a selector
-//: its place names, a word masked to the tile's bytes: `mask`) in 4 words of the step's layout, B the image's run at the K-step's place and its den's
-//: piece; the operand words two buffers; the stage closed on every path
+//: A CHUNK'S K-STEPS, step `K` and those after it (docs/specs/kernels/carry-readout.md#readout-graph): a K-step's loads are issued a
+//: K-step ahead of their use -- its row of the warp's places behind the products of the one before, and by that row, behind that one's
+//: step, its readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, so this one's are here: its `run`
+//: from the tile's, its `bytes`, its `pair`. Its 8 coefficients (a line's byte by a selector its place names, a word masked to the
+//: tile's bytes: `mask`) in 4 words of the step's layout, B the image's run at the K-step's place and its den's piece; the operand
+//: words two buffers; the stage closed on every path
 template <int SHARE, int K>
 __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&operand)[2][4],
                                            std::uint32_t mask, SmemAddr lines, SmemAddr factors,
                                            SmemAddr places, std::uint32_t tile, int count,
-                                           bool fresh) {
-  //: the K-step's row of the warp's places, one load: its run from the tile's, its line, its combination's factors
-  const uint4 row = ops::load_shared_v4(places + static_cast<SmemAddr>(K * 16));
+                                           bool fresh, std::uint32_t run, uint2 bytes, uint2 pair) {
   std::uint32_t(&word)[4] = operand[K % 2];
-  const uint2 bytes = ops::load_matrix_x2(lines + row.y);
-  const uint2 pair = ops::load_shared_u64(factors + row.z);
   if constexpr (K >= 2) {
     ops::steps_wait<1>();
     static_for<4>([&](auto j) { ops::step_hold(word[j]); });
@@ -2217,13 +2216,18 @@ __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&o
                less));
     });
   });
+  //: the K-step after this one's row, behind this one's products: no load is held under a product
+  [[maybe_unused]] uint4 next{};
+  if constexpr (K + 1 < kReadChunk) {
+    next = ops::load_shared_v4(places + static_cast<SmemAddr>((K + 1) * 16));
+  }
   ops::steps_fence();
   //: the step's operand: the tile's first line and the K-step's from it in its low word; its strides the layout's, a constant
   const std::uint64_t rows =
       (ops::step_operand(SmemAddr{0}, ops::StepLines{kImageHalf<SHARE> / kLineBytes},
                          ops::StepLines{kPieceStride / kLineBytes})
        & ~std::uint64_t{0xffffffffu})
-      | std::uint64_t{tile + row.x};
+      | std::uint64_t{tile + run};
   const bool add = K > 0 || !fresh;
   ops::step_ra_rows<SHARE>(s.num, word, rows, add);
   ops::step_ra_n8_rows(s.den, word,
@@ -2233,7 +2237,11 @@ __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&o
 
   if constexpr (K + 1 < kReadChunk) {
     if (count > K + 1) {
-      read_steps<SHARE, K + 1>(s, operand, mask, lines, factors, places, tile, count, fresh);
+      //: its loads, by its row, behind this one's step
+      const uint2 next_bytes = ops::load_matrix_x2(lines + next.y);
+      const uint2 next_pair = ops::load_shared_u64(factors + next.z);
+      read_steps<SHARE, K + 1>(s, operand, mask, lines, factors, places, tile, count, fresh, next.x,
+                               next_bytes, next_pair);
       return;
     }
   }
@@ -2400,9 +2408,14 @@ __device__ __forceinline__ void readout(const Args& a, int index, int cta, int l
           const int end = (pass + 1) * pass_steps;
 #pragma unroll 1
           for (int k = pass * pass_steps; k < end; k += kReadChunk) {
-            read_steps<SHARE, 0>(sums, operand, mask, lines, mine,
-                                 own + static_cast<SmemAddr>(k * 16), tile_rows,
-                                 end - k < kReadChunk ? end - k : kReadChunk, fresh);
+            //: the chunk's first K-step's row and loads: the K-steps after it issue theirs a K-step ahead
+            const SmemAddr chunk = own + static_cast<SmemAddr>(k * 16);
+            const uint4 row = ops::load_shared_v4(chunk);
+            const uint2 bytes = ops::load_matrix_x2(lines + row.y);
+            const uint2 pair = ops::load_shared_u64(mine + row.z);
+            read_steps<SHARE, 0>(sums, operand, mask, lines, mine, chunk, tile_rows,
+                                 end - k < kReadChunk ? end - k : kReadChunk, fresh, row.x, bytes,
+                                 pair);
             fresh = false;
           }
         }
