@@ -17,8 +17,7 @@ keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/
 `hardware/tests/test_hardware_registry.py`, `measure/tests/test_bench_provider.py`), each file's targets in that BUILD file through
 `tests/tier.bzl`'s `cpu_test` and `device_test`, which take the file from the package they are called in. `tests/unit/` holds the unit tests
 that cross packages or test the repository's own machinery (the build graph, the lints, the registry as a whole, the Python package
-`fsla`, whose BUILD files are generated over every module under it). `tests/oracle/` is the oracle's shared library: the one test every arm
-runs, the tolerances, the references and the reference's own checks; `tests/integration/` holds what crosses packages.
+`fsla`, whose BUILD files are generated over every module under it). `tests/oracle/` is the oracle's shared library: the tolerances, the references and the reference's own checks; `tests/integration/` holds what crosses packages.
 No Python under `csrc/` or `hardware/kernels/` sits outside a `tests/` subfolder.
 
 Blake (2026-12-09), on one executor with each kernel's pair beside that kernel and tests/oracle/ reduced to a small shared
