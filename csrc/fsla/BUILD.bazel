@@ -182,7 +182,7 @@ arm_plan(
     family = "produce",
 )
 
-#: THE NARROWED CONTRACT'S PLAN AND PLANNER (tests/unit/test_narrowed_contract.py): the same tool and planner built under a development contract
+#: THE NARROWED CONTRACT'S PLAN AND PLANNER (hardware/tests/test_narrowed_contract.py): the same tool and planner built under a development contract
 with_contract(
     name = "decode_plan_narrowed",
     contract = "decode_d32_l2",

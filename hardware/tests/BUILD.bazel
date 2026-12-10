@@ -1,0 +1,59 @@
+"""THE HARDWARE REGISTRY'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): a file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//tests:tier.bzl", "cpu_test")
+load("//bazel:defs.bzl", "tree_part")
+
+package(default_visibility = ["//tests:__pkg__"])
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_hardware_registry",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//hardware:contract.bzl",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:warpline_checker",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//:recorder",
+        "@warpline//:shared",
+        "@warpline//warpline:_pricing.so",
+    ],
+)
+
+cpu_test(
+    name = "test_narrowed_contract",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:decode_arm_plan",
+        "//csrc/fsla:decode_plan_narrowed",
+        "//csrc/fsla:plan_tool_narrowed",
+        "//hardware:contract.bzl",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
