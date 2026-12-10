@@ -78,10 +78,13 @@ function of a few declarations, so a `csrc/` change that leaves those alone leav
 stamp alone, and a binary built before the change reads back as fresh.
 
 `fsla::csrc_build_stamp()` (`csrc/fsla/src/common/build_stamp.cu`) is a kernel that
-returns 60 bits of `csrc_digest()`, compiled in through the generated header
-`build/generated/csrc_stamp.inc`. `tests/unit/test_build_stamp.py` requires the value
-the loaded fatbin returns to EQUAL what this tree hashes to right now — an equality
-against a tree fact, not merely a number that changes.
+returns 60 bits of the digest of the sources the build compiles -- the files it declares the
+units compile from (`//csrc/fsla:stamped_sources`), handed to `tools/csrc_stamp.py` as a list,
+never found by a walk -- compiled in through the generated header `stamp/csrc_stamp.inc`, beside
+which the stamp's action writes the list it digested (`//csrc/fsla:stamp_sources`).
+`tests/unit/test_build_stamp.py` requires the value the loaded fatbin returns to EQUAL what this
+tree's copy of those listed files hashes to right now — an equality against a tree fact, not
+merely a number that changes; a file that is no unit's source cannot move it.
 
 It is a generated header rather than a `-D` for the reason the arm selection is: a
 define reaches every translation unit's argv, so every `csrc/` edit would rebuild the

@@ -81,6 +81,9 @@ TESTS_ROOT = ROOT / "tests"
 #: directories -- never a fourth bucket, campaign-named or otherwise (`tests/k31/`
 #: was exactly that, folded into the tier each of its tests actually answered).
 TESTS_ALLOWED_TIERS = {"unit", "integration", "oracle"}
+#: docs/rules/testing/tiers.md: a package's own tests are its `tests/` subfolder (a kernel's oracle pair beside the kernel,
+#: the prefill op's beside its descriptors), so no Python under these roots sits outside a folder named `tests`
+PACKAGE_TEST_ROOTS = (ROOT / "csrc", ROOT / "hardware" / "kernels")
 
 DEVICE_SUFFIXES = (".cu", ".cuh")
 
@@ -457,10 +460,19 @@ def check_no_long_comment_blocks() -> list[str]:
 def check_tests_tier_directories() -> list[str]:
     """docs/guides/testing.md "there is no fourth tier": no directory directly under
     `tests/` other than `unit/`, `integration/` or `oracle/` (a campaign name --
-    `tests/k31/` was one -- is exactly the shape of the violation this catches).
+    `tests/k31/` was one -- is exactly the shape of the violation this catches),
+    and no Python under `csrc/` or `hardware/kernels/` outside a package's `tests/`
+    subfolder (docs/rules/testing/tiers.md).
     Hidden directories (e.g. `__pycache__`, `.pytest_cache`) are not test tiers
     and are exempt."""
     findings = []
+    for root in PACKAGE_TEST_ROOTS:
+        for path in sorted(root.rglob("*.py")) if root.is_dir() else []:
+            if "tests" not in path.relative_to(root).parent.parts and "__pycache__" not in path.parts:
+                findings.append(
+                    f"docs/rules/testing/tiers.md: {path.relative_to(ROOT)} is Python under {root.relative_to(ROOT)}/ "
+                    f"outside a package's tests/ subfolder -- a package's tests (a kernel's oracle pair) live in its tests/"
+                )
     if not TESTS_ROOT.is_dir():
         return findings
     for child in sorted(TESTS_ROOT.iterdir()):

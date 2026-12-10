@@ -46,7 +46,7 @@ is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), a
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the depth, the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
-graded per slot against the fp64 recurrence on the bundle's own operands in `tests/oracle/test_prefill_vs_oracle.py`):
+graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
 `PREFILL_READOUT`, `2^-6 / (1 - 2^-6)` of `(M + |y| den) / (den + eps)`, `M` the numerator's operand magnitude; `PREFILL_STATE`, `2^-7`
 of the state's operand magnitude plus two s24 quanta; the chained call's readout adds the entry state's store rounding read through
 each reader's leaf weights. The device run's margins (`--oracle-margins`) record the worst error each allows.
@@ -93,7 +93,7 @@ factor `r` out of `num` and `den` and the readout applies it once; a token with 
 - The arithmetic is `w = r / (den r + eps)` and `y = num w`, the same quotient with no infinity at `r` zero: the reader
   factor its scales multiplied in level order, every operation fp32 and rounded once, the reciprocal the approximation
   and one Newton step (the denominator is at least eps, so its reciprocal is normal). `fsla.ops.readout.model` is that
-  arithmetic on the host and the kernel equals it bit for bit (`tests/oracle/test_readout_vs_model.py`).
+  arithmetic on the host and the kernel equals it bit for bit (the readout's oracle pair, `csrc/fsla/src/readout/tests/oracle_pair.py`).
 - LAUNCHED PLAINLY, in the stream's order: the intra waits on no grid, so its grid's end does not mark the carry's, and
   the planes are whole only once both are done.
 - Its work is a stream: every byte of `num`, `den` and the read scales in and of `y` out crosses HBM once, its floor HBM's, summed with the planning launch's and the classed launch's of the

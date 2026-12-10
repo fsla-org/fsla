@@ -146,7 +146,7 @@ def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding():
 def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
     here = "tests/unit/test_coverage_gate.py"
     assert coverage._check("k", "unit", here, "at") == []
-    assert coverage._check("k", "unit", "tests/oracle/test_masks.py", "at") != []          # an oracle test is no unit test
+    assert coverage._check("k", "unit", "tests/oracle/test_oracle_masks.py", "at") != []   # an oracle test is no unit test
     assert coverage._check("k", "integration", here, "at") != []  # a unit test is no integration test
     assert coverage._check("k", "integration", "tests/integration/test_layer.py", "at") == []
     assert coverage._check("k", "integration", "tests/integration/test_gone.py", "at") != []

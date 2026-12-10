@@ -8,7 +8,7 @@ A cell's call is its bundle (`measure.subjects.bundle_of`), and its state the be
 (``fresh``: a zeroed plane; ``carried``: its drawn entry, `measure.cells.decode.seed`) runs the stateful call, read at
 entry and stored at exit, and a cell that binds none (``none``) the stateless call, which has no state slot. The kernel's
 ``num`` and ``den`` leave each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it
-(:func:`in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
+(`tests.oracle.fixtures.in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
 `materialize()`), and each slot's rule reads the cell `tests.oracle.fixtures.carry_rule_cells` derives: a share of the
 slot's operand magnitude (docs/specs/kernels/carry.md#oracle-rule). A call that is not whole 64-token row tiles is
 outside the kernel's contract, refused at its entry by name; the layer pads (docs/specs/interface/two-contracts.md).
@@ -26,14 +26,13 @@ from fsla_devtools.compare.pair import Pair
 
 import fsla
 from fsla.ops import carry as carry_ops
-from fsla.ops.prefill import reader_factor
 from fsla.ops.window import window_of
 from measure.cells import carry_cells, realize
 from measure.cells.decode import seed
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference as oracle
-from tests.oracle.fixtures import carry_rule_cells
+from tests.oracle.fixtures import carry_rule_cells, in_truth
 from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
 #: the carry's row tile: a call of another length is refused at the kernel's entry by this text
@@ -68,14 +67,6 @@ def prepare(cell, params) -> Call:
         if drawn.entry is not None:
             seed(entry, drawn.entry.to(values.device))
     return Call(routes=routes, values=values, masks=masks, density=density, entry=entry)
-
-
-def in_truth(x: torch.Tensor, routes) -> torch.Tensor:
-    """The carry's ``num`` ``[B, T, H, C]`` or ``den`` ``[B, T, H]`` in the recurrence's units, fp64: times each token's
-    reader factor, which the kernels leave out of both sums."""
-    B, T, H = routes.batch, routes.tokens, routes.heads
-    r = reader_factor(routes).double().reshape(B, H, T).transpose(1, 2)
-    return x.double() * (r if x.dim() == 3 else r.unsqueeze(-1))
 
 
 def subject(call: Call) -> dict[str, torch.Tensor]:

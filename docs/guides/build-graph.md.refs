@@ -18,7 +18,7 @@
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "73d3d5f9c6d85fee", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "c9d72a399013", "reviewed": true, "sha256": "3437be30244f5026", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "0eb1076ff93a528f", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "f780e367f632", "reviewed": true, "sha256": "59d613dc68428a30", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "93284526de5bc779", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "352606b1ff87bea4", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "71530b5de12dd41f", "target": "docs/guides/build-graph.md#gates"}
@@ -33,7 +33,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "dd5baf0fb9d96b8c", "target": "docs/guides/setup.md#the-devices"}
-{"pinned_at": "6a0aec719a09", "reviewed": true, "sha256": "93c6e5bcdfaf9182", "target": "docs/guides/testing.md#running-it"}
+{"pinned_at": "2574f706a5b0", "reviewed": true, "sha256": "10f9b473ffe7f679", "target": "docs/guides/testing.md#running-it"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "f631b811a10b6ff5", "target": "docs/guides/testing.md#the-sanitizer-lane"}
 {"pinned_at": "60b1efcca8b7", "reviewed": true, "sha256": "7fe2a350a23529aa", "target": "docs/guides/tools/lint.md#compile-commands"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "45713d1eeb8a8894", "target": "docs/guides/tools/lint.md#unit-lints"}

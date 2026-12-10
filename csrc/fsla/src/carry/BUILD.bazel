@@ -205,7 +205,7 @@ kernel_obligations(
     layout = {"owed": "the value lines' swizzle has no round-trip test of its own: the exit state is held to the reference at both shares"},
 )
 
-#: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle/pairs/carry.py) on each cell
+#: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle_pair.py) on each cell
 _PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's descriptor check refuses them by name"
 
 #: how each owed arm fails, which its failure is held to: the descriptor check's refusal by name
@@ -265,6 +265,6 @@ kernel_oracle(
         arm("carry-write-k4-256-T2048-dv32-carried-s27004"),
         arm("carry-write-k4-256x256-T1024-s25398"),
     ],
-    data = ["//tests/oracle:pair_carry"],
-    pair = "tests.oracle.pairs.carry:carry",
+    data = ["//csrc/fsla/src/carry/tests:oracle_pair"],
+    pair = "csrc.fsla.src.carry.tests.oracle_pair:carry",
 )

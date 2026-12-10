@@ -2,6 +2,7 @@
 header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
 
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -15,3 +16,66 @@ filegroup(
 
 #: this package's part of the tree the checks read
 tree_part()
+
+#: THE READOUT'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the readout's pair (tests/oracle_pair.py) on each oracle cell,
+#: the kernel against its host model bit for bit; owed whole while the kernel is not built, failing by its refusal
+_NOT_BUILT = "the readout kernel is not built: `fsla.ops.readout.readout` refuses every call by name"
+_NOT_BUILT_RAISES = "KernelNotBuilt: the readout kernel is not built"
+
+kernel_oracle(
+    arms = [
+        arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16-T1024-s59245", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16-T64-s45259", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T1536-carried-s57279", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T256-s18771", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-dv128-s52396", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-dv32-s29602", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-q4-s63104", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-s26361", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1792-s5695", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T4096-s39032", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-anti-64x64-T1024-carried-s28813", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-cohort-k16-c64-256x256-T1024-s61237", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-cohort-k4-c64-256x256-T1024-s26362", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-concentrated-256x256-T1024-s24995", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dead-16x16-T16-carried-s12256", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dead-16x16-T64-carried-s17184", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16-T1024-s3777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16-T32-s38382", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16x16-T2048-carried-s28992", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16x16-T256-s59466", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16x16x16-T256-s54980", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-256x256-T1024-s37409", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-256x256-T1024-sup0.5-s32062", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T128-carried-s24883", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T2048-carried-s10952", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T256-sup0.25-carried-s48269", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T256-sup0.25-s59002", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-deposit-16x16-T16-s5783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-deposit-16x16-T64-carried-s45305", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-flip-256x256-T1536-s51937", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-onehot-16x16-T1024-s64903", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-read-k4-256x256-T1024-s48337", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-readonly-64x64-T1024-carried-s25978", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-tied-k4-256x256-T1024-s35906", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-write-k4-256-T2048-carried-s27004", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-write-k4-256-T2048-dv32-carried-s27004", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-write-k4-256x256-T1024-s25398", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+    ],
+    data = ["//csrc/fsla/src/readout/tests:oracle_pair"],
+    pair = "csrc.fsla.src.readout.tests.oracle_pair:readout",
+)

@@ -12,9 +12,9 @@ to `2^-20` of the largest output (fp32 ULPs of a different summation order) plus
 segmented call stores between its segments and the whole call does not, read through the readers' leaf weights where a
 readout is compared, and each readout's one rounding to bf16 (docs/specs/interface/op.md#bf16-output). The store's
 rounding is the declared store (`tests.oracle.fixtures.state_quantum`, twice an s24 quantum a store, `entry_rounding`
-read through the readers); its error against the fp64 recurrence is measured by the oracle tier
-(`tests/oracle/test_prefill_vs_oracle.py`: the handed-back state under PREFILL_STATE, the chained call's readout under
-PREFILL_READOUT, the worst error a rule allows recorded with `--oracle-margins`). A split sits on a window boundary: a
+read through the readers); its error against the fp64 recurrence is measured by the oracle tier (the prefill op's pair,
+`hardware/kernels/prefill/tests/oracle_pair.py`: the handed-back state under PREFILL_STATE, the chained call's readout
+under PREFILL_READOUT, the worst error a rule allows recorded with `--oracle-margins`). A split sits on a window boundary: a
 boundary inside a window moves its pairs from the intra to the carry, a different arithmetic. """
 from __future__ import annotations
 

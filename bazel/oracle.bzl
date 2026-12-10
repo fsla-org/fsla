@@ -1,6 +1,6 @@
 """A KERNEL'S ORACLE (docs/rules/kernels/testing.md), declared next to the kernel by one macro: its PAIR -- the kernel's call
-against its fp64 reference, slot by slot under the kernel's tolerance rules (`tests/oracle/pairs/<kernel>.py`, a
-`fsla_devtools.compare.pair.Pair`) -- and its ARMS, each a central cell (`arm`), as fsla-devtools' `comparison` makes
+against its fp64 reference, slot by slot under the kernel's tolerance rules (the kernel's `tests/oracle_pair.py`, a
+`fsla_devtools.compare.pair.Pair`, docs/rules/testing/tiers.md) -- and its ARMS, each a central cell (`arm`), as fsla-devtools' `comparison` makes
 them: a device test of the oracle tier an arm, `:oracle.<cell>`, which runs the one oracle test
 (`tests/oracle/test_oracle_arm.py`) on the arm it is handed. No target groups the arms: a run selects them by the tier's
 tag (`bazel test //... --test_tag_filters=oracle`) or by the package (`bazel test //csrc/fsla/src/<kernel>:all`)."""

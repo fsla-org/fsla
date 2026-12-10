@@ -9,7 +9,8 @@ whichever fixed point someone named. Opt-in (the `hypothesis_cells` marker, dese
 
 The strategy draws only over shapes the registry declares (widths, tokens and value width together) and over
 properties of the DRAW the kernel is never told (``k_tok``, ``seed``, ``cohort``), over the form the carry builds (depth 1
-to 4, every value width the registry declares, a fresh state), through the carry's pair (`tests/oracle/pairs/carry.py`).
+to 4, every value width the registry declares, a fresh state), through the carry's pair
+(`csrc/fsla/src/carry/tests/oracle_pair.py`).
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ from fsla_devtools.compare import assert_slots_close
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from csrc.fsla.src.carry.tests.oracle_pair import carry
 from measure.cells import carry_cells as registry_cells
-from tests.oracle.pairs.carry import carry
 from tests.oracle.tolerances import CARRY_NUM
 
 pytestmark = [
@@ -57,7 +58,6 @@ def drawn_cells(draw) -> Cell:
 
 #: its hang guard: 10x 25 drawn cells at the fixed cells' slowest, 1.3 s on the H100 (2026-12-02), about 330 s;
 #: unmeasured itself
-@pytest.mark.requires_kernel("carry")
 @pytest.mark.timeout(330)
 @settings(deadline=None, max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(spec=drawn_cells())
