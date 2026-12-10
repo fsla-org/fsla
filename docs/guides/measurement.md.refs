@@ -3,10 +3,10 @@
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "3b11a1f073c0fe2d", "target": "docs/guides/building.md#kernel-identity"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "3b5c4dbe356bd65c", "target": "docs/guides/census.md#the-same-code"}
-{"pinned_at": "ce01622c51bb", "reviewed": true, "sha256": "602f17c3965c4357", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "10406b4b71005ec2", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "bb00aa0ecf7b", "reviewed": true, "sha256": "0c740ec8af03a539", "target": "docs/guides/floors.md#the-gate-on-the-tree"}
-{"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "2fc0363a707b01a0", "target": "docs/guides/measurement.md#a-commit"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "6341e467a4e0f357", "target": "docs/guides/measurement.md#bundles"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "3cffb220de8a25b5", "target": "docs/guides/measurement.md#a-commit"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "795679bd4f66ae31", "target": "docs/guides/measurement.md#bundles"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "c41e111a8368127d", "target": "docs/guides/measurement.md#preconditions"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/pipelining.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}

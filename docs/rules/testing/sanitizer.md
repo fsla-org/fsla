@@ -8,7 +8,7 @@ enforced-by: //:ratchet_coverage (each kernel's `:sanitize`); the lane `//csrc/f
 ---
 ## Good
 
-`bazel test //csrc/fsla/src/<kernel>:sanitize` after a component lands; one warp writes and the readers stand behind an edge.
+`bazel test --gpu_work //csrc/fsla/src/<kernel>:sanitize` after a component lands; one warp writes and the readers stand behind an edge.
 
 ## Bad
 

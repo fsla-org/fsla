@@ -9,9 +9,9 @@ The gate is the whole graph less what needs a device (`bazel test --config=gate 
 test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`docs/guides/building.md#wheels`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
 ([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
-action (`bazel build //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
+action (`bazel build --gpu_work //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
-the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build //measure:store_oracle_tier`,
+the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build --gpu_work //measure:store_oracle_tier`,
 [`measurement.md`](measurement.md#instruments)): an instrument on the device is a device action, routed by its needs,
 and so is a diff over a side on the device ([`measurement.md#the-diffs`](measurement.md#the-diffs)); its store step
 is the one action that writes into the store, in this machine's sandbox, the store's `records/` mounted there (the
@@ -300,7 +300,7 @@ bazel test //... --build_tests_only --test_tag_filters=commit        # what the 
 bazel test //... --build_tests_only --test_tag_filters=check         # each kernel's compiled-code check (`kernel_checks`)
 bazel test //... --build_tests_only --test_tag_filters=unit,-gpu     # the CPU tier
 bazel test //... --build_tests_only --test_tag_filters=integration,-gpu   # the integration files' CPU rows
-bazel test //... --build_tests_only --test_tag_filters=oracle        # a tier: `unit`, `oracle`, `integration` (tests/tier.bzl's `TIERS`)
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=oracle        # a tier: `unit`, `oracle`, `integration` (tests/tier.bzl's `TIERS`)
 ```
 
 At a commit, `tools/git-hooks/pre-commit` runs fsla-devtools' commit hook (`bazel/bazel --pre-commit`): the content checks
@@ -524,14 +524,14 @@ names one).
     bazel run //:dev_env                                            # this checkout's venv, which its hooks run from
     bazel test --config=gate //...                                  # every check the graph holds (the gate)
     bazel build //:compile_commands                                 # the editor's .bazel/bin/compile_commands.json
-    bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier
+    bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier
     bazel run //:library                                            # the shipped build, in .bazel/bin/fsla_cu13/
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
     bazel run //:checks.docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
-    bazel build //measure:session_entmax                              # a timing session, measured and stored
-    bazel build //measure:store_oracle_tier                         # an instrument on the device, run and recorded
+    bazel build --gpu_work //measure:session_entmax                              # a timing session, measured and stored
+    bazel build --gpu_work //measure:store_oracle_tier                         # an instrument on the device, run and recorded
     bazel build //measure:store_static_manifest                     # a build output recorded, unless the store holds it
     bazel run //:checks.results -- show|history|latest|verdict|commit      # the measurements store
     bazel/bazel --tripwire --tree                                  # the content checks over every tracked file of HEAD

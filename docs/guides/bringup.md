@@ -68,7 +68,7 @@ on their own — they are derived from the contract, and the gate fails if eithe
 ## 4. Build and test on the device
 
 ```bash
-bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration --//:archs=90a,100a   # every tier, on a library built for the new architecture too
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration --//:archs=90a,100a   # every tier, on a library built for the new architecture too
 ```
 
 The ORACLE tier says the kernel computes the right function on this hardware. The

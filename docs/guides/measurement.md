@@ -15,8 +15,8 @@ stored with its provenance at the label of the target that produced it. This doc
 | statistics | fsla-devtools' `fsla_devtools.results.verdict` | whether a difference is real |
 | record | `fsla_devtools.results` (the measurements store) over the data repository, fsla-results | where a number lives afterwards, and which stored samples are a baseline |
 
-fsla times itself with `bazel build //measure:session_entmax` and records its instruments with their store targets
-(`bazel build //measure:store_oracle_tier`, `bazel build //measure:store_static_manifest`); fsla-bench consumes this
+fsla times itself with `bazel build --gpu_work //measure:session_entmax` and records its instruments with their store targets
+(`bazel build --gpu_work //measure:store_oracle_tier`, `bazel build //measure:store_static_manifest`); fsla-bench consumes this
 package's entries of two commits as BUNDLES -- each commit built in its own workspace by its own pins -- and times them
 beside its attention reference in sessions of the same rules. Every session runs one program
 (`fsla_devtools.timing.session`): a number taken either way is the same measurement.
@@ -39,7 +39,7 @@ on. `fsla` and the extension must load from inside the bundle (its `binds`), whi
 
 ## <a id="sessions"></a>The method
 
-A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build //measure:session_entmax`
+A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session_entmax`
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
@@ -70,7 +70,7 @@ are spread over N processes of its bundle and pooled, and the record holds each 
 across the processes; the verdict refuses a difference between two bundles' members no larger than that spread
 (`within_spread`). fsla-bench compares at 2; this tree's sessions compare rows of one bundle and run at 1. The record
 also splits the run's wall time (start, cell, warm-up, timed calls, resets), and a reset restores only what a call
-changed, between two calls and never before the first. A MEMORY PASS (`device_session(memory = True)`, `bazel build //measure:memory`)
+changed, between two calls and never before the first. A MEMORY PASS (`device_session(memory = True)`, `bazel build --gpu_work //measure:memory`)
 takes each entry on each cell alone: the caching allocator's peak over its calls and what it holds outside it, stored at
 its own label (`@fsla//measure:memory`).
 
@@ -101,7 +101,7 @@ session follows; sizing a cell to fit is the same arithmetic there.
   them all resident at once, each in its bundle's worker, so what must fit is every arm on every cell of the session. A
   near-full card pages and corrupts every time in the session without a message. Estimate each cell's peak footprint on
   paper before launch; the test tiers cap their process's share of the card (`tests/conftest.py`), a session's workers set
-  no cap. Each entry's peak memory is a memory pass's sample (`bazel build //measure:memory`, fsla-bench's
+  no cap. Each entry's peak memory is a memory pass's sample (`bazel build --gpu_work //measure:memory`, fsla-bench's
   `memory_<group>`), read beside its times; to fill a grid, raise the CTA count without raising memory (more heads or
   batch at a shorter `L`).
 * **A foreign consumer of the card inflates every number.** Another context time-slices the card and stretches wall time
@@ -216,7 +216,7 @@ the checkout the run names, and each group's session
 holds both bundles' entries of its arms (below, [bundles](#bundles)):
 
 ```bash
-bazel build //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
+bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
 ```
 
 Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
@@ -326,7 +326,7 @@ loaded from inside its bundle; two sides of one bundle and one executor are refu
 quantities than it declared, or a cell only one side could produce, does not hold; a cell both sides refuse is listed
 and not counted. Across commits fsla-bench pairs each surface BOTH bundles export under ITS rule for it (`RULES`) --
 the oracle bit-identical, the producer support-equal -- as `diff_<surface>`, its gate `diff_<surface>_test` (`bazel
-test //measure:diffs`) and its store `store_diff_<surface>`, stored at its label
+test --gpu_work //measure:diffs`) and its store `store_diff_<surface>`, stored at its label
 (`@fsla_bench//measure:store_diff_<surface>`); a reference that exports no side gives no diff. Verdicts are stored,
 tensors never. The carry kernel's side has no rule across commits (no commit states its reassociation); against its fp64
 inter term it is graded inside this tree (`tests/oracle/tolerances.py`'s `CARRY_NUM`, a derived share of each slot's
@@ -349,7 +349,7 @@ that writes into the store: it runs in Bazel's linux-sandbox on this machine's o
 fixed path, the one host directory it writes (fsla-devtools' README.md#the-store-step), and asks the store first: when the record
 already holds this outcome nothing is stored, so a second build stores nothing. A refusal is stored as a failed sample
 naming why. A store target is `manual` (a pattern never stores) and compatible only where the dev config names a store;
-building its source (`bazel build //measure:oracle_tier`) produces the output and stores nothing, and another store is
+building its source (`bazel build --gpu_work //measure:oracle_tier`) produces the output and stores nothing, and another store is
 another `store.root` in the dev config.
 
 | target | records | keyed by |
@@ -378,7 +378,7 @@ stored sample is never rewritten), which `//:checks.docrefs` resolves inside the
 a check handed its root by the graph (`FSLA_DATA`, `measure/data.py`); no gate reads a record (a kernel's floor gate judges its
 `:time` session's output, [`floors.md`](floors.md#the-gate-on-the-tree)). A
 kernel's stored time is a device action routed by its needs, whose output is the sample
-([`floors.md`](floors.md#a-kernels-measurements)): `bazel build //csrc/fsla/src/<kernel>:time.store` measures on a
+([`floors.md`](floors.md#a-kernels-measurements)): `bazel build --gpu_work //csrc/fsla/src/<kernel>:time.store` measures on a
 platform that serves them and the store step stores the sample into the store's checkout (at the `:time` target's label),
 never this tree, and it becomes citable when a commit of the data repository holding it is pushed and the pin moves to it.
 A sample marked `backfilled` holds a file the data
@@ -404,9 +404,9 @@ and a timing only compares within the session that interleaved it.
 | label | writer | the semantics | a sample's output |
 |---|---|---|---|
 | `@fsla//measure:store_static_manifest` | `bazel build //measure:store_static_manifest` (the store step) | the source, the manifest's name (its architecture) and the content digests of the library and warpline's checker | the manifest |
-| `@fsla//measure:session_entmax`, `@fsla_bench//measure:session_<group>_<arms>` (a session's own) | the session program (`bazel build //measure:session_entmax`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
+| `@fsla//measure:session_entmax`, `@fsla_bench//measure:session_<group>_<arms>` (a session's own) | the session program (`bazel build --gpu_work //measure:session_entmax`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
 | `@fsla//measure:memory`, `@fsla_bench//measure:memory_<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | each entry's peak memory on each cell |
-| `@fsla//measure:store_oracle_tier` | `bazel build //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
+| `@fsla//measure:store_oracle_tier` | `bazel build --gpu_work //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
 | `@fsla_bench//measure:store_diff_<surface>` | fsla-bench's `store_diff_<surface>` over a `diff_verdict` | the content digests of both sides' bundles, the rule and its environment | the verdict per cell and quantity, never a tensor |
 
 Reading across runs is a join, never a parser: `instrument_metrics` is every number every instrument recorded in
