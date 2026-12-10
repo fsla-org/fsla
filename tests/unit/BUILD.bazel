@@ -17,16 +17,6 @@ filegroup(
 )
 
 cpu_test(
-    name = "test_api_registration",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:fsla_api.cpp",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_arm_switch",
     data = [
         "//:pyproject.toml",

@@ -7,7 +7,7 @@ run. No GPU: the source is parsed."""
 import re
 from pathlib import Path
 
-API = Path(__file__).resolve().parents[2] / "csrc" / "fsla" / "fsla_api.cpp"
+API = Path(__file__).resolve().parents[3] / "csrc" / "fsla" / "fsla_api.cpp"
 
 
 def _names():
