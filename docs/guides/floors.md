@@ -35,9 +35,9 @@ on its cells (`//measure:<arm>_<cell>`), interleaved in one device action on a c
 session records -- one box start, one staging, one process for every cell; Modal or a box runs it, whichever the router places
 it on. devtools' one stopwatch gives every call its host time, its GPU time (its kernels' own device time, from activity
 tracing) and its breakdown (each kernel's window in the call's host window, and where the device waited on the host). `bazel
-build :time` measures and prints them for every cell, its rounds' spread, the clock and the box, storing nothing, so a tree
+build --gpu_work :time` measures and prints them for every cell, its rounds' spread, the clock and the box, storing nothing, so a tree
 with uncommitted changes is measured; `:time.<cell>` is the cell's own record of that one session (a CPU slice of its sample,
-printed as the session is); `bazel build :time.store` stores the session once, at the label `:time` has always had, its
+printed as the session is); `bazel build --gpu_work :time.store` stores the session once, at the label `:time` has always had, its
 members the cells (a member names its cell, so a record stored there before, of the central cell alone, reads beside the new
 ones), refusing uncommitted changes and a kernel its own `:check` refuses (the store requires the kernel's `check.passed`,
 `kernel_checks`, so the store step does not run unless its compiled code's check held): the store is the record of what was
@@ -80,13 +80,13 @@ call alone: its reset, its rows' binding and a flush are outside the profiler's 
 own clock); `:time` is `kernel_time`'s session, and a locked one is a `device_session` call of its own.
 
     bazel test //csrc/fsla/src/carry_plan/...            # its checks: :check (its compiled arms, the summary printed) and :lint
-    bazel build //csrc/fsla/src/carry_plan:time          # the planning launch on every cell, one session, timed and printed
-    bazel build //csrc/fsla/src/carry_plan:time.carry-alt-k4-16x16-T1024-s59245   # the same session, that cell's record printed
-    bazel build //csrc/fsla/src/carry_plan:time.store    # the session, stored at @fsla//csrc/fsla/src/carry_plan:time
-    bazel test //csrc/fsla/src/carry_plan:floor          # the central cell's time against the floor, where a GPU is served
-    bazel test //csrc/fsla/src/carry_plan:floor.carry-alt-k4-16x16-T1024-s59245   # another cell's
-    bazel build //csrc/fsla/src/carry_plan:inspect       # the central cell's sessions and their overlap, in .bazel/bin/.../inspect
-    bazel build //csrc/fsla/src/carry_plan:inspect.carry-alt-k4-16x16-T1024-s59245.counters   # another cell's counters session
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:time          # the planning launch on every cell, one session, timed and printed
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:time.carry-alt-k4-16x16-T1024-s59245   # the same session, that cell's record printed
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:time.store    # the session, stored at @fsla//csrc/fsla/src/carry_plan:time
+    bazel test --gpu_work //csrc/fsla/src/carry_plan:floor          # the central cell's time against the floor, where a GPU is served
+    bazel test --gpu_work //csrc/fsla/src/carry_plan:floor.carry-alt-k4-16x16-T1024-s59245   # another cell's
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:inspect       # the central cell's sessions and their overlap, in .bazel/bin/.../inspect
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:inspect.carry-alt-k4-16x16-T1024-s59245.counters   # another cell's counters session
 
 ## <a id="the-gate-on-the-tree"></a>The gate on the tree
 

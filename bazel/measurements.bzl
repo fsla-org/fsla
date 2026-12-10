@@ -64,7 +64,7 @@ def _kernel_time_impl(name, visibility, arm, cells, requires):
 
 kernel_time = macro(
     doc = """`:time`, the iterative run and the canonical time: ONE timing session (devtools' `device_session`, `split_store`) whose members are
-    the kernel's subject `arm` on each of `cells`, interleaved in one device action on one box. `bazel build :time` measures and prints every
+    the kernel's subject `arm` on each of `cells`, interleaved in one device action on one box. `bazel build --gpu_work :time` measures and prints every
     cell; `:time.store` stores the session once, at `@fsla//<package>:time`; `:time.<cell>` is each cell's own record of that one session (a CPU
     slice of `:time.measured`), what the cell's `:floor` reads. Every target is `manual`: a pattern never measures.""",
     implementation = _kernel_time_impl,
@@ -88,7 +88,7 @@ def _kernel_inspect_impl(name, visibility, arm, cells, package, clocks, reps, co
         _cell_sessions(cell_target(name, cells, cell), visibility, arm, cell, package, clocks, reps, counter_reps, detail)
 
     #: the first cell's suffixed name, the unsuffixed overlap's
-    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name, tags = ["manual"])
+    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
 
 def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_reps, detail):
     """One cell's sessions and their overlap, `name` the cell's target (`cell_target`): its timing entry's arm `arm`, every
@@ -226,7 +226,7 @@ def _kernel_run_floor_impl(name, visibility, cells, owed):
         _cell_run_floor(cell_target(name, cells, cell), visibility, cell, cell_target(INSPECT, cells, cell), owed)
 
     #: the first cell's suffixed name, the unsuffixed test's
-    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name, tags = ["manual"])
+    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
 
 def _cell_run_floor(name, visibility, cell, inspect, owed):
     #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
@@ -240,7 +240,7 @@ def _cell_run_floor(name, visibility, cell, inspect, owed):
         owed = owed or None,
         rates = CARD,
         run = ":%s.counters" % inspect,
-        tags = ["gpu", "lane", "manual"],
+        tags = ["lane", "manual"],
         time = cell_time(cell),
     )
 

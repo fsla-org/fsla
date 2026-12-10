@@ -1,4 +1,4 @@
-"""THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `integration` (`bazel test //... --build_tests_only --test_tag_filters=integration`)."""
+"""THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `integration` (`bazel test --gpu_work //... --test_tag_filters=integration`)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")

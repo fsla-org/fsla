@@ -1,0 +1,2 @@
+{"python": "3.11"}
+{"pinned_at": "bf8cea07166e", "reviewed": true, "sha256": "", "target": "tests/integration/test_padding_seam.py"}

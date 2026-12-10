@@ -4,7 +4,7 @@ against its fp64 reference, slot by slot under the kernel's tolerance rules (the
 them: the arms run in batches of up to 16, one device action a batch (`:oracle.batch<i>`) running each arm in a process of its
 own under its own timeout and recording one result file an arm, and a test of the oracle tier an arm, `:oracle.<cell>`, judging
 what its batch recorded on a CPU. No target groups the arms: a run selects them by the tier's tag
-(`bazel test //... --build_tests_only --test_tag_filters=oracle`) or by the package (`bazel test //csrc/fsla/src/<kernel>:all`)."""
+(`bazel test --gpu_work //... --test_tag_filters=oracle`) or by the package (`bazel test --gpu_work //csrc/fsla/src/<kernel>:all`)."""
 
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("//bazel:defs.bzl", "comparison", _arm = "arm")
