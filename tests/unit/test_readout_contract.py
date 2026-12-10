@@ -31,7 +31,7 @@ def test_a_value_width_off_the_step_is_refused_by_name():
     num = torch.randn(B, T, H, 12, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     y = torch.empty(num.shape, dtype=torch.bfloat16, device=routes.device)
-    #: a kernel that is not built refuses first, by its own name: that refusal is the marker's owed case, never this test's width one
+    #: a kernel that is not built refuses first, by its own name: the marker's owed case, never this test's width one
     try:
         readout_ops.readout(num, den, routes, y, call_descriptor(routes, values, serving="readout"))
     except KernelNotBuilt:
