@@ -182,9 +182,9 @@ def _derive_prefill_state(reference, cell):
 PREFILL_READOUT = Rule("prefill readout", clauses=(), derive=_derive_prefill_readout)
 PREFILL_STATE = Rule("prefill state", clauses=(), derive=_derive_prefill_state)
 
-#: THE CARRY'S OWN OUTPUTS (tests/oracle/test_carry_vs_oracle.py), DERIVED from its arithmetic and ruled (Blake, 2026-12-02;
-#: docs/specs/kernels/carry.md#oracle-rule): `num` and `den` within `CARRY_MAGNITUDE`, the exit state within
-#: `CARRY_STATE_MAGNITUDE` and the store's rounding, of their operand magnitudes (`fixtures.carry_rule_cells`).
+#: THE CARRY'S OWN OUTPUTS (its oracle pair, csrc/fsla/src/carry/tests/oracle_pair.py), DERIVED from its arithmetic and
+#: ruled (Blake, 2026-12-02; docs/specs/kernels/carry.md#oracle-rule): `num` and `den` within `CARRY_MAGNITUDE`, the exit
+#: state within `CARRY_STATE_MAGNITUDE` and the store's rounding, of their operand magnitudes (`fixtures.carry_rule_cells`).
 CARRY_MAGNITUDE = 2.0 ** -6
 CARRY_STATE_MAGNITUDE = 2.0 ** -7
 

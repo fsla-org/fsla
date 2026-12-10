@@ -4,7 +4,7 @@
 
 THE KERNELS ARE ONE OPERATOR on one window grid: the carry computes every pair whose write fell in a strictly earlier
 window than its read, the intra every pair inside one window. Together they are the whole recurrence, no pair counted
-twice and none dropped (`tests/oracle/test_carry_vs_oracle.py`'s decomposition test states it in fp64).
+twice and none dropped (`tests/oracle/test_oracle_decomposition.py` states it in fp64).
 
 THE CALL'S LAUNCHES, in order on the caller's stream, nothing between them (:func:`prefill`):
 

@@ -22,6 +22,7 @@ exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//cs
 filegroup(
     name = "oracle_sides",
     srcs = [
+        "//csrc/fsla/src/carry/tests:oracle_pair.py",
         "//tests/oracle:fixtures.py",
         "//tests/oracle:sides.py",
         "//tests/oracle:tolerances.py",

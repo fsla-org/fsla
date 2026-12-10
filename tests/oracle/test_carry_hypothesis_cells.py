@@ -9,7 +9,8 @@ whichever fixed point someone named. Opt-in (the `hypothesis_cells` marker, dese
 
 The strategy draws only over shapes the registry declares (widths, tokens and value width together) and over
 properties of the DRAW the kernel is never told (``k_tok``, ``seed``, ``cohort``), over the form the carry builds (depth 1
-to 4, every value width the registry declares, a fresh state), through the carry's pair (`csrc/fsla/src/carry/tests/oracle_pair.py`).
+to 4, every value width the registry declares, a fresh state), through the carry's pair
+(`csrc/fsla/src/carry/tests/oracle_pair.py`).
 """
 from __future__ import annotations
 

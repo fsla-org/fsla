@@ -294,7 +294,7 @@ bazel test //tests/unit:all --test_tag_filters=gpu                     # tests/u
 bazel test //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
 bazel test //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
 bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # all of them
-bazel test //tests/oracle:test_carry_vs_oracle --test_filter=exit_state --test_output=streamed   # some of a file, by pytest's -k
+bazel test //tests/oracle:test_oracle_decomposition --test_filter=exact --test_output=streamed   # some of a file, by pytest's -k
 ```
 
 A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`, tagged `unit` and not `gpu`): an oracle or integration row needs the device whatever its marker (with none

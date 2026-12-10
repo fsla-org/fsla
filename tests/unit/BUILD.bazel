@@ -328,7 +328,6 @@ cpu_test(
         "//tests/unit:test_carry_plan_stamps.py",
         "//tests/unit:test_carry_supply.py",
         "//tests:conftest.py",
-        "//tests/oracle:test_carry_vs_oracle.py",
         "//tests/oracle:test_decode_vs_oracle.py",
         "//tests/oracle:test_intra_vs_oracle.py",
         "//tests/oracle:tolerances.py",
