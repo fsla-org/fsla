@@ -4,7 +4,7 @@
 {"pinned_at": "3e1313206847", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "4db8ad8a3f3ca460", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "3a65c98d3f0c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "6e561780167f5fbf", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "38c6fa0860a77691", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "fd690360b278", "reviewed": true, "sha256": "56ab20dd7e07bf25", "target": "docs/specs/kernels/carry.md#platform-features"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "336e3dfe11e00dda", "target": "docs/specs/kernels/intra.md#free-axes"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "6bae8eb2abedba27", "target": "docs/specs/kernels/intra.md#readout"}

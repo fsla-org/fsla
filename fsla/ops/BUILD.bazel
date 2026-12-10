@@ -105,15 +105,6 @@ filegroup(
 )
 
 filegroup(
-    name = "padding",
-    srcs = [
-        "padding.py",
-        "//fsla/routing:core",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "prefill",
     srcs = [
         "prefill.py",

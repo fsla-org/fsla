@@ -237,10 +237,8 @@ class Topology:
         return self.widths == self.padded_widths
 
     def padded(self) -> Topology:
-        """The SAME routing at its kernel-facing widths: every activation and marker kept, each width padded. A
-        convenience for a caller building the padded-shape SIDE of an equivalence directly
-        (``tests/integration/test_padding_seam.py``'s fp64 prefill proof); the op call surfaces that pad a live call derive
-        their own padded widths per call (``fsla.ops.padding.PaddedShape``)."""
+        """The SAME routing at its aligned widths: every activation and marker kept, each width padded. It is the
+        topology the producer writes its data in (``RouteFactors.aligned_topology``)."""
         return Topology(widths=self.padded_widths, write=self.write, read=self.read)
 
     @property
