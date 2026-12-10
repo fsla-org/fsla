@@ -285,7 +285,7 @@ extension.
 ## Running it
 
 Each tier is a tag of the build graph's tests (`tests/tier.bzl`'s `TIERS`, fsla-devtools' docs/guides/gate.md#the-tags; [`build-graph.md`](build-graph.md#checks)), each test ONE TARGET A TEST FILE
-(`tests/unit/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //tests/unit:test_density` runs one file) carrying its
+(`tests/unit/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //hardware/kernels/prefill/tests:test_density` runs one file) carrying its
 tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 
 ```bash

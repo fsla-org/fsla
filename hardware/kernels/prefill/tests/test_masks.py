@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import build_layer
 
 from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.routing.masks import PREFILL, Masks, head_rows, pack_tokens, unpack_tokens
 from fsla.routing.types import Topology, entmax, mask_rows, softmax, tied
+from tests.conftest import build_layer
 
 # --------------------------------------------------------------- the layouts, bit by bit
 

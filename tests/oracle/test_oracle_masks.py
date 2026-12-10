@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE ORACLE COMPUTES ``r * m`` (the masks are data, ruled 2026-11-22): planted nonzero rows under zero bits change
 nothing but the bits, a masked coefficient's gradient is zero, and the oracle with no masks is every bit set. No device:
-the oracle is fp64 torch. The masks' layout and the producer's output in it are `tests/unit/test_masks.py`.
+the oracle is fp64 torch. The masks' layout and the producer's output in it are `hardware/kernels/prefill/tests/test_masks.py`.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` heads, ``w`` a level's width, ``r`` a coefficient row, ``m`` its bit.
 """
