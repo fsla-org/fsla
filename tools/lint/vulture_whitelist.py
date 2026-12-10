@@ -94,8 +94,9 @@ class _Whitelist:
 
     # THE OPS WHOSE KERNELS ARE NOT BUILT (`fsla.ops._ext.not_built`) keep their interface and refuse by name: the intra's
     # `dependent` launch, and the decode step's operands (`fsla.engine.plan.DecodeOperands`' read and write scales and state
-    # plane), are read by the kernel's launch, not here; the decode seam's recorder (`tests/unit/test_decode_seam.py`) is that
-    # launch's extension entry, called by attribute, owed with the kernel.
+    # plane), are read by the kernel's launch, not here; the decode seam's recorder
+    # (`csrc/fsla/src/decode/tests/test_decode_seam.py`) is that launch's extension entry, called by attribute, owed with the
+    # kernel.
     dependent = None
     read_scale = None
     write_scale = None

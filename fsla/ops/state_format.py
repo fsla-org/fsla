@@ -22,7 +22,7 @@ EXP_AT = 4
 @dataclass(frozen=True)
 class PageLayout:
     """THE STATE PAGE'S BYTE GEOMETRY, the mirror of `csrc/fsla/src/common/state_page.cuh`'s `Geometry` (the one accessor;
-    tests/unit/test_state_page_layout.py holds this mirror to it): THE MIRRORED RECORD
+    csrc/fsla/src/common/tests/test_state_page_layout.py holds this mirror to it): THE MIRRORED RECORD
     (docs/specs/state/format.md#value-layout).
     A leaf's record is its hi mantissas (``2 d_v`` bytes, s16) and an 8-byte TAIL (the fp32 mass at +0, a 32-channel
     group's exponent byte at +4 on), packed at 8 bytes, an even leaf ``[hi][tail]`` and an odd one ``[tail][hi]``; a page

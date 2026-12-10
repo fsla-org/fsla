@@ -1,8 +1,10 @@
 """THE READOUT'S TESTS beside it (docs/rules/testing/tiers.md): its oracle pair (`oracle_pair.py`), which its
-`kernel_oracle` names, and what the pair imports and reads on a device."""
+`kernel_oracle` names, and what the pair imports and reads on a device, and its unit tests (tests/tier.bzl): a
+file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -49,6 +51,74 @@ filegroup(
         "//tests:descriptors.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_readout",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:readout",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//csrc/fsla:readout_arm_plan",
+        "//csrc/fsla/src/readout:sources",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_readout_contract_device",
+    file = "test_readout_contract",
+    data = [
+        "//:library",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:constants",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:intra",
+        "//fsla/ops:padding",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/ops:readout",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//measure:entries.bzl",
+        "//measure:subjects.py",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 #: this package's part of the tree the checks read

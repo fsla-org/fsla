@@ -46,7 +46,7 @@ u8, in the leaf's order), touched only by writes: `48 DV + 128` bytes, a whole n
 32, 3,200 at 64, 6,272 at 128). One page-accessor component, `csrc/fsla/src/common/state_page.cuh`'s `Geometry` (and
 its `Layout<DV>`), alone knows the layout: every kernel addresses a page through it, and each host mirror (the codec,
 `fsla.ops.state_format.PageLayout`; the work function's byte map, `measure/floors/decode_step_work.py`'s `Page`) is held to
-it by `tests/unit/test_state_page_layout.py`.
+it by `csrc/fsla/src/common/tests/test_state_page_layout.py`.
 
 A layer or op whose routing or shape differs refuses the state, naming the field; a re-layout is an explicit state
 operation, never a call's side effect. Prefill and decode share one admission law, the format: the same depth, widths,

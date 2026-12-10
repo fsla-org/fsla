@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import layout_of, produce_routing, raw_side_gain
 
 from fsla.ops.naive import naive_fsla
 from fsla.routing.types import Topology, entmax, softmax
 from fsla.routing.types import tied as tied_entry
+from tests.conftest import layout_of, produce_routing, raw_side_gain
 
 #: THE FORMAT'S ROUNDING BUDGET on a row's sum: each digit is within half a u8 step of its row max, so a
 #: width-w row's sum is within w / 510 of its own sum times its max (`fsla.routing.quant`).

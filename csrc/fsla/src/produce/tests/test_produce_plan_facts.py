@@ -16,7 +16,7 @@ import pytest
 from fsla.ops import produce
 from fsla.routing import quant
 
-SRC = Path(__file__).resolve().parents[2] / "csrc" / "fsla" / "src"
+SRC = Path(__file__).resolve().parents[5] / "csrc" / "fsla" / "src"
 
 
 def _constant(header: str, name: str) -> int:

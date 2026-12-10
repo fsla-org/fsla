@@ -19,7 +19,7 @@ import fsla
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.readout import model
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[5]
 
 SRC = ROOT / "csrc" / "fsla" / "src" / "readout"
 B, T, H, DV = 2, 96, 2, 64

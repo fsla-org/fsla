@@ -18,10 +18,10 @@ from pathlib import Path
 import pytest
 import torch
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
 
-from tests.unit import test_carry_supply as supply  # noqa: E402
+import test_carry_supply as supply  # noqa: E402
 
 #: the image (docs/specs/kernels/carry.md#image-layout): a 16-byte line, a piece's 8 rows, and the most bytes an image is
 #: (the 32-channel share's 64 runs, a row its 4 pieces and its den's)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measure" / "floors"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "measure" / "floors"))
 
 import decode_step_work as work  # noqa: E402
 

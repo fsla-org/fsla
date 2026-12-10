@@ -1,8 +1,10 @@
 """THE CARRY'S TESTS beside it (docs/rules/testing/tiers.md): its oracle pair (`oracle_pair.py`), which the carry's
-`kernel_oracle` names, and what the pair imports and reads on a device."""
+`kernel_oracle` names, and what the pair imports and reads on a device, and its unit tests (tests/tier.bzl): a file's CPU rows
+are `<file>`, its rows marked `cuda` `<file>_device`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -52,6 +54,127 @@ filegroup(
         "//tests:descriptors.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_carry_units",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:quant",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//tests:conftest.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_carry_supply_device",
+    file = "test_carry_supply",
+    data = [
+        "//:library",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:descriptor",
+        "//fsla/routing:masks",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//warpline:_pricing.so",
+        "@warpline//:shared",
+        "//tests:warpline_checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+    ],
+)
+
+device_test(
+    name = "test_carry_contract_device",
+    file = "test_carry_contract",
+    data = [
+        "//:library",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+device_test(
+    name = "test_carry_fold_device",
+    file = "test_carry_fold",
+    data = [
+        "//:library",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:state_format",
+        "//csrc/fsla/src/carry/tests:test_carry_supply.py",
+        "//fsla/routing:masks",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//warpline:_pricing.so",
+        "@warpline//:shared",
+        "//tests:warpline_checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+    ],
 )
 
 #: this package's part of the tree the checks read

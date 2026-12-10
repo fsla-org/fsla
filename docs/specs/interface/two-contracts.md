@@ -36,7 +36,7 @@ built in the graph in training: gradients reach only the real columns), so the o
 
 API tests prove a padded level width bit-identical to the same shape declared natively
 (`tests/oracle/test_padding_seam.py`); kernel-boundary tests call the launch surface with an unpadded level width and a
-value width off the piece and assert the refusal (`tests/unit/test_carry_contract.py`), and a call not of whole 64-token
+value width off the piece and assert the refusal (`csrc/fsla/src/carry/tests/test_carry_contract.py`), and a call not of whole 64-token
 tiles is refused by the carry's `refuses` arms.
 
 ## Why

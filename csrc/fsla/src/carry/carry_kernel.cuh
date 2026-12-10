@@ -3,7 +3,7 @@
 //
 // BUILT SO FAR (the rebuild's first stage): THE SKELETON -- the roles and their register split, the shared layout sized from the plan at run time, the rings and
 // their barriers -- and THE SUPPLY whole. The folds and the readout are STUBS that take each slot in order and release it at once (they hold no state and add
-// nothing), so the supply is measured alone and its slots are checked exactly (tests/unit/test_carry_supply.py reads what the stubs hand out).
+// nothing), so the supply is measured alone and its slots are checked exactly (csrc/fsla/src/carry/tests/test_carry_supply.py reads what the stubs hand out).
 #pragma once
 
 #include <cuda_runtime.h>

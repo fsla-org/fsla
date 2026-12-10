@@ -160,7 +160,7 @@ kernel_sanitize(
     tests = [
         #: the planning launch's design cell: the search and one writer, which spins on the search's flag (the release and the acquire
         #: synccheck and memcheck read), its record and every range word compared to the host's
-        "tests/unit/test_carry_plan.py::test_the_record_is_the_host_search_and_the_range_words_the_masks_ors[1-design]",
+        "csrc/fsla/src/carry_plan/tests/test_carry_plan.py::test_the_record_is_the_host_search_and_the_range_words_the_masks_ors[1-design]",
         #: its timing entry, as its `:time` session calls it
         "tests/unit/test_bench_provider.py::test_the_planning_launchs_entry_times_its_launch_call_after_call",
     ],
@@ -169,15 +169,15 @@ kernel_sanitize(
 #: HOW THE PLANNING LAUNCH MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
 kernel_obligations(
     kernel = "carry_plan_kernel",
-    oracle = "tests/unit/test_carry_plan.py",
+    oracle = "csrc/fsla/src/carry_plan/tests/test_carry_plan.py",
     sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
-    phases = "tests/unit/test_carry_plan_stamps.py::test_a_record_names_its_roles_and_phases_as_the_work_function_does",
+    phases = "csrc/fsla/src/carry_plan/tests/test_carry_plan_stamps.py::test_a_record_names_its_roles_and_phases_as_the_work_function_does",
     manifest = "//csrc/fsla/src/carry_plan:check",
     stamps = "//:library",
     time = "//csrc/fsla/src/carry_plan:time",
     stored = "@fsla//csrc/fsla/src/carry_plan:time",
     floor = "//csrc/fsla/src/carry_plan:floor",
-    unit = "tests/unit/test_carry_plan.py",
+    unit = "csrc/fsla/src/carry_plan/tests/test_carry_plan.py",
     integration = {"owed": "no integration test runs the planning launch in the prefill: T250's composition"},
     first_run = "unit",
     layout = {"exempt": "no swizzled tile: the search's arrays and the writers' stage are read where they are written, element by element, unswizzled"},

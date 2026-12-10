@@ -1,6 +1,6 @@
 // tests/unit/fixtures/structure_switch_probe.cu -- the toy kernel that exercises
 // `fsla::uniform_switch`'s four layers, including the trapping default.
-// Driven by tests/unit/test_structure_switch.py; not part of the extension.
+// Driven by csrc/fsla/src/common/tests/test_structure_switch.py; not part of the extension.
 #include <cstdio>
 #include <cstring>
 

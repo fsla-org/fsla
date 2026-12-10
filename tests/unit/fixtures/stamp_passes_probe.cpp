@@ -1,5 +1,5 @@
 // The stamped variant's host half of a launch's binding, `common/stamp_rows.cuh`'s `reach`, `hold`, `play` and `done`, driven a
-// line at a time with no device (tests/unit/test_stamp_passes.py): each launch site's answer is what it issues on its stream.
+// line at a time with no device (csrc/fsla/src/common/tests/test_stamp_passes.py): each launch site's answer is what it issues on its stream.
 
 #include <cstdio>
 #include <exception>

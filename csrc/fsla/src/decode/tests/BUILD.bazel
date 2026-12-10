@@ -3,6 +3,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -44,6 +45,138 @@ filegroup(
         "//tests:conftest.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_decode_arms_gen",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:arms_gen",
+        "//csrc/fsla:decode_arm_plan",
+        "//hardware:contract.bzl",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_decode_rows",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:quant",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_decode_scratch",
+    data = [
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
+        "//fsla/ops:decode",
+        "//fsla/ops:init",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_decode_seam",
+    data = [
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
+        "//fsla/ops:decode",
+        "//fsla/ops:init",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:quant",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_decode_terms",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_decode_work",
+    data = [
+        "//:pyproject.toml",
+        "//measure/floors:decode_step_work.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_decode_step_bytes_device",
+    file = "test_decode_step_bytes",
+    data = [
+        "//:library",
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:decode",
+        "//fsla/ops:init",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 #: this package's part of the tree the checks read

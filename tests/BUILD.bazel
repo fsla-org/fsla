@@ -15,14 +15,14 @@ load(":fixtures.bzl", "arm_switch_probes", "fixture_arms_checks")
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
+exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//:__subpackages__"])
 
 #: WARPLINE'S CHECKER WITH ITS PARTS (`warpline.checker` imports its model, its rules, the facts and the shared part, each a library of its own),
 #: which the tiers that run the checker copy: a library target's own files are its sources alone
 runfiles_files(
     name = "warpline_checker",
     deps = ["@warpline//:checker"],
-    visibility = ["//tests/unit:__pkg__"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE ORACLE'S DIFF SIDES and what they import, which the sides' bundle carries (`//measure:side_bundle`)
@@ -74,7 +74,7 @@ cuda_unit(
 )
 
 #: THE STATE PAGE'S ONE ACCESSOR AS DATA (common/state_page.cuh): host code that prints every offset, which
-#: tests/unit/test_state_page_layout.py holds each mirror of the layout to
+#: csrc/fsla/src/common/tests/test_state_page_layout.py holds each mirror of the layout to
 cuda_unit(
     name = "state_page_unit",
     srcs = ["//tests/unit/fixtures:state_page_probe.cu"],
@@ -178,7 +178,7 @@ arm_switch_probes(
 )
 
 #: a stamped arm's host half of its launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device
-#: (tests/unit/test_stamp_passes.py)
+#: (csrc/fsla/src/common/tests/test_stamp_passes.py)
 cc_binary(
     name = "stamp_passes_probe",
     srcs = ["//tests/unit/fixtures:stamp_passes_probe.cpp"],

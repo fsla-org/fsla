@@ -147,7 +147,7 @@ class Generator {
     return f;
   }
 
-  //: THE SANITY CHECK of the argument (`--sample N --seed S`, tests/unit/test_decode_arms_gen.py): N seeded random points inside each context, each
+  //: THE SANITY CHECK of the argument (`--sample N --seed S`, csrc/fsla/src/decode/tests/test_decode_arms_gen.py): N seeded random points inside each context, each
   //: of which must reach exactly one arm (the matcher's arm over a point) among the context's reach
   static bool sampled_points_agree(const Context& c, const typename Family::Reach& reached,
                                    std::mt19937_64& rng, std::size_t samples) {

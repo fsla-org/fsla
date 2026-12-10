@@ -24,7 +24,7 @@ settings.load_profile("fsla")
 # `fsla/planner/calibration/` (post-merge, 2026-08-02) because an installed wheel has
 # no `measure/` sibling and every relocated name raised `ModuleNotFoundError` there.
 # The runtime still imports none of it: `fsla.planner.schedule` holds lazy call
-# proxies, and the subprocess probe in `tests/unit/test_planner.py` asserts
+# proxies, and the subprocess probe in `csrc/fsla/src/common/tests/test_planner.py` asserts
 # `import fsla` leaves `sys.modules` free of the package.
 _BENCHMARKS = pathlib.Path(__file__).resolve().parents[1] / "measure"
 if _BENCHMARKS.is_dir() and str(_BENCHMARKS) not in sys.path:
@@ -309,7 +309,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
 # Driving the producer from bare parameter tensors
 # -----------------------------------------------------------------------------
 #
-# The low-level producer gates in tests/unit/test_producer.py and
+# The low-level producer gates in csrc/fsla/src/produce/tests/test_producer.py and
 # tests/integration/test_production_levels.py drive raw parameter tensors directly
 # (route_W, gain_W, ... as bare leaves) rather than a module's parameters, which
 # is what lets them isolate a backward-through-every-tensor gate. The producer is a

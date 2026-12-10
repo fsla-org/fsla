@@ -5,7 +5,7 @@ load("//bazel:defs.bzl", "tree_part")
 
 exports_files(
     ["op.md"],
-    visibility = ["//tests/unit:__pkg__"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: this package's part of the tree the checks read

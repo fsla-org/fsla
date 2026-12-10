@@ -5,7 +5,8 @@ bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- the
 operation, each fp32 operation rounded once, ``y`` rounded once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
 allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (one level's read
 scale zero, a zero reader factor): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
-definition is `tests/unit/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's pair.
+definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
+pair.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value width.
 """

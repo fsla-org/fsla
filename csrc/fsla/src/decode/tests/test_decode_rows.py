@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import reference_produce
 
 import fsla
 from fsla.routing.quant import BLOCK_DIGITS, TILE_TOKENS
+from tests.conftest import reference_produce
 
 #: the step's block stride: a tile's 64 lines of 16 bytes (common/plan/levels.h's `kRowBlockBytes`, decode.cuh's `kRowBlock`)
 ROW_BLOCK = TILE_TOKENS * BLOCK_DIGITS
