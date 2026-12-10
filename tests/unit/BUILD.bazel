@@ -124,7 +124,7 @@ cpu_test(
         "//csrc/fsla/src/common/tests:test_state_page_layout.py",
         "//csrc/fsla/src/carry/tests:test_carry_supply.py",
         "//tests:conftest.py",
-        "//tests/oracle:test_decode_vs_oracle.py",
+        "//csrc/fsla/src/decode/tests:test_decode_vs_oracle.py",
         "//tests/oracle:tolerances.py",
         "//bazel:measurements.bzl",
         "//tools/lint:coverage.py",

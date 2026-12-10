@@ -23,7 +23,7 @@ tree_part(
 
 #: DECODE'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, decode's pair (tests/oracle_pair.py) on each of the decode oracle's
 #: cells -- a step from a carried state, grouped steps, the permuted level order, a 64-step chain -- the readout's planted
-#: errors on three (the state's: tests/oracle/test_decode_vs_oracle.py); owed whole while the kernel is not built
+#: errors on three (the state's: csrc/fsla/src/decode/tests/test_decode_vs_oracle.py); owed whole while the kernel is not built
 _NOT_BUILT = "the decode kernel is not built: its launch refuses every call by name"
 _NOT_BUILT_RAISES = "KernelNotBuilt: the decode kernel is not built"
 

@@ -179,6 +179,44 @@ device_test(
     ],
 )
 
+device_test(
+    name = "test_decode_vs_oracle",
+    file = "test_decode_vs_oracle",
+    data = [
+        "//csrc/fsla/src/decode/tests:oracle_pair.py",
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:decode",
+        "//fsla/ops:init",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+        "//:library",
+        "@warpline//:facts_files",
+    ],
+    timeout = "long",
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
