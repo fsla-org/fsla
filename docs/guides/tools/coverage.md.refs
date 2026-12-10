@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
-{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "1708c34d4cf35993", "target": "docs/guides/floors.md#a-kernels-measurements"}
-{"pinned_at": "aae1e4d84284", "reviewed": true, "sha256": "9145a6b8f044d260", "target": "docs/guides/floors.md#the-gate-on-the-tree"}
+{"pinned_at": "bb00aa0ecf7b", "reviewed": true, "sha256": "84d4e5dd49415317", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "bb00aa0ecf7b", "reviewed": true, "sha256": "0c740ec8af03a539", "target": "docs/guides/floors.md#the-gate-on-the-tree"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/kernels.md"}
 {"pinned_at": "9adeb90c9366", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/testing.md"}

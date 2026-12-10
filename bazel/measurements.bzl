@@ -1,19 +1,19 @@
 """A KERNEL'S MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements), declared next to the kernel, each by the call that makes it (a
 symbolic macro names its targets under its own name, and its internal targets are private to it, so a target another call reads is made at the
-BUILD file): `:time`, the iterative run and the canonical time, is `device_session` (`bazel/defs.bzl`: a devtools timing session over the
-kernel's timing entry, `split_store`, printed by `bazel build`, stored by `:time.store`, which requires the kernel's own `:check.passed`, its
-needs `TIME_NEEDS`); `:lines`, the library's line listing and its SASS, a person's reading of the kernel's code, is warpline's
+BUILD file): `kernel_time` makes `:time`, the iterative run and the canonical time, ONE devtools timing session (`device_session`, `split_store`)
+over the kernel's timing entries on its cells, printed by `bazel build`, stored once by `:time.store`, which requires the kernel's own
+`:check.passed`, its needs `TIME_NEEDS`, and `:time.<cell>` each cell's own record of it; `:lines`, the library's line listing and its SASS, a person's reading of the kernel's code, is warpline's
 `warpline_listing`; `kernel_inspect` makes `:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection;
 `kernel_run_floor` `:run_floor`, the time against what its launch executed; `kernel_sanitize` `:sanitize`, the kernel's compute-sanitizer lane
 (fsla-devtools' `device_sanitize`, which reads each tool's whole report, run by a person when the kernel's stage completes and never part of a
-suite a commit runs); and `:floor`, the gate on the `:time` session's output, is `kernel_floor` (bazel/floor.bzl). A kernel with no sanitizer
-test declares its exemption in its `kernel_obligations`."""
+suite a commit runs); and `:floor` and `:floor.<cell>`, the gate on each cell's time, are `kernel_floor` (bazel/floor.bzl). The first cell
+keeps the unsuffixed names. A kernel with no sanitizer test declares its exemption in its `kernel_obligations`."""
 
 load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "FACTOR", "TIME")
+load("//bazel:floor.bzl", "CARD", "FACTOR", "cell_time", "checked_cells")
 
 #: what a kernel's timing needs: the timing architecture and the device to itself
 TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
@@ -39,6 +39,38 @@ SANITIZE_DATA = ["//:library", "//:tree", "//csrc/fsla:plan_tool", "@warpline//:
 #: the lane's tests run beside a torch process under the tools' instrumentation, which holds far more than a worker slot's share
 #: (an estimate: the lane's first run on a device reads its peak)
 SANITIZE_MEMORY_GB = 4
+
+#: the clock reader each kernel's timing session names (devtools' `device_session` `clock`)
+CLOCK = "//measure:clock"
+
+def time_members(arm, cells):
+    """THE TIMING SESSION'S MEMBERS: each cell's timing entry of the kernel's subject `arm` (`//measure:<arm>_<cell>`,
+    measure/entries.bzl), keyed by the cell, in the cells' order."""
+    return {cell: "//measure:%s_%s" % (arm, cell) for cell in cells}
+
+def _kernel_time_impl(name, visibility, arm, cells, requires):
+    device_session(
+        name = name,
+        visibility = visibility,
+        clock = CLOCK,
+        members = time_members(arm, checked_cells(name, cells)),
+        needs = TIME_NEEDS,
+        requires = requires,
+        split_store = True,
+    )
+
+kernel_time = macro(
+    doc = """`:time`, the iterative run and the canonical time: ONE timing session (devtools' `device_session`, `split_store`) whose members are
+    the kernel's subject `arm` on each of `cells`, interleaved in one device action on one box. `bazel build :time` measures and prints every
+    cell; `:time.store` stores the session once, at `@fsla//<package>:time`; `:time.<cell>` is each cell's own record of that one session (a CPU
+    slice of `:time.measured`), what the cell's `:floor` reads. Every target is `manual`: a pattern never measures.""",
+    implementation = _kernel_time_impl,
+    attrs = {
+        "arm": attr.string(mandatory = True, configurable = False, doc = "the kernel's timing subject (`measure/subjects.py`)"),
+        "cells": attr.string_list(mandatory = True, configurable = False, doc = "the central cells it is timed on, the first the kernel's central one"),
+        "requires": attr.label_list(configurable = False, doc = "what the store requires built: the kernel's own `:check.passed`"),
+    },
+)
 
 def _suffix(clock):
     return "" if not clock else ".%d" % clock
@@ -176,7 +208,7 @@ kernel_inspect = macro(
     },
 )
 
-def _kernel_run_floor_impl(name, visibility, owed):
+def _kernel_run_floor_impl(name, visibility, cell, owed):
     #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
     #: run), within the project's factor -- nothing stalled, where `:floor` says the design's budget is met; owed with it
     warpline_run_floor_test(
@@ -189,14 +221,18 @@ def _kernel_run_floor_impl(name, visibility, owed):
         rates = CARD,
         run = ":inspect.counters",
         tags = ["manual"],
-        time = TIME,
+        time = cell_time(cell),
     )
 
 kernel_run_floor = macro(
-    doc = """`:run_floor`, the kernel's time against what its launch executed at the card's best rates (`:inspect.counters`' priced run), within the
-    project's factor; `owed`: why the kernel is known to be over its bound.""",
+    doc = """`:run_floor`, the kernel's time on `cell` (its record of the `:time` session, `:time.<cell>`) against what its launch executed at
+    the card's best rates (`:inspect.counters`' priced run, the inspection's cell), within the project's factor; `owed`: why the kernel is known
+    to be over its bound.""",
     implementation = _kernel_run_floor_impl,
-    attrs = {"owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound")},
+    attrs = {
+        "cell": attr.string(mandatory = True, configurable = False, doc = "the cell `:inspect` runs on, one of `:time`'s"),
+        "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound"),
+    },
 )
 
 def _kernel_sanitize_impl(name, visibility, tests, exceptions):

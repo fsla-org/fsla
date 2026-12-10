@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "1708c34d4cf35993", "target": "docs/guides/floors.md#a-kernels-measurements"}
+{"pinned_at": "bb00aa0ecf7b", "reviewed": true, "sha256": "84d4e5dd49415317", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "161b84491478936c", "target": "docs/guides/floors.md#how-work-becomes-a-floor"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "docs/guides/measuring.md"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "d7747e573f663975", "target": "docs/guides/registers.md#budgeted-per-phase"}

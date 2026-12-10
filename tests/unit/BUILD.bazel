@@ -823,3 +823,14 @@ tree_part(
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): a test
 #: file's targets are read as soon as they are made, with no list to keep
 package_hermetic_test(name = "hermetic")
+
+cpu_test(
+    name = "test_kernel_measurements",
+    data = [
+        "//csrc/fsla/src/carry:BUILD.bazel",
+        "//csrc/fsla/src/carry:time.program",
+        "//csrc/fsla/src/carry_plan:BUILD.bazel",
+        "//csrc/fsla/src/carry_plan:time.program",
+        "//tests:conftest.py",
+    ],
+)

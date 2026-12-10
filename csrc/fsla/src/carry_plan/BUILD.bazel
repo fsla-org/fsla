@@ -10,9 +10,9 @@ THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl: `:check`, its compiled arms agai
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
-load("//bazel:defs.bzl", "device_session", "tree_part")
+load("//bazel:defs.bzl", "tree_part")
 load("//bazel:floor.bzl", "kernel_floor")
-load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_run_floor", "kernel_sanitize")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_run_floor", "kernel_sanitize", "kernel_time")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 
 package(default_visibility = ["//:__subpackages__"])
@@ -108,7 +108,13 @@ kernel_lint(
 #: `:inspect` at the card's own clock, `:floor` on the stored time -- an owed gate: restored as it was (under 1% of a prefill call)
 #: and known over its bound, its trial climb meets it, then flips it
 _ARM = "carry_plan"
-_CELL = "carry-alt-k4-256x256-T65536-s6276"
+#: its cells (the registry's): the central one, the same at dense, a small one and a deeper one (depth 3, the deepest the prefill serves)
+_CELLS = [
+    "carry-alt-k4-256x256-T65536-s6276",
+    "carry-dense-256x256-T65536-s36208",
+    "carry-alt-k4-16x16-T1024-s59245",
+    "carry-alt-k4-16x16x16-T256-s18771",
+]
 _KERNEL = ("void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
            "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)")
 _OWED = "the planning launch was restored from the archive as it was, 7x its floor"
@@ -120,22 +126,22 @@ warpline_listing(
     toolkit = "@cuda_tools//:toolkit",
 )
 
-#: the iterative run and the canonical time: its timing entry on the central cell, printed by `bazel build`, stored by `:time.store`, which the
-#: kernel's own `:check` passing allows
-device_session(
+#: the iterative run and the canonical time: ONE session over its timing entries on its cells, printed by `bazel build`, `:time.<cell>` each
+#: cell's record of it, stored once by `:time.store`, which the kernel's own `:check` passing allows
+kernel_time(
     name = "time",
-    clock = "//measure:clock",
-    entries = ["//measure:%s_%s" % (_ARM, _CELL)],
-    needs = TIME_NEEDS,
+    visibility = ["//:__subpackages__"],
+    arm = _ARM,
+    cells = _CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = _ARM,
-    cell = _CELL,
+    #: the central cell: the profiled sessions filter on its compiled kernel, `_KERNEL`
+    cell = _CELLS[0],
     kernel = _KERNEL,
     package = package_name(),
 )
@@ -143,7 +149,7 @@ kernel_inspect(
 kernel_floor(
     name = "floor",
     visibility = ["//:__subpackages__"],
-    cell = _CELL,
+    cells = _CELLS,
     owed = _OWED,
     work = "carry_plan_work:work",
 )
@@ -151,6 +157,7 @@ kernel_floor(
 kernel_run_floor(
     name = "run_floor",
     visibility = ["//:__subpackages__"],
+    cell = _CELLS[0],
     owed = _OWED,
 )
 
