@@ -206,12 +206,10 @@ kernel_obligations(
 )
 
 #: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle/pairs/carry.py) on each cell
-_READOUT = "the readout is a stub: `num` and `den` are not written"
 _PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's descriptor check refuses them by name"
 
 #: how each owed arm fails, which its failure is held to: the stub's two sums' comparisons (the state's holds), and the
 #: descriptor check's refusal by name
-_READOUT_FAILS = ["num", "den"]
 _PLANNED_RAISES = "RuntimeError: .*the contract's OWED descriptors"
 
 kernel_oracle(
@@ -231,14 +229,14 @@ kernel_oracle(
         arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
         arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
         arm("carry-alt-k4-256x256-T1024-q4-s63104"),
-        arm("carry-alt-k4-256x256-T1792-s5695", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T1792-s5695"),
         arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705"),
         arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
-        arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv40-s13488"),
         arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666"),
-        arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-alt-k4-256x256-T2048-dv96-s36346"),
         arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777"),
-        arm("carry-alt-k4-256x256-T4096-s39032", owed = _READOUT, failing = _READOUT_FAILS, teeth = True),
+        arm("carry-alt-k4-256x256-T4096-s39032", teeth = True),
         arm("carry-anti-64x64-T1024-carried-s28813"),
         arm("carry-cohort-k16-c64-256x256-T1024-s61237"),
         arm("carry-cohort-k4-c64-256x256-T1024-s26362"),
@@ -259,7 +257,7 @@ kernel_oracle(
         arm("carry-dense-64x64-T256-sup0.25-carried-s48269"),
         arm("carry-deposit-16x16-T16-s5783", refuses = "whole 64-token row tiles"),
         arm("carry-deposit-16x16-T64-carried-s45305"),
-        arm("carry-flip-256x256-T1536-s51937", owed = _READOUT, failing = _READOUT_FAILS),
+        arm("carry-flip-256x256-T1536-s51937"),
         arm("carry-onehot-16x16-T1024-s64903"),
         arm("carry-read-k4-256x256-T1024-s48337"),
         arm("carry-readonly-64x64-T1024-carried-s25978"),
