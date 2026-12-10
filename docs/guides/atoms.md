@@ -67,6 +67,10 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   element two neighbouring bytes -- a thread's two words are its step's four tokens' bytes at two neighbouring places: a
   tensor step's register operand's bytes in the operand's own layout, no scalar load ([batch loads](../rules/kernels/batch-loads.md)).
   With 2^23's bytes as the second word, one `prmt` (selector `0x7650` and the byte's place) makes `2^23 + byte` a float's bits.
+- A MATRIX STORE (`store_matrix_x4`, `store_matrix_x2`, `stmatrix ... b16`) is one collective store of the whole warp from an
+  accumulator's layout: register `i` a thread's two values of matrix `i` (row `lane / 4`, columns `2 (lane % 4)` and the next), lane
+  `l` the address of matrix `l / 8`'s 16-byte row `l % 8`. A matrix is one wavefront where its 8 rows are 8 bank groups
+  ([bank conflicts](bank-conflicts.md)): the rows' places are the layout's to choose.
 - `prmt.b32` picks four of two words' eight bytes by a selector nibble each: an int8 operand row from four gathered words
   without shifts or masks; an fp32's top half is its bf16 truncation, one `prmt` (selector `0x7632`), which truncates where
   `pack_bf16x2` rounds to nearest even. A register array is never address-taken (one `&run[i]` puts the whole run in local

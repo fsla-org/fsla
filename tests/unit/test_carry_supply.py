@@ -296,7 +296,8 @@ def _slots_are_exact(name, widths, write, read, tokens, dv, live, checked, share
     for w in widths:
         leaves *= w
     boxes = max(1, leaves // (2 * 128 * 128 // dv))
-    dump = torch.zeros(boxes, RINGS, 1 << 21, dtype=torch.uint8, device="cuda")
+    #: a CTA's record: a ring's slots each, then the image (a stateful call's: the fold's test reads it)
+    dump = torch.zeros(boxes, RINGS + 1, 1 << 21, dtype=torch.uint8, device="cuda")
     num = torch.zeros(1, tokens, G, dv, device="cuda")
     den = torch.zeros(1, tokens, G, device="cuda")
     descriptor = list(_descriptor(widths, G, tokens, dv).words)

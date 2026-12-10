@@ -37,6 +37,12 @@ __device__ __forceinline__ void store_matrix_x4(SmemAddr a, uint32_t r0, uint32_
                : "memory");
 }
 
+//: TWO 8 BY 8 MATRICES the same way (`stmatrix` x2): lanes 0-15 the addresses of their rows -- see docs/guides/atoms.md
+__device__ __forceinline__ void store_matrix_x2(SmemAddr a, uint32_t r0, uint32_t r1) {
+  asm volatile("stmatrix.sync.aligned.m8n8.x2.shared.b16 [%0], {%1, %2};" ::"r"(a), "r"(r0), "r"(r1)
+               : "memory");
+}
+
 //: a byte into shared memory, addressed (the fold's index maps).
 __device__ __forceinline__ void store_shared_u8(SmemAddr a, uint8_t v) {
   asm volatile("st.shared.u8 [%0], %1;" ::"r"(a), "h"((uint16_t)v) : "memory");

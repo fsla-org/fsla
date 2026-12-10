@@ -161,9 +161,9 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
   STD_TORCH_CHECK(ctas >= 1 && ctas < (std::int64_t{1} << 31), "carry's grid is 1 to 2^31 CTAs");
   if (dump.has_value()) {
     check_operand(*dump, Dtype::Byte, device, "carry's dump");
-    STD_TORCH_CHECK(dump->dim() == 3 && dump->size(0) == ctas && dump->size(1) == detail::kRings
+    STD_TORCH_CHECK(dump->dim() == 3 && dump->size(0) == ctas && dump->size(1) == detail::kDumps
                         && reinterpret_cast<std::uintptr_t>(dump->data_ptr()) % 16 == 0,
-                    "carry's dump is uint8 [CTAs, 3 rings, bytes], 16-byte aligned");
+                    "carry's dump is uint8 [CTAs, 3 rings and the image, bytes], 16-byte aligned");
     a.dump = static_cast<std::uint8_t*>(dump->data_ptr());
     a.dump_bytes = dump->size(2);
   }

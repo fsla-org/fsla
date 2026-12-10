@@ -26,7 +26,10 @@ at the 64-channel share a tensor step beside each value step, 64 leaves by 8 col
 constant block of ones in shared memory, so it sums the same bf16-rounded coefficients the value step uses: four accumulators a
 block a thread, a row's den its first column. At the 32-channel share, whose eight blocks' sixteen more accumulators pass the
 fold's register line (the assembler serializes the steps), each fold thread sums its A fragment's bf16-rounded coefficients,
-reduced across the threads sharing a row. Either is one form at every depth. A head in slices loads and stores it in slice 0 alone
+reduced across the threads sharing a row. Either is one form at every depth. THE DEN REACHES THE READOUT IN THE IMAGE: a row's last piece is its den, bf16, the den step's 8
+columns -- the den step's accumulators stored as they are at the 64-channel share (a row's den its first column, the other
+columns the step's sums without the entry's mass, which no reader takes), at 32 a row's sum of its four lanes' in every column
+-- published with the row ([layout](carry.md#image-layout)). A head in slices loads and stores it in slice 0 alone
 ([channel share](carry-carve.md#channel-share)).
 
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,

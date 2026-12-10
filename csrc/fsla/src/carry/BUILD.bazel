@@ -39,16 +39,16 @@ tree_part()
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
 #: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4800, 281),
-    ({"levels": [1], "share": [64]}, 3072, 227),
-    ({"levels": [2], "share": [32]}, 5248, 304),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 246),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 264),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 271),
-    ({"levels": [3], "share": [32]}, 6080, 324),
-    ({"levels": [3], "share": [64]}, 3712, 265),
-    ({"levels": [4], "share": [32]}, 6144, 352),
-    ({"levels": [4], "share": [64]}, 3744, 289),
+    ({"levels": [1], "share": [32]}, 4800, 296),
+    ({"levels": [1], "share": [64]}, 3072, 239),
+    ({"levels": [2], "share": [32]}, 5248, 319),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 260),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 279),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 285),
+    ({"levels": [3], "share": [32]}, 6080, 344),
+    ({"levels": [3], "share": [64]}, 3712, 282),
+    ({"levels": [4], "share": [32]}, 6144, 374),
+    ({"levels": [4], "share": [64]}, 3744, 307),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
@@ -58,7 +58,7 @@ kernel_checks(
         #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
         allow(
             "clock_read",
-            94,
+            98,
             "the kernel's stamps, its launch's edges, each role's start, a fold's state load and store and its warps' phases in the " +
             "call's middle windows (and, at detail, a phase's steps): each mark reads the cycle counter and the global timer " +
             "(docs/specs/measurement/stamps.md)",
