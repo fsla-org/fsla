@@ -5,7 +5,7 @@ applies-to:
   - "tools/**"
   - "bazel/**"
   - "measure/**"
-enforced-by: //:ratchet_ownership (no code that runs or parses a disassembler, a profiler or SASS text, no `import warpline` outside a Bazel rule helper; its baseline only shrinks); //:stray_files (every tracked file belongs to a target); review: the rest
+enforced-by: //:ratchet_ownership (no code that runs or parses a disassembler, a profiler or SASS text, no `import warpline` outside a Bazel rule helper; its baseline only shrinks); //:checks.stray_files (every tracked file belongs to a target); review: the rest
 ---
 The ownership rule is stated once, in fsla-devtools' page docs/rules/structure/ownership.md: who owns what, and the four consequences (a job in the wrong repository moves to its owner; a wrapper goes and its policy moves to the owner; nothing hand-kept that can be derived; one path). In fsla, before adding a file under tools/, bazel/ or measure/:
 

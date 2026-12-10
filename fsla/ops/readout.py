@@ -8,7 +8,7 @@ The kernels' sums leave each token's READER FACTOR ``r`` (its read levels' scale
 and the readout applies it once: ``y = num / (den + eps / r)``, computed as ``num * w`` with the token's weight
 ``w = r / (den r + eps)``, each operation in fp32 rounded once, ``y`` written bf16 (docs/specs/interface/op.md#bf16-output).
 A token that reads nothing (``r = 0``) reads zero. :func:`model` is the kernel's arithmetic on the host, operation for
-operation, so the kernel equals it bit for bit (`tests/oracle/test_readout_vs_model.py`).
+operation, so the kernel equals it bit for bit (its oracle pair, `csrc/fsla/src/readout/tests/oracle_pair.py`).
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``d_v`` value channels.
 """

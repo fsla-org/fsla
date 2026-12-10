@@ -1,0 +1,185 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""THE FUSED PRODUCER'S PAIR (`fsla_devtools.compare.pair`; csrc/fsla/src/produce/produce.cu,
+docs/specs/kernels/producer.md): the one launch's every plane against the composition in fp64 on the same bf16 inputs,
+each slot under its rule (`tests/oracle/tolerances.py`) -- each scale within 1e-3 of the exact solve's row max (write
+level 0's carrying the gain, a tied read head's copy not; PRODUCE_SCALE), each digit within one of
+``rint(255 level / max)`` (PRODUCE_DIGIT), the values within a bf16 step (PRODUCE_VALUES), and with the lo plane each
+rebuilt level within 1e-3 of the row's max (PRODUCE_LO_LEVELS), an exact zero rebuilt to exactly zero, the gain within
+1e-3 (PRODUCE_GAIN). The launch's own identities hold its subject, which fails the arm where one does not (they compare
+the launch with itself, so no reference slot holds them): a padded token or digit holds no nonzero byte, a mask bit is
+set exactly where its stored digit is nonzero, the density is the masks' own, the lo plane's aligned pad rebuilds to
+exactly zero, and a second launch writes the same bytes.
+
+A cell is a central LAYER cell: the layer is built as its construction is seeded -- ``torch.manual_seed(seed)``
+immediately before `fsla.FSLA` over the cell's routing with a projection bias, the biases then drawn ``N(0, 0.5)`` --
+and its input ``x`` is the cell's draw (`fsla_devtools.cells.layer.realize`, the prefill tokens).
+
+Symbols: ``B`` sequences, ``T`` tokens, ``H_w`` write heads, ``G`` read heads a write head, ``d_v`` value channels.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import torch
+from fsla_devtools.cells.layer import realize
+from fsla_devtools.compare import Cell
+from fsla_devtools.compare.pair import Pair
+
+import fsla
+from fsla.ops.produce import _composition, launch
+from fsla.routing.masks import density_of_masks, head_rows
+from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
+from measure.cells.layer import routing
+from tests.oracle.tolerances import PRODUCE_DIGIT, PRODUCE_GAIN, PRODUCE_LO_LEVELS, PRODUCE_SCALE, PRODUCE_VALUES
+
+#: the std the projection's biases are drawn at after construction
+BIAS_STD = 0.5
+
+
+@dataclass(frozen=True)
+class Call:
+    """A cell's call: the layer, its input, the weights the launch reads and the composition on them."""
+
+    layer: Any
+    x: torch.Tensor
+    weights: Any
+    ref: Any
+    v_ref: torch.Tensor
+    wide: Any
+    levels: tuple
+
+
+def build(cell, device: str = "cuda") -> Call:
+    """The cell's layer on ``device``, seeded and biased, its prefill input, and the composition in fp64 on the launch's own
+    bf16 inputs: the weights widened, the bundle, the values and the exact levels ``(read, write)`` (write level 0
+    gained)."""
+    torch.manual_seed(cell.seed)
+    layer = fsla.FSLA(routing(cell, bias=True), hidden_size=cell.hidden_size, num_heads=cell.H,
+                      d_v=cell.dv).to(device).eval()
+    with torch.no_grad():
+        layer.route_bias.normal_(std=BIAS_STD)
+        layer.gain_bias.normal_(std=BIAS_STD)
+        x, _v = realize(cell, device=device).prefill
+        weights = layer._weights(x)
+        wide = type(weights)(route_W=weights.route_W.double(),
+                             route_bias=None if weights.route_bias is None else weights.route_bias.double(),
+                             gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
+        ref, v_ref, read, write, _support = _composition(x.double(), layer.routing, layer.routing.layout(), wide)
+    return Call(layer=layer, x=x, weights=weights, ref=ref, v_ref=v_ref, wide=wide, levels=(read, write))
+
+
+def prepare(cell, params) -> Call:
+    """The cell's call on the card (`build`). The producer's arms take no parameters."""
+    if params:
+        raise ValueError(f"{cell.name}: the producer's arms take no parameters, got {sorted(params)}")
+    return build(cell)
+
+
+def _planes(made):
+    return [*(b.data for b in made.routes.read + made.routes.write), *(b.scale for b in made.routes.read + made.routes.write),
+            *made.masks.tensors(), made.values, made.density]
+
+
+def _rebuilt(block, lo):
+    """``(hi + lo / 254) max / 255``: a level rebuilt from its stored digits and its lo plane."""
+    hi = block.rows().double()
+    bytes_ = type(block)(data=lo, scale=block.scale, form=block.form, width=block.width).rows().contiguous()
+    residual = bytes_.view(torch.int8).double()
+    return (hi + residual / 254) / 255 * block.scale.double().transpose(1, 2).unsqueeze(-1)
+
+
+def planes(made, again) -> dict:
+    """``made``'s planes as slots -- each level-side's scale and digits, the values -- and its identities asserted (each
+    fails the arm): no nonzero byte in a padded token or digit, a mask bit set exactly where its digit is nonzero, the
+    density the masks' own, and ``again`` (a second launch) the same bytes."""
+    routes, out = made.routes, {}
+    for side in ("read", "write"):
+        for level in range(routes.topology.D):
+            got = routes.side(side)[level]
+            out[f"{side}.{level}.scale"] = got.scale
+            out[f"{side}.{level}.digits"] = got.rows()
+            assert int((got.data != 0).sum()) == int((got.rows() != 0).sum()), \
+                f"{side} level {level}: a padded token or digit is not zero"
+    for row in range(made.masks.G + 1):
+        for level in range(routes.topology.D):
+            live = made.masks.live(routes, row, level)
+            if made.masks.entry(row, level) is not None:
+                assert torch.equal(live, head_rows(routes, row, level) != 0), f"row {row} level {level}: a bit is its digit's"
+    assert torch.equal(made.density, density_of_masks(routes, made.masks))
+    out["values"] = made.values
+    for first, second in zip(_planes(made), _planes(again), strict=True):
+        assert torch.equal(first, second), "a second launch writes the same"
+    return out
+
+
+def want_planes(ref, v_ref) -> dict:
+    """The composition's planes as slots: each level-side's scale and digits, and the values."""
+    want = {}
+    for side in ("read", "write"):
+        for level in range(ref.topology.D):
+            block = ref.side(side)[level]
+            want[f"{side}.{level}.scale"] = block.scale
+            want[f"{side}.{level}.digits"] = block.rows()
+    want["values"] = v_ref
+    return want
+
+
+def subject(call: Call) -> dict[str, torch.Tensor]:
+    """Three launches -- the forward, the forward again, the forward with the lo plane -- every plane a slot, and the
+    launch's identities asserted (`planes`; each fails the arm)."""
+    x, declared, weights = call.x, call.layer.routing, call.weights
+    with torch.no_grad():
+        made = launch(x, declared, weights)
+        again = launch(x, declared, weights)
+        lo_made = launch(x, declared, weights, lo=True)
+    out = planes(made, again)
+    for side, lo_planes in zip(("read", "write"), lo_made.lo, strict=True):
+        for level, lo in enumerate(lo_planes):
+            rebuilt = _rebuilt(lo_made.routes.side(side)[level], lo)
+            logical = call.levels[0 if side == "read" else 1][level].shape[-1]
+            assert bool((rebuilt[..., logical:] == 0).all()), f"{side} level {level}: the aligned pad is not zero"
+            out[f"lo.{side}.{level}"] = rebuilt[..., :logical].contiguous()
+    out["gain"] = lo_made.gain
+    return out
+
+
+def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
+    """The composition's planes (`want_planes`), the exact levels and the exact gain."""
+    want = want_planes(call.ref, call.v_ref)
+    for side, exacts in zip(("read", "write"), call.levels, strict=True):
+        for level, exact in enumerate(exacts):
+            want[f"lo.{side}.{level}"] = exact.double()
+    logits = (torch.einsum("bth,wh->bwt", call.x.double(), call.wide.route_W[:, -1].double())
+              + call.wide.gain_bias[:, WRITE_GAIN, None])
+    want["gain"] = softplus_side_gain(logits)
+    return want, {}
+
+
+#: the most levels a routing declares: each level-side's slots are named whatever the cell's depth
+MAX_LEVELS = 4
+#: EACH SLOT'S RULE: a level-side's scale, digits and rebuilt level, the values and the gain
+SLOTS = {
+    **{f"{side}.{level}.{kind}": rule for side in ("read", "write") for level in range(MAX_LEVELS)
+       for kind, rule in (("scale", PRODUCE_SCALE), ("digits", PRODUCE_DIGIT))},
+    "values": PRODUCE_VALUES,
+    **{f"lo.{side}.{level}": PRODUCE_LO_LEVELS for side in ("read", "write") for level in range(MAX_LEVELS)},
+    "gain": PRODUCE_GAIN,
+}
+
+
+def _layer_cells():
+    from fsla_devtools.cells import build, central
+
+    return tuple(c for c in map(build, central().cells.values()) if c.kind == "layer")
+
+
+produce = Pair(
+    name="produce",
+    cells=_layer_cells,
+    prepare=prepare,
+    subject=subject,
+    reference=reference,
+    slots=SLOTS,
+)

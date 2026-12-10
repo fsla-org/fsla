@@ -1,5 +1,9 @@
 """fsla's rule families, one a file, which bazel/defs.bzl re-exports (fsla-devtools' layout lint holds the form)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

@@ -1,0 +1,60 @@
+"""THE INTRA'S TESTS beside it (docs/rules/testing/tiers.md): its oracle pair (`oracle_pair.py`), which its
+`kernel_oracle` names, and what the pair imports and reads on a device."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//visibility:public"],
+)
+
+#: THE INTRA'S PAIR and what it imports and reads on a device, which its `kernel_oracle` hands its arms
+#: (bazel/oracle.bzl)
+filegroup(
+    name = "oracle_pair",
+    srcs = [
+        "oracle_pair.py",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:intra",
+        "//fsla/ops:padding",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//measure:entries.bzl",
+        "//measure:subjects.py",
+        "//tests/oracle:fixtures.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

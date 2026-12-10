@@ -90,7 +90,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
         bundle = "//measure:bundle",
         cells = ["@fsla_cells//:" + cell],
         executor = "measure.provider:timed",
-        params = {"arm": arm, "stamp_level": 1},
+        params = json.encode({"arm": arm, "stamp_level": 1}),
         tags = ["manual"],
     )
     if detail:
@@ -99,7 +99,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             bundle = "//measure:bundle",
             cells = ["@fsla_cells//:" + cell],
             executor = "measure.provider:timed",
-            params = {"arm": arm, "stamp_level": 2},
+            params = json.encode({"arm": arm, "stamp_level": 2}),
             tags = ["manual"],
         )
     for clock in clocks:
@@ -210,7 +210,7 @@ def kernel_measurements(arm, cell, kernel, work, clocks = [None], owed = None, r
             name = "sanitize",
             tests = sanitize,
             needs = ["sm_%s" % arch for arch in BUILT_ARCHS],
-            exceptions = sanitize_exceptions,
+            exceptions = json.encode(sanitize_exceptions),
             data = SANITIZE_DATA,
             memory_gb = SANITIZE_MEMORY_GB,
         )

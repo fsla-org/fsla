@@ -1,6 +1,7 @@
 """THE GRAPH'S OWN MACHINERY: the target platform, the environment's builder, the flag emitter, the header generator
 and the record writer, the CUDA runtime's headers, and the sources their actions read (docs/guides/build-graph.md)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load(":defs.bzl", "cuda_root", "tree_part", "wheel_files")
 
@@ -77,7 +78,10 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: TORCH'S HEADERS AND LIBRARIES, from the lock's wheels (`@fsla_pypi//torch`, and the CUDA wheels its libraries load):
 #: the headers the extension compiles against, as a C++ library; the libraries it links (its NEEDED); and those torch's own

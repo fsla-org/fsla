@@ -309,7 +309,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
 # Driving the producer from bare parameter tensors
 # -----------------------------------------------------------------------------
 #
-# The low-level producer gates in tests/oracle/test_producer.py and
+# The low-level producer gates in tests/unit/test_producer.py and
 # tests/integration/test_production_levels.py drive raw parameter tensors directly
 # (route_W, gain_W, ... as bare leaves) rather than a module's parameters, which
 # is what lets them isolate a backward-through-every-tensor gate. The producer is a

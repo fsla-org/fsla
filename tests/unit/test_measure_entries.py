@@ -6,7 +6,9 @@ of the roster on every cell of its kind it takes, each a label of its arm and ce
 kind and tier, the backward's under its retained-state budget. No GPU: nothing is built."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from fsla_devtools.cells import cell, facts
 
@@ -19,7 +21,7 @@ MACROS = Path(__file__).resolve().parents[2] / "measure" / "entries.bzl"
 def evaluate() -> tuple[dict, list[dict], list[dict]]:
     """The macro file's namespace, and what its two macros declare (each call's arguments)."""
     entries, diff_sides = [], []
-    namespace = {"CELLS": facts(), "timing_entry": lambda **kw: entries.append(kw),
+    namespace = {"CELLS": facts(), "json": SimpleNamespace(encode=json.dumps), "timing_entry": lambda **kw: entries.append(kw),
                  "diff_side": lambda **kw: diff_sides.append(kw)}
     source = "\n".join(line for line in MACROS.read_text().splitlines() if not line.startswith("load("))
     exec(compile(source, str(MACROS), "exec"), namespace)  # noqa: S102 -- the tree's own macro file
@@ -30,12 +32,13 @@ def evaluate() -> tuple[dict, list[dict], list[dict]]:
 
 def test_every_subject_is_one_entry_on_every_cell_of_its_kind_it_takes():
     _namespace, entries, _sides = evaluate()
-    declared = {(e["params"]["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}
+    declared = {(json.loads(e["params"])["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}
     for name, subject in SUBJECTS.items():
         wanted = {c for c, f in facts().items() if f["kind"] == subject.kind
                   and (not subject.decodes or f["decode_steps"] > 0)}
         assert {c for arm, c in declared if arm == name} == wanted, name
-    assert all(e["name"] == f"{e['params']['arm']}_{e['cells'][0].removeprefix('@fsla_cells//:')}" for e in entries)
+    assert all(e["name"] == f"{json.loads(e['params'])['arm']}_{e['cells'][0].removeprefix('@fsla_cells//:')}"
+               for e in entries)
     assert all(e["executor"] == "measure.provider:timed" for e in entries)
 
 

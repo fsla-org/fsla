@@ -1,5 +1,6 @@
 """THE `src/common/atoms` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand units and its headers' self-check units (csrc/fsla/src.bzl)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
 
@@ -24,4 +25,7 @@ header_units(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

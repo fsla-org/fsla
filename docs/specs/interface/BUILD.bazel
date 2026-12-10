@@ -1,5 +1,6 @@
-"""THE INTERFACE SPECS: the documents the unit tests that hold a design to its text read (the rest are read by the docs checks, `//:docrefs`)."""
+"""THE INTERFACE SPECS: the documents the unit tests that hold a design to its text read (the rest are read by the docs checks, `//:checks.docrefs`)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 
 exports_files(
@@ -8,4 +9,7 @@ exports_files(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

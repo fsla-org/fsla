@@ -1,7 +1,9 @@
 """THE `src/produce` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
 header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -14,4 +16,37 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: THE PRODUCER'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the producer's pair (tests/oracle_pair.py) on each of its
+#: oracle cells (five routings, two alphas, two layer shapes); owed whole while the kernel is not built
+_NOT_BUILT = "the produce kernel is not built: its launch refuses every call by name"
+_NOT_BUILT_RAISES = "KernelNotBuilt: the produce kernel is not built"
+
+kernel_oracle(
+    arms = [
+        arm("layer-dense-softmax-4-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-dense-softmax-4-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T300-q3-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-q3-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T300-q3-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T40-q3-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+    ],
+    data = ["//csrc/fsla/src/produce/tests:oracle_pair"],
+    pair = "csrc.fsla.src.produce.tests.oracle_pair:produce",
+)

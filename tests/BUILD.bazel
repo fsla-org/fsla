@@ -2,26 +2,36 @@
 `pytest_tier`). Each test is in one tier: the CPU tier is tests/unit's rows that launch nothing, run with no device
 visible; a device tier takes the server's GPU. Every tier takes the library: collecting a tier reaches the plugin."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "arm_family", "arm_selection")
 load("//bazel:cuda.bzl", "cuda_unit")
-load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "tool_test", "tree_part")
+load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "runfiles_files", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@warpline//:defs.bzl", "warpline_check", "warpline_listing")
 
-#: the root package's hermetic check (`//:hermetic`) reads this package's targets whole
+#: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 package(default_visibility = [
     "//:__pkg__",
     "//tests/unit:__pkg__",
 ])
 
-exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
+exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
+
+#: WARPLINE'S CHECKER WITH ITS PARTS (`warpline.checker` imports its model, its rules, the facts and the shared part, each a library of its own),
+#: which the tiers that run the checker copy: a library target's own files are its sources alone
+runfiles_files(
+    name = "warpline_checker",
+    deps = ["@warpline//:checker"],
+    visibility = ["//tests/unit:__pkg__"],
+)
 
 #: THE ORACLE'S DIFF SIDES and what they import, which the sides' bundle carries (`//measure:side_bundle`)
 filegroup(
     name = "oracle_sides",
     srcs = [
+        "//csrc/fsla/src/carry/tests:oracle_pair.py",
         "//tests/oracle:fixtures.py",
         "//tests/oracle:sides.py",
         "//tests/oracle:tolerances.py",
@@ -231,4 +241,7 @@ tool_test(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

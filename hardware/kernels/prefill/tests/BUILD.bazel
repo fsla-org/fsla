@@ -1,0 +1,105 @@
+"""THE PREFILL OP'S TESTS beside its descriptors (docs/rules/testing/tiers.md): the op is several kernels and has no kernel
+directory, and its descriptors here are its contract, so its oracle -- its pair (`oracle_pair.py`) and its arms
+(`kernel_oracle`) -- is declared here."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//visibility:public"],
+)
+
+#: THE PREFILL OP'S PAIR and what it imports and reads on a device, which its `kernel_oracle` hands its arms
+#: (bazel/oracle.bzl)
+filegroup(
+    name = "oracle_pair",
+    srcs = [
+        "oracle_pair.py",
+        "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:constants",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:intra",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//measure:entries.bzl",
+        "//measure:subjects.py",
+        "//tests/oracle:fixtures.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each fresh oracle cell, the four-window
+#: cell also chained over its halves and its readout's planted errors; owed whole while the intra is not built, a depth
+#: past the active descriptors' owed to the planning launch, a call not of whole 64-token tiles refused
+_NOT_BUILT = "the intra and the readout are not built: the op's call is refused at the intra's launch"
+_NOT_BUILT_RAISES = "KernelNotBuilt: the intra kernel is not built"
+_OWED_DEPTH = "depth 4 lies in the descriptors owed to the planning launch: the op's call is refused at its descriptor"
+_OWED_DEPTH_RAISES = "KernelNotBuilt: the call lies inside a descriptor owed to the carry_plan kernel"
+
+kernel_oracle(
+    arms = [
+        arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),
+        arm("carry-alt-k4-16x16-T1024-s59245", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16-T64-s45259", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T256-s18771", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-dv128-s52396", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-dv32-s29602", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-q4-s63104", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1024-s26361", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T1792-s5695", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-256x256-T4096-s39032", params = {"chained": True}, owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("carry-cohort-k16-c64-256x256-T1024-s61237", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-cohort-k4-c64-256x256-T1024-s26362", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-concentrated-256x256-T1024-s24995", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16-T1024-s3777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16-T32-s38382", refuses = "whole 64-token row tiles"),
+        arm("carry-dense-16x16x16-T256-s59466", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-16x16x16x16-T256-s54980", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),
+        arm("carry-dense-256x256-T1024-s37409", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-256x256-T1024-sup0.5-s32062", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T256-sup0.25-s59002", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-deposit-16x16-T16-s5783", refuses = "whole 64-token row tiles"),
+        arm("carry-flip-256x256-T1536-s51937", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-onehot-16x16-T1024-s64903", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-read-k4-256x256-T1024-s48337", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-tied-k4-256x256-T1024-s35906", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-write-k4-256x256-T1024-s25398", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+    ],
+    data = [":oracle_pair"],
+    pair = "hardware.kernels.prefill.tests.oracle_pair:prefill",
+)

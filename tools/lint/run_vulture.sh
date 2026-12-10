@@ -36,7 +36,7 @@ set +e
 # gate it exists to test). `bazel/` is IN THE SCAN because its action scripts are CALLERS: the record, the arm
 # gate and the flags call the tools' gates and lists.
 out=$(vulture --exclude '*/tools/lint/fixtures/*' \
-       fsla/ tools/ tests/ measure/ bazel/ tools/lint/vulture_whitelist.py 2>&1)
+       fsla/ tools/ tests/ measure/ bazel/ csrc/ hardware/kernels/ tools/lint/vulture_whitelist.py 2>&1)
 status=$?
 set -e
 # vulture exits 0 with nothing found and 3 with dead code found; any other status is a run that did not happen (a missing

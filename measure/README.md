@@ -54,7 +54,7 @@ fact of the cell or the binary, never by its name; each entry runs in its bundle
 **A timing session** interleaves timing entries of fsla checkouts, and of other libraries, call by call under one
 stopwatch, a device action whose worker holds the card, at the card's own clocks, which it records
 (`fsla_devtools.timing.session`, `docs/guides/measurement.md`), and stores the raw
-ordered samples; whether a stored difference is a regression is `bazel run //:results -- verdict`.
+ordered samples; whether a stored difference is a regression is `bazel run //:checks.results -- verdict`.
 
 ```bash
 bazel build //measure:session_entmax

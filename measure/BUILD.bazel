@@ -12,6 +12,7 @@ as a bundle of this commit (fsla-devtools' `bundle` tag), so two commits time in
     bazel build //measure:store_oracle_tier                  # the oracle tier on a platform its needs route it to, recorded
 """
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load(
     "//bazel:defs.bzl",
     "device_session",
@@ -24,14 +25,14 @@ load(
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 
-#: the root package's hermetic check (`//:hermetic`) reads this package's targets whole
+#: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 #: the entries and the clock reader are also each kernel's own `:time` session's (csrc/fsla/src/<kernel>/BUILD.bazel)
 package(default_visibility = [
     "//:__pkg__",
     "//csrc/fsla/src:__subpackages__",
 ])
 
-#: the modules the unit tests import (`measure/` is on their path, tests/conftest.py), each its own file
+#: the modules the tests and the kernels' oracle pairs import (`measure/` is on their path, tests/conftest.py), each its own file
 exports_files(
     [
         "__init__.py",
@@ -42,7 +43,7 @@ exports_files(
         "provider.py",
         "subjects.py",
     ],
-    visibility = ["//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
+    visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
 )
 
 
@@ -168,4 +169,7 @@ results_store(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

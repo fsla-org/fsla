@@ -1,6 +1,7 @@
 """THE CONTRACT REGISTRY'S GRAPH TARGETS (docs/specs/platform/contract.md): the registry's files, and for each kernel the `Facts` header generated from the
 shared device table and the kernel's schema, its contract and the contract as the matchers' tools read it."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:arms.bzl", "CONTRACT_FAMILIES")
 load("//bazel:defs.bzl", "tree_part")
@@ -11,7 +12,10 @@ load(":contract.bzl", "contract_output")
 package(default_visibility = ["//visibility:public"])
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: every file of the registry: the shared table's schema and parts, each kernel's schema, parts and descriptors, the modules that expand them, and warpline's
 #: hardware facts (`@warpline//:facts_files`), which the device parts' architecture facts are read from (`registry.warpline_facts_dir`)

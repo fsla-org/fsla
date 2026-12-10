@@ -1,6 +1,7 @@
 """THE `src/common` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand units and its headers' self-check units (csrc/fsla/src.bzl),
 and the checks of its stamp and clock kernels (`:check`, `:lint`: bazel/checks.bzl)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_obligations")
@@ -103,4 +104,7 @@ kernel_checks(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

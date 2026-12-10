@@ -173,6 +173,16 @@ def entry_rounding(routes, state_ref):
     return num
 
 
+def in_truth(x: torch.Tensor, routes) -> torch.Tensor:
+    """A kernel's ``num`` ``[B, T, H, C]`` or ``den`` ``[B, T, H]`` in the recurrence's units, fp64: times each token's
+    reader factor, which the carry's and the intra's sums leave out (`fsla.ops.prefill`)."""
+    from fsla.ops.prefill import reader_factor
+
+    B, T, H = routes.batch, routes.tokens, routes.heads
+    r = reader_factor(routes).double().reshape(B, H, T).transpose(1, 2)
+    return x.double() * (r if x.dim() == 3 else r.unsqueeze(-1))
+
+
 def relative(actual, reference):
     scale = max(1e-30, float(reference.abs().max()))
     return float((actual.double() - reference.double()).abs().max()) / scale

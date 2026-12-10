@@ -3,7 +3,7 @@ id: structure/self-contained
 rule: The repository depends only on itself and named sibling repositories: no home paths, and the agent configuration is public and portable.
 applies-to:
   - "**"
-enforced-by: //:lint_standards (check_repo_portability, check_settings_come_from_the_dev_config), //:declarations (the tripwire's agent-file paths)
+enforced-by: //:lint_standards (check_repo_portability, check_settings_come_from_the_dev_config), //:checks.declarations (the tripwire's agent-file paths)
 ---
 ## Good
 

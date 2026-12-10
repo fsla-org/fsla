@@ -1,7 +1,9 @@
 """THE `src/decode` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
 header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -14,4 +16,85 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: DECODE'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, decode's pair (tests/oracle_pair.py) on each of the decode oracle's
+#: cells -- a step from a carried state, grouped steps, the permuted level order, a 64-step chain -- the readout's planted
+#: errors on three (the state's: tests/oracle/test_decode_vs_oracle.py); owed whole while the kernel is not built
+_NOT_BUILT = "the decode kernel is not built: its launch refuses every call by name"
+_NOT_BUILT_RAISES = "KernelNotBuilt: the decode kernel is not built"
+
+kernel_oracle(
+    arms = [
+        arm("decode-alt-k16-256x256-carried-h2-s7201", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("decode-alt-k16-256x256-dv32-carried-h2-s7201", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-dv48-carried-h2-s7201", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q2-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q2-dv32-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q4-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q4-dv32-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q8-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k16-256x256-q8-dv32-carried-h2-s7221", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k4-64x64-T64-carried-h2-s7241", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k4-64x64-carried-h2-s7202", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k4-64x64-dv32-carried-h2-s7202", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-alt-k4-64x64-dv48-carried-h2-s7202", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-dense-16x16-carried-h2-s7203", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-dense-16x16-dv32-carried-h2-s7203", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-dense-16x16-dv48-carried-h2-s7203", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.dense.k3-r.dense.dense-16x64-carried-o01-h2-s7206", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.dense.k3-r.dense.dense-16x64-dv32-carried-o01-h2-s7206", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.dense.k3-r.dense.dense-16x64-dv48-carried-o01-h2-s7206", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-16x16x16x16-carried-h2-s7205", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-16x16x16x16-dv32-carried-h2-s7205", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-16x16x16x16-dv48-carried-h2-s7205", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q2-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q2-dv32-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q4-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q4-dv32-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q8-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k3.dense-r.dense.k2.dense.k5-r.k3.dense.k2.dense-16x16x16x16-q8-dv32-carried-o1230-h2-s7222", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k4-r.dense.k3.dense-16x32x16-carried-h2-s7211", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k4-r.dense.k3.dense-16x32x16-dv32-carried-h2-s7211", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k2.dense.k4-r.dense.k3.dense-16x32x16-dv48-carried-h2-s7211", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.dense-r.dense.k5-16x64-carried-o10-h2-s7212", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-carried-h2-s7210", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-dv32-carried-h2-s7210", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-dv48-carried-h2-s7210", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q2-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q2-dv32-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q4-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q4-dv32-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q8-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k3.k5-r.k7.k2-64x64-q8-dv32-carried-o10-h2-s7225", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q2-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q2-dv32-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q4-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q4-dv32-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q8-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.dense.k4-r.k4.dense-64x64-q8-dv32-carried-o10-h2-s7223", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-carried-h2-s7207", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-dv32-carried-h2-s7207", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-dv48-carried-h2-s7207", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q2-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q2-dv32-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q4-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q4-dv32-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q8-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k4.dense-r.zero.zero-64x64-q8-dv32-carried-o10-h2-s7224", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k5-r.k40-256-carried-h2-s7209", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k5-r.k40-256-dv32-carried-h2-s7209", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.k5-r.k40-256-dv48-carried-h2-s7209", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.dense.k4-64x64-carried-o01-h2-s7208", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.dense.k4-64x64-dv32-carried-o01-h2-s7208", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.dense.k4-64x64-dv48-carried-o01-h2-s7208", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.zero.zero-16x16-carried-h2-s7204", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.zero.zero-16x16-dv32-carried-h2-s7204", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("decode-w.zero.zero-r.zero.zero-16x16-dv48-carried-h2-s7204", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+    ],
+    data = ["//csrc/fsla/src/decode/tests:oracle_pair"],
+    pair = "csrc.fsla.src.decode.tests.oracle_pair:decode",
+)

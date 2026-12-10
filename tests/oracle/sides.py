@@ -115,23 +115,18 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
 
 def carry_kernel(record: dict, **_params) -> dict:
     """THE CARRY on one carry cell, its ``num`` in the recurrence's units -- the left side of fsla's own
-    kernel-vs-oracle diff, the same call `test_carry_vs_oracle.py` makes."""
-    from tests.oracle.test_carry_vs_oracle import in_truth, run
+    kernel-vs-oracle diff, the call the carry's oracle pair makes (`csrc/fsla/src/carry/tests/oracle_pair.py`)."""
+    from csrc.fsla.src.carry.tests.oracle_pair import carry
 
-    routes, _values, num, _den, _entry, _exit = run(build_cell(record))
-    return {"num": in_truth(num, routes)}
+    return {"num": carry.subject(carry.prepare(build_cell(record), {}))["num"]}
 
 
 def carry_reference(record: dict, **_params) -> dict:
     """THE fp64 INTER TERM on the same cell: the right side of fsla's own kernel-vs-oracle diff."""
-    from measure.cells import realize
-    from measure.subjects import bundle_of
-    from tests.oracle.test_carry_vs_oracle import _state, ref
+    from csrc.fsla.src.carry.tests.oracle_pair import carry
 
-    spec = build_cell(record)
-    routes, values, _masks, _density = bundle_of(spec, realize(spec))
-    (num, _den, _state_at_exit), _cells = ref(routes, values, _state(spec, routes, values))
-    return {"num": num}
+    want, _cells = carry.reference(carry.prepare(build_cell(record), {}))
+    return {"num": want["num"]}
 
 
 __all__ = ["NO_GRAD", "carry_kernel", "carry_reference", "oracle", "producer"]

@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "65d67b96def5e753680c28857b4ba8df9a806ffc",
+    commit = "f6ca6e4173461ff1398be340d69a445b741fe1e6",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -24,7 +24,7 @@ git_override(
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
     module_name = "warpline",
-    commit = "eac379af92594da7eb65e46e9ba9d89caa657386",
+    commit = "b14e47f95a180c3359634a9c0fe91b65254421cb",
     remote = "https://github.com/fsla-org/warpline.git",
 )
 
@@ -80,7 +80,7 @@ environment.cells(
     #: the registry's code runs on rules_python's standard-library interpreter, a download by digest
     python = "@python_3_14_host//:python",
 )
-#: the doc references' tool (fsla-devtools' `fsla_devtools.docrefs`), which `//:docrefs` runs
+#: the doc references' tool (fsla-devtools' `fsla_devtools.docrefs`), which `//:checks.docrefs` runs
 environment.docrefs(name = "docrefs")
 
 #: THE HOST C++ TOOLCHAIN (docs/guides/build-graph.md#environment): PyTorch's own -- the gcc-toolset of its CUDA 13 manylinux_2_28

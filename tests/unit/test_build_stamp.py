@@ -10,8 +10,10 @@ have since moved. The only check that cannot be fooled is a fact the DEVICE prod
 out of a constant the compile put there.
 
 `csrc_build_stamp()` is that fact, and this file is what makes it mean something: the
-value the loaded fatbin returns must equal the content hash of `csrc/fsla/src` as this
-tree hashes it right now. A stamp nothing compares to the tree is a number, not a gate.
+value the loaded fatbin returns must equal the content hash of the kernels' sources as this
+tree holds them right now -- the files the build declares the units compile from, read from
+the list the stamp's build wrote beside its header (`//csrc/fsla:stamp_sources`), never
+found by a walk of the folder. A stamp nothing compares to the tree is a number, not a gate.
 
 The digest function is read from `tools/csrc_stamp.py` (the build's) BY PATH rather than imported from an
 installed package: the fact wanted here is a property of THIS repository, and a tool
@@ -31,6 +33,8 @@ from fsla.ops._ext import extension
 pytestmark = pytest.mark.cuda
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+#: the files the stamp digested, as the build wrote them beside its header
+SOURCES = REPO / "csrc" / "fsla" / "stamp" / "csrc_stamp.sources"
 
 
 def _stamp():
@@ -45,7 +49,7 @@ def _stamp():
 def test_the_device_stamp_is_this_trees_csrc_content_hash():
     stamp = _stamp()
     got = extension().csrc_build_stamp()
-    want = stamp.stamp(stamp.digest(REPO / "csrc" / "fsla" / "src"))
+    want = stamp.stamp(stamp.digest(stamp.listed(SOURCES), REPO))
     assert got == want, (
         f"the loaded fatbin reports the csrc stamp {got}, this tree hashes to {want}. "
         f"The binary was built from other sources than the ones being tested; rebuild "
@@ -60,7 +64,7 @@ def test_the_stamp_moves_when_the_sources_do():
     comparison this file makes rather than merely asserting the number that is there.
     """
     stamp = _stamp()
-    real = stamp.digest(REPO / "csrc" / "fsla" / "src")
+    real = stamp.digest(stamp.listed(SOURCES), REPO)
     perturbed = stamp.stamp("0" * 63 + "1")
     assert extension().csrc_build_stamp() != perturbed
     assert stamp.stamp(real) != perturbed

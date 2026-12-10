@@ -5,7 +5,7 @@ applies-to:
   - "MODULE.bazel"
   - "bazel/**"
   - "tools/hermetic.json"
-enforced-by: //:hermetic, //tests:host_toolchain, //tests:host_abi
+enforced-by: //:checks.hermetic, //tests:host_toolchain, //tests:host_abi
 ---
 ## Good
 

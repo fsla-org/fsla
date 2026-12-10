@@ -2,6 +2,7 @@
 targets run over their sources, the modes a person runs by hand, and each linter's self-test on its fixtures. The lints
 themselves live beside what they check: csrc/fsla's own, and the repo-wide checks in the root package."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:cuda.bzl", "cuda_unit")
@@ -24,7 +25,10 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: THE LINTERS' SELF-TESTS (docs/guides/tools/lint.md#fixtures): each lint fires on its own fixture's must-fire case
 #: and stays quiet on the rest -- the Python lints' own self-tests, and the unit lints' fixtures linted as units
@@ -210,7 +214,7 @@ cuda_unit(
     name = "primitives_census_sm_%s" % arch,
     size = "small",
     tags = ["lint"],
-    declare = "primitives_census.declarations.json",
+    declare = ["primitives_census.declarations.json"],
     manifests = [":primitives_census_manifest_sm_%s" % arch],
 ) for arch in BUILT_ARCHS]
 
@@ -237,4 +241,4 @@ cuda_unit(
 
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): each lint's
 #: self-test on its fixtures and the census, read as soon as each is made
-package_hermetic_test()
+package_hermetic_test(name = "hermetic")

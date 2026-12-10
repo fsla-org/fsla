@@ -1,6 +1,7 @@
 """THE EXTENSION'S UNITS: every hand-written unit under src/, each arm family's units for each built architecture
 (`bazel/arms.bzl`), the registration unit, the generated headers and the device stamp (docs/guides/build-graph.md#compile)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
@@ -12,6 +13,7 @@ load("//csrc/fsla/src/produce:arms.bzl", "PRODUCE_KEY")
 load("//csrc/fsla/src/intra:arms.bzl", "INTRA_KEY")
 load("//csrc/fsla/src/readout:arms.bzl", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
+load(":units.bzl", "HAND_UNITS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -62,12 +64,25 @@ fsla_headers(
     arm_families = [":%s_%s" % (family, part) for family in ARM_FAMILIES for part in ("selection", "table")],
 )
 
-#: the device stamp: the digest of every file under src/ but its markdown, as `tools/csrc_stamp.py` computes it
+#: THE KERNELS' SOURCES: the files the units compile from -- every hand unit (`csrc/fsla/units.bzl`'s `HAND_UNITS`) and
+#: every source directory's headers -- which the device stamp digests
+filegroup(
+    name = "stamped_sources",
+    srcs = ["//csrc/fsla/%s:%s" % (unit.rpartition("/")[0], unit.rpartition("/")[2]) for unit in HAND_UNITS] +
+           ["//csrc/fsla/src/%s:headers" % directory for directory in HEADER_DIRS],
+)
+
+#: the device stamp: the digest of the kernels' sources as `tools/csrc_stamp.py` computes it, and beside it the list of the
+#: files it digested, which a check recomputes from
 genrule(
     name = "stamp_header",
-    srcs = [":sources"],
-    outs = ["stamp/csrc_stamp.inc"],
-    cmd = "$(execpath @fsla_env//:python) $(execpath //tools:csrc_stamp.py) --src csrc/fsla/src --out $@",
+    srcs = [":stamped_sources"],
+    outs = [
+        "stamp/csrc_stamp.inc",
+        "stamp/csrc_stamp.sources",
+    ],
+    cmd = "$(execpath @fsla_env//:python) $(execpath //tools:csrc_stamp.py) --out $(location stamp/csrc_stamp.inc) " +
+          "--list $(location stamp/csrc_stamp.sources) $(locations :stamped_sources)",
     tools = [
         "//tools:csrc_stamp.py",
         "@fsla_env//:python",
@@ -75,9 +90,15 @@ genrule(
     ],
 )
 
+#: the list of the files the device stamp digested, for the check that recomputes it (`tests/unit/test_build_stamp.py`)
+filegroup(
+    name = "stamp_sources",
+    srcs = ["stamp/csrc_stamp.sources"],
+)
+
 cc_library(
     name = "stamp",
-    hdrs = [":stamp_header"],
+    hdrs = ["stamp/csrc_stamp.inc"],
     includes = ["stamp"],
 )
 
@@ -277,7 +298,10 @@ tool_test(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: the kernel tree's: this package's part and each directory of `src/`'s, for a check that reads the whole of it
 filegroup(
@@ -349,4 +373,4 @@ unit_lint_test(
 
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): its lints,
 #: each read as soon as it is made
-package_hermetic_test()
+package_hermetic_test(name = "hermetic")

@@ -14,8 +14,10 @@ construction and the inputs come from the cell's draw, which never moves with ho
 from __future__ import annotations
 
 
-def routing(cell):
-    """The cell's routing as an `fsla.Routing`: each entry its activation (`softmax`, `entmax<alpha>`, `tied`)."""
+def routing(cell, *, bias: bool = False):
+    """The cell's routing as an `fsla.Routing`: each entry its activation (`softmax`, `entmax<alpha>`, `tied`), and a
+    learned projection bias where ``bias`` (reserved: the producer's oracle pair, csrc/fsla/src/produce/tests, builds its
+    layer with one)."""
     from fsla_devtools.cells.form import entry
 
     from fsla import Routing, entmax, softmax, tied
@@ -26,7 +28,7 @@ def routing(cell):
 
     r = cell.routing
     return Routing(topology=r.topology, write=tuple(map(activation, r.write)),
-                   read=tuple(tuple(map(activation, head)) for head in r.read))
+                   read=tuple(tuple(map(activation, head)) for head in r.read), bias=bias)
 
 
 class Fixture(dict):
