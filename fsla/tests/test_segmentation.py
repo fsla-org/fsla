@@ -245,7 +245,7 @@ def test_a_steps_operand_bytes_are_the_bytes_of_the_tensors_a_producer_makes(spa
     """THE TIE TO WHAT IS ALLOCATED, on the host: PyTorch allocates a step's inputs from the producer's formats, so the
     planner's figure for them is checked against a real bundle's tensors -- rows, scales, masks, values -- and the context
     the layer hands a handle against that bundle (a mask is present exactly where the context says a side can hold one)."""
-    from conftest import reference_produce
+    from tests.conftest import reference_produce
 
     torch.manual_seed(0)
     seen: list[SegmentContext] = []
@@ -319,7 +319,7 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
     """THE WEIGHTS' SLICING: a head block's producer call, on its sequences with its heads' rows of ``route_W``,
     ``route_bias``, ``gain_bias`` and ``v_W``, is the whole-heads produce's block, routes, values and masks alike (the
     reference producer, in fp64; the raw values to the GEMM's rounding)."""
-    from conftest import reference_produce
+    from tests.conftest import reference_produce
 
     for group in (1, 2):
         routing = _routing(("write", "read"), (16, 32), bias=True) if group == 1 else fsla.Routing(

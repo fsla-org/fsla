@@ -276,7 +276,7 @@ sequence drops its buffers), the refusal of a second scratch for one state, and 
 state that raises on any attribute read). The step's capture property (no host read of a device value, no allocation a step) is stated in
 [`docs/specs/interface/engine.md`](../specs/interface/engine.md).
 
-**`tests/unit/test_facts_rules.py`** holds the RULE layer: every rule fed plain values and asserted on its
+**`fsla/engine/tests/test_facts_rules.py`** holds the RULE layer: every rule fed plain values and asserted on its
 decision. The
 run table is derived over all eight liveness bytes against every row of
 [`docs/specs/interface/engine.md`](../specs/interface/engine.md), whose row lines are matched against the

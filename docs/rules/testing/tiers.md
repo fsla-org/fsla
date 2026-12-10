@@ -7,6 +7,8 @@ applies-to:
   - "csrc/fsla/src/*/tests/**"
   - "hardware/kernels/*/tests/**"
   - "hardware/tests/**"
+  - "fsla/**/tests/**"
+  - "fsla/tests/**"
   - "measure/tests/**"
 enforced-by: //:lint_standards (check_tests_tier_directories)
 ---
@@ -14,10 +16,10 @@ A check that does not run the code under test is a lint and lives in tools/lint/
 `tests/` subfolder, a BUILD file of its own beside them: a kernel's oracle pair is `csrc/fsla/src/<kernel>/tests/oracle_pair.py`,
 its arms declared in the kernel's BUILD file (`kernel_oracle`); the prefill op, several kernels and no kernel directory,
 keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/`). Its unit tests are there too (`csrc/fsla/src/carry/tests/test_carry_fold.py`,
-`hardware/tests/test_hardware_registry.py`, `measure/tests/test_bench_provider.py`), each file's targets in that BUILD file through
+`fsla/routing/tests/test_routing_types.py`, `hardware/tests/test_hardware_registry.py`, `measure/tests/test_bench_provider.py`), each file's targets in that BUILD file through
 `tests/tier.bzl`'s `cpu_test` and `device_test`, which take the file from the package they are called in. `tests/unit/` holds the unit tests
-that cross packages or test the repository's own machinery (the build graph, the lints, the registry as a whole, the Python package
-`fsla`, whose BUILD files are generated over every module under it). `tests/oracle/` is the oracle's shared library: the tolerances, the references and the reference's own checks; `tests/integration/` holds what crosses packages.
+that cross packages or test the repository's own machinery (the build graph, the lints, the registry as a whole). The Python package `fsla` and its
+subpackages keep theirs in `fsla/tests/`, `fsla/ops/tests/`, `fsla/engine/tests/` and `fsla/routing/tests/`. `tests/oracle/` is the oracle's shared library: the tolerances, the references and the reference's own checks; `tests/integration/` holds what crosses packages.
 No Python under `csrc/` or `hardware/kernels/` sits outside a `tests/` subfolder.
 
 Blake (2026-12-09), on one executor with each kernel's pair beside that kernel and tests/oracle/ reduced to a small shared

@@ -19,11 +19,11 @@ import pathlib
 
 import pytest
 import torch
-from conftest import build_layer
 
 import fsla
 from fsla.engine.rules import envelope
 from fsla.interface import BackwardNotImplemented, requires_backward
+from tests.conftest import build_layer
 
 # --- the predicate -----------------------------------------------------------
 
@@ -142,6 +142,9 @@ def test_no_public_name_in_the_package_says_v3():
     real proper nouns and not spellings of any function."""
     offenders = []
     for path in sorted(pathlib.Path(fsla.__path__[0]).rglob("*.py")):
+        #: a package's own `tests/` folder holds tests, no module of the package
+        if "tests" in path.relative_to(fsla.__path__[0]).parts[:-1]:
+            continue
         tree = ast.parse(path.read_text())
         names = []
         for node in tree.body:

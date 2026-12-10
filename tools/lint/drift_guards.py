@@ -77,10 +77,21 @@ def cuda_files() -> list[Path]:
     return _walk(CSRC, (".cu", ".cuh", ".cpp", ".h"))
 
 
+def _is_package_test(path: Path, root: Path) -> bool:
+    """`path` is in a `tests/` folder under `root`: a package's own tests (docs/rules/testing/tiers.md), no product code."""
+    return "tests" in path.relative_to(root).parts[:-1]
+
+
 def python_files(roots=(PYPKG, TESTS)) -> list[Path]:
     out: list[Path] = []
     for r in roots:
-        out += _walk(r, (".py",))
+        found = _walk(r, (".py",))
+        if r == PYPKG:
+            out += [p for p in found if not _is_package_test(p, r)]
+            if TESTS in roots:
+                out += [p for p in found if _is_package_test(p, r)]
+        else:
+            out += found
     return out
 
 
