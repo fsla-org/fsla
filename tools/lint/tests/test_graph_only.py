@@ -7,7 +7,7 @@ import pytest
 from fsla_devtools import graph_policy
 from fsla_devtools.hooks import graph_only
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 REDIRECTS = graph_policy.load(ROOT / "tools" / "lint" / "graph_only.json").redirects
 
 

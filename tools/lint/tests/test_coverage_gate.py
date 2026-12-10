@@ -9,7 +9,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "lint"))
 
@@ -25,7 +25,7 @@ def test_an_undeclared_kernel_is_a_finding(monkeypatch):
 
 
 def test_a_test_node_that_is_gone_does_not_resolve():
-    here = "tests/unit/test_coverage_gate.py"
+    here = "tools/lint/tests/test_coverage_gate.py"
     assert coverage.test_node_exists(f"{here}::test_a_test_node_that_is_gone_does_not_resolve[param]")
     assert not coverage.test_node_exists(f"{here}::test_that_was_renamed")
     assert not coverage.test_node_exists("tests/unit/no_such_file.py")
@@ -145,7 +145,7 @@ def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding():
 
 
 def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
-    here = "tests/unit/test_coverage_gate.py"
+    here = "tools/lint/tests/test_coverage_gate.py"
     assert coverage._check("k", "unit", here, "at") == []
     assert coverage._check("k", "unit", "tests/oracle/test_oracle_masks.py", "at") != []   # an oracle test is no unit test
     assert coverage._check("k", "integration", here, "at") != []  # a unit test is no integration test
@@ -164,7 +164,7 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
 
 
 def test_an_oracle_test_over_a_hand_list_is_a_finding_and_the_corners_derivation_is_not():
-    here = "tests/unit/test_coverage_gate.py"
+    here = "tools/lint/tests/test_coverage_gate.py"
     assert coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "prefill")
     assert not coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "decode")  # another op's corners
     assert not coverage.takes_corners(here, "prefill")  # a module that names the derivation is not one that imports it

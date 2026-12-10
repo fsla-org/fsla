@@ -38,18 +38,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_arm_units_generated",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools/lint:lint_standards.py",
-        "//tools:tracked",
-    ],
-)
-
-cpu_test(
     name = "test_closed_world_arch_gate",
     data = [
         #: the conftest reads the not-built refusal (`fsla.ops._ext.KernelNotBuilt`) for the file's owed device row
@@ -61,34 +49,6 @@ cpu_test(
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],
-)
-
-cpu_test(
-    name = "test_coverage_gate",
-    data = [
-        "//tests:tier.bzl",
-        "//tests/unit:test_files",
-        "//tests/integration:files",
-        "//tests/oracle:files",
-        "//:BUILD.bazel",
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//csrc/fsla/src/carry:BUILD.bazel",
-        "//csrc/fsla/src/carry_plan:BUILD.bazel",
-        "//csrc/fsla/src/common:BUILD.bazel",
-        "//csrc/fsla/src/carry_plan/tests:test_carry_plan.py",
-        "//csrc/fsla/src/carry_plan/tests:test_carry_plan_stamps.py",
-        "//csrc/fsla/src/common/tests:test_state_page_layout.py",
-        "//csrc/fsla/src/carry/tests:test_carry_supply.py",
-        "//tests:conftest.py",
-        "//csrc/fsla/src/decode/tests:test_decode_vs_oracle.py",
-        "//tests/oracle:tolerances.py",
-        "//bazel:measurements.bzl",
-        "//tools/lint:coverage.py",
-        "//tools:kernels.py",
-        "//tools:tracked",
-    ],
-    repos = HOST_TOOLCHAIN,
 )
 
 cpu_test(
@@ -130,30 +90,6 @@ cpu_test(
         "//tests/oracle:tolerances.py",
     ],
     repos = DEVTOOLS_PINS,
-)
-
-cpu_test(
-    name = "test_drift_facts_rules",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:sources",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools/lint:facts_in_template.py",
-        "//tools/lint:fixtures/drift_facts_bad.cuh",
-        "//tools/lint:fixtures/drift_facts_ok.cuh",
-        "//tools:tracked",
-    ],
-)
-
-cpu_test(
-    name = "test_graph_only",
-    data = [
-        "//:pyproject.toml",
-        "//tools/lint:graph_only.json",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
 )
 
 cpu_test(

@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "lint"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "lint"))
 import lint_standards  # noqa: E402
 
 KERNEL = """template <class Bt, bool LO>

@@ -33,8 +33,8 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "hardware/registry.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "measure"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_drift_facts_rules.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_graph_only.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/tests/test_drift_facts_rules.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/tests/test_graph_only.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint"}

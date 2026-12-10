@@ -6,7 +6,7 @@ load("//tests:tier.bzl", "dir_device_test")
 
 package(default_visibility = ["//tests:__pkg__"])
 
-#: every file of the directory: the tests and the modules they share, read by the tests that name them (`tests/unit/test_coverage_gate.py`)
+#: every file of the directory: the tests and the modules they share, read by the tests that name them (`tools/lint/tests/test_coverage_gate.py`)
 filegroup(
     name = "files",
     srcs = glob(["*.py"]),

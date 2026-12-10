@@ -80,31 +80,31 @@
    "count": 1
   },
   {
-   "path": "tests/unit/test_graph_only.py",
+   "path": "tools/lint/tests/test_graph_only.py",
    "message": "SASS text is read here (its offsets, its opcodes, `-sass`): that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "63cf8390e232fd66",
    "count": 1
   },
   {
-   "path": "tests/unit/test_graph_only.py",
+   "path": "tools/lint/tests/test_graph_only.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "63cf8390e232fd66",
    "count": 1
   },
   {
-   "path": "tests/unit/test_graph_only.py",
+   "path": "tools/lint/tests/test_graph_only.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "8ed7e6e96e40fd73",
    "count": 1
   },
   {
-   "path": "tests/unit/test_graph_only.py",
+   "path": "tools/lint/tests/test_graph_only.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "a0004beb18b85635",
    "count": 1
   },
   {
-   "path": "tests/unit/test_graph_only.py",
+   "path": "tools/lint/tests/test_graph_only.py",
    "message": "a disassembler or profiler (cuobjdump, nvdisasm, ncu) is run or read here: that job is warpline's (docs/rules/structure/ownership.md)",
    "line_sha256": "aa0456e8c31c9d2e",
    "count": 1
