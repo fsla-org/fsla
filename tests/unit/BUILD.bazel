@@ -17,32 +17,6 @@ filegroup(
 )
 
 cpu_test(
-    name = "test_api_contract",
-    data = [
-        "//fsla/engine:core",
-        "//fsla/engine:decode_step",
-        "//fsla/engine:prefill_call",
-        "//fsla/ops:_ext",
-        "//fsla/ops:naive",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:factors",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:interface",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_api_registration",
     data = [
         "//:pyproject.toml",
@@ -226,24 +200,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_gain_surface",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_graph_only",
     data = [
         "//:pyproject.toml",
@@ -264,35 +220,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_inference_copy",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_inference_copy",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_interface",
-    data = [
-        "//fsla:package",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_kernel_list",
     data = [
         "//:pyproject.toml",
@@ -302,26 +229,6 @@ cpu_test(
         "//tools:kernels.py",
     ],
     repos = HOST_TOOLCHAIN,
-)
-
-cpu_test(
-    name = "test_l2_grain",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:l2_grain",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
 )
 
 cpu_test(
@@ -418,88 +325,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_segmentation",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//fsla:segmentation",
-        "//:pyproject.toml",
-        "//csrc/fsla:plan_tool",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_state_contract",
-    data = [
-        "//fsla/engine/facts:init",
-        "//fsla/engine/facts:planes",
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_state_interface",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_state_view",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_stored_vjp",
     data = [
         "//fsla/ops:_ext",
@@ -593,35 +418,6 @@ device_test(
         "//fsla/routing:projection",
         "//fsla/routing:side_gain",
         "//fsla:layer",
-    ],
-)
-
-device_test(
-    name = "test_segmentation_device",
-    file = "test_segmentation",
-    data = [
-        "//:library",
-        "//fsla/ops:_ext",
-        "//fsla/ops:window",
-        "//fsla:init",
-        "//fsla:layer",
-        "//fsla:segmentation",
-        "//tests:conftest.py",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//warpline:_pricing.so",
-        "@warpline//:shared",
-        "//tests:warpline_checker",
-        "@warpline//:recorder",
-        "//tests:structure_switch_probe",
-        "//csrc/fsla:plan_tool",
-        "//fsla/routing:core",
-        "//fsla/routing:producer",
-        "//tests/oracle:tolerances.py",
-        "//fsla/ops:produce",
-        "//fsla/routing:decay",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
     ],
 )
 

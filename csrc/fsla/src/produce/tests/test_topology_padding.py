@@ -52,7 +52,7 @@ def _topology(widths):
 
 
 def test_topology_widths_stays_logical_forever():
-    """`Topology.widths` is the API surface (`tests/unit/test_api_contract.py`'s
+    """`Topology.widths` is the API surface (`fsla/tests/test_api_contract.py`'s
     pinned shape/view contract): padding never touches it."""
     topology = _topology((31, 45))
     assert topology.widths == (31, 45)
