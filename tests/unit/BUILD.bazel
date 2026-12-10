@@ -1721,7 +1721,8 @@ device_test(
     data = [
         "//:library",
         "//fsla/ops:_ext",
-        "//csrc/fsla:sources",
+        "//csrc/fsla:stamp_sources",
+        "//csrc/fsla:stamped_sources",
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",

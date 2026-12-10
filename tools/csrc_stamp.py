@@ -1,7 +1,9 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE CSRC CONTENT HASH AND ITS DEVICE STAMP: the digest of the kernel sources, and the generated header that compiles
-it into the binary as a device constant, so a binary proves which sources it was built from.
+"""THE CSRC CONTENT HASH AND ITS DEVICE STAMP: the digest of the kernels' sources -- the files the build declares the units
+compile from, handed over as a list, never found by a walk -- and the generated header that compiles it into the binary
+as a device constant, so a binary proves which sources it was built from. The list it digested is written beside the
+header, and a check recomputes from that list.
 
 The build writes the header before it compiles anything, from these functions, so the stamp a gate assembles is the
 stamp the build assembles. A generated header rather than a define: a
@@ -15,21 +17,24 @@ import argparse
 import hashlib
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "csrc" / "fsla" / "src"
 #: 60 bits of the digest: the stamp entries return `int64_t`, and a constant folded with other facts leaves room to be
 #: folded
 BITS = 60
 
 
-def digest(src: Path = SRC) -> str:
-    """The digest of every file under `src` but its markdown, its BUILD files and its Python (a kernel's oracle pair, test
-    code that is never compiled in), paths and contents: a renamed file moves it."""
+def digest(sources: list[str], root: Path = Path(".")) -> str:
+    """The digest of ``sources``, the files the build declares as the kernels' sources (paths under ``root``, the
+    repository's), each its path and its contents in the paths' order: a renamed file moves it."""
     h = hashlib.sha256()
-    for path in sorted(src.rglob("*")):
-        if path.is_file() and path.suffix not in (".md", ".py") and path.name != "BUILD.bazel":
-            h.update(str(path.relative_to(src)).encode())
-            h.update(path.read_bytes())
+    for source in sorted(sources):
+        h.update(source.encode())
+        h.update((root / source).read_bytes())
     return h.hexdigest()
+
+
+def listed(path: Path) -> list[str]:
+    """The sources a stamp was made from: the list the build wrote beside its header, a path a line."""
+    return [line for line in path.read_text().splitlines() if line]
 
 
 def stamp(d: str) -> int:
@@ -43,16 +48,19 @@ def header(d: str) -> str:
             f"// THE CSRC CONTENT HASH, as a device constant. Written by the build before it compiles;\n"
             f"// never checked in.\n"
             f"// See docs/guides/census.md#the-device-stamp-keys-on-the-csrc-content-hash.\n"
-            f"// sha256(csrc/fsla/src) = {d}\n"
+            f"// sha256 of the kernels' sources (the list beside this header) = {d}\n"
             f"#define FSLA_CSRC_STAMP {stamp(d)}LL\n")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--src", type=Path, required=True, help="the kernel sources' root (csrc/fsla/src)")
     ap.add_argument("--out", type=Path, required=True, help="the header to write")
+    ap.add_argument("--list", type=Path, required=True, help="the list of the sources digested to write, a path a line")
+    ap.add_argument("sources", nargs="+", help="the kernels' sources, as the build declares them (repository paths)")
     a = ap.parse_args()
-    a.out.write_text(header(digest(a.src)))
+    sources = sorted(a.sources)
+    a.list.write_text("".join(f"{source}\n" for source in sources))
+    a.out.write_text(header(digest(sources)))
     return 0
 
 

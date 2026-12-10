@@ -145,7 +145,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   collision (`bazel/defs.bzl`'s `include_root`).
 - THE GENERATED HEADERS are actions over their generators: the arm families' selection headers and Python tables
   (`bazel/arms.bzl`, [below](#arms)), the carried builds (`fsla_headers`, `bazel/headers.py`, from the settings) and the
-  device stamp (`tools/csrc_stamp.py` over every file under `csrc/fsla/src` but its markdown, its directories' BUILD files and its Python: a kernel's oracle pair, which is never compiled in). Only `build_stamp.cu`'s unit reads the stamp
+  device stamp (`tools/csrc_stamp.py` over the files the units compile from, `//csrc/fsla:stamped_sources`, handed as a list). Only `build_stamp.cu`'s unit reads the stamp
   and depends on it (`stamp_unit`): a digest of every source, as any unit's input it would recompile every unit on
   any edit.
 - THE UNIT LIST: every `.cu` under `csrc/fsla/src` is a hand unit, each directory's own target (`//csrc/fsla/src/common:units`; a built
