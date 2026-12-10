@@ -1,10 +1,10 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE ORACLE TIER AS AN INSTRUMENT (`//measure:oracle_tier`, recorded by `bazel build //measure:store_oracle_tier`): what the
-kernels' oracle batches (`:oracle.batch<i>` of each kernel, fsla-devtools' `comparison`) recorded, one result file an arm, read on
-a CPU -- how many arms ran, WHICH ended without an outcome or whose comparison failed or raised (a stored fact, not a number
-re-derived by hand; whether the failure was the arm's expected one is the arm's test's), every per-slot comparison's margins (so
-the clauses' headroom is on the record) and the worst margin per slot.
+kernels' oracle batches (`:oracle.batch<i>` of each kernel, fsla-devtools' `comparison`) recorded, one result file an arm,
+read on a CPU -- how many arms ran, WHICH ended without an outcome or whose comparison failed or raised (a stored fact, not
+a number re-derived by hand; whether the failure was the arm's expected one is the arm's test's), every per-slot comparison's
+margins (so the clauses' headroom is on the record) and the worst margin per slot.
 
     python measure/oracle_tier.py --json tier.json      # in the instrument's tree (fsla_devtools.instrument)
 
@@ -32,7 +32,8 @@ def arm_failures(arm: str, result: dict) -> list[dict]:
     out = result["outcome"]
     found = []
     if out["error"] is not None:
-        found.append({"arm": arm, "verdict": "error", "message": portable(f"{out['error']['type']}: {out['error']['message']}"[:300], ROOT)})
+        text = f"{out['error']['type']}: {out['error']['message']}"
+        found.append({"arm": arm, "verdict": "error", "message": portable(text[:300], ROOT)})
     for slot in out["slots"] or []:
         if slot["message"]:
             found.append({"arm": arm, "verdict": f"slot {slot['slot']}", "message": portable(slot["message"][:300], ROOT)})
