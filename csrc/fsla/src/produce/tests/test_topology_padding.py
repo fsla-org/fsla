@@ -3,22 +3,19 @@
 """PADDING AT THE PRODUCER: the descriptor's logical-vs-padded split.
 
 No CUDA/GPU anywhere in this file: `fsla.routing.topology.padded_level_width` and
-`Topology.padded_widths`/`.padded()` are pure Python/dataclass derivations, and
-`fsla.ops.padding`'s helpers are plain `torch` tensor ops that run identically on
-CPU. `tests/integration/test_padding_seam.py` is the fp64 oracle's half, `csrc/fsla/src/carry/tests/test_carry_contract.py` the
-kernel boundary's.
+`Topology.padded_widths`/`.padded()`, the one derivation of the aligned widths the producer writes, are pure
+Python/dataclass derivations. `tests/integration/test_padding_seam.py` is the fp64 oracle's half,
+`csrc/fsla/src/carry/tests/test_carry_contract.py` the kernel boundary's.
 
 Symbols, each at first use: `b_l` a level's LOGICAL width (any int the caller
-authored); `B_l` its PADDED, kernel-facing width (the next power of two at or above
-16); `d_v` the caller's logical value width; `DV` an op's padded, shipped one.
+authored); `B_l` its ALIGNED, kernel-facing width (the next power of two at or above
+16).
 """
 
 from __future__ import annotations
 
 import pytest
-import torch
 
-from fsla.ops.padding import PaddedShape, pad_routes, pad_v, padded_value_width, slice_y
 from fsla.routing.topology import PADDED_LEVEL_FLOOR, padded_level_width
 from fsla.routing.types import Topology, entmax, softmax, tied
 
@@ -85,59 +82,3 @@ def test_topology_padded_returns_an_equivalent_topology_at_the_padded_widths():
 def test_topology_padded_is_idempotent_on_an_already_padded_topology():
     topology = _topology((256, 256))
     assert topology.padded().widths == topology.widths
-
-
-# -- fsla.ops.padding: the op-level translator ---------------------------------------
-
-def test_padded_shape_of_derives_every_field_from_widths_and_d_v():
-    shape = PaddedShape.of((31, 45), 48, shipped_dv=(32, 64, 128))
-    assert shape == PaddedShape(widths=(31, 45), padded_widths=(32, 64), d_v=48, DV=64)
-    assert not shape.is_padded
-
-
-def test_padded_shape_is_padded_when_nothing_needs_padding():
-    shape = PaddedShape.of((32, 64), 64, shipped_dv=(32, 64, 128))
-    assert shape.is_padded
-
-
-def test_padded_value_width_picks_the_smallest_shipped_width_at_or_above_d_v():
-    assert padded_value_width(1, shipped=(32, 64, 128)) == 32
-    assert padded_value_width(32, shipped=(32, 64, 128)) == 32
-    assert padded_value_width(33, shipped=(32, 64, 128)) == 64
-    assert padded_value_width(128, shipped=(32, 64, 128)) == 128
-
-
-def test_padded_value_width_refuses_past_the_largest_shipped_width():
-    with pytest.raises(ValueError, match="exceeds every shipped"):
-        padded_value_width(129, shipped=(32, 64, 128))
-
-
-def test_pad_routes_pads_each_level_to_its_own_padded_width_with_exact_zero():
-    levels = (torch.rand(2, 3, 4, 31, dtype=torch.float64),
-              torch.rand(2, 3, 4, 45, dtype=torch.float64))
-    padded = pad_routes(levels, (32, 64))
-    assert padded[0].shape[-1] == 32 and padded[1].shape[-1] == 64
-    assert torch.equal(padded[0][..., :31], levels[0])
-    assert torch.equal(padded[1][..., :45], levels[1])
-    assert (padded[0][..., 31:] == 0).all()
-    assert (padded[1][..., 45:] == 0).all()
-
-
-def test_pad_routes_is_a_no_op_when_a_level_is_already_at_its_padded_width():
-    level = torch.rand(2, 3, 4, 32, dtype=torch.float64)
-    (padded,) = pad_routes((level,), (32,))
-    assert padded is level
-
-
-def test_pad_v_and_slice_y_round_trip_exactly():
-    v = torch.randn(2, 3, 4, 48, dtype=torch.float64)
-    padded = pad_v(v, 64)
-    assert padded.shape[-1] == 64
-    assert torch.equal(padded[..., :48], v)
-    assert (padded[..., 48:] == 0).all()
-    assert torch.equal(slice_y(padded, 48), v)
-
-
-def test_pad_refuses_to_pad_downward():
-    with pytest.raises(ValueError, match="only ever widens"):
-        pad_v(torch.zeros(2, 64), 48)

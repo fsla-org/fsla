@@ -2,7 +2,6 @@
 id: interface/two-contracts
 spec: The API accepts any shape; the level widths are padded once, by the producer, and the value width never is -- every interface carries the caller's d_v, and a kernel pads only inside its CTA.
 applies-to:
-  - "fsla/ops/padding.py"
   - "fsla/ops/prefill.py"
   - "fsla/ops/decode.py"
   - "csrc/fsla/fsla_api.cpp"
@@ -34,8 +33,9 @@ channels made by zero rows of the value projection in the same GEMM, no copy of 
 `op_d_v`; the output projection's weight is read padded per head with zero columns to `op_d_v` (a cached no-grad copy at inference,
 built in the graph in training: gradients reach only the real columns), so the op's `y` feeds it as it stands, no copy.
 
-API tests prove a padded level width bit-identical to the same shape declared natively
-(`tests/integration/test_padding_seam.py`); kernel-boundary tests call the launch surface with an unpadded level width and a
+The producer's own tests prove its padding (`tests/integration/test_padding_seam.py`): the oracle over its aligned data
+equals the oracle at the logical widths, a level solved at its logical width and written zero-padded is the ruled `-inf`-logit
+pad, and the density counts the aligned width; kernel-boundary tests call the launch surface with an unpadded level width and a
 value width off the piece and assert the refusal (`csrc/fsla/src/carry/tests/test_carry_contract.py`), and a call not of whole 64-token
 tiles is refused by the carry's `refuses` arms.
 

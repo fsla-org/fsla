@@ -2,7 +2,6 @@
 id: interface/strict-kernel-boundary
 rule: The API pads; a kernel accepts only its descriptor's strict shape and refuses the rest, and tests prove both boundaries.
 applies-to:
-  - "fsla/ops/padding.py"
   - "csrc/fsla/fsla_api.cpp"
   - "tests/**"
 enforced-by: review: whether a kernel entry takes a logical width is read at the change

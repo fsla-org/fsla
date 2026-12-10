@@ -158,7 +158,6 @@ cpu_test(
     name = "test_topology_padding",
     data = [
         "//fsla/ops:_ext",
-        "//fsla/ops:padding",
         "//fsla/ops:produce",
         "//fsla/routing:core",
         "//fsla/routing:decay",
