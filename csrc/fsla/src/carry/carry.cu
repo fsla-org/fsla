@@ -143,6 +143,8 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
       masks, slots, widths, each, tokens, inner, launch.dv, -1, density, workspace, d, !planned);
 
   a.values = static_cast<const std::uint16_t*>(values.data_ptr());
+  a.num = static_cast<float*>(num.data_ptr());
+  a.den = static_cast<float*>(den.data_ptr());
   a.workspace = static_cast<const std::uint8_t*>(workspace.data_ptr());
   for (int s = 0; s < plan::kPlanLevelSides; ++s) a.region[s] = layout.region[s];
   a.tokens = tokens;

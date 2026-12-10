@@ -17,9 +17,9 @@ fold's by the write side's, the readout's by the read side's, and the image a fo
 <a id="launch-shape"></a>THE LAUNCH SHAPE: one CTA a multiprocessor, a CTA a (box, slice of the head's channels, batch-head: [channel share](carry-carve.md#channel-share)), its registers the multiprocessor's whole file:
 two FOLD warpgroups each holding half the box's fp32 state in its accumulators for the call; one READOUT warpgroup over
 both halves' images; a light SUPPLY of four warps ([supply](carry-supply.md)). A warpgroup's registers are set once, at
-its role's head: <a id="register-split"></a>184 a thread for each fold, 80 for the readout and 64 for the supply at the
-64-channel share; at the 32-channel share 192, 64 and 64 (the readout's sums half as many, a fold's den twice: its
-blocks), adjustable if needed, the folds' accumulators set aside before anything else of a fold is
+its role's head: <a id="register-split"></a>184 a thread for each fold, 80 for the readout and 64 for the supply at either
+channel share (at 32 channels the readout's sums are half as many and a fold's den's twice, its blocks': the readout's line is its
+set-up's and its factors' at three and four levels, the same at both shares), adjustable if needed, the folds' accumulators set aside before anything else of a fold is
 written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET A
 PHASE, a thread's peak live against its role's line, the line being the split: a FOLD holds the box's state for the call
 (128 accumulators, and the den's: its step's 4 a block at the 64-channel share, 16, and a row's sum's 2 a block at 32, 16), two A
@@ -27,8 +27,7 @@ fragments (8), its own places for the call (4: its line of a step's batch load, 
 and where it loads its step's four), its two rows' leaf bits (2), the slot's control (about 12) and the expansion's temporaries; its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a thread's own fragment of the row
 straight between the state's plane and its accumulators, a loop of one trip the compiler cannot see through, so a row's words are
 accumulators (or stored) before the next row's are formed ([a block bounds the schedule](../../guides/ilp.md#a-block-bounds-the-schedule)) --
-a row's two plane addresses its only ones, and the call's and the warp's facts the warp's across both. The READOUT holds a block's sums (16 or 32, the den
-step's 4), a tile's facts (its levels' bytes and shapes two levels a word), two A fragments and the expansion's pairs. The
+a row's two plane addresses its only ones, and the call's and the warp's facts the warp's across both. The READOUT's is stated with its graph ([readout](carry-readout.md#readout-graph)). The
 SUPPLY holds its ring's counts and words, its form's step a constant (a uniform switch on the folds' share) and the
 batch's products formed at a slot's close. No shipped arm keeps a spill or a stack frame
 (`//:ratchet_gate_gaps`' `shipped_arm_keeps_local_memory`); an arm that cannot yet is declared beside the kernel with the
@@ -102,11 +101,14 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | tenant | writer | reader | size |
 |---|---|---|---|
 | the barriers | the entry | every role | a full and an empty edge a slot, a posted edge a fold ring's slot ([value loader](carry-supply.md#value-loader)), and the image's ready and read edges ([publish](#image-publish)) |
-| the image | the folds | the readout | a run a 16 leaves of the leaf budget at the channel share ([layout](#image-layout)): its den's piece in each row: 32 runs of 2,432 bytes at the 64-channel share (77,824), 64 of 1,408 at 32 (90,112) |
+| the image | the folds | the readout | a run a 16 leaves of the leaf budget at the channel share ([layout](#image-layout)): its den's piece in each row: 32 runs of 2,432 bytes at the 64-channel share (77,824), 64 of 1,408 at 32 (90,112), and a guard each side (a narrow read tile's steps read past its run: [graph](carry-readout.md#readout-graph)) |
 | the image's places | a fold warp, once a call | the same warp | a table a fold warp, a block's place and its 16 accumulator rows' ([publish](#image-publish)): 768 bytes |
+| the readout's places | a readout warp, once a call | the same warp | a table a readout warp: a K-step's place from its tile's first (128 words), a tile's place and first digits (64 rows of 8 bytes), and its three words of four for the call -- the tile's shape a level, its ring's places, its output's line ([graph](carry-readout.md#readout-graph)): 1,072 bytes a warp, 4,288 |
+| the readers' factors | a readout warp | the same warp | a table a readout warp, two combinations' 16 readers' factors in fp32 ([graph](carry-readout.md#readout-graph)): 512 bytes |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion-form)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([graph](#fold-graph)): 1,024 bytes |
+| the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](../../guides/registers.md)): 288 bytes a warp, 2,304 |
 | the den's ones | the entry | the folds' den steps | a block of bf16 ones, the den step's B ([den](carry-readout.md#den)): 512 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
 
@@ -169,8 +171,8 @@ units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, 
 - A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch
   level's byte times its token's factor by one fused multiply-add (one rounding), the factor its scales' product (`D - 1`
   roundings) times the digits' unit (itself rounded once: two more) times its other levels' bytes (two as an integer
-  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its bytes'
-  integer product times the unit by one fused multiply-add, the second pair multiplied in. Either is within
+  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its batch level's byte times its FACTOR by one fused multiply-add, the factor the digits' unit times its other
+  levels' bytes (two as an integer product by one fused multiply-add, a third multiplied in): four roundings at most. Either is within
   `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
   factor, the comparison's fp32 product of it, `D - 1`, counted in the `20 u`). A value is bf16 and a tensor step's
   products are exact.

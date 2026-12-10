@@ -1,6 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "161b84491478936c", "target": "docs/guides/floors.md#how-work-becomes-a-floor"}
 {"pinned_at": "bac5cb0924bf", "reviewed": true, "sha256": "99727ca424b1f21a", "target": "docs/guides/ilp.md#a-block-bounds-the-schedule"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "", "target": "docs/guides/registers.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/batch-loads.md"}
 {"pinned_at": "52a703f0f220", "reviewed": true, "sha256": "9656e7b6fbdcae7f", "target": "docs/rules/kernels/pipelines.md#depth"}
 {"pinned_at": "80d47d431a70", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
@@ -8,14 +9,15 @@
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "3d0dff699370785a", "target": "docs/specs/kernels/carry-execution-tile.md#batch-level"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-readout.md"}
-{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "2a856ec72e20f4c4", "target": "docs/specs/kernels/carry-readout.md#den"}
-{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "e5bc873f140c038b", "target": "docs/specs/kernels/carry-readout.md#scales"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "28046a6aa00d568b", "target": "docs/specs/kernels/carry-readout.md#den"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "56f2cd7caaa57cd2", "target": "docs/specs/kernels/carry-readout.md#readout-graph"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "11f959d3022b12eb", "target": "docs/specs/kernels/carry-readout.md#scales"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-supply.md"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "b800b6362d68ba38", "target": "docs/specs/kernels/carry-supply.md#token-list"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "bedced9d7548fdcd", "target": "docs/specs/kernels/carry-supply.md#value-loader"}
-{"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "e18eedffdcf4cc74", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "bf0109fb32571087", "target": "docs/specs/kernels/carry.md#fold-graph"}
-{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "d4c99d7005a9d57e", "target": "docs/specs/kernels/carry.md#image-layout"}
-{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "9382bac52af9af83", "target": "docs/specs/kernels/carry.md#image-publish"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "d11bc51b756af279", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "e066c0b221c9d3bd", "target": "docs/specs/kernels/carry.md#fold-graph"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "cacf183ec3a0847f", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "4ecc1730629a818e", "target": "docs/specs/kernels/carry.md#image-publish"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/fixtures.py::carry_rule_cells"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}

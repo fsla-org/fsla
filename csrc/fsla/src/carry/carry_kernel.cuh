@@ -105,10 +105,7 @@ __device__ __forceinline__ bool stamped_window(int window, int windows) {
 }
 
 //: THE REGISTER SPLIT a thread at a channel share (docs/specs/kernels/carry.md#register-split)
-template <int SHARE>
-inline constexpr int kFoldRegisters = SHARE == kWideShare ? 184 : 192;
-template <int SHARE>
-inline constexpr int kReadRegisters = SHARE == kWideShare ? 80 : 64;
+inline constexpr int kFoldRegisters = 184, kReadRegisters = 80;
 //: FIXED by the launch shape's split: the supply's registers a thread at either share
 inline constexpr int kSupplyRegisters = 64;
 
@@ -136,6 +133,9 @@ struct Args {
   const std::uint8_t* state_in;
   std::uint8_t* state_out;
   int stored;
+  //: THE OUTPUT'S PLANES the readout adds its sums into: `num` fp32 [B, T, H, d_v], `den` fp32 [B, T, H]
+  float* num;
+  float* den;
   //: THE STUBS' RECORD (the supply's test alone): where a ring's first consumer copies each slot it takes, `dump_bytes` a (CTA, ring); null in a run
   std::uint8_t* dump;
   std::int64_t dump_bytes;
@@ -178,6 +178,9 @@ struct Factors;
 struct Blocks;
 struct Ones;
 struct Places;
+struct Leaves;
+struct Steps;
+struct Readers;
 struct Slots;
 
 //: a row of a ring's table
@@ -219,6 +222,13 @@ struct alignas(16) ImagePlaces {
   std::uint32_t row[16];
 };
 
+//: A FOLD WARP'S LEAVES (docs/specs/kernels/carry.md#register-budget), its state's load's and store's alone, written at its head and
+//: loaded at its exit so no thread carries them across its slots: each block's first leaf, and each lane's two rows' leaf bits
+struct alignas(16) FoldLeaves {
+  std::uint32_t block[kMostBlocks];
+  std::uint32_t mine[kLanes][2];
+};
+
 //: FIXED by a place's bits (an image is under 2^31 bytes): a mark no place has
 inline constexpr std::uint32_t kDeadRow = 0x80000000u;
 //: THE IMAGE'S LAYOUT (docs/specs/kernels/carry.md#image-layout), the step's unswizzled rows form: a RUN is a readout step's 16 rows; a
@@ -241,6 +251,67 @@ template <int SHARE>
 inline constexpr int kImageBytes = 2 * 128 * 128 / SHARE / 16 * kImageRun<SHARE>;
 //: FIXED by the launch shape: a tile under a block's 64 leaves is a box under 128, so the image's runs from the eighth are no leaf's
 inline constexpr int kDeadRuns = 8;
+//: THE IMAGE'S GUARD, each side of it: a readout step of a tile under 16 digits of its batch level reads rows outside its run (their
+//: coefficients zero), at most a half's stride and its lines before the run and two pieces more after it
+template <int SHARE>
+inline constexpr int kImageGuard = kImageHalf<SHARE> + 2 * kPieceStride;
+//: THE READOUT'S PLACES (docs/specs/kernels/carry-readout.md#readout-graph), a readout warp's own copy written once a call: where in the
+//: image a K-step's 16 rows start from its tile's first place (`step`), a tile's first place less its line's shift, with the low four
+//: bits of its first digit a level -- the others' in their order, then the batch level's (`tile`) --, and the tile's SHAPE: a word a
+//: level but the batch level (`read_other`), then the shape's own (`read_shape`). FIXED by the box: a 1,024-leaf box of read tiles
+//: whose batch level holds 8 digits is 128 K-steps
+inline constexpr int kReadSteps = 128;
+
+struct alignas(16) ReadPlaces {
+  std::uint32_t step[kReadSteps];
+  std::uint32_t tile[kRingTiles][2];
+  std::uint32_t shape[4];
+  //: the warp's ring -- its first slot, a slot's bytes, its word's place, its depth -- and the call's output: its first line (64
+  //: bits), its slice and the 8-channel groups of it the head's `d_v` covers (`read_out`)
+  std::uint32_t ring[4];
+  std::uint32_t out[4];
+};
+
+inline constexpr int kReadTileAt = kReadSteps * 4, kReadShapeAt = kReadTileAt + kRingTiles * 8,
+                     kReadRingAt = kReadShapeAt + 16, kReadOutAt = kReadRingAt + 16;
+
+//: A LEVEL OF A READ TILE BUT ITS BATCH LEVEL, a word: its digits in a tile less one, its digit's place in a combination of the other
+//: levels' digits, and the planes before its own in a slot
+namespace read_other {
+inline constexpr int kShift = 8, kPlanes = 16;
+
+__device__ __forceinline__ std::uint32_t mask(std::uint32_t w) { return w & 0xFFu; }
+
+__device__ __forceinline__ int shift(std::uint32_t w) {
+  return static_cast<int>(w >> kShift & 0xFFu);
+}
+
+__device__ __forceinline__ std::uint32_t planes(std::uint32_t w) { return w >> kPlanes; }
+}  // namespace read_other
+
+//: A READ TILE'S SHAPE, a word: its batch level's lines' bits (a line 16 digits), its combinations' bits, the planes before its batch
+//: level's in a slot, and a line's digits' bits (4, or the batch level's own under 16 digits)
+namespace read_shape {
+inline constexpr int kCombos = 4, kPlanes = 8, kWidth = 16;
+
+__device__ __forceinline__ int line_bits(std::uint32_t w) { return static_cast<int>(w & 15u); }
+
+__device__ __forceinline__ int combo_bits(std::uint32_t w) {
+  return static_cast<int>(w >> kCombos & 15u);
+}
+
+__device__ __forceinline__ int planes(std::uint32_t w) {
+  return static_cast<int>(w >> kPlanes & 0xFFu);
+}
+
+__device__ __forceinline__ int width_bits(std::uint32_t w) {
+  return static_cast<int>(w >> kWidth & 15u);
+}
+}  // namespace read_shape
+
+//: A READOUT WARP'S FACTORS: two combinations of the other levels' digits, a combination its 16 readers' as 8 pairs `g`, `g + 8` (a thread
+//: loads its pair in one load)
+inline constexpr int kComboBytes = 16 * 4, kReadFactors = 2 * 16;
 //: the regions of a CTA's record (`Args::dump`): a ring's slots each, then the image
 inline constexpr int kDumps = kRings + 1;
 
@@ -248,13 +319,16 @@ inline constexpr int kDumps = kRings + 1;
 //: DECIDED BY the plan's tiles a side (the routing planes a token) and the bytes the fixed tiles leave, which set a slot's size and a ring's depth;
 //: NOT COMPILE TIME BECAUSE the plan is made on the device a call, so a slot's size is known only there
 template <class Bt, int LEVELS, int SHARE, int WINDOW>
-using CarrySmem = SmemLayout<
-    Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 3 + 2>,
-    Fixed<Tables, TableRow, kRings * kRingTiles>, Fixed<Lists, TokenList<WINDOW>, kRings>,
-    Fixed<Image, std::uint16_t, kImageBytes<SHARE> / 2>,
-    Fixed<Factors, float, kFactorTables * kSlotTokens>,
-    Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>, Fixed<Ones, std::uint32_t, kOnesWords>,
-    Fixed<Places, ImagePlaces, 2 * kGroupWarps>, Rest<Slots, unsigned char>>;
+using CarrySmem =
+    SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 3 + 2>,
+               Fixed<Tables, TableRow, kRings * kRingTiles>,
+               Fixed<Lists, TokenList<WINDOW>, kRings>,
+               Fixed<Image, std::uint16_t, (kImageBytes<SHARE> + 2 * kImageGuard<SHARE>) / 2>,
+               Fixed<Factors, float, kFactorTables * kSlotTokens>,
+               Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>,
+               Fixed<Ones, std::uint32_t, kOnesWords>, Fixed<Places, ImagePlaces, 2 * kGroupWarps>,
+               Fixed<Leaves, FoldLeaves, 2 * kGroupWarps>, Fixed<Steps, ReadPlaces, kGroupWarps>,
+               Fixed<Readers, float, kGroupWarps * kReadFactors>, Rest<Slots, unsigned char>>;
 
 //: THE TILES' PLACES, every thread's alike: the fixed tiles' first elements and the slots' tile
 struct Shared {
@@ -926,7 +1000,8 @@ __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const C
 
 #pragma unroll 1
   for (int window = 0; window < windows; ++window) {
-    const std::int64_t left = tokens - (static_cast<std::int64_t>(window) * WINDOW + lane * 32);
+    //: a call is under 2^31 tokens (its descriptor's), so what is left of it past a window's word is 32 bits
+    const int left = static_cast<int>(tokens) - (window * WINDOW + lane * 32);
     const std::uint32_t in_call = static_cast<std::uint32_t>(ops::opaque(static_cast<int>(
         left >= 32 ? 0xFFFFFFFFu : (left > 0 ? (1u << static_cast<int>(left)) - 1u : 0u))));
     const bool stamped = stamped_window(window, windows);
@@ -1197,6 +1272,41 @@ template <int SHARE>
 __device__ __forceinline__ std::uint32_t image_at(std::uint32_t place) {
   const std::uint32_t digit = place & 15u;
   return image_line<SHARE>(place >> 4, (digit >> 2) * 2u + (digit & 1u) + (digit & 2u) * 4u);
+}
+
+//: WHERE THE BITS 1 TO 3 OF A LEAF'S DIGIT ON THE FOLD'S BATCH LEVEL LIE in the image's order (`image_place`): in its read tile's place, or in
+//: the tile's index. One that lies above a run skews the run (docs/specs/kernels/carry.md#image-layout)
+struct SkewBits {
+  int lies[3];
+};
+
+template <int LEVELS>
+__device__ __forceinline__ SkewBits skew_bits(int batch, const Tiles<LEVELS>& read) {
+  const TileFields<LEVELS> fields = tile_fields(read);
+  int read_bits = 0, in_tile = 0, stride = 0, field = 0;
+  static_for<LEVELS>([&](auto l) {
+    read_bits += read.tile_bits[l];
+    const bool is = batch == decltype(l)::value;
+    in_tile = is ? read.tile_bits[l] : in_tile;
+    stride = is ? read.stride_bits[l] : stride;
+    field = is ? fields.at[l] : field;
+  });
+  SkewBits s{};
+  static_for<3>([&](auto i) {
+    constexpr int kBit = decltype(i)::value + 1;
+    s.lies[i] = kBit >= in_tile ? read_bits + stride + kBit - in_tile : field + kBit;
+  });
+  return s;
+}
+
+//: A RUN'S SKEW, in lines: its place's bits that are those three
+__device__ __forceinline__ std::uint32_t run_skew(const SkewBits& s, std::uint32_t run) {
+  std::uint32_t skew = 0u;
+  static_for<3>([&](auto i) {
+    const bool above = s.lies[i] >= kLineBits;
+    skew |= above ? (run >> (above ? s.lies[i] - kLineBits : 0) & 1u) << decltype(i)::value : 0u;
+  });
+  return skew;
 }
 
 //: THE PLACE IN ITS 16-DIGIT LINE of a tile's first digit on the batch level: 0, but for a tile under 16 leaves (a fold's one tile) 0 or 8
@@ -1603,6 +1713,38 @@ __device__ __forceinline__ void fold_table(const Tiles<LEVELS>& t, const FoldFac
   }
 }
 
+//: a fold warp's leaves' table
+__device__ __forceinline__ SmemAddr fold_leaves_at(SmemAddr leaves, std::uint32_t call) {
+  return leaves
+         + static_cast<SmemAddr>((call_word::fold(call) * kGroupWarps + call_word::warp(call))
+                                 * sizeof(FoldLeaves));
+}
+
+//: A FOLD WARP'S LEAVES PUT at its head (`FoldLeaves`): a lane a block's, and each lane its own two rows'
+template <int SHARE>
+__device__ __forceinline__ void put_leaves(const FoldRows<SHARE>& rows, int lane, SmemAddr at) {
+  std::uint32_t block = 0u;
+  static_for<kFoldBlocks<SHARE>>(
+      [&](auto b) { block = lane == decltype(b)::value ? rows.block[b] : block; });
+  if (lane < kFoldBlocks<SHARE>) ops::store_shared_u32(at + static_cast<SmemAddr>(lane * 4), block);
+  ops::store_shared_u32(at + static_cast<SmemAddr>((kMostBlocks + lane * 2) * 4), rows.mine[0]);
+  ops::store_shared_u32(at + static_cast<SmemAddr>((kMostBlocks + lane * 2 + 1) * 4), rows.mine[1]);
+}
+
+//: THE SAME LEAVES TAKEN at its exit, the blocks it fills from its call's word
+template <int SHARE>
+__device__ __forceinline__ FoldRows<SHARE> take_leaves(SmemAddr at, int lane, std::uint32_t call) {
+  FoldRows<SHARE> rows;
+  static_for<kFoldBlocks<SHARE>>([&](auto b) {
+    rows.block[b] = ops::load_shared_u32(at + static_cast<SmemAddr>(decltype(b)::value * 4));
+  });
+  const uint2 mine = ops::load_shared_u64(at + static_cast<SmemAddr>((kMostBlocks + lane * 2) * 4));
+  rows.mine[0] = mine.x;
+  rows.mine[1] = mine.y;
+  rows.blocks = call_word::filled(call);
+  return rows;
+}
+
 //: a fold warp's places in the image places' tile
 __device__ __forceinline__ SmemAddr fold_places_at(SmemAddr places, std::uint32_t call) {
   return places
@@ -1700,21 +1842,12 @@ __device__ __forceinline__ void image_places(const Tiles<LEVELS>& write, const T
   const int place = row_place(warp, rho % 8, shift);
   const bool leaf = static_cast<unsigned>(place) < (1u << rows_bits);
 
-  //: where a bit of the fold's batch level's digit lies in the image's order: in its read tile's place, or in the tile's index
-  const TileFields<LEVELS> fields = tile_fields(read);
-  int read_bits = 0, in_tile = 0, stride = 0, field = 0;
-  static_for<LEVELS>([&](auto l) {
-    read_bits += read.tile_bits[l];
-    const bool is = batch == decltype(l)::value;
-    in_tile = is ? read.tile_bits[l] : in_tile;
-    stride = is ? read.stride_bits[l] : stride;
-    field = is ? fields.at[l] : field;
-  });
+  const SkewBits lies = skew_bits(batch, read);
   std::uint32_t skew = 0u;
   static_for<3>([&](auto i) {
-    constexpr int kBit = decltype(i)::value + 1;
-    const int lies = kBit >= in_tile ? read_bits + stride + kBit - in_tile : field + kBit;
-    skew |= lies >= 4 ? static_cast<std::uint32_t>(rho % 8) & (1u << decltype(i)::value) : 0u;
+    skew |= lies.lies[i] >= kLineBits
+                ? static_cast<std::uint32_t>(rho % 8) & (1u << decltype(i)::value)
+                : 0u;
   });
 
   const std::uint32_t first = image_place(read, fold_digits(write, split, fold, 0, 0));
@@ -1908,6 +2041,367 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
   });
 }
 
+//: @region readout.places
+//: A READOUT WARP'S PLACES WRITTEN, once a call, a lane an entry a pass (`ReadPlaces`); `fold_batch` the fold tile's batch level. Its passes
+//: are loops, a pass's registers its own: the head runs at the readout's line as the rest does
+template <int LEVELS, int SHARE>
+__device__ __forceinline__ void read_places(int fold_batch, const Tiles<LEVELS>& read, int lane,
+                                            SmemAddr at) {
+  const SkewBits skew = skew_bits(fold_batch, read);
+  const TileFields<LEVELS> fields = tile_fields(read);
+  int leaf_bits = 0, batch_bits = 0;
+  static_for<LEVELS>([&](auto l) {
+    leaf_bits += read.tile_bits[l];
+    batch_bits = fields.batch == decltype(l)::value ? read.tile_bits[l] : batch_bits;
+  });
+  const int step_bits = batch_bits < kLineBits ? batch_bits : kLineBits;
+
+#pragma unroll 1
+  for (int step = lane; step < kReadSteps; step += kLanes) {
+    const std::uint32_t place = static_cast<std::uint32_t>(step) << step_bits;
+    ops::store_shared_u32(at + static_cast<SmemAddr>(step * 4),
+                          image_at<SHARE>(place) + run_skew(skew, place >> kLineBits) * kLineBytes);
+  }
+#pragma unroll 1
+  for (int tile = lane; tile < kRingTiles; tile += kLanes) {
+    //: the low four bits of the tile's first digit a level: the others' in their order, the batch level's the top field
+    std::uint32_t lows = 0u;
+    static_for<LEVELS>([&](auto l) {
+      constexpr int kL = decltype(l)::value;
+      const std::uint32_t low =
+          static_cast<std::uint32_t>(
+              (read.first[l] + ((tile >> read.stride_bits[l]) & read.digits[l]))
+              << read.tile_bits[l])
+          & 15u;
+      const int field = fields.batch == kL ? 3 : kL - (kL > fields.batch ? 1 : 0);
+      lows |= low << (field * 4);
+    });
+    const std::uint32_t place = static_cast<std::uint32_t>(tile) << leaf_bits;
+    const SmemAddr row = at + static_cast<SmemAddr>(kReadTileAt + tile * 8);
+    ops::store_shared_u32(row, image_at<SHARE>(place)
+                                   + run_skew(skew, place >> kLineBits) * kLineBytes
+                                   - image_at<SHARE>(lows >> 12));
+    ops::store_shared_u32(row + 4, lows);
+  }
+
+  //: the shape: lane `j` an other level's word, lane 3 the shape's own
+  std::uint32_t word = 0u;
+  int before = 0, batch_planes = 0;
+  static_for<LEVELS>([&](auto l) {
+    constexpr int kL = decltype(l)::value;
+    const bool is = fields.batch == kL;
+    batch_planes = is ? before : batch_planes;
+    const bool mine = !is && kL - (kL > fields.batch ? 1 : 0) == lane;
+    word = mine ? static_cast<std::uint32_t>((1 << read.tile_bits[l]) - 1)
+                      | static_cast<std::uint32_t>(fields.at[l] - batch_bits) << read_other::kShift
+                      | static_cast<std::uint32_t>(before) << read_other::kPlanes
+                : word;
+    before += read.tile_bits[l] > kLineBits ? 1 << (read.tile_bits[l] - kLineBits) : 1;
+  });
+  const std::uint32_t shape =
+      static_cast<std::uint32_t>(batch_bits > kLineBits ? batch_bits - kLineBits : 0)
+      | static_cast<std::uint32_t>(leaf_bits - batch_bits) << read_shape::kCombos
+      | static_cast<std::uint32_t>(batch_planes) << read_shape::kPlanes
+      | static_cast<std::uint32_t>(step_bits) << read_shape::kWidth;
+  if (lane < 4) {
+    ops::store_shared_u32(at + static_cast<SmemAddr>(kReadShapeAt + lane * 4),
+                          lane == 3 ? shape : word);
+  }
+}
+
+//: A READOUT WARP'S RING AND OUTPUT ROWS WRITTEN, once a call (`ReadPlaces`), lanes 0-3 the ring's words and 4-7 the output's
+__device__ __forceinline__ void read_facts(const Args& a, const Call& c, SmemAddr slots, int lane,
+                                           SmemAddr at) {
+  const int batch =
+      static_cast<int>(static_cast<unsigned>(c.head) / static_cast<unsigned>(a.write_heads));
+  const std::int64_t line =
+      static_cast<std::int64_t>(batch) * a.tokens * (a.write_heads * a.read_heads)
+      + (c.head - batch * a.write_heads) * a.read_heads;
+  const int left = a.dv - c.slice * 64;
+  const std::uint32_t word[8] = {
+      slots + static_cast<SmemAddr>(ring_place(c, kSideRings)),
+      static_cast<std::uint32_t>(c.read.bytes),
+      static_cast<std::uint32_t>(c.read.word_at),
+      static_cast<std::uint32_t>(c.depth),
+      static_cast<std::uint32_t>(line),
+      static_cast<std::uint32_t>(line >> 32),
+      static_cast<std::uint32_t>(c.slice | (left > 0 ? (left + 7) / 8 : 0) << 1),
+      0u};
+  std::uint32_t mine = 0u;
+  static_for<8>([&](auto i) { mine = lane == decltype(i)::value ? word[i] : mine; });
+  if (lane < 8) ops::store_shared_u32(at + static_cast<SmemAddr>(kReadRingAt + lane * 4), mine);
+}
+
+//: @region readout.factors
+//: A READER'S FACTOR AT A COMBINATION (docs/specs/kernels/carry.md#expansion-form): the digits' unit times its bytes on the other levels at
+//: the combination's digits (a level's word of the tile's shape at `shape`, loaded as its byte is: no level's is held past its own),
+//: zero for a reader at or past the slot's count; put where its row's threads load their pair
+template <int LEVELS>
+__device__ __forceinline__ void reader_factor(SmemAddr shape, SmemAddr rows, std::uint32_t lows,
+                                              int combo, bool live, float unit, SmemAddr put) {
+  float f = unit;
+  if constexpr (LEVELS > 1) {
+    std::uint32_t both = 1u, third = 0u;
+    static_for<LEVELS - 1>([&](auto j) {
+      constexpr int kJ = decltype(j)::value;
+      const std::uint32_t other = ops::load_shared_u32(shape + static_cast<SmemAddr>(kJ * 4));
+      const std::uint32_t digit = (lows >> (kJ * 4) & 15u)
+                                  + (static_cast<std::uint32_t>(combo >> read_other::shift(other))
+                                     & read_other::mask(other));
+      const std::uint32_t byte = ops::load_shared_u8(
+          rows
+          + static_cast<SmemAddr>((read_other::planes(other) + (digit >> kLineBits)) * kPlaneBytes
+                                  + (digit & 15u)));
+      if constexpr (kJ < 2) {
+        both *= byte;
+      } else {
+        third = byte;
+      }
+    });
+    f = fmaf(__uint_as_float(kWholeBits + both), f, -kWhole * f);
+    if constexpr (LEVELS > 3) f *= __uint_as_float(kWholeBits + third) - kWhole;
+  }
+  ops::store_shared_f32(put, live ? f : 0.0f);
+}
+
+//: @region readout.steps
+//: FIXED by a stage: the K-steps a straight block issues, two in flight, before it closes its stage
+inline constexpr int kReadChunk = 4;
+
+//: A READOUT THREAD'S SUMS of a slot: its two readers' channels of the share and their den step's columns
+template <int SHARE>
+struct ReadSums {
+  float num[kBlockFloats<SHARE>];
+  float den[4];
+};
+
+//: A CHUNK'S K-STEPS, step `K` and those after it (docs/specs/kernels/carry-readout.md#readout-graph): K-step `first + K`'s two loads -- its
+//: readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, its 8 coefficients (a line's byte by a selector
+//: its place names, a word masked to the tile's bytes: `mask`) in 4 words of the step's layout, B the image's run at the K-step's place and its den's
+//: piece; the operand words two buffers; the stage closed on every path
+template <int SHARE, int K>
+__device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&operand)[2][4],
+                                           std::uint32_t mask, SmemAddr lines, SmemAddr factors,
+                                           SmemAddr steps, SmemAddr tile, int first, int count,
+                                           int line_bits, bool fresh) {
+  const int k = first + K;
+  std::uint32_t(&word)[4] = operand[K % 2];
+  const uint2 bytes = ops::load_matrix_x2(
+      lines + static_cast<SmemAddr>((k & ((1 << line_bits) - 1)) * kPlaneBytes));
+  const uint2 pair =
+      ops::load_shared_u64(factors + static_cast<SmemAddr>((k >> line_bits & 1) * kComboBytes));
+  if constexpr (K >= 2) {
+    ops::steps_wait<1>();
+    static_for<4>([&](auto j) { ops::step_hold(word[j]); });
+  }
+  //: a word a (reader, column pair): its two products formed and packed, none held past its word
+  static_for<2>([&](auto r) {
+    const bool lower = decltype(r)::value == 0;
+    const float factor = __uint_as_float(lower ? pair.x : pair.y);
+    const std::uint32_t line = (lower ? bytes.x : bytes.y) & mask;
+    const float less = -kWhole * factor;
+    static_for<2>([&](auto half) {
+      constexpr int kAt = decltype(half)::value * 2;
+      word[kAt + decltype(r)::value] = ops::pack_bf16x2(
+          fmaf(__uint_as_float(ops::prmt(line, kWholeBits, kByteUnderWhole + kAt)), factor, less),
+          fmaf(__uint_as_float(ops::prmt(line, kWholeBits, kByteUnderWhole + kAt + 1)), factor,
+               less));
+    });
+  });
+  ops::steps_fence();
+  const std::uint64_t rows = ops::step_operand(
+      tile + static_cast<SmemAddr>(ops::load_shared_u32(steps + static_cast<SmemAddr>(k * 4))),
+      ops::StepLines{kImageHalf<SHARE> / kLineBytes}, ops::StepLines{kPieceStride / kLineBytes});
+  const bool add = K > 0 || !fresh;
+  ops::step_ra_rows<SHARE>(s.num, word, rows, add);
+  ops::step_ra_n8_rows(s.den, word,
+                       ops::step_operand_on(rows, kValuePieces<SHARE> * kPieceStride / kLineBytes),
+                       add);
+  ops::steps_commit();
+
+  if constexpr (K + 1 < kReadChunk) {
+    if (count > K + 1) {
+      read_steps<SHARE, K + 1>(s, operand, mask, lines, factors, steps, tile, first, count,
+                               line_bits, fresh);
+      return;
+    }
+  }
+  ops::steps_wait<0>();
+  static_for<kBlockFloats<SHARE>>([&](auto i) { ops::step_hold(s.num[i]); });
+  static_for<4>([&](auto i) { ops::step_hold(s.den[i]); });
+}
+
+//: @region readout.adds
+//: THE READOUT'S OUTPUT FACTS, a word the warp's for the call: its slice and the 8-channel groups of it the head's `d_v` covers
+namespace read_out {
+//: FIXED by the word's encoding: the slice is its low bit and the groups' count the bits above it
+inline constexpr int kGroups = 1;
+
+__device__ __forceinline__ int slice(std::uint32_t w) { return static_cast<int>(w & 1u); }
+
+__device__ __forceinline__ int groups(std::uint32_t w) { return static_cast<int>(w >> kGroups); }
+}  // namespace read_out
+
+//: A SLOT'S ADDS (docs/specs/kernels/carry-readout.md#output-adds): a thread's two readers' sums from its registers at their output lines, a
+//: vector add a channel pair, no add predicated: a warp's 8 rows are skipped where all are at or past the count (a branch the warp
+//: shares), a row past it among them adds its zeros at the window's first line, an 8-channel group past the head's `d_v` is a branch
+//: the warp shares, and the den (slice 0's, its step's first column) is added by every lane of its row, three of them a zero
+template <int SHARE, int WINDOW>
+__device__ __forceinline__ void read_adds(const Args& a, const ReadSums<SHARE>& s, SmemAddr tokens,
+                                          int index, int lane, int count, std::int64_t line,
+                                          std::uint32_t out) {
+  const int heads = a.write_heads * a.read_heads, slice = read_out::slice(out);
+  static_for<2>([&](auto h) {
+    constexpr int kH = decltype(h)::value;
+    if (index * 16 + kH * 8 < count) {
+      const int r = index * 16 + lane / 4 + kH * 8;
+      const std::uint32_t entry = ops::load_shared_u16(tokens + static_cast<SmemAddr>(r * 2));
+      const std::uint32_t listed = r < count ? entry : 0u;
+      const std::int64_t at =
+          line + static_cast<std::int64_t>(listed % WINDOW) * heads + listed / WINDOW;
+      float* const sums = a.num + at * a.dv + (slice * 64 + lane % 4 * 2);
+      static_for<SHARE / 8>([&](auto j) {
+        constexpr int kJ = decltype(j)::value;
+        if (kJ < read_out::groups(out)) {
+          ops::red_global_add_v2_f32(sums + kJ * 8, s.num[4 * kJ + 2 * kH],
+                                     s.num[4 * kJ + 2 * kH + 1]);
+        }
+      });
+      if (slice == 0) ops::red_global_add_f32(a.den + at, lane % 4 == 0 ? s.den[2 * kH] : 0.0f);
+    }
+  });
+}
+
+//: @region readout.loop
+//: WHERE THE READOUT'S TILES ARE from its places' tile, bytes: constants of the layout, so the readout holds one address
+struct ReadTiles {
+  int bars, lists, image, readers;
+};
+
+//: THE READOUT (docs/specs/kernels/carry-readout.md#readout-graph), a readout warp `index` of its four: a window at a time, behind the
+//: folds' image, its ring's slots in turn -- a slot's readers' factors a pass of two combinations, the pass's K-steps in chunks, the slot
+//: released, its sums added -- and the image released behind the window's last. A thread holds its sums, its operand words and its lane,
+//: the warp its ring's turn (a slot's tokens are its turn's region of the list); the ring, the tile's shape and the output's facts are its
+//: places' rows, loaded a slot
+template <int LEVELS, int SHARE, int WINDOW, int STAMP>
+__device__ __forceinline__ void readout(const Args& a, int index, int cta, int lane, SmemAddr base,
+                                        const ReadTiles& tiles, const unsigned char* pictured,
+                                        Stamps<STAMP>& stamps) {
+  ReadSums<SHARE> sums{};
+  std::uint32_t operand[2][4] = {};
+  Place place{0, 0};
+
+#pragma unroll 1
+  for (int window = 0; window < a.windows; ++window) {
+    //: a stamped window and the first window past them, values the warp shares, each formed whether or not the other holds: a mark is
+    //: under no branch a lane decides, and no collective under a short circuit
+    bool stamped = false, rested = false;
+    if constexpr (STAMP > 0) {
+      const int now = ops::warp_uniform(stamped_window(window, a.windows) ? 1 : 0);
+      const int before = ops::warp_uniform(stamped_window(window - 1, a.windows) ? 1 : 0);
+      stamped = now != 0;
+      rested = (before & ~now & 1) != 0;
+    }
+    phase<STAMP>(stamps, sites::kRest, rested);
+    phase<STAMP>(stamps, sites::kImage, stamped);
+    ops::mbar_wait_suspended(image_ready(base + static_cast<SmemAddr>(tiles.bars)),
+                             static_cast<std::uint32_t>(window) & 1u);
+    //: the call's last image, where the fold's test records it (`dump`'s region past the rings')
+    if (index == 0 && window + 1 == a.windows && a.dump != nullptr
+        && a.dump_bytes >= kImageBytes<SHARE>) {
+      std::uint8_t* to = a.dump + (static_cast<std::int64_t>(cta) * kDumps + kRings) * a.dump_bytes;
+#pragma unroll 1
+      for (int at = 0; at < kImageBytes<SHARE> / kLineBytes; at += kLanes) {
+        ops::copy_shared_to_global_16b(to + (at + lane) * kLineBytes,
+                                       pictured + (at + lane) * kLineBytes);
+      }
+    }
+    bool ended = false;
+#pragma unroll 1
+    while (!ended) {
+      //: the readout's tiles, formed here each slot (`ops::opaque`): an address the compiler carries from above the slots is a
+      //: register of the readout's line
+      const SmemAddr here = static_cast<SmemAddr>(ops::opaque(static_cast<int>(base)));
+      const SmemAddr own = here + static_cast<SmemAddr>(index * sizeof(ReadPlaces));
+      const SmemAddr edge =
+          full_edge(here + static_cast<SmemAddr>(tiles.bars), kSideRings, place.slot);
+      phase<STAMP>(stamps, sites::kFull, stamped);
+      ops::mbar_wait_suspended(edge, place.round & 1);
+      phase<STAMP>(stamps, sites::kTake, stamped);
+      //: the ring's row, one load: its first slot, a slot's bytes, its word's place, its depth
+      const uint4 ring = ops::load_shared_v4(own + static_cast<SmemAddr>(kReadRingAt));
+      const SmemAddr slot = ring.x + static_cast<SmemAddr>(place.slot) * ring.y;
+      //: the slot's word, one load, its facts one value the warp shares: its count, its tile, whether it ends the window
+      const uint4 word = ops::load_shared_v4(slot + ring.z);
+      const std::uint32_t facts = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(
+          word.x | word.y << 8 | ((word.z & kWindowEnds) != 0u ? 1u : 0u) << 16 | ring.w << 20)));
+      const int count = static_cast<int>(facts & 0xFFu),
+                tile = static_cast<int>(facts >> 8 & 0xFFu);
+      if (count > 0) {
+        //: the tile's shape, one load (its own word the warp's); the tile's place in the image and its first digits, one load; the
+        //: thread's own places; its four bytes of a line that are the tile's
+        const std::uint32_t shape = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(
+            ops::load_shared_u32(own + static_cast<SmemAddr>(kReadShapeAt + 12)))));
+        const int line_bits = read_shape::line_bits(shape);
+        const int combos = 1 << read_shape::combo_bits(shape);
+        const int passes = combos > 1 ? combos >> 1 : 1;
+        const int pass_steps = (combos > 1 ? 2 : 1) << line_bits;
+        const SmemAddr factors =
+            here + static_cast<SmemAddr>(tiles.readers + index * kReadFactors * 4);
+        const uint2 placed =
+            ops::load_shared_u64(own + static_cast<SmemAddr>(kReadTileAt + tile * 8));
+        const SmemAddr tile_at = here + static_cast<SmemAddr>(tiles.image) + placed.x;
+        const int rho = lane % 16;
+        const SmemAddr rows = slot + static_cast<SmemAddr>((index * 16 + rho) * kLineBytes);
+        const SmemAddr lines =
+            rows + static_cast<SmemAddr>(read_shape::planes(shape) * kPlaneBytes);
+        const SmemAddr mine = factors + static_cast<SmemAddr>(lane / 4 * 8);
+        std::uint32_t mask = 0u;
+        static_for<4>([&](auto j) {
+          constexpr std::uint32_t kJ = decltype(j)::value;
+          const std::uint32_t digit = static_cast<std::uint32_t>(lane % 4) * 4u + kJ;
+          mask |= digit - (placed.y >> 12) < 1u << read_shape::width_bits(shape) ? 0xFFu << (kJ * 8)
+                                                                                 : 0u;
+        });
+        bool fresh = true;
+#pragma unroll 1
+        for (int pass = 0; pass < passes; ++pass) {
+          const int combo = pass * 2 + lane / 16;
+          reader_factor<LEVELS>(
+              own + static_cast<SmemAddr>(kReadShapeAt), rows, placed.y, combo,
+              index * 16 + rho < count && combo < combos, a.unit,
+              factors + static_cast<SmemAddr>(lane / 16 * kComboBytes + rho % 8 * 8 + rho / 8 * 4));
+          const int end = (pass + 1) * pass_steps;
+#pragma unroll 1
+          for (int k = pass * pass_steps; k < end; k += kReadChunk) {
+            read_steps<SHARE, 0>(sums, operand, mask, lines, mine, own, tile_at, k,
+                                 end - k < kReadChunk ? end - k : kReadChunk, line_bits, fresh);
+            fresh = false;
+          }
+        }
+      }
+      ops::mbar_arrive(edge + static_cast<SmemAddr>(sizeof(std::uint64_t)));
+      if (count > 0) {
+        //: the output's row, one load: the call's first line, its slice and groups
+        const uint4 out = ops::load_shared_v4(own + static_cast<SmemAddr>(kReadOutAt));
+        const std::int64_t line =
+            static_cast<std::int64_t>(static_cast<std::uint64_t>(out.y) << 32 | out.x)
+            + static_cast<std::int64_t>(window) * WINDOW * (a.write_heads * a.read_heads);
+        read_adds<SHARE, WINDOW>(
+            a, sums,
+            slot_tokens<WINDOW>(
+                here + static_cast<SmemAddr>(tiles.lists + kSideRings * sizeof(TokenList<WINDOW>)),
+                place.round * static_cast<int>(facts >> 20) + place.slot),
+            index, lane, count, line,
+            static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(out.z))));
+      }
+      ended = (facts >> 16 & 1u) != 0u;
+      place = next(place, static_cast<int>(facts >> 20));
+    }
+    ops::mbar_arrive(image_read(base + static_cast<SmemAddr>(tiles.bars)));
+  }
+}
+
 //: @region consumers
 //: A STUB CONSUMER'S TAKE OF A SLOT: the slot waited full, its word read, the slot and then its tokens (its region of the ring's token list, at
 //: `tokens`) copied out where the supply's test records them (`dump`, this consumer the ring's first), and released. Returns whether the slot
@@ -1949,13 +2443,10 @@ __device__ inline bool take_slot(const Args& a, const Call& c, int ring, Place p
   return ops::lane_any((flags & kWindowEnds) != 0u);
 }
 
-//: A STUB CONSUMER of one ring, a window at a time: its slots in turn until one ends the window. THE READOUT'S, where the folds publish
-//: (`pictured`): the window's image waited ready and, behind its slots, released; the call's last image copied out where the test
-//: records it (`dump`'s region past the rings')
+//: A STUB CONSUMER of one ring, a window at a time: its slots in turn until one ends the window
 template <int WINDOW, int STAMP>
 __device__ inline void stub_consumer(const Args& a, const Call& c, int ring, bool records, int cta,
                                      int lane, SmemAddr bars, SmemAddr lists, unsigned char* room,
-                                     bool pictured, const unsigned char* image, int image_bytes,
                                      Stamps<STAMP>& stamps) {
   const SmemAddr list = lists + static_cast<SmemAddr>(ring * sizeof(TokenList<WINDOW>));
   Place place{0, 0};
@@ -1965,18 +2456,6 @@ __device__ inline void stub_consumer(const Args& a, const Call& c, int ring, boo
   for (int window = 0; window < a.windows; ++window) {
     const bool stamped = stamped_window(window, a.windows);
     phase<STAMP>(stamps, sites::kRest, !stamped && stamped_window(window - 1, a.windows));
-    if (pictured) {
-      ops::mbar_wait_suspended(image_ready(bars), static_cast<std::uint32_t>(window) & 1u);
-      if (window + 1 == a.windows && a.dump != nullptr && a.dump_bytes >= image_bytes) {
-        std::uint8_t* to =
-            a.dump + (static_cast<std::int64_t>(cta) * kDumps + kRings) * a.dump_bytes;
-#pragma unroll 1
-        for (int at = 0; at < image_bytes / kLineBytes; at += kLanes) {
-          ops::copy_shared_to_global_16b(to + (at + lane) * kLineBytes,
-                                         image + (at + lane) * kLineBytes);
-        }
-      }
-    }
     bool ended = false;
 #pragma unroll 1
     while (!ended) {
@@ -1985,7 +2464,6 @@ __device__ inline void stub_consumer(const Args& a, const Call& c, int ring, boo
       place = next(place, c.depth);
       taken += 1;
     }
-    if (pictured) ops::mbar_arrive(image_read(bars));
   }
 }
 
@@ -2006,8 +2484,6 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   unsigned char* const tile = Smem::template get<Slots>();
   const int skew = static_cast<int>((0u - ops::smem_addr(tile)) & (kValueGroup<SHARE> - 1));
   unsigned char* const room = tile + skew;
-  const unsigned char* const image =
-      reinterpret_cast<const unsigned char*>(Smem::template get<Image>());
   const Shared shared{ops::smem_addr(Smem::template get<Bars>()),
                       ops::smem_addr(Smem::template get<Tables>()),
                       ops::smem_addr(Smem::template get<Lists>()),
@@ -2015,7 +2491,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
                       ops::smem_addr(Smem::template get<Blocks>()),
                       ops::smem_addr(Smem::template get<Ones>()),
                       ops::smem_addr(Smem::template get<Places>()),
-                      ops::smem_addr(image),
+                      ops::smem_addr(Smem::template get<Image>()) + kImageGuard<SHARE>,
                       ops::smem_addr(room)};
   const SmemAddr bars = shared.bars;
   const int room_bytes = static_cast<int>(Smem::template kCount<Slots>) - skew;
@@ -2028,6 +2504,14 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
 #pragma unroll 1
   for (int line = tid; line < room_bytes / kLineBytes; line += kThreads) {
     ops::store_shared_vec16(ops::smem_addr(room + line * kLineBytes), zero);
+  }
+  //: the image and its guards: a readout step of a narrow tile reads rows no fold writes, which must be finite
+#pragma unroll 1
+  for (int line = tid; line < (kImageBytes<SHARE> + 2 * kImageGuard<SHARE>) / kLineBytes;
+       line += kThreads) {
+    ops::store_shared_vec16(
+        ops::smem_addr(Smem::template get<Image>()) + static_cast<SmemAddr>(line * kLineBytes),
+        zero);
   }
   //: the factors' table of zeros, a thread a line
   if (tid < kTableBytes / kLineBytes) {
@@ -2051,16 +2535,16 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
     //: a fold ring's slot is full on its supply warp's copies and the value loader's
     ops::mbar_init(full_edge(bars, ring, slot), kLanes * (ring < kSideRings ? 2 : 1));
     ops::mbar_init(posted_edge(bars, ring, slot), kLanes);
-    //: a stateful arm's fold releases a slot with all its warps (no warp is picked by a branch in its steps' loop); a stub with its first
+    //: a stateful arm's fold or readout releases a slot with all its warps (no warp is picked by a branch in its steps' loop); a stub with
+    //: its first
     ops::mbar_init(
         empty_edge(bars, ring, slot),
-        static_cast<std::uint32_t>(kLanes * releasers(c, ring)
-                                   * (STATE != 0 && ring < kSideRings ? kGroupWarps : 1)));
+        static_cast<std::uint32_t>(kLanes * releasers(c, ring) * (STATE != 0 ? kGroupWarps : 1)));
   }
-  //: the image is ready on both folds' warps' lanes and read on the readout's stub's
+  //: the image is ready on both folds' warps' lanes and read on the readout's
   if (tid == 0) {
     ops::mbar_init(image_ready(bars), kLanes * 2 * kGroupWarps);
-    ops::mbar_init(image_read(bars), kLanes);
+    ops::mbar_init(image_read(bars), kLanes * kGroupWarps);
   }
   ops::publish_fence();
   ops::rendezvous();
@@ -2088,17 +2572,41 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
       supply_helper<LEVELS, SHARE, WINDOW, STAMP>(a, here, lane, places, stamps);
     }
   } else if (warp >= kReadWarp) {
-    ops::registers_down<kReadRegisters<SHARE>>();
+    ops::registers_down<kReadRegisters>();
     const CarryPlan mine = *reinterpret_cast<const CarryPlan*>(a.workspace + ops::opaque(0));
     const Call here = call_of<LEVELS, SHARE>(a, mine, ops::opaque(cta), room_bytes);
-    if (takes) {
+    //: a stateful arm's readout is its four warps'; a stateless arm's is a stub, its first warp
+    if constexpr (STATE != 0) {
+      const int index = warp - kReadWarp;
+      //: the readout's tiles from its places' tile: constants of the layout
+      const unsigned char* const steps =
+          reinterpret_cast<const unsigned char*>(Smem::template get<Steps>());
+      const auto from = [&](const void* tile) {
+        return static_cast<int>(reinterpret_cast<const unsigned char*>(tile) - steps);
+      };
+      const unsigned char* const pictured =
+          reinterpret_cast<const unsigned char*>(Smem::template get<Image>()) + kImageGuard<SHARE>;
+      const ReadTiles tiles{from(Smem::template get<Bars>()), from(Smem::template get<Lists>()),
+                            from(pictured), from(Smem::template get<Readers>())};
+      //: the readout's own tile, addressed here: no other role's
+      const SmemAddr places = ops::smem_addr(Smem::template get<Steps>());
+      const SmemAddr own = places + static_cast<SmemAddr>(index * sizeof(ReadPlaces));
+      //: the head in pieces, each done before the next begins: the ring's and the output's rows, the fold tile's batch level (one
+      //: value of the write side's tiles), then the places from the read side's
+      read_facts(a, here, shared.slots, lane, own);
+      const int fold_batch =
+          ops::warp_uniform(tile_fields(side_tiles<kPlanWrite, LEVELS>(a, mine, here)).batch);
+      read_places<LEVELS, SHARE>(fold_batch, side_tiles<kPlanRead, LEVELS>(a, mine, here), lane,
+                                 own);
+      phase<STAMP>(stamps, sites::kHead, true);
+      readout<LEVELS, SHARE, WINDOW, STAMP>(a, index, cta, lane, places, tiles, pictured, stamps);
+    } else if (takes) {
       phase<STAMP>(stamps, sites::kHead, true);
       stub_consumer<WINDOW, STAMP>(a, here, kSideRings, true, cta, lane, held(bars),
-                                   held(shared.lists), room, STATE != 0, image, kImageBytes<SHARE>,
-                                   stamps);
+                                   held(shared.lists), room, stamps);
     }
   } else {
-    ops::registers_up<kFoldRegisters<SHARE>>();
+    ops::registers_up<kFoldRegisters>();
     //: a fold's ring is its own, or the one both read (the first fold the one that records it)
     const int fold = warp / kGroupWarps;
     const CarryPlan mine = *reinterpret_cast<const CarryPlan*>(a.workspace + ops::opaque(0));
@@ -2117,6 +2625,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
       image_places<LEVELS, SHARE>(tiles, side_tiles<kPlanRead, LEVELS>(a, mine, here), here.split,
                                   fold, warp % kGroupWarps, lane,
                                   fold_places_at(warp_held(shared.places), facts.call));
+      put_leaves<SHARE>(rows, lane,
+                        fold_leaves_at(ops::smem_addr(Smem::template get<Leaves>()), facts.call));
       FoldState<SHARE> state;
       phase<STAMP>(stamps, sites::kEntry, true);
       fold_entry<LEVELS, SHARE>(a, rows, facts.head, call_word::slice(facts.call), lane, trip,
@@ -2129,14 +2639,17 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
                                        warp_held(shared.ones), shared.image, shared.places, trip,
                                        state, stamps);
       phase<STAMP>(stamps, sites::kExit, true);
+      //: the rows' leaves taken from the warp's table: none is carried across the slots
+      const std::uint32_t last =
+          static_cast<std::uint32_t>(ops::opaque(static_cast<int>(facts.call)));
       fold_exit<LEVELS, SHARE>(
-          a, rows, facts.head,
-          call_word::slice(static_cast<std::uint32_t>(ops::opaque(static_cast<int>(facts.call)))),
-          again, trip, state);
+          a,
+          take_leaves<SHARE>(fold_leaves_at(ops::smem_addr(Smem::template get<Leaves>()), last),
+                             again, last),
+          facts.head, call_word::slice(last), again, trip, state);
     } else if (takes) {
       stub_consumer<WINDOW, STAMP>(a, here, here.split ? 0 : fold, !here.split || fold == 0, cta,
-                                   lane, held(bars), held(shared.lists), room, false, image,
-                                   kImageBytes<SHARE>, stamps);
+                                   lane, held(bars), held(shared.lists), room, stamps);
     }
   }
   if constexpr (STAMP > 0) {
