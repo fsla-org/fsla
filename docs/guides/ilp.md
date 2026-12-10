@@ -58,7 +58,7 @@ is still deferred, and a store never is on it.
    see through (`ops::once`, made the warp's by `ops::warp_uniform` and formed once a role, so the branch is uniform and
    no shuffle inside loses convergence), `#pragma unroll 1`. What is live across a unit's end is what the source keeps;
    inside it ptxas issues the unit's loads together, which is the order wanted (loads first, then the arithmetic). Its
-   price is a taken branch a unit.
+   price is a taken branch a unit (warpline's `branch.taken`: a uniform branch taken every step slows a warp alone on its sub-core and is hidden at four warps a sub-core).
 2. A UNIT'S ADDRESSES ARE CONSTANTS PAST ONE BASE: the base formed once a unit through the address atom, each access a
    compile-time offset from it, so the access is the instruction's own immediate and holds no address register. An
    offset added before the widening is an address of its own a access.
@@ -172,7 +172,7 @@ for (batch) { const auto words = next; next = load(batch + 1); work(words); stor
 ```
 
 WHAT THE TOOLCHAIN REFUSES: a tensor step left open across a join of branches (a branch a block of accumulators, a loop's
-back edge) is one the assembler serializes, so a step's stage closes before the join and the work that overlaps it is the
+back edge) is one the assembler serializes (ptxas's C7515), so a step's stage closes before the join and the work that overlaps it is the
 work placed under it inside the branch. What a stage ahead holds in registers is counted before it is written
 ([registers](registers.md)): a stage a role's line cannot hold is not staged.
 

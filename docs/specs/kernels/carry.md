@@ -16,7 +16,7 @@ fold's by the write side's, the readout's by the read side's, and the image a fo
 
 <a id="launch-shape"></a>THE LAUNCH SHAPE: one CTA a multiprocessor, a CTA a (box, slice of the head's channels, batch-head: [channel share](carry-carve.md#channel-share)), its registers the multiprocessor's whole file:
 two FOLD warpgroups each holding half the box's fp32 state in its accumulators for the call; one READOUT warpgroup over
-both halves' images; a light SUPPLY of four warps ([supply](carry-supply.md)). A warpgroup's registers are set once, at
+both halves' images; a light SUPPLY of four warps ([supply](carry-supply.md)). Each role's warps are one aligned group of four -- the folds' warps 0 to 7, the readout's 8 to 11, the supply's 12 to 15 -- so each sub-core, a warp's index mod 4 (warpline's `issue.placed`), holds a warp of each fold warpgroup, one of the readout and one of the supply, and the four roles share its issue and its pipes. A warpgroup's registers are set once, at
 its role's head: <a id="register-split"></a>184 a thread for each fold, 80 for the readout and 64 for the supply at either
 channel share (at 32 channels the readout's sums are half as many and a fold's den's twice, its blocks': the readout's line is its
 set-up's and its factors' at three and four levels, the same at both shares), adjustable if needed, the folds' accumulators set aside before anything else of a fold is
@@ -49,7 +49,7 @@ the step issued, and beside it THE DEN'S STEP, the same words on a block of ones
 step's rounded words, under the step: [den](carry-readout.md#den)); the block's stage closed (a step left open across the blocks' branches or the
 slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
 issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
-loads' registers are not the fold's to hold at its line.
+loads' registers are not the fold's to hold at its line. A FOLD SLOT'S STREAMS: its batch load and its factors' loads take the shared-memory port, its permutes, fused multiply-adds and packs take issue, its steps and den steps the tensor pipe, and the publish's matrix stores the shared-memory port again ([the carve's streams](carry-carve.md#cost-model)).
 
 <a id="fold-rows"></a>A FOLD WARP'S ROWS RUN ALONG ONE LEVEL, its tile's BATCH LEVEL
 ([execution tile](carry-execution-tile.md#batch-level)): a warp's 16 rows of a block are 16 digits of it -- a line of a token's
@@ -111,6 +111,8 @@ tenant but the rings is a named tile of a fixed size the arm decides (its levels
 | the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](../../guides/registers.md)): 288 bytes a warp, 2,304 |
 | the den's ones | the entry | the folds' den steps | a block of bf16 ones, the den step's B ([den](carry-readout.md#den)): 512 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](carry-supply.md#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- FIXED by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane, where a store that is switched off goes (no list store is predicated) |
+
+AN EDGE'S COST on the card is the `handoff` measure of the operations it is made of in warpline's card: an arrival (`mbarrier.arrive`), a wait that succeeds at once (`mbarrier.try_wait`, `mbarrier.test_wait`) and a copy's landing (`cp.async.landed`).
 
 THE RINGS' SLOTS TAKE THE REMAINDER, one declared run-time tile: a slot's size is the plan's (its value lines, a routing plane for each 16
 digits of its side's tile on a level, its scales, its word), and a ring holds as many slots as fit, up to its barriers' sixteen. A plan
@@ -224,3 +226,5 @@ do it"; on the target, "i would accept whole carry at 260 to 280".
 
 Blake (2026-12-09), on the fold's slot as a graph (the word one load, the scales token-major, the mass under the step, the den
 the fragment sum, the state's load and store kept): "all lgtm plus other stff you said".
+
+Blake (2026-12-09), on stating each role's sub-core, streams and hand-off costs in the kernel's own spec: "accept".

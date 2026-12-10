@@ -65,7 +65,7 @@ each warp owning whole channel spans so an add is a full 32-byte sector, by the 
 (`red.global.add.v2.f32` for a lane's two contiguous channels); no panel and no drain ring. The lines are at the
 caller's stride `d_v` and an 8-channel group past it is not added (a CTA-uniform bound a group,
 [true d_v](../interface/two-contracts.md#true-d-v)). The output's line across CTAs
-is fp32, and the intra adds into the same plane. THE FINISH sums `num` and `den` in fp32 and divides and writes `y` once,
+is fp32, and the intra adds into the same plane. The adds leave the multiprocessor by its global-memory queue for the L2's reduction units, each 128 bytes costing it the card's `global.reduce` cycles of `red.global.add.v2.f32` (`rows` `own` where the lines are the CTA's, `spread` where every CTA's share them). THE FINISH sums `num` and `den` in fp32 and divides and writes `y` once,
 in bf16.
 
 ## Why
@@ -82,3 +82,5 @@ finre".
 
 Blake (2026-12-01): "we are not doing that, stop saying that, it requires smem round trip when the values are supposed to be
 laid out by supply tensor ready".
+
+Blake (2026-12-09), on stating each role's sub-core, streams and hand-off costs in the kernel's own spec: "accept".
