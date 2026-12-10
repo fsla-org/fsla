@@ -5,4 +5,4 @@
 {"pinned_at": "97284622213c", "reviewed": true, "sha256": "10f57091c3c1f1c5", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
 {"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "debd86ea2a1cfc65", "target": "docs/specs/kernels/carry-readout.md#output-adds"}
 {"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "d11bc51b756af279", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "2c95fab96839", "reviewed": true, "sha256": "cacf183ec3a0847f", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "fce5d9e46722", "reviewed": true, "sha256": "6e8287f82f5b6c1b", "target": "docs/specs/kernels/carry.md#image-layout"}
