@@ -6,6 +6,17 @@ How a measurement is taken, compared and read. The rules are
 [`rules/kernels/measurement.md`](../rules/kernels/measurement.md); the kernel's own loop is
 [building with warpline](building-with-warpline.md) and its bound is [floors](floors.md).
 
+## One build of the library
+
+A kernel's `:time`, its `:inspect` sessions, its oracle batches, its `:floor` and its device tests run the library one
+build makes: fsla-devtools builds a timing session's program, and the library its entries load, in the target
+configuration, the one the device tests and the comparison batches build it in, never in the device platform's execution
+configuration (fsla-devtools' timing spec). So a change to a kernel compiles its arms once: `bazel build --gpu_work :time`
+after `bazel test --gpu_work` of the kernel's device tests compiles none of the library again, and an arm compile the
+build logs `[for tool]` is a second build of it, a fault of the graph to fix before the next measurement. Blake
+(2026-12-10), on a timing session that compiled every arm a second time for 13 minutes without reaching the GPU: "This an
+unacceptable devloop. We need to stop until we know what the hell is going in"; then "Fix the compile slowness".
+
 ## Comparing two builds
 
 - Two builds are compared only inside one interleaved session: the declared timing session, the baseline a bundle of its
