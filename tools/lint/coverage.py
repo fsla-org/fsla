@@ -104,7 +104,7 @@ STAMP_FIELD = "stamp"
 
 #: WHAT MAKES A KERNEL'S MEASUREMENT TARGET in its package's BUILD.bazel: the call, by its `name`
 MEASUREMENT_CALLS = {
-    "time": r'device_session\(\s*name = "time"',
+    "time": r'kernel_time\(\s*name = "time"',
     "inspect": r'kernel_inspect\(\s*name = "inspect"',
     "floor": r'kernel_floor\(\s*name = "floor"',
     "sanitize": r'kernel_sanitize\(\s*name = "sanitize"',
@@ -113,7 +113,7 @@ MEASUREMENT_CALLS = {
 
 def measured(label: str, target: str, workspace: str = "") -> bool:
     """`label` is `<workspace>//csrc/fsla/src/<package>:<target>` of a package whose BUILD.bazel declares that
-    measurement of its kernel (`MEASUREMENT_CALLS`: a `device_session` named `time`, or `kernel_inspect`, `kernel_floor` or
+    measurement of its kernel (`MEASUREMENT_CALLS`: `kernel_time`, `kernel_inspect`, `kernel_floor` or
     `kernel_sanitize` named for its target; a kernel with no test to sanitize has no `:sanitize`)."""
     found = re.fullmatch(rf"{re.escape(workspace)}//{SOURCES}/([\w/-]+):{re.escape(target)}", label)
     build = ROOT / SOURCES / found.group(1) / "BUILD.bazel" if found else None
