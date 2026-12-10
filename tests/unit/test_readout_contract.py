@@ -19,6 +19,7 @@ pytestmark = [
 def test_a_value_width_off_the_step_is_refused_by_name():
     """The kernel takes the stored width, a multiple of 8 channels: another is refused at the seam, before any launch."""
     from fsla.ops import readout as readout_ops
+    from fsla.ops._ext import KernelNotBuilt
     from measure.cells import carry_cells, realize
     from measure.subjects import bundle_of
     from tests.descriptors import call_descriptor
@@ -30,5 +31,12 @@ def test_a_value_width_off_the_step_is_refused_by_name():
     num = torch.randn(B, T, H, 12, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     y = torch.empty(num.shape, dtype=torch.bfloat16, device=routes.device)
-    with pytest.raises(RuntimeError, match="value channels is not built: it takes a multiple of 8"):
+    #: a kernel that is not built refuses first, by its own name: that refusal is the marker's owed case, never this test's width one
+    try:
         readout_ops.readout(num, den, routes, y, call_descriptor(routes, values, serving="readout"))
+    except KernelNotBuilt:
+        raise
+    except RuntimeError as refusal:
+        assert "value channels is not built: it takes a multiple of 8" in str(refusal)
+    else:
+        pytest.fail("the readout took a value width off its step")
