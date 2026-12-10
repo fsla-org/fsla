@@ -5,17 +5,15 @@ visible; a device tier takes the server's GPU. Every tier takes the library: col
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel:arms.bzl", "arm_family", "arm_selection")
+load("//bazel:arms.bzl", "arm_family")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "runfiles_files", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@warpline//:defs.bzl", "warpline_check", "warpline_listing")
+load("@warpline//:defs.bzl", "warpline_listing")
+load(":fixtures.bzl", "arm_switch_probes", "fixture_arms_checks")
 
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
-package(default_visibility = [
-    "//:__pkg__",
-    "//tests/unit:__pkg__",
-])
+package(default_visibility = ["//:__subpackages__"])
 
 exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
 
@@ -51,13 +49,13 @@ _PROBE_COPTS = ["-O3", "--expt-relaxed-constexpr"]
 _DEVICE_NEEDS = ["sm_%s" % arch for arch in BUILT_ARCHS]
 
 #: the SASS probe is read, never run, and built for the build's architectures as the others are
-[cuda_unit(
-    name = name + "_probe",
-    srcs = ["//tests/unit/fixtures:%s_probe.cu" % name],
+cuda_unit(
+    name = "sass_gate_probe",
+    srcs = ["//tests/unit/fixtures:sass_gate_probe.cu"],
     archs = _PROBE_ARCHS,
     copts = _PROBE_COPTS,
     deps = ["//csrc/fsla:headers"],
-) for name in ["sass_gate"]]
+)
 
 #: the SASS probe's line listing, warpline's (`warpline_listing`: each instruction under its source line and the lines it was
 #: inlined at), which tests/unit/test_sass_gate.py reads for its slow-path call and its architecture
@@ -127,12 +125,12 @@ arm_family(
     built_archs = BUILT_ARCHS,
     includer = "the fixture's arm units",
     key = _FIXTURE_KEY,
-    unit = {
+    unit = json.encode({
         "arm_header": "fixture_arm.cuh",
         "copts": NVCC_FLAGS,
         "define": "FSLA_FIXTURE_ARM_DEFINE",
         "deps": [":fixture_headers"],
-    },
+    }),
 )
 
 #: THE FIXTURE'S ARMS AS WARPLINE READS THEM: each built architecture's static manifest of the arms' objects (warpline's
@@ -144,13 +142,12 @@ write_file(
     content = ['{"declarations": []}'],
 )
 
-[warpline_check(
-    name = "fixture_arms_check_sm_%s" % arch,
-    arch = "sm_%s" % arch,
-    binary_directories = [":fixture_arms_sm_%s" % arch],
-    declarations = [":fixture_arms_declarations"],
-    toolkit = "@cuda_tools//:toolkit",
-) for arch in BUILT_ARCHS]
+fixture_arms_checks(
+    name = "fixture_arms_check",
+    archs = BUILT_ARCHS,
+    declarations = ":fixture_arms_declarations",
+    family = "fixture",
+)
 
 filegroup(
     name = "fixture_arms_manifests",
@@ -160,35 +157,25 @@ filegroup(
 
 #: the host arm switch's probe over a synthetic selection header: one binary each for a build carrying two of the fixture's
 #: three arms and one carrying none (c10's `TORCH_CHECK` is the refusal; the test hands its library path)
-[arm_selection(
-    name = "arm_switch_%s_selection" % variant,
-    dir = "arm_switch_%s" % variant,
-    family = "fixture",
-    includer = "the arm switch's probe",
-    rows = _FIXTURE_ROWS,
-    selected = selected,
-) for variant, selected in {"built": ["0", "2"], "empty": []}.items()]
-
-[cc_library(
-    name = "arm_switch_%s_header" % variant,
-    hdrs = [":arm_switch_%s_selection" % variant],
-    includes = ["arm_switch_%s" % variant],
-) for variant in ["built", "empty"]]
-
-[cc_binary(
-    name = "arm_switch_probe_%s" % variant,
-    srcs = [
-        "//tests/unit/fixtures:arm_switch_probe.cpp",
-        "//bazel:torch_libraries",
-        "//bazel:torch_runtime_libraries",
-    ],
+arm_switch_probes(
+    name = "arm_switch",
     copts = ["-std=c++17", "-O0"],
     deps = [
-        ":arm_switch_%s_header" % variant,
         "//csrc/fsla:headers",
         "//bazel:torch_headers",
     ],
-) for variant in ["built", "empty"]]
+    includer = "the arm switch's probe",
+    libraries = [
+        "//bazel:torch_libraries",
+        "//bazel:torch_runtime_libraries",
+    ],
+    rows = _FIXTURE_ROWS,
+    selections = {
+        "built": ["0", "2"],
+        "empty": [],
+    },
+    sources = "//tests/unit/fixtures:arm_switch_probe.cpp",
+)
 
 #: a stamped arm's host half of its launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device
 #: (tests/unit/test_stamp_passes.py)
@@ -207,6 +194,7 @@ cc_binary(
 host_toolchain_test(
     name = "host_toolchain",
     size = "small",
+    tags = ["lint"],
 )
 
 #: THE LIBRARY'S SYMBOL FLOORS (tools/host_abi.py, docs/guides/build-graph.md#environment): the pinned binutils' readelf reads every
@@ -220,6 +208,7 @@ filegroup(
 tool_test(
     name = "host_abi",
     size = "small",
+    tags = ["lint"],
     args_ = [
         "--readelf",
         "$(rootpath @host_toolchain//:readelf)",

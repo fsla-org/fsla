@@ -63,6 +63,7 @@ def timing_entries():
                 continue
             timing_entry(
                 name = entry_name(arm, cell),
+                visibility = ["//:__subpackages__"],
                 cells = ["@fsla_cells//:" + cell],
                 executor = "measure.provider:timed",
                 params = json.encode({"arm": arm}),
@@ -75,6 +76,7 @@ def diff_sides():
     for surface, (executor, _kind, _tier, device) in SURFACES.items():
         diff_side(
             name = "side_" + surface,
+            visibility = ["//:__subpackages__"],
             cells = ["@fsla_cells//:" + c for c in surface_cells(surface)],
             device = device,
             executor = executor,

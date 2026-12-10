@@ -5,9 +5,9 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]))
+exports_files(glob(["*"], exclude = ["BUILD.bazel"]), visibility = ["//:__subpackages__"])
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -27,6 +27,8 @@ _NOT_BUILT = "the produce kernel is not built: its launch refuses every call by 
 _NOT_BUILT_RAISES = "KernelNotBuilt: the produce kernel is not built"
 
 kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
     arms = [
         arm("layer-dense-softmax-4-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("layer-dense-softmax-4-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),

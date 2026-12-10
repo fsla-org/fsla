@@ -12,10 +12,12 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "ARM_FAMILIES")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_run", "tool_test", "tree_part", "variant_library", "VARIANT_SWITCHES")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_output", "tool_run", "tool_test", "tree_part", "variant_library")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
+#: what fsla-devtools' macros read of this repository by default -- the hook files and the Bazel release for `checks`, the lock and `.bazelrc`
+#: for the hermetic checks, the tree -- is visible to its macro package, which declares those targets
 exports_files([
     ".claude/hooks/rules.py",
     ".bazelversion",
@@ -27,17 +29,22 @@ exports_files([
     ".clang-format",
     ".clang-tidy",
     "MODULE.bazel",
-    "requirements.lock",
     "sgconfig.yml",
     "fsla_cu13/__init__.py",
-])
+],
+    visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"],
+)
+
+#: THE LOCK, which fsla-devtools' environment extension reads into the environment it composes (`MODULE.bazel`'s `lock`): the one export
+#: another module's repositories load
+exports_files(["requirements.lock"], visibility = ["//visibility:public"])
 
 #: THE BUILD'S PARAMETERS. The defaults are the shipped build: every built architecture, every arm, every part; any
 #: other value is an iteration build, which its record says.
 string_list_flag(
     name = "archs",
     build_setting_default = BUILT_ARCHS,
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE CONTRACT the build compiles against: `full` (the default, what the gate and releases require) or a declared NARROWED contract of
@@ -45,7 +52,7 @@ string_list_flag(
 string_flag(
     name = "contract",
     build_setting_default = "full",
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE DISTRIBUTED LIBRARY (`--//:distributed`, set by `//:library_distributed` alone): the contract without the INTERNAL descriptors
@@ -56,13 +63,13 @@ string_flag(
 bool_flag(
     name = "distributed",
     build_setting_default = False,
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 config_setting(
     name = "distributed_build",
     flag_values = {":distributed": "true"},
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: DECODE AT EIGHT WARPS, a measurement-only switch (`--//:decode_eight_warps`): every decode arm at the `G = 8` arm's registers a
@@ -71,13 +78,13 @@ config_setting(
 bool_flag(
     name = "decode_eight_warps",
     build_setting_default = False,
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 config_setting(
     name = "decode_eight_warps_build",
     flag_values = {":decode_eight_warps": "true"},
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 fsla_extension(
@@ -87,17 +94,7 @@ fsla_extension(
     torch_cuda = TORCH_CUDA,
     shared_libraries = ["//bazel:torch_libraries"],
     #: the unit lints read the units it links; the test tiers import it (a target a test file, in its tier's package); a timing entry's bundle carries it
-    visibility = [
-        "//csrc/fsla:__pkg__",
-        "//csrc/fsla/src:__subpackages__",
-        "//hardware/kernels/prefill/tests:__pkg__",
-        "//measure:__pkg__",
-        "//measure/floors:__pkg__",
-        "//tests:__pkg__",
-        "//tests/integration:__pkg__",
-        "//tests/oracle:__pkg__",
-        "//tests/unit:__pkg__",
-    ],
+    visibility = ["//:__subpackages__"],
     #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's arm set, and the units that read the contract or a selection
     #: header -- a family's dispatch unit, the planner's environment unit (tests/unit/test_scoped_units.py holds the list)
     scoped_deps = [
@@ -129,29 +126,38 @@ distributed_library(
     library = ":library",
 )
 
-#: THE BUILD VARIANTS a kernel's measurements may name beside the tree's own library: `//:library` as a measurement-only switch
-#: builds it, laid out as the plugin's package, and its static manifests (its figures)
-[(
-    variant_library(
-        name = "library_" + variant,
-        library = ":library",
-        variant = variant,
-        visibility = ["//csrc/fsla/src:__subpackages__"],
-    ),
-    filegroup(
-        name = "static_manifest_" + variant,
-        srcs = [":library_" + variant],
-        output_group = "manifest",
-        visibility = ["//measure:__subpackages__"],
-    ),
-) for variant in VARIANT_SWITCHES]
+#: THE BUILD VARIANT a kernel's measurements may name beside the tree's own library: `//:library` as a measurement-only switch
+#: (`bazel/private/contract.bzl`'s `VARIANT_SWITCHES`) builds it, laid out as the plugin's package, and its static manifests (its figures)
+variant_library(
+    name = "library_decode_eight_warps",
+    library = ":library",
+    variant = "decode_eight_warps",
+    visibility = ["//csrc/fsla/src:__subpackages__"],
+)
+
+filegroup(
+    name = "static_manifest_decode_eight_warps",
+    srcs = [":library_decode_eight_warps"],
+    output_group = "manifest",
+    visibility = ["//measure:__subpackages__"],
+)
 
 #: EVERY LIBRARY'S CHECKS, ordinary tests (bazel/checks.bzl): closed-world rule 2, the arm table and its sweep, and the build's rules,
-#: none an action of the library's build. Its kernels' compiled code is checked beside each kernel (`kernel_checks`' `:check`)
-[library_checks(
-    name = name,
-    library = ":" + name,
-) for name in ["library", "library_distributed"] + ["library_" + variant for variant in VARIANT_SWITCHES]]
+#: none an action of the library's build, `:<library>_checks.<check>`. Its kernels' compiled code is checked beside each kernel (`kernel_checks`' `:check`)
+library_checks(
+    name = "library_checks",
+    library = ":library",
+)
+
+library_checks(
+    name = "library_distributed_checks",
+    library = ":library_distributed",
+)
+
+library_checks(
+    name = "library_decode_eight_warps_checks",
+    library = ":library_decode_eight_warps",
+)
 
 #: the `fsla` package and the plugin package's source half (`fsla_cu13/__init__.py`; the library is its built half), as
 #: a timing entry's bundle carries them (`//measure:bundle`)
@@ -205,9 +211,17 @@ warpline_listing(
 #: the graph's action writes, and a `bazel run //:<name>_update` that writes it. The README's and docs/specs/platform/support.md's generated blocks (`tools/supported.py`, from the contract in `hardware/`)
 #: on the environment's interpreter by its execution-root path, through the environment repository's link to the store
 #: venv, which the sandbox does not hold; the environment (`VENV`, its key among its files) is an input
-genrule(
+tool_output(
     name = "readme_generated",
-    srcs = [
+    args_ = [
+        "--pin",
+        "$(execpath @fsla_devtools//pins:cuda_toolkit_pin.json)",
+        "--readme",
+        "$(execpath README.md)",
+        "--out",
+        "{out}",
+    ],
+    data = [
         "README.md",
         "//bazel:arms.bzl",
         "//hardware:registry",
@@ -215,30 +229,24 @@ genrule(
         "//tools:toolchains.py",
         "@fsla_devtools//pins:cuda_toolkit_pin.json",
     ],
-    outs = ["readme/README.md"],
-    cmd = "$(execpath @fsla_env//:venv) $(execpath //tools:supported.py) --pin $(execpath @fsla_devtools//pins:cuda_toolkit_pin.json) " +
-          "--readme $(execpath README.md) --out $@",
-    tools = [
-        "//tools:supported.py",
-        VENV,
-    ],
+    out = "readme/README.md",
+    tool = "//tools:supported.py",
+    venv = VENV,
 )
 
 #: THE GRAPH'S FLAGS AND TORCH'S FACTS (docs/guides/build-graph.md#compile): bazel/flags.py on the environment's interpreter,
 #: from tools/build_flags.py (the one source of the flag list), the registry's built architectures and the lock's torch;
 #: committed as bazel/flags.bzl, which the BUILD files load, so the flags are source a review reads
-genrule(
+tool_output(
     name = "flags_generated",
-    srcs = [
-        "//bazel:flags.py",
+    data = [
         "//hardware:registry",
         "//tools:build_flags.py",
     ],
-    outs = ["flags/flags.bzl"],
-    cmd = "$(execpath @fsla_env//:venv) $(execpath //bazel:flags.py) > $@",
-    tools = [
-        VENV,
-    ],
+    out = "flags/flags.bzl",
+    stdout = True,
+    tool = "//bazel:flags.py",
+    venv = VENV,
 )
 
 committed_file(
@@ -254,9 +262,17 @@ committed_file(
 )
 
 #: docs/specs/platform/support.md's block: the contract, a kernel a table, every fact
-genrule(
+tool_output(
     name = "support_generated",
-    srcs = [
+    args_ = [
+        "--pin",
+        "$(execpath @fsla_devtools//pins:cuda_toolkit_pin.json)",
+        "--readme",
+        "$(execpath docs/specs/platform/support.md)",
+        "--out",
+        "{out}",
+    ],
+    data = [
         "docs/specs/platform/support.md",
         "//bazel:arms.bzl",
         "//hardware:registry",
@@ -264,13 +280,9 @@ genrule(
         "//tools:toolchains.py",
         "@fsla_devtools//pins:cuda_toolkit_pin.json",
     ],
-    outs = ["support/support.md"],
-    cmd = "$(execpath @fsla_env//:venv) $(execpath //tools:supported.py) --pin $(execpath @fsla_devtools//pins:cuda_toolkit_pin.json) " +
-          "--readme $(execpath docs/specs/platform/support.md) --out $@",
-    tools = [
-        "//tools:supported.py",
-        VENV,
-    ],
+    out = "support/support.md",
+    tool = "//tools:supported.py",
+    venv = VENV,
 )
 
 committed_file(
@@ -301,13 +313,13 @@ tree_part(
 filegroup(
     name = "tree",
     srcs = ["//%s:tracked" % package for package in TRACKED],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"],
 )
 
 filegroup(
     name = "tree_python",
     srcs = ["//%s:tracked.python" % package for package in TRACKED],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE EDITOR'S COMPILE DATABASE: `bazel build //:compile_commands` is .bazel/bin/compile_commands.json, each unit's clang
@@ -505,12 +517,14 @@ checkout_test(
 full_contract_test(
     name = "full_contract",
     size = "small",
+    tags = ["lint"],
 )
 
 #: the gate's refusal of decode's measurement-only eight-warps build: it fails, naming the switch, under `--//:decode_eight_warps`
 measurement_switch_test(
     name = "shipped_decode_warps",
     size = "small",
+    tags = ["lint"],
     switch = ":decode_eight_warps",
 )
 

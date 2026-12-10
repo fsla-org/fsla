@@ -3,7 +3,7 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "include_root", "tree_part")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
 #: the whole vendored tree, which rule 5 hashes against its pin
 filegroup(

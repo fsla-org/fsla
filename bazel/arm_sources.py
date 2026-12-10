@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""A FAMILY'S ARM SOURCES from its rows file (its matcher's over its descriptors, `//csrc/fsla:<family>_plan`): one translation
-unit an arm, written into a directory whose files the build compiles one action each (bazel/cuda.bzl's `cuda_arm_units`,
-`ctx.actions.map_directory`). An arm's unit is the arm header and the selection header included, then the family's define
-on the arm's index and its row.
+"""A FAMILY'S ARM SOURCES from its rows file (its matcher's over its descriptors, `//csrc/fsla:<family>_arm_plan`): one
+translation unit an arm, written into a directory whose files the build compiles one action each (bazel/cuda.bzl's
+`cuda_arm_units`, `ctx.actions.map_directory`). An arm's unit is the arm header and the selection header included, then the
+family's define on the arm's index and its row.
 
     arm_sources.py --rows ROWS.json --family NAME --arm-header PATH --define MACRO --out DIR
 """

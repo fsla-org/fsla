@@ -241,9 +241,20 @@ _unit_lint_test = rule(
           "(a fixture's: on any verdict that does not hold exactly the expected findings).",
 )
 
-def unit_lint_test(name, tags = [], **kwargs):
-    """A unit lint (or a fixture's self-test of one), tagged `lint` (fsla-devtools' docs/guides/gate.md#the-tags)."""
-    _unit_lint_test(name = name, tags = tags + ["lint"], **kwargs)
+def _unit_lint_test_macro(name, visibility, tags, **kwargs):
+    _unit_lint_test(
+        name = name,
+        visibility = visibility,
+        tags = (tags or []) + ["lint"],
+        **{key: value for key, value in kwargs.items() if value != None}
+    )
+
+unit_lint_test = macro(
+    doc = """A unit lint (or a fixture's self-test of one), tagged `lint` (fsla-devtools' docs/guides/gate.md#the-tags); it states its `size`.""",
+    implementation = _unit_lint_test_macro,
+    inherit_attrs = _unit_lint_test,
+    attrs = {"size": attr.string(mandatory = True, values = ["small", "medium", "large", "enormous"], configurable = False, doc = "the test's size")},
+)
 
 def _compile_database_impl(ctx):
     infos = [unit[UnitLintInfo] for unit in ctx.attr.units]

@@ -97,7 +97,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 `//:library` is `fsla_cu13/_C.abi3.so` and its build record `fsla_cu13/_build_config.py`; `bazel run //:library` leaves
 both where the build wrote them (`.bazel/bin/fsla_cu13/`: a build output is never written into the source tree, and the
 checkout's venv imports it from there, `docs/guides/building.md#wheels`), and copies the build's generated headers into `build/generated`. `common/hardware.cuh` is one of the graph's generated headers and is checked in nowhere:
-the genrule `//csrc/fsla:hardware_header` writes it from the registry's device parts (`hardware/emit.py --arch-header`) into
+the rule `//csrc/fsla:hardware_header` writes it from the registry's device parts (`hardware/emit.py --arch-header`) into
 the include path every unit reads (`//csrc/fsla:headers`), whatever the build's parameters
 ([`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)).
 
@@ -155,10 +155,10 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
 - <a id="arms"></a>A KERNEL'S ARMS are compiled by the graph, an action an arm: `csrc/fsla/src/<kernel>/arms.bzl` holds the arm
   key (`<FAMILY>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a family of
   `CONTRACT_FAMILIES` (`bazel/arms.bzl`: decode, carry_plan, carry, intra, readout and produce, each with the kernel registries it reads,
-  decode's, the prefill's, or the producer's forward and backward profiles') `arms_gen` (`//csrc/fsla:<family>_plan`) evaluates the family's matcher -- its launch function's arm half, `decode_launch.h`'s,
+  decode's, the prefill's, or the producer's forward and backward profiles') `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates the family's matcher -- its launch function's arm half, `decode_launch.h`'s,
   `prefill_arms.h`'s or `produce_arms.h`'s -- over those kernels' active descriptors (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor
   no arm covers ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)). EVERY FAMILY READS THE ROWS FILE ITS PLAN WRITES
-  (`arms_file`, `//csrc/fsla:<family>_plan`'s `<family>_arm_rows.json`): no arm is written in the tree. A built family's units are
+  (`arms_file`, `//csrc/fsla:<family>_arm_plan`'s `<family>_arm_rows.json`): no arm is written in the tree. A built family's units are
   compiled from that file BY DYNAMIC ACTIONS (`bazel/cuda.bzl`'s `cuda_arm_units`): one action writes a directory of arm sources, a
   file an arm (`bazel/arm_sources.py`), and the graph then declares one compile and one SASS listing a file of it
   (`ctx.actions.map_directory`), so how many arms there are is read from the matcher's output when the build runs, each arm its own
@@ -245,7 +245,7 @@ is not among them: it is a report, on demand ([below](#census)).
     with it.
   - `:check.passed`: warpline's comparison's report, which exists only where nothing was refused: what the kernel's
     `:time.store` and the wheels require.
-  - `:lint` (tag `lint`): the source lints that are about a kernel, on the package's files (`bazel/checks.bzl`'s `KERNEL_LINTS`:
+  - `:lint` (`kernel_lint`, tag `lint`): the source lints that are about a kernel, on the package's files (`bazel/checks.bzl`'s `KERNEL_LINTS`:
     inline PTX, launch bounds, warp primitives, named tiles, indices at the entry; the step's width; the C++ layout). A lint of the
     tree stays a root test, and so does a kernel lint held to a whole-tree baseline (a ratchet).
 - THE LIBRARY'S OWN CHECKS (`bazel/checks.bzl`'s `library_checks`, once a library and variant, each in the variant's own
@@ -254,13 +254,13 @@ is not among them: it is a report, on demand ([below](#census)).
 - THREE CAPTURED VERDICTS, each a test that reads it from the library's output group (`bazel/verdicts.py`,
   `library_verdict_test`): the library's rule runs the check as an action whose one output is its text and its exit status
   (`_captured`), built only for its test and cached with the library.
-  - `//:library_closed_world`: closed-world rule 2, a PTX image refused in any unit
+  - `//:library_checks.closed_world`: closed-world rule 2, a PTX image refused in any unit
     ([`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)).
-  - `//:library_arms` (`bazel/gates.py`, `bazel/arms.py`), one family at a time, the families in parallel: the family's built arm
+  - `//:library_checks.arms` (`bazel/gates.py`, `bazel/arms.py`), one family at a time, the families in parallel: the family's built arm
     table against its declared arms, and the coverage sweep -- the binary asked what it carries, loaded by the environment's
     interpreter against the toolkit's driver stub, so the answer is the binary's on any machine. It runs on the environment's
     launcher, a tool of the action (its runfiles staged beside it, in the sandbox or on an executor), the environment's key an input.
-  - `//:library_build_rules` (`bazel/record.py --rules`): rule 1 (`tools/toolchains.py`'s `rule1`) -- the graph's ptxas, cuobjdump
+  - `//:library_checks.build_rules` (`bazel/record.py --rules`): rule 1 (`tools/toolchains.py`'s `rule1`) -- the graph's ptxas, cuobjdump
     and nvdisasm are fsla-devtools' toolkit pin's `version_texts` byte for byte (the tie between the tools `@cuda_tools` unpacked
     and the pin that names them, an input of the action), and the environment's torch is the toolchain's CUDA major --; rule 3,
     every architecture a built one (`tools/build_record.py`'s `rule3`); rule 5, the vendored tree its `PIN.json`'s

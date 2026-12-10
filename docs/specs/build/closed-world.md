@@ -17,7 +17,7 @@ shipped and nothing compiles at run time.
 | rule | refused | enforced by |
 |---|---|---|
 | R1 | building under an assembler, disassembler or torch fsla-devtools' toolkit pin does not name | `tools/toolchains.py` (the graph's record action) |
-| R2 | emitting `code=compute_XX`, any PTX a driver could JIT | the library's architecture spec (`compute_XX:sm_XX`), asserted on the library's units by `//:library_closed_world`: `cuobjdump --list-ptx` lists no PTX image |
+| R2 | emitting `code=compute_XX`, any PTX a driver could JIT | the library's architecture spec (`compute_XX:sm_XX`), asserted on the library's units by `//:library_checks.closed_world`: `cuobjdump --list-ptx` lists no PTX image |
 | R3 | an architecture in the fatbin that is not built | `tools/build_record.py` (the record action, whose refusal hands over no library): a device part of `hardware/parts/` states the architecture |
 | R4 | launching on a device the kernel's architecture table does not describe | `common/arch_runtime.cu`'s `check_arch_table()`, the first statement of every family's launching entry; a `static_assert` at compile time |
 | R5 | building from a vendored codegen input (`csrc/third_party/`) that does not match its recorded pin | `tools/build_record.py` (the record action) |

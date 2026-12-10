@@ -1,6 +1,6 @@
 """THE WORK FUNCTIONS (docs/specs/kernels/work-function.md, docs/guides/floors.md#a-kernels-measurements): every kernel's
 `<name>_work.py`, `work(cell)`: a cell's facts to its `warpline-work/1` work, which warpline's floor prices. A kernel's `:floor`
-next to it (bazel/measurements.bzl's `kernel_measurements`) names its work function here (`<stem>_work:work`)."""
+next to it (bazel/floor.bzl's `kernel_floor`) names its work function here (`<stem>_work:work`)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@rules_python//python:defs.bzl", "py_library")
@@ -31,5 +31,5 @@ py_library(
         "decode_step_instructions.json",
     ],
     imports = ["."],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )

@@ -5,7 +5,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load(":defs.bzl", "cuda_root", "tree_part", "wheel_files")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
 #: the one target platform the graph builds for, the platform the C++ toolchain resolves for
 platform(
@@ -54,7 +54,9 @@ exports_files([
     "headers.py",
     "measurements.bzl",
     "record.py",
-])
+],
+    visibility = ["//:__subpackages__", "@fsla_devtools//bazel/private/macro:__pkg__"],
+)
 
 #: what the header action, the arm gate and the record read: the arm helpers and the registry
 filegroup(

@@ -8,14 +8,16 @@ THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl: `:check`, its compiled arms agai
     bazel test //csrc/fsla/src/carry_plan:floor           # the stored time against the floors (csrc/fsla/src.bzl)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:checks.bzl", "allow", "kernel_checks")
-load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
-load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
+load("@warpline//:defs.bzl", "warpline_listing")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
+load("//bazel:defs.bzl", "device_session", "tree_part")
+load("//bazel:floor.bzl", "kernel_floor")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_run_floor", "kernel_sanitize")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*"]))
+exports_files(glob(["*"]), visibility = ["//:__subpackages__"])
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -35,7 +37,15 @@ cuda_src_units(
     srcs = glob(["*.cu"]),
 )
 
-header_units(
+#: the directory's `.cuh` headers
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"], allow_empty = True),
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
     headers = glob(["*.cuh"], allow_empty = True),
 )
 
@@ -50,6 +60,8 @@ tree_part(
 #: shares, up to twelve at three and four levels (none at one and two); and the writers' spin on the search's flag, a load read in
 #: its own trip by construction
 kernel_checks(
+    name = "check",
+    visibility = ["//:__subpackages__"],
     allow = [
         allow(
             "expansion_wide_integer",
@@ -81,23 +93,77 @@ kernel_checks(
     units = [":units"],
 )
 
+kernel_lint(
+    name = "lint",
+    visibility = ["//:__subpackages__"],
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)
+
 #: THE PLANNING LAUNCH'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launch's host and GPU time) and
 #: `:inspect` at the card's own clock, `:floor` on the stored time -- an owed gate: restored as it was (under 1% of a prefill call)
 #: and known over its bound, its trial climb meets it, then flips it
-kernel_measurements(
-    arm = "carry_plan",
-    cell = "carry-alt-k4-256x256-T65536-s6276",
-    kernel = "void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
-             "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)",
-    owed = "the planning launch was restored from the archive as it was, 7x its floor",
-    sanitize = [
+_ARM = "carry_plan"
+_CELL = "carry-alt-k4-256x256-T65536-s6276"
+_KERNEL = ("void fsla::carry_plan::detail::carry_plan_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)@stamp@>" +
+           "(fsla::carry_plan::detail::Args, const unsigned char *, unsigned char *)")
+_OWED = "the planning launch was restored from the archive as it was, 7x its floor"
+
+#: the library's line listing and its SASS, for a person reading the kernel's code
+warpline_listing(
+    name = "lines",
+    library = "//:library",
+    toolkit = "@cuda_tools//:toolkit",
+)
+
+#: the iterative run and the canonical time: its timing entry on the central cell, printed by `bazel build`, stored by `:time.store`, which the
+#: kernel's own `:check` passing allows
+device_session(
+    name = "time",
+    clock = "//measure:clock",
+    entries = ["//measure:%s_%s" % (_ARM, _CELL)],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = _ARM,
+    cell = _CELL,
+    kernel = _KERNEL,
+    package = package_name(),
+)
+
+kernel_floor(
+    name = "floor",
+    visibility = ["//:__subpackages__"],
+    cell = _CELL,
+    owed = _OWED,
+    work = "carry_plan_work:work",
+)
+
+kernel_run_floor(
+    name = "run_floor",
+    visibility = ["//:__subpackages__"],
+    owed = _OWED,
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    visibility = ["//:__subpackages__"],
+    tests = [
         #: the planning launch's design cell: the search and one writer, which spins on the search's flag (the release and the acquire
         #: synccheck and memcheck read), its record and every range word compared to the host's
         "tests/unit/test_carry_plan.py::test_the_record_is_the_host_search_and_the_range_words_the_masks_ors[1-design]",
         #: its timing entry, as its `:time` session calls it
         "tests/unit/test_bench_provider.py::test_the_planning_launchs_entry_times_its_launch_call_after_call",
     ],
-    work = "carry_plan_work:work",
 )
 
 #: HOW THE PLANNING LAUNCH MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)

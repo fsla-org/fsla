@@ -3,7 +3,7 @@
 """THE PREFILL FAMILIES' MATCHERS OVER THE CONTRACT (`csrc/fsla/src/common/plan/prefill_arms.h`, `arms_gen.cpp --family`,
 docs/specs/interface/descriptors.md): the planning launch's, the carry's, the intra's and the readout's arms are what
 their matchers reach over the prefill's descriptors, written by the build as each family's rows file
-(`//csrc/fsla:<family>_plan`), which its units are compiled from: a descriptor no arm covers fails the generator."""
+(`//csrc/fsla:<family>_arm_plan`), which its units are compiled from: a descriptor no arm covers fails the generator."""
 from __future__ import annotations
 
 import json

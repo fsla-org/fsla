@@ -17,20 +17,17 @@ ORACLE_TEST = "tests/oracle/test_oracle_arm.py"
 #: fails once it passes or fails another way) or `teeth` (planted errors on the first slot)
 arm = _arm
 
-def kernel_oracle(pair, arms, data, timeout = "long"):
-    """A kernel's oracle arms, `:oracle.<cell>`: `pair` the kernel's pair (`module:attribute`), `arms` its `arm`s, each
-    cell a central cell (`@fsla_cells//:cells.bzl`'s `CELLS`), `data` what the pair imports and reads (its trace on a
-    device), `timeout` the kill timeout of an arm's first run (docs/rules/testing/first-run.md)."""
+def _kernel_oracle_impl(name, visibility, pair, arms, data, timeout):
     comparison(
-        name = "oracle",
+        name = name,
+        visibility = visibility,
         pair = pair,
         test = ORACLE_TEST,
         arms = arms,
         registry = CELLS.keys(),
-        tier = "oracle",
         needs = DEVICE_NEEDS,
-        tags = ["oracle"],
-        size = "large",
+        tier = "oracle",
+        size = "medium",
         timeout = timeout,
         data = [
             "//tests/oracle:test_oracle_arm.py",
@@ -39,3 +36,16 @@ def kernel_oracle(pair, arms, data, timeout = "long"):
             "@warpline//:facts_files",
         ] + data,
     )
+
+kernel_oracle = macro(
+    doc = """A kernel's oracle arms, `:oracle.<cell>` (the macro is named `oracle`): `pair` the kernel's pair (`module:attribute`), `arms` its
+    `arm`s, each cell a central cell (`@fsla_cells//:cells.bzl`'s `CELLS`), `data` what the pair imports and reads (its trace on a device),
+    `timeout` the kill timeout of an arm's first run (docs/rules/testing/first-run.md).""",
+    implementation = _kernel_oracle_impl,
+    attrs = {
+        "pair": attr.string(mandatory = True, configurable = False, doc = "the kernel's pair, `module:attribute`"),
+        "arms": attr.string_list(mandatory = True, configurable = False, doc = "the kernel's `arm`s, each as the JSON text `arm` returns"),
+        "data": attr.label_list(allow_files = True, configurable = False, doc = "what the pair imports and reads"),
+        "timeout": attr.string(default = "moderate", values = ["short", "moderate", "long", "eternal"], configurable = False, doc = "the kill timeout of an arm's first run"),
+    },
+)

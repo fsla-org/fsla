@@ -101,15 +101,23 @@ CLOCK_RULE = "clock_read"
 STAMP_FIELD = "stamp"
 
 
+#: WHAT MAKES A KERNEL'S MEASUREMENT TARGET in its package's BUILD.bazel: the call, by its `name`
+MEASUREMENT_CALLS = {
+    "time": r'device_session\(\s*name = "time"',
+    "inspect": r'kernel_inspect\(\s*name = "inspect"',
+    "floor": r'kernel_floor\(\s*name = "floor"',
+    "sanitize": r'kernel_sanitize\(\s*name = "sanitize"',
+}
+
+
 def measured(label: str, target: str, workspace: str = "") -> bool:
-    """`label` is `<workspace>//csrc/fsla/src/<package>:<target>` of a package whose BUILD.bazel declares its kernel's
-    measurements (a `kernel_measurements(` call, which makes `:time`, `:inspect` and `:floor`, and `:sanitize` when it
-    states the tests to sanitize)."""
+    """`label` is `<workspace>//csrc/fsla/src/<package>:<target>` of a package whose BUILD.bazel declares that
+    measurement of its kernel (`MEASUREMENT_CALLS`: a `device_session` named `time`, or `kernel_inspect`, `kernel_floor` or
+    `kernel_sanitize` named for its target; a kernel with no test to sanitize has no `:sanitize`)."""
     found = re.fullmatch(rf"{re.escape(workspace)}//{SOURCES}/([\w/-]+):{re.escape(target)}", label)
     build = ROOT / SOURCES / found.group(1) / "BUILD.bazel" if found else None
-    if build is None or not build.is_file() or "kernel_measurements(" not in build.read_text():
-        return False
-    return target != "sanitize" or re.search(r"\bsanitize = \[\s*[\"#]", build.read_text()) is not None
+    call = MEASUREMENT_CALLS.get(target)
+    return build is not None and build.is_file() and call is not None and re.search(call, build.read_text()) is not None
 
 
 def checked(label: str) -> bool:
@@ -263,14 +271,14 @@ def _check(name: str, obligation: str, value, at: str, family: str = "") -> list
         if isinstance(value, str) and measured(value, "floor"):
             return []
         return [f"{at}: `{name}`'s floor points at {value!r}, which is no kernel's `:floor` (`//{SOURCES}/<package>:floor`, "
-                "a package declaring `kernel_measurements`)"]
+                "a package calling `kernel_floor`)"]
     if obligation == "sanitizer":
-        #: THE SANITIZER'S POINTER IS THE KERNEL'S `:sanitize`, next to it: a package whose `kernel_measurements` states
+        #: THE SANITIZER'S POINTER IS THE KERNEL'S `:sanitize`, next to it: a package whose `kernel_sanitize` states
         #: the tests
         if isinstance(value, str) and measured(value, "sanitize"):
             return []
         return [f"{at}: `{name}`'s sanitizer points at {value!r}, which is no kernel's `:sanitize` "
-                f"(`//{SOURCES}/<package>:sanitize`, a package whose `kernel_measurements` states the tests to sanitize)"]
+                f"(`//{SOURCES}/<package>:sanitize`, a package calling `kernel_sanitize` with the tests to sanitize)"]
     if not isinstance(value, str) or not test_node_exists(value):
         return [f"{at}: `{name}`'s `{obligation}` points at {value!r}, which does not exist"]
     return []
@@ -305,7 +313,7 @@ def _setup(name: str, obligation: str, value, at: str, family: str = "") -> list
         if isinstance(value, str) and measured(value, "time"):
             return []
         return [f"{at}: `{name}`'s time points at {value!r}, which is no kernel's `:time` (`//{SOURCES}/<package>:time`, a "
-                "package declaring `kernel_measurements`)"]
+                "package calling `kernel_time`)"]
 
     #: `stored`: THE RECORD'S LABEL is its producing target's, the kernel's `:time` (`@fsla`): the record of what was run,
     #: which `:time.store` writes and no gate reads
