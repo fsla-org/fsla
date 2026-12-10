@@ -378,7 +378,7 @@ publication read before its join, an inner join standing in for an outer one, a 
 
 ### The sanitizer lane
 
-A kernel's `:sanitize` (`bazel test //csrc/fsla/src/<kernel>:sanitize`, declared beside it by `kernel_measurements(sanitize = [...])`,
+A kernel's `:sanitize` (`bazel test //csrc/fsla/src/<kernel>:sanitize`, declared beside it by `kernel_sanitize(tests = [...])`,
 bazel/measurements.bzl) runs fsla-devtools' sanitizer primitive (`fsla_devtools.sanitize`, `device_sanitize`) over the tests the kernel
 names, each (test, tool) pair in its own process under a kill timeout, with the toolkit's own `compute-sanitizer` (`@cuda_tools`, the
 release the library is built by; the primitive refuses any whose `--version` is not the toolkit pin's, and takes none from PATH), its

@@ -61,66 +61,83 @@ def bound(figure, why, at_most = None, at_least = None, exactly = None, where = 
     comparison, value = given.items()[0]
     return json.encode({"figure": figure, "comparison": comparison, "value": value, "reason": why, "where": where, "arch": arch, "kernel": kernel})
 
-def kernel_checks(kernel, sources, units = [], allow = [], bounds = []):
-    """A KERNEL'S CHECKS, declared next to it (docs/guides/build-graph.md#gates). The declarations are generated from these arguments
-    (bazel/kernel_declarations.py), never kept anywhere else:
-
-    - `:check` (a test, tag `check`): warpline's comparison of THIS kernel's compiled units alone -- its arm family's arms, as the
-      library links them, and its package's hand units -- for each built architecture, against every arm present once, every kernel
-      `sources` define present, the allowances and the bounds; its log opens with the summary. A refusal is its failure;
-    - `:check.txt`: THE SUMMARY, written and printed by its action pass or fail (Bazel shows an action's output whenever it runs; a
-      cached one is the file): a line a kernel, its registers and stack bytes, each rule's count of what is allowed, each bound;
-    - `:check.passed`: warpline's comparison's report, which exists only where nothing was refused: what `:time.store` requires;
-    - `:lint` (a test, tag `lint`): the source lints that are about a kernel (`KERNEL_LINTS`, the step width, the C++ layout) on the
-      package's files.
-
-    Args:
-      kernel: the kernel's arm family (`arm_family` in csrc/fsla/BUILD.bazel with its `kernel`), or None for a package whose kernels
-        are hand units alone.
-      sources: the kernel's source files.
-      units: the package's hand units (`cuda_src_units`), as the library links them.
-      allow: the allowances (`allow`).
-      bounds: the bounds (`bound`).
-    """
+def _kernel_checks_impl(name, visibility, kernel, sources, units, allow, bounds):
     kernel_check(
-        name = "check.txt",
-        family = "//csrc/fsla:%s_kernel" % kernel if kernel else None,
-        arm_set = "//csrc/fsla:%s_arm_set" % kernel if kernel else None,
+        name = name + ".txt",
+        visibility = visibility,
+        family = Label("//csrc/fsla:%s_kernel" % kernel) if kernel else None,
+        arm_set = Label("//csrc/fsla:%s_arm_set" % kernel) if kernel else None,
         units = units,
         sources = sources,
         allow = allow,
         bounds = bounds,
     )
     for group in ("manifest", "declarations", "passed"):
-        native.filegroup(name = "check." + group, srcs = [":check.txt"], output_group = group, tags = ["manual"])
+        native.filegroup(name = "%s.%s" % (name, group), srcs = [":%s.txt" % name], output_group = group, tags = ["manual"], visibility = visibility)
     warpline_compare_test(
-        name = "check",
+        name = name,
+        visibility = visibility,
         size = "small",
-        manifests = [":check.manifest"],
-        declare = [":check.declarations"],
+        manifests = [":%s.manifest" % name],
+        declare = [":%s.declarations" % name],
         summary = True,
         tags = ["check"],
     )
+
+kernel_checks = macro(
+    doc = """A KERNEL'S CHECKS, declared next to it (docs/guides/build-graph.md#gates), named `check`. The declarations are generated from
+    its arguments (bazel/kernel_declarations.py), never kept anywhere else:
+
+    - `:check` (a test, tag `check`): warpline's comparison of THIS kernel's compiled units alone -- its arm family's arms, as the
+      library links them, and its package's hand units -- for each built architecture, against every arm present once, every kernel
+      `sources` define present, the allowances and the bounds; its log opens with the summary. A refusal is its failure;
+    - `:check.txt`: THE SUMMARY, written and printed by its action pass or fail (Bazel shows an action's output whenever it runs; a
+      cached one is the file): a line a kernel, its registers and stack bytes, each rule's count of what is allowed, each bound;
+    - `:check.passed`: warpline's comparison's report, which exists only where nothing was refused: what `:time.store` requires.""",
+    implementation = _kernel_checks_impl,
+    attrs = {
+        "kernel": attr.string(configurable = False, doc = "the kernel's arm family (`arm_family` in csrc/fsla/BUILD.bazel with its `kernel`), or none for a package whose kernels are hand units alone"),
+        "sources": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "the kernel's source files"),
+        "units": attr.label_list(configurable = False, doc = "the package's hand units (`cuda_src_units`), as the library links them"),
+        "allow": attr.string_list(configurable = False, doc = "the allowances (`allow`)"),
+        "bounds": attr.string_list(configurable = False, doc = "the bounds (`bound`)"),
+    },
+)
+
+def _kernel_lint_impl(name, visibility, package, data):
     tree_test(
-        name = "lint",
+        name = name,
+        visibility = visibility,
         tier = "lint",
         size = "small",
-        cmd = ["/bin/bash", "-c", _LINT.format(lints = " ".join(KERNEL_LINTS), package = native.package_name())],
-        data = [
-            ":tracked",
-            "//:.clang-format",
-            "//tools/lint:tracked",
-        ],
+        cmd = ["/bin/bash", "-c", _LINT.format(lints = " ".join(KERNEL_LINTS), package = package)],
+        data = data,
     )
 
-def library_checks(name, library, visibility = None):
-    """The checks of `library` (the shipped build, or a variant of it: each variant has its own, made in its configuration):
-    `<name>_closed_world`, `<name>_arms`, `<name>_build_rules`, each its captured verdict, failing on a refusal."""
+kernel_lint = macro(
+    doc = """A KERNEL'S SOURCE LINTS, named `lint` (a test, tag `lint`): the source lints that are about a kernel (`KERNEL_LINTS`, the step
+    width, the C++ layout) on the package's files.""",
+    implementation = _kernel_lint_impl,
+    attrs = {
+        "package": attr.string(mandatory = True, configurable = False, doc = "the kernel's package, from the root (`package_name()`)"),
+        "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "the package's tracked part, the format config and the lints' sources"),
+    },
+)
+
+def _library_checks_impl(name, visibility, library):
     for check in CAPTURED:
         library_verdict_test(
-            name = "%s_%s" % (name, check),
+            name = "%s.%s" % (name, check),
+            visibility = visibility,
             size = "small",
+            tags = ["lint"],
             library = library,
             check = check,
-            visibility = visibility,
         )
+
+library_checks = macro(
+    doc = """The checks of `library` (the shipped build, or a variant of it: each variant has its own, made in its configuration):
+    `<name>.closed_world`, `<name>.arms`, `<name>.build_rules`, each its captured verdict, failing on a refusal.""",
+    implementation = _library_checks_impl,
+    attrs = {"library": attr.label(mandatory = True, configurable = False, doc = "the library (`fsla_extension`) whose captured verdicts are read")},
+)

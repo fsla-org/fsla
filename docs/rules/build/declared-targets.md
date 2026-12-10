@@ -5,7 +5,7 @@ applies-to:
   - "csrc/fsla/**"
   - "bazel/**"
   - "hardware/**"
-enforced-by: the library's checks (`//:library_arms`, `//:library_build_rules`, `//:library_closed_world`: `bazel/checks.bzl`)
+enforced-by: the library's checks (`//:library_checks.arms`, `//:library_checks.build_rules`, `//:library_checks.closed_world`: `bazel/checks.bzl`)
 ---
 ## Good
 

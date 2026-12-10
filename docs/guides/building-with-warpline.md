@@ -47,7 +47,7 @@ The device runs are the kernel's measurements next to it ([floors](floors.md#a-k
 `bazel build //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
 to back, overlapped into one view, on a platform its needs route it to; `python -m warpline summary` reads a stamped launch's
 record. The time is read against the kernel's FLOOR: warpline's floor of the kernel's work function at the time's clock
-(`:floor`, `kernel_time_floor`: warpline's `warpline_floor_test` over the `:time` session's output).
+(`:floor`, `kernel_floor`: warpline's `warpline_floor_test` over the `:time` session's output).
 
 ## 5. Hill climb
 

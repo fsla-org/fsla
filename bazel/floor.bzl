@@ -1,5 +1,5 @@
 """THE FLOOR GATE (docs/guides/floors.md#a-kernels-measurements, docs/specs/performance/targets.md): a kernel's `:floor`, declared
-next to it by `kernel_measurements` (bazel/measurements.bzl): warpline's `warpline_floor_test` over the kernel's `:time` OUTPUT --
+next to it by `kernel_floor`: warpline's `warpline_floor_test` over the kernel's `:time` OUTPUT --
 the timing session's device action, whose sample directory holds its GPU time and the clock it ran at -- against warpline's floor
 of its work function at that clock, within the project's factor and not under it, an owed bound a strict expected failure. It
 depends on the device action, so where no GPU platform is served it is skipped, and where one is it judges the tree; it reads no
@@ -33,24 +33,10 @@ def cell_facts(cell):
     """A central cell's facts (`@fsla_cells//:cells.bzl`'s `CELLS`: its sizes, routing and names), the object a work function
     is called with; a cell no central registry has fails."""
     if cell not in CELLS:
-        fail("kernel_time_floor: no central cell %r (@fsla_cells//:cells.bzl)" % cell)
+        fail("kernel_floor: no central cell %r (@fsla_cells//:cells.bzl)" % cell)
     return CELLS[cell]
 
-def kernel_time_floor(name, work, cell, rates = CARD, factor = FACTOR, owed = None, **kwargs):
-    """A kernel's floor gate on its `:time` output (docs/guides/floors.md#a-kernels-measurements), declared in the kernel's own
-    package next to its `:time`: `<name>` the test (warpline's `warpline_floor_test`), `<name>.time` the timing session's
-    output it reads (`TIME`), `<name>.cell.json` the cell's facts.
-
-    Args:
-      name: the test (`floor`).
-      work: the kernel's work function, `<stem>_work:work` (measure/floors/<stem>_work.py).
-      cell: the central cell its `:time` runs on (`@fsla_cells//:cells.bzl`'s `CELLS`).
-      rates: the card's facts and rates (`CARD`).
-      factor: the project's factor over the floor (`FACTOR`).
-      owed: why the kernel is known to be over its bound: the gate then passes while it is over and fails once it is
-        within, so a kernel that arrives flips it (warpline's owed bound, `warpline floor --owed`).
-      **kwargs: passed to the test (`size`, `tags`).
-    """
+def _kernel_floor_impl(name, visibility, work, cell, rates, factor, owed):
     write_file(
         name = name + "_cell",
         out = name + ".cell.json",
@@ -58,12 +44,28 @@ def kernel_time_floor(name, work, cell, rates = CARD, factor = FACTOR, owed = No
     )
     warpline_floor_test(
         name = name,
+        visibility = visibility,
+        tier = "integration",
+        size = "medium",
         work_function = work,
         time = TIME,
         rates = rates,
         factor = factor,
         parameters = ":%s.cell.json" % name,
         deps = [Label(WORKS)],
-        owed = owed,
-        **kwargs
+        owed = owed or None,
     )
+
+kernel_floor = macro(
+    doc = """A kernel's floor gate on its `:time` output (docs/guides/floors.md#a-kernels-measurements), declared in the kernel's own
+    package next to its `:time`, named `floor`: `floor` the test (warpline's `warpline_floor_test`), `floor.time` the timing session's
+    output it reads (`TIME`), `floor.cell.json` the cell's facts.""",
+    implementation = _kernel_floor_impl,
+    attrs = {
+        "work": attr.string(mandatory = True, configurable = False, doc = "the kernel's work function, `<stem>_work:work` (measure/floors/<stem>_work.py)"),
+        "cell": attr.string(mandatory = True, configurable = False, doc = "the central cell its `:time` runs on (`@fsla_cells//:cells.bzl`'s `CELLS`)"),
+        "rates": attr.label(default = CARD, allow_single_file = True, configurable = False, doc = "the card's facts and rates (`CARD`)"),
+        "factor": attr.string(default = FACTOR, configurable = False, doc = "the project's factor over the floor (`FACTOR`)"),
+        "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound: the gate then passes while it is over and fails once it is within, so a kernel that arrives flips it"),
+    },
+)

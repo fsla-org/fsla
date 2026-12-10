@@ -4,8 +4,9 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
-load("//bazel:defs.bzl", "committed_file", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test", "with_contract")
+load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_KERNELS", "arm_family", "arm_plan")
+load("//hardware:contract.bzl", "registry_header")
+load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test", "with_contract")
 load("//csrc/fsla/src/carry:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode:arms.bzl", "DECODE_KEY")
@@ -15,7 +16,7 @@ load("//csrc/fsla/src/readout:arms.bzl", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
 #: every source the kernel list reads: each directory of `src/` has its own (`src/<directory>/BUILD.bazel`, csrc/fsla/src.bzl)
 filegroup(
@@ -25,16 +26,11 @@ filegroup(
 
 #: THE ARCHITECTURES' HEADER, `common/hardware.cuh`, generated from the registry's device parts (`hardware/parts/device`) and checked in nowhere
 #: (docs/specs/platform/hardware-facts.md); it does not depend on the build's parameters
-genrule(
+registry_header(
     name = "hardware_header",
-    srcs = ["//hardware:registry"],
-    outs = ["hardware/common/hardware.cuh"],
-    cmd = "$(execpath @fsla_env//:python) $(execpath //hardware:emit.py) --arch-header $@",
-    tools = [
-        "//hardware:emit.py",
-        "@fsla_env//:python",
-        "@fsla_env//:python_stdlib",
-    ],
+    out = "hardware/common/hardware.cuh",
+    registry = "//hardware:registry",
+    what = "arch-header",
 )
 
 cc_library(
@@ -74,31 +70,21 @@ filegroup(
 
 #: the device stamp: the digest of the kernels' sources as `tools/csrc_stamp.py` computes it, and beside it the list of the
 #: files it digested, which a check recomputes from
-genrule(
+csrc_stamp(
     name = "stamp_header",
-    srcs = [":stamped_sources"],
-    outs = [
-        "stamp/csrc_stamp.inc",
-        "stamp/csrc_stamp.sources",
-    ],
-    cmd = "$(execpath @fsla_env//:python) $(execpath //tools:csrc_stamp.py) --out $(location stamp/csrc_stamp.inc) " +
-          "--list $(location stamp/csrc_stamp.sources) $(locations :stamped_sources)",
-    tools = [
-        "//tools:csrc_stamp.py",
-        "@fsla_env//:python",
-        "@fsla_env//:python_stdlib",
-    ],
+    sources = [":stamped_sources"],
 )
 
 #: the list of the files the device stamp digested, for the check that recomputes it (`tests/unit/test_build_stamp.py`)
 filegroup(
     name = "stamp_sources",
-    srcs = ["stamp/csrc_stamp.sources"],
+    srcs = [":stamp_header"],
+    output_group = "sources",
 )
 
 cc_library(
     name = "stamp",
-    hdrs = ["stamp/csrc_stamp.inc"],
+    hdrs = [":stamp_header"],
     includes = ["stamp"],
 )
 
@@ -123,7 +109,7 @@ cc_library(
     }),
 )
 
-#: THE PLANNER'S HEADERS: the rule language, the launch functions and the host half of the planner (`common/plan/`), with each kernel's `Facts` class, contract and owed contexts generated from the registry (`//hardware:<kernel>_facts`, `//hardware:<kernel>_contract`)
+#: THE PLANNER'S HEADERS: the rule language, the launch functions and the host half of the planner (`common/plan/`), with each kernel's `Facts` class, contract and owed contexts generated from the registry (`//hardware:facts.<kernel>`, `//hardware:contract.<kernel>`)
 cc_library(
     name = "plan_headers",
     #: with the state page's one accessor, whose geometry the carry's work function prices a page's bytes by
@@ -136,7 +122,7 @@ cc_library(
         ":decode_warps_switch",
         "//hardware:card",
     ] + [
-        "//hardware:%s_%s" % (kernel, part)
+        "//hardware:%s.%s" % (part, kernel)
         for kernel in CONTRACT_KERNELS
         for part in ("contract", "facts")
     ],
@@ -159,27 +145,48 @@ cc_binary(
     deps = [":plan_headers"],
 )
 
-#: EACH FAMILY'S PLAN: the contexts of the kernels whose descriptors its matcher reads (owed descriptors that do not wait on the family's kernel among them), evaluated by the generator into the family's rows file and selection record
-[genrule(
-    name = "%s_plan" % family,
-    srcs = ["//hardware:%s_%s_contexts" % (family, kernel) for kernel in kernels],
-    outs = [
-        "%s_plan/%s_arm_rows.json" % (family, family),
-        "%s_plan/%s_selection_record.txt" % (family, family),
-    ],
-    cmd = "$(execpath :arms_gen) --family %s %s --out-dir $(RULEDIR)/%s_plan" % (
-        family,
-        " ".join(["--contexts $(execpath //hardware:%s_%s_contexts)" % (family, kernel) for kernel in kernels]),
-        family,
-    ),
-    tools = [":arms_gen"],
-) for family, kernels in CONTRACT_FAMILIES.items()]
+#: EACH FAMILY'S PLAN, `<family>_arm_plan`: the contexts of the kernels whose descriptors its matcher reads (owed descriptors that do not wait on the family's kernel among them) -- `CONTRACT_FAMILIES` (bazel/arms.bzl) -- evaluated by the generator into the family's rows file and its selection record
+arm_plan(
+    name = "decode_arm_plan",
+    contexts = ["//hardware:contexts.decode_decode"],
+    family = "decode",
+)
+
+arm_plan(
+    name = "carry_plan_arm_plan",
+    contexts = ["//hardware:contexts.carry_plan_prefill"],
+    family = "carry_plan",
+)
+
+arm_plan(
+    name = "carry_arm_plan",
+    contexts = ["//hardware:contexts.carry_prefill"],
+    family = "carry",
+)
+
+arm_plan(
+    name = "intra_arm_plan",
+    contexts = ["//hardware:contexts.intra_prefill"],
+    family = "intra",
+)
+
+arm_plan(
+    name = "readout_arm_plan",
+    contexts = ["//hardware:contexts.readout_prefill"],
+    family = "readout",
+)
+
+arm_plan(
+    name = "produce_arm_plan",
+    contexts = ["//hardware:contexts.produce_produce", "//hardware:contexts.produce_produce_backward"],
+    family = "produce",
+)
 
 #: THE NARROWED CONTRACT'S PLAN AND PLANNER (tests/unit/test_narrowed_contract.py): the same tool and planner built under a development contract
 with_contract(
     name = "decode_plan_narrowed",
     contract = "decode_d32_l2",
-    target = ":decode_plan",
+    target = ":decode_arm_plan",
 )
 
 with_contract(
@@ -191,17 +198,17 @@ with_contract(
 #: THE PLANNING LAUNCH'S ARMS, each its own unit (csrc/fsla/src/carry_plan/arms.bzl): the arm header defines the kernel and its launch at the arm's levels
 arm_family(
     name = "carry_plan",
-    arms_file = ":carry_plan_plan/carry_plan_arm_rows.json",
+    arms_file = ":carry_plan_arm_plan",
     built_archs = BUILT_ARCHS,
     includer = "csrc/fsla/src/carry_plan/carry_plan.cu",
     kernel = CARRY_PLAN_KERNEL,
     key = CARRY_PLAN_KEY,
-    unit = {
+    unit = json.encode({
         "arm_header": "carry_plan/carry_plan_arm.cuh",
         "copts": NVCC_FLAGS,
         "define": "FSLA_CARRY_PLAN_ARM_DEFINE",
         "deps": UNIT_DEPS,
-    },
+    }),
 )
 
 #: EACH OTHER FAMILY'S ARMS, NOT BUILT: its kernel is not built, so it makes its rows, its table and a selection naming no arm, and no unit
@@ -209,23 +216,23 @@ arm_family(
 #: THE CARRY'S ARMS (csrc/fsla/src/carry/arms.bzl)
 arm_family(
     name = "carry",
-    arms_file = ":carry_plan/carry_arm_rows.json",
+    arms_file = ":carry_arm_plan",
     built_archs = BUILT_ARCHS,
     includer = "csrc/fsla/src/carry/carry.cu",
     kernel = CARRY_KERNEL,
     key = CARRY_KEY,
-    unit = {
+    unit = json.encode({
         "arm_header": "carry/carry_arm.cuh",
         "copts": NVCC_FLAGS,
         "define": "FSLA_CARRY_ARM_DEFINE",
         "deps": UNIT_DEPS,
-    },
+    }),
 )
 
 #: THE PRODUCER'S ARMS (csrc/fsla/src/produce/arms.bzl)
 arm_family(
     name = "produce",
-    arms_file = ":produce_plan/produce_arm_rows.json",
+    arms_file = ":produce_arm_plan",
     built = False,
     built_archs = BUILT_ARCHS,
     includer = "the produce family's host half, not built",
@@ -235,7 +242,7 @@ arm_family(
 #: THE INTRA'S ARMS (csrc/fsla/src/intra/arms.bzl)
 arm_family(
     name = "intra",
-    arms_file = ":intra_plan/intra_arm_rows.json",
+    arms_file = ":intra_arm_plan",
     built = False,
     built_archs = BUILT_ARCHS,
     includer = "the intra family's host half, not built",
@@ -245,7 +252,7 @@ arm_family(
 #: THE PREFILL'S READOUT'S ARMS (csrc/fsla/src/readout/arms.bzl)
 arm_family(
     name = "readout",
-    arms_file = ":readout_plan/readout_arm_rows.json",
+    arms_file = ":readout_arm_plan",
     built = False,
     built_archs = BUILT_ARCHS,
     includer = "the readout family's host half, not built",
@@ -255,7 +262,7 @@ arm_family(
 #: THE DECODE FAMILY'S ARMS (csrc/fsla/src/decode/arms.bzl): its rows file, the generator's
 arm_family(
     name = "decode",
-    arms_file = ":decode_plan/decode_arm_rows.json",
+    arms_file = ":decode_arm_plan",
     built = False,
     built_archs = BUILT_ARCHS,
     includer = "the decode family's host half, not built",
@@ -281,7 +288,7 @@ cc_library(
 )
 
 #: EVERY HEADER COMPILES ALONE (tools/header_selfcheck.py, docs/guides/testing.md#headers): one unit per header, containing the header
-#: twice and nothing else (each directory's `header_units`, csrc/fsla/src.bzl), compiled by the graph's CUDA rule with the library's own flags
+#: twice and nothing else (each directory's `header_selfcheck`, csrc/fsla/src.bzl), compiled by the graph's CUDA rule with the library's own flags
 #: and include roots, so a unit is cached by the headers it read and an edit recompiles only the units that read it. The units are named by the header they hold.
 #: the check: every header has its unit, and the units compiled (a failed unit fails the build this test depends on)
 tool_test(

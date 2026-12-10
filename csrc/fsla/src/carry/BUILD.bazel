@@ -2,15 +2,17 @@
 units (csrc/fsla/src.bzl)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:checks.bzl", "allow", "kernel_checks")
-load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
+load("@warpline//:defs.bzl", "warpline_listing")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
+load("//bazel:defs.bzl", "device_session", "tree_part")
+load("//bazel:floor.bzl", "kernel_floor")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_run_floor")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
-load("//csrc/fsla:src.bzl", "cuda_src_units", "header_units")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*"]))
+exports_files(glob(["*"]), visibility = ["//:__subpackages__"])
 
 #: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
 filegroup(
@@ -30,7 +32,15 @@ cuda_src_units(
     srcs = glob(["*.cu"]),
 )
 
-header_units(
+#: the directory's `.cuh` headers
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"], allow_empty = True),
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
     headers = glob(["*.cuh"], allow_empty = True),
 )
 
@@ -57,6 +67,8 @@ _STEP_BOUNDS = [
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
 kernel_checks(
+    name = "check",
+    visibility = ["//:__subpackages__"],
     allow = [
         #: THE STAMPED ARMS' (a stamp level above none): a mark reads the SM's cycle counter and the global timer (warpline's `clock_read`),
         #: which an unstamped arm is refused and this allowance, strict, requires of a stamped one
@@ -179,17 +191,66 @@ kernel_checks(
     units = [":units"],
 )
 
+kernel_lint(
+    name = "lint",
+    visibility = ["//:__subpackages__"],
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)
+
 #: THE CARRY'S MEASUREMENTS (bazel/measurements.bzl): `:time` (its launches' host and GPU time) and `:inspect` at the card's own clock,
 #: `:floor` on the stored time -- an owed gate: the whole carry is over its bound
-kernel_measurements(
-    arm = "carry",
-    cell = "carry-alt-k4-256x256-T65536-s6276",
-    kernel = "void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
-             "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)",
+_ARM = "carry"
+_CELL = "carry-alt-k4-256x256-T65536-s6276"
+_KERNEL = ("void fsla::carry::detail::carry_cta_kernel<fsla::arch::BuildTag<fsla::arch::Build{(int)900}>, (int)2, (int)64, " +
+           "(int)1024, (int)1, (int)@stamp@>(fsla::carry::detail::Args)")
+_OWED = "the whole carry is over its bound: the readout is its first form, measured and not climbed"
+
+#: the library's line listing and its SASS, for a person reading the kernel's code
+warpline_listing(
+    name = "lines",
+    library = "//:library",
+    toolkit = "@cuda_tools//:toolkit",
+)
+
+#: the iterative run and the canonical time: its timing entry on the central cell, printed by `bazel build`, stored by `:time.store`, which the
+#: kernel's own `:check` passing allows
+device_session(
+    name = "time",
+    clock = "//measure:clock",
+    entries = ["//measure:%s_%s" % (_ARM, _CELL)],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = _ARM,
+    cell = _CELL,
     #: the supply's climb reads its phases' steps (the kernel's detail marks)
     detail = True,
-    owed = "the whole carry is over its bound: the readout is its first form, measured and not climbed",
+    kernel = _KERNEL,
+    package = package_name(),
+)
+
+kernel_floor(
+    name = "floor",
+    visibility = ["//:__subpackages__"],
+    cell = _CELL,
+    owed = _OWED,
     work = "carry_work:work",
+)
+
+kernel_run_floor(
+    name = "run_floor",
+    visibility = ["//:__subpackages__"],
+    owed = _OWED,
 )
 
 #: HOW THE CARRY MEETS EACH OBLIGATION (docs/guides/tools/coverage.md)
@@ -216,6 +277,8 @@ _PLANNED = "the depth-4 descriptors are owed to the planning launch: the call's 
 _PLANNED_RAISES = "RuntimeError: .*the contract's OWED descriptors"
 
 kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783"),
         arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _PLANNED, raises = _PLANNED_RAISES),

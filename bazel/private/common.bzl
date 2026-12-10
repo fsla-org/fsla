@@ -45,3 +45,10 @@ tree_transition = transition(
     inputs = [],
     outputs = [str(Label("//:distributed"))],
 )
+
+def rows_file(ctx):
+    """The rows file among a family's plan's files (`<family>_arm_rows.json`: the plan's other file is its selection record)."""
+    found = [f for f in ctx.files.rows if f.basename.endswith("_arm_rows.json")]
+    if len(found) != 1:
+        fail("%s: `rows` holds %d rows files, not one" % (ctx.label, len(found)))
+    return found[0]

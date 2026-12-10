@@ -8,7 +8,7 @@ load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
 
 package(default_visibility = ["//tests:__pkg__"])
 
-exports_files(glob(["test_*.py"]), visibility = ["//visibility:public"])
+exports_files(glob(["test_*.py"]), visibility = ["//:__subpackages__"])
 
 #: every test file of the directory, for the two checks that hold a document's named tests to the files that exist (the coverage gate)
 filegroup(
@@ -374,7 +374,7 @@ cpu_test(
     data = [
         "//:pyproject.toml",
         "//csrc/fsla:arms_gen",
-        "//csrc/fsla:produce_plan",
+        "//csrc/fsla:produce_arm_plan",
         "//hardware:contract.bzl",
         "//hardware:registry",
         "//tests:conftest.py",
@@ -387,10 +387,10 @@ cpu_test(
     data = [
         "//:pyproject.toml",
         "//csrc/fsla:arms_gen",
-        "//csrc/fsla:carry_plan",
-        "//csrc/fsla:carry_plan_plan",
-        "//csrc/fsla:intra_plan",
-        "//csrc/fsla:readout_plan",
+        "//csrc/fsla:carry_arm_plan",
+        "//csrc/fsla:carry_plan_arm_plan",
+        "//csrc/fsla:intra_arm_plan",
+        "//csrc/fsla:readout_arm_plan",
         "//hardware:contract.bzl",
         "//hardware:registry",
         "//tests:conftest.py",
@@ -403,7 +403,7 @@ cpu_test(
     data = [
         "//:pyproject.toml",
         "//csrc/fsla:arms_gen",
-        "//csrc/fsla:decode_plan",
+        "//csrc/fsla:decode_arm_plan",
         "//hardware:contract.bzl",
         "//hardware:registry",
         "//tests:conftest.py",
@@ -857,7 +857,7 @@ cpu_test(
     name = "test_narrowed_contract",
     data = [
         "//:pyproject.toml",
-        "//csrc/fsla:decode_plan",
+        "//csrc/fsla:decode_arm_plan",
         "//csrc/fsla:decode_plan_narrowed",
         "//csrc/fsla:plan_tool_narrowed",
         "//hardware:contract.bzl",
@@ -1079,7 +1079,7 @@ cpu_test(
         "//fsla:interface",
         "//fsla:layer",
         "//:pyproject.toml",
-        "//csrc/fsla:readout_plan",
+        "//csrc/fsla:readout_arm_plan",
         "//csrc/fsla/src/readout:sources",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",

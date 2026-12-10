@@ -37,7 +37,7 @@ refusing uncommitted changes and a kernel its own `:check` refuses (the store re
 `kernel_checks`, so the store step does not run unless its compiled code's check held): the store is the record of what was run, and no gate reads it. The op's own `:time` is the same session over the
 whole call, and has no warpline run.
 
-`:floor` is the gate on the kernel's time (`kernel_time_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
+`:floor` is the gate on the kernel's time (`kernel_floor`, bazel/floor.bzl: warpline's `warpline_floor_test` handed the
 kernel's declarations): the `:time` session's output, a build output (`:time.measured`, the device action whose sample
 directory holds its median GPU time and the clock it ran at, read by warpline), and the kernel's work function priced by
 warpline's floor at that clock (`warpline floor --timing`): within the project's factor (`FACTOR`) of the floor and not under
@@ -46,7 +46,7 @@ warpline's `--owed`, a strict expected failure): it passes while the kernel is o
 kernel that arrives flips it. `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on its cell, each one build under one setting of the instruments, its reps run by devtools' harness over a timing entry
 (a device action of its own, routed by its own needs, its kept directory the session's), and their OVERLAP (a CPU action):
-`inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `entry_stamped`, profiled: its records and series) and
+`inspect.plain` (the unstamped arm profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `inspect.entry_stamped`, profiled: its records and series) and
 `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: the timeline of
 a real run) -- one library, the stamped sessions' entry asking for its arm by its call's stamp level
 ([`stamps.md`](../specs/measurement/stamps.md)); every session names one kernel, warpline's `kernel` (the macro's
@@ -62,8 +62,8 @@ top is the whole header; markers inside a long function split it into its steps)
 keep in step: warpline finds the markers in the sources the binary's line info names (the listing is `nvdisasm -gi`'s) and
 groups the samples; an instruction of an inlined helper no region marks -- an atom -- is counted in the region of the line
 that called it. A profiled rep is the kernel's
-call alone: its reset, its rows' binding and a flush are outside the profiler's region (fsla-devtools' harness). `:time` and `:inspect` are a target a clock of `kernel_measurements`'s
-`clocks` (`:time.<mhz>`, `:inspect.<mhz>` locked by the router; the unsuffixed ones at the card's own clock).
+call alone: its reset, its rows' binding and a flush are outside the profiler's region (fsla-devtools' harness). `:inspect` is a target a clock of `kernel_inspect`'s `clocks` (`:inspect.<mhz>` locked by the router; the unsuffixed one at the card's
+own clock); `:time` is a `device_session`, and a locked one is a call of its own.
 
     bazel test //csrc/fsla/src/carry_plan/...            # its checks: :check (its compiled arms, the summary printed) and :lint
     bazel build //csrc/fsla/src/carry_plan:time          # the planning launch, timed and printed
@@ -84,7 +84,7 @@ is refused by name.
 
 a kernel's `kernel_obligations` `time`, `stored` and `floor` obligations: a kernel points at its `:time`
 (`//csrc/fsla/src/<kernel>:time`), its stored record (`@fsla//csrc/fsla/src/<kernel>:time`) and its gate's test
-(`//csrc/fsla/src/<kernel>:floor`), which `tools/lint/coverage.py` resolves to a `kernel_measurements` call in that package's
+(`//csrc/fsla/src/<kernel>:floor`), which `tools/lint/coverage.py` resolves to the call that makes it (`device_session` named `time`, `kernel_floor`, `kernel_sanitize`) in that package's
 `BUILD.bazel`, or states why it has none. Beside them are the rest of a kernel's warpline setup: `manifest`, its package's
 `:check` (a `kernel_checks` call in the same `BUILD.bazel`), and `stamps`, which every library kernel meets at the build. A launch too small to have a stream to bound (the stamp and clock kernels) is
 exempt.

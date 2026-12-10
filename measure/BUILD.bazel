@@ -27,10 +27,7 @@ load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 #: the entries and the clock reader are also each kernel's own `:time` session's (csrc/fsla/src/<kernel>/BUILD.bazel)
-package(default_visibility = [
-    "//:__pkg__",
-    "//csrc/fsla/src:__subpackages__",
-])
+package(default_visibility = ["//:__subpackages__"])
 
 #: the modules the tests and the kernels' oracle pairs import (`measure/` is on their path, tests/conftest.py), each its own file
 exports_files(
@@ -43,7 +40,7 @@ exports_files(
         "provider.py",
         "subjects.py",
     ],
-    visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"],
+    visibility = ["//:__subpackages__"],
 )
 
 
@@ -62,16 +59,13 @@ filegroup(
         "//hardware:registry",
         "//tools:arm_families.py",
     ],
-    visibility = [
-        "//:__pkg__",
-        "//csrc/fsla/src:__subpackages__",
-        "//measure/floors:__pkg__",
-    ],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THIS TREE'S BUNDLE: the code above and the library with its build record; `fsla` and the extension load from inside it
 timing_bundle(
     name = "bundle",
+    visibility = ["//:__subpackages__"],
     binds = [
         "fsla",
         "fsla_cu13._C",
@@ -86,6 +80,7 @@ timing_bundle(
 #: the bundle's
 timing_bundle(
     name = "side_bundle",
+    visibility = ["//:__subpackages__"],
     binds = ["fsla"],
     data = [
         ":bundle_code",
@@ -101,6 +96,7 @@ ENTRIES = timing_entries()
 #: the SM clock as this binary reads it, which proves a locked host's clock before and after a session
 timing_entry(
     name = "clock",
+    visibility = ["//:__subpackages__"],
     executor = "measure.provider:read_clock",
     kind = "clock",
 )
@@ -111,6 +107,7 @@ TIMING_NEEDS = ["sm_90a", "gpu_exclusive"]
 
 device_session(
     name = "session_entmax",
+    visibility = ["//:__subpackages__"],
     clock = ":clock",
     entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048-s0")],
     needs = TIMING_NEEDS,
@@ -119,6 +116,7 @@ device_session(
 #: THE PRODUCER AT 256 COLUMNS: its one launch on the 65,536-token, four-head cell whose levels are 256 wide, entmax 1.5 and softmax on each side
 device_session(
     name = "session_entmax_256",
+    visibility = ["//:__subpackages__"],
     clock = ":clock",
     entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
     needs = TIMING_NEEDS,
@@ -127,6 +125,7 @@ device_session(
 #: EVERY ENTRY ALONE: the caching allocator's peak over its calls and what it holds outside it
 device_session(
     name = "memory",
+    visibility = ["//:__subpackages__"],
     entries = [":" + name for name in ENTRIES],
     memory = True,
     needs = TIMING_NEEDS,
@@ -142,6 +141,7 @@ diff_sides()
 #: checker that read it
 results_store(
     name = "store_static_manifest",
+    visibility = ["//:__subpackages__"],
     src = "//:static_manifest",
     inputs = [
         "//:library",
@@ -153,6 +153,7 @@ results_store(
 #: margins, keyed by the library and the tree; a device action on the build's architecture, keyed on its platform
 instrument(
     name = "oracle_tier",
+    visibility = ["//:__subpackages__"],
     data = [
         "//:library",
         "//:tree",
@@ -165,6 +166,7 @@ instrument(
 
 results_store(
     name = "store_oracle_tier",
+    visibility = ["//:__subpackages__"],
     src = ":oracle_tier",
 )
 

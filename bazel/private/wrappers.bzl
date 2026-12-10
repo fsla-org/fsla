@@ -308,7 +308,7 @@ comparison = macro(
     attrs = {"tier": _TIER, "size": _SIZE, "venv": None},
 )
 
-def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, size, **kwargs):
+def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, size, tags, **kwargs):
     pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json")
     cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin.name]
     for test in tests:
@@ -326,6 +326,7 @@ def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, size,
         timeout = "eternal",
         size = size or "enormous",
         tools = {Label("@cuda_tools//:compute_sanitizer"): "compute-sanitizer", pin: pin.name},
+        tags = _tagged(["unit"], tags),
         **(_TIER_TOOLKIT | _DEVICE | given)
     )
 

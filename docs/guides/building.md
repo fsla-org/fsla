@@ -44,7 +44,7 @@ by the gate) refuse a landing that breaks a
 closed-world rule ([`docs/guides/census.md#the-closed-world-rules`](census.md#the-closed-world-rules)):
 
 1. **R2 — cubins only.** Each architecture is compiled `code=sm_XX` alone (the library's transition writes the compile's
-   spec `compute_XX:sm_XX`, `//bazel:cuda_archs`), and `//:library_closed_world` refuses a library carrying a PTX image. A `code=compute_XX` entry would
+   spec `compute_XX:sm_XX`, `//bazel:cuda_archs`), and `//:library_checks.closed_world` refuses a library carrying a PTX image. A `code=compute_XX` entry would
    embed PTX and let the driver just-in-time compile for an architecture whose register and spill behaviour was never
    measured.
 2. **R3 — built archs.** Every arch being built must be a built one: a device part of `hardware/parts/device` states it
@@ -208,7 +208,7 @@ bazel run @warpline//:checker_cli -- census <manifest> --card h100-80gb-hbm3 --t
 ```
 
 The shipped `.so` carries one ELF image per (translation unit, architecture) and **0 PTX images**. That is not a
-side effect; it is R2, checked by `//:library_closed_world` (`cuobjdump --list-ptx` lists nothing).
+side effect; it is R2, checked by `//:library_checks.closed_world` (`cuobjdump --list-ptx` lists nothing).
 
 ## <a id="stable-abi"></a>The binary targets torch's stable ABI
 

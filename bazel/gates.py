@@ -5,7 +5,7 @@
 the coverage sweep (`bazel/arms.py`'s `check_built_arm_table` and `sweep_binary`) -- the binary asked
 what it carries, loaded by the environment's interpreter against the toolkit's driver stub, so the answer is the
 binary's on any machine, GPU or none. Run by `bazel/defs.bzl`'s `fsla_extension` once a family, the families in parallel; it
-prints its verdict and exits 1 on a refusal, and the rule captures both: a test reads them (`//:library_arms`,
+prints its verdict and exits 1 on a refusal, and the rule captures both: a test reads them (`//:library_checks.arms`,
 bazel/verdicts.py), so the library builds whatever this finds.
 Docs: docs/guides/build-graph.md#gates.
 """

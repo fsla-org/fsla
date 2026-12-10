@@ -8,7 +8,7 @@ load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 exports_files(
     glob(["*.py"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE PREFILL OP'S PAIR and what it imports and reads on a device, which its `kernel_oracle` hands its arms
@@ -51,7 +51,7 @@ filegroup(
         "//tests:conftest.py",
         "//tests:descriptors.py",
     ],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: this package's part of the tree the checks read
@@ -69,6 +69,8 @@ _OWED_DEPTH = "depth 4 lies in the descriptors owed to the planning launch: the 
 _OWED_DEPTH_RAISES = "KernelNotBuilt: the call lies inside a descriptor owed to the carry_plan kernel"
 
 kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),

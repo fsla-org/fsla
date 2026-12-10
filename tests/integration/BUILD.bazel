@@ -15,7 +15,7 @@ filegroup(
 
 exports_files(
     glob(["*.py"]),
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 DATA = {
@@ -159,21 +159,61 @@ DATA = {
     ],
 }
 
-[dir_device_test(
-    name = name,
+dir_device_test(
+    name = "test_l2_grain_device",
     dir = "integration",
-    data = DATA[name],
+    data = DATA["test_l2_grain_device"],
     timeout = "moderate",
-) for name in [
-    "test_l2_grain_device",
-    "test_layer",
-    "test_layer_segments",
-    "test_poison_guard_vacuity_probe",
-    "test_producer_sweep",
-    "test_production_levels",
-    "test_state_facade",
-    "test_stream_discipline_fixture",
-]]
+)
+
+dir_device_test(
+    name = "test_layer",
+    dir = "integration",
+    data = DATA["test_layer"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_layer_segments",
+    dir = "integration",
+    data = DATA["test_layer_segments"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_poison_guard_vacuity_probe",
+    dir = "integration",
+    data = DATA["test_poison_guard_vacuity_probe"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_producer_sweep",
+    dir = "integration",
+    data = DATA["test_producer_sweep"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_production_levels",
+    dir = "integration",
+    data = DATA["test_production_levels"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_state_facade",
+    dir = "integration",
+    data = DATA["test_state_facade"],
+    timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_stream_discipline_fixture",
+    dir = "integration",
+    data = DATA["test_stream_discipline_fixture"],
+    timeout = "moderate",
+)
 
 #: this package's part of the tree the checks read
 tree_part(

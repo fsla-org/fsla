@@ -10,7 +10,8 @@ THE RULES: rule 1 (`tools/toolchains.py`'s `rule1`: the graph's ptxas, cuobjdump
 pin's version texts byte for byte -- the tie between the tools `@cuda_tools` unpacked and the pin that names them -- and the
 environment's torch is the toolchain's CUDA major), rule 3 (every architecture is a built one) and rule 5 (the vendored tree
 is its pin's). The record states what the build used and is written whatever the rules find; the rules are judged by a
-test that reads the verdict (`//:library_build_rules`, bazel/verdicts.py), so the library builds whenever its code compiles.
+test that reads the verdict (`//:library_checks.build_rules`, bazel/verdicts.py), so the library builds whenever its code
+compiles.
 Docs: docs/guides/build-graph.md#gates.
 """
 from __future__ import annotations
