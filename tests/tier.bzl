@@ -106,7 +106,7 @@ dir_device_test = macro(
     attrs = {
         "dir": attr.string(mandatory = True, values = ["integration", "oracle"], configurable = False, doc = "the tier's directory under tests/"),
         "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
-        "timeout": attr.string(default = "long", configurable = False, doc = "the kill timeout"),
+        "timeout": attr.string(default = "moderate", configurable = False, doc = "the kill timeout"),
         "tier": None,
         "size": None,
         "tests": None,

@@ -27,7 +27,7 @@ def _kernel_oracle_impl(name, visibility, pair, arms, data, timeout):
         registry = CELLS.keys(),
         needs = DEVICE_NEEDS,
         tier = "oracle",
-        size = "large",
+        size = "medium",
         timeout = timeout,
         data = [
             "//tests/oracle:test_oracle_arm.py",
@@ -46,6 +46,6 @@ kernel_oracle = macro(
         "pair": attr.string(mandatory = True, configurable = False, doc = "the kernel's pair, `module:attribute`"),
         "arms": attr.string_list(mandatory = True, configurable = False, doc = "the kernel's `arm`s, each as the JSON text `arm` returns"),
         "data": attr.label_list(allow_files = True, configurable = False, doc = "what the pair imports and reads"),
-        "timeout": attr.string(default = "long", values = ["short", "moderate", "long", "eternal"], configurable = False, doc = "the kill timeout of an arm's first run"),
+        "timeout": attr.string(default = "moderate", values = ["short", "moderate", "long", "eternal"], configurable = False, doc = "the kill timeout of an arm's first run"),
     },
 )
