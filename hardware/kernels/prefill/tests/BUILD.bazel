@@ -1,9 +1,11 @@
 """THE PREFILL OP'S TESTS beside its descriptors (docs/rules/testing/tiers.md): the op is several kernels and has no kernel
 directory, and its descriptors here are its contract, so its oracle -- its pair (`oracle_pair.py`) and its arms
-(`kernel_oracle`) -- is declared here."""
+(`kernel_oracle`) -- is declared here, and its unit tests (tests/tier.bzl): a file's CPU rows are `<file>`, its rows
+marked `cuda` `<file>_device`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 exports_files(
@@ -52,6 +54,101 @@ filegroup(
         "//tests:descriptors.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_prefill_arms_gen",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:arms_gen",
+        "//csrc/fsla:carry_arm_plan",
+        "//csrc/fsla:carry_plan_arm_plan",
+        "//csrc/fsla:intra_arm_plan",
+        "//csrc/fsla:readout_arm_plan",
+        "//hardware:contract.bzl",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_prefill_value_width",
+    data = [
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:init",
+        "//fsla/ops:naive",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_prefill_launch",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:plan_tool",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_prefill_contract_device",
+    file = "test_prefill_contract",
+    data = [
+        "//:library",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:carry_plan",
+        "//fsla/ops:constants",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:intra",
+        "//fsla/ops:padding",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/ops:readout",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:interface",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:cells/decode.py",
+        "//measure:entries.bzl",
+        "//measure:subjects.py",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 #: this package's part of the tree the checks read
