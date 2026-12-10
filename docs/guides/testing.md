@@ -122,7 +122,7 @@ The cells are the central registry's (`fsla_devtools.cells`, read through `measu
 proves — density, temporal coherence, read-write correlation, mass concentration, support cardinality, depth and
 widths, length — and its draw proves that regime is present before any kernel comparison, so a fixture that cannot
 demonstrate its claimed regime fails rather than passes vacuously. The oracle tier runs the carry cells at
-`tier = oracle` (`tests/unit/test_central_cells.py`). **The length axis is not decoration**: an error that ACCUMULATES
+`tier = oracle` (`measure/tests/test_central_cells.py`). **The length axis is not decoration**: an error that ACCUMULATES
 along the sequence grows as `sqrt(T)`, so a short fixture under-charges it, and the multi-window cells carry it.
 
 <a id="whole-call-gates"></a>
@@ -332,7 +332,7 @@ must never be able to fail a merge.
 
 Performance work has its own document — [`measurement.md`](measurement.md) — because the instruments are as much a
 subject of review as the kernel. The timing system's and the store's own non-vacuity tests live with them, in
-fsla-devtools; this repository's is `tests/unit/test_bench_provider.py`, which plants an
+fsla-devtools; this repository's is `measure/tests/test_bench_provider.py`, which plants an
 iteration build of a declared arm family and another library's data, and requires each refusal by name, and
 requires that the `prefill` arm is offered on every carry cell the intra reads and on no other.
 A kernel's code digest is warpline's, tested there: the same discipline on the codegen side ([`census.md`](census.md#the-readers-fail-where-they-must)).

@@ -162,7 +162,7 @@ kernel_sanitize(
         #: synccheck and memcheck read), its record and every range word compared to the host's
         "csrc/fsla/src/carry_plan/tests/test_carry_plan.py::test_the_record_is_the_host_search_and_the_range_words_the_masks_ors[1-design]",
         #: its timing entry, as its `:time` session calls it
-        "tests/unit/test_bench_provider.py::test_the_planning_launchs_entry_times_its_launch_call_after_call",
+        "measure/tests/test_bench_provider.py::test_the_planning_launchs_entry_times_its_launch_call_after_call",
     ],
 )
 

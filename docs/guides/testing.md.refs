@@ -32,6 +32,8 @@
 {"pinned_at": "e009c9a75142", "reviewed": true, "sha256": "102df86c5eb38b40", "target": "fsla/ops/_ext.py::owed_descriptor"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla/ops/naive.py"}
 {"pinned_at": "9147ec79360c", "reviewed": true, "sha256": "", "target": "hardware/kernels/prefill/tests/oracle_pair.py"}
+{"pinned_at": "58f4454758c7", "reviewed": true, "sha256": "", "target": "measure/tests/test_bench_provider.py"}
+{"pinned_at": "58f4454758c7", "reviewed": true, "sha256": "", "target": "measure/tests/test_central_cells.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/conftest.py"}
 {"pinned_at": "dd3ebbcb3668", "reviewed": true, "sha256": "a5178262d3cfc868", "target": "tests/conftest.py::reference_produce"}
@@ -49,8 +51,6 @@
 {"pinned_at": "9a9f69d4588e", "reviewed": true, "sha256": "", "target": "tests/unit/prefill_corners.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_family.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_switch.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_bench_provider.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_central_cells.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_closed_world_arch_gate.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_facts_rules.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_oracle_rule.py"}
