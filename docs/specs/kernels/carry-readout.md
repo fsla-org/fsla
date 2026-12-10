@@ -41,9 +41,10 @@ K-step: a COMBINATION of the other levels' digits is the K-steps of the batch le
 READERS' FACTORS, formed a PASS of two combinations by the warp's lanes, a lane a reader -- the digits' unit times its bytes on
 the other levels at the combination's digits ([expansion](carry.md#expansion-form)), zero at or past the slot's count -- and put
 in the warp's table, a thread loading its two readers' in one load; the pass's K-steps in CHUNKS of four, a straight block:
-a K-step's loads -- its readers' lines on the batch level, ONE BATCH LOAD the warp
-([batch loads](../../rules/kernels/batch-loads.md)), and its pair's factors --, its eight products and four packed words, the
-step issued on the image's run at the K-step's place (the tile's place and the K-step's, a load and an add) and beside it THE
+a K-step's loads -- its row of the warp's places, then by that row its readers' lines on the batch level, ONE BATCH LOAD the warp
+([batch loads](../../rules/kernels/batch-loads.md)), and its pair's factors, EACH ISSUED A K-STEP AHEAD of its use: the row ahead of the
+products of the K-step before, the line and the factors behind those products and ahead of that K-step's step --, its eight products and four packed words, the
+step issued on the image's run at the K-step's place (the tile's place and the K-step's, its row's word and an add) and beside it THE
 DEN'S STEP on the run's den pieces; two K-steps in flight, their operand words two buffers; the chunk's stage closed (a step
 is never open across a rolled loop). The slot's first K-step sets the sums and the others add to them. The slot is released
 behind its last step, and ITS SUMS ARE ADDED from registers ([adds](#output-adds)); the image is released (its READ edge)
@@ -56,8 +57,8 @@ zeroed at the CTA's start, with a guard each side).
 
 THE READOUT'S REGISTERS, a thread's peak against its line (80 at either share): its two readers' sums (32 or
 16) and their den step's 4, two operand buffers (8), its line's mask, a K-step's two loaded words, two factors and
-eight products, and its own places for the call (its line of a batch load, where it puts a factor and loads its pair); the
-tile's shape, the ring's places and the call's output line are the warp's.
+eight products, the next K-step's row and then its loaded words and factors, and its own places for the call (its line of a batch load, where it puts a factor and loads its pair); the
+tile's shape, the ring's places, the call's output line and the warp's place among the readout's four are the warp's.
 
 <a id="output-adds"></a>THE OUTPUT'S ADDS are issued by the readout: its warps add their sums straight from registers at the readers' output lines,
 each warp owning whole channel spans so an add is a full 32-byte sector, by the widest vector reduction the span allows
