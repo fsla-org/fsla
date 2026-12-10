@@ -3,4 +3,4 @@
 {"pinned_at": "e1fab31c257e", "reviewed": true, "sha256": "", "target": "docs/guides/registers.md"}
 {"pinned_at": "0cc269baae29", "reviewed": true, "sha256": "8e014fdbc6243646", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "52a703f0f220", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
-{"pinned_at": "a0308cc99179", "reviewed": true, "sha256": "362fe23384a32d2f", "target": "docs/specs/kernels/carry.md#shared-memory"}
+{"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "b9d351537550f1de", "target": "docs/specs/kernels/carry.md#shared-memory"}
