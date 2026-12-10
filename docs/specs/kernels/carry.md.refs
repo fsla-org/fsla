@@ -14,7 +14,8 @@
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "b800b6362d68ba38", "target": "docs/specs/kernels/carry-supply.md#token-list"}
 {"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "bedced9d7548fdcd", "target": "docs/specs/kernels/carry-supply.md#value-loader"}
 {"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "e18eedffdcf4cc74", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "95bb2e1b6505", "reviewed": true, "sha256": "1b455c4f9a4c464f", "target": "docs/specs/kernels/carry.md#fold-graph"}
-{"pinned_at": "95bb2e1b6505", "reviewed": true, "sha256": "ce1a99d473356937", "target": "docs/specs/kernels/carry.md#image-publish"}
+{"pinned_at": "25e44e09333b", "reviewed": true, "sha256": "00a97b2104d96632", "target": "docs/specs/kernels/carry.md#fold-graph"}
+{"pinned_at": "25e44e09333b", "reviewed": true, "sha256": "073ea665815c86cd", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "25e44e09333b", "reviewed": true, "sha256": "211c1771f2c10003", "target": "docs/specs/kernels/carry.md#image-publish"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/fixtures.py::carry_rule_cells"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
