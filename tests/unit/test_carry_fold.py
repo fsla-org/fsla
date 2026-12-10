@@ -24,8 +24,8 @@ sys.path.insert(0, str(ROOT))
 from tests.unit import test_carry_supply as supply  # noqa: E402
 
 #: the image (docs/specs/kernels/carry.md#image-layout): a 16-byte line, a piece's 8 rows, and the most bytes an image is
-#: (the 32-channel share's 64 runs)
-LINE, PIECE_ROWS, IMAGE = 16, 128, 64 * 9 * 128
+#: (the 32-channel share's 64 runs, a row its 4 pieces and its den's)
+LINE, PIECE_ROWS, IMAGE = 16, 128, 64 * 11 * 128
 
 pytestmark = pytest.mark.cuda
 
@@ -146,7 +146,7 @@ def _image_rows(plan: dict, widths: list[int], box: int, share: int) -> tuple[to
         lies = sum(bits) + stride[fold_batch] + bit - bits[fold_batch] if bit >= bits[fold_batch] else at[fold_batch] + bit
         if lies >= 4:
             skew |= ((digit >> bit) & 1) << (bit - 1)
-    pieces = share * 2 // LINE
+    pieces = share * 2 // LINE + 1
     run_bytes, half = (2 * pieces + 1) * PIECE_ROWS, pieces * PIECE_ROWS + LINE
     low = place & 15
     column = (low >> 2) * 2 + (low & 1) + (low & 2) * 4
@@ -156,16 +156,20 @@ def _image_rows(plan: dict, widths: list[int], box: int, share: int) -> tuple[to
 def _image_is_the_entry_state(name: str, plan: dict, widths: list[int], state_in: torch.Tensor, stored: int, share: int,
                               boxes: int, images: torch.Tensor) -> None:
     """Each CTA's image (its record's last region) against the entry state: a leaf's row is its slice's channels rounded
-    to bf16, an 8-channel piece a 16-byte line, a row's pieces ``PIECE_ROWS`` lines apart; no two rows share a line."""
+    to bf16, an 8-channel piece a 16-byte line, a row's pieces ``PIECE_ROWS`` lines apart, and after them its DEN's piece:
+    the leaf's mass rounded to bf16 in its first column (every column at the 32-channel share), slice 0's alone; no two rows
+    share a line."""
     from fsla.ops.state_format import decode_pages
 
-    values = decode_pages(state_in.cpu(), stored).reshape(-1, stored + 1)[:, :stored]
+    pages = decode_pages(state_in.cpu(), stored).reshape(-1, stored + 1)
+    values, mass = pages[:, :stored], pages[:, stored]
     pieces = share * 2 // LINE
     for cta in range(images.shape[0]):
         slice_, box = divmod(cta, boxes)
         leaf, row = _image_rows(plan, widths, box, share)
-        at = row[:, None] + torch.arange(pieces)[None, :] * PIECE_ROWS
+        at = row[:, None] + torch.arange(pieces + 1)[None, :] * PIECE_ROWS
         assert at.unique().numel() == at.numel() and int(at.max()) + LINE <= IMAGE, (name, plan, cta, "two rows on a line")
+        den_at, at = at[:, pieces], at[:, :pieces]
         got = images[cta][(at[:, :, None] + torch.arange(LINE)[None, None, :]).reshape(leaf.shape[0], -1)]
         want = torch.zeros(leaf.shape[0], share)
         have = values[leaf, slice_ * 64:slice_ * 64 + share]
@@ -176,3 +180,9 @@ def _image_is_the_entry_state(name: str, plan: dict, widths: list[int], state_in
         differ = (got != want).any(1).nonzero()
         assert differ.numel() == 0, (name, plan, cta, differ.shape[0], leaf[differ[:4, 0]].tolist(),
                                      row[differ[:4, 0]].tolist())
+        columns = 1 if share == 64 else 8
+        den = images[cta][den_at[:, None] + torch.arange(2 * columns)[None, :]]
+        held = (mass[leaf] if slice_ == 0 else torch.zeros(leaf.shape[0])).to(torch.bfloat16).view(torch.int16)
+        held = held.reshape(-1, 1).expand(-1, columns).contiguous().view(torch.uint8).reshape(-1, 2 * columns)
+        differ = (den != held).any(1).nonzero()
+        assert differ.numel() == 0, (name, plan, cta, "den", differ.shape[0], leaf[differ[:4, 0]].tolist())

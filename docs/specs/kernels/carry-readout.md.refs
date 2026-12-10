@@ -3,3 +3,4 @@
 {"pinned_at": "6a0aec719a09", "reviewed": true, "sha256": "e428e3aa94d2a1df", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "97284622213c", "reviewed": true, "sha256": "10f57091c3c1f1c5", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
 {"pinned_at": "ca96602e376f", "reviewed": true, "sha256": "e18eedffdcf4cc74", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "d4c99d7005a9d57e", "target": "docs/specs/kernels/carry.md#image-layout"}

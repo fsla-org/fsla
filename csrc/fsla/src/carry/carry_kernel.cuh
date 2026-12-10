@@ -222,12 +222,15 @@ struct alignas(16) ImagePlaces {
 //: FIXED by a place's bits (an image is under 2^31 bytes): a mark no place has
 inline constexpr std::uint32_t kDeadRow = 0x80000000u;
 //: THE IMAGE'S LAYOUT (docs/specs/kernels/carry.md#image-layout), the step's unswizzled rows form: a RUN is a readout step's 16 rows; a
-//: row's 8-channel piece is a 16-byte line, a piece's 8 rows are 8 lines running, a row's pieces `kPieceStride` apart, and rows 8-15
-//: start `kImageHalf` on -- a line past rows 0-7's pieces, which with a run's skew of up to 7 lines puts the 8 rows of any of a fold's
-//: matrix stores on 8 bank groups. FIXED by the step's descriptor: a piece's 8 rows run, 128 bytes
+//: row's 8-channel piece is a 16-byte line, a piece's 8 rows are 8 lines running, a row's pieces `kPieceStride` apart -- its share's
+//: channels' and then ITS DEN'S, the den step's 8 columns -- and rows 8-15 start `kImageHalf` on: a line past rows 0-7's pieces, which
+//: with a run's skew of up to 7 lines puts the 8 rows of any of a fold's matrix stores on 8 bank groups. FIXED by the step's
+//: descriptor: a piece's 8 rows run, 128 bytes
 inline constexpr int kPieceStride = 8 * kLineBytes;
 template <int SHARE>
-inline constexpr int kImagePieces = SHARE * 2 / kLineBytes;
+inline constexpr int kValuePieces = SHARE * 2 / kLineBytes;
+template <int SHARE>
+inline constexpr int kImagePieces = kValuePieces<SHARE> + 1;
 template <int SHARE>
 inline constexpr int kImageHalf = kImagePieces<SHARE> * kPieceStride + kLineBytes;
 //: a run's bytes: its two halves and its skew's room, a whole count of 128 bytes
@@ -1735,8 +1738,9 @@ __device__ __forceinline__ void image_places(const Tiles<LEVELS>& write, const T
 
 //: A FOLD WARP'S IMAGE (docs/specs/kernels/carry.md#image-publish): each block of its accumulators it fills narrowed to bf16 and stored by
 //: matrix stores, four matrices a store -- its accumulator rows 0-7 and 8-15 by two 8-channel pieces --, lane `l` the address of row
-//: `l % 16`'s piece (`mine` that row's place, its block's added). TWO STORES ARE A BLOCK OF THE SCHEDULE (`trip`, one): their eight
-//: packed words are the publish's registers at the fold's line
+//: `l % 16`'s piece (`mine` that row's place, its block's added); and ITS DEN, the row's last piece, by one store of two matrices
+//: (docs/specs/kernels/carry-readout.md#den). TWO STORES ARE A BLOCK OF THE SCHEDULE (`trip`, one): their packed words are the publish's
+//: registers at the fold's line
 template <int SHARE>
 __device__ __forceinline__ void publish(const FoldState<SHARE>& s, SmemAddr image, SmemAddr places,
                                         std::uint32_t mine, int blocks, int lane, int trip) {
@@ -1748,9 +1752,29 @@ __device__ __forceinline__ void publish(const FoldState<SHARE>& s, SmemAddr imag
       const SmemAddr to =
           image + static_cast<SmemAddr>(row) + static_cast<SmemAddr>((lane >> 4) * kPieceStride);
       const float(&d)[kBlockFloats<SHARE>] = s.value[kBlock];
+      const float(&den)[kDenFloats<SHARE>] = s.den[kBlock];
+
       static_for<SHARE / 32>([&](auto pair) {
 #pragma unroll 1
         for (int once = 0; once < trip; ++once) {
+          //: the den beside the block's first stores: the den step's accumulators as they are (a row's den its first column), or a
+          //: row's sum of its four lanes' in every column
+          if constexpr (decltype(pair)::value == 0) {
+            const SmemAddr den_at = image + static_cast<SmemAddr>(row)
+                                    + static_cast<SmemAddr>(kValuePieces<SHARE> * kPieceStride);
+            if constexpr (kDenStep<SHARE>) {
+              ops::store_matrix_x2(den_at, ops::pack_bf16x2(den[0], den[1]),
+                                   ops::pack_bf16x2(den[2], den[3]));
+            } else {
+              float sum[2] = {den[0], den[1]};
+              static_for<2>([&](auto g) {
+                sum[g] += ops::lane_xor(sum[g], 1);
+                sum[g] += ops::lane_xor(sum[g], 2);
+              });
+              ops::store_matrix_x2(den_at, ops::pack_bf16x2(sum[0], sum[0]),
+                                   ops::pack_bf16x2(sum[1], sum[1]));
+            }
+          }
           static_for<2>([&](auto h) {
             constexpr int kPiece = decltype(pair)::value * 2 + decltype(h)::value;
             constexpr int kAt = kPiece * 8;

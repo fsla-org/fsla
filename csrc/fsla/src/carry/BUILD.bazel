@@ -39,15 +39,15 @@ tree_part()
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
 #: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4800, 293),
+    ({"levels": [1], "share": [32]}, 4800, 296),
     ({"levels": [1], "share": [64]}, 3072, 239),
-    ({"levels": [2], "share": [32]}, 5248, 316),
+    ({"levels": [2], "share": [32]}, 5248, 319),
     ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 260),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 278),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 279),
     ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 285),
-    ({"levels": [3], "share": [32]}, 6080, 341),
-    ({"levels": [3], "share": [64]}, 3712, 281),
-    ({"levels": [4], "share": [32]}, 6144, 371),
+    ({"levels": [3], "share": [32]}, 6080, 344),
+    ({"levels": [3], "share": [64]}, 3712, 282),
+    ({"levels": [4], "share": [32]}, 6144, 374),
     ({"levels": [4], "share": [64]}, 3744, 307),
 ]
 
