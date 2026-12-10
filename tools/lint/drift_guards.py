@@ -361,7 +361,7 @@ def rule_switch_keeps_its_layers(files=None) -> list[str]:  #: reserved: the sel
     exhaustiveness, a refusal naming what misses (host) or a trapping default (device).
 
     Heuristic: a header whose name holds `arm_switch` or `structure_switch` contains every token of `SWITCH_LAYERS`. It reads
-    tokens, not behaviour: the primitives' own unit tests (tests/unit/test_arm_switch.py, test_structure_switch.py) run
+    tokens, not behaviour: the primitives' own unit tests (csrc/fsla/src/common/tests/test_arm_switch.py, test_structure_switch.py) run
     the refusal and the trap; the seam reading the same set is `rule_every_family_dispatches_through_its_set`.
     """
     findings = []

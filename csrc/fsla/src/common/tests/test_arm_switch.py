@@ -26,7 +26,7 @@ import subprocess
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[5]
 #: the probe, compiled by the graph against a synthetic selection header (tests/BUILD.bazel's `arm_switch_probe_<variant>`,
 #: the header `arm_switch_selection.py` renders: three rows, a build carrying the first and the last, or none)
 PROBES = REPO / "tests"

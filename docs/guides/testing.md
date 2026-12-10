@@ -224,7 +224,7 @@ Each of these guards a property of the BUILD whose failure leaves every other ga
 (`tests/BUILD.bazel`): the generated table is the declared rows, the selection header names every arm when the build
 names none, a scope names indices or `all` and refuses the rest, and every arm has a unit for every built architecture
 defining its own kernel and no other. The library's record action and arm gate run the same helpers on every build
-(`bazel/arms.py`), and `tests/unit/test_arm_switch.py` runs the host dispatch against a synthetic selection header.
+(`bazel/arms.py`), and `csrc/fsla/src/common/tests/test_arm_switch.py` runs the host dispatch against a synthetic selection header.
 
 **`tests/unit/test_closed_world_arch_gate.py`** holds the RUNTIME refusal: closed-world rule R4 forbids a launch on a
 device whose arch was never measured, as a pair of clauses — `static_assert(tabulated(kArch))` in
