@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""PAD (the producer pads the level widths; the value width is never padded between ops): a model with any level width is
+"""The producer pads the level widths and the value width is never padded between ops: a model with any level width is
 served by the producer's padding, and any value width by the kernels' own tiles, padded inside the CTA, with no oracle
 arithmetic change.
 
@@ -37,7 +37,7 @@ def _padded_case(widths, d_v, *, B=2, T=5, H=2, seed=0):
     """`(y_logical, y_padded)`: the same learned routes, run at `widths`/`d_v` and
     again after `pad_routes`/`pad_v` widen them to the padded shape -- fp64 throughout,
     CPU, no extension involved. `naive_fsla` never sees the padding decision; it just
-    consumes whichever tensors and `Topology` it is handed (K50: "no oracle arithmetic
+    consumes whichever tensors and `Topology` it is handed ("no oracle arithmetic
     change")."""
     generator = torch.Generator().manual_seed(seed)
     topology = _dense_topology(widths)
@@ -130,7 +130,7 @@ def test_the_kernels_decomposition_at_the_callers_d_v_is_the_oracle(d_v):
 
 
 def test_prefill_padding_is_the_ruled_mechanism_not_an_approximation_of_it():
-    """The `-inf`-logit-then-softmax mechanism K50 states, and the zero-pad-the-solved-
+    """The `-inf`-logit-then-softmax mechanism the padding ruling states, and the zero-pad-the-solved-
     level mechanism this seam actually runs, are the SAME tensor: prove it directly on
     one level rather than only end to end."""
     generator = torch.Generator().manual_seed(1)

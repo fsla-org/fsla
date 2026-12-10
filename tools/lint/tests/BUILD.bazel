@@ -27,7 +27,6 @@ cpu_test(
     name = "test_coverage_gate",
     data = [
         "//tests:tier.bzl",
-        "//tests/unit:test_files",
         "//tests/integration:files",
         "//tests/oracle:files",
         "//:BUILD.bazel",

@@ -182,6 +182,7 @@ device_test(
 device_test(
     name = "test_decode_vs_oracle",
     file = "test_decode_vs_oracle",
+    tier = "oracle",
     data = [
         "//csrc/fsla/src/decode/tests:oracle_pair.py",
         "//fsla/engine:core",

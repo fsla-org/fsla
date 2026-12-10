@@ -2,7 +2,7 @@
 
 ONE LIST, DERIVED FROM THE TREE, of what the device build compiles and what kernels it defines. The graph's hand
 units are the same `.cu` files (each directory of `csrc/fsla/src` globs its own `*.cu`, and `units.bzl` lists the runtime's and every hand unit's, which
-`tests/unit/test_units_list.py` holds to this list), the census names each entry's kernel from it, and the gates take
+`tests/integration/test_units_list.py` holds to this list), the census names each entry's kernel from it, and the gates take
 their targets from it -- so a kernel added under `csrc/fsla/src` is built and gated without anyone adding it to a list,
 and no tool can hold a second enumeration that drifts. The one it replaced did: a hand-written tuple of units had lost
 three kernels (`liveness_pass`, `carry_stamp_kernel`, `sm_clock_kernel`), which were built and shipped and never gated.

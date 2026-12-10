@@ -1,4 +1,4 @@
-// tests/unit/fixtures/state_page_probe.cu -- THE STATE PAGE'S ONE ACCESSOR AS DATA: `fsla::state_page::Geometry` (and
+// tests/integration/fixtures/state_page_probe.cu -- THE STATE PAGE'S ONE ACCESSOR AS DATA: `fsla::state_page::Geometry` (and
 // `Layout<DV>`'s chunk counts) printed as JSON on the host, every offset at every stored width, so a CPU test holds each
 // mirror of it (the Python codec, the work function's byte map) to it. Driven by csrc/fsla/src/common/tests/test_state_page_layout.py;
 // not part of the extension. Host code alone: it launches nothing.

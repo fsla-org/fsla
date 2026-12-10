@@ -53,7 +53,7 @@
 {"pinned_at": "9a9f69d4588e", "reviewed": true, "sha256": "", "target": "tests/oracle/prefill_corners.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/tests/test_arm_family.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/tests/test_arm_switch.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_closed_world_arch_gate.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_oracle_rule.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_stored_vjp.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_closed_world_arch_gate.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_oracle_rule.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_stored_vjp.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/lint_standards.py"}

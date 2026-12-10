@@ -10,7 +10,7 @@ package(default_visibility = ["//tests:__pkg__"])
 filegroup(
     name = "files",
     srcs = glob(["*.py"]),
-    visibility = ["//tests/unit:__pkg__"],
+    visibility = ["//tools/lint/tests:__pkg__"],
 )
 
 exports_files(
@@ -179,29 +179,6 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
-    "test_padding_seam": [
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:naive",
-        "//fsla/ops:padding",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//tests/oracle:cells.py",
-        "//tests/oracle:draws.py",
-        "//tests/oracle:reference.py",
-        "//tests/oracle:tolerances.py",
-        "//tests:conftest.py",
-    ],
     "test_prefill_backward_reference": [
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
@@ -264,13 +241,6 @@ dir_device_test(
     name = "test_oracle_masks",
     dir = "oracle",
     data = DATA["test_oracle_masks"],
-    timeout = "long",
-)
-
-dir_device_test(
-    name = "test_padding_seam",
-    dir = "oracle",
-    data = DATA["test_padding_seam"],
     timeout = "long",
 )
 

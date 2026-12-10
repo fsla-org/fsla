@@ -7,7 +7,7 @@ The suite answers **different questions**, and conflating them is how a real bug
 |---|---|---|
 | **`tests/oracle`** | Does the kernel compute the right function, over the whole DISTRIBUTION SPACE the model can put through it? | the kernels against the **fp64 oracle**, per slot, at DECLARED regime cells |
 | **`tests/integration`** | Does the COMPOSITION work, GIVEN that the kernels are trustworthy? | the layer against the op, a dispatch fork against what it dispatched to, and — the two-branches-agree class — a kernel against **itself** across geometries |
-| **`tests/unit`** | Does each file honour its own public contract? | one file's surface, under assumptions about how the others behave; a package's own are in its `tests/` subfolder (`csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`), `tests/unit` holds what crosses packages or tests the repository's machinery |
+| **unit** (a package's own `tests/` subfolder) | Does each file honour its own public contract? | one file's surface, under assumptions about how the others behave: `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`, `tools/tests/`, `tools/lint/tests/`, `bazel/tests/`; a test that spans packages or reads the whole build graph is an integration test |
 
 **There is no fourth tier**, and a campaign name never appears in a test path: `tools/lint/lint_standards.py` refuses
 any directory under `tests/` other than `unit/`, `integration/` or `oracle/`. **A check that does not execute the code
@@ -76,7 +76,7 @@ running the production gradient in fp64 against the fp64 oracle, where it collap
 (`tests/oracle/stored_vjp.py`; its rule is `ENTMAX_GRADIENTS_FROM_STORED` in `tests/oracle/tolerances.py`). Its coefficients are a nonlinear function of the bf16 values the forward stored, so its rule is
 the family budget `BF16_RTOL` on its result over the rule's own absolute floor, and the reference
 evaluates the operator's closed form (softmax and alpha-entmax with `s = p^(2 - alpha)` on the support, published) in
-fp64 at the kernel's own stored outputs, widened. `tests/unit/test_stored_vjp.py` holds each form to the fp64 oracle's
+fp64 at the kernel's own stored outputs, widened. `tests/integration/test_stored_vjp.py` holds each form to the fp64 oracle's
 autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas), and the
 gradient gate's teeth. The error against the oracle's gradient at the unrounded
 values is reported by each gate, never gated. The kind's margins are to be recorded by the device run.
@@ -165,7 +165,7 @@ performance-only under drifting realized routing.
    separate.
 2. **A rule that cannot fail is the same defect as a tolerance that cannot fail**, so each gate plants errors on the
    kernel's own output that must fail (`fsla_devtools.compare.assert_planted_errors_fail`), and
-   `tests/unit/test_oracle_rule.py` holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
+   `tests/integration/test_oracle_rule.py` holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
 3. **A kernel whose arithmetic is declared is graded against a reference that mirrors it** (the decode
    state's declared store, rounded once a leaf-channel at its group's quantum: `tests.oracle.cells.stored_step`,
    which derives each write's allowance, two quanta and the fp32 deposit's rounding, and adds nothing to a leaf no
@@ -226,7 +226,7 @@ names none, a scope names indices or `all` and refuses the rest, and every arm h
 defining its own kernel and no other. The library's record action and arm gate run the same helpers on every build
 (`bazel/arms.py`), and `csrc/fsla/src/common/tests/test_arm_switch.py` runs the host dispatch against a synthetic selection header.
 
-**`tests/unit/test_closed_world_arch_gate.py`** holds the RUNTIME refusal: closed-world rule R4 forbids a launch on a
+**`tests/integration/test_closed_world_arch_gate.py`** holds the RUNTIME refusal: closed-world rule R4 forbids a launch on a
 device whose arch was never measured, as a pair of clauses — `static_assert(tabulated(kArch))` in
 `csrc/fsla/src/common/arch_caps.cuh` and `check_arch_table()` (`csrc/fsla/src/common/arch_runtime.cu`) as the first
 statement of every launching entry. The test states the clause over every declared entry surface, so the next entry
@@ -286,7 +286,7 @@ extension.
 ## Running it
 
 Each tier is a tag of the build graph's tests (`tests/tier.bzl`'s `TIERS`, fsla-devtools' docs/guides/gate.md#the-tags; [`build-graph.md`](build-graph.md#checks)), each test ONE TARGET A TEST FILE
-(`tests/unit/BUILD.bazel` and each package's `tests/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //hardware/kernels/prefill/tests:test_density` runs one file) carrying its
+(each package's `tests/BUILD.bazel`, `tests/oracle/BUILD.bazel`, `tests/integration/BUILD.bazel`; `bazel test //hardware/kernels/prefill/tests:test_density` runs one file) carrying its
 tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 
 ```bash
@@ -298,8 +298,8 @@ bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration  
 bazel test //tests/oracle:test_oracle_decomposition --test_filter=exact --test_output=streamed   # some of a file, by pytest's -k
 ```
 
-A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is `tests/unit/test_*.py`'s CPU rows (a file's, `<file>`, tagged `unit` and not `gpu`): an oracle or integration row needs the device whatever its marker (with none
-visible, such rows fail rather than skip), so the oracle tier runs `tests/oracle` whole. A unit row marked `cuda` is one that needs the driver, a kernel launch or not: a row that reads the loaded extension (`fsla.ops._ext.extension()`) carries the mark, because the extension links `libcuda.so.1`, which a machine with no device lacks.
+A test file depends on what it reads and nothing else (`tests/tier.bzl`: its data is its trace, the files it opened, listed or imported, by the audit hook that found them): a file that imports `fsla` takes the `fsla` package, one that calls a kernel takes the built library (`//:library`, as a device file does), and one that runs only a tool takes the tool, so an edit reruns the files that read it -- a kernel's source reruns the tests that read the source, no Python test. The package's own import loads no extension: `fsla.ops._ext` loads the plugin at the first `extension()` call. The CPU tier is the CPU rows of a package's own `tests/test_*.py` (a file's, `<file>`, tagged `unit` and not `gpu`): an oracle row, and an integration file's device-less row run by `dir_device_test`, needs the device whatever its marker (with none
+visible, such rows fail rather than skip), so the oracle tier runs `tests/oracle` whole; an integration file made with `cpu_test` and `device_test` is tagged `integration` (its CPU rows `<file>`, its rows marked `cuda` `<file>_device` with `gpu`), so `--test_tag_filters=integration` runs it, and `unit` no longer does. A unit row marked `cuda` is one that needs the driver, a kernel launch or not: a row that reads the loaded extension (`fsla.ops._ext.extension()`) carries the mark, because the extension links `libcuda.so.1`, which a machine with no device lacks.
 
 **The commit hook runs the content checks and the checks tagged `commit`; the whole battery above is `bazel test --config=gate //...`
 and the tier filters.** The latency gate (the `bench` marker) and the sanitizer lane run on their own cadence, never per commit. **Never `pytest tests/` unscoped.**

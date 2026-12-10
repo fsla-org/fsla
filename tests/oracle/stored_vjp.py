@@ -6,7 +6,7 @@ both sides evaluate one nonlinear function at one point and what remains is the 
 rounding of its result. The gradient against the oracle's autograd at the unrounded logits is REPORTED, never gated.
 
 The closed forms are the published ones, not the kernels': they are held to the fp64 oracle's own autograd at unrounded
-values by `tests/unit/test_stored_vjp.py`.
+values by `tests/integration/test_stored_vjp.py`.
 
 - softmax (``p = softmax(z)``): ``dz = p * (dp - sum(p * dp))``.
 - alpha-entmax (Peters, Niculae, Martins 2019, "Sparse Sequence-to-Sequence Models", Prop. 2; Blondel, Martins,

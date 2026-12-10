@@ -1,4 +1,4 @@
-// tests/unit/fixtures/sass_gate_probe.cu -- the probe kernels of tests/unit/test_sass_gate.py, compiled by the graph's CUDA rule
+// tests/integration/fixtures/sass_gate_probe.cu -- the probe kernels of tests/integration/test_sass_gate.py, compiled by the graph's CUDA rule
 // (tests/BUILD.bazel); not part of the extension.
 __global__ void clean_probe(float* y, const float* x) { y[threadIdx.x] = 2.0f * x[threadIdx.x]; }
 

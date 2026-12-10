@@ -59,7 +59,7 @@ def test_a_toolchain_or_install_command_is_refused_with_its_target(command, targ
     'GRAPH_OVERRIDE="probe" nvcc -arch=sm_90a x.cu',
     "nvcc --version  # GRAPH_OVERRIDE=probe",
     "pip list",
-    "python3 -m pytest tests/unit",
+    "python3 -m pytest tests/integration",
     "ls /opt/cuda/bin/nvcc-notes",
     "git commit -m 'make it so'",
     "git worktree list",

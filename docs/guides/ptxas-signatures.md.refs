@@ -6,5 +6,5 @@
 {"pinned_at": "482473d08974", "reviewed": true, "sha256": "ac104e9fd9f794f3", "target": "docs/guides/ilp.md#a-step-is-one-block"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/registers.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/linting.md"}
-{"pinned_at": "482473d08974", "reviewed": true, "sha256": "", "target": "tests/unit/test_sass_gate.py"}
+{"pinned_at": "482473d08974", "reviewed": true, "sha256": "", "target": "tests/integration/test_sass_gate.py"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "tools/kernels.py"}

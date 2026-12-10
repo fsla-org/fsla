@@ -56,18 +56,6 @@
    "count": 1
   },
   {
-   "path": "tests/oracle/test_padding_seam.py",
-   "message": "names the work code 'K50'",
-   "line_sha256": "54473f75f24bdf91",
-   "count": 1
-  },
-  {
-   "path": "tests/oracle/test_padding_seam.py",
-   "message": "names the work code 'K50'",
-   "line_sha256": "f54b8f8c3e679e49",
-   "count": 1
-  },
-  {
    "path": "fsla/tests/test_api_contract.py",
    "message": "names the work code 'D2-b'",
    "line_sha256": "2b527df09e86e2f7",
@@ -89,30 +77,6 @@
    "path": "fsla/tests/test_api_contract.py",
    "message": "names the work code 'P67'",
    "line_sha256": "d04cf8da58f5e6ea",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_definition_constants.py",
-   "message": "names the work code 'F6'",
-   "line_sha256": "d9e07a468422e9f4",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_definition_constants.py",
-   "message": "names the work code 'F6'",
-   "line_sha256": "dd6c3d1add5391ff",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_oracle_contract.py",
-   "message": "names the work code 'F2'",
-   "line_sha256": "7d8958df262e4323",
-   "count": 1
-  },
-  {
-   "path": "tests/unit/test_oracle_contract.py",
-   "message": "names the work code 'F2'",
-   "line_sha256": "c7d2fedb642f6b11",
    "count": 1
   },
   {

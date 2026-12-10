@@ -96,7 +96,7 @@ fsla_extension(
     #: the unit lints read the units it links; the test tiers import it (a target a test file, in its tier's package); a timing entry's bundle carries it
     visibility = ["//:__subpackages__"],
     #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's arm set, and the units that read the contract or a selection
-    #: header -- a family's dispatch unit, the planner's environment unit (tests/unit/test_scoped_units.py holds the list)
+    #: header -- a family's dispatch unit, the planner's environment unit (tests/integration/test_scoped_units.py holds the list)
     scoped_deps = [
         "//csrc/fsla:%s_arm_set" % family
         for family in ARM_FAMILIES

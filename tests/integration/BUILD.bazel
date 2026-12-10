@@ -1,8 +1,8 @@
 """THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `integration` (`bazel test //... --test_tag_filters=integration`)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "dir_device_test")
+load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
+load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -10,7 +10,7 @@ package(default_visibility = ["//tests:__pkg__"])
 filegroup(
     name = "files",
     srcs = glob(["*.py"]),
-    visibility = ["//tests/unit:__pkg__"],
+    visibility = ["//tools/lint/tests:__pkg__"],
 )
 
 exports_files(
@@ -19,6 +19,29 @@ exports_files(
 )
 
 DATA = {
+    "test_padding_seam": [
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:naive",
+        "//fsla/ops:padding",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:draws.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+    ],
     "test_l2_grain_device": [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
@@ -195,6 +218,13 @@ dir_device_test(
 )
 
 dir_device_test(
+    name = "test_padding_seam",
+    dir = "integration",
+    data = DATA["test_padding_seam"],
+    timeout = "long",
+)
+
+dir_device_test(
     name = "test_production_levels",
     dir = "integration",
     data = DATA["test_production_levels"],
@@ -215,8 +245,288 @@ dir_device_test(
     timeout = "moderate",
 )
 
+device_test(
+    name = "test_build_stamp_device",
+    file = "test_build_stamp",
+    data = [
+        "//:library",
+        "//fsla/ops:_ext",
+        "//csrc/fsla:stamp_sources",
+        "//csrc/fsla:stamped_sources",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//warpline:_pricing.so",
+        "@warpline//:shared",
+        "//tests:warpline_checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//tools:csrc_stamp.py",
+    ],
+)
+
+cpu_test(
+    name = "test_closed_world_arch_gate",
+    data = [
+        #: the conftest reads the not-built refusal (`fsla.ops._ext.KernelNotBuilt`) for the file's owed device row
+        "//fsla/ops:_ext",
+        "//:pyproject.toml",
+        "//csrc/fsla:fsla_api.cpp",
+        "//csrc/fsla:sources",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_closed_world_arch_gate_device",
+    file = "test_closed_world_arch_gate",
+    data = [
+        "//:library",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla:init",
+        "//csrc/fsla:fsla_api.cpp",
+        "//csrc/fsla:sources",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//warpline:_pricing.so",
+        "@warpline//:shared",
+        "//tests:warpline_checker",
+        "@warpline//:recorder",
+        "//tests:structure_switch_probe",
+        "//csrc/fsla:plan_tool",
+        "//fsla/routing:producer",
+        "//tests/oracle:tolerances.py",
+        "//fsla/ops:_ext",
+        "//fsla/routing:decay",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:layer",
+    ],
+)
+
+cpu_test(
+    name = "test_cuda_toolkit_pin",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:toolchains.py",
+    ],
+    repos = DEVTOOLS_PINS,
+)
+
+cpu_test(
+    name = "test_definition_constants",
+    data = [
+        "//fsla:package",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_devbox_base",
+    data = [
+        "//:MODULE.bazel",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+    repos = DEVTOOLS_PINS,
+)
+
+cpu_test(
+    name = "test_kernel_measurements",
+    data = [
+        "//csrc/fsla/src/carry:BUILD.bazel",
+        "//csrc/fsla/src/carry:time.program",
+        "//csrc/fsla/src/carry_plan:BUILD.bazel",
+        "//csrc/fsla/src/carry_plan:time.program",
+        "//tests:conftest.py",
+    ],
+)
+
+cpu_test(
+    name = "test_oracle_contract",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_oracle_rule",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_requires_kernel",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:produce",
+        "//fsla/routing/entmax:init",
+        "//fsla/routing/entmax:production",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_sass_gate",
+    data = [
+        "//:pyproject.toml",
+        "//bazel:checker_guidance.json",
+        "//bazel:arm_emit.py",
+        "//bazel:kernel_declarations.py",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:sass_gate_probe",
+        "//tests:sass_gate_probe_listing",
+        "//tools:kernels.py",
+        "//tests:warpline_checker",
+        "@warpline//:facts",
+        "@warpline//:facts_files",
+        "@warpline//:recorder",
+        "@warpline//:shared",
+        "@warpline//warpline:_pricing.so",
+    ],
+    repos = HOST_TOOLCHAIN,
+)
+
+cpu_test(
+    name = "test_scoped_units",
+    data = [
+        "//:BUILD.bazel",
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//csrc/fsla:fsla_api.cpp",
+        "//csrc/fsla:units.bzl",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_stored_vjp",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:produce",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing/entmax:init",
+        "//fsla/routing/entmax:production",
+        "//fsla/routing/entmax:reference",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:reference",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/integration:test_production_levels.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_units_list",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:sources",
+        "//csrc/fsla:units.bzl",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:kernels.py",
+    ],
+    repos = HOST_TOOLCHAIN,
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
     files = TRACKED[package_name()],
 )
+
+#: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): a test
+#: file's targets are read as soon as they are made, with no list to keep
+package_hermetic_test(name = "hermetic")

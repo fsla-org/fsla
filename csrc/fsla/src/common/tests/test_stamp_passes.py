@@ -34,7 +34,7 @@ READOUT = (("readout_kernel", 4, 3),)
 
 
 class Probe:
-    """The library's host half of the binding, a line a question (`tests/unit/fixtures/stamp_passes_probe.cpp`)."""
+    """The library's host half of the binding, a line a question (`tests/integration/fixtures/stamp_passes_probe.cpp`)."""
 
     def __init__(self):
         self.run = subprocess.Popen([str(PROBE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)

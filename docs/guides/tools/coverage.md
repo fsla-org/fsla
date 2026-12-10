@@ -21,7 +21,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 | `time` | the kernel's `:time` next to it, `//csrc/fsla/src/<kernel>:time`: the `kernel_time` named `time` of its source package, one session over its cells (bazel/measurements.bzl, [`floors.md`](../floors.md#a-kernels-measurements)), each call's host time, GPU time and breakdown |
 | `stored` | its `:time` STORED at its label and held by the pinned data, `@fsla//csrc/fsla/src/<kernel>:time`: the record of what was run, which no gate reads ([`floors.md`](../floors.md#the-gate-on-the-tree)) |
 | `floor` | the kernel's floor gate next to it, `//csrc/fsla/src/<kernel>:floor`: its `:time` session's GPU time against warpline's floor of its work function ([`floors.md`](../floors.md)) |
-| `unit` | a unit test of the kernel's components or planner, a `tests/unit` file or a file of a package's own `tests/` folder (`csrc/fsla/src/<kernel>/tests/`), or `file::test` (docs/rules/kernels/testing.md) |
+| `unit` | a unit test of the kernel's components or planner, a file of a package's own `tests/` folder (`csrc/fsla/src/<kernel>/tests/`), or `file::test` (docs/rules/kernels/testing.md) |
 | `integration` | a test of the kernel inside its layer, under `tests/integration`; the carry, the planning launch and the intra owe it to the prefill's composition |
 | `first_run` | a test tier, a tag of `tests/tier.bzl`'s `TIERS` (`unit`, `oracle`, `integration`), whose tests' Bazel kill timeout bounds the kernel's first device run (docs/rules/testing/first-run.md); owed until the kernel has run on a device |
 | `layout` | the swizzle's round-trip test, `file::test` with `round_trip` in its name (docs/rules/kernels/memory-layout.md); exempt where the kernel has no shared-memory tile |

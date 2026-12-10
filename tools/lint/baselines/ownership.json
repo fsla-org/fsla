@@ -110,7 +110,7 @@
    "count": 1
   },
   {
-   "path": "tests/unit/test_sass_gate.py",
+   "path": "tests/integration/test_sass_gate.py",
    "message": "warpline is imported outside a Bazel rule helper: its work is handed over by a rule, never imported (docs/rules/structure/ownership.md)",
    "line_sha256": "b36479e9bd9963ab",
    "count": 1
@@ -160,7 +160,7 @@
  ],
  "follows": [
   {
-   "path": "tests/unit/test_sass_gate.py",
+   "path": "tests/integration/test_sass_gate.py",
    "from_sha256": "fba5029f397f1ef7",
    "to_sha256": "b36479e9bd9963ab",
    "count": 1
