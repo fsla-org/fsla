@@ -11,8 +11,6 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-#: where the graph leaves a checkout's built library (`--symlink_prefix=.bazel/`): a build output, never written into the tree
-BUILT = Path(".bazel/bin")
 #: the disassemblers the binary gates read with, each pinned by its whole `--version` text as the assembler is
 READERS = ("cuobjdump", "nvdisasm")
 

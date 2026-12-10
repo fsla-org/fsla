@@ -43,7 +43,6 @@ filegroup(
         "//measure:cells/decode.py",
         "//measure:entries.bzl",
         "//measure:subjects.py",
-        "//tests/oracle:depths.py",
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
         "//tests:descriptors.py",

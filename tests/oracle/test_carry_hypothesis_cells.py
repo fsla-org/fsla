@@ -22,8 +22,8 @@ from fsla_devtools.compare import assert_slots_close
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from measure.cells import carry_cells as registry_cells
 from csrc.fsla.src.carry.tests.oracle_pair import carry
+from measure.cells import carry_cells as registry_cells
 from tests.oracle.tolerances import CARRY_NUM
 
 pytestmark = [
