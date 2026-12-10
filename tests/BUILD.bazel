@@ -15,14 +15,14 @@ load(":fixtures.bzl", "arm_switch_probes", "fixture_arms_checks")
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//csrc/fsla/src:__subpackages__", "//hardware/kernels/prefill/tests:__pkg__", "//tests/integration:__pkg__", "//tests/oracle:__pkg__", "//tests/unit:__pkg__"])
+exports_files(["conftest.py", "descriptors.py", "tier.bzl"], visibility = ["//:__subpackages__"])
 
 #: WARPLINE'S CHECKER WITH ITS PARTS (`warpline.checker` imports its model, its rules, the facts and the shared part, each a library of its own),
 #: which the tiers that run the checker copy: a library target's own files are its sources alone
 runfiles_files(
     name = "warpline_checker",
     deps = ["@warpline//:checker"],
-    visibility = ["//tests/unit:__pkg__"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE ORACLE'S DIFF SIDES and what they import, which the sides' bundle carries (`//measure:side_bundle`)

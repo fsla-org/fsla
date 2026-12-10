@@ -15,7 +15,7 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   kernel's
   family): a stale backlog line, which stands forever unless the gate refuses it;
 - a pointer of the test obligations of docs/rules/kernels/testing.md and memory-layout.md that is not of its kind: a `unit`
-  test outside `tests/unit`, an `integration` test outside `tests/integration`, a `layout` test whose name is no round trip, a
+  test outside `tests/unit` and a package's own `tests/` folder, an `integration` test outside `tests/integration`, a `layout` test whose name is no round trip, a
   `first_run` that is not a test tier (a tag of `tests/tier.bzl`'s `TIERS`, whose tests' Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
 - an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
@@ -223,6 +223,16 @@ def tier_exists(tier: str) -> bool:
 TEST_KINDS = {"unit": ("tests/unit/", ""), "integration": ("tests/integration/", ""), "layout": ("tests/", "round_trip")}
 
 
+def in_home(obligation: str, node: str) -> bool:
+    """`node` is in the folder of its kind: a `unit` test is `tests/unit/`'s or a package's own `tests/` folder's
+    (docs/rules/testing/tiers.md), the other kinds' their directory's."""
+    path = node.partition("::")[0]
+    if obligation == "unit":
+        parts = path.split("/")
+        return path.startswith("tests/unit/") or (parts[0] != "tests" and "tests" in parts[:-1])
+    return path.startswith(TEST_KINDS[obligation][0])
+
+
 def stale_owed(name: str, obligation: str, family: str) -> str | None:
     """Why an `owed` obligation is stale -- its artifact exists -- or None: the `:sanitize` of the kernel's package, a unit or
     integration test file named for its family (a family `common` holds the shared kernels and has none)."""
@@ -232,7 +242,9 @@ def stale_owed(name: str, obligation: str, family: str) -> str | None:
         return f"//{SOURCES}/{family}:sanitize exists"
     #: a family's own kernel (`<family>_kernel`): a family's stamp kernel is not covered by the tests named for the family
     if obligation in ("unit", "integration") and name == f"{family}_kernel":
-        held = sorted((ROOT / "tests" / obligation).glob(f"test_{family}*.py"))
+        homes = [ROOT / "tests" / obligation] + (sorted((ROOT / SOURCES).glob("*/tests")) + sorted((ROOT / "hardware/kernels").glob("*/tests"))
+                                                  if obligation == "unit" else [])
+        held = sorted(path for home in homes for path in home.glob(f"test_{family}*.py"))
         if held:
             return f"{held[0].relative_to(ROOT)} exists"
     return None
@@ -261,7 +273,7 @@ def _check(name: str, obligation: str, value, at: str, family: str = "") -> list
     if obligation in TEST_KINDS:
         home, carries = TEST_KINDS[obligation]
         node = value if isinstance(value, str) else ""
-        if node.startswith(home) and carries in node.partition("::")[2] and test_node_exists(node):
+        if in_home(obligation, node) and carries in node.partition("::")[2] and test_node_exists(node):
             return []
         return [f"{at}: `{name}`'s `{obligation}` points at {value!r}, which is no test of that kind (a `{home}` test"
                 f"{f' named for a {carries}' if carries else ''}, an existing `file::test`)"]

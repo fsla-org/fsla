@@ -1,5 +1,5 @@
 // THE CARRY -- hand CUDA: one CTA a multiprocessor, a box of one batch-head's leaves for the call. Design of record: docs/specs/kernels/carry.md.
-// Gate: `tests/unit/test_carry_supply.py` (each ring's slots, as its first consumer takes them, against the masks' ANDs and the bundle's planes, exactly).
+// Gate: `csrc/fsla/src/carry/tests/test_carry_supply.py` (each ring's slots, as its first consumer takes them, against the masks' ANDs and the bundle's planes, exactly).
 //
 // The op's host half: its operands checked, the planning launch, then the carry's arm launched dependent on it. The device half is carry_kernel.cuh. Built so
 // far: the skeleton and the supply; the folds and the readout are stubs, so the outputs and the state's planes are checked and left as they are.

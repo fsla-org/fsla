@@ -24,20 +24,30 @@ def _given(kwargs):
     """The attributes the caller gave: an inherited one left alone is None."""
     return {key: value for key, value in kwargs.items() if value != None}
 
+def _home(file):
+    """The package the macro is called in, its file's path and label, and the test's environment: a package's own tests (beside
+    what they test: docs/rules/testing/tiers.md) load `tests/conftest.py` as a plugin, which a test under `tests/` finds as its
+    conftest."""
+    package = native.package_name()
+    env = {} if package.startswith("tests/") else {"PYTEST_ADDOPTS": "-p tests.conftest"}
+    return ["%s/%s.py" % (package, file)], "//%s:%s.py" % (package, file), env
+
 def _cpu_test_impl(name, visibility, data, **kwargs):
+    tests, label, env = _home(name)
     pytest_tier(
         name = name,
         visibility = visibility,
         tier = "unit",
         size = "medium",
-        tests = ["tests/unit/%s.py" % name],
+        tests = tests,
         marks = "not cuda",
-        data = ["//tests/unit:%s.py" % name] + data,
+        test_env = env,
+        data = [label] + data,
         **_given(kwargs)
     )
 
 cpu_test = macro(
-    doc = """The CPU rows of `tests/unit/<name>.py`: the file and `data`, which is what it reads (its trace). Tagged `unit`.""",
+    doc = """The CPU rows of `<name>.py` of the package the call is in (`tests/unit/` or a package's own `tests/`): the file and `data`, which is what it reads (its trace). Tagged `unit`.""",
     implementation = _cpu_test_impl,
     inherit_attrs = pytest_tier,
     attrs = {
@@ -46,37 +56,41 @@ cpu_test = macro(
         "size": None,
         "tests": None,
         "marks": None,
+        "test_env": None,
         "needs": None,
     },
 )
 
 def _device_test_impl(name, visibility, file, data, **kwargs):
+    tests, label, env = _home(file)
     pytest_tier(
         name = name,
         visibility = visibility,
         tier = "unit",
         size = "large",
-        tests = ["tests/unit/%s.py" % file],
+        tests = tests,
         marks = "cuda",
+        test_env = env,
         needs = DEVICE_NEEDS,
-        data = ["//tests/unit:%s.py" % file] + data,
+        data = [label] + data,
         **_given(kwargs)
     )
 
 device_test = macro(
-    doc = """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about
+    doc = """The rows of `<file>.py` of the package the call is in marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about
     three times its file's measured run on an H100 (a file's default: 11 s, 2026-11-30, with the solve's check on the producer's floor
     cell: its host model ~25 s on this box's CPU, unmeasured on the H100's host) or more.""",
     implementation = _device_test_impl,
     inherit_attrs = pytest_tier,
     attrs = {
-        "file": attr.string(mandatory = True, configurable = False, doc = "the test file's name under tests/unit"),
+        "file": attr.string(mandatory = True, configurable = False, doc = "the test file's name, in the package the call is in"),
         "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
         "timeout": attr.string(default = "moderate", configurable = False, doc = "the kill timeout"),
         "tier": None,
         "size": None,
         "tests": None,
         "marks": None,
+        "test_env": None,
         "needs": None,
     },
 )

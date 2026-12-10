@@ -264,7 +264,7 @@ kernel_obligations(
     time = "//csrc/fsla/src/carry:time",
     stored = {"owed": "no time of this kernel is stored: it is over its bound"},
     floor = "//csrc/fsla/src/carry:floor",
-    unit = "tests/unit/test_carry_supply.py",
+    unit = "csrc/fsla/src/carry/tests/test_carry_supply.py",
     integration = {"owed": "no integration test runs the carry in the prefill: the intra is not built"},
     first_run = "unit",
     layout = {"owed": "the value lines' swizzle has no round-trip test of its own: the exit state is held to the reference at both shares"},

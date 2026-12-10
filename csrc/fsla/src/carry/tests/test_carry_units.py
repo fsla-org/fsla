@@ -22,7 +22,7 @@ from fsla.routing import quant
 from tests.oracle import reference
 from tests.oracle.tolerances import CARRY_STATE_MAGNITUDE
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[5]
 
 #: one fp32 rounding, and a coefficient's share of the carry's rule (docs/specs/kernels/carry.md#oracle-rule): one bf16
 #: round to nearest and twenty fp32 roundings
