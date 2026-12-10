@@ -27,29 +27,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_arm_family",
-    data = [
-        "//tests:warpline_checker",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//:recorder",
-        "@warpline//:shared",
-        "@warpline//warpline:_pricing.so",
-        "//:pyproject.toml",
-        "//bazel:arms.py",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests:fixture_arm_set",
-        "//tests:fixture_arms_manifests",
-        "//tests:fixture_selection",
-        "//tests:fixture_table",
-        "//tests/oracle:tolerances.py",
-        "//tools:kernels.py",
-    ],
-    repos = HOST_TOOLCHAIN,
-)
-
-cpu_test(
     name = "test_arm_switch",
     data = [
         "//:pyproject.toml",
@@ -87,26 +64,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_arm_subset",
-    data = [
-        "//:pyproject.toml",
-        "//bazel:arm_subset.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_verdicts",
-    data = [
-        "//:pyproject.toml",
-        "//bazel:verdicts.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_coverage_gate",
     data = [
         "//tests:tier.bzl",
@@ -132,16 +89,6 @@ cpu_test(
         "//tools:tracked",
     ],
     repos = HOST_TOOLCHAIN,
-)
-
-cpu_test(
-    name = "test_cuda_compile",
-    data = [
-        "//:pyproject.toml",
-        "//bazel:cuda_compile.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
 )
 
 cpu_test(
@@ -204,16 +151,6 @@ cpu_test(
     data = [
         "//:pyproject.toml",
         "//tools/lint:graph_only.json",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_guidance_hook",
-    data = [
-        "//:pyproject.toml",
-        "//bazel:checker_guidance.json",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],

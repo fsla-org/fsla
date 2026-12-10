@@ -105,7 +105,7 @@ _FIXTURE_KEY = ["d_v", "levels", "decay"]
 _FIXTURE_ROWS = "//tests/unit/fixtures:fixture_arm_rows.json"
 
 #: THE FIXTURE ARM FAMILY (tests/unit/fixtures/fixture_arm_rows.json): the macro of bazel/arms.bzl on a family that is not a shipped one. Its three rows make a unit each for each built architecture, its selection header names the arms
-#: of every row (a real family's rows are the arms its contract reaches), and its table is the rows (tests/unit/test_arm_family.py reads all three)
+#: of every row (a real family's rows are the arms its contract reaches), and its table is the rows (bazel/tests/test_arm_family.py reads all three)
 
 cc_library(
     name = "fixture_headers",
@@ -135,7 +135,7 @@ arm_family(
 
 #: THE FIXTURE'S ARMS AS WARPLINE READS THEM: each built architecture's static manifest of the arms' objects (warpline's
 #: `warpline_check`, a manifest an arm merged into `fixture_arms_check_sm_<arch>.manifest.json`; its comparison is no output asked
-#: for), whose kernels tests/unit/test_arm_family.py reads: each arm carried once, its own
+#: for), whose kernels bazel/tests/test_arm_family.py reads: each arm carried once, its own
 write_file(
     name = "fixture_arms_declarations",
     out = "fixture_arms.declarations.json",

@@ -187,7 +187,7 @@ The same question — do two geometries of one computation agree — asked one f
 | `test_stream_discipline_fixture.py` | the crossing paths (below) |
 
 The census of instantiation axes lives on the binary's side: each family's `arms()` answers out of the running
-extension, and `tests/unit/test_arm_family.py` holds the macro that generates the arm units.
+extension, and `bazel/tests/test_arm_family.py` holds the macro that generates the arm units.
 
 ### Class (a) — ENGINEERED IDENTITY
 
@@ -220,7 +220,7 @@ partials added in arrival order ([`docs/specs/kernels/decode.md`](../specs/kerne
 
 Each of these guards a property of the BUILD whose failure leaves every other gate green.
 
-**`tests/unit/test_arm_family.py`** holds the arm macro (`bazel/arms.bzl`'s `arm_family`) on the fixture family
+**`bazel/tests/test_arm_family.py`** holds the arm macro (`bazel/arms.bzl`'s `arm_family`) on the fixture family
 (`tests/BUILD.bazel`): the generated table is the declared rows, the selection header names every arm when the build
 names none, a scope names indices or `all` and refuses the rest, and every arm has a unit for every built architecture
 defining its own kernel and no other. The library's record action and arm gate run the same helpers on every build

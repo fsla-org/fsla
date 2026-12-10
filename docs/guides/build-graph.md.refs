@@ -51,7 +51,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "hardware"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "measure/__init__.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_family.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/tests/test_arm_family.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_cuda_toolkit_pin.py"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "tests/unit/test_scoped_units.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_units_list.py"}

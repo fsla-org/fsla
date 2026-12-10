@@ -51,7 +51,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/oracle/tolerances.py"}
 {"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
 {"pinned_at": "9a9f69d4588e", "reviewed": true, "sha256": "", "target": "tests/oracle/prefill_corners.py"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_family.py"}
+{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/tests/test_arm_family.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_arm_switch.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_closed_world_arch_gate.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/unit/test_oracle_rule.py"}
