@@ -19,7 +19,7 @@ import sys
 import pytest
 import torch
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO / "measure" / "floors"))
 
 import decode_step_work as work  # noqa: E402

@@ -24,7 +24,7 @@ settings.load_profile("fsla")
 # `fsla/planner/calibration/` (post-merge, 2026-08-02) because an installed wheel has
 # no `measure/` sibling and every relocated name raised `ModuleNotFoundError` there.
 # The runtime still imports none of it: `fsla.planner.schedule` holds lazy call
-# proxies, and the subprocess probe in `tests/unit/test_planner.py` asserts
+# proxies, and the subprocess probe in `csrc/fsla/src/common/tests/test_planner.py` asserts
 # `import fsla` leaves `sys.modules` free of the package.
 _BENCHMARKS = pathlib.Path(__file__).resolve().parents[1] / "measure"
 if _BENCHMARKS.is_dir() and str(_BENCHMARKS) not in sys.path:

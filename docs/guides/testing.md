@@ -319,7 +319,7 @@ platforms that has it: this machine's own device (`machine.devices`) first, then
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
 device) a pattern skips the device tests (`SKIPPED`) and runs the CPU rows, and a run that names a device test
-(`bazel test //tests/unit:test_planner_device`) is refused as incompatible, naming the need (`need_set.no_platform_serves_sm_90a`).
+(`bazel test //csrc/fsla/src/common/tests:test_planner_device`) is refused as incompatible, naming the need (`need_set.no_platform_serves_sm_90a`).
 
 **THE `cuda` MARKER IS NOT THE LOCK'S QUESTION.** The marker's job is *collection-time deselection* — it lets the first
 tier avoid initializing a CUDA context at all. It is **not** a device partition: `tests/integration` carries rows that

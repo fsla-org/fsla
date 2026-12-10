@@ -151,7 +151,7 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
     assert coverage._check("k", "integration", here, "at") != []  # a unit test is no integration test
     assert coverage._check("k", "integration", "tests/integration/test_layer.py", "at") == []
     assert coverage._check("k", "integration", "tests/integration/test_gone.py", "at") != []
-    round_trip = ("tests/unit/test_state_page_layout.py::"
+    round_trip = ("csrc/fsla/src/common/tests/test_state_page_layout.py::"
                   "test_the_codec_places_each_field_where_the_accessor_says_and_round_trips")
     assert coverage._check("k", "layout", round_trip, "at") == []
     assert coverage._check("k", "layout", here, "at") != []                               # a file, not a round-trip test

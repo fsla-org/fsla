@@ -25,7 +25,7 @@ import sys
 import pytest
 import torch
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO / "tools"))
 #: the toy, compiled by the graph's CUDA rule for the build's architecture (tests/BUILD.bazel's `structure_switch_probe`)
 PROBE = REPO / "tests" / "structure_switch_probe"

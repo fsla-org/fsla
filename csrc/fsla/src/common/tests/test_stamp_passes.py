@@ -25,7 +25,7 @@ import fsla
 from fsla.engine.plan import PrefillLaunch, PrefillOperands, PrefillWorkspace
 from fsla.ops.descriptor import Descriptor
 
-PROBE = pathlib.Path(__file__).resolve().parents[2] / "tests" / "stamp_passes_probe"
+PROBE = pathlib.Path(__file__).resolve().parents[5] / "tests" / "stamp_passes_probe"
 #: the composed call's launch sites, each `(kernel, CTAs, unit)`: the planning launch's and the carry's in the carry's one
 #: extension call, the intra's and the readout's each in its own
 CARRY = (("carry_plan_kernel", 9, 0), ("carry_cta_kernel", 128, 1))

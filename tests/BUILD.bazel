@@ -74,7 +74,7 @@ cuda_unit(
 )
 
 #: THE STATE PAGE'S ONE ACCESSOR AS DATA (common/state_page.cuh): host code that prints every offset, which
-#: tests/unit/test_state_page_layout.py holds each mirror of the layout to
+#: csrc/fsla/src/common/tests/test_state_page_layout.py holds each mirror of the layout to
 cuda_unit(
     name = "state_page_unit",
     srcs = ["//tests/unit/fixtures:state_page_probe.cu"],
@@ -178,7 +178,7 @@ arm_switch_probes(
 )
 
 #: a stamped arm's host half of its launch's binding (`common/stamp_rows.cuh`), driven a line at a time with no device
-#: (tests/unit/test_stamp_passes.py)
+#: (csrc/fsla/src/common/tests/test_stamp_passes.py)
 cc_binary(
     name = "stamp_passes_probe",
     srcs = ["//tests/unit/fixtures:stamp_passes_probe.cpp"],

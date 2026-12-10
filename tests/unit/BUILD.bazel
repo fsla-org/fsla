@@ -744,20 +744,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_planner",
-    data = [
-        "//docs/specs/interface:op.md",
-        "//:pyproject.toml",
-        "//csrc/fsla:plan_tool",
-        "//hardware:registry",
-        "//measure:__init__.py",
-        "//measure:cells/__init__.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_prefill_value_width",
     data = [
         "//fsla/engine:prefill_call",
@@ -874,30 +860,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_stamp_passes",
-    data = [
-        "//fsla/engine:core",
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:init",
-        "//fsla/ops:intra",
-        "//fsla/ops:prefill",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests:stamp_passes_probe",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_state_contract",
     data = [
         "//fsla/engine/facts:init",
@@ -935,28 +897,6 @@ cpu_test(
         "//:pyproject.toml",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_state_page_layout",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//measure/floors:decode_step_work.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tests:state_page_probe",
     ],
 )
 
@@ -1007,15 +947,6 @@ cpu_test(
         "//tests/oracle:fixtures.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:stored_vjp.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_structure_switch",
-    data = [
-        "//:pyproject.toml",
-        "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],
 )
@@ -1082,36 +1013,6 @@ device_test(
         "//fsla/routing:decay",
         "//fsla/routing:projection",
         "//fsla/routing:side_gain",
-        "//fsla:layer",
-    ],
-)
-
-device_test(
-    name = "test_planner_device",
-    file = "test_planner",
-    data = [
-        "//:library",
-        "//fsla/ops:_ext",
-        "//csrc/fsla/src/common/plan:sources",
-        "//hardware:registry",
-        "//measure:cells/__init__.py",
-        "//tests:conftest.py",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//warpline:_pricing.so",
-        "@warpline//:shared",
-        "//tests:warpline_checker",
-        "@warpline//:recorder",
-        "//tests:structure_switch_probe",
-        "//csrc/fsla:plan_tool",
-        "//tests/oracle:tolerances.py",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
         "//fsla:layer",
     ],
 )
