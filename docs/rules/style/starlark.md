@@ -4,7 +4,7 @@ rule: BUILD and .bzl files keep the standard layout: bazel/defs.bzl re-exports, 
 applies-to:
   - "**/BUILD.bazel"
   - "**/*.bzl"
-enforced-by: //:starlark_layout
+enforced-by: //:checks.starlark_layout
 ---
 Table-driven targets (a list comprehension over the arms or the tests) are allowed.
 

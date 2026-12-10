@@ -12,6 +12,7 @@ as a bundle of this commit (fsla-devtools' `bundle` tag), so two commits time in
     bazel build //measure:store_oracle_tier                  # the oracle tier on a platform its needs route it to, recorded
 """
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load(
     "//bazel:defs.bzl",
     "device_session",
@@ -24,7 +25,7 @@ load(
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 
-#: the root package's hermetic check (`//:hermetic`) reads this package's targets whole
+#: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
 #: the entries and the clock reader are also each kernel's own `:time` session's (csrc/fsla/src/<kernel>/BUILD.bazel)
 package(default_visibility = [
     "//:__pkg__",
@@ -168,4 +169,7 @@ results_store(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

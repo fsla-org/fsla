@@ -43,7 +43,7 @@ results mount) the one host directory it writes.
 bazelisk runs `bazel/bazel` (`bazel/front_door.py`; the wrapper directory `.bazeliskrc` names, in place of
 bazelisk's default `tools/`) in place of the Bazel it downloaded, so every Bazel command
 in a checkout -- typed, or run by a tool -- goes through it. It runs under the machine's `python3` before any venv
-exists: fsla-devtools' stub (every FSLA repository's `bazel/bazel` is fsla-devtools' own, byte for byte, which `//:stub`,
+exists: fsla-devtools' stub (every FSLA repository's `bazel/bazel` is fsla-devtools' own, byte for byte, which `//:checks.stub`,
 fsla-devtools' `stub_test`, holds this copy to), a stub of the standard library that runs fsla-devtools' front door (`fsla_devtools.graph.front_door`, every FSLA repository's) from
 THE COMMIT `MODULE.bazel` PINS (its `git_override` of `fsla_devtools`, checked out once under the build cache's
 `devtools/<commit>`), so this checkout runs the devtools its lock was written against -- the dev config's
@@ -61,7 +61,7 @@ exists, its bootstrap (`python3 bazel/bazel --bootstrap`).
 - THE SHARED MACHINERY IS FSLA-DEVTOOLS' MODULE: its environment extension and generic rules (`tree_test`,
   `checkout_test`, `tool_test`, `tool_run`, `tree_part`, `pytest_tier`, `device_lane`, from its one public file
   `@fsla_devtools//bazel:defs.bzl`; `bazel/private/wrappers.bzl` hands each fsla's environment). fsla's own Starlark
-  keeps the module's standard layout, held by the gate's `//:starlark_layout`: `bazel/defs.bzl` only re-exports, each
+  keeps the module's standard layout, held by the gate's `//:checks.starlark_layout`: `bazel/defs.bzl` only re-exports, each
   rule family a file of `bazel/private/` (`headers`, `extension`, `wheels`, `committed`, `dev`, `lints`,
   `contract`, `wrappers`, and `common` for what they share); the CUDA rule, the arm families, the floor and a kernel's measurements
   are `bazel/cuda.bzl`, `arms.bzl`, `floor.bzl` and `measurements.bzl`. `MODULE.bazel` pins the module at a public commit (`git_override`), the one pin of
@@ -292,7 +292,7 @@ other target the CPU workers can serve (`--keep_going` among its options)
 with no device need served (a unit built on its own compiling for the build's architectures, `//:archs`; a device
 target skipped, since it runs in a GPU session), and CI runs it on each push to master (`.github/workflows/gate.yml`).
 A target says what it is by its tags (fsla-devtools' docs/guides/gate.md#the-tags, the one vocabulary), set where it is made, and a
-run filters the whole graph by them; no target groups tests (`//:aggregates`):
+run filters the whole graph by them; no target groups tests (`//:checks.aggregates`):
 
 ```bash
 bazel test //... --build_tests_only --test_tag_filters=lint          # every lint (`lint_test`, `ratchet_test`, `unit_lint_test`, the standard checks)
@@ -323,7 +323,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
 
 - THE TREE is `//:tree`: every tracked file (`git ls-files`, read by the environment extension's `@fsla_tree`, which
   reads again when git's index moves), each package's part its `tracked` filegroup (`bazel/defs.bzl`'s `tree_part`,
-  which names its Python files `tracked_python` and the parts a check reads); `//:tree_python` is every Python file.
+  which names its Python files `tracked.python` and the parts a check reads); `//:tree_python` is every Python file.
   A file is in the tree once git tracks it.
 - A CHECK OVER FILES IS A TEST OVER THE PART OF THE TREE IT READS (`bazel/defs.bzl`'s `tree_test`): its `data` names
   the parts it reads -- a package's tracked files, the Python files, a named directory, a configuration file -- or the
@@ -363,7 +363,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   and the toolkit pin by their paths, both inputs ([`testing.md`](testing.md#the-sanitizer-lane)).
 - THE CHECKS OF THE COMMIT (`bazel/defs.bzl`'s `checkout_test` and `docrefs_test`): what git
   knows rather than a file set -- no ratchet's baseline grown against HEAD's (`fsla_devtools.ratchet --grown`), every
-  doc reference pinned, read, current and resolving (`//:docrefs`, fsla-devtools' `fsla_devtools.docrefs`: nothing
+  doc reference pinned, read, current and resolving (`//:checks.docrefs`, fsla-devtools' `fsla_devtools.docrefs`: nothing
   pending, unread or broken). Each runs in the
   checkout, outside the sandbox and never cached, its input the repository's state.
 
@@ -412,7 +412,7 @@ run first): a module depends on its package's, and a cycle of modules through th
 imports nothing when it loads and gives each public name when it is first asked for (PEP 562: asking for `prefill` imports `fsla/interface.py`), which
 keeps the package's root out of every module's imports; the table is its `_EXPORTS`, and the imports under `TYPE_CHECKING` are the type
 checkers' view and what a doc's citation of a public name follows to its definition. The BUILD files are written from the imports
-(fsla-devtools' `py_targets`: `bazel run //tools:py_targets`) and `//tools:py_targets_check` (its `py_targets_test`) fails when one differs. `//fsla:package` is every module, for what carries or
+(fsla-devtools' `py_targets`: `bazel run //tools:py_targets_check.write`) and `//tools:py_targets_check` (its `py_targets_test`) fails when one differs. `//fsla:package` is every module, for what carries or
 reads the whole package (a timing entry's bundle, `//:package`; a test that walks the source). No target globs recursively and no test's `data` is
 the umbrella unless it reads the whole.
 
@@ -456,7 +456,7 @@ names one).
    environment's image's (the pinned devbox_base every worker runs an action in), not the machine's (rule 4's router's
    workers, below). A
    toolchain is never a header: a compile drops a declared header it did not read from its key (by its dependency
-   file), so a toolchain's files are never prunable -- every compile takes them whole. THE MECHANISM is `//:hermetic`
+   file), so a toolchain's files are never prunable -- every compile takes them whole. THE MECHANISM is `//:checks.hermetic`
    (fsla-devtools' `hermetic_test`, in the gate): every action under the gate's targets, the library, the test lane and
    the measurements read through an aspect, refusing a machine path in a command line, environment or written file, a
    machine tool and an input from a repository Bazel detected on the machine outside the allowlists (fsla-devtools'
@@ -528,11 +528,11 @@ names one).
     bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
-    bazel run //:docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
+    bazel run //:checks.docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
     bazel build //measure:session_entmax                              # a timing session, measured and stored
     bazel build //measure:store_oracle_tier                         # an instrument on the device, run and recorded
     bazel build //measure:store_static_manifest                     # a build output recorded, unless the store holds it
-    bazel run //:results -- show|history|latest|verdict|commit      # the measurements store
+    bazel run //:checks.results -- show|history|latest|verdict|commit      # the measurements store
     bazel/bazel --tripwire --tree                                  # the content checks over every tracked file of HEAD
 
 Never pass `--jobs` or a cache path: the front door sets both. Nothing the graph builds lands in the checkout but what a

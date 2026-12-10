@@ -97,12 +97,13 @@ def kernel_checks(kernel, sources, units = [], allow = [], bounds = []):
         name = "check",
         size = "small",
         manifests = [":check.manifest"],
-        declare = ":check.declarations",
+        declare = [":check.declarations"],
         summary = True,
         tags = ["check"],
     )
     tree_test(
         name = "lint",
+        tier = "lint",
         size = "small",
         cmd = ["/bin/bash", "-c", _LINT.format(lints = " ".join(KERNEL_LINTS), package = native.package_name())],
         data = [
@@ -110,7 +111,6 @@ def kernel_checks(kernel, sources, units = [], allow = [], bounds = []):
             "//:.clang-format",
             "//tools/lint:tracked",
         ],
-        tags = ["lint"],
     )
 
 def library_checks(name, library, visibility = None):

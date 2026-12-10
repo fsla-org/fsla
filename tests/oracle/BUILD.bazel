@@ -1,5 +1,6 @@
 """THE ORACLE TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `oracle` (`bazel test //... --test_tag_filters=oracle`)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//tests:tier.bzl", "dir_device_test")
 
@@ -272,4 +273,7 @@ DATA = {
 ]]
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

@@ -1,6 +1,7 @@
 """THE `src/carry` SOURCES: its files as targets (`:sources` every file, `:headers` its headers), its hand unit and its headers' self-check
 units (csrc/fsla/src.bzl)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_measurements", "kernel_obligations")
@@ -34,7 +35,10 @@ header_units(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step
 #: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)

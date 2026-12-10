@@ -2,6 +2,7 @@
 in the tier's tree -- and the file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`, each tagged `unit` (a device row `gpu` too):
 `bazel test //... --test_tag_filters=unit,-gpu` runs the CPU rows, `bazel test //tests/unit:all --test_tag_filters=gpu` the device's."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test")
 load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
 
@@ -73,12 +74,12 @@ cpu_test(
 cpu_test(
     name = "test_arm_family",
     data = [
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:facts",
         "@warpline//:facts_files",
         "@warpline//:recorder",
         "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "//:pyproject.toml",
         "//bazel:arms.py",
         "//hardware:registry",
@@ -186,12 +187,12 @@ cpu_test(
         "//measure/floors:carry_work.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:facts",
         "@warpline//:facts_files",
         "@warpline//:recorder",
         "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
     ],
 )
 
@@ -717,12 +718,12 @@ cpu_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:facts",
         "@warpline//:facts_files",
         "@warpline//:recorder",
         "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
     ],
 )
 
@@ -1135,12 +1136,12 @@ cpu_test(
         "//tests:sass_gate_probe",
         "//tests:sass_gate_probe_listing",
         "//tools:kernels.py",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:facts",
         "@warpline//:facts_files",
         "@warpline//:recorder",
         "@warpline//:shared",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
     ],
     repos = HOST_TOOLCHAIN,
 )
@@ -1384,9 +1385,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1415,9 +1416,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1483,9 +1484,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1515,9 +1516,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1621,9 +1622,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1769,9 +1770,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1796,9 +1797,9 @@ device_test(
         "//tests:conftest.py",
         "@warpline//:facts",
         "@warpline//:facts_files",
-        "@warpline//:warpline/_pricing.so",
+        "@warpline//warpline:_pricing.so",
         "@warpline//:shared",
-        "@warpline//:checker",
+        "//tests:warpline_checker",
         "@warpline//:recorder",
         "//tests:structure_switch_probe",
         "//csrc/fsla:plan_tool",
@@ -1816,8 +1817,11 @@ device_test(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): a test
 #: file's targets are read as soon as they are made, with no list to keep
-package_hermetic_test()
+package_hermetic_test(name = "hermetic")

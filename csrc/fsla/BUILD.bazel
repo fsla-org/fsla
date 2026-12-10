@@ -1,6 +1,7 @@
 """THE EXTENSION'S UNITS: every hand-written unit under src/, each arm family's units for each built architecture
 (`bazel/arms.bzl`), the registration unit, the generated headers and the device stamp (docs/guides/build-graph.md#compile)."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_FAMILIES", "CONTRACT_KERNELS", "arm_family")
@@ -297,7 +298,10 @@ tool_test(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: the kernel tree's: this package's part and each directory of `src/`'s, for a check that reads the whole of it
 filegroup(
@@ -369,4 +373,4 @@ unit_lint_test(
 
 #: THE HERMETIC CHECK of every test of this package (fsla-devtools' `package_hermetic_test`, the last call of the file): its lints,
 #: each read as soon as it is made
-package_hermetic_test()
+package_hermetic_test(name = "hermetic")

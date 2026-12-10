@@ -1,5 +1,6 @@
 """THE UNIT TESTS' FIXTURES: the probes' sources and the fixture arm family's rows, which the probes' targets (tests/BUILD.bazel) compile."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 
 exports_files(
@@ -11,4 +12,7 @@ exports_files(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

@@ -6,9 +6,9 @@ applies-to:
   - "README.md"
   - "CLAUDE.md"
   - "measure/README.md"
-enforced-by: //:docrefs
+enforced-by: //:checks.docrefs
 ---
-A citation in code font is a reference `//:docrefs` resolves and pins; a change that moves its target re-reads the sentence and re-pins it (`bazel run //:docrefs -- accept DOC`).
+A citation in code font is a reference `//:checks.docrefs` resolves and pins; a change that moves its target re-reads the sentence and re-pins it (`bazel run //:checks.docrefs -- accept DOC`).
 
 ## Good
 

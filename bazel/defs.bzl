@@ -24,6 +24,8 @@ load(
     _unit_lint_test = "unit_lint_test",
     _unit_lints = "unit_lints",
 )
+load("@fsla_devtools//bazel:defs.bzl", _tree_part = "tree_part")
+load("//bazel/private:runfiles_files.bzl", _runfiles_files = "runfiles_files")
 load("//bazel/private:wheel_files.bzl", _wheel_files = "wheel_files")
 load("//bazel/private:wheels.bzl", _fsla_wheels = "fsla_wheels")
 load(
@@ -50,7 +52,6 @@ load(
     _timing_entry = "timing_entry",
     _tool_run = "tool_run",
     _tool_test = "tool_test",
-    _tree_part = "tree_part",
     _tree_test = "tree_test",
     _workspace_stamp = "workspace_stamp",
 )
@@ -66,6 +67,7 @@ library_verdict_test = _library_verdict_test
 
 fsla_wheels = _fsla_wheels
 wheel_files = _wheel_files
+runfiles_files = _runfiles_files
 
 UnitLintInfo = _UnitLintInfo
 compile_database = _compile_database
@@ -101,6 +103,6 @@ timing_bundle = _timing_bundle
 timing_entry = _timing_entry
 tool_run = _tool_run
 tool_test = _tool_test
-tree_part = _tree_part
 tree_test = _tree_test
 workspace_stamp = _workspace_stamp
+tree_part = _tree_part

@@ -48,7 +48,7 @@ worktree's venv (`venv-<name>`) is left beside it; a worktree made again under t
 sibling `fsla-results`; read, and checked, by the commands that store -- a row's store step -- never by `check`, which reads only
 what every developer needs) is data, which nothing imports; its code is fsla-devtools' (`fsla_devtools.results`), which `init` links
 into each checkout's own venv by a one-line `fsla_devtools.pth` naming the checkout's own pin's devtools, and `dev-env` links each
-venv it writes. The store's own command line is `bazel run //:results` (`commit -m` commits the records).
+venv it writes. The store's own command line is `bazel run //:checks.results` (`commit -m` commits the records).
 
 **Running a CPU-heavy command as an action runs** is `python -m fsla_devtools.locks.host [--exclusive] -- <cmd>`:
 under the quiet lock shared (never beside a quiet measurement), niced per `agent.nice`, inside the build's slice under

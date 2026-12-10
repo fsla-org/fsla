@@ -20,45 +20,73 @@ DEVTOOLS_PINS = {
 }
 HOST_TOOLCHAIN = {"@host_toolchain//:binaries": "FSLA_HOST_TOOLCHAIN"}
 
-def cpu_test(name, data, repos = {}, tags = [], **kwargs):
-    """The CPU rows of `tests/unit/<name>.py`: the file and `data`, which is what it reads (its trace). Tagged `unit`."""
+def _given(kwargs):
+    """The attributes the caller gave: an inherited one left alone is None."""
+    return {key: value for key, value in kwargs.items() if value != None}
+
+def _cpu_test_impl(name, visibility, data, **kwargs):
     pytest_tier(
         name = name,
-        tags = tags + ["unit"],
+        visibility = visibility,
+        tier = "unit",
         size = "medium",
         tests = ["tests/unit/%s.py" % name],
         marks = "not cuda",
         data = ["//tests/unit:%s.py" % name] + data,
-        repos = repos,
-        **kwargs
+        **_given(kwargs)
     )
 
-def device_test(name, file, data, timeout = "moderate", tags = [], **kwargs):
-    """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about three times its
-    file's measured run on an H100 (a file's default: 11 s, 2026-11-30, with the solve's check on the producer's floor cell: its host model ~25 s on
-    this box's CPU, unmeasured on the H100's host) or more."""
+cpu_test = macro(
+    doc = """The CPU rows of `tests/unit/<name>.py`: the file and `data`, which is what it reads (its trace). Tagged `unit`.""",
+    implementation = _cpu_test_impl,
+    inherit_attrs = pytest_tier,
+    attrs = {
+        "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
+        "tier": None,
+        "size": None,
+        "tests": None,
+        "marks": None,
+        "needs": None,
+    },
+)
+
+def _device_test_impl(name, visibility, file, data, **kwargs):
     pytest_tier(
         name = name,
-        tags = tags + ["unit"],
+        visibility = visibility,
+        tier = "unit",
         size = "large",
-        timeout = timeout,
         tests = ["tests/unit/%s.py" % file],
         marks = "cuda",
         needs = DEVICE_NEEDS,
         data = ["//tests/unit:%s.py" % file] + data,
-        **kwargs
+        **_given(kwargs)
     )
 
-def dir_device_test(name, dir, data, timeout = "long", tags = [], **kwargs):
-    """A device test file of `tests/<dir>/` (the oracle tier, the integration tier): the file, the built library and `data`, what the file
-    imports and reads (its trace on a device). Tagged with its tier, the directory's name."""
-    if dir not in TIERS:
-        fail("%s: `tests/%s` is no test tier (`TIERS`)" % (name, dir))
+device_test = macro(
+    doc = """The rows of `tests/unit/<file>.py` marked `cuda`, on a device: the file and `data`. `timeout` is the kill timeout, about
+    three times its file's measured run on an H100 (a file's default: 11 s, 2026-11-30, with the solve's check on the producer's floor
+    cell: its host model ~25 s on this box's CPU, unmeasured on the H100's host) or more.""",
+    implementation = _device_test_impl,
+    inherit_attrs = pytest_tier,
+    attrs = {
+        "file": attr.string(mandatory = True, configurable = False, doc = "the test file's name under tests/unit"),
+        "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
+        "timeout": attr.string(default = "moderate", configurable = False, doc = "the kill timeout"),
+        "tier": None,
+        "size": None,
+        "tests": None,
+        "marks": None,
+        "needs": None,
+    },
+)
+
+def _dir_device_test_impl(name, visibility, dir, data, **kwargs):
     pytest_tier(
         name = name,
-        tags = tags + [dir],
+        visibility = visibility,
+        tier = dir,
         size = "large",
-        timeout = timeout,
         tests = ["tests/%s/%s.py" % (dir, name)],
         needs = DEVICE_NEEDS,
         data = [
@@ -67,5 +95,22 @@ def dir_device_test(name, dir, data, timeout = "long", tags = [], **kwargs):
             #: the registry reads the device parts' architecture facts from warpline's (`hardware/registry.py`'s `warpline_facts_dir`)
             "@warpline//:facts_files",
         ] + data,
-        **kwargs
+        **_given(kwargs)
     )
+
+dir_device_test = macro(
+    doc = """A device test file of `tests/<dir>/` (the oracle tier, the integration tier): the file, the built library and `data`, what
+    the file imports and reads (its trace on a device). Tagged with its tier, the directory's name.""",
+    implementation = _dir_device_test_impl,
+    inherit_attrs = pytest_tier,
+    attrs = {
+        "dir": attr.string(mandatory = True, values = ["integration", "oracle"], configurable = False, doc = "the tier's directory under tests/"),
+        "data": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "what the file reads"),
+        "timeout": attr.string(default = "long", configurable = False, doc = "the kill timeout"),
+        "tier": None,
+        "size": None,
+        "tests": None,
+        "marks": None,
+        "needs": None,
+    },
+)

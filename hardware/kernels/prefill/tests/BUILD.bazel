@@ -2,6 +2,7 @@
 directory, and its descriptors here are its contract, so its oracle -- its pair (`oracle_pair.py`) and its arms
 (`kernel_oracle`) -- is declared here."""
 
+load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
@@ -54,7 +55,10 @@ filegroup(
 )
 
 #: this package's part of the tree the checks read
-tree_part()
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
 
 #: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each fresh oracle cell, the four-window
 #: cell also chained over its halves and its readout's planted errors; owed whole while the intra is not built, a depth
