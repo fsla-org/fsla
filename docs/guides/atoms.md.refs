@@ -4,5 +4,5 @@
 {"pinned_at": "f80cdfa11829", "reviewed": true, "sha256": "", "target": "docs/guides/ilp.md"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/atoms.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/batch-loads.md"}
-{"pinned_at": "2c95fab96839", "reviewed": true, "sha256": "cacf183ec3a0847f", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "a0308cc99179", "reviewed": true, "sha256": "6e8287f82f5b6c1b", "target": "docs/specs/kernels/carry.md#image-layout"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}

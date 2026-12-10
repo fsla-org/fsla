@@ -54,12 +54,12 @@ tree_part(
 #: (at the 64-channel share a fold step is two tensor steps, its values' and its den's, so both figures are a half of a fold step's)
 _STEP_BOUNDS = [
     ({"levels": [1], "share": [32]}, 4800, 252),
-    ({"levels": [1], "share": [64]}, 3072, 210),
-    ({"levels": [2], "share": [32]}, 5248, 275),
+    ({"levels": [1], "share": [64]}, 3200, 210),
+    ({"levels": [2], "share": [32]}, 5248, 274),
     ({"levels": [2], "share": [64], "stamp": [0]}, 3296, 231),
     ({"levels": [2], "share": [64], "stamp": [1]}, 3296, 246),
     ({"levels": [2], "share": [64], "stamp": [2]}, 3296, 252),
-    ({"levels": [3], "share": [32]}, 6080, 296),
+    ({"levels": [3], "share": [32]}, 6080, 297),
     ({"levels": [3], "share": [64]}, 3712, 250),
     ({"levels": [4], "share": [32]}, 6144, 325),
     ({"levels": [4], "share": [64]}, 3744, 275),
