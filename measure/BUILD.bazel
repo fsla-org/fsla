@@ -154,6 +154,7 @@ results_store(
 instrument(
     name = "oracle_tier",
     visibility = ["//:__subpackages__"],
+    tags = ["manual"],
     data = [
         "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
     ] + [
