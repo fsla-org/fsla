@@ -6,10 +6,10 @@ each store one `bazel build` that records a build output -- an instrument on the
 through the store step, the one action that writes into the store. Another workspace (fsla-bench) consumes this package's entries and sides
 as a bundle of this commit (fsla-devtools' `bundle` tag), so two commits time in one session.
 
-    bazel build //measure:session_entmax                     # measure and store (at @fsla//measure:session_entmax)
-    bazel build //measure:memory                             # every entry alone, its peak (at @fsla//measure:memory)
+    bazel build --gpu_work //measure:session_entmax                     # measure and store (at @fsla//measure:session_entmax)
+    bazel build --gpu_work //measure:memory                             # every entry alone, its peak (at @fsla//measure:memory)
     bazel build //measure:store_static_manifest              # the static manifests, recorded at their store's label
-    bazel build //measure:store_oracle_tier                  # the oracle tier on a platform its needs route it to, recorded
+    bazel build --gpu_work //measure:store_oracle_tier                  # the oracle tier on a platform its needs route it to, recorded
 """
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
@@ -154,7 +154,6 @@ results_store(
 instrument(
     name = "oracle_tier",
     visibility = ["//:__subpackages__"],
-    tags = ["manual"],
     data = [
         "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
     ] + [

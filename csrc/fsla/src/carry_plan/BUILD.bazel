@@ -3,9 +3,9 @@ THE PLANNING LAUNCH'S CHECKS (bazel/checks.bzl: `:check`, its compiled arms agai
 `:lint`) and its MEASUREMENTS (docs/guides/floors.md#a-kernels-measurements): `:time`, its bare time on its cell.
 
     bazel test //csrc/fsla/src/carry_plan/...             # its checks (and the summary its :check.txt prints)
-    bazel build //csrc/fsla/src/carry_plan:time           # timed on a card and printed
-    bazel build //csrc/fsla/src/carry_plan:time.store     # the same, stored at its label
-    bazel test //csrc/fsla/src/carry_plan:floor           # the stored time against the floors (csrc/fsla/src.bzl)."""
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:time           # timed on a card and printed
+    bazel build --gpu_work //csrc/fsla/src/carry_plan:time.store     # the same, stored at its label
+    bazel test --gpu_work //csrc/fsla/src/carry_plan:floor           # the stored time against the floors (csrc/fsla/src.bzl)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@warpline//:defs.bzl", "warpline_listing")

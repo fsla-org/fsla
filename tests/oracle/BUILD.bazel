@@ -1,4 +1,4 @@
-"""THE ORACLE TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture, and the fp64 oracle's own CPU checks; each tagged `oracle` (`bazel test //... --build_tests_only --test_tag_filters=oracle`)."""
+"""THE ORACLE TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture, and the fp64 oracle's own CPU checks; each tagged `oracle` (`bazel test --gpu_work //... --test_tag_filters=oracle`)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")

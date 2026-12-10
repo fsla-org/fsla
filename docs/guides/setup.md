@@ -155,7 +155,7 @@ it needs the toolchain and no GPU.
 ## 5. Run the battery
 
 ```bash
-bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier: unit (its CPU and CUDA rows), oracle, integration
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier: unit (its CPU and CUDA rows), oracle, integration
 ```
 
 This is the battery `docs/guides/testing.md` "Running it" names; each device tier's
@@ -166,7 +166,7 @@ worker holds the card's GPU lock for it, as on every machine. The wall time is
 
 ```bash
 bazel build //measure:store_static_manifest
-bazel build //measure:session_entmax
+bazel build --gpu_work //measure:session_entmax
 ```
 
 The first builds the graph's library and records its static manifests. The session builds the entmax solve's timing entry on its layer cell

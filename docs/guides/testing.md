@@ -96,7 +96,7 @@ diff -- the question is never "is this code reasonable" but "does it compute the
 
 ```bash
 # in fsla-bench: this checkout (the candidate bundle) against its reference commit, every surface both export
-bazel test //measure:diffs --repo_env=FSLA_CANDIDATE=PATH
+bazel test --gpu_work //measure:diffs --repo_env=FSLA_CANDIDATE=PATH
 ```
 
 Both sides are DIFF SIDES (`tests/oracle/sides.py`, each surface a `diff_side` of `measure/entries.bzl`), each run in
@@ -292,10 +292,10 @@ tier's tag, a device test `gpu` beside it, and each test is in exactly one tier:
 ```bash
 bazel test //... --build_tests_only --test_tag_filters=unit,-gpu      # the unit tier -m "not cuda", with no device visible, the checker on their path
 bazel test //... --build_tests_only --test_tag_filters=integration,-gpu   # the integration files' CPU rows (`cpu_test`), no device
-bazel test //... --build_tests_only --test_tag_filters=unit,gpu                          # the unit tier's CUDA-marked rows
-bazel test //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
-bazel test //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
-bazel test //... --build_tests_only --test_tag_filters=unit,oracle,integration   # all of them
+bazel test --gpu_work //... --test_tag_filters=unit,gpu                          # the unit tier's CUDA-marked rows
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=oracle         # kernels vs the fp64 baselines
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=integration    # composition, dispatch, two-branches-agree
+bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration   # all of them
 bazel test //tests/oracle:test_oracle_decomposition --test_filter=exact --test_output=streamed   # some of a file, by pytest's -k
 ```
 
@@ -322,6 +322,9 @@ platforms that has it: this machine's own device (`machine.devices`) first, then
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
 device) a pattern skips the device tests (`SKIPPED`) and runs the CPU rows, and a run that names a device test
 (`bazel test //csrc/fsla/src/common/tests:test_planner_device`) is refused as incompatible, naming the need (`need_set.no_platform_serves_sm_90a`).
+GPU work is opt-in on every machine (fsla-devtools' front door, `--gpu_work`): a command that
+does not ask serves no platform, so its patterns skip every device test and every target that reads a device action's
+output, as the gate does, and a command whose every pattern names a target that reaches one asks by naming it.
 
 **THE `cuda` MARKER IS NOT THE LOCK'S QUESTION.** The marker's job is *collection-time deselection* — it lets the first
 tier avoid initializing a CUDA context at all. It is **not** a device partition: `tests/integration` carries rows that
@@ -380,7 +383,7 @@ publication read before its join, an inner join standing in for an outer one, a 
 
 ### The sanitizer lane
 
-A kernel's `:sanitize` (`bazel test //csrc/fsla/src/<kernel>:sanitize`, declared beside it by `kernel_sanitize(tests = [...])`,
+A kernel's `:sanitize` (`bazel test --gpu_work //csrc/fsla/src/<kernel>:sanitize`, declared beside it by `kernel_sanitize(tests = [...])`,
 bazel/measurements.bzl) runs fsla-devtools' sanitizer primitive (`fsla_devtools.sanitize`, `device_sanitize`) over the tests the kernel
 names, each (test, tool) pair in its own process under a kill timeout, with the toolkit's own `compute-sanitizer` (`@cuda_tools`, the
 release the library is built by; the primitive refuses any whose `--version` is not the toolkit pin's, and takes none from PATH), its

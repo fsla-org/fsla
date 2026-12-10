@@ -43,8 +43,8 @@ region where its stamps are.
 ## 4. The stamped device run, against its floor
 
 The device runs are the kernel's measurements next to it ([floors](floors.md#a-kernels-measurements)): `bazel build
-//csrc/fsla/src/<kernel>:time` times it on its cells, one session (each call's GPU time and its kernels' windows; `:time.<cell>` a cell's own, `:time.store` stores the session),
-`bazel build //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
+--gpu_work //csrc/fsla/src/<kernel>:time` times it on its cells, one session (each call's GPU time and its kernels' windows; `:time.<cell>` a cell's own, `:time.store` stores the session),
+`bazel build --gpu_work //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
 to back, overlapped into one view, on a platform its needs route it to; `python -m warpline summary` reads a stamped launch's
 record. The time is read against the kernel's FLOOR: warpline's floor of the kernel's work function at the time's clock
 (`:floor` and `:floor.<cell>`, `kernel_floor`: warpline's `warpline_floor_test` over each cell's record of the `:time` session).

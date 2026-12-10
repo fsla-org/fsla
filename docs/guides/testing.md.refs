@@ -10,12 +10,12 @@
 {"pinned_at": "1864b62ce0a3", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/decode/tests/test_decode_scratch.py"}
 {"pinned_at": "1864b62ce0a3", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/decode/tests/test_decode_step_bytes.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "data:"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "f4dee640924f6bb4", "target": "docs/guides/build-graph.md#checks"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "c70baff057db94e0", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "9cac9351068c", "reviewed": true, "sha256": "1579aa96821db2e9", "target": "docs/guides/build-graph.md#committed-files"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "2b1e1740808529fc", "target": "docs/guides/census.md#the-readers-fail-where-they-must"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/measurement.md"}
-{"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "74cb924f2a18b90b", "target": "docs/guides/measurement.md#the-data"}
-{"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "b6143a25edc331d9", "target": "docs/guides/measurement.md#the-diffs"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "b5bd37741e8c4784", "target": "docs/guides/measurement.md#the-data"}
+{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "965c89cfed0f", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/lint.md"}
 {"pinned_at": "9adeb90c9366", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/testing.md"}

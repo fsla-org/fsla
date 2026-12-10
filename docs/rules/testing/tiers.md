@@ -31,7 +31,7 @@ Blake (2026-12-10), on the unit tests that stayed in tests/unit as "only tests t
 
 ## Good
 
-`bazel test //... --build_tests_only --test_tag_filters=oracle` (a tier is its tests' tag, `tests/tier.bzl`'s `TIERS`), or one file's target; a kernel's pair in `csrc/fsla/src/carry/tests/oracle_pair.py`.
+`bazel test --gpu_work //... --build_tests_only --test_tag_filters=oracle` (a tier is its tests' tag, `tests/tier.bzl`'s `TIERS`), or one file's target; a kernel's pair in `csrc/fsla/src/carry/tests/oracle_pair.py`.
 
 ## Bad
 

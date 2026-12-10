@@ -1,15 +1,16 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE ORACLE TIER AS AN INSTRUMENT (`//measure:oracle_tier`, recorded by `bazel build //measure:store_oracle_tier`): what the
-kernels' oracle batches (`:oracle.batch<i>` of each kernel, fsla-devtools' `comparison`) recorded, one result file an arm,
-read on a CPU -- how many arms ran, WHICH ended without an outcome or whose comparison failed or raised (a stored fact, not
-a number re-derived by hand; whether the failure was the arm's expected one is the arm's test's), every per-slot comparison's
-margins (so the clauses' headroom is on the record) and the worst margin per slot.
+"""THE ORACLE TIER AS AN INSTRUMENT (`//measure:oracle_tier`, recorded by `bazel build --gpu_work
+//measure:store_oracle_tier`): what the kernels' oracle batches (`:oracle.batch<i>` of each kernel, fsla-devtools'
+`comparison`) recorded, one result file an arm, read on a CPU -- how many arms ran, WHICH ended without an outcome or whose
+comparison failed or raised (a stored fact, not a number re-derived by hand; whether the failure was the arm's expected one
+is the arm's test's), every per-slot comparison's margins (so the clauses' headroom is on the record) and the worst margin
+per slot.
 
     python measure/oracle_tier.py --json tier.json      # in the instrument's tree (fsla_devtools.instrument)
 
-The batches are the instrument's data: a device action each, built where a platform serves their needs. `bazel test //...
---build_tests_only --test_tag_filters=oracle` is the gate; this is the tier's record.
+The batches are the instrument's data: a device action each, built where a platform serves their needs.
+`bazel test --gpu_work //... --test_tag_filters=oracle` is the gate; this is the tier's record.
 """
 from __future__ import annotations
 
