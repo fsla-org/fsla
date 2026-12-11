@@ -589,6 +589,7 @@ repo_checks(
         "//measure:session_entmax.program",
         "//measure:side_oracle",
         "//tests:host_abi",
+        "//tools:format",
     ],
 )
 

@@ -34,6 +34,7 @@ SASS are warpline's `//:listing`. No tool of this tree reads compiled code.
 
 | tool | what it is | called by | writes |
 |---|---|---|---|
+| `clang_format.py` | the C++ and CUDA format of `csrc/fsla`: the check over the declared clang-format (`bazel test //csrc/fsla:clang_format`) and its apply (`bazel run //tools:format`), the same binary and `.clang-format` | the gate's lints; `bazel run //tools:format` | the tracked sources of `csrc/fsla`, rewritten to the format |
 | `header_selfcheck.py` | every header has its compiled unit: the test over the graph's compile of each header alone (`bazel test //csrc/fsla:header_selfcheck`) | the gate's lints | — |
 
 ## The kernels' floors

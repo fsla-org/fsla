@@ -47,6 +47,16 @@ tool_run(
     tool = "tools/supported.py",
 )
 
+#: THE FORMAT (`bazel run //tools:format`): rewrites the tracked C++ and CUDA sources of `csrc/fsla` with the declared clang-format
+#: (`//bazel:clang_format`, handed in as `--clang-format`) and the root `.clang-format`, the binary and the style the check
+#: `//csrc/fsla:clang_format` runs
+tool_run(
+    name = "format",
+    checkout = True,
+    tool = "tools/clang_format.py",
+    tools = {"//bazel:clang_format": "--clang-format"},
+)
+
 #: THE WHEELS' CHECK (`bazel run //tools:wheels -- --check dist`): on the graph's environment, handed the graph's pinned uv
 #: (`--uv`) for the scratch venv it makes, never a `uv` found on PATH
 tool_run(

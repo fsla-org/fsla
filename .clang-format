@@ -7,7 +7,9 @@
 # Scope: csrc/fsla only. csrc/third_party is vendored and never formatted;
 # the pre-commit hook and CI scope their file lists to csrc/fsla.
 #
-# Pinned tool: clang-format 19.1.7 (pip package `clang-format==19.1.7`).
+# Pinned tool: clang-format 19.1.7 (pip package `clang-format==19.1.7`), the one the
+# graph declares (`//bazel:clang_format`); `bazel run //tools:format` applies it and
+# `//csrc/fsla:clang_format` checks it.
 # `SkipMacroDefinitionBody` requires >= 18.
 BasedOnStyle: Google
 Language: Cpp

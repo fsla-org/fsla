@@ -86,6 +86,16 @@ tree_part(
     files = TRACKED[package_name()],
 )
 
+#: THE ONE CLANG-FORMAT, the `clang-format` wheel of the lock (`requirements.lock`: the pinned version and hashes of the one
+#: environment, so no second pin), named by this label wherever the format runs: the check `//csrc/fsla:clang_format` and the
+#: apply `//tools:format`
+wheel_files(
+    name = "clang_format",
+    paths = ["clang_format/data/bin/clang-format"],
+    visibility = ["//csrc/fsla:__pkg__", "//tools:__pkg__"],
+    wheels = ["@fsla_pypi//clang_format"],
+)
+
 #: TORCH'S HEADERS AND LIBRARIES, from the lock's wheels (`@fsla_pypi//torch`, and the CUDA wheels its libraries load):
 #: the headers the extension compiles against, as a C++ library; the libraries it links (its NEEDED); and those torch's own
 #: need beside them (libtorch_cpu's NEEDED: the OpenMP runtime its wheel carries, CUPTI and the CUDA runtime from the CUDA

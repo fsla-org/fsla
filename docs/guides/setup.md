@@ -193,7 +193,7 @@ install.
 | `mold` 2.42.0 | fsla-devtools' `pins/mold_pin.json`, the graph's `@mold` | the extension's only linker |
 | Nsight Compute 2026.4 | fsla-devtools' `pins/nsight_compute_pin.json` (NVIDIA's redistributable component at the toolkit's manifest, by digest), declared by warpline, which resolves it in the graph | the profiler every profiled run takes: a kernel's `:inspect` |
 | Nsight Systems 2026.5 | fsla-devtools' `pins/nsight_systems_pin.json` (NVIDIA's redistributable component at the toolkit's manifest, by digest), init | timelines |
-| `ast-grep`, `py-spy`, `clangd` 22, `clang-format` 19.1.7 | `requirements.lock` (the environment) | structural code search; live Python profiling; the editor's language server, at the pinned clang-tidy's LLVM major; the formatter `.clang-format` names |
+| `ast-grep`, `py-spy`, `clangd` 22, `clang-format` 19.1.7 | `requirements.lock` (the environment) | structural code search; live Python profiling; the editor's language server, at the pinned clang-tidy's LLVM major; the formatter `.clang-format` names (the graph's own copy, `//bazel:clang_format`, is what `bazel run //tools:format` and the format check run) |
 | `graphviz`, `sqlite3` | a host's own | dependency rendering, the store's record index inspection |
 | `universal-ctags` | a host's own | cross-referencing the `csrc/` tree |
 | `jq`, `fd` (via `fd-find`) | a host's own | the shell one-liners this repo's own docs use |
