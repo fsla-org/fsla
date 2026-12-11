@@ -24,7 +24,8 @@ def sources(root: Path, tracked: bool) -> list[str]:
     """The format's files under `SCOPE`, sorted, relative to `root`: the tracked ones of a checkout, or every one a test's
     runfiles hold (symlinks followed)."""
     if tracked:
-        listed = subprocess.run(["git", "ls-files", "-z", "--", SCOPE], cwd=root, check=True, capture_output=True, text=True).stdout
+        listing = subprocess.run(["git", "ls-files", "-z", "--", SCOPE], cwd=root, check=True, capture_output=True, text=True)
+        listed = listing.stdout
         names = [n for n in listed.split("\0") if n]
     else:
         names = [str(p.relative_to(root)) for p in (root / SCOPE).rglob("*") if p.is_file()]
@@ -46,7 +47,8 @@ def main() -> int:
     status = 0
     # in batches, so a long file list stays under the argument limit
     for start in range(0, len(files), 200):
-        run = subprocess.run([args.clang_format, f"--style=file:{root / '.clang-format'}", *mode, *files[start:start + 200]], cwd=root)
+        command = [args.clang_format, f"--style=file:{root / '.clang-format'}", *mode, *files[start:start + 200]]
+        run = subprocess.run(command, cwd=root)
         status = status or run.returncode
     return status
 
