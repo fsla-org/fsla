@@ -9,6 +9,7 @@
   "runs": {
     "//:dev_env": "THE CHECKOUT'S VENV: writes the checkout's venv over the graph's environment and wires its git hooks (core.hooksPath) -- the checkout's own files, which no action may write",
     "//:lock_update": "THE ENVIRONMENT'S LOCK: compiles requirements.in into requirements.lock with the pinned uv -- the checkout's own file",
+    "//tools:format": "THE FORMAT: rewrites the tracked C++ and CUDA sources of csrc/fsla with the declared clang-format -- the checkout's own files, which no action may write",
     "//:checks.results": "THE STORE'S RECORDS: reads the stored records (the index, the dashboard, a verdict); it measures nothing",
     "kind:_committed_update": "A COMMITTED FILE'S UPDATE (`<name>_update`): writes the generated file the graph's action produced into the checkout -- the checkout's own file"
   }

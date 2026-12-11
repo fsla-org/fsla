@@ -334,7 +334,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   those files. Cached on what it reads, it reruns only when one of those files changes.
 - THE LINTS live beside what they check, and the linters in `tools/lint` (its package: the scripts, their
   configuration, the modes a person runs by hand and each linter's self-test on its fixtures), each tagged `lint`. The kernel
-  tree's own (`//csrc/fsla`): clang-format, ast-grep (`tools/lint/ast_grep_gate.py`), the template kernels no unit instantiates and the
+  tree's own (`//csrc/fsla`): clang-format (the declared `//bazel:clang_format`; `bazel run //tools:format` applies it), ast-grep (`tools/lint/ast_grep_gate.py`), the template kernels no unit instantiates and the
   unit lints below. The root's are the repo's policies over the whole tree: ruff (one run: the rules, the line length and the blank-line spacing), the
   standards lint (`tools/lint/lint_standards.py`), the readability spacing, the path declarations and the agent files' portability
   (`fsla_devtools.mirror --check`), and each ratchet (fsla-devtools' `ratchet_test`: the lint's findings against its baseline, a new finding and a fixed one each red).
