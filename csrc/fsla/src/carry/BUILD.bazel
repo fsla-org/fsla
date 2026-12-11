@@ -55,16 +55,16 @@ tree_part(
 #: and factor loads, and the slot's last chunk's step, a straight region with the next slot's head, carries that head's loads (its
 #: ring's row, its word, its tile's place and shape, its tokens), once a slot, which the count charges to the one step
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 7424, 258),
-    ({"levels": [1], "share": [64]}, 8448, 215),
-    ({"levels": [2], "share": [32]}, 7424, 280),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 235),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 251),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 257),
-    ({"levels": [3], "share": [32]}, 7424, 302),
-    ({"levels": [3], "share": [64]}, 8448, 256),
-    ({"levels": [4], "share": [32]}, 7424, 330),
-    ({"levels": [4], "share": [64]}, 8448, 280),
+    ({"levels": [1], "share": [32]}, 4800, 281),
+    ({"levels": [1], "share": [64]}, 4864, 232),
+    ({"levels": [2], "share": [32]}, 5248, 307),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 4864, 257),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 4864, 272),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 4864, 279),
+    ({"levels": [3], "share": [32]}, 6080, 331),
+    ({"levels": [3], "share": [64]}, 4864, 279),
+    ({"levels": [4], "share": [32]}, 6144, 363),
+    ({"levels": [4], "share": [64]}, 4864, 306),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`
@@ -166,21 +166,6 @@ kernel_checks(
             "the same at the 32-channel share: a fold holds eight blocks",
             where = {"share": [32], "state": [1]},
         ),
-    ] + [
-        #: the arms whose compiled chunks put work after that wait (the others' do not)
-        allow(
-            "wait_all_with_work",
-            3,
-            "the readout's chunks but a slot's last close their stage at their end (a step is never open across a rolled loop's edge, " +
-            "the assembler serializing it otherwise), and the next chunk's row and loads follow that wait: the chunk's K-steps keep two " +
-            "in flight inside it (docs/specs/kernels/carry-readout.md#readout-graph)",
-            where = dict(where, state = [1]),
-        )
-        for where in (
-            {"share": [32]},
-            {"share": [64], "levels": [3]},
-            {"share": [64], "levels": [2], "stamp": [1, 2]},
-        )
     ] + [
         allow(
             "store_unfenced",
