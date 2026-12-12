@@ -147,7 +147,7 @@ inline constexpr int kRowBytes = 64, kRowBlocks = 32, kRowTile = 48;
 //: FIXED by the box: a ring holds at most 64 tiles (a 1,024-leaf box of 16-leaf read tiles)
 inline constexpr int kRingTiles = 64;
 
-//: THE LIST'S BATCH: the units -- a (tile, read head) of a window -- a supply warp lists together (docs/specs/kernels/carry-supply.md#list-unit).
+//: THE LIST'S BATCH: the units -- a (tile, read head) of a window -- a supply warp lists together (docs/guides/carry-implementation.md#supply).
 //: FIXED by the token list: the most units whose densest lists fit its 64 regions beside a ring's sixteen slots
 inline constexpr int kBatch = 2;
 
@@ -188,7 +188,7 @@ struct alignas(64) TableRow {
   unsigned char bytes[kRowBytes];
 };
 
-//: A RING'S TOKEN LIST (docs/specs/kernels/carry-supply.md#token-list): its regions' tokens, 2 bytes each; a word a region; a lane's dead place
+//: A RING'S TOKEN LIST (docs/guides/carry-implementation.md#token-list): its regions' tokens, 2 bytes each; a word a region; a lane's dead place
 template <int WINDOW>
 struct alignas(128) TokenList {
   std::uint16_t tokens[kListRegions<WINDOW> * kSlotTokens];
@@ -196,11 +196,11 @@ struct alignas(128) TokenList {
   std::uint32_t dead[kLanes];
 };
 
-//: THE FOLDS' FACTORS (docs/specs/kernels/carry.md#expansion-form): a table a fold warp, and a table of zeros no warp writes
+//: THE FOLDS' FACTORS (docs/guides/carry-implementation.md#expansion): a table a fold warp, and a table of zeros no warp writes
 inline constexpr int kFactorTables = 2 * kGroupWarps + 1, kZeroFactors = 2 * kGroupWarps;
 inline constexpr int kTableBytes = kSlotTokens * 4;
 
-//: THE FOLDS' BLOCKS' TABLES (docs/specs/kernels/carry.md#fold-graph): a table a fold warp, a row a block of its accumulators
+//: THE FOLDS' BLOCKS' TABLES (docs/guides/carry-implementation.md#fold-slot): a table a fold warp, a row a block of its accumulators
 struct alignas(16) BlockRow {
   std::uint32_t at[4];
 };
@@ -208,13 +208,13 @@ struct alignas(16) BlockRow {
 //: FIXED by the fold's 128 accumulators a thread at the narrowest share: the most blocks a fold holds
 inline constexpr int kMostBlocks = 8;
 
-//: THE DEN STEP'S B (docs/specs/kernels/carry-readout.md#den): a block of ones in bf16, every line of it the same, so a step reads ones
+//: THE DEN STEP'S B (docs/guides/carry-implementation.md#den): a block of ones in bf16, every line of it the same, so a step reads ones
 //: whichever of its lines its operand names. FIXED by the step (64 by 8 by 16): two cores of eight 16-byte lines, and as many again
 inline constexpr int kOnesWords = 4 * 8 * kLineBytes / 4;
 //: FIXED by bf16: 1.0 is 0x3F80, a pair a word
 inline constexpr std::uint32_t kOnePair = 0x3F803F80u;
 
-//: A FOLD WARP'S IMAGE PLACES (docs/specs/kernels/carry.md#image-publish), written once a call: where in the image each block of its
+//: A FOLD WARP'S IMAGE PLACES (docs/guides/carry-implementation.md#publish), written once a call: where in the image each block of its
 //: accumulators is (its first leaf's bytes from the image's start) and each of its 16 accumulator rows (the row's own bytes, a block's
 //: added); a row that is no leaf of its tile has `kDeadRow` and a place of its own past the box's leaves
 struct alignas(16) ImagePlaces {
@@ -222,7 +222,7 @@ struct alignas(16) ImagePlaces {
   std::uint32_t row[16];
 };
 
-//: A FOLD WARP'S LEAVES (docs/specs/kernels/carry.md#register-budget), its state's load's and store's alone, written at its head and
+//: A FOLD WARP'S LEAVES (docs/guides/carry-implementation.md#registers), its state's load's and store's alone, written at its head and
 //: loaded at its exit so no thread carries them across its slots: each block's first leaf, and each lane's two rows' leaf bits
 struct alignas(16) FoldLeaves {
   std::uint32_t block[kMostBlocks];
@@ -231,7 +231,7 @@ struct alignas(16) FoldLeaves {
 
 //: FIXED by a place's bits (an image is under 2^31 bytes): a mark no place has
 inline constexpr std::uint32_t kDeadRow = 0x80000000u;
-//: THE IMAGE'S LAYOUT (docs/specs/kernels/carry.md#image-layout), the step's unswizzled rows form: a RUN is a readout step's 16 rows; a
+//: THE IMAGE'S LAYOUT (docs/guides/carry-implementation.md#image-layout), the step's unswizzled rows form: a RUN is a readout step's 16 rows; a
 //: row's 8-channel piece is a 16-byte line, a piece's 8 rows are 8 lines running, a row's pieces `kPieceStride` apart -- its share's
 //: channels' and then ITS DEN'S, the den step's 8 columns -- and rows 8-15 start `kImageHalf` on: a line past rows 0-7's pieces, which
 //: with a run's skew of up to 7 lines puts the 8 rows of any of a fold's matrix stores on 8 bank groups. FIXED by the step's
@@ -255,7 +255,7 @@ inline constexpr int kDeadRuns = 8;
 //: coefficients zero), at most a half's stride and its lines before the run and two pieces more after it
 template <int SHARE>
 inline constexpr int kImageGuard = kImageHalf<SHARE> + 2 * kPieceStride;
-//: THE READOUT'S PLACES (docs/specs/kernels/carry-readout.md#readout-graph), a readout warp's own copy written once a call: where in the
+//: THE READOUT'S PLACES (docs/guides/carry-implementation.md#readout-slot), a readout warp's own copy written once a call: where in the
 //: image a K-step's 16 rows start from its tile's first place, in lines, with where its readers' line of the batch level's planes and its
 //: combination's factors are (`step`, a row a K-step: one load), a tile's first place less its line's shift, with the low four
 //: bits of its first digit a level -- the others' in their order, then the batch level's (`tile`) --, and the tile's SHAPE: a word a
@@ -961,7 +961,7 @@ __device__ __forceinline__ void list_batch(const std::uint32_t (&words)[kBatch][
 
 //: @region supply.loop
 //: A SUPPLY WARP: ring `ring`'s units of every window, a batch at a time, ahead of its consumers as far as the ring's free slots let it -- a batch's
-//: units listed, then every slot they make closable closed (docs/specs/kernels/carry-supply.md#token-list).
+//: units listed, then every slot they make closable closed (docs/guides/carry-implementation.md#token-list).
 template <int SIDE, int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ inline void supply_ring(const Args& a, const CarryPlan& plan, const Call& c, int ring,
                                    int lane, const Shared& shared, Stamps<STAMP>& stamps) {
@@ -1158,7 +1158,7 @@ inline constexpr int kFoldBlocks = 128 / kBlockFloats<SHARE>;
 //: FIXED by the tensor step: a block is the step's 64 rows (M), its leaves
 inline constexpr int kBlockLeavesBits = 6;
 
-//: THE DEN'S FORM a share (docs/specs/kernels/carry-readout.md#den): a tensor step's four accumulators a block where the fold's line holds
+//: THE DEN'S FORM a share (docs/guides/carry-implementation.md#den): a tensor step's four accumulators a block where the fold's line holds
 //: them, the 64-channel share -- float `i` row `(i / 2) % 2` of the thread's two, column `2 (lane % 4) + i % 2` of the step's eight, a
 //: row's den its first column, the first lane's --; at 32 a row's sum of its thread's rounded coefficients, two a block
 template <int SHARE>
@@ -1175,7 +1175,7 @@ struct FoldState {
 //: FIXED by the step's batch load: a warp's 16 rows of a block are 16 digits of one level, a line of its bytes
 inline constexpr int kWarpRowsBits = 4;
 
-//: WHERE A LEVEL'S DIGIT IS IN A TILE'S PLACE (docs/specs/kernels/carry.md#fold-rows): the batch level's bits the lowest -- the last level
+//: WHERE A LEVEL'S DIGIT IS IN A TILE'S PLACE (docs/guides/carry-implementation.md#fold-rows): the batch level's bits the lowest -- the last level
 //: that holds a warp's 16 rows --, the others' above it, the last level's the lowest of them
 template <int LEVELS>
 struct TileFields {
@@ -1249,7 +1249,7 @@ __device__ __forceinline__ std::uint32_t fold_leaf(const Args& a, const Tiles<LE
   return leaf;
 }
 
-//: THE IMAGE'S PLACE of a leaf of digits `d` (docs/specs/kernels/carry.md#image-publish), the READOUT'S order: its read tile among the box's,
+//: THE IMAGE'S PLACE of a leaf of digits `d` (docs/guides/carry-implementation.md#image-layout), the READOUT'S order: its read tile among the box's,
 //: then its place in the tile by the read side's fields (`tile_fields`: the read tile's batch level's digits the lowest)
 template <int LEVELS>
 __device__ __forceinline__ std::uint32_t image_place(const Tiles<LEVELS>& read,
@@ -1272,7 +1272,7 @@ __device__ __forceinline__ std::uint32_t image_line(std::uint32_t run, std::uint
 
 //: WHERE A PLACE'S ROW STARTS: its run its place's 16, and in the run the column a readout step's batch load hands its digit -- a
 //: reader's line's byte `4 t + j` is the step's K column `2 t + (j & 1) + 8 (j >> 1)`
-//: (docs/specs/kernels/carry.md#image-layout). A sum of its bits' own bytes, so two places of no common bit add
+//: (docs/guides/carry-implementation.md#image-layout). A sum of its bits' own bytes, so two places of no common bit add
 template <int SHARE>
 __device__ __forceinline__ std::uint32_t image_at(std::uint32_t place) {
   const std::uint32_t digit = place & 15u;
@@ -1280,7 +1280,7 @@ __device__ __forceinline__ std::uint32_t image_at(std::uint32_t place) {
 }
 
 //: WHERE THE BITS 1 TO 3 OF A LEAF'S DIGIT ON THE FOLD'S BATCH LEVEL LIE in the image's order (`image_place`): in its read tile's place, or in
-//: the tile's index. One that lies above a run skews the run (docs/specs/kernels/carry.md#image-layout)
+//: the tile's index. One that lies above a run skews the run (docs/guides/carry-implementation.md#image-layout)
 struct SkewBits {
   int lies[3];
 };
@@ -1325,7 +1325,7 @@ __device__ __forceinline__ int line_shift(const Tiles<LEVELS>& t, int batch, int
   return shift;
 }
 
-//: A FOLD THREAD'S ROWS (docs/specs/kernels/carry.md#fold-rows): a block's leaves are the block's first leaf (`block`, the warp's) with one of
+//: A FOLD THREAD'S ROWS (docs/guides/carry-implementation.md#fold-rows): a block's leaves are the block's first leaf (`block`, the warp's) with one of
 //: the thread's two rows' bits (`mine`), its warp's line's digits `2 (lane / 4)` and the next; a row that is no leaf of its tile is `kNoRow`.
 //: FIXED by a leaf's bits (a state is at most 2^32 leaves less one): every bit set is no leaf's
 inline constexpr std::uint32_t kNoRow = 0xFFFFFFFFu;
@@ -1644,7 +1644,7 @@ inline constexpr float kWhole = 8388608.0f;
 //: FIXED by the byte permute's selector: the low byte one of a word's four (add its place), the bytes above it 2^23's (`kWholeBits`) upper three
 inline constexpr std::uint32_t kByteUnderWhole = 0x7650u;
 
-//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/specs/kernels/carry.md#expansion-form), a lane two neighbouring tokens (their
+//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/guides/carry-implementation.md#expansion), a lane two neighbouring tokens (their
 //: lines at `rest`, their scales at `scales`), put where a step's thread loads its four tokens' in one load
 template <int LEVELS>
 __device__ __forceinline__ void token_factors(SmemAddr put,
@@ -1683,7 +1683,7 @@ __device__ __forceinline__ void token_factors(SmemAddr put,
   ops::store_shared_f32x2(put, factor[0], factor[1]);
 }
 
-//: A FOLD WARP'S BLOCKS' TABLE, written once a call, a lane a block (docs/specs/kernels/carry.md#fold-graph): a level's line's place in a slot
+//: A FOLD WARP'S BLOCKS' TABLE, written once a call, a lane a block (docs/guides/carry-implementation.md#fold-slot): a level's line's place in a slot
 //: of the block's tile, the warp's 16 rows' (a warp past the tile's rows takes the first's lines: its threads' factors are the zeros)
 template <int LEVELS, int SHARE>
 __device__ __forceinline__ void fold_table(const Tiles<LEVELS>& t, const FoldFacts<LEVELS>& f,
@@ -1769,7 +1769,7 @@ namespace slot_word {
 inline constexpr int kSteps = 24, kEnds = 28;
 }
 
-//: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/specs/kernels/carry.md#fold-graph): a step's two loads, its coefficients in 4
+//: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/guides/carry-implementation.md#fold-slot): a step's two loads, its coefficients in 4
 //: words of the step's layout, B the slot's value lines; the operand words two buffers; the mass under the step; the stage closed on every path
 template <int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE>],
@@ -1874,7 +1874,7 @@ __device__ __forceinline__ void image_places(const Tiles<LEVELS>& write, const T
   }
 }
 
-//: A FOLD WARP'S IMAGE (docs/specs/kernels/carry.md#image-publish): each block of its accumulators it fills narrowed to bf16 and stored by
+//: A FOLD WARP'S IMAGE (docs/guides/carry-implementation.md#publish): each block of its accumulators it fills narrowed to bf16 and stored by
 //: matrix stores, four matrices a store -- its accumulator rows 0-7 and 8-15 by two 8-channel pieces --, lane `l` the address of row
 //: `l % 16`'s piece (`mine` that row's place, its block's added); and ITS DEN, the row's last piece, by one store of two matrices
 //: (docs/specs/kernels/carry-readout.md#den). TWO STORES ARE A BLOCK OF THE SCHEDULE (`trip`, one): their packed words are the publish's
@@ -2147,7 +2147,7 @@ __device__ __forceinline__ void read_facts(const Args& a, const Call& c, SmemAdd
 }
 
 //: @region readout.factors
-//: A READER'S FACTOR AT A COMBINATION (docs/specs/kernels/carry.md#expansion-form): the digits' unit times its bytes on the other levels at
+//: A READER'S FACTOR AT A COMBINATION (docs/guides/carry-implementation.md#expansion): the digits' unit times its bytes on the other levels at
 //: the combination's digits (a level's word of the tile's shape at `shape`, loaded as its byte is: no level's is held past its own),
 //: zero for a reader at or past the slot's count; put where its row's threads load their pair
 template <int LEVELS>
@@ -2186,7 +2186,7 @@ struct ReadSums {
   float den[4];
 };
 
-//: A CHUNK'S K-STEPS, step `K` and those after it (docs/specs/kernels/carry-readout.md#readout-graph): a K-step's loads are issued a
+//: A CHUNK'S K-STEPS, step `K` and those after it (docs/guides/carry-implementation.md#readout-slot): a K-step's loads are issued a
 //: K-step ahead of their use -- its row of the warp's places ahead of the products of the one before, and by that row, behind those
 //: products and ahead of that one's step, its readers' lines on the batch level, ONE BATCH LOAD the warp, and its pair's factors --, so
 //: this one's are here: its `run` from the tile's, its `bytes`, its `pair`. Its 8 coefficients (a line's byte by a selector its place

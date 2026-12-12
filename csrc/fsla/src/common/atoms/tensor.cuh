@@ -134,7 +134,7 @@ __device__ __forceinline__ void step_n64(float (&d0)[8], float (&d1)[8], float (
   "+f"(d[o + 0]), "+f"(d[o + 1]), "+f"(d[o + 2]), "+f"(d[o + 3]), "+f"(d[o + 4]), "+f"(d[o + 5]), \
       "+f"(d[o + 6]), "+f"(d[o + 7])
 
-//: 64 BY N BY 16, bf16 into fp32, both operands K-major (`N` 16, 32 or 64: no step is wider, docs/specs/kernels/carry-execution-tile.md): `d` +=
+//: 64 BY N BY 16, bf16 into fp32, both operands K-major (`N` 16, 32 or 64: no step is wider, docs/guides/carry-implementation.md#steps): `d` +=
 //: A [64 x 16] B [16 x N], or `d` = A B -- see docs/guides/atoms.md
 template <int N>
 __device__ __forceinline__ void step_k(float (&d)[N / 2], uint64_t a, uint64_t b, bool add);
@@ -232,7 +232,7 @@ __device__ __forceinline__ void step_ra_n8_rows(float (&d)[4], const uint32_t (&
 #define FSLA_STEP_D4_AT(d, o) "+f"(d[o + 0]), "+f"(d[o + 1]), "+f"(d[o + 2]), "+f"(d[o + 3])
 
 //: 64 BY N BY 16 WITH A FROM THE WARPGROUP'S REGISTERS and B M|N-major unswizzled (`step_operand`: a line one K's 8 columns, K 8-15 `lbo` lines
-//: on, the next 8 columns `sbo` lines on), `N` 8 to 64 in eights (no step is wider, docs/specs/kernels/carry-execution-tile.md): A as
+//: on, the next 8 columns `sbo` lines on), `N` 8 to 64 in eights (no step is wider, docs/guides/carry-implementation.md#steps): A as
 //: `step_ra_rows`'; `d` += A B, or `d` = A B -- see docs/guides/atoms.md
 template <int N>
 __device__ __forceinline__ void step_ra_mn(float (&d)[N / 2], const uint32_t (&a)[4], uint64_t b,

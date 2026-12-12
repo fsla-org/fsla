@@ -2,6 +2,6 @@
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "10406b4b71005ec2", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "161b84491478936c", "target": "docs/guides/floors.md#how-work-becomes-a-floor"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "docs/guides/measuring.md"}
-{"pinned_at": "3c0646bee090", "reviewed": true, "sha256": "d7747e573f663975", "target": "docs/guides/registers.md#budgeted-per-phase"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "0c8ba5366d2b15d5", "target": "docs/guides/registers.md#budgeted-per-phase"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/development-order.md"}
 {"pinned_at": "246010b46542", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/instruction-budget.md"}

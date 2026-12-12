@@ -252,7 +252,7 @@ struct CarryCell {
   int budget;
 };
 
-//: THE FOLD'S ROW MAPPING, a free axis (docs/specs/kernels/carry.md): a fold warp's rows square on its tile, or along its inner level
+//: THE FOLD'S ROW MAPPING, a free axis (docs/guides/carry-implementation.md#fold-rows): a fold warp's rows square on its tile, or along its inner level
 enum class CarryMapping : int { kSquare = 0, kLine = 1 };
 
 //: THE FORM a tile is priced in, beside the light supply's staged layout (docs/specs/kernels/carry-supply.md) and the planning launch's per-level range
