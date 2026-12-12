@@ -1,8 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/ops.cuh"}
 {"pinned_at": "583a4aa2ec91", "reviewed": true, "sha256": "", "target": "docs/guides/bank-conflicts.md"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "074edffd074ba951", "target": "docs/guides/carry-implementation.md#image-layout"}
 {"pinned_at": "f80cdfa11829", "reviewed": true, "sha256": "", "target": "docs/guides/ilp.md"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/atoms.md"}
 {"pinned_at": "96face901e45", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/batch-loads.md"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "a915cac191b91806", "target": "docs/specs/kernels/carry.md#image-layout"}
 {"pinned_at": "bd22530afadf", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}

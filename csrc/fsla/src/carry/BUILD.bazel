@@ -120,7 +120,7 @@ kernel_checks(
             "the same at depth 4 and the 64-channel share, where the compiler forms a fold's pages on three paths of its entry",
             where = {"levels": [4], "share": [64], "state": [1]},
         ),
-        #: A STATEFUL ARM'S FOLDS STEP THEIR SLOTS (docs/specs/kernels/carry.md): what its loop of steps keeps, and why
+        #: A STATEFUL ARM'S FOLDS STEP THEIR SLOTS (docs/guides/carry-implementation.md#fold-slot): what its loop of steps keeps, and why
         allow(
             "step_branches",
             20,
@@ -154,7 +154,7 @@ kernel_checks(
             "a block's steps close their stage inside the block's branch -- a stage left open across the blocks' joins is one the " +
             "assembler serializes (C7515) -- and a slot is released behind its last step before the next is waited for: a ring of " +
             "one slot is served (docs/specs/kernels/carry.md#shared-memory); and the readout's chunk of K-steps closes its stage " +
-            "before its loop turns (docs/specs/kernels/carry-readout.md#readout-graph)",
+            "before its loop turns (docs/guides/carry-implementation.md#readout-slot)",
             where = {"share": [64], "state": [1]},
         ),
         allow(

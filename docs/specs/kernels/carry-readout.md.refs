@@ -1,8 +1,8 @@
 {"python": "3.11"}
-{"pinned_at": "e9dc4d176d6a", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/batch-loads.md"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "eb6a6d3405af3702", "target": "docs/guides/carry-implementation.md#readout-slot"}
 {"pinned_at": "b48adb4ad108", "reviewed": true, "sha256": "6d60233c2cb88025", "target": "docs/specs/interface/operands.md#reader-factor"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "38c6fa0860a77691", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
-{"pinned_at": "97284622213c", "reviewed": true, "sha256": "10f57091c3c1f1c5", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "8d93e14add3aa34d", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
 {"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "5d34d7fe5bab4081", "target": "docs/specs/kernels/carry-readout.md#output-adds"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "25fcfa7441040a6a", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "a915cac191b91806", "target": "docs/specs/kernels/carry.md#image-layout"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "06fba6947d845bf9", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "4716d7ba3a06818f", "target": "docs/specs/kernels/carry.md#image-layout"}

@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "990f991cf744", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/carry/tests/test_carry_contract.py"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "10f57091c3c1f1c5", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "8d93e14add3aa34d", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
 {"pinned_at": "14e9c57681ab", "reviewed": true, "sha256": "17b72fb009ef3b8a", "target": "docs/specs/state/format.md#stored-width"}
 {"pinned_at": "0cc269baae29", "reviewed": true, "sha256": "89a6e48d7a09318e", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "67fa9b5ec369", "reviewed": true, "sha256": "b89b113147dad717", "target": "fsla/__init__.py::FSLA"}
