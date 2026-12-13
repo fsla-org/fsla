@@ -51,23 +51,20 @@ tree_part(
 )
 
 #: an arm's step bounds: its levels, share and stamp levels, the bytes a step moves at the shared port and its instructions a tensor step.
-#: The port is the readout's: one step a K-step, its 72- or 40-column B (the image's run with its den's piece) and its warps' row, line
-#: and factor loads, and the slot's last chunk's step, a straight region with the next slot's head, carries that head's loads (its
-#: ring's row, its word, its tile's place and shape, its tokens), once a slot, which the count charges to the one step
-#: At depth two the straight block's first region includes the two packed digit words, the next
-#: four runs and four matrix loads. warpline charges 6144 bytes plus B there, including the next pair.
-#: Fusion removes a tensor instruction from each wide fold pair. Density counts all
-#: instructions per remaining tensor instruction. The fused B includes 256 bytes of ones.
+#: The straight readout uses two matrix loads for all four pairs. Its peak includes
+#: the other digits and run offsets. Other arms use the general schedule. Count the
+#: fused fold and readout once per step, including the eight mass columns. Density
+#: includes supply's swizzle address arithmetic and the full-span branch per reader.
 _STEP_BOUNDS = [
-    ({"levels": [1], "share": [32]}, 4800, 281),
-    ({"levels": [1], "share": [64]}, 4896, 394),
-    ({"levels": [2], "share": [32]}, 7424, 307),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 316),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 353),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 357),
-    ({"levels": [3], "share": [32]}, 6080, 331),
-    ({"levels": [3], "share": [64]}, 5024, 463),
-    ({"levels": [4], "share": [32]}, 6144, 363),
+    ({"levels": [1], "share": [32]}, 3728, 247),
+    ({"levels": [1], "share": [64]}, 4896, 395),
+    ({"levels": [2], "share": [32]}, 3752, 267),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 6400, 314),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 6400, 351),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 6400, 354),
+    ({"levels": [3], "share": [32]}, 3792, 289),
+    ({"levels": [3], "share": [64]}, 5024, 464),
+    ({"levels": [4], "share": [32]}, 3800, 311),
     ({"levels": [4], "share": [64]}, 5040, 501),
 ]
 
@@ -190,7 +187,7 @@ kernel_checks(
             rule,
             most,
             "a readout step moves its 72- or 40-column B and its warps' row, line and factor loads, and the slot's last chunk's step " +
-            "the next slot's head's loads beside them, once a slot; a fold step its value lines, one batch load of its rows' bytes and " +
+            "the next slot's head's loads beside them, once a slot; a fused fold step its swizzled values and eight mass columns, one batch load of its rows' bytes and " +
             "one load of its tokens' factors a warp, and its share of a block's placing and of its factors' formation; the arm's " +
             "instructions a step are its compiled count: a step that moves or runs more is refused until its design's count is restated here",
             where = dict(where, state = [1]),

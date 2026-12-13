@@ -21,7 +21,7 @@ change to any of it that keeps the specs is a change to the code and to this pag
   ([a block bounds the schedule](ilp.md#a-block-bounds-the-schedule)) -- a row's two plane addresses its only ones, and the
   call's and the warp's facts the warp's across both. Where the state is under the folds' accumulators' leaves (a box of 256
   leaves, a fold tile under a block's 64) the blocks and rows it does not fill load, step and store nothing.
-- THE READOUT holds its two readers' sums (32 or 16) and their den step's 4, two operand buffers (8), its line's mask, a
+- THE READOUT holds its two readers' sums (32 or 16) and their den step's 4, two operand buffers (8 on the general path, 16 plus 8 unscaled words on the straight path), its line's mask, a
   K-step's two loaded words, two factors and eight products, the next K-step's row and then its loaded words and factors, and its
   own places for the call (its line of a batch load, where it puts a factor and loads its pair); the tile's shape, the ring's
   places, the call's output line and the warp's place among the readout's four are the warp's.
@@ -84,7 +84,7 @@ factor left out ([scales](../specs/kernels/carry-readout.md#scales)). This is th
 ([oracle's rule](../specs/kernels/carry.md#oracle-rule)): a change to it re-derives the rule.
 
 <a id="den"></a>THE DEN uses the last eight columns of each fold step. Every write slot has an immutable
-plane of bf16 ones after its value planes. Only the first column receives the entry mass. Each lane publishes
+stripe following its values. The first eight channels of each row in that stripe hold bf16 ones. Only the first column receives the entry mass. Each lane publishes
 all four mass registers into the image, and only the first column contributes to the output and exit mass.
 
 ## The image
@@ -121,7 +121,7 @@ the remainder, a ring as many as fit up to its barriers' sixteen (`kMostDepth`):
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([fold](#fold-slot)): 1,024 bytes |
 | the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](registers.md)): 288 bytes a warp, 2,304 |
-| the den's ones | the entry | both folds | 64 lines of bf16 ones in each write slot, 1,024 bytes |
+| the den's ones | the entry | both folds | one swizzled stripe per write slot, 64 rows with one 16-byte line of ones each |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- fixed by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane ([the list's stores](#list-stores)) |
 
 ## The readout
@@ -134,23 +134,23 @@ A K-STEP IS 16 LEAVES ALONG THE READ TILE'S BATCH LEVEL, a line of a reader's by
 K-step: a COMBINATION of the other levels' digits is the K-steps of the batch level's lines (one, or one a 16 digits). The first four
 run offsets arrive in one 64-bit load. Each descriptor adds a 16-bit run offset to the tile base.
 
-At depth two, a single pass of eight steps has one, two or four combinations. Each combination therefore covers at
-least two whole batch lines. The other digit range is aligned to its length, so it fits one aligned four-byte word.
-A lane loads two words, one for each reader. Each quad broadcasts one word, and the eight quads access eight distinct
-banks at a stride of four banks. Shifting away the leading digits makes the selected byte index the step index shifted
-by the number of line bits. One pair of rounded factors serves two adjacent steps. The supply zero-fills the padded rows.
-This path needs neither a mask nor a shared factor exchange.
+At depth two and share 64 the straight schedule covers a tile of two 16-digit batch lines and four other digits.
+Each lane loads two words of other digits, one for each reader. Each quad broadcasts one word and the
+eight quads access distinct banks. The four digits are aligned to one word. The supply zero-fills padded rows.
+
+Two matrix loads bring in the batch lines once. Each lane converts them to eight packed bf16 words in A order.
+For each other digit the lane rounds its two factors, then multiplies both lines by them. The unscaled words
+survive all four pairs. Two alternating buffers hold the scaled operands, eight words each. Each pair shares
+a fence and commit. A wait for one group protects reuse, and the eight steps drain once.
 
 Other slots form up to four combinations per pass. Each half warp forms the factors of 16 readers for one combination
 and a second combination two places later when needed. A lane loads its pair of factors together. Up to four steps
 form a chunk. Each step preloads the next matrix fragment and, on the general path, the next pair of factors. The general schedule alternates two
-A fragments. The eight-step path preloads the next pair of lines while expanding the current pair, with two
-groups of two A fragments in flight. Each pair shares a fence and commit. A wait for one group protects reuse.
-The straight eight steps drain once, and a rolled chunk drains before its back edge.
+A fragments and drains each rolled chunk before its back edge.
 
 The last steps overlap the two token loads, release of the slot and acquisition of the next slot's metadata when
 the window continues. The final drain frees the image for publication on the last slot. Each warp adds the sums
-directly from the accumulator fragment, with one live guard per reader surrounding its channel groups. Full spans for two live rows issue together without
+directly from the accumulator fragment, with one live guard per reader surrounding its channel groups. Full spans issue without
 per-group guards. For the den in slice zero, lane zero of each quad adds the first row and lane one takes
 the second row from lane zero with a shuffle. The two remaining lanes issue no scalar reduction. No previous slot's sums survive the loop edge.
 
@@ -185,10 +185,11 @@ the open tile's last, and at the window's end every region.
 trip four tokens of each of the batch's units, so at worst 16 lanes meet on a bank. A lane with no token left in a trip stores to its
 own dead place in the token list, a word a lane, so no list store is predicated: a predicated store compiles to a branch and a join.
 
-<a id="value-lines"></a>THE VALUE LINES land directly in the unswizzled tensor operand. Each lane copies eight
-adjacent channels. Each piece occupies 64 token lines with one padding line at share 64 or two at share 32.
-The resulting strides 65 and 66 spread the eight lanes in each 128-byte transaction over eight bank groups.
-The descriptor advances eight lines between token halves and one piece stride between channel groups.
+<a id="value-lines"></a>THE VALUE LINES land directly in swizzled rows. Each lane copies eight adjacent channels.
+The slot and each stripe start on an eight-row boundary. Within a row, the piece index is XORed with the row
+address shifted right by seven bits and masked to the piece count. The step's leading offset advances a whole
+64-row stripe to the eight mass columns. Its stride offset advances eight rows. Each K step moves 16 rows.
+This allows full-width global loads to land in the same shared row while keeping mass in the tensor step.
 
 ## The work function
 

@@ -54,9 +54,11 @@ inline constexpr int kLineBytes = 16, kRowTokens = 64, kPlaneBytes = kSlotTokens
 //: A SLOT'S WORD, beside its copies: its listed count, its tile's place among the box's tiles of its side, and its flags
 //: FIXED by the warp: a slot's word is a line a lane stores a field of, 4 bytes a lane (its three fields the first three lanes')
 inline constexpr int kWordBytes = 128;
-//: FIXED by the alignment of the slot word: a slot is whole 128-byte lines
+//: FIXED by the step's widest swizzle: a slot is whole 128-byte lines
 inline constexpr int kSlotGrain = 128;
-
+//: FIXED by the step's swizzle (`ops::RowsForm`): a value operand is read in 8-row groups, which a write slot's value lines start on
+template <int SHARE>
+inline constexpr int kValueGroup = 8 * SHARE * 2;
 //: FIXED by the tensor step: its K, the tokens a step takes
 inline constexpr int kStepTokens = 16;
 //: FIXED by a routing line: its 16 digits' bits
@@ -152,6 +154,7 @@ inline constexpr int kRowBytes = 64, kRowBlocks = 32, kRowTile = 48;
 //: FIXED by the box: a ring holds at most 64 tiles (a 1,024-leaf box of 16-leaf read tiles)
 inline constexpr int kRingTiles = 64;
 
+
 //: THE LIST'S BATCH: the units -- a (tile, read head) of a window -- a supply warp lists together (docs/specs/kernels/carry-supply.md#list-unit).
 //: FIXED by the token list: the most units whose densest lists fit its 64 regions beside a ring's sixteen slots
 inline constexpr int kBatch = 2;
@@ -241,12 +244,10 @@ inline constexpr std::uint32_t kDeadRow = 0x80000000u;
 inline constexpr int kPieceStride = 8 * kLineBytes;
 template <int SHARE>
 inline constexpr int kValuePieces = SHARE * 2 / kLineBytes;
-//: Each piece holds 64 tokens. Eight padding lines distributed over the pieces
-//: spread each eight-lane copy across all banks. The last piece holds ones.
+//: One full swizzle stripe of values followed by a stripe whose first
+//: eight channels are ones. Both use the same K stride.
 template <int SHARE>
-inline constexpr int kValueStride = kSlotTokens + 8 / kValuePieces<SHARE>;
-template <int SHARE>
-inline constexpr int kOnesAt = kValuePieces<SHARE> * kValueStride<SHARE> * kLineBytes;
+inline constexpr int kOnesAt = kSlotTokens * SHARE * 2;
 template <int SHARE>
 inline constexpr int kImagePieces = kValuePieces<SHARE> + 1;
 template <int SHARE>
@@ -396,10 +397,10 @@ inline constexpr int kScaleStride = LEVELS == 1   ? 4
 template <int LEVELS, int SHARE>
 constexpr SlotParts slot_parts(int side, int lines) {
   SlotParts p{};
-  p.routing_at = side == kPlanWrite ? kOnesAt<SHARE> + kPlaneBytes : 0;
+  p.routing_at = side == kPlanWrite ? 2 * kOnesAt<SHARE> : 0;
   p.scales_at = p.routing_at + lines * kPlaneBytes;
   p.word_at = p.scales_at + (side == kPlanWrite ? kSlotTokens * kScaleStride<LEVELS> : 0);
-  const int grain = kSlotGrain;
+  const int grain = side == kPlanWrite ? kValueGroup<SHARE> : kSlotGrain;
   p.bytes = (p.word_at + kWordBytes + grain - 1) / grain * grain;
   return p;
 }
@@ -670,7 +671,7 @@ __device__ __forceinline__ int ring_tiles(const Args& a, const CarryPlan& plan, 
     const int visit =
         (!writes && a.dump == nullptr) ? ((index + c.box) & (count - 1)) : index;
     const int tile = box_tile(t, visit, ring);
-    //: a lane past the ring's tiles writes its own row of the table's 64, which nothing reads: no lane leaves the loop's body
+    //: The last warp writes its padding rows too. No unit looks them up.
     const SmemAddr row = table + static_cast<SmemAddr>(index * kRowBytes);
     static_for<LEVELS>([&](auto l) {
       const std::int64_t region = writes ? a.region[kPlanWrite * kCarryMaxLevels + l]
@@ -779,7 +780,9 @@ __device__ __forceinline__ void load_words(const Args& a, const Sources& s, Smem
 
 //: @region supply.close.values
 //: A SLOT'S VALUE LINES ISSUED (the write side's): `count` tokens' lines from the window's values at `base` (the lane's piece), a lane a 16-byte piece.
-//: Form the sources for four rounds before issuing their copies.
+//: A round is a warp instruction, `32 / pieces` tokens of it; a lane's row advances `per` rows a round, so its swizzled piece alternates between two
+//: places where `per` is half the pieces. Every round's token is read and its source formed first; then the copies, a trip of four rounds at a time,
+//: rolled across trips so all three roles' hot loops stay inside the SM's 32 KB L1 instruction cache.
 template <int SHARE>
 __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint32_t stride,
                                              bool mine, SmemAddr slot, SmemAddr tokens, int count,
@@ -787,7 +790,16 @@ __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint
   constexpr int kPieces = SHARE * 2 / kLineBytes, kPer = kLanes / kPieces;
   constexpr int kRounds = kSlotTokens / kPer, kTrip = 4;
   const int piece = lane % kPieces, first = lane / kPieces;
-  const SmemAddr start = slot + static_cast<SmemAddr>((piece * kValueStride<SHARE> + first) * kLineBytes);
+  //: a row's turn is its address's bits 7 on (the slot is on an 8-row group): its index at 128-byte rows, half its index at 64
+  constexpr int kTurn = 128 / (SHARE * 2);
+  const SmemAddr even =
+      slot
+      + static_cast<SmemAddr>(first * SHARE * 2
+                              + ((piece ^ (first / kTurn)) & (kPieces - 1)) * kLineBytes);
+  const SmemAddr odd =
+      slot
+      + static_cast<SmemAddr>(first * SHARE * 2
+                              + ((piece ^ ((first + kPer) / kTurn)) & (kPieces - 1)) * kLineBytes);
   const SmemAddr from = tokens + static_cast<SmemAddr>(first * 2);
   //: a slot's rounds in parts of a trip, each straight: its tokens read together, their sources formed, their copies back to back; a part
   //: only where the count reaches it
@@ -802,7 +814,7 @@ __device__ __forceinline__ void issue_values(const std::uint8_t* base, std::uint
     static_for<kTrip>([&](auto j) { source[j] = ops::gather_wide_here(base, token[j], stride); });
     static_for<kTrip>([&](auto j) {
       constexpr int r = kP * kTrip + decltype(j)::value;
-      const SmemAddr to = start + static_cast<SmemAddr>(r * kPer * kLineBytes);
+      const SmemAddr to = (r % 2 != 0 ? odd : even) + static_cast<SmemAddr>(r * kPer * SHARE * 2);
       ops::stage_tile_if(decltype(j)::value == 0 ? ops::after_formed(to, source[kTrip - 3],
                                                                      source[kTrip - 2], source[kTrip - 1])
                                                  : to,
@@ -831,7 +843,7 @@ __device__ __forceinline__ void issue_lines(const Args& a, const Sources& source
   constexpr SmemAddr kHalf = kLanes * kLineBytes;
   constexpr std::uint32_t kStep = kRowTokens * kLineBytes;
   const bool live[2] = {lane < count, kLanes + lane < count};
-  const SmemAddr routing = slot + static_cast<SmemAddr>(writes ? kOnesAt<SHARE> + kPlaneBytes : 0);
+  const SmemAddr routing = slot + static_cast<SmemAddr>(writes ? 2 * kOnesAt<SHARE> : 0);
   const SmemAddr scales = slot + scales_at;
   SmemAddr to = routing + static_cast<SmemAddr>(lane * kLineBytes);
   const SmemAddr scaled = scales + static_cast<SmemAddr>(lane * kScaleStride<LEVELS>);
@@ -1975,7 +1987,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE> + 
   });
   ops::steps_fence();
   ops::step_ra_rows<SHARE + 8>(
-      value, word, ops::step_operand_on(values, K * kStepTokens), true);
+      value, word, ops::step_operand_on(values, K * kStepTokens * kValuePieces<SHARE>), true);
   ops::steps_commit();
 
   if constexpr (K + 1 < kSlotTokens / kStepTokens) {
@@ -2154,8 +2166,10 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
                                                       + s_lane * static_cast<std::uint32_t>(kScaleStride<LEVELS>));
       float scaled[2];
       load_slot_scales<LEVELS>(scales, a.unit, scaled);
-      const std::uint64_t values = ops::step_operand(
-          slot, ops::StepLines{8}, ops::StepLines{kValueStride<SHARE>});
+      using Rows = ops::RowsForm<SHARE>;
+      const std::uint64_t values =
+          ops::step_operand(slot, ops::StepLines{kOnesAt<SHARE> / kLineBytes},
+                            ops::StepLines{Rows::kGroupLines}) | Rows::kSwizzle;
       const std::uint32_t facts = static_cast<std::uint32_t>(ops::warp_uniform(
           static_cast<int>(read.w | (read.x + (kStepTokens - 1)) / kStepTokens << slot_word::kSteps
                            | ((read.z & kWindowEnds) != 0u ? 1u : 0u) << slot_word::kEnds)));
@@ -2410,41 +2424,44 @@ struct ReadSums {
   float num[kReadColumns<SHARE> / 2];
 };
 
-//: One thread's two reader rows, with the same rounding and fragment order on both schedules.
-__device__ __forceinline__ void expand_readers(std::uint32_t (&word)[4], uint2 bytes,
-                                               std::uint32_t factors, std::uint32_t mask) {
+//: A lane's two reader rows in register A order. Conversion is independent of the
+//: other digit, so a line can serve every combination that visits it.
+__device__ __forceinline__ void reader_digits(std::uint32_t (&word)[4], uint2 bytes,
+                                              std::uint32_t mask) {
   static_for<2>([&](auto r) {
     constexpr int kR = decltype(r)::value;
     const std::uint32_t line = (kR == 0 ? bytes.x : bytes.y) & mask;
     const auto residues = ops::high_digit_residues(line);
-    word[kR] = ops::scale_digit_pair<kR>(ops::digit_pair<0x4140u>(line, residues), factors);
-    word[2 + kR] = ops::scale_digit_pair<kR>(ops::digit_pair<0x4342u>(line, residues), factors);
+    word[kR] = ops::digit_pair<0x4140u>(line, residues);
+    word[2 + kR] = ops::digit_pair<0x4342u>(line, residues);
   });
 }
 
-//: Four pairs, two in flight. Both lines of a pair have the same factor and consecutive
-//: plane addresses. A group's eight A words are not overwritten until the wait two pairs later.
+__device__ __forceinline__ void scale_readers(std::uint32_t (&word)[4],
+                                              const std::uint32_t (&line)[4],
+                                              std::uint32_t factors) {
+  static_for<4>([&](auto j) {
+    constexpr int kJ = decltype(j)::value;
+    word[kJ] = ops::scale_digit_pair<kJ % 2>(line[kJ], factors);
+  });
+}
+
+//: Two batch lines by four other digits. Keep the unscaled pair and alternate
+//: two scaled pairs so four steps can be in flight before reusing an A buffer.
 template <int SHARE>
 __device__ __forceinline__ void read_pairs(ReadSums<SHARE>& sums, std::uint32_t (&a)[2][2][4],
-                                           SmemAddr lines, int line_bits, std::uint32_t line_mask,
-                                           std::uint32_t tile, uint2 runs, uint2 more,
+                                           SmemAddr lines, std::uint32_t tile, uint2 runs, uint2 more,
                                            uint2 digits, float unit) {
   constexpr int kPairs = kReadChunk;
   const std::uint32_t offsets[kPairs] = {runs.x, runs.y, more.x, more.y};
-  const auto load = [&](int k) {
-    return ops::load_matrix_x2(lines + static_cast<SmemAddr>((k & line_mask) * kPlaneBytes));
-  };
-  uint2 lo = load(0), hi = load(1);
+  const uint2 lo = ops::load_matrix_x2(lines);
+  const uint2 hi = ops::load_matrix_x2(lines + kPlaneBytes);
+  std::uint32_t unscaled[2][4];
+  reader_digits(unscaled[0], lo, ~0u);
+  reader_digits(unscaled[1], hi, ~0u);
   static_for<kPairs>([&](auto i) {
     constexpr int kPair = decltype(i)::value;
-    uint2 next_lo{}, next_hi{};
-    if constexpr (kPair + 1 < kPairs) {
-      next_lo = load(2 * kPair + 2);
-      next_hi = load(2 * kPair + 3);
-      ops::stage_apart(lo, next_lo);
-      ops::stage_apart(hi, next_hi);
-    }
-    const auto selector = kByteUnderWhole + ((2 * kPair) >> line_bits);
+    constexpr auto selector = kByteUnderWhole + kPair;
     const auto factor = [&](std::uint32_t word) {
       const auto x = ops::prmt(word, kWholeBits, selector);
       return fmaf(__uint_as_float(x), unit, -kWhole * unit);
@@ -2457,8 +2474,8 @@ __device__ __forceinline__ void read_pairs(ReadSums<SHARE>& sums, std::uint32_t 
         static_for<4>([&](auto j) { ops::step_hold(words[r][j]); });
       });
     }
-    expand_readers(words[0], lo, pair, ~0u);
-    expand_readers(words[1], hi, pair, ~0u);
+    scale_readers(words[0], unscaled[0], pair);
+    scale_readers(words[1], unscaled[1], pair);
     ops::steps_fence();
     static_for<2>([&](auto j) {
       constexpr int kRow = decltype(j)::value;
@@ -2471,8 +2488,6 @@ __device__ __forceinline__ void read_pairs(ReadSums<SHARE>& sums, std::uint32_t 
       ops::step_ra_rows<kReadColumns<SHARE>>(sums.num, words[kRow], rows, kPair + kRow != 0);
     });
     ops::steps_commit();
-    lo = next_lo;
-    hi = next_hi;
   });
 }
 
@@ -2508,7 +2523,9 @@ __device__ __forceinline__ void read_steps(ReadSums<SHARE>& s, std::uint32_t (&o
     static_for<4>([&](auto j) { ops::step_hold(word[j]); });
   }
   const auto factors = ops::pack_bf16x2(__uint_as_float(pair.x), __uint_as_float(pair.y));
-  expand_readers(word, bytes, factors, mask);
+  std::uint32_t unscaled[4];
+  reader_digits(unscaled, bytes, mask);
+  scale_readers(word, unscaled, factors);
   ops::steps_fence();
   //: the step's operand: the tile's first line and the K-step's from it in its low word; its strides the layout's, a constant
   const std::uint64_t rows =
@@ -2589,25 +2606,20 @@ __device__ __forceinline__ void add_readers(const Args& a, const ReadSums<SHARE>
   }
   float* const num_col = static_cast<float*>(ops::gather_ptr(base_num, (u_lane & 3u) * 8u));
   const int groups = read_out::groups(out_meta);
-  if (groups >= SHARE / 8 && (index + 1) * 16 <= count) {
-    auto* first = const_cast<float*>(
-        static_cast<const float*>(ops::gather_wide_here(num_col, row0, dv_bytes)));
-    auto* second = const_cast<float*>(
-        static_cast<const float*>(ops::gather_wide_here(num_col, row1, dv_bytes)));
-    static_for<SHARE / 8>([&](auto j) {
-      constexpr int kGroup = decltype(j)::value;
-      constexpr int kAt = 4 * kGroup;
-      ops::red_global_add_v2_f32<kGroup * 32>(first, sums.num[kAt], sums.num[kAt + 1]);
-      ops::red_global_add_v2_f32<kGroup * 32>(second, sums.num[kAt + 2], sums.num[kAt + 3]);
-    });
-    return;
-  }
   static_for<2>([&](auto reader) {
     constexpr int kReader = decltype(reader)::value;
     const auto row = kReader == 0 ? row0 : row1;
     auto* dst = const_cast<float*>(
         static_cast<const float*>(ops::gather_wide_here(num_col, row, dv_bytes)));
     if (kReader == 0 ? live0 : live1) {
+      if (groups >= SHARE / 8) {
+        static_for<SHARE / 8>([&](auto j) {
+          constexpr int kGroup = decltype(j)::value;
+          constexpr int kOffset = 4 * kGroup + 2 * kReader;
+          ops::red_global_add_v2_f32<kGroup * 32>(dst, sums.num[kOffset], sums.num[kOffset + 1]);
+        });
+        return;
+      }
       static_for<SHARE / 8>([&](auto j) {
         constexpr int kGroup = decltype(j)::value;
         constexpr int kOffset = 4 * kGroup + 2 * kReader;
@@ -2767,8 +2779,8 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
       int chunk = 0;
       //: THE COMMON SLOT AS ONE STRAIGHT BLOCK (one pass, two full chunks): its steps flow from chunk to chunk, each waiting only for
       //: the step two back; the slot's steps drained once, at its end (a rolled loop's back edge inside an open stage is serialized)
-      if (LEVELS == 2 && passes == 1 && pass_steps == 2 * kReadChunk) {
-        //: One, two or four aligned digits in one word. Each quad broadcasts its own reader's
+      if (LEVELS == 2 && SHARE == kWideShare && line_bits == 1 && combos == kReadPassCombos) {
+        //: Four aligned digits in one word. Each quad broadcasts its own reader's
         //: word on a distinct bank. A pad reader's routing bytes were zero-filled by supply.
         const SmemAddr other = head_slot + static_cast<SmemAddr>(
             (shape >> 24) * kPlaneBytes + (w_idx * 16 + (lane >> 2)) * kLineBytes
@@ -2778,7 +2790,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
                            ops::load_shared_u32(other + 8 * kLineBytes) >> shift};
         const uint2 runs1 = ops::load_shared_u64(places + static_cast<SmemAddr>(kReadChunk * 2));
         std::uint32_t paired[2][2][4];
-        read_pairs<SHARE>(sums, paired, lines, line_bits, line_mask, tile_lo, runs, runs1,
+        read_pairs<SHARE>(sums, paired, lines, tile_lo, runs, runs1,
                           digits, a.unit);
         {
           const int region_now = static_cast<int>(
@@ -2958,7 +2970,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   }
   //: Align the ring to whole 128-byte lines.
   unsigned char* const tile = Smem::template get<Slots>();
-  const int skew = static_cast<int>((0u - ops::smem_addr(tile)) & (kSlotGrain - 1));
+  const int skew = static_cast<int>((0u - ops::smem_addr(tile)) & (kValueGroup<SHARE> - 1));
   unsigned char* const room = tile + skew;
   const Shared shared{ops::smem_addr(Smem::template get<Bars>()),
                       ops::smem_addr(Smem::template get<Tables>()),
@@ -2971,7 +2983,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   const SmemAddr bars = shared.bars;
   const int room_bytes = ops::warp_uniform(static_cast<int>(Smem::template kCount<Slots>) - skew);
   //: a ring of one slot is served (docs/specs/kernels/carry.md#shared-memory), so every plan fits: its tiles are within these
-  static_assert(Smem::template kCount<Slots> - kSlotGrain
+  static_assert(Smem::template kCount<Slots> - kValueGroup<SHARE>
                     >= kSideRings * slot_parts<LEVELS, SHARE>(kPlanWrite, kMostLines<LEVELS>).bytes
                            + slot_parts<LEVELS, SHARE>(kPlanRead, kMostLines<LEVELS>).bytes,
                 "a slot a ring fits the slots' tile at the widest tiles");
@@ -3001,8 +3013,9 @@ __global__ __launch_bounds__(kThreads, 1) void carry_cta_kernel(const __grid_con
   ops::rendezvous();
   for (int line = tid; line < write_rings(c) * c.depth * kSlotTokens; line += kThreads) {
     const int offset = line / kSlotTokens * c.write.bytes + kOnesAt<SHARE>
-                       + line % kSlotTokens * kLineBytes;
-    ops::store_shared_vec16(shared.slots + static_cast<SmemAddr>(offset),
+                       + line % kSlotTokens * SHARE * 2;
+    const auto row = shared.slots + static_cast<SmemAddr>(offset);
+    ops::store_shared_vec16(ops::step_row_piece<SHARE>(row, 0),
                             make_uint4(kOnePair, kOnePair, kOnePair, kOnePair));
   }
   ops::async_fence();
