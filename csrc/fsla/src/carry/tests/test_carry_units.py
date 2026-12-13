@@ -1,8 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE CARRY'S UNITS, on the host (docs/guides/carry-implementation.md#expansion): a coefficient as the kernel forms it -- its
-bytes' integer pairs, the token's factor (its scales' product times the digits' unit the host forms), one fused
-multiply-add, the second pair multiplied in, narrowed to bf16 -- is the oracle's product of dequantized levels
+fp32 factor rounded to bf16, then its product with the exact batch byte rounded to bf16 -- is the oracle's product of dequantized levels
 (`tests/oracle/reference.py`'s leaf product) within a coefficient's share of the carry's rule, a reader's over its
 reader factor ``r`` (its scales left out of the sums, docs/specs/kernels/carry-readout.md#scales); and the state after
 one deposit, from a fresh state or from an entry in the operands' units, is the fp64 recurrence's in its channels and
@@ -20,14 +19,14 @@ import torch
 
 from fsla.routing import quant
 from tests.oracle import reference
-from tests.oracle.tolerances import CARRY_STATE_MAGNITUDE
+from tests.oracle.tolerances import CARRY_STATE_MAGNITUDE, U_BF16
 
 ROOT = Path(__file__).resolve().parents[5]
 
-#: one fp32 rounding, and a coefficient's share of the carry's rule (docs/specs/kernels/carry.md#oracle-rule): one bf16
-#: round to nearest and twenty fp32 roundings
+#: one fp32 rounding, and a coefficient's share of the carry's rule (docs/specs/kernels/carry.md#oracle-rule): two bf16
+#: roundings and the factor and reference fp32 operations
 U = 2.0**-24
-COEFFICIENT = 2.0**-8 + 20 * U
+COEFFICIENT = (1 + U_BF16) ** 2 * (1 + U) ** 7 / (1 - U) ** 8 - 1
 #: widths a depth, each level a power of two (the carry's levels)
 WIDTHS = ((16,), (16, 8), (4, 8, 16), (8, 4, 4, 2))
 
@@ -53,25 +52,30 @@ def unit_of(depth: int) -> float:
 def factor_of(scales: list[torch.Tensor], unit: float) -> torch.Tensor:
     """A token's factor as `scales_product` forms it in fp32: its scales multiplied in the kernel's order, the unit last."""
     s = [x.float() for x in scales]
-    if len(s) == 1:
-        p = s[0]
-    elif len(s) == 2:
-        p = _f32(s[0].double() * s[1].double())
-    else:
-        hi = _f32(s[2].double() * s[3].double()) if len(s) == 4 else s[2]
-        p = _f32(_f32(s[0].double() * s[1].double()).double() * hi.double())
+    p = s[0]
+    for scale in s[1:]:
+        p = _f32(p.double() * scale.double())
     return _f32(p.double() * unit)
 
 
 def coefficient_of(digits: list[torch.Tensor], factor: torch.Tensor) -> torch.Tensor:
-    """A coefficient as `coefficient_of` forms it: the bytes multiplied in pairs as integers, the first pair's float
-    times the factor by one fused multiply-add (exact, then one rounding), the second pair's float multiplied in,
-    narrowed to bf16 by round to nearest."""
-    pairs = [digits[i] if i + 1 == len(digits) else digits[i] * digits[i + 1] for i in range(0, len(digits), 2)]
-    v = _f32(pairs[0].double() * factor.double())
-    if len(pairs) == 2:
-        v = _f32(v.double() * pairs[1].double())
-    return v.to(torch.bfloat16)
+    """Use the final digit as batch level. The other levels form the fp32 factor first."""
+    other = digits[:-1]
+    if other:
+        pair = other[0] if len(other) == 1 else other[0] * other[1]
+        factor = _f32(factor.double() * pair.double())
+    if len(other) == 3:
+        factor = _f32(factor.double() * other[2].double())
+    return (factor.bfloat16().float() * digits[-1].float()).bfloat16()
+
+
+def test_packed_digit_conversion():
+    """The two biased bf16 operands in digit_pair subtract to the exact unsigned byte."""
+    x = torch.arange(256, dtype=torch.int16)
+    residues = torch.where(x >= 128, x & 127, 0)
+    wide = (0x4300 | x).view(torch.bfloat16)
+    correction = (0x4300 | residues).view(torch.bfloat16)
+    assert torch.equal((wide - correction).float(), x.float())
 
 
 def _blocks(widths, tokens: int, seed: int) -> list[quant.ScaledBlock]:

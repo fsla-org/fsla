@@ -183,17 +183,36 @@ def _derive_prefill_state(reference, cell):
 PREFILL_READOUT = Rule("prefill readout", clauses=(), derive=_derive_prefill_readout)
 PREFILL_STATE = Rule("prefill state", clauses=(), derive=_derive_prefill_state)
 
-#: THE CARRY'S OWN OUTPUTS (its oracle pair, csrc/fsla/src/carry/tests/oracle_pair.py), DERIVED from its arithmetic and
-#: ruled (Blake, 2026-12-02; docs/specs/kernels/carry.md#oracle-rule): `num` and `den` within `CARRY_MAGNITUDE`, the exit
-#: state within `CARRY_STATE_MAGNITUDE` and the store's rounding, of their operand magnitudes (`fixtures.carry_rule_cells`).
-CARRY_MAGNITUDE = 2.0 ** -6
-CARRY_STATE_MAGNITUDE = 2.0 ** -7
+#: Carry only (Blake, 2026-12-13, docs/specs/kernels/carry.md#oracle-rule). Each factor and
+#: its product round separately. Multiply the error factors to retain all cross terms.
+_CARRY_U = 2.0 ** -24
+_CARRY_FOLD_STEPS = (1 << 18) // 16
+_CARRY_READ_STEPS = (1 << 16) // 16
+_CARRY_WRITE = (1 + U_BF16) ** 2 * (1 + _CARRY_U) ** 7 / (1 - _CARRY_U) ** 8
+_CARRY_READ = (1 + U_BF16) ** 2 * (1 + _CARRY_U) ** 6 / (1 - _CARRY_U) ** 8
+_CARRY_FOLD = (1 + 2 * _CARRY_U) ** _CARRY_FOLD_STEPS
+_CARRY_MASS = max(_CARRY_FOLD, (1 + _CARRY_U) ** (2 * _CARRY_FOLD_STEPS + 3))
+_CARRY_OUTPUT = (1 + U_BF16) * _CARRY_READ * ((1 + 2 * _CARRY_U) * (1 + _CARRY_U)) ** _CARRY_READ_STEPS
+CARRY_STATE_MAGNITUDE = _CARRY_WRITE * _CARRY_MASS - 1
+CARRY_MAGNITUDE = _CARRY_OUTPUT - 1
+CARRY_DEN_MAGNITUDE = _CARRY_WRITE * _CARRY_MASS * _CARRY_OUTPUT - 1
+
+
+def carry_fold_error(tokens):
+    """Propagate the fold error through the entire image and readout path."""
+    return (_CARRY_WRITE * (1 + 2 * _CARRY_U) ** (tokens // 16) - 1) * _CARRY_OUTPUT
 
 
 def _derive_carry(reference, cell):
-    """The carry's ``num`` and ``den`` class: `CARRY_MAGNITUDE` of each slot's operand magnitude, the cell's ``magnitudes``."""
+    """The carry's ``num`` class: `CARRY_MAGNITUDE` of each slot's operand magnitude, the cell's ``magnitudes``."""
     assert cell.magnitudes is not None, "the carry's rule reads the operand magnitudes from its cell"
     return (Clause(atol=CARRY_MAGNITUDE * cell.magnitudes.double()),)
+
+
+def _derive_carry_den(reference, cell):
+    """Include the 32-channel mass sum's fp32 path."""
+    assert cell.magnitudes is not None
+    return (Clause(atol=CARRY_DEN_MAGNITUDE * cell.magnitudes.double()),)
 
 
 def _derive_carry_state(reference, cell):
@@ -203,7 +222,7 @@ def _derive_carry_state(reference, cell):
 
 
 CARRY_NUM = Rule("carry num", clauses=(), derive=_derive_carry)
-CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry)
+CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry_den)
 CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 
 #: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, the kernel's arithmetic operation for operation, each fp32

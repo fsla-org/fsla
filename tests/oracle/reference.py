@@ -52,7 +52,7 @@ def deposit_value(v):
 
 
 def inter_reference(read_levels, write_levels, v, widths, window,
-                    state_in=None, states=False):
+                    state_in=None, states=False, absolute_image=False):
     """``(num, den, state_out)`` in fp64, canonical leaf order.
 
     ``num`` is ``[B,T,H,d_v]``, ``den`` ``[B,T,H]``, ``state_out``
@@ -75,7 +75,9 @@ def inter_reference(read_levels, write_levels, v, widths, window,
         sl = slice(t0, min(t0 + window, T))
         before.append(state)
         R = leaf_product(read_levels, widths, sl)
-        out = torch.einsum("bthn,bhnc->bthc", R, state.repeat_interleave(g, 1))
+        # For the carry error bound, take magnitudes after signed deposits cancel.
+        image = state.abs() if absolute_image else state
+        out = torch.einsum("bthn,bhnc->bthc", R, image.repeat_interleave(g, 1))
         num[:, sl] = out[..., :d_v]
         den[:, sl] = out[..., d_v]
         del R, out

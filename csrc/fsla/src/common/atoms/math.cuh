@@ -203,6 +203,35 @@ __device__ __forceinline__ uint32_t mul_bf16x2(uint32_t a, uint32_t b) {
   }
 }
 
+//: The low seven bits of each byte whose top bit is set, zero elsewhere. A generic
+//: byte permute with selectors 8..11 replicates each selected byte's sign.
+__device__ __forceinline__ uint32_t high_digit_residues(uint32_t bytes) {
+  return bytes & prmt(bytes, 0u, 0xba98u) & 0x7f7f7f7fu;
+}
+
+//: Two exact unsigned bytes as bf16. With upper byte 0x43, a low byte x encodes
+//: 128+x below 128, 2x above. Subtract 128 in the first case and x in the second.
+template <uint32_t Selector>
+__device__ __forceinline__ uint32_t digit_pair(uint32_t bytes, uint32_t residues) {
+  constexpr uint32_t kBias = 0x43u;
+  //: The first source takes a register. Keep the bias there so the selector is immediate.
+  constexpr uint32_t kSelect = Selector ^ 0x4444u;
+  const auto a = prmt(kBias, bytes, kSelect);
+  const auto b = prmt(kBias, residues, kSelect);
+  uint32_t result;
+  asm("sub.rn.bf16x2 %0, %1, %2;" : "=r"(result) : "r"(a), "r"(b));
+  return result;
+}
+
+//: Scale a pair by one half of a packed pair of rounded reader factors.
+template <int Row>
+__device__ __forceinline__ uint32_t scale_digit_pair(uint32_t bytes, uint32_t factors) {
+  const auto f = *reinterpret_cast<const __nv_bfloat162*>(&factors);
+  const auto x = *reinterpret_cast<const __nv_bfloat162*>(&bytes);
+  const auto y = __hmul2(x, Row == 0 ? __low2bfloat162(f) : __high2bfloat162(f));
+  return *reinterpret_cast<const uint32_t*>(&y);
+}
+
 //: THE STATE'S LO HALVES, PACKED. The top 16 bits of an fp32 ARE its bf16 -- see docs/guides/atoms.md
 __device__ __forceinline__ uint32_t pack_lo(float a, float b) {
   return (__float_as_uint(a) & 0xFFFFu) | (__float_as_uint(b) << 16);

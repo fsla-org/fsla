@@ -148,7 +148,11 @@ def carry_rule_cells(routes, values, state_ref, entry=None):
     state_in = None if entry is None else entry.double().abs()
     num, den, state = reference.inter_reference(read, write, values.double().abs(), routes.topology.widths, window_of(),
                                                 state_in=state_in)
-    return (Cell(magnitudes=num), Cell(magnitudes=den),
+    from tests.oracle.tolerances import carry_fold_error
+
+    image, _, _ = reference.inter_reference(read, write, values.double(), routes.topology.widths, window_of(),
+                                             state_in=entry, absolute_image=True)
+    return (Cell(magnitudes=image, upstream_atol=carry_fold_error(routes.tokens) * num), Cell(magnitudes=den),
             Cell(magnitudes=state, upstream_atol=2.0 * state_quantum(state_rounded(state_ref))))
 
 

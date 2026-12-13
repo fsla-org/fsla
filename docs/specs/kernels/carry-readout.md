@@ -44,6 +44,9 @@ in bf16.
 
 ## Why
 
+Blake (2026-12-13), on leaving the den output instruction sequence to the implementation:
+"is not something i care about, why would i".
+
 Blake (2026-11-29), asked "is it coefficients as register A, leaves on M, with values on B?": "yes"; "thats why i am
 saying we change readout to have image on B."; on the adds, "probably the first thing to try"; on the den, "\"The
 fragment sum everywhere\" is ok to start with", and (2026-12-09), on the den by a tensor step on a block of ones, "Ok to try den as

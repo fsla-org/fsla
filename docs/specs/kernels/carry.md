@@ -30,8 +30,8 @@ layouts, pipelining, branching, compiled specialization):
 <a id="launch-shape"></a>THE LAUNCH SHAPE: one CTA a multiprocessor, a CTA a (box, slice of the head's channels, batch-head: [channel share](carry-carve.md#channel-share)), its registers the multiprocessor's whole file:
 two FOLD warpgroups each holding half the box's fp32 state in its accumulators for the call; one READOUT warpgroup over
 both halves' images; a light SUPPLY of four warps. Each role's warps are one aligned group of four -- the folds' warps 0 to 7, the readout's 8 to 11, the supply's 12 to 15 -- so each sub-core, a warp's index mod 4 (warpline's `issue.placed`), holds a warp of each fold warpgroup, one of the readout and one of the supply, and the four roles share its issue and its pipes. A warpgroup's registers are set once, at
-its role's head: <a id="register-split"></a>184 a thread for each fold, 80 for the readout and 64 for the supply at either
-channel share, adjustable if needed, the folds' accumulators set aside before anything else of a fold is
+its role's head: <a id="register-split"></a>184 a thread for each fold, 96 for readout and 48 for supply at depth two,
+80 and 64 at other depths, adjustable if needed, the folds' accumulators set aside before anything else of a fold is
 written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET IS A
 PHASE'S, a thread's peak live against its role's line, the line being the split ([registers](../../rules/kernels/registers.md)): a
 FOLD holds the box's state in its accumulators for the call, and what else each role's line holds is the code's
@@ -98,13 +98,14 @@ slots, the output's adds, the tensor pipe -- read from the floor at the run's cl
 units from overlapping, never changes the design to go under it. On the H100, on
 `carry-alt-k4-256x256-T65536-s6276`, the whole carry at 260 to 280 microseconds is accepted.
 
-<a id="expansion-form"></a>THE EXPANSION is one form at every depth. A COEFFICIENT is a token's bytes on its leaf's digits times its rows'
-scales (a write row's; a read row's are left out: [scales](carry-readout.md#scales)) times the DIGITS' UNIT `255^-D` (the rows
-unit-max, a digit `1 / 255` of its row's scale, [operands](../interface/operands.md); the host forms it to the call's depth, rounded
-to fp32 once), formed in fp32 and narrowed to bf16 once, in the registers of the warp that steps it, from the bytes and scales the
-supply staged: no expanded coefficient touches shared memory. So every write coefficient, the state, its mass and the image are in the
-operands' units, the units the entry's state is loaded in, and `num` and `den` are in them over the reader factor. The arithmetic as
-built, which the oracle's rule counts, is the code's ([as built](../../guides/carry-implementation.md#expansion)).
+<a id="expansion-form"></a>THE EXPANSION uses the same arithmetic at every depth on both sides. The issuing warp forms
+the factor in fp32 from the host's fp32 digits' unit `255^-D`, the bytes on all levels except the batch level and,
+for a writer, the product of its fp32 row scales. A reader leaves out its [reader factor](../interface/operands.md#reader-factor).
+The warp rounds the factor to bf16, then multiplies it by the batch byte in packed bf16 pairs. Every byte from 0 through
+255 is exact in bf16. The product rounds to bf16 a second time. Both tensor operands for the value and mass calculations
+use the same rounded coefficient. Expansion stays in the issuing warp's registers. The entry state, fold and published
+image use the operands' units. The output planes use those units divided by the reader factor.
+See the [implementation](../../guides/carry-implementation.md#expansion).
 
 FREE AXES, answered in the kernel by measurement: how a load, a chunk of steps, a register or a pad reader's add is done; the
 reuse of a partial product of the levels a readout k-step's leaves share; whether a readout warp's adds overlap its next
@@ -115,40 +116,42 @@ by another kernel are no fallback the build may take: that is Blake's to decide.
 generic-with-depth form (a uniform switch on the depth into code computing the same thing); a D = 2 expansion apart from
 the generic one is kept only where it is meaningfully better, to justify its upkeep.
 
-<a id="oracle-rule"></a>THE ORACLE'S RULE, derived from the arithmetic as built, not measured, and ruled
-(`tests/oracle/tolerances.py`'s `CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE`). Each output, against the fp64 inter term on the
-bundle's own dequantized operands, is off by at most a share of its OPERAND MAGNITUDE: the same inter term on `|v|` and the
-entry's `|S|` (`tests/oracle/cells.py`'s `carry_rule_cells`), every weight being a nonnegative product of levels. In
-units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, at depth `D` up to 4:
+<a id="oracle-rule"></a>THE ORACLE'S RULE compares each slot with the fp64 inter term on the bundle's dequantized operands.
+The operand magnitude is the same inter term on absolute values and absolute entry state. Routing weights are
+nonnegative, so the triangle inequality bounds signed cancellation by this magnitude. The multiplicative factors below
+include cross terms. As in the tensor error model, assume normal-range arithmetic, an exact product of bf16 operands
+and at most one fp32 ulp of running magnitude lost per tensor step.
 
-- A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch
-  level's byte times its token's factor by one fused multiply-add (one rounding), the factor its scales' product (`D - 1`
-  roundings) times the digits' unit (itself rounded once: two more) times its other levels' bytes (two as an integer
-  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its batch level's byte times its FACTOR by one fused multiply-add, the factor the digits' unit times its other
-  levels' bytes (two as an integer product by one fused multiply-add, a third multiplied in): four roundings at most. Either is within
-  `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
-  factor, the comparison's fp32 product of it, `D - 1`, counted in the `20 u`). A value is bf16 and a tensor step's
-  products are exact.
-- THE FOLD: the entry loads exactly (an s24 mantissa times a power of two). A step takes 16 of a (tile, window)'s listed
-  tokens, the supply compacting 64 a slot, so an accumulator takes at most `W / 16` steps a window, `T / 16` a call; each
-  leaves it within one unit in the last place (`2^-23`, a truncation) of its running magnitude. A leaf-channel of the
-  state is within `2^-8 + 20 u + (T / 16) 2^-23` of its magnitude, and the mass (the den step's sum of the same bf16
-  coefficients, a step leaving it within one unit in the last place as a value's; at the 32-channel share their fp32 sum, four
-  adds a step and two across the row's threads) within `2^-8 + 20 u + (T / 16) 2^-23`.
-- THE IMAGE and the den plane round it to bf16 once: `2^-8`.
-- THE READOUT: the read coefficient (`2^-8 + 20 u`), then a step per 16 of a read tile's leaves and one fp32 add a tile
-  at the output line, at most `N / 16` of each over the state's `N` leaves, every box's: `(N / 16) 3 u`.
+Let `u = 2^-24` and `b = 2^-8`. At depth at most four the reference has at most eight fp32 rounds in the dequantized
+levels, two per level. Dividing by `(1-u)^8` covers their downward errors. A writer has at most three fp32 scale
+multiplies, one rounding of the digits' unit, one multiply by that unit and two more rounds for the other digits
+(the first two bytes multiply exactly as integers, then one fused operation and a possible third byte). A reader
+has the unit rounding and two other-digit rounds plus up to three rounds for restoring the reader scale. Both
+sides then round the factor and the final product. The two coefficient error multipliers are
+`W = (1+b)^2 (1+u)^7 / (1-u)^8` and `R = (1+b)^2 (1+u)^6 / (1-u)^8`. Subtract one for the relative bound,
+about `2b + b^2` plus the fp32 terms. Exact zero digits remain zero.
 
-So `num` and `den` take three bf16 roundings and their sums, `3 2^-8 + 60 u + (T / 16) 2^-23 + (N / 16) 3 u` and the
-products' second order (under `2^-14`): under `2^-6` (`CARRY_MAGNITUDE`) of their magnitudes for `T <= 2^18` tokens and
-`N <= 2^16` leaves. The exit state takes one bf16 rounding and the fold's sums, `2^-8 + 24 u + (T / 16) 2^-23`: under
-`2^-7` (`CARRY_STATE_MAGNITUDE`) of its magnitude for `T <= 2^18`. Its store rounds each leaf-channel once at the group's
-exponent from the fp32 group maximum, within the oracle state's s24 quantum `q` (the kernel's quantum is at most `2 q`
-where the maximum crosses a power of two), charged `2 q` as the decode's state is; the mass is stored fp32. The prefill
-hands back this state, so its rule's share is the same. ASSUMED, and what the device margins (`--oracle-margins`) test: a
-tensor step sums its 16 exact products and its accumulator within one unit of the fp32 result.
+- THE FOLD loads the s24 entry exactly. At most `S = 2^18 / 16` tensor steps reach a leaf-channel in a call.
+  They give `F = (1+2u)^S`. At share 32 a lane sums two pairs per step. One pair rounding, up to two additions per
+  step and two final shuffle additions give a mass multiplier `M = max(F, (1+u)^(2S+3))`.
+- THE IMAGE rounds once to bf16. The readout applies its coefficient and at most `K = 2^16 / 16` tensor steps
+  and as many fp32 output adds. Together these give `O = (1+b) R ((1+2u)(1+u))^K`.
+- THE ALLOWANCES in `tests/oracle/tolerances.py` use two magnitudes for the numerator. Let A be the operand
+  magnitude above and I the read weights applied to the absolute **signed** fp64 state at each window start.
+  For T tokens use F_T = (1+2u)^(T/16), since a leaf belongs to one write tile and the window and call are
+  multiples of 16 tokens. The fold error is bounded by (W F_T - 1) A. The readout sees at most I plus this error,
+  so `CARRY_NUM` charges O (W F_T - 1) A as upstream error and (O - 1) I for the image and readout.
+  Since I ≤ A this is at most (W F O - 1) A. The mass and state allowances multiply their operand magnitude
+  by `W M O - 1` for `CARRY_DEN` and `W M - 1` for `CARRY_STATE`. State bypasses the image. The state's cell also
+  charges the existing two s24 quanta at the oracle group's exponent for storage, including a possible exponent crossing.
+  Its fp32 mass has zero storage quantum. These are carry-only bounds for up to `2^18` tokens and `2^16` leaves.
 
 ## Why
+
+Blake (2026-12-13), on the register split: "you can choose whatever split you want, iw atn a ground up look at the kernel, the important things are the interface, data flow, warp groups, smem layout and code quality, state ownership, wgmma structuer".
+
+Blake (2026-12-13), on permitting twice-rounded coefficients: "why would i care about fp32 here? where did this ruling come
+from? how much worse overall quality to expect"; "waht should i tell codex to chagne it".
 
 Blake (2026-12-12), on the spec: "i think the core important pieces are: 1. supply: 4 warps take in the per level bits, get
 the token lists, issue the async copies for the consumer warps 2. fold: 8 warps take in the data from supply, expand in

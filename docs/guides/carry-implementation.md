@@ -40,8 +40,8 @@ shares (its tile both ways, its steps -- its listed tokens' sixteens --, whether
 placed BY ONE LOAD of its row of the warp's BLOCKS' TABLE -- where, in a slot of the block's tile, the warp's rows' lines are, the
 batch level's and each other level's, written once a call by the warp's lanes, a lane a block; the ring's places (its first slot
 and edges, a slot's size, its word's and scales' places) are the warp's for the call, so a slot derives nothing from the call's
-facts; THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's lanes, two neighbouring tokens a lane -- their
-scales, token-major, one load at depth 1 and 2 and a token a load at 3 and 4, and a byte a token a level the warp's rows share --
+facts; THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's lanes, tokens l and l + 32 in lane l -- their
+scales, token-major, one load per token, and a byte a token a level the warp's rows share --
 and put in the warp's table ([expansion](#expansion)); a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the
 warp ([batch loads](../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
 the step issued, and beside it THE DEN'S STEP, the same words on a block of ones (at the 32-channel share the rows' sums of the
@@ -69,12 +69,17 @@ leaves.
 
 ## The expansion
 
-<a id="expansion"></a>A WRITE COEFFICIENT is its row's byte on the batch level times its token's FACTOR: `2^23 +` the byte as one
-float's bits by one byte permute of the batch-loaded word, times the factor by one fused multiply-add, narrowed to bf16 a pair of
-tokens a pack -- no scalar load and no integer multiply in a step. A token's factor, for a warp's rows of a block, is its scales'
+<a id="expansion"></a>Both sides pack the fp32 factors to bf16 before multiplying by the exact batch bytes.
+For each byte x the upper byte 0x43 makes a bf16 value of 128+x for x below 128 and 2x otherwise.
+A sign-replicating permute and a mask keep the low seven bits only for bytes at least 128. Giving these
+residues the same upper byte yields 128 or x respectively. Packed subtraction gives x exactly.
+Placing the bias first in the permute keeps the selectors immediate. Fold pairs bytes 0/2 and 1/3 across
+tokens. Readout pairs 0/1 and 2/3 across digits and broadcasts the appropriate half of the factor pair.
+
+A token's factor, for a warp's rows of a block, is its scales'
 product times the digits' unit times its bytes on the levels the warp's rows share -- two multiplied as integers (under 2^16, so
 `2^23 +` them is one float's bits) and taken by one fused multiply-add, a third multiplied in as a float. THE FACTORS ARE FORMED
-ONCE A (SLOT, BLOCK) AND PASS THROUGH SHARED MEMORY: a lane forms two neighbouring tokens', so the warp's 32 lanes form the slot's 64
+ONCE A (SLOT, BLOCK) AND PASS THROUGH SHARED MEMORY: lane l forms the factors of tokens l and l + 32, so the warp's 32 lanes form the slot's 64
 in one pass, and stores them in its warp's table in the order a step's thread loads its four in one load. A factor is no
 coefficient. A thread whose rows are no leaf of its tile loads its factors from a table of zeros, so its words are zeros with no
 mask and no branch. A reader's factor is the digits' unit times its bytes on the levels other than its tile's batch level, the reader
@@ -117,8 +122,8 @@ the remainder, a ring as many as fit up to its barriers' sixteen (`kMostDepth`):
 | the barriers | the entry | every role | a full and an empty edge a slot, a posted edge a fold ring's slot, and the image's ready and read edges |
 | the image | the folds | the readout | a run a 16 leaves of the leaf budget at the channel share ([layout](#image-layout)): its den's piece in each row: 32 runs of 2,432 bytes at the 64-channel share (77,824), 64 of 1,408 at 32 (90,112), and a guard each side (a narrow read tile's steps read past its run: [readout](#readout-slot)) |
 | the image's places | a fold warp, once a call | the same warp | a table a fold warp, a block's place and its 16 accumulator rows' ([publish](#publish)): 768 bytes |
-| the readout's places | a readout warp, once a call | the same warp | a table a readout warp: a K-step's row of four words -- its place from its tile's first, and where its readers' line and its combination's factors are -- (128 rows, and four past them, which a chunk loads ahead of its count and never steps), a tile's place and first digits (64 rows of 8 bytes), and its three words of four for the call -- the tile's shape a level, its ring's places, its output's line ([readout](#readout-slot)): 2,672 bytes a warp, 10,688 |
-| the readers' factors | a readout warp | the same warp | a table a readout warp, two combinations' 16 readers' factors in fp32 ([readout](#readout-slot)): 512 bytes |
+| the readout's places | the first readout warp at setup | all four readout warps | 136 run offsets of 2 bytes, 64 tile entries of 8 bytes, shape, ring, output and call facts, 864 bytes total |
+| the readers' factors | a readout warp | the same warp | four combinations of 16 fp32 factors per warp, 1,024 bytes total |
 | the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([fold](#fold-slot)): 1,024 bytes |
@@ -133,18 +138,28 @@ two of them): the window's image waited (its ready edge), once a window; the slo
 load, its facts one value the warp shares (its count, its tile, whether it ends the window); THE TILE PLACED BY ONE LOAD of its
 row of the warp's PLACES -- where its first run is in the image, and its first digit's low bits a level -- written once a call;
 A K-STEP IS 16 LEAVES ALONG THE READ TILE'S BATCH LEVEL, a line of a reader's bytes, and every other level's digit one a
-K-step: a COMBINATION of the other levels' digits is the K-steps of the batch level's lines (one, or one a 16 digits). THE
-READERS' FACTORS, formed a PASS of two combinations by the warp's lanes, a lane a reader -- the digits' unit times its bytes on
-the other levels at the combination's digits ([expansion](#expansion)), zero at or past the slot's count (a pad the supply lists) --
-and put in the warp's table, a thread loading its two readers' in one load; the pass's K-steps in CHUNKS of four, a straight block:
-a K-step's loads -- its row of the warp's places, then by that row its readers' lines on the batch level, ONE BATCH LOAD the warp
-([batch loads](../rules/kernels/batch-loads.md)), and its pair's factors, EACH ISSUED A K-STEP AHEAD of its use: the row ahead of the
-products of the K-step before, the line and the factors behind those products and ahead of that K-step's step --, its eight products
-and four packed words, the step issued on the image's run at the K-step's place (the tile's place and the K-step's, its row's word
-and an add) and beside it THE DEN'S STEP on the run's den pieces; two K-steps in flight, their operand words two buffers; the
-chunk's stage closed (a step is never open across a rolled loop). The slot's first K-step sets the sums and the others add to them.
-The slot is released behind its last step, and its sums are added from registers
-([adds](../specs/kernels/carry-readout.md#output-adds)); the image is released (its read edge) behind the window's last slot.
+K-step: a COMBINATION of the other levels' digits is the K-steps of the batch level's lines (one, or one a 16 digits). The first four
+run offsets arrive in one 64-bit load. Each descriptor adds a 16-bit run offset to the tile base.
+
+At depth two, a single pass of eight steps has one, two or four combinations. Each combination therefore covers at
+least two whole batch lines. The other digit range is aligned to its length, so it fits one aligned four-byte word.
+A lane loads two words, one for each reader. Each quad broadcasts one word, and the eight quads access eight distinct
+banks at a stride of four banks. Shifting away the leading digits makes the selected byte index the step index shifted
+by the number of line bits. One pair of rounded factors serves two adjacent steps. The supply zero-fills the padded rows.
+This path needs neither a mask nor a shared factor exchange.
+
+Other slots form up to four combinations per pass. Each half warp forms the factors of 16 readers for one combination
+and a second combination two places later when needed. A lane loads its pair of factors together. Up to four steps
+form a chunk. Each step preloads the next matrix fragment and, on the general path, the next pair of factors. The general schedule alternates two
+A fragments. The eight-step path preloads the next pair of lines while expanding the current pair, with two
+groups of two A fragments in flight. Each pair shares a fence and commit. A wait for one group protects reuse.
+The straight eight steps drain once, and a rolled chunk drains before its back edge.
+
+The last steps overlap the two token loads, release of the slot and acquisition of the next slot's metadata when
+the window continues. The final drain frees the image for publication on the last slot. Each warp adds the sums
+directly from the accumulator fragment, with one live guard per reader surrounding its channel groups. Full spans for two live rows issue together without
+per-group guards. For the den in slice zero, lane zero of each quad adds the first row and lane one takes
+the second row from lane zero with a shuffle. The two remaining lanes issue no scalar reduction. No previous slot's sums survive the loop edge.
 
 A NARROW TILE -- under 16 digits of its batch level -- is the same form: its line's bytes outside the tile are a neighbouring
 tile's, so each thread masks its loaded words to the tile's bytes, its mask formed a slot (an AND a word a K-step), and the
@@ -154,8 +169,8 @@ zeroed at the CTA's start, with a guard each side).
 ## The steps
 
 <a id="steps"></a>A FOLD STEP is the tile's 64 leaves (M) by `d_v` channels (N) by 16 tokens (K), and its den step the same 64 leaves
-by 8 columns; a READOUT STEP is 64 readers (M) by the image's channels (N) by 16 leaves (K), and its den step the run's den pieces.
-No carry step is wider than 64 columns, the widest the tensor atoms build (`csrc/fsla/src/common/atoms/tensor.cuh`).
+by 8 columns; a READOUT STEP is 64 readers by 16 leaves with the channels
+and eight den columns together on N, 72 or 40 columns.
 
 ## The supply
 

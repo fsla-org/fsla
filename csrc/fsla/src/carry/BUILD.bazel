@@ -54,13 +54,15 @@ tree_part(
 #: The port is the readout's: one step a K-step, its 72- or 40-column B (the image's run with its den's piece) and its warps' row, line
 #: and factor loads, and the slot's last chunk's step, a straight region with the next slot's head, carries that head's loads (its
 #: ring's row, its word, its tile's place and shape, its tokens), once a slot, which the count charges to the one step
+#: At depth two the straight block's first region includes the two packed digit words, the next
+#: four runs and four matrix loads. warpline charges 6144 bytes plus B there, including the next pair.
 _STEP_BOUNDS = [
     ({"levels": [1], "share": [32]}, 4800, 281),
     ({"levels": [1], "share": [64]}, 4864, 232),
-    ({"levels": [2], "share": [32]}, 5248, 307),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 4864, 257),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 4864, 272),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 4864, 279),
+    ({"levels": [2], "share": [32]}, 7424, 307),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 257),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 272),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 279),
     ({"levels": [3], "share": [32]}, 6080, 331),
     ({"levels": [3], "share": [64]}, 4864, 279),
     ({"levels": [4], "share": [32]}, 6144, 363),
@@ -117,8 +119,8 @@ kernel_checks(
             66,
             "a slot's wait on its full edge and, a block of the fold's accumulators, one forward branch the warp shares on the slot's " +
             "tile (the tile's blocks are stepped, the others passed) and one behind each of its first three steps on the slot's " +
-            "count (a step past the slot's tokens is not issued), and each of the readout's two alternating accumulator slots' chunk " +
-            "loops the same, with the previous slot's paced global-reduction half guards ahead of the chunk's steps: no branch " +
+            "count (a step past the slot's tokens is not issued), and the readout's variable-length chunk " +
+            "loop the same: no branch " +
             "between a step's expansion and its step",
             where = {"share": [64], "stamp": [0], "state": [1]},
         ),
@@ -157,53 +159,17 @@ kernel_checks(
         ),
     ] + [
         allow(
-            "step_global",
-            34,
-            "the readout's two alternating accumulator slots pace the previous slot's unpredicated global reductions across " +
-            "the current slot's first two chunks ahead of its tensor steps so global reductions drain concurrently with tensor steps " +
-            "(docs/specs/kernels/carry-readout.md)",
-            where = {"share": [64], "state": [1]},
-        ),
-        allow(
-            "step_global",
-            18,
-            "the same at the 32-channel share: half as many value channel groups a slot",
-            where = {"share": [32], "state": [1]},
-        ),
-        allow(
-            "stack_memory",
-            16,
-            "the supply ring's listing words, held across its loop past its 32 registers at depth 3 and 4",
-            where = {"levels": [3, 4], "share": [64], "state": [1]},
-        ),
-        allow("register_spill", 1, "the same", where = {"levels": [3, 4], "share": [64], "state": [1]}),
-        allow(
-            "stack_memory",
-            8,
-            "the supply ring's two listing words, held across its loop past its 32 registers in the detail-stamped arms",
-            where = {"levels": [2], "share": [64], "stamp": [2]},
-        ),
-        allow("register_spill", 1, "the same", where = {"levels": [2], "share": [64], "stamp": [2]}),
-        allow(
-            "stack_memory",
-            8,
-            "the same in the stateful coarse-stamped arm",
-            where = {"levels": [2], "share": [64], "stamp": [1], "state": [1]},
-        ),
-        allow("register_spill", 1, "the same", where = {"levels": [2], "share": [64], "stamp": [1], "state": [1]}),
-        allow(
             "loop_convergence",
-            68,
-            "the readout's adds of the slot before, under the slot's steps: a reduction predicated on its reader's lane compiles to " +
-            "a branch and a join, one a reduction (docs/specs/kernels/carry-readout.md#output-adds): a den and two readers' eight " +
-            "pairs, in two halves each issued from one place in the chunk loop and once at the window's end",
-            where = {"share": [64], "state": [1]},
+            6,
+            "one live guard per reader around its entire vector span and one for the den, each a branch and join",
+            where = {"state": [1]},
         ),
         allow(
-            "loop_convergence",
-            36,
-            "the same at the 32-channel share: two readers' four pairs",
-            where = {"share": [32], "state": [1]},
+            "store_unfenced",
+            5,
+            "the same four plain shared handoffs as other depths plus the straight block's empty arrival after the " +
+            "readout setup tables. No tensor operation reads the tables or the slot after release",
+            where = {"levels": [2], "state": [1]},
         ),
         allow(
             "store_unfenced",
@@ -212,7 +178,7 @@ kernel_checks(
             "and a fold warp's table of its slot's tokens' factors, its own stores read back by its own loads before the slot's " +
             "release, and a readout warp's table of its readers' factors on its slot loop and its " +
             "window-end image release the same: no tensor step reads any of them",
-            where = {"state": [1]},
+            where = {"levels": [1, 3, 4], "state": [1]},
         ),
     ] + [
         #: A FOLD STEP'S BOUNDS (docs/rules/kernels/batch-loads.md), the design's counts as built: the bytes a step moves at the shared
