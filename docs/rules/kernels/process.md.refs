@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "3ddade8a069f", "reviewed": true, "sha256": "", "target": "docs/guides/carry-implementation.md"}
 {"pinned_at": "4ff8e6981bf5", "reviewed": true, "sha256": "0992766fef63325c", "target": "docs/guides/ilp.md#a-loop-a-level"}
 {"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "af8c32e330742e8b", "target": "docs/guides/ilp.md#do-and-dont"}
 {"pinned_at": "4ff8e6981bf5", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/development-order.md"}

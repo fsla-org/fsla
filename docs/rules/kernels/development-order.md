@@ -6,7 +6,7 @@ applies-to:
 enforced-by: review: the order is read from the change's history
 guide: docs/guides/components.md
 ---
-A stub has the real signature, shared-memory tenants and edges and does the cheapest correct-shaped thing. A component is implemented in its DAG form from its first line, its graph and its registers stated in its spec before code ([process](process.md#the-dag-first)). A design verdict is never drawn from a build whose components are not at their floors.
+A stub has the real signature, shared-memory tenants and edges and does the cheapest correct-shaped thing. A component is implemented in its DAG form from its first line, its graph and its registers worked out before code and kept in its implementation guide or its code ([process](process.md#the-dag-first)); its spec states roles, edges and contracts, not the schedule. A design verdict is never drawn from a build whose components are not at their floors.
 
 ## Good
 

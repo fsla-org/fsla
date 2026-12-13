@@ -23,7 +23,8 @@ written): on an asynchronous copy the count is the global lines the copy touches
 1. EVERY SHARED BUFFER HAS AN ACCESS TABLE BEFORE CODE: each instruction that touches it (loads, matrix loads, atomics, a
    copy's stores) by lanes, addresses and banks. Its layout (pitch, swizzle) is chosen to satisfy all its readers and
    writers, and states the instruction shapes it is conflict-free for. A new access shape on an existing layout gets its
-   own placement rule or layout, never an assumption. The table belongs to the kernel's spec.
+   own placement rule or layout, never an assumption. The table is stated with the layout, in the kernel's spec or the guide
+   that holds its implementation (the carry's: [carry-implementation](carry-implementation.md#image-layout)).
 2. WHEN THE DATA PICKS ADDRESSES, a producer's format carries conflict-freedom only where the composed consumer earns it:
    slots can be placed so each instruction's set is conflict-free (a slot's residue its row's bank group), but such a
    constraint enters a producer's output only after the consumer is timed with and without it, against the producer's

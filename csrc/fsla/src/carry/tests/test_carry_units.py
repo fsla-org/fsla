@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE CARRY'S UNITS, on the host (docs/specs/kernels/carry.md#expansion-form): a coefficient as the kernel forms it -- its
+"""THE CARRY'S UNITS, on the host (docs/guides/carry-implementation.md#expansion): a coefficient as the kernel forms it -- its
 bytes' integer pairs, the token's factor (its scales' product times the digits' unit the host forms), one fused
 multiply-add, the second pair multiplied in, narrowed to bf16 -- is the oracle's product of dequantized levels
 (`tests/oracle/reference.py`'s leaf product) within a coefficient's share of the carry's rule, a reader's over its

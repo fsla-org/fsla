@@ -2,7 +2,7 @@
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "a41e471cfed19506", "target": "csrc/fsla/src/common/plan/prefill_arms.h::stamp_levels"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "csrc/fsla/trace_api.cpp"}
 {"pinned_at": "fd690360b278", "reviewed": true, "sha256": "ce02f458df96be64", "target": "docs/guides/build-graph.md#two-libraries"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "6932273fdb967684", "target": "docs/specs/kernels/carry.md#the-stamps"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "ab96967d6d8b3403", "target": "docs/specs/kernels/carry.md#the-stamps"}
 {"pinned_at": "5cc1cfa1e73a", "reviewed": true, "sha256": "99341cf33ec4ad9d", "target": "measure/provider.py::_bind_scratch"}
 {"pinned_at": "5cc1cfa1e73a", "reviewed": true, "sha256": "97de011f43dffd22", "target": "measure/provider.py::_stamped"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "7025d78923a803d3", "target": "measure/provider.py::timed"}

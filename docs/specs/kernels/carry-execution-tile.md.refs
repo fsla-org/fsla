@@ -1,2 +1,4 @@
 {"python": "3.11"}
-{"pinned_at": "fd690360b278", "reviewed": true, "sha256": "cb8fe569ba51fab4", "target": "docs/specs/kernels/carry.md#fold-rows"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "480a916c99a16a53", "target": "docs/guides/carry-implementation.md#fold-rows"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "396c4494b5239a78", "target": "docs/guides/carry-implementation.md#steps"}
+{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/mma.md"}
