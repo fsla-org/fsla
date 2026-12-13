@@ -30,9 +30,10 @@ layouts, pipelining, branching, compiled specialization):
 <a id="launch-shape"></a>THE LAUNCH SHAPE: one CTA a multiprocessor, a CTA a (box, slice of the head's channels, batch-head: [channel share](carry-carve.md#channel-share)), its registers the multiprocessor's whole file:
 two FOLD warpgroups each holding half the box's fp32 state in its accumulators for the call; one READOUT warpgroup over
 both halves' images; a light SUPPLY of four warps. Each role's warps are one aligned group of four -- the folds' warps 0 to 7, the readout's 8 to 11, the supply's 12 to 15 -- so each sub-core, a warp's index mod 4 (warpline's `issue.placed`), holds a warp of each fold warpgroup, one of the readout and one of the supply, and the four roles share its issue and its pipes. A warpgroup's registers are set once, at
-its role's head: <a id="register-split"></a>184 a thread for each fold, 96 for readout and 48 for supply at depth two,
-80 and 64 at other depths, adjustable if needed, the folds' accumulators set aside before anything else of a fold is
-written, so that every other component is built against what is left. <a id="register-budget"></a>THE REGISTER BUDGET IS A
+its role's head: <a id="register-split"></a>registers per thread (each fold / readout / supply) are
+184 / 96 / 48 at share 64 and 200 / 72 / 40 at share 32 for depth two. At other depths they are
+184 / 80 / 64 and 200 / 64 / 48 respectively. Reserve the folds' accumulators first and adjust the split
+within the remaining budget. <a id="register-budget"></a>THE REGISTER BUDGET IS A
 PHASE'S, a thread's peak live against its role's line, the line being the split ([registers](../../rules/kernels/registers.md)): a
 FOLD holds the box's state in its accumulators for the call, and what else each role's line holds is the code's
 ([as built](../../guides/carry-implementation.md#registers)). Where a call has more CTAs than the card has multiprocessors they run in waves, the carve pricing the
@@ -132,8 +133,7 @@ sides then round the factor and the final product. The two coefficient error mul
 about `2b + b^2` plus the fp32 terms. Exact zero digits remain zero.
 
 - THE FOLD loads the s24 entry exactly. At most `S = 2^18 / 16` tensor steps reach a leaf-channel in a call.
-  They give `F = (1+2u)^S`. At share 32 a lane sums two pairs per step. One pair rounding, up to two additions per
-  step and two final shuffle additions give a mass multiplier `M = max(F, (1+u)^(2S+3))`.
+  They give `F = (1+2u)^S`. The same bound covers mass at both shares.
 - THE IMAGE rounds once to bf16. The readout applies its coefficient and at most `K = 2^16 / 16` tensor steps
   and as many fp32 output adds. Together these give `O = (1+b) R ((1+2u)(1+u))^K`.
 - THE ALLOWANCES in `tests/oracle/tolerances.py` use two magnitudes for the numerator. Let A be the operand
@@ -142,7 +142,7 @@ about `2b + b^2` plus the fp32 terms. Exact zero digits remain zero.
   multiples of 16 tokens. The fold error is bounded by (W F_T - 1) A. The readout sees at most I plus this error,
   so `CARRY_NUM` charges O (W F_T - 1) A as upstream error and (O - 1) I for the image and readout.
   Since I ≤ A this is at most (W F O - 1) A. The mass and state allowances multiply their operand magnitude
-  by `W M O - 1` for `CARRY_DEN` and `W M - 1` for `CARRY_STATE`. State bypasses the image. The state's cell also
+  by `W F O - 1` for `CARRY_DEN` and `W F - 1` for `CARRY_STATE`. State bypasses the image. The state's cell also
   charges the existing two s24 quanta at the oracle group's exponent for storage, including a possible exponent crossing.
   Its fp32 mass has zero storage quantum. These are carry-only bounds for up to `2^18` tokens and `2^16` leaves.
 

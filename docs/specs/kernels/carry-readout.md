@@ -21,9 +21,9 @@ carves differ or are equal; the image is never ringed (a snapshot at the window'
 not: the readout's sums leave the reader factor out ([operands](../interface/operands.md#reader-factor)), a read
 coefficient being its bytes times the digits' unit alone; the supply copies no read scale. The per-token scale is never moved onto the values: the supply lays them tensor-ready and the step reads them as they
 land, where a scale on them would cost a shared-memory round trip. <a id="den"></a>THE DEN, the state's mass and the readers' sums of it, sums the
-same bf16-rounded coefficients the value steps use, in fp32: at the 64-channel share by a tensor step on a constant block of ones
-beside each value step, at the 32-channel share by each fold thread's sum of its A fragment's coefficients; either is one form at every
-depth. THE DEN REACHES THE READOUT IN THE IMAGE: a row's last piece is its den, bf16, published with the row
+same bf16-rounded coefficients the value steps use. At both shares and every depth the fold appends eight
+columns of ones to its operand, accumulating mass in fp32 in the last eight columns of the 40- or 72-column step.
+THE DEN REACHES THE READOUT IN THE IMAGE: a row's last piece is its den, bf16, published with the row
 ([layout](carry.md#image-layout)), and the readout steps it beside the row's channels. A head in slices loads and stores it in slice 0 alone
 ([channel share](carry-carve.md#channel-share)).
 
@@ -43,6 +43,8 @@ is fp32, and the intra adds into the same plane. The adds leave the multiprocess
 in bf16.
 
 ## Why
+
+Blake (2026-12-13), on a tensor den at both shares: "that smy preference too". On the fold: "its ok to fuse fold as well".
 
 Blake (2026-12-13), on leaving the den output instruction sequence to the implementation:
 "is not something i care about, why would i".

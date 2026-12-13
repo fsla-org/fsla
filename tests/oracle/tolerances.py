@@ -151,7 +151,7 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: THE COMPOSED PREFILL'S READOUT AND STATE (the op's oracle pair, hardware/kernels/prefill/tests/oracle_pair.py), each against
 #: the fp64 recurrence on the bundle's own dequantized operands, DERIVED, not measured, and RULED (Blake, 2026-12-02: these
 #: values). Every pair's weight is a nonnegative product of its levels, so each sum is off by at most a share of its OPERAND
-#: MAGNITUDE, the same sum on the values' magnitudes. The carry's path rounds three times to bf16 (the write coefficient's
+#: MAGNITUDE, the same sum on the values' magnitudes. The original prefill derivation assumed three bf16 rounds (the write coefficient's
 #: expansion, the published image of the state, the read coefficient's expansion: `U_BF16` of a term or of a leaf's `|S|`,
 #: which is at most its terms' magnitude) and sums in fp32 (the fold over the windows, the readout over a box, the CTAs'
 #: reductions: under 2^-12 of the magnitude at 64K tokens); the intra's is under `INTRA_MAGNITUDE`. So `num` and `den` are each
@@ -163,6 +163,8 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: the chained call's readout adds the entry state's store rounding read through each reader's leaf weights
 #: (`fixtures.entry_rounding`). The device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`)
 #: record the worst error a rule allows; they are owed.
+#: These prefill thresholds remain independent acceptance criteria. The twice-rounded
+#: carry path below needs its own bound and does not inherit the three-round proof.
 PREFILL_MAGNITUDE = 2.0 ** -6
 PREFILL_STATE_MAGNITUDE = 2.0 ** -7
 
@@ -191,11 +193,10 @@ _CARRY_READ_STEPS = (1 << 16) // 16
 _CARRY_WRITE = (1 + U_BF16) ** 2 * (1 + _CARRY_U) ** 7 / (1 - _CARRY_U) ** 8
 _CARRY_READ = (1 + U_BF16) ** 2 * (1 + _CARRY_U) ** 6 / (1 - _CARRY_U) ** 8
 _CARRY_FOLD = (1 + 2 * _CARRY_U) ** _CARRY_FOLD_STEPS
-_CARRY_MASS = max(_CARRY_FOLD, (1 + _CARRY_U) ** (2 * _CARRY_FOLD_STEPS + 3))
 _CARRY_OUTPUT = (1 + U_BF16) * _CARRY_READ * ((1 + 2 * _CARRY_U) * (1 + _CARRY_U)) ** _CARRY_READ_STEPS
-CARRY_STATE_MAGNITUDE = _CARRY_WRITE * _CARRY_MASS - 1
+CARRY_STATE_MAGNITUDE = _CARRY_WRITE * _CARRY_FOLD - 1
 CARRY_MAGNITUDE = _CARRY_OUTPUT - 1
-CARRY_DEN_MAGNITUDE = _CARRY_WRITE * _CARRY_MASS * _CARRY_OUTPUT - 1
+CARRY_DEN_MAGNITUDE = _CARRY_WRITE * _CARRY_FOLD * _CARRY_OUTPUT - 1
 
 
 def carry_fold_error(tokens):
@@ -210,7 +211,7 @@ def _derive_carry(reference, cell):
 
 
 def _derive_carry_den(reference, cell):
-    """Include the 32-channel mass sum's fp32 path."""
+    """Mass has nonnegative deposits, so its two magnitudes coincide."""
     assert cell.magnitudes is not None
     return (Clause(atol=CARRY_DEN_MAGNITUDE * cell.magnitudes.double()),)
 

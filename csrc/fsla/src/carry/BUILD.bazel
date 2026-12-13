@@ -56,17 +56,19 @@ tree_part(
 #: ring's row, its word, its tile's place and shape, its tokens), once a slot, which the count charges to the one step
 #: At depth two the straight block's first region includes the two packed digit words, the next
 #: four runs and four matrix loads. warpline charges 6144 bytes plus B there, including the next pair.
+#: Fusion removes a tensor instruction from each wide fold pair. Density counts all
+#: instructions per remaining tensor instruction. The fused B includes 256 bytes of ones.
 _STEP_BOUNDS = [
     ({"levels": [1], "share": [32]}, 4800, 281),
-    ({"levels": [1], "share": [64]}, 4864, 232),
+    ({"levels": [1], "share": [64]}, 4896, 394),
     ({"levels": [2], "share": [32]}, 7424, 307),
-    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 257),
-    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 272),
-    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 279),
+    ({"levels": [2], "share": [64], "stamp": [0]}, 8448, 316),
+    ({"levels": [2], "share": [64], "stamp": [1]}, 8448, 353),
+    ({"levels": [2], "share": [64], "stamp": [2]}, 8448, 357),
     ({"levels": [3], "share": [32]}, 6080, 331),
-    ({"levels": [3], "share": [64]}, 4864, 279),
+    ({"levels": [3], "share": [64]}, 5024, 463),
     ({"levels": [4], "share": [32]}, 6144, 363),
-    ({"levels": [4], "share": [64]}, 4864, 306),
+    ({"levels": [4], "share": [64]}, 5040, 501),
 ]
 
 #: THE CARRY'S CHECKS (bazel/checks.bzl): `:check`, its compiled arms against what it may keep, `:check.txt` the summary, `:lint`

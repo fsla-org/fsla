@@ -9,13 +9,11 @@ change to any of it that keeps the specs is a change to the code and to this pag
 
 ## Registers
 
-<a id="registers"></a>THE LINES, a thread's registers a role (the split, [launch shape](../specs/kernels/carry.md#register-split)): the
-same at both channel shares, since at 32 channels the readout's sums are half as many and a fold's den's twice, its blocks', and the
-readout's line is its set-up's and its factors' at three and four levels. A phase's peak live is held against its role's line
+<a id="registers"></a>THE LINES, a thread's registers a role (the split, [launch shape](../specs/kernels/carry.md#register-split)): the fold keeps
+128 value accumulators and four mass accumulators per block. A phase's peak live is held against its role's line
 ([registers](registers.md)):
 
-- A FOLD holds the box's state for the call (128 accumulators, and the den's: its step's 4 a block at the 64-channel share, 16,
-  and a row's sum's 2 a block at 32, 16), two A fragments (8), its own places for the call (4: its line of a step's batch load,
+- A FOLD holds the box's state for the call (144 registers at share 64, 160 at share 32), two A fragments (8), its own places for the call (4: its line of a step's batch load,
   its two tokens' lines, where it puts their factors and where it loads its step's four), its two rows' leaf bits (2), the slot's
   control (about 12) and the expansion's temporaries. Its ENTRY loads and its EXIT stores A LEAF ROW A BLOCK OF ITS OWN -- a
   thread's own fragment of the row straight between the state's plane and its accumulators, a loop of one trip the compiler
@@ -44,8 +42,7 @@ facts; THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's la
 scales, token-major, one load per token, and a byte a token a level the warp's rows share --
 and put in the warp's table ([expansion](#expansion)); a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the
 warp ([batch loads](../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
-the step issued, and beside it THE DEN'S STEP, the same words on a block of ones (at the 32-channel share the rows' sums of the
-step's rounded words, under the step: [den](#den)); the block's stage closed (a step left open across the blocks' branches or the
+the fused step issued ([den](#den)); the block's stage closed (a step left open across the blocks' branches or the
 slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
 issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
 loads' registers are not the fold's to hold at its line. A short step is padded on the coefficient side, a zero byte, never by
@@ -86,13 +83,9 @@ mask and no branch. A reader's factor is the digits' unit times its bytes on the
 factor left out ([scales](../specs/kernels/carry-readout.md#scales)). This is the arithmetic the oracle's rule counts
 ([oracle's rule](../specs/kernels/carry.md#oracle-rule)): a change to it re-derives the rule.
 
-<a id="den"></a>THE DEN AS BUILT: at the 64-channel share a tensor step beside each value step, 64 leaves by 8 columns by 16 tokens,
-the same A words on a constant block of ones in shared memory: four accumulators a block a thread, a row's den its first column. At
-the 32-channel share, whose eight blocks' sixteen more accumulators pass the fold's register line (the assembler serializes the
-steps), each fold thread sums its A fragment's bf16-rounded coefficients, reduced across the threads sharing a row. A row's den
-piece in the image is the den step's 8 columns: the den step's accumulators stored as they are at the 64-channel share (a row's den
-its first column, the other columns the step's sums without the entry's mass, which no reader takes), at 32 a row's sum of its four
-lanes' in every column.
+<a id="den"></a>THE DEN uses the last eight columns of each fold step. Every write slot has an immutable
+plane of bf16 ones after its value planes. Only the first column receives the entry mass. Each lane publishes
+all four mass registers into the image, and only the first column contributes to the output and exit mass.
 
 ## The image
 
@@ -128,7 +121,7 @@ the remainder, a ring as many as fit up to its barriers' sixteen (`kMostDepth`):
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([fold](#fold-slot)): 1,024 bytes |
 | the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](registers.md)): 288 bytes a warp, 2,304 |
-| the den's ones | the entry | the folds' den steps | a block of bf16 ones, the den step's B ([den](#den)): 512 bytes |
+| the den's ones | the entry | both folds | 64 lines of bf16 ones in each write slot, 1,024 bytes |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- fixed by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane ([the list's stores](#list-stores)) |
 
 ## The readout
@@ -168,9 +161,8 @@ zeroed at the CTA's start, with a guard each side).
 
 ## The steps
 
-<a id="steps"></a>A FOLD STEP is the tile's 64 leaves (M) by `d_v` channels (N) by 16 tokens (K), and its den step the same 64 leaves
-by 8 columns; a READOUT STEP is 64 readers by 16 leaves with the channels
-and eight den columns together on N, 72 or 40 columns.
+<a id="steps"></a>A FOLD STEP uses 64 leaves by 16 tokens, a READOUT STEP 64 readers by 16 leaves.
+Both put the channels and eight den columns together on N, 72 or 40 columns.
 
 ## The supply
 
@@ -193,9 +185,10 @@ the open tile's last, and at the window's end every region.
 trip four tokens of each of the batch's units, so at worst 16 lanes meet on a bank. A lane with no token left in a trip stores to its
 own dead place in the token list, a word a lane, so no list store is predicated: a predicated store compiles to a branch and a join.
 
-<a id="value-lines"></a>THE VALUE LINES: a lane a 16-byte piece (8 lanes a line at a 64-channel share, 4 at 32); a line lands whole, a
-row of the slot in the order the step's swizzle reads (128-byte at 64 channels, 64-byte at 32: a piece turns by its row's address, so
-a write slot is whole 8-row groups of its value lines and the slots start on one).
+<a id="value-lines"></a>THE VALUE LINES land directly in the unswizzled tensor operand. Each lane copies eight
+adjacent channels. Each piece occupies 64 token lines with one padding line at share 64 or two at share 32.
+The resulting strides 65 and 66 spread the eight lanes in each 128-byte transaction over eight bank groups.
+The descriptor advances eight lines between token halves and one piece stride between channel groups.
 
 ## The work function
 

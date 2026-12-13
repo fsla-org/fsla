@@ -137,10 +137,9 @@ def prefill_readout_cell(routes, values, y_ref, entry=None, upstream=0.0):
 
 
 def carry_rule_cells(routes, values, state_ref, entry=None):
-    """THE CARRY'S CELLS ``(num, den, state)`` (`tolerances.CARRY_NUM`, `CARRY_DEN`, `CARRY_STATE`): each one's
-    ``magnitudes`` the inter term on the values' magnitudes ``|v|`` and ``|entry|`` -- every weight is nonnegative, so
-    this is each output's OPERAND MAGNITUDE -- and the state's ``upstream_atol`` the store's rounding, twice the s24
-    quantum of the oracle's state ``state_ref`` (:func:`state_quantum`)."""
+    """THE CARRY'S CELLS ``(num, den, state)`` (`tolerances.CARRY_NUM`, `CARRY_DEN`, `CARRY_STATE`): the numerator
+    charges fold error on absolute deposits as upstream error, then image and readout error on the absolute signed
+    state. Mass and exit state use absolute deposits and entry. The state also charges twice the s24 quantum."""
     from fsla.ops.window import window_of
 
     read, write = routes.dequantized()

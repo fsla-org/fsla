@@ -3,7 +3,7 @@
 """THE CARRY'S SUPPLY (csrc/fsla/src/carry/carry_kernel.cuh, docs/specs/kernels/carry-supply.md), on a card: every slot each
 ring's first consumer takes, as the stub consumers record it, against the call's own operands, exactly -- a (tile, window)'s
 list is the AND of its side's masks over the tile's digits (a dense level-side every token), compacted in token order, 64
-listed tokens a slot; a slot holds its tokens' value lines (the write side's, a row's 16-byte pieces swizzled), routing lines
+listed tokens a slot; a slot holds its tokens' value lines (the write side's, one plane per 8 channels), routing lines
 and scales, written for its count's whole steps of 16 tokens (a place past the count in its last step zero bytes, a place
 past that step not written: no step reads it); its word is its count, its tile and whether it ends its tile and its window;
 its tokens' indices are its region of the ring's token list (a stub records them behind the slot); a tile with no live token
@@ -100,12 +100,12 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         for level in reversed(range(levels)):
             stride[level], tiles = tiles, tiles * count[level]
         lines = sum(max(1, tile[level] // LINE) for level in range(levels))
-        routing_at = SLOT * dv * 2 if side == 1 else 0
+        routing_at = SLOT * dv * 2 + (SLOT + 8) * LINE if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
         #: a write slot's scales are token-major, a token's place a power of two (carry_kernel.cuh's `kScaleStride`)
         word_at = scales_at + (SLOT * _scale_stride(levels) if side == 1 else 0)
-        #: whole 128-byte lines; a write slot whole 8-row groups of its value lines (the step's operand)
-        grain = 8 * dv * 2 if side == 1 else 128
+        #: whole 128-byte lines
+        grain = 128
         slot_bytes = -(-(word_at + 128) // grain) * grain
         #: a stub's record of a slot: the slot, then its tokens' indices (2 bytes each) from the ring's token list
         sides[side] = dict(tile=tile, first=[start[level] // tile[level] for level in range(levels)], count=count,
@@ -147,14 +147,15 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
     s = sides[side]
     slot = torch.zeros(s["record_bytes"], dtype=torch.uint8)
     pieces = dv * 2 // LINE
+    if side == 1:
+        slot[s["routing_at"] - SLOT * LINE:s["routing_at"]].view(torch.bfloat16).fill_(1)
     for i, entry in enumerate(listed):
         g, token = divmod(entry, W)
         t = window * W + token
         if side == 1:
             line = planes["values"][0, t, 0].contiguous().view(torch.uint8).view(pieces, LINE)
             for p in range(pieces):
-                #: a row's pieces turn by its address's bits 7 on: its index at 128-byte rows, half its index at 64
-                at = i * dv * 2 + (p ^ ((i * dv * 2 >> 7) % pieces)) * LINE
+                at = (p * (SLOT + 8 // pieces) + i) * LINE
                 slot[at:at + LINE] = line[p]
         plane = 0
         for level in range(levels):
@@ -183,7 +184,11 @@ def _written(sides, side, count, dv, levels):
     written = torch.zeros(s["record_bytes"], dtype=torch.bool)
     stepped = -(-count // 16) * 16
     if side == 1:
-        written[:stepped * dv * 2] = True
+        pieces = dv * 2 // LINE
+        for p in range(pieces):
+            at = p * (SLOT + 8 // pieces) * LINE
+            written[at:at + stepped * LINE] = True
+        written[s["routing_at"] - SLOT * LINE:s["routing_at"]] = True
     for plane in range(s["lines"]):
         at = s["routing_at"] + plane * SLOT * LINE
         written[at:at + stepped * LINE] = True
