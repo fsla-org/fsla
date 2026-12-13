@@ -73,6 +73,13 @@ __device__ __forceinline__ uint32_t lanes_below() {
   return m;
 }
 
+//: THIS LANE'S INDEX IN ITS WARP, read at this use from the hardware's own register so no register carries it across a loop
+__device__ __forceinline__ int lane_here() {
+  uint32_t id;
+  asm volatile("mov.u32 %0, %%laneid;" : "=r"(id));
+  return static_cast<int>(id);
+}
+
 //: THE TWO READINGS OF A VOTE. -- see docs/guides/atoms.md
 __device__ __forceinline__ int bit_count(uint32_t x) { return __popc(x); }
 

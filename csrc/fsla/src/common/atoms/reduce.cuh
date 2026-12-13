@@ -35,20 +35,38 @@ __device__ __forceinline__ void red_global_add_f32_if(float* p, float v, bool li
       : "memory");
 }
 
-//: TWO ADJACENT fp32 GLOBAL REDUCTIONS IN ONE -- see docs/guides/atoms.md
+//: TWO ADJACENT fp32 GLOBAL REDUCTIONS IN ONE, at optional compile-time byte offset `BYTES` -- see docs/guides/atoms.md
+template <int BYTES = 0>
 __device__ __forceinline__ void red_global_add_v2_f32(float* p, float x, float y) {
-  asm volatile("red.global.add.v2.f32 [%0], {%1, %2};\n" ::"l"(__cvta_generic_to_global(p)), "f"(x),
-               "f"(y)
-               : "memory");
+  if constexpr (BYTES == 0) {
+    asm volatile("red.global.add.v2.f32 [%0], {%1, %2};\n"
+                 :
+                 : "l"(__cvta_generic_to_global(p)), "f"(x), "f"(y)
+                 : "memory");
+  } else {
+    asm volatile("red.global.add.v2.f32 [%0 + %3], {%1, %2};\n"
+                 :
+                 : "l"(__cvta_generic_to_global(p)), "f"(x), "f"(y), "n"(BYTES)
+                 : "memory");
+  }
 }
 
 //: THE SAME PAIR PREDICATED on `live`: one `@p RED`, never a branch around it -- see docs/guides/atoms.md
+template <int BYTES = 0>
 __device__ __forceinline__ void red_global_add_v2_f32_if(float* p, float x, float y, bool live) {
-  asm volatile(
-      "{\n.reg .pred p;\nsetp.ne.b32 p, %3, 0;\n@p red.global.add.v2.f32 [%0], {%1, %2};\n}\n" ::
-          "l"(__cvta_generic_to_global(p)),
-      "f"(x), "f"(y), "r"(static_cast<int>(live))
-      : "memory");
+  if constexpr (BYTES == 0) {
+    asm volatile(
+        "{\n.reg .pred p;\nsetp.ne.b32 p, %3, 0;\n@p red.global.add.v2.f32 [%0], {%1, %2};\n}\n"
+        :
+        : "l"(__cvta_generic_to_global(p)), "f"(x), "f"(y), "r"(static_cast<int>(live))
+        : "memory");
+  } else {
+    asm volatile(
+        "{\n.reg .pred p;\nsetp.ne.b32 p, %3, 0;\n@p red.global.add.v2.f32 [%0 + %4], {%1, %2};\n}\n"
+        :
+        : "l"(__cvta_generic_to_global(p)), "f"(x), "f"(y), "r"(static_cast<int>(live)), "n"(BYTES)
+        : "memory");
+  }
 }
 
 //: A COUNTER'S TAKE BY A WARP'S LEAD, every lane adding -- see docs/guides/atoms.md

@@ -67,6 +67,32 @@ __device__ __forceinline__ const void* gather_ptr(const void* base, uint32_t off
   return p;
 }
 
+//: THE SAME, FORMED WHERE IT IS WRITTEN, keeping each copy's 64-bit source in its own register pair -- see docs/guides/ilp.md#held-operands
+__device__ __forceinline__ const void* gather_ptr_here(const void* base, uint32_t off) {
+  const void* p;
+  asm volatile("{ .reg .u64 t; cvt.u64.u32 t, %2; add.u64 %0, %1, t; }"
+               : "=l"(p)
+               : "l"(base), "r"(off));
+  __builtin_assume(__isGlobal(p));
+  return p;
+}
+
+//: A STAGE'S CURRENT AND NEXT OPERANDS HELD LIVE TOGETHER, so a stage-ahead load stays above the current stage's arithmetic
+__device__ __forceinline__ void stage_apart(uint2& cur, uint2& next) {
+  asm volatile("" : "+r"(cur.x), "+r"(cur.y), "+r"(next.x), "+r"(next.y));
+}
+
+__device__ __forceinline__ void stage_apart(uint4& cur, uint4& next) {
+  asm volatile(""
+               : "+r"(cur.x), "+r"(cur.y), "+r"(cur.z), "+r"(cur.w), "+r"(next.x), "+r"(next.y),
+                 "+r"(next.z), "+r"(next.w));
+}
+
+//: FOUR 32-BIT VALUES FORMED WHERE THEY ARE WRITTEN, ahead of a later scoreboard consumer
+__device__ __forceinline__ void pin_quad(uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d) {
+  asm volatile("" : "+r"(a), "+r"(b), "+r"(c), "+r"(d));
+}
+
 //: A GATHERED ROW'S ADDRESS BY ITS INDEX: a 64-bit base plus a 32-bit index times a 32-bit stride, one widening multiply-add -- see
 //: docs/guides/atoms.md
 __device__ __forceinline__ const void* gather_wide(const void* base, uint32_t index,
