@@ -41,14 +41,13 @@ The warp keeps its ring base, edges, slot size, header offset and scale offset a
 
 For each slot and block, lane `l` forms the factors of tokens `2l` and `2l + 1`. The two tokens' scales
 fit one load at depths one and two, and two loads otherwise. Each lane packs its two factors into one word
-and stores it in the warp's table. After a warp synchronization, each step uses one transposed matrix load
-for the batch bytes and one 64-bit load for its four bf16 factors ([batch loads](../rules/kernels/batch-loads.md)).
-The packed products form the step's register operand. With this operand,
-the warpgroup issues the fused step ([den](#den)) and closes the block's stage (a step left open across the blocks' branches or the
-slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
-issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
-loads' registers are not the fold's to hold at its line. A short step is padded on the coefficient side, a zero byte, never by
-zero value lines.
+and stores it in the warp's table. A transposed x4 matrix load brings in the batch bytes of 32 tokens.
+A 128-bit load after a warp synchronization brings in the corresponding eight bf16 factors for the lane
+([batch loads](../rules/kernels/batch-loads.md)). Each half of the two loads supplies one 16-token step.
+
+The warpgroup issues the [fused step](#den) from the packed products. Two alternating operand buffers
+allow two steps in flight. The warpgroup drains the last step before releasing the slot. The final step
+uses zero coefficients for padding. It skips any step past the slot's last token.
 
 <a id="fold-rows"></a>A FOLD WARP'S ROWS RUN ALONG ONE LEVEL, its tile's BATCH LEVEL
 ([execution tile](../specs/kernels/carry-execution-tile.md#batch-level)): a warp's 16 rows of a block are 16 digits of it -- a line
@@ -78,8 +77,8 @@ tokens. Readout pairs 0/1 and 2/3 across digits and broadcasts the appropriate h
 A token's factor, for a warp's rows of a block, is its scales'
 product times the digits' unit times its bytes on the levels the warp's rows share -- two multiplied as integers (under 2^16, so
 `2^23 +` them is one float's bits) and taken by one fused multiply-add, a third multiplied in as a float. Each fold warp stores the bf16 factors of adjacent tokens in pairs.
-The two pairs for the same step column, eight tokens apart, occupy adjacent words. A thread whose rows
-are outside its tile loads both words from the table of zeros. A reader's factor is the digits' unit times its bytes on the levels other than its tile's batch level, the reader
+Four pairs for one lane in a 32-token batch, eight tokens apart, occupy consecutive words. A thread whose rows
+are outside its tile loads all four words from the table of zeros. A reader's factor is the digits' unit times its bytes on the levels other than its tile's batch level, the reader
 factor left out ([scales](../specs/kernels/carry-readout.md#scales)). This is the arithmetic the oracle's rule counts
 ([oracle's rule](../specs/kernels/carry.md#oracle-rule)): a change to it re-derives the rule.
 

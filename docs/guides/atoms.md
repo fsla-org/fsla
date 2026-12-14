@@ -66,6 +66,8 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   word, column `l / 4`'s element of rows `2 (l % 4)` (the low half) and the next. Over token-major lines -- a row a token, an
   element two neighbouring bytes -- a thread's two words are its step's four tokens' bytes at two neighbouring places: a
   tensor step's register operand's bytes in the operand's own layout, no scalar load ([batch loads](../rules/kernels/batch-loads.md)).
+  The four-matrix form (`load_matrix_x4_transposed`) also takes rows from lanes 16 through 31.
+  Its last two words give the same column for the next 16 tokens.
   With 2^23's bytes as the second word, one `prmt` (selector `0x7650` and the byte's place) makes `2^23 + byte` a float's bits.
 - A MATRIX LOAD (`load_matrix_x2`, `ldmatrix ... x2 ... b16`) is the same collective load in the matrices' own layout: lane `l`
   receives, a matrix a word, row `l / 4`'s elements `2 (l % 4)` and the next -- over reader-major lines, a thread's four bytes `4 t`

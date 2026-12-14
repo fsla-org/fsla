@@ -1965,23 +1965,19 @@ __device__ __forceinline__ SmemAddr fold_table_at(SmemAddr blocks, std::uint32_t
                                  * kMostBlocks * sizeof(BlockRow));
 }
 
-//: A BLOCK'S STEPS ON A SLOT, step `K` and those after it (docs/specs/kernels/carry.md#fold-graph): step `K + 1`'s batch load and factors
-//: are issued at the top of step `K` before `K`'s expansion hides their latency; each half pair is packed in place to keep peak live
-//: registers minimal; the mass under the step; the stage closed on every path
+//: Stage 32 tokens in two loads. Each half of the two fragments feeds
+//: a 16-token step. The second pair is prefetched during the first pair.
 template <int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE> + kDenFloats],
                                            std::uint32_t (&operand)[2][4], std::uint64_t values,
                                            SmemAddr lines, SmemAddr factors,
-                                           int steps, uint2 bytes, uint2 loaded) {
-  [[maybe_unused]] uint2 next_bytes{};
-  [[maybe_unused]] uint2 next_loaded{};
-  if constexpr (K + 1 < kSlotTokens / kStepTokens) {
-    next_bytes = ops::load_matrix_x2_transposed(
-        lines + static_cast<SmemAddr>((K + 1) * kStepTokens * kLineBytes));
-    next_loaded =
-        ops::load_shared_u64(factors + static_cast<SmemAddr>((K + 1) * kStepTokens * 2));
-    ops::stage_apart(bytes, next_bytes);
-    ops::stage_apart(loaded, next_loaded);
+                                           int steps, uint4 batch, uint4 scales) {
+  constexpr int kBank = K % 2;
+  const auto bytes = kBank == 0 ? make_uint2(batch.x, batch.y) : make_uint2(batch.z, batch.w);
+  const auto loaded = kBank == 0 ? make_uint2(scales.x, scales.y) : make_uint2(scales.z, scales.w);
+  if constexpr (K == 1) {
+    batch = ops::load_matrix_x4_transposed(lines + 2 * kStepTokens * kLineBytes);
+    scales = ops::load_shared_v4(factors + 2 * kStepTokens * 2);
   }
   std::uint32_t(&word)[4] = operand[K % 2];
   if constexpr (K >= 2) {
@@ -2009,8 +2005,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE> + 
 
   if constexpr (K + 1 < kSlotTokens / kStepTokens) {
     if (steps > K + 1) {
-      fold_block<SHARE, K + 1>(value, operand, values, lines, factors, steps, next_bytes,
-                               next_loaded);
+      fold_block<SHARE, K + 1>(value, operand, values, lines, factors, steps, batch, scales);
       return;
     }
   }
@@ -2130,8 +2125,8 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
       static_cast<unsigned>(row_place(call_word::warp(call), static_cast<int>(s_lane >> 2),
                                       call_word::shift(call)))
       < static_cast<unsigned>(call_word::rows(call));
-  //: A K step consumes pairs q and q + 4 together, q = lane mod 4.
-  const auto factor_idx = (s_lane & 24u) | ((s_lane & 3u) << 1) | ((s_lane & 4u) >> 2);
+  //: One lane loads pairs q, q+4, q+8 and q+12 together in a 32-token batch.
+  const auto factor_idx = (s_lane & 16u) | ((s_lane & 3u) << 2) | ((s_lane & 12u) >> 2);
   const SmemAddr factor_table =
       factors
       + static_cast<SmemAddr>((call_word::fold(call) * kGroupWarps + call_word::warp(call))
@@ -2139,8 +2134,8 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
   const SmemAddr put = factor_table + static_cast<SmemAddr>(factor_idx * 4u);
   const SmemAddr mine =
       (leaf ? factor_table : factors + static_cast<SmemAddr>(kZeroFactors * kTableBytes))
-      + static_cast<SmemAddr>((s_lane & 3u) * 8u);
-  const std::uint32_t row_at = (s_lane & 15u) * static_cast<std::uint32_t>(kLineBytes);
+      + static_cast<SmemAddr>((s_lane & 3u) * 16u);
+  const std::uint32_t row_at = s_lane * static_cast<std::uint32_t>(kLineBytes);
   const std::uint32_t tokens_at = 2u * s_lane * static_cast<std::uint32_t>(kLineBytes);
   Place place{ops::warp_uniform(0), ops::warp_uniform(0)};
 
@@ -2207,9 +2202,9 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
             rest[l] = slot + at[decltype(l)::value] + static_cast<SmemAddr>(tokens_at);
           });
           const SmemAddr lines = slot + row.w + static_cast<SmemAddr>(row_at);
-          const uint2 bytes0 = ops::load_matrix_x2_transposed(lines);
+          const uint4 bytes0 = ops::load_matrix_x4_transposed(lines);
           token_factors<LEVELS>(put, rest, scaled);
-          const uint2 loaded0 = ops::load_shared_u64(mine);
+          const uint4 loaded0 = ops::load_shared_v4(mine);
           step<STAMP>(stamps, sites::kF2, stamped);
           if constexpr (STAMP > 0) {
             stamps.park(Smem::template get<StampSlots>() + ops::uniform_warp<kThreads / kLanes>());

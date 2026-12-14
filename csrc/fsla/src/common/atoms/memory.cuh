@@ -240,6 +240,17 @@ __device__ __forceinline__ uint2 load_matrix_x2_transposed(SmemAddr row) {
   return v;
 }
 
+//: Two consecutive 16-row fragments in one transposed load. All 32
+//: lanes supply a row. The two halves of the result follow the x2 order.
+__device__ __forceinline__ uint4 load_matrix_x4_transposed(SmemAddr row) {
+  uint4 v;
+  asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+               : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
+               : "r"(row)
+               : "memory");
+  return v;
+}
+
 //: one amplitude out of a staged factor row, by ADDRESS.  Its index is a digit, so -- see docs/guides/atoms.md
 __device__ __forceinline__ void store_shared_u64(SmemAddr a, uint32_t lo, uint32_t hi) {
   asm volatile("st.shared.v2.u32 [%0], {%1, %2};" ::"r"(a), "r"(lo), "r"(hi) : "memory");
