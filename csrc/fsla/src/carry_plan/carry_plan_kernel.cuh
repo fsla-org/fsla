@@ -79,9 +79,8 @@ struct Sizes {
 //: @region search
 //: the shared part of `codes` codes in `bytes` of shared memory: the fixed arrays (the box codes' array holds a code each, the most boxes any densities claim), then the chunks' room; 0 bytes where the room holds no key
 inline Sizes sizes_of(int codes, int bytes) {
-  Sizes z{
-      codes, (2 * codes + kThreads - 1) / kThreads, (codes + kThreads - 1) / kThreads, 0, {},
-      0};
+  Sizes z{codes, (2 * codes + kThreads - 1) / kThreads, (codes + kThreads - 1) / kThreads, 0, {},
+          0};
   const int items = 2 * codes;
   const int doubles[] = {kSpareWords, 2 * kFactorSide, 2 * kCarryEntry * codes,
                          items,       items,           kWarps};
@@ -460,8 +459,8 @@ __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
     store_if(&s.chunk_c[z.room], 0.0, lane == 0);
   }
   __syncthreads();
-  const CarryCell cell = carry_plan_cell(LEVELS, a.width_bits, *densities, a.read_heads, a.tokens,
-                                         a.dv, a.budget);
+  const CarryCell cell =
+      carry_plan_cell(LEVELS, a.width_bits, *densities, a.read_heads, a.tokens, a.dv, a.budget);
 
   //: THE FACTORS: a thread a side's extent, its levels' live shares
   if (ops::lane_any(tid < 2 * kCarryFactors)) {

@@ -36,10 +36,10 @@ namespace {
 void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
           const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
           const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-          const Tensor& values, const Tensor& density,
-          const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
-          const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
-          const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump, bool planned) {
+          const Tensor& values, const Tensor& density, const std::vector<int64_t>& order,
+          const std::optional<Tensor>& state_in, const std::optional<Tensor>& state_out,
+          Tensor& workspace, Tensor& num, Tensor& den, const std::vector<int64_t>& descriptor,
+          const std::optional<Tensor>& dump, bool planned) {
   STD_TORCH_CHECK(values.is_cuda(), "carry's values are on a card");
   const int device = values.get_device_index();
   const plan::PrefillDescriptor d =
@@ -188,26 +188,25 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
 void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
            const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
            const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-           const Tensor& values, const Tensor& density,
-           const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
-           const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
-           const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump) {
+           const Tensor& values, const Tensor& density, const std::vector<int64_t>& order,
+           const std::optional<Tensor>& state_in, const std::optional<Tensor>& state_out,
+           Tensor& workspace, Tensor& num, Tensor& den, const std::vector<int64_t>& descriptor,
+           const std::optional<Tensor>& dump) {
   check_arch_table();
-  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order,
-       state_in, state_out, workspace, num, den, descriptor, dump, false);
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order, state_in,
+       state_out, workspace, num, den, descriptor, dump, false);
 }
 
 void carry_launch(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
                   const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
                   const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-                  const Tensor& values, const Tensor& density,
-                  const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
-                  const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num,
-                  Tensor& den, const std::vector<int64_t>& descriptor,
-                  const std::optional<Tensor>& dump) {
+                  const Tensor& values, const Tensor& density, const std::vector<int64_t>& order,
+                  const std::optional<Tensor>& state_in, const std::optional<Tensor>& state_out,
+                  Tensor& workspace, Tensor& num, Tensor& den,
+                  const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump) {
   check_arch_table();
-  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order,
-       state_in, state_out, workspace, num, den, descriptor, dump, true);
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order, state_in,
+       state_out, workspace, num, den, descriptor, dump, true);
 }
 
 }  // namespace carry
