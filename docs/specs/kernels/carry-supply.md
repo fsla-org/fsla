@@ -27,10 +27,11 @@ tokens a fold slot's value lines are issued from); nothing of the list is moved 
 holds what it needs of the call and the plan in its registers for the call, formed once, and releases the cheapest to form again where
 it meets its register line ([registers](../../guides/registers.md)).
 
-<a id="value-loader"></a>THE SUPPLY'S FOUR WARPS: a warp a ring lists its ring's tokens and issues its slots' routing
-lines and scales; the fourth, the VALUE LOADER, issues the fold rings' value lines. A ring's warp posts each slot it
-closes (the slot's posted edge), the loader takes the rings in turn as their slots are posted, and a fold slot is full on
-both warps' copies. The readout's ring has no value lines and no part of the loader.
+<a id="value-loader"></a>THE SUPPLY'S FOUR WARPS. Each ring warp lists its tokens and issues the routing lines
+and any scales. A fold ring's warp posts the slot to the fourth warp, the value loader. The loader takes the
+fold rings in turn as their slots are posted. The ring warp may issue part of its slot's value lines.
+The loader issues the rest. Each line has one writer. The slot becomes full when both warps' copies have
+landed. The readout ring has no value lines and uses only its ring warp.
 
 ITS VALUE LINES: a tile's live tokens' value lines of the CTA's slice, fetched by token index straight into a ring slot by
 asynchronous copies, in list order, laid tensor-ready: a line lands whole, a row of the slot in the order the step's descriptor
@@ -44,6 +45,8 @@ Its work on the card is issue (the lists' words, counts and stores, and each cop
 The supply as built is the code's ([as built](../../guides/carry-implementation.md#supply)).
 
 ## Why
+
+Blake (2026-12-13), on allowing the fold ring warps to share value copies with the fourth warp: "1 is ok".
 
 Blake (2026-12-09), on a slot's word: "the word names the tile both ways" ok.
 
