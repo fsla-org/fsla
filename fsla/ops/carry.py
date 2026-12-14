@@ -10,8 +10,7 @@ kernel reads them and adds into ``num`` at stride ``d_v``. Its sums are fp32 (ru
 box each stores at exit: planes of the dense state's page format in its leaf order (:mod:`fsla._state`); a call with neither
 runs from a zero state and stores none.
 
-The Blackwell arms have the window handoffs. Until they compute the recurrence, :func:`carry` refuses every call
-by name (:class:`fsla.ops._ext.KernelNotBuilt`).
+The Blackwell entry binds the planning launch and its dependent carry to the same masks and workspace.
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -19,7 +18,8 @@ from __future__ import annotations
 
 import torch
 
-from fsla.ops._ext import extension, not_built
+from fsla.ops._ext import call_passes, extension
+from fsla.ops.carry_plan import plan_workspace, present_masks
 
 __all__ = ["carry", "sm_clock_ghz"]
 
@@ -33,7 +33,25 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
-    not_built("carry")
+    widths = routes.aligned_topology.widths
+    if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
+        raise ValueError("carry requires one mask entry per level and head")
+    if routes.group != masks.G:
+        raise ValueError("carry mask group disagrees with the read and write heads")
+    planes, slots, masked = present_masks(masks)
+    if workspace is None:
+        heads = routes.batch * routes.heads, routes.batch * routes.write_heads
+        workspace = plan_workspace(widths, masked, heads, routes.tokens, values.device)
+    shape = routes.batch, routes.tokens, routes.heads
+    num = torch.zeros((*shape, values.shape[-1]), device=values.device, dtype=torch.float32)
+    den = torch.zeros(shape, device=values.device, dtype=torch.float32)
+    read = [block.data for block in routes.read]
+    write = [block.data for block in routes.write]
+    scales = list(routes.scales("write"))
+    for _ in call_passes(descriptor):
+        extension().carry(num, den, workspace, density, planes, slots, read, write, scales, values,
+                          state_in, state_out, list(descriptor.words))
+    return num, den
 
 
 def sm_clock_ghz() -> float | None:

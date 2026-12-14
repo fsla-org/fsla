@@ -8,7 +8,24 @@
 
 #include "common/torch_seam.cuh"
 
+namespace fsla::plan {
+struct CarryCall;
+}
+
 namespace fsla::carry_plan {
+
+namespace blackwell {
+struct Arguments;
+}
+
+blackwell::Arguments prepare(const plan::CarryCall& call, int device, std::int64_t writers,
+                             Tensor& workspace, const Tensor& density,
+                             const std::vector<Tensor>& masks,
+                             const std::vector<std::int64_t>& slots,
+                             const std::vector<std::int64_t>& widths);
+
+void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,
+              cudaStream_t stream);
 
 void run(Tensor workspace, Tensor density, std::vector<Tensor> masks,
          std::vector<std::int64_t> slots, std::vector<std::int64_t> widths, std::int64_t readers,

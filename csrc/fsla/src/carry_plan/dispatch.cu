@@ -87,12 +87,22 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
                   "carry_plan needs the descriptor's levels and a stored_level permutation");
   STD_TORCH_CHECK(tokens == call.tokens && channels == call.channels && readers == call.readers,
                   "carry_plan tokens, d_v and read batch-heads must match the descriptor");
+  const auto args = prepare(call, device, writers, workspace, density, masks, slots, widths);
+  dispatch(call, args, card.sms, current_stream(device));
+}
+
+blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writers,
+                             Tensor& workspace, const Tensor& density,
+                             const std::vector<Tensor>& masks, const std::vector<I64>& slots,
+                             const std::vector<I64>& widths) {
+  const auto arm = call.arm;
+  const I64 tokens = call.tokens;
+  const I64 readers = call.readers;
+  blackwell::Arguments args{};
+  args.channels = call.channels;
   STD_TORCH_CHECK(writers > 0 && readers % writers == 0 && readers / writers >= 1
                       && readers / writers <= plan::kCarryMaxGroup,
                   "carry_plan needs one to eight readers per writer");
-
-  blackwell::Arguments args{};
-  args.channels = call.channels;
   args.group = static_cast<int>(readers / writers);
   for (int i = 0; i < arm.levels; ++i) {
     STD_TORCH_CHECK(widths[i] == call.widths[i], "carry_plan aligned width at level ", i,
@@ -128,10 +138,16 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
     output += plane.count;
     digits += call.widths[level];
   }
+  return args;
+}
+
+void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,
+              cudaStream_t stream) {
+  const auto arm = call.arm;
   arm_switch<CarryPlanArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-        args, card.sms, current_stream(device));
+    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(args, sms,
+                                                                                      stream);
   });
 }
 

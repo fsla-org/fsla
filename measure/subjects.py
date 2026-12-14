@@ -144,7 +144,7 @@ def carry(fx) -> Launch:
         plane = state._plane
         entry = plane.clone()
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
-                                        stamp=stamp_level(fx)))
+                                        stamp=stamp_level(fx)), serving="carry")
 
     def run():
         return carry_op(routes, values, masks, density, call, state_in=plane, state_out=plane)

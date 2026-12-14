@@ -158,8 +158,8 @@ For row k in a run, channel octet j and run number r, the line is
 
     r × (2N + 8) + skew + floor(k / 8) × (N + 1) + 8j + (k mod 8)
 
-The last octet holds mass. This is the unswizzled MN-major B form with an eight-line channel stride and an
-N+1 line displacement to the second group of eight rows. Set skew to zero if both batch levels coincide.
+The last octet holds mass. The unswizzled MN-major B descriptor has a stride offset of eight lines
+between channel octets and a leading offset of N+1 lines to the second group of eight rows. Set skew to zero if both batch levels coincide.
 Otherwise the fold batch digit is constant within each read run. Use its low three bits for skew so that
 each group of eight rows published by a fold warp visits eight distinct 16-byte bank groups. The last line
 is at most 2N + 7 within the run. A per-leaf table of 16-bit line offsets maps fold order to the first octet.
@@ -354,3 +354,13 @@ then one per 16 digits. Count the aligned runs of each axis independently. A par
 unused coefficients. Each lane contributes a completion to the routing barrier after its final
 asynchronous copy. Synchronize token stores before the leader publishes the header. Keep the header
 and payload reserved until the last consumer of this generation.
+
+### Output extraction
+
+Each drain warp takes 16 rows of one bank. Its lanes own two pairs of channels per octet, on reader
+rows t/4 and t/4+8 of the stripe. Load the value stripe and mass stripe before waiting on either.
+Retain the compacted token IDs and the output addresses in registers. Release both the bank and the
+reader header before issuing the reductions. For a full slice, issue one straight run of pair reductions
+per reader. A partial slice stops at its last live octet. Only the first lane of each group of four adds
+mass on slice zero. Inactive readers contribute no memory requests. One convergence point after the
+last contribution rejoins the partial rows and mass owners before the next bank.

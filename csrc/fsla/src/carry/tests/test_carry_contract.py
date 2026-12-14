@@ -12,7 +12,6 @@ import torch
 
 pytestmark = [
     pytest.mark.cuda,
-    pytest.mark.requires_kernel("carry"),
 ]
 
 

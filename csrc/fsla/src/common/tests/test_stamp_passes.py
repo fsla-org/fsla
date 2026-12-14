@@ -28,7 +28,7 @@ from fsla.ops.descriptor import Descriptor
 PROBE = pathlib.Path(__file__).resolve().parents[5] / "tests" / "stamp_passes_probe"
 #: the composed call's launch sites, each `(kernel, CTAs, unit)`: the planning launch's and the carry's in the carry's one
 #: extension call, the intra's and the readout's each in its own
-CARRY = (("carry_plan_kernel", 9, 0), ("carry_cta_kernel", 128, 1))
+CARRY = (("carry_plan_kernel", 9, 0), ("carry_kernel", 128, 1))
 INTRA = (("intra_kernel", 64, 2),)
 READOUT = (("readout_kernel", 4, 3),)
 
@@ -132,7 +132,7 @@ def between_launches(stream: list) -> list:
     return [entry for entry in stream[at[0]:at[-1]] if entry[0] != "launch"]
 
 
-@pytest.mark.requires_kernel("carry", "intra", "readout")
+@pytest.mark.requires_kernel("intra", "readout")
 def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monkeypatch, probe):
     """THE STAMPED PREFILL: the planning launch's, the carry's, the intra's and the readout's rows copied first, then the four
     launches in order with no stream operation -- no copy and no torch operation -- between them, each on the rows its copy
@@ -145,14 +145,14 @@ def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monk
         prefill(launch)
     launches = [entry for entry in stream if entry[0] == "launch"]
     copies = [entry for entry in stream if entry[0] == "copy"]
-    assert [kernel for _, kernel, _ in launches] == ["carry_plan_kernel", "carry_cta_kernel", "intra_kernel", "readout_kernel"]
+    assert [kernel for _, kernel, _ in launches] == ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
     assert [(kernel, first) for _, kernel, first in copies] == [(kernel, first) for _, kernel, first in launches]
     assert stream.index(copies[-1]) < stream.index(launches[0])
     assert between_launches(stream) == []
     assert any(entry[0] == "op" for entry in stream), "the recorder sees the call's torch operations"
 
 
-@pytest.mark.requires_kernel("carry", "intra", "readout")
+@pytest.mark.requires_kernel("intra", "readout")
 def test_a_launch_bound_outside_its_calls_passes_puts_a_copy_between_two_launches(monkeypatch, probe):
     """THE CHECK HAS TEETH: the carry's op and the intra's made one after the other, not in the composed call's passes, are two
     calls: the carry's two launches bound before its first, the intra bound just before it, so its copy sits between the
@@ -189,19 +189,19 @@ def test_a_held_call_refuses_what_would_move_or_drop_its_rows(probe):
     name; a call inside a held call's passes runs in them."""
     assert probe.ask("hold") == "hold 1"
     assert probe.ask("hold") == "hold 0"
-    probe.ask("site carry_cta_kernel 128 4 8 1")
+    probe.ask("site carry_kernel 128 4 8 1")
     with pytest.raises(RuntimeError, match="unit twice"):
-        probe.ask("site carry_cta_kernel 128 4 8 1")
+        probe.ask("site carry_kernel 128 4 8 1")
     probe.ask("site intra_kernel 64 4 8 2")
     probe.ask("play")
     with pytest.raises(RuntimeError, match="not one call's"):
         probe.ask("site intra_kernel 64 4 8 2")
     probe.ask("bind 1000000")
     probe.ask("hold")
-    probe.ask("site carry_cta_kernel 128 4 8 1")
+    probe.ask("site carry_kernel 128 4 8 1")
     probe.ask("site intra_kernel 64 4 8 2")
     probe.ask("play")
-    assert probe.ask("site carry_cta_kernel 128 4 8 1") == "site 0 1 0"
+    assert probe.ask("site carry_kernel 128 4 8 1") == "site 0 1 0"
     with pytest.raises(RuntimeError, match="1 launched"):
         probe.ask("done")
     probe.ask("site intra_kernel 64 4 8 2")

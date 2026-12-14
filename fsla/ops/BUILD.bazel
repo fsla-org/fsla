@@ -37,6 +37,7 @@ filegroup(
     srcs = [
         "carry.py",
         ":_ext",
+        ":carry_plan",
         ":init",
     ],
 )

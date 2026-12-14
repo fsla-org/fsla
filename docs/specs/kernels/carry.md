@@ -13,7 +13,8 @@ leaf group, a set or a least set; a CTA owns a BOX of one batch-head's leaves fo
 loop order over the levels, by its own densities: the fold's by the write side's, the readout's by the read side's. The
 carry is an op of its own ([op](../interface/op.md)): its operands, its outputs and its refusals are its op module's
 (`fsla/ops/carry.py`), and an implementation for an architecture's family is `csrc/fsla/src/carry/<family>/`
-([families](families.md)). The Blackwell arms compile the window handoffs. The public op refuses calls while the numerical components are absent.
+([families](families.md)). The Blackwell entry checks the operands, binds the masks and workspace once, then launches the
+planner and the dependent carry on the same stream.
 
 <a id="cost-model"></a>THE BOX is chosen once per call by the [planning launch](planning-launch.md). Its policy balances
 reuse on both sides, then selects each side's dense execution tile within the box. The carry consumes that record.
