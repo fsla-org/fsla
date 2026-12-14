@@ -100,7 +100,7 @@ def _geometry(plan, widths, order, cta, boxes, dv, G, levels):
         for level in reversed(range(levels)):
             stride[level], tiles = tiles, tiles * count[level]
         lines = sum(max(1, tile[level] // LINE) for level in range(levels))
-        routing_at = SLOT * dv * 4 if side == 1 else 0
+        routing_at = SLOT * dv * 2 if side == 1 else 0
         scales_at = routing_at + lines * SLOT * LINE
         #: a write slot's scales are token-major, a token's place a power of two (carry_kernel.cuh's `kScaleStride`)
         word_at = scales_at + (SLOT * _scale_stride(levels) if side == 1 else 0)
@@ -147,10 +147,6 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
     s = sides[side]
     slot = torch.zeros(s["record_bytes"], dtype=torch.uint8)
     pieces = dv * 2 // LINE
-    if side == 1:
-        for i in range(SLOT):
-            at = (SLOT + i) * dv * 2 + ((i * dv * 2 >> 7) % pieces) * LINE
-            slot[at:at + LINE].view(torch.bfloat16).fill_(1)
     for i, entry in enumerate(listed):
         g, token = divmod(entry, W)
         t = window * W + token
@@ -175,8 +171,11 @@ def _expected_slot(planes, sides, side, tile, window, listed, last, ends, widths
         slot[at:at + 2] = torch.tensor(list(struct.pack("<H", entry)), dtype=torch.uint8)
     flags = (TILE_ENDS if last else 0) | (WINDOW_ENDS if last and ends else 0)
     #: the word names the tile both ways: among the box's, and (`place`) in its ring's order
-    slot[s["word_at"]:s["word_at"] + 16] = torch.tensor(list(struct.pack("<4I", len(listed), tile, flags, place)),
-                                                         dtype=torch.uint8)
+    count = len(listed)
+    packed = (count | (int(last) << 7) | (place << 8) | (tile << 16)
+              | (int(last and ends) << 24) | (((count + 15) // 16) << 25))
+    word = struct.pack("<5I", count, tile, flags, place, packed)
+    slot[s["word_at"]:s["word_at"] + len(word)] = torch.tensor(list(word), dtype=torch.uint8)
     return slot
 
 
@@ -188,7 +187,6 @@ def _written(sides, side, count, dv, levels):
     stepped = -(-count // 16) * 16
     if side == 1:
         written[:stepped * dv * 2] = True
-        written[SLOT * dv * 2:s["routing_at"]] = True
     for plane in range(s["lines"]):
         at = s["routing_at"] + plane * SLOT * LINE
         written[at:at + stepped * LINE] = True
@@ -201,6 +199,7 @@ def _written(sides, side, count, dv, levels):
     written[s["index_at"]:s["index_at"] + count * 2] = True
     #: an empty window's slot names no tile of its ring
     written[s["word_at"]:s["word_at"] + (16 if count else 12)] = True
+    written[s["word_at"] + 16:s["word_at"] + 20] = True
     return written
 
 

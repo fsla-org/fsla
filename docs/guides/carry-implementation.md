@@ -33,12 +33,13 @@ declared beside the kernel with the phase that passes its line (its `kernel_chec
 
 ## The fold
 
-<a id="fold-slot"></a>A FOLD'S SLOT, ITS GRAPH: the slot landed (its full edge); its word read, one load, its facts one value the warp
-shares (its tile both ways, its steps -- its listed tokens' sixteens --, whether it ends the window); a block of the slot's tile
-placed BY ONE LOAD of its row of the warp's BLOCKS' TABLE -- where, in a slot of the block's tile, the warp's rows' lines are, the
-batch level's and each other level's, written once a call by the warp's lanes, a lane a block; the ring's places (its first slot
-and edges, a slot's size, its word's and scales' places) are the warp's for the call, so a slot derives nothing from the call's
-facts; THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's lanes, tokens l and l + 32 in lane l -- their
+<a id="fold-slot"></a>A FOLD'S SLOT. After the full edge, the warp loads the fifth word of the slot header.
+Supply writes this packed word alongside the four original fields. It holds the count, tile end, ring row,
+box tile, window end and number of 16-token steps. Each warp sets up its block table once per call.
+A row gives the offsets of the batch and other routing lines for the warp's rows of one block.
+The warp keeps its ring base, edges, slot size, header offset and scale offset across slots.
+
+THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's lanes, tokens l and l + 32 in lane l -- their
 scales, token-major, one load per token, and a byte a token a level the warp's rows share --
 and put in the warp's table ([expansion](#expansion)); a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the
 warp ([batch loads](../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
@@ -83,8 +84,8 @@ mask and no branch. A reader's factor is the digits' unit times its bytes on the
 factor left out ([scales](../specs/kernels/carry-readout.md#scales)). This is the arithmetic the oracle's rule counts
 ([oracle's rule](../specs/kernels/carry.md#oracle-rule)): a change to it re-derives the rule.
 
-<a id="den"></a>THE DEN uses the last eight columns of each fold step. Every write slot has an immutable
-stripe following its values. The first eight channels of each row in that stripe hold bf16 ones. Only the first column receives the entry mass. Each lane publishes
+<a id="den"></a>THE DEN uses the last eight columns of each fold step. All write slots share one immutable
+16-row tile of bf16 ones after the rings. Its rows have the same stride and swizzle as the values. Only the first column receives the entry mass. Each lane publishes
 all four mass registers into the image, and only the first column contributes to the output and exit mass.
 
 ## The image
@@ -107,8 +108,9 @@ through the tensor pipe's descriptor, no shared-memory port's wavefront.
 
 ## Shared memory
 
-<a id="shared-memory"></a>THE TENANTS, each a named tile ([the spec](../specs/kernels/carry.md#shared-memory)), the rings' slots taking
-the remainder, a ring as many as fit up to its barriers' sixteen (`kMostDepth`):
+<a id="shared-memory"></a>The [shared layout](../specs/kernels/carry.md#shared-memory) reserves fixed tiles first.
+The runtime region holds the rings and ends with the shared tile of ones. Ring depth is the number of
+slots per ring that fit, capped at sixteen (`kMostDepth`).
 
 | tenant | writer | reader | size |
 |---|---|---|---|
@@ -117,11 +119,11 @@ the remainder, a ring as many as fit up to its barriers' sixteen (`kMostDepth`):
 | the image's places | a fold warp, once a call | the same warp | a table a fold warp, a block's place and its 16 accumulator rows' ([publish](#publish)): 768 bytes |
 | the readout's places | the first readout warp at setup | all four readout warps | 136 run offsets of 2 bytes, 64 tile entries of 8 bytes, shape, ring, output and call facts, 864 bytes total |
 | the readers' factors | a readout warp | the same warp | four combinations of 16 fp32 factors per warp, 1,024 bytes total |
-| the rings' tables | one warp at the entry | the supply | a row a tile of a ring |
+| the rings' tables | each ring's supply warp | the same warp | one padded warp of 32 rows per fold ring and 64 rows for readout |
 | the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion)), and a table of zeros: 2,304 bytes |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([fold](#fold-slot)): 1,024 bytes |
 | the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](registers.md)): 288 bytes a warp, 2,304 |
-| the den's ones | the entry | both folds | one swizzled stripe per write slot, 64 rows with one 16-byte line of ones each |
+| the den's ones | the entry | both folds | one shared 16-row tile, 2,048 bytes at share 64 or 1,024 bytes at share 32 |
 | the token lists | the supply | the supply, the readout | one a ring ([token list](#token-list)): 64 regions of a slot's tokens, 2 bytes a token -- fixed by what may be listed and not released: a ring's sixteen slots, a tile's held region and a batch's two units' window of tokens and started region each, to a power of two --, a word a region, and a line of dead places, a word a lane ([the list's stores](#list-stores)) |
 
 ## The readout
@@ -188,9 +190,10 @@ trip four tokens of each of the batch's units, so at worst 16 lanes meet on a ba
 own dead place in the token list, a word a lane, so no list store is predicated: a predicated store compiles to a branch and a join.
 
 <a id="value-lines"></a>THE VALUE LINES land directly in swizzled rows. Each lane copies eight adjacent channels.
-The slot and each stripe start on an eight-row boundary. Within a row, the piece index is XORed with the row
-address shifted right by seven bits and masked to the piece count. The step's leading offset advances a whole
-64-row stripe to the eight mass columns. Its stride offset advances eight rows. Each K step moves 16 rows.
+The slot and the shared tile of ones start on an eight-row boundary. Within a row, the piece index is XORed with the row
+address shifted right by seven bits and masked to the piece count. The step's leading offset reaches the eight
+mass columns in the shared tile. Its stride offset advances eight rows. Each K step advances the starting
+address by 16 rows and decreases the leading offset by the same amount, keeping the mass address fixed.
 This allows full-width global loads to land in the same shared row while keeping mass in the tensor step.
 
 ## The work function
