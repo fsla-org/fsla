@@ -25,11 +25,11 @@ DEVICE = registry.device_point()
 
 def _full(call: str, kernel: str) -> str:
     """The call with the facts it does not name given a lawful value: one batch-head, 16-wide levels stored in the declared
-    order; decode's one query head a write head at an L2 fetch grain of 64, the prefill's one token, a state and no stamps."""
+    order; decode's one query head a write head, the prefill's one token, a state and no stamps."""
     named = dict(cell.split("=") for cell in call.split(",") if "=" in cell)
     levels = int(named.get("levels", 0))
     rest = {"batch_heads": 1,
-            **({"tokens": 1, "stateful": 1, "stamp": 0} if kernel == "prefill" else {"group": 1, "l2_fetch_grain": 64}),
+            **({"tokens": 1, "stateful": 1, "stamp": 0} if kernel == "prefill" else {"group": 1}),
             **{f"width_bits_{k}": 4 if k <= levels else 0 for k in (1, 2, 3, 4)},
             **{f"stored_level_{k}": k if k <= levels else 0 for k in (1, 2, 3, 4)}}
     return ",".join([call, *(f"{k}={v}" for k, v in rest.items() if k not in named)])

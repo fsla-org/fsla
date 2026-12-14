@@ -16,7 +16,6 @@
 
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
-#include "common/l2_grain.cuh"
 #include "common/select.cuh"
 #include "common/torch_seam.cuh"
 #include "src/common/plan/plan_api.cuh"
@@ -40,10 +39,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("device_card(int device) -> (int, str)");
   m.def("csrc_build_stamp() -> int");
   m.def("sm_clock_ghz(int spin_cycles=20000000) -> float");
-  m.def("l2_fetch_grain(int device) -> int");
-  m.def("set_l2_fetch_grain(int bytes, int device) -> ()");
 
-  // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_call_facts(str kernel) -> str");
   m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
   m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
@@ -61,8 +57,6 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
 
   m.impl("csrc_build_stamp", TORCH_BOX(&fsla::csrc_build_stamp));
   m.impl("sm_clock_ghz", TORCH_BOX(&fsla::sm_clock_ghz));
-  m.impl("l2_fetch_grain", TORCH_BOX(&fsla::l2_fetch_grain));
-  m.impl("set_l2_fetch_grain", TORCH_BOX(&fsla::set_l2_fetch_grain));
 }
 
 // THE MODULE OBJECT: importing `fsla_cu13._C` loads this library, whose static registrations above run on load. The module
