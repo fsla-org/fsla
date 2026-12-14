@@ -2,6 +2,7 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/degrade-smoothly.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "80d47d431a70", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
+{"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "8f871bf2112bbd8d", "target": "docs/specs/kernels/intra.md#readout"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}

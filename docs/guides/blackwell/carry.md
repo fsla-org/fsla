@@ -1,0 +1,164 @@
+# Blackwell carry layout and scheduling
+
+Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a single CTA's three input streams. The
+[carry](../../specs/kernels/carry/blackwell.md) owns state across all windows. Distinguish a logical tile, a supply
+batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Only the ordered stream of
+headers crosses these boundaries. No scheduler needs to reconstruct a token list.
+
+## Placement in tensor memory
+
+Use the SM100 single-CTA, non-weight-stationary BF16 form. In PTX ISA §9.7.18 the relevant layouts are D and F
+(figures 217–218 and 221–222). Let S be the internal channel share and N = S + 8. Use one allocation of 512
+columns, 128 lanes of four bytes each. The ranges are half open.
+
+| Tenant | S = 64 | S = 32 | Last use |
+| --- | --- | --- | --- |
+| FP32 state | [0,288) | [0,320) | Exit reads |
+| Two FP32 result banks | [288,360) | [320,360) | Completed extraction |
+| Fold BF16 A | [360,424) | [360,424) | Consuming MMA completed |
+| Reader BF16 A | [424,488) | [424,488) | Consuming MMA completed |
+| Unassigned | [488,512) | [488,512) | None |
+
+Pack the state in fold tile order with its batch digit varying fastest. State row i has slab floor(i/128), warp
+rank floor(i/16) mod 4, half floor(i/64) mod 2 and row i mod 16. Its TMEM lane is 32 × rank + 16 × half + row.
+Its first column is slab × N. This interleaves the two M64 halves in a full M128 slab. Permute A in exactly
+the same order. Select the same half for both A and D at M64. A 16- or 32-leaf tile enables only the corresponding
+D lanes in that half. Do not change accumulator shape or address inside a dependent chain.
+
+Each read bank takes one half of the same N columns. A K16 operand occupies eight columns of packed BF16 values
+in its half. The two 64-column input rings each hold eight steps per half, or eight full M128 steps for fold.
+A producer reserves the relevant half or both halves before writing any fragment. Never allow a partly reserved
+burst to wait for its own release. A short read group may begin in a different warp stripe if the extraction
+mapping follows it. Track the bank, stripe and live row count through the last K step.
+
+### One warp fragment
+
+For warp lane t, the four words of a 16 × 256-bit TMEM store hold two pairs for row floor(t/4) and two for
+that row plus eight. Each row's four BF16 elements start at K position 4 × (t mod 4). This is the register
+order in PTX figure 189. For fold, transpose the 16 writer lines with a 16 × 16 byte matrix load. For readout,
+load two 8 × 8 matrices of 16-bit elements, pairing adjacent routing bytes. Check the source addresses and
+both registers with distinct byte labels before using either mapping. A convenient constant tile cannot expose
+a row swap.
+
+Preload the next routing and factor fragments independently. Convert the current bytes exactly, form packed
+BF16 factors once per distinct token and combination of other digits, then scale both halves. Retain unscaled
+words while another combination reuses them. For each complete warp fragment budget one matrix load, two
+32-bit routing result registers, four BF16-pair multiplies and one four-register TMEM store. The conversion
+and factor instructions are additional. Never expand on the supply path.
+
+## Shared memory
+
+Use the arm's opt-in capacity. Place the fixed allocations first, then the runtime ring region. Start the value
+arrays and the constant ones tile on their swizzle period. Each unit spans two periods. Arrange all value arrays
+together, then routing planes, scales and indices, so a change in one unit's scale width cannot misalign the
+next value array. Derive the fit from the same layout function used for addressing.
+
+### Image
+
+One run holds 16 leaves in read tile order, with the read batch digit varying fastest. Use units of 16 bytes.
+For row k in a run, channel octet j and run number r, the line is
+
+    r × (2N + 8) + skew + floor(k / 8) × (N + 1) + 8j + (k mod 8)
+
+The last octet holds mass. This is the unswizzled MN-major B form with an eight-line channel stride and an
+N+1 line displacement to the second group of eight rows. Set skew to zero if both batch levels coincide.
+Otherwise the fold batch digit is constant within each read run. Use its low three bits for skew so that
+each group of eight rows published by a fold warp visits eight distinct 16-byte bank groups. The last line
+is at most 2N + 7 within the run. A per-leaf table of 16-bit line offsets maps fold order to the first octet.
+The full image occupies 76 KiB at S = 64 and 88 KiB at S = 32.
+
+For each block of 16 rows and eight columns, pipeline the next TMEM load before packing the current result.
+Budget one 512-byte collective load, two pair conversions per thread and one 256-byte matrix store per block.
+There are 288 such blocks at full share 64 and 320 at full share 32. Only the first mass column is live.
+Keep entry and exit conversions separate from this loop. Use the state page accessor, never load a neighbor's
+tail concurrently with a write to it, and assign disjoint exponent bytes to different channel slices.
+
+### Gathered values
+
+The value tensor map has the true d channels as its contiguous dimension. Use per-token row indices that retain
+the correct batch and write head. Four gather4 requests cover 16 full rows. Use MN-major B with a 128-byte
+swizzle at share 64 or 64-byte swizzle at share 32, both with 16-byte atomicity. In 16-byte lines the stride
+to the second eight rows is S. Set the leading displacement relative to each K16 value base to reach one
+constant 16 × S BF16 ones tile, shared by all folds. Its start follows both value arrays. The absolute mode
+of this descriptor is unavailable on SM100. The four gathers must preserve the swizzle phase across destinations.
+
+Every issued transfer contributes its actual completion bytes. Omitted copies cannot leave stale values in a
+consumed tail. Use the tensor map's zero fill for out-of-range pieces and zero coefficients on padded K positions.
+Test a partial channel slice next to a nonzero head, a partial quartet of writers, the second swizzle period
+and the final unit before wrap. Verify the mass and every output channel against labeled operands.
+
+### Ring sizing
+
+The following budget uses 16 headers per stream, 64 bytes per header including its generation barriers, 1 KiB
+for CTA-wide controls, and two bytes per state leaf for publication offsets. The header budget is 3 KiB.
+Use 32-bit list entries for the reader head and window-relative index, with the same width for writer indices.
+Reserve a separate region per stream for each payload kind. A unit always contains 16 positions.
+
+For tile extents e, let L be the sum of ceil(e/16) across levels. This counts every aligned 16-byte digit
+line touched by one token. At depths through four, a maximum extent of 256 and volume at most 1,024 give
+L ≤ 19. The scale stride a is 4, 8, 16 or 16 bytes at depths one through four respectively. Unit sizes in bytes:
+
+    fold     16 × (2S + 16L_fold + a + 4)
+    read     16 × (16L_read + 4)
+
+Count the 16 × S ones tile once outside the rings. At a 227 KiB opt-in budget the residual payload capacity
+is 144 KiB at S = 64 and 132 KiB at S = 32. The following arithmetic assumes both fold streams active.
+The maximum fold batch is selected before assigning extra units.
+
+| Share, depth, fold/read lines | Fold / read unit bytes | Max writers | Units in fold 0 / fold 1 / read | Residual bytes |
+| --- | --- | ---: | --- | ---: |
+| 64, 2, 2 / 3 | 2752 / 832 | 64 | 23 / 23 / 25 | 64 |
+| 64, 4, 19 / 19 | 7232 / 4928 | 32 | 6 / 6 / 12 | 1536 |
+| 32, 4, 19 / 19 | 6208 / 4928 | 32 | 6 / 6 / 12 | 1536 |
+
+These numbers are allocation estimates. Charge all alignment, barriers, tags and scratch in the actual layout
+before using its residual space. Verify two full batches fit each active stream. No maximum list population
+enters the proof. The consumer loops over batches for any longer list.
+
+## Ownership and progress
+
+A supplier owns the next unit, free count and oldest and next header sequences. Use sequence-derived barrier
+phases independently of the payload cursor. Before posting n = ceil(live/16) units, reclaim the oldest release
+until both a header and n units are free. Read its length before overwriting the header. A batch can wrap,
+but no unit wraps. An empty window advances its control generation and all associated release obligations.
+No completion may require a future reservation by the producer it unblocks.
+
+| Storage | Issuer and publication | Last use and permission to refill |
+| --- | --- | --- |
+| Fold input | Supply signals routing and value readiness independently | Final MMA consuming B, after routing and header reads |
+| Reader input | Supply signals listed IDs and routing | All expansion and last output-address reads complete |
+| A fragments | All store lanes complete stores, fence and signal ready | Issuer commits last consumer to its release barrier |
+| State | Fold updates finish before publication | Publishers finish old reads before another update |
+| Image | Publishers order shared stores before signaling the MMA consumer | Completion of last read MMA |
+| Output bank | Issuer initializes on first K, commits final K | Drainers finish TMEM loads before reuse |
+
+For a store-to-MMA handoff use the TMEM store wait and before-thread-sync fence on the writing threads,
+synchronize, then use the after-thread-sync fence on the issuing side. For an MMA-to-load handoff commit to
+the barrier, wait for the matching phase, fence after synchronization and wait for the resulting TMEM loads
+before using their registers. Order shared-memory producers and asynchronous readers across proxies as required.
+One thread's commit includes its earlier tracked operations in that CTA group. Separate barrier addresses
+do not isolate the streams' histories. Place the commit at the last use and continue issuing other ready bursts.
+
+At a boundary, publication takes priority over speculative fold expansion. Finish a partially accumulated bank
+without requiring another free bank. A blocked value gather cannot prevent a ready reader burst. Readout can
+drain across publication after releasing the image. Before teardown retire every outstanding generation,
+including the final batch of each stream. Use the same protocol for an empty stream and a partial last window.
+
+## Register and issue budgets
+
+At 512 threads the 65,536-register file permits 128 registers per thread on average. Start with an equal ceiling
+for each aligned group. Measure the maximum simultaneous live set per phase, including compiler temporaries.
+If redistributing, all four warps of a group execute the same register change. Keep independent fragments in
+flight across the load-to-use distance. A wait at the point of issue defeats that overlap.
+
+| Group | Values live together | Initial instruction and register accounting |
+| --- | --- | --- |
+| Supply and issuer | List prefix, gather coordinates, slot cursors or the two stream descriptors and phases | Four indices per gather. A full 16-writer unit takes four gathers. Budget each routing plane separately. One MMA per physical step and one completion commit per release point. |
+| Fold | Two fragments or a publication stripe | Two loaded byte words and four expanded words per fragment, plus factors. Publishing two stripes holds eight FP32 words and up to four packed words per thread. Budget state encoding as a separate peak. |
+| Reader | Two fragments, reusable byte vectors and factors | Four pair multiplies per thread per active 16 × 16 fragment. Each M64 K16 takes one MMA even when fewer than four fragments are live. |
+| Drain | Output addresses and two extraction stripes | Four FP32 words per thread per 16 × 8 stripe. The full 64-channel group contributes 32 pair adds per live reader and one scalar mass add on slice zero. |
+
+Check the generated code by region. Compare actual register and instruction counts with these component counts,
+including address formation, conversion, barriers, predicates and inactive lanes. Measure time waiting on inputs,
+free A, free D and the previous image separately. A full input ring with no free D diagnoses a different
+dependency from an empty input ring with an idle issuer.

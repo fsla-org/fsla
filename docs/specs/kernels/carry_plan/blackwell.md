@@ -1,0 +1,107 @@
+---
+id: kernels/carry-plan/blackwell
+spec: The Blackwell planning launch balances reuse across a full state box, selects a dense tile for each side and partitions the supply rings once per call.
+applies-to:
+  - "fsla/ops/carry_plan.py"
+guide: docs/guides/blackwell/carry.md
+---
+## What
+
+The [planning launch](../planning-launch.md) and [carry](../carry/blackwell.md) share a launch calculation. The
+[descriptor](../../interface/descriptors.md) selects the compiled envelope before launch. Only the device reads
+density and mask data. All CTAs of the call consume the same geometry. The private record is in the existing workspace.
+
+### Launch envelope
+
+Let d be the true value width, s the number of slices and N the product of the aligned level widths. Through 32 channels
+use share 32, otherwise share 64. Set s to the ceiling of d divided by the share. At these shares the box capacities
+are 1,024 and 512 leaves respectively. The volume V is the lesser of capacity and N. Thus each write batch-head
+needs s × N/V carry CTAs, independently of the box shape. The [window](../window.md) is common to the prefill arms.
+
+Reserve a fixed record and aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
+before alignment, is ceil(T/32) times the sum of aligned widths over present head-level masks. If only the union
+of the read heads' presence bits is available when sizing, charge every reader for each present read level.
+Use checked arithmetic for the full allocation, launch dimensions and strides. The bound covers extent one and
+does not rely on a density estimate.
+
+### Segmented calls
+
+The [layer](../../interface/segments.md#op-unaware) chooses head blocks and token cuts. Each op invocation plans
+only the supplied block and stretch. A token cut uses the same W as the launch matcher. A head block retains
+every reader of each selected write head. The memory policy and workspace allocator share the worst-case layout
+calculation, including record alignment, masks and a partial last word. Count projected inputs separately.
+The layer can compute the bound before projecting any rows, even when later segments choose different tiles.
+Per-CTA shared memory and TMEM do not contribute to the layer's global workspace.
+
+### One cooperative launch
+
+Every CTA signals the dependent launch at entry. One warp in CTA zero selects geometry, with lanes evaluating
+levels and heads. It publishes the record to the cooperative grid before range writers consume it. All CTAs,
+including CTA zero, share the word work in disjoint ranges. Size the grid within cooperative residency. All CTAs
+participate in the publication edge, including those with no word to write. The carry may prepare independent
+storage early but waits for the planning grid before consuming the workspace.
+
+A writer ORs the [mask](../../interface/masks.md) words for the digits in one aligned level range. For extent one
+the original word already has that meaning. An absent mask imposes no restriction. Carry intersects the level
+words of the same head and token group, keeps only tokens inside the window, and lists each eligible token once
+per tile. A zero bit proves absence. A one permits work. The planner never materializes a Cartesian table of lists.
+
+### Selection
+
+The geometry code owns legality, deterministic ties and plan encoding. One compile-time policy ranks growth,
+scores tiles and divides spare capacity. The carry sees its results only. No policy parameter enters the public
+descriptor. Runtime structure uses the generated uniform cases of the selected arm.
+
+1. **Estimate visits.** For a masked level with [density byte](../../interface/density.md) b, set p = (b+1)/256.
+   For an extent e start at q(1) = p and double by q(2e) = q(e)(2−q(e)). Use q = 1 for unmasked levels.
+   For each head the predicted visits per token across the topology are the product over levels of
+   (aligned width / extent) × q(extent). Sum visits over read heads after computing each head separately.
+   This is an independence estimate. Only masks authorize skipping.
+2. **Choose the box.** Seed a 16-digit batch line on the densest level of each side, sharing the line if the axes
+   coincide. For a shared read order rank by mean hit probability over the read heads. Resolve ties by storage
+   order, innermost first. Two distinct lines need 256 leaves, which fit whenever there are two levels.
+   Until volume V is reached, consider each legal doubling. On each side estimate the drop in visits enabled
+   by that extent. Weight writer visits by 2d and reader visits by 4(d+1), counting the denominator once.
+   Add both benefits. Only credit a reduction in visits the side's preferred tile actually uses. Take the
+   largest benefit, breaking ties in storage order. Each extent divides its aligned width.
+3. **Choose execution tiles.** Within the box each side starts with its batch line and grows by powers of two
+   along its density order. Exhaust each level's extent before growing the next. Check all legal prefixes,
+   including the initial line. At L leaves let F and R be the
+   respective predicted visits. Minimize F × (2d + 2sL) for fold and R × (4(d+1) + 2sL) for readout. These
+   compare bytes gathered or reduced plus BF16 operands generated across slices. This is a reuse heuristic.
+   Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
+4. **Divide storage.** Reserve the image, ones, metadata and other fixed tenants first. Size each active stream
+   for two maximum batches before increasing depth. Retain 64 readers. Choose the largest fold batch among
+   64, 32 and 16 writers that fits both fold streams and readout. Distribute remaining 16-row units by least
+   coverage in maximum batches, breaking ties by stream index. Stop at the header and storage limits.
+   All admissible geometries must fit the arm's minimum layout before the arm can serve a descriptor.
+
+Publish the box extents, both tile shapes and traversals, range locations and ring configuration. Every offset is
+relative to a declared allocation. The record fixes capacities for the call. Actual listed rows determine each
+reservation. A long list continues through successive batches, including when every token qualifies.
+
+### Irreducible work
+
+The four [timing cells](../carry/blackwell.md#irreducible-work) use opaque routing with masks on both sides.
+For depth D the planner reads 2D density bytes. For T tokens, each side presents ceil(T/32) 32-bit words per
+digit. The table gives that input footprint if every supplied mask is consumed once. An absent mask or an
+aliased extent-one word needs no copy. No tensor contraction or floating-point reduction is required.
+
+| Cell seed | Density bytes | Mask words on both sides | Mask bytes |
+| --- | ---: | ---: | ---: |
+| 6276 | 4 | 2,097,152 | 8,388,608 |
+| 36208 | 4 | 2,097,152 | 8,388,608 |
+| 59245 | 4 | 2,048 | 8,192 |
+| 18771 | 6 | 768 | 3,072 |
+
+For a materialized level of width B and selected extent e, the output is ceil(T/32) × B/e words per head.
+Each word reduces e input words with e−1 binary ORs. The output volume, record size and alignment are costs
+of the chosen layout. No per-leaf table is part of the required work.
+
+## Why
+
+Blake (2026-12-13): "So then you are still picking execution tile after box right. Its just you are picking box by balancing sides"
+
+Blake (2026-12-13): "Ok as a starting heuristic as long as implement generically, we could evenet the kenrel accept different hueksrics as template params, that we can switch later"
+
+Blake (2026-12-13): "I think we should drop the concept of python floors entirely, just keep the floors from the measured kernel execution, and the \"floors\" instead are just things we write into the spec / design as estimates. Not something in code. So no need for a shared planner."

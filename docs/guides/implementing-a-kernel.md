@@ -10,9 +10,11 @@ builds an approved design and makes no design pick of its own.
 
 ## 1. The implementation spec
 
-The design is a spec of its own, `docs/specs/kernels/<kernel>/<family>.md`, written before the code and approved by the owner:
-its front matter is a spec's (the shared documentation rule `documentation/rules-and-specs`, fsla-devtools'), its
-`applies-to` the implementation's directory (`csrc/fsla/src/<kernel>/<family>/**`). Its What is the family's design: the roles
+The owner reviews and approves `docs/specs/kernels/<kernel>/<family>.md` before code. Use the front matter in the
+shared documentation rule `documentation/rules-and-specs`. The spec's `applies-to` covers the implementation's
+directory (`csrc/fsla/src/<kernel>/<family>/**`). Before the first family source
+exists, scope the spec to the kernel's tracked op entry. Add the family glob with its first tracked source. This keeps
+every glob resolvable while the owner reviews the design before code. Its What gives the roles
 and what each warp does, the pipeline's stages and barriers, the tiling, the registers and shared memory, the architecture
 features it rests on ([`rules/kernels/architecture-dependencies.md`](../rules/kernels/architecture-dependencies.md)), and THE
 IRREDUCIBLE WORK: on each of the kernel's cells, the HBM bytes that must move, the tensor-core flops and the reductions the

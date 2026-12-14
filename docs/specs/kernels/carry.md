@@ -15,8 +15,9 @@ carry is an op of its own ([op](../interface/op.md)): its operands, its outputs 
 (`fsla/ops/carry.py`), and an implementation for an architecture's family is `csrc/fsla/src/carry/<family>/`
 ([families](families.md)). No family's is built.
 
-<a id="cost-model"></a>THE BOX is chosen by ONE COST MODEL, the carve's: the carry's work on a box priced by warpline at the
-card's facts ([planning launch](planning-launch.md)). A box takes the card's
+<a id="cost-model"></a>THE BOX is chosen once per call by the [planning launch](planning-launch.md). Its policy balances
+reuse on both sides, then selects each side's dense execution tile within the box. The carry consumes that record.
+The [Blackwell design](carry/blackwell.md) specifies the ownership and handoffs. A box takes the card's
 whole budget; a smaller box -- fewer leaves, or fewer value channels a CTA -- is the last resort of fitting a call on a card,
 a gradual degradation, never a cliff ([degrade smoothly](../../rules/kernels/degrade-smoothly.md)).
 
@@ -73,8 +74,7 @@ tensor step sums its 16 exact products and its accumulator within one unit of th
 Blake (2026-11-29): "we need to drop the concept of groups"; (2026-11-25) "Obviously each side has its own loop order";
 (2026-11-15) "we want to hit the floor of the current design's hardware when perfectly overlapped, as close as possible".
 
-Blake (2026-11-29), on one cost model: "that sounds good to me, and the floor tests also keep us honest and ensure our model is
-actually accurate, which makes the carve work better".
+Blake (2026-12-13): "So then you are still picking execution tile after box right. Its just you are picking box by balancing sides".
 
 Blake (2026-11-12), on the box: "we can adjust the box to fix the card as a last resort when we cant reduce depth anymore. it
 will hurt, but its a literal gradual degredation, just like we said we wanted"; (2026-11-29) "to be clear, reducing leafs *
