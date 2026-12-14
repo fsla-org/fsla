@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "carry/blackwell/address.cuh"
+#include "carry/blackwell/expand.cuh"
 #include "carry/blackwell/list.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
@@ -91,6 +92,70 @@ bool addressing(Shape shape, int first, int second) {
     plan.fold.order[i] = plan.read.order[i] = i;
   }
   return placement<Depth, Share>(shape, plan);
+}
+
+bool fragments() {
+  fsla::plan::CarryTraversal side{};
+  for (int i = 0; i < 4; ++i) side.order[i] = i;
+  do {
+    for (unsigned batch : {16u, 32u, 64u, 128u, 256u}) {
+      const unsigned sizes[] = {batch, 512 / batch, 2, 1};
+      bw::Box<4> box{};
+      unsigned shift = 0;
+      for (int j = 0; j < 4; ++j) {
+        const int i = side.order[j];
+        box.fold |= shift << (i * 8);
+        box.mask |= (sizes[j] - 1) << (i * 8);
+        box.origin |= (256 - sizes[j]) << (i * 8);
+        shift += bw::bits(sizes[j]);
+      }
+      for (unsigned span = 16; span <= 1024; span *= 2) {
+        unsigned left = span;
+        for (int j = 0; j < 4; ++j) {
+          const auto n = std::min(left, sizes[j]);
+          side.extent[side.order[j]] = n;
+          left /= n;
+        }
+        const auto map = bw::Fragment<4>::make(box, side, box.fold);
+        if (map.span != span) return false;
+        for (unsigned row = 0; row < 1024; row += 16) {
+          unsigned r = row;
+          for (int j = 0; j < 4; ++j) {
+            const int i = side.order[j];
+            unsigned before = 0;
+            for (int k = 0; k < i; ++k) before += (side.extent[k] + 15) / 16;
+            const unsigned d = 256 - sizes[j] + r % sizes[j];
+            const auto line = before + d % side.extent[i] / 16;
+            const auto expected = line * 256 + d % 16;
+            if (map.axis[j].offset(row) != expected) return false;
+            if (j == 0 && map.axis[0].base + (row & map.axis[0].mask) * 16 != expected)
+              return false;
+            r /= sizes[j];
+          }
+        }
+      }
+    }
+  } while (std::next_permutation(side.order, side.order + 4));
+  return true;
+}
+
+bool bank_turns() {
+  bw::ReadStages stages{};
+  bw::Bank bank{};
+  unsigned used[2]{};
+  for (unsigned i = 0; i < 4096; ++i) {
+    const int b = bank.index();
+    auto stage = stages.at(bank);
+    for (unsigned j = 0; j < (1u << ((i * 3) % 7)); ++j) {
+      const unsigned n = used[b]++;
+      if (stage.index() != static_cast<int>(n % 8) || stage.phase() != (n / 8) % 2
+          || stage.first() != (n < 8)) return false;
+      stage.advance();
+    }
+    stages.save(bank, stage);
+    bank.advance();
+  }
+  return true;
 }
 
 bool value_rows() {
@@ -343,6 +408,7 @@ bool probabilities() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
+    if (!fragments() || !bank_turns()) return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)

@@ -148,23 +148,25 @@ def _derive_intra(reference, cell):
 INTRA_NUM = Rule("intra num", clauses=(), derive=_derive_intra)
 INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 
-#: THE COMPOSED PREFILL'S READOUT AND STATE (the op's oracle pair, hardware/kernels/prefill/tests/oracle_pair.py), each against
-#: the fp64 recurrence on the bundle's own dequantized operands, DERIVED, not measured, and RULED (Blake, 2026-12-02: these
-#: values). Every pair's weight is a nonnegative product of its levels, so each sum is off by at most a share of its OPERAND
-#: MAGNITUDE, the same sum on the values' magnitudes. The carry's path rounds three times to bf16 (the write coefficient's
-#: expansion, the published image of the state, the read coefficient's expansion: `U_BF16` of a term or of a leaf's `|S|`,
-#: which is at most its terms' magnitude) and sums in fp32 (the fold over the windows, the readout over a box, the CTAs'
-#: reductions: under 2^-12 of the magnitude at 64K tokens); the intra's is under `INTRA_MAGNITUDE`. So `num` and `den` are each
-#: off by at most `PREFILL_MAGNITUDE` (`3 * 2^-8 + 2^-12 < 2^-6`) of their magnitudes, and the readout `y = num / (den + eps)`
-#: by at most `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of `(M + |y| den) / (den + eps)`, `M` the numerator's magnitude
-#: (the cell's ``magnitudes``, the test's `readout_magnitude`). The state the call hands back is the fold's sums alone, one
-#: bf16 rounding (the expansion) and fp32 sums: `PREFILL_STATE_MAGNITUDE` (`2^-8 + 2^-12 < 2^-7`) of its magnitude, the cell's
-#: ``upstream_atol`` charging the store's rounding (twice the s24 quantum, `fixtures.state_quantum`, as the decode state's);
-#: the chained call's readout adds the entry state's store rounding read through each reader's leaf weights
-#: (`fixtures.entry_rounding`). The device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`)
-#: record the worst error a rule allows; they are owed.
-PREFILL_MAGNITUDE = 2.0 ** -6
-PREFILL_STATE_MAGNITUDE = 2.0 ** -7
+#: docs/specs/kernels/carry.md#oracle-rule. Each factor and its product with the batch digit round to
+#: bf16. At depth four the fold has eight fp32 roundings, the read has seven including its deferred scales,
+#: and each reference product contains four fp32 dequantizations of two operations each. Keep cross terms.
+_CARRY_U = 2.0 ** -24
+_CARRY_PAIR = (1 + U_BF16) ** 2 / (1 - _CARRY_U) ** 8
+_CARRY_WRITE = _CARRY_PAIR * (1 + _CARRY_U) ** 8
+_CARRY_READ = _CARRY_PAIR * (1 + _CARRY_U) ** 7
+#: One truncation per 16 writers through 2^18 tokens. The s24 store is charged separately by the cell.
+_CARRY_STATE = _CARRY_WRITE * (1 + 2 * _CARRY_U) ** (2 ** 18 // 16)
+CARRY_STATE_MAGNITUDE = _CARRY_STATE - 1
+#: One bf16 publication, one truncation and at most one fp32 output addition per 16 of 2^16 leaves.
+_CARRY_STEP = (1 + 2 * _CARRY_U) * (1 + _CARRY_U)
+CARRY_MAGNITUDE = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * _CARRY_STEP ** (2 ** 16 // 16) - 1
+
+#: Disjoint intra and inter terms share the larger relative magnitude bound. The readout divides by
+#: a denominator at least (1 - PREFILL_MAGNITUDE) times its reference. The exit state is carry's.
+#: The cells add s24 store error at exit and propagate it through the reader weights at the next entry.
+PREFILL_MAGNITUDE = max(INTRA_MAGNITUDE, CARRY_MAGNITUDE)
+PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
 
 
 def _derive_prefill_readout(reference, cell):
@@ -182,12 +184,6 @@ def _derive_prefill_state(reference, cell):
 
 PREFILL_READOUT = Rule("prefill readout", clauses=(), derive=_derive_prefill_readout)
 PREFILL_STATE = Rule("prefill state", clauses=(), derive=_derive_prefill_state)
-
-#: THE CARRY'S OWN OUTPUTS (its oracle pair, csrc/fsla/src/carry/tests/oracle_pair.py), DERIVED from its arithmetic and
-#: ruled (Blake, 2026-12-02; docs/specs/kernels/carry.md#oracle-rule): `num` and `den` within `CARRY_MAGNITUDE`, the exit
-#: state within `CARRY_STATE_MAGNITUDE` and the store's rounding, of their operand magnitudes (`fixtures.carry_rule_cells`).
-CARRY_MAGNITUDE = 2.0 ** -6
-CARRY_STATE_MAGNITUDE = 2.0 ** -7
 
 
 def _derive_carry(reference, cell):

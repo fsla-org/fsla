@@ -49,6 +49,16 @@ __device__ __forceinline__ uint2 load_matrix_x2(SmemAddr row) {
   return v;
 }
 
+//: Transpose sixteen rows of sixteen bytes. Lane t receives rows t/4 and t/4+8 of the result.
+__device__ __forceinline__ uint2 load_byte_matrix_transposed(SmemAddr row) {
+  uint2 v;
+  asm volatile("ldmatrix.sync.aligned.m16n16.x1.trans.shared.b8 {%0,%1}, [%2];"
+               : "=r"(v.x), "=r"(v.y)
+               : "r"(row)
+               : "memory");
+  return v;
+}
+
 //: TWO 8 BY 8 MATRICES the same way (`stmatrix` x2): lanes 0-15 the addresses of their rows -- see docs/guides/atoms.md
 __device__ __forceinline__ void store_matrix_x2(SmemAddr a, uint32_t r0, uint32_t r1) {
   asm volatile("stmatrix.sync.aligned.m8n8.x2.shared.b16 [%0], {%1, %2};" ::"r"(a), "r"(r0), "r"(r1)

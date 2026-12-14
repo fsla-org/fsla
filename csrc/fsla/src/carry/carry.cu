@@ -16,10 +16,16 @@ FSLA_DEFINE_ARM_SET(CarryArmSet, CARRY);
 std::vector<std::vector<std::int64_t>> arms() { return CarryArmSet::rows(); }
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cudaStream_t stream) {
+  //: FIXED by the routing row tile in the kernel contract.
+  constexpr int kRowTokens = 64;
+  STD_TORCH_CHECK(args.tokens % kRowTokens == 0, "carry takes whole 64-token row tiles");
   const auto arm = call.arm;
   auto operands = args;
   operands.batch.reciprocal = ~0u / args.batch.heads;
   operands.grid = blackwell::Grid::from(call);
+  double divisor = 1.0;
+  for (int i = 0; i < arm.levels; ++i) divisor *= 255.0;
+  operands.unit = static_cast<float>(1.0 / divisor);
   const auto blocks = args.heads * call.blocks_per_writer();
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);

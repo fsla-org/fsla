@@ -15,7 +15,7 @@ struct Gather {
   const Listing<Depth, Window, Read>& list;
   Stream planes;
   unsigned first_row;
-  std::uint64_t first_tile;
+  unsigned first_tile;
   int lines, capacity;
 
   //: @region values
@@ -43,9 +43,9 @@ struct Gather {
       const int row = live ? static_cast<int>(first_row + token * args.batch.heads) : -1;
       values(unit, row, count, ready);
     }
-    const unsigned tiles = (static_cast<unsigned>(args.tokens) + 63) / 64;
+    const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
     const unsigned offset = (Read ? (entry / Window) * tiles : 0) + (token >> 6);
-    const auto tile = first_tile + offset;
+    const auto tile = static_cast<std::uint64_t>(first_tile + offset);
     const auto digits = list.start(ticket.tile);
     int at = unit + lane / S::kUnit;
     if (at >= capacity) at -= capacity;

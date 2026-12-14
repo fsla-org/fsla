@@ -115,8 +115,7 @@ struct State {
   __device__ Record record(unsigned row) const {
     const unsigned leaf = box.in_head(args.grid, row);
     const auto page = static_cast<std::uint64_t>(leaf / state_page::kLeaves) * layout.atom();
-    return {layout, head_offset + page, leaf % state_page::kLeaves, box.slice * Share,
-            row < volume};
+    return {layout, page, leaf % state_page::kLeaves, box.slice * Share, row < volume};
   }
 
   __device__ void place(unsigned row) const {
@@ -139,7 +138,7 @@ struct State {
     if (args.state_in && box.slice == 0) {
       static_for<T::kSlabs>([&](auto i) {
         const auto leaf = record(first + 128 * i);
-        const auto* tail = args.state_in + leaf.page + leaf.layout.tail(leaf.row);
+        const auto* tail = args.state_in + head_offset + leaf.page + leaf.layout.tail(leaf.row);
         masses[i] = __uint_as_float(ops::load_global_u32_if(
             reinterpret_cast<const unsigned*>(tail + state_page::kMassAt), leaf.live, 0));
       });
@@ -160,13 +159,13 @@ struct State {
     static_for<Share / 32>([&](auto group) {
       auto address = base;
       if (args.state_in && box.slice * Share + 32 * group < layout.dv) {
-        auto held = record(first).prefetch(args.state_in, group);
+        auto held = record(first).prefetch(args.state_in + head_offset, group);
 #pragma unroll 1
         for (unsigned slab = 128; slab < volume; slab += 128) {
           const unsigned row = slab + first;
           const auto next = record(row);
           const auto ready = held.decode();
-          held = next.prefetch(args.state_in, group);
+          held = next.prefetch(args.state_in + head_offset, group);
           install<group>(ready, address);
           address = address + T::kN;
         }
@@ -214,6 +213,7 @@ struct State {
   __device__ void exit() const {
     auto* output = args.state_out;
     if (!output) return;
+    output += head_offset;
     ops::after_tensor_handoff();
     auto address = base;
 #pragma unroll 1

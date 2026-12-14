@@ -20,7 +20,7 @@ struct Supply {
   Queue queue;
   int capacity, batch, count, low, high;
   unsigned first_row;
-  std::uint64_t first_tile;
+  unsigned first_tile;
   int lines;
 
   __device__ int position(int offset) const {
@@ -116,9 +116,8 @@ struct Supply {
     const auto& rings = args.record->rings;
     const auto planes = S::stream(rings, args.record->fold.lines, args.record->read.lines, stream);
     const int units = Read ? rings.reader_units : rings.writer_units[stream];
-    const unsigned tiles = (static_cast<unsigned>(args.tokens) + 63) / 64;
-    const auto base = Read ? static_cast<std::uint64_t>(box.head) * (tiles * args.group)
-                           : static_cast<std::uint64_t>(box.head * tiles);
+    const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
+    const unsigned base = box.head * tiles * (Read ? args.group : 1);
     Supply supply{L::open(args, box, lane),
                   slots + stream * plan::CarryLayout::kHeaders,
                   planes,

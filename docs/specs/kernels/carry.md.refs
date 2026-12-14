@@ -9,4 +9,4 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "fsla/ops/carry.py"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/cells.py::carry_rule_cells"}
-{"pinned_at": "0a04b3e333b1", "reviewed": true, "sha256": "568ece3ba2b64a92", "target": "tests/oracle/tolerances.py::CARRY_NUM"}
+{"pinned_at": "68ff654c97cf", "reviewed": true, "sha256": "", "target": "tests/oracle/tolerances.py"}

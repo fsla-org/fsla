@@ -4,6 +4,7 @@
 // See docs/guides/blackwell/carry.md for the lifetime of each reservation.
 #pragma once
 
+#include "carry/blackwell/expand.cuh"
 #include "carry/blackwell/handoff.cuh"
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/state.cuh"
@@ -21,23 +22,50 @@ struct Pipeline {
     return slots[stream * plan::CarryLayout::kHeaders + turn.index()];
   }
 
-  template <int Size>
-  __device__ bool expand(plan::CarrySlot& input, Header head, Exchange (&ring)[Size],
-                         Turn<Size>& stage) const {
-    auto& operand = ring[stage.index()];
-    head.wait(input.header_ready);
+  //: One operand per 16 reduction positions. Empty records advance the same generation with no tensor traffic.
+  template <bool Read, class Producer>
+  __device__ bool expand(const Producer& producer, plan::CarrySlot& record, Header head,
+                         Exchange* ring, Turn<kSteps>& stage, unsigned bank) const {
+    head.wait(record.header_ready);
+    const auto input = Batch::load(record);
     const bool last = ops::lane_all(input.count == 0);
-    stage.acquire(operand.released);
-    head.wait(input.routing_ready);
-    ops::warp_sync();
-    if (lane == 0) ops::mbar_arrive(ops::smem_addr(&operand.ready));
-    stage.advance();
+    const unsigned span = producer.map.span;
+    constexpr unsigned kSlabRows = kGroupWarps * ops::kBallotLanes;
+    const unsigned units = Queue::units(input.count);
+    const unsigned blocks = Read ? 1 : max(1u, span >> 7);
+    const unsigned steps = Read ? span >> 4 : units;
+    head.wait(record.routing_ready);
+    unsigned block = 0, k = 0;
+#pragma unroll 1
+    do {
+      auto& operand = ring[stage.index()];
+      stage.acquire(operand.released);
+      if (!last) {
+        ops::after_tensor_handoff();
+        if constexpr (Read) {
+          producer.fill(input, input.tile + 16 * k, 0, bank, stage.index());
+        } else {
+          const auto row = (input.tile & ~63u) + block * kSlabRows;
+          producer.fill(input, row, k, (row >> 6) & 1, stage.index());
+          if (ops::lane_all(span >= kSlabRows)) producer.fill(input, row + 64, k, 1, stage.index());
+        }
+        ops::tensor_writes_done();
+        ops::before_tensor_handoff();
+      }
+      ops::warp_sync();
+      if (lane == 0) ops::mbar_arrive(ops::smem_addr(&operand.ready));
+      stage.advance();
+      if (++k >= steps) {
+        ++block;
+        k = 0;
+      }
+    } while (ops::lane_any(!last && block < blocks));
     return last;
   }
 
   //: @region publication
-  template <class Publisher>
-  __device__ void fold(const Publisher& state) const {
+  template <class Publisher, class Producer>
+  __device__ void fold(const Publisher& state, const Producer& producer) const {
     state.enter();
     Turn<1> image{};
     FoldStage stage{};
@@ -55,7 +83,7 @@ struct Pipeline {
       do {
         const auto head = sources.turn();
         auto& record = slot(sources.stream, head);
-        const bool last = expand(record, head, edges.fold, stage);
+        const bool last = expand<false>(producer, record, head, edges.fold, stage, 0);
         sources.advance(last);
       } while (ops::lane_any(sources.pending != 0));
     }
@@ -64,25 +92,33 @@ struct Pipeline {
   }
 
   //: @region readout
-  __device__ void read() const {
+  template <class Producer>
+  __device__ void read(const Producer& producer) const {
     Header head{};
-    ReadStage stage{};
+    ReadStages stages{};
+    Bank bank{};
 #pragma unroll 1
     for (int w = 0; w < windows;) {
-      w += expand(slot(kReader, head), head, edges.read, stage);
+      auto stage = stages.at(bank);
+      w += expand<true>(producer, slot(kReader, head), head, edges.read + kSteps * bank.index(),
+                        stage, bank.index());
+      stages.save(bank, stage);
+      bank.advance();
       head.advance();
     }
   }
 
   //: @region issue
-  __device__ void issue() const {
+  __device__ void issue(unsigned fold_span, unsigned read_span) const {
     Turn<1> image{};
     Header head{};
     Writers sources{};
     FoldStage fold_stage{};
-    ReadStage read_stage{};
+    ReadStages stages{};
+    unsigned fk = 0, rk = 0;
     Bank bank{};
     bool prefer_read = false;
+
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
       image.wait(edges.image.ready);
@@ -91,7 +127,8 @@ struct Pipeline {
 #pragma unroll 1
       while (sources.pending || pending) {
         auto& f = edges.fold[fold_stage.index()];
-        auto& r = edges.read[read_stage.index()];
+        auto read_stage = stages.at(bank);
+        auto& r = edges.read[bank.index() * kSteps + read_stage.index()];
         auto& output = edges.output[bank.index()];
         const auto writer = sources.turn();
         auto& input = slot(sources.stream, writer);
@@ -100,18 +137,26 @@ struct Pipeline {
         const bool can_read =
             pending && read_stage.ready(r.ready) && bank.available(output.released);
         if (can_read && (prefer_read || !can_fold)) {
-          pending = slot(kReader, head).count != 0;
-          head.advance();
           ops::mbar_arrive(ops::smem_addr(&r.released));
-          ops::mbar_arrive(ops::smem_addr(&output.ready));
           read_stage.advance();
-          bank.advance();
+          stages.save(bank, read_stage);
+          pending = slot(kReader, head).count != 0;
+          if (!pending || ++rk == (read_span >> 4)) {
+            rk = 0;
+            head.advance();
+            ops::mbar_arrive(ops::smem_addr(&output.ready));
+            bank.advance();
+          }
           prefer_read = false;
         } else if (can_fold) {
-          sources.advance(input.count == 0);
           ops::mbar_arrive(ops::smem_addr(&f.released));
-          ops::mbar_arrive(ops::smem_addr(&input.released));
           fold_stage.advance();
+          const unsigned steps = Queue::units(input.count) * max(1u, fold_span >> 7);
+          if (++fk >= steps) {
+            fk = 0;
+            sources.advance(input.count == 0);
+            ops::mbar_arrive(ops::smem_addr(&input.released));
+          }
           prefer_read = true;
         }
       }

@@ -203,6 +203,20 @@ __device__ __forceinline__ uint32_t mul_bf16x2(uint32_t a, uint32_t b) {
   }
 }
 
+//: A byte b in the low half of 0x43bb represents 128+b below 128 and 2b otherwise.
+//: Subtract 128 or b respectively, using the sign extension of each byte to choose.
+__device__ __forceinline__ uint2 bytes_to_bf16(unsigned word) {
+  const auto bias = word & prmt(word, 0, 0xba98) & 0x7f7f7f7fu;
+  const auto pair = [&](unsigned selector) {
+    const unsigned x = prmt(0x43, word, selector);
+    const unsigned y = prmt(0x43, bias, selector);
+    unsigned z;
+    asm("sub.rn.bf16x2 %0, %1, %2;" : "=r"(z) : "r"(x), "r"(y));
+    return z;
+  };
+  return {pair(0x0504), pair(0x0706)};
+}
+
 //: THE STATE'S LO HALVES, PACKED. The top 16 bits of an fp32 ARE its bf16 -- see docs/guides/atoms.md
 __device__ __forceinline__ uint32_t pack_lo(float a, float b) {
   return (__float_as_uint(a) & 0xFFFFu) | (__float_as_uint(b) << 16);

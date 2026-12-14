@@ -29,45 +29,37 @@ prologue, its role's phase after the plan is read and, inside the phase, in the 
 is too heavy to store), a window at a time, its regions, waits and arrivals. The sites, names and barriers are the
 implementation's stamps header's.
 
-<a id="expansion-form"></a>THE EXPANSION is one form at every depth. A COEFFICIENT is a token's bytes on its leaf's digits times
-its rows' scales (a write row's; a read row's are left out: the readout applies the reader factor,
-[readout](intra.md#readout)) times the DIGITS' UNIT `255^-D` (the rows unit-max, a digit `1 / 255` of its row's scale,
-[operands](../interface/operands.md); the host forms it to the call's depth, rounded to fp32 once), formed in fp32 and
-narrowed to bf16 once. So every write coefficient, the state and its mass are in the operands' units, the units the entry's
-state is loaded in, and `num` and `den` are in them over the reader factor.
+<a id="expansion-form"></a>THE EXPANSION uses one form at every depth D. The host rounds the [digits' unit](../interface/operands.md)
+`255^-D` once to fp32. For each token multiply it by the writer's D scales on fold and by the D−1 bytes
+outside the batch level on either side, in fp32. Round that factor to bf16. Each batch byte is an integer
+from 0 to 255 and is exact in bf16. A packed bf16 multiply rounds each byte times its factor to bf16.
+Both channel shares append eight columns of ones to the fold value step, so the same coefficients feed
+values and mass. The first mass column is live. The entry and exit state use the operands' units.
+Read coefficients omit the reader scales. [Readout](intra.md#readout) accounts for them once.
 
-<a id="oracle-rule"></a>THE ORACLE'S RULE, derived from the arithmetic as built, not measured, and ruled
-(`tests/oracle/tolerances.py`'s `CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE`). Each output, against the fp64 inter term on the
-bundle's own dequantized operands, is off by at most a share of its OPERAND MAGNITUDE: the same inter term on `|v|` and the
-entry's `|S|` (`tests/oracle/cells.py`'s `carry_rule_cells`), every weight being a nonnegative product of levels. In
-units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, at depth `D` up to 4:
+<a id="oracle-rule"></a>THE ORACLE'S RULE compares each slot to the fp64 inter term on the bundle's own
+dequantized operands. Its operand magnitude is the same sum on absolute values and absolute entry
+state, since the weights are nonnegative. This also bounds partial sums when signs cancel.
+`tests/oracle/cells.py`'s `carry_rule_cells` forms those magnitudes. `tests/oracle/tolerances.py`'s
+`CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE` multiply them by the
+following bounds for D ≤ 4, T ≤ 2^18 tokens and N ≤ 2^16 leaves. Write u = 2^-24 and b = 2^-8.
 
-- A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch
-  level's byte times its token's factor by one fused multiply-add (one rounding), the factor its scales' product (`D - 1`
-  roundings) times the digits' unit (itself rounded once: two more) times its other levels' bytes (two as an integer
-  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its batch level's byte times its FACTOR by one fused multiply-add, the factor the digits' unit times its other
-  levels' bytes (two as an integer product by one fused multiply-add, a third multiplied in): four roundings at most. Either is within
-  `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
-  factor, the comparison's fp32 product of it, `D - 1`, counted in the `20 u`). A value is bf16 and a tensor step's
-  products are exact.
-- THE FOLD: the entry loads exactly (an s24 mantissa times a power of two). A step takes 16 of a (tile, window)'s listed
-  tokens, the supply compacting 64 a slot, so an accumulator takes at most `W / 16` steps a window, `T / 16` a call; each
-  leaves it within one unit in the last place (`2^-23`, a truncation) of its running magnitude. A leaf-channel of the
-  state is within `2^-8 + 20 u + (T / 16) 2^-23` of its magnitude, and the mass (the den step's sum of the same bf16
-  coefficients, a step leaving it within one unit in the last place as a value's; at the 32-channel share their fp32 sum, four
-  adds a step and two across the row's threads) within `2^-8 + 20 u + (T / 16) 2^-23`.
-- THE IMAGE and the den plane round it to bf16 once: `2^-8`.
-- THE READOUT: the read coefficient (`2^-8 + 20 u`), then a step per 16 of a read tile's leaves and one fp32 add a tile
-  at the output line, at most `N / 16` of each over the state's `N` leaves, every box's: `(N / 16) 3 u`.
-
-So `num` and `den` take three bf16 roundings and their sums, `3 2^-8 + 60 u + (T / 16) 2^-23 + (N / 16) 3 u` and the
-products' second order (under `2^-14`): under `2^-6` (`CARRY_MAGNITUDE`) of their magnitudes for `T <= 2^18` tokens and
-`N <= 2^16` leaves. The exit state takes one bf16 rounding and the fold's sums, `2^-8 + 24 u + (T / 16) 2^-23`: under
-`2^-7` (`CARRY_STATE_MAGNITUDE`) of its magnitude for `T <= 2^18`. Its store rounds each leaf-channel once at the group's
-exponent from the fp32 group maximum, within the oracle state's s24 quantum `q` (the kernel's quantum is at most `2 q`
-where the maximum crosses a power of two), charged `2 q` as the decode's state is; the mass is stored fp32. The prefill
-hands back this state, so its rule's share is the same. ASSUMED, and what the device margins (`--oracle-margins`) test: a
-tensor step sums its 16 exact products and its accumulator within one unit of the fp32 result.
+- A writer has one fp32 rounding for the unit, D for the scales and D−1 for other digits. The reader
+  has one for the unit, D−1 for digits and D−1 for the scale product restored by the comparison.
+  Reference dequantization divides each byte by 255 and multiplies by the scale in fp32. Charge up to
+  eight roundings in the reference denominator. The two bf16 roundings give factors
+  `W = (1+b)^2 (1+u)^8 / (1-u)^8` and `R = (1+b)^2 (1+u)^7 / (1-u)^8`.
+  The larger coefficient error W−1 is about 0.007829. Zero weights remain zero.
+- An s24 mantissa times its power of two loads exactly. The products of bf16 operands are exact in fp32.
+  Assume each tensor step accumulates 16 products and its previous result within one fp32 ulp of
+  their running magnitude. Full and partial writer batches use at most T/16 steps per leaf, since
+  each window and maximum batch is a multiple of 16. Both mass and channels therefore have factor
+  `S = W (1+2u)^(2^18/16)`. The exit rule `CARRY_STATE` uses S−1, about 0.0097991, plus the store
+  allowance of two oracle s24 quanta for channels. Mass stays fp32.
+- Publication rounds once to bf16. Each output accumulates at most N/16 read steps and at most
+  N/16 fp32 adds, one per contributing tile. Both `CARRY_NUM` and `CARRY_DEN` use
+  `S (1+b) R ((1+2u)(1+u))^(2^16/16) - 1`, about 0.0224284. The products retain cross terms.
+  The composed prefill takes this bound on the inter term and returns the same exit state.
 
 ## Why
 
@@ -82,3 +74,9 @@ d_V per cta should be a last resort of fitting our kernel on a device".
 
 Blake (2026-12-02), on the oracle's rule, derived values taken as ruled: "just take my preapproval here, ill ask about them
 later if i care".
+
+Blake (2026-12-13): "why would i care about fp32 here? where did this ruling come from? how much worse overall quality to expect"
+
+Blake (2026-12-13): "waht should i tell codex to chagne it"
+
+Blake (2026-12-13): "that smy preference too"

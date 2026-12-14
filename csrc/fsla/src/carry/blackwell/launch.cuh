@@ -32,6 +32,7 @@ struct Arguments {
   float* den;
   int tokens, channels, group, heads;
   BatchStride batch;
+  float unit;
   Grid grid;
 };
 

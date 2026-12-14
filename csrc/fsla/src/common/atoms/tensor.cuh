@@ -60,6 +60,14 @@ __device__ __forceinline__ void write_tensor_octet(TensorAddress address, const 
                : "memory");
 }
 
+//: A 16-row stripe with eight words per row, two words in each of two rows per lane.
+__device__ __forceinline__ void write_tensor_stripe(TensorAddress address, uint4 data) {
+  asm volatile("tcgen05.st.sync.aligned.16x256b.x1.b32 [%0], {%1,%2,%3,%4};"
+               :
+               : "r"(address.value), "r"(data.x), "r"(data.y), "r"(data.z), "r"(data.w)
+               : "memory");
+}
+
 __device__ __forceinline__ void tensor_reads_done() {
   asm volatile("tcgen05.wait::ld.sync.aligned;" : : : "memory");
 }

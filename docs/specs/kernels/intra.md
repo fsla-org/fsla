@@ -43,8 +43,9 @@ call's prefill descriptor ([descriptors](../interface/descriptors.md)); the dept
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
-`PREFILL_READOUT`, `2^-6 / (1 - 2^-6)` of `(M + |y| den) / (den + eps)`, `M` the numerator's operand magnitude; `PREFILL_STATE`, `2^-7`
-of the state's operand magnitude plus two s24 quanta; the chained call's readout adds the entry state's store rounding read through
+let E be the larger of the intra and [carry](carry.md#oracle-rule) magnitude bounds for the two disjoint terms.
+`PREFILL_READOUT` allows `E / (1 - E)` of `(M + |y| den) / (den + eps)`, where M is the numerator's operand magnitude.
+`PREFILL_STATE` uses the carry exit bound including two s24 quanta. The chained call's readout adds the entry state's store rounding read through
 each reader's leaf weights. The device run's margins (`--oracle-margins`) record the worst error each allows.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,

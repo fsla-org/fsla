@@ -16,6 +16,7 @@ from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_planted
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
 from tests.oracle.cells import state_rounded, stored_step
 from tests.oracle.tolerances import (
+    CARRY_DEN,
     CARRY_NUM,
     CARRY_STATE,
     DECODE_STATE,
@@ -64,9 +65,11 @@ def test_the_cells_upstream_atol_moves_every_clause_and_a_rule_can_derive_a_clau
     allowance, _ = allowances(reference, PROJECTION_LOGITS, Cell(magnitudes=magnitudes))
     assert float(allowance) == pytest.approx(2.0 ** -8 * (2 * 0.5 + 1.0))
     #: the carry's classes: a share of the cell's operand magnitude, the exit state's with the store's rounding beside it
-    assert float(allowances(reference, CARRY_NUM, Cell(magnitudes=magnitudes))[0]) == pytest.approx(2.0 ** -6 * 0.5)
+    for rule in (CARRY_NUM, CARRY_DEN):
+        allowance, _ = allowances(reference, rule, Cell(magnitudes=magnitudes))
+        assert float(allowance) == pytest.approx(0.02242841483683 * 0.5, abs=1e-12)
     allowance, _ = allowances(reference, CARRY_STATE, Cell(magnitudes=magnitudes, upstream_atol=0.25))
-    assert float(allowance) == pytest.approx(2.0 ** -7 * 0.5 + 0.25)
+    assert float(allowance) == pytest.approx(0.00979905881285 * 0.5 + 0.25, abs=1e-12)
 
 
 def test_a_slot_outside_its_allowance_fails_and_the_message_names_what_bound_it():

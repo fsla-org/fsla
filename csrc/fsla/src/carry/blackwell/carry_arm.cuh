@@ -55,7 +55,14 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   const Pipeline pipeline{edges, slots, windows, writers, lane};
   if (warp < kGroupWarps) {
     if (warp == kIssuer) {
-      if (lane == 0) pipeline.issue();
+      if (lane == 0) {
+        unsigned fold = 1, read = 1;
+        static_for<Levels>([&](auto i) {
+          fold *= args.record->fold.extent[i];
+          read *= args.record->read.extent[i];
+        });
+        pipeline.issue(fold, read);
+      }
     } else {
       //: @region supply
       if (warp >= kReader) {
@@ -68,9 +75,15 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     }
   } else if (warp < 2 * kGroupWarps) {
     using Publisher = State<Bt, Levels, Share>;
-    pipeline.fold(Publisher::open(args, blockIdx.x, edges.tensor_base, warp - kGroupWarps, lane));
+    const auto state =
+        Publisher::open(args, blockIdx.x, edges.tensor_base, warp - kGroupWarps, lane);
+    using Producer = Expand<Bt, Levels, Share, false>;
+    pipeline.fold(state,
+                  Producer::open(args, state.box, warp - kGroupWarps, lane, edges.tensor_base));
   } else if (warp < 3 * kGroupWarps) {
-    pipeline.read();
+    const auto box = Box<Levels>::at(args.grid, *args.record, blockIdx.x);
+    using Producer = Expand<Bt, Levels, Share, true>;
+    pipeline.read(Producer::open(args, box, warp - 2 * kGroupWarps, lane, edges.tensor_base));
   } else {
     pipeline.drain();
   }

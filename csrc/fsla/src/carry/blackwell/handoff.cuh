@@ -83,8 +83,22 @@ static_assert(sizeof(ControlBlock) == plan::CarryLayout::kControlBytes);
 
 using Header = Turn<plan::CarryLayout::kHeaders>;
 using FoldStage = Turn<kSteps>;
-using ReadStage = Turn<kBanks * kSteps>;
+using ReadStage = Turn<kSteps>;
 using Bank = Turn<kBanks>;
+
+//: Unequal K counts and empty records must never let a full bank overwrite its first stage.
+struct ReadStages {
+  ReadStage low, high;
+
+  __host__ __device__ constexpr ReadStage at(Bank bank) const { return bank.index() ? high : low; }
+
+  __host__ __device__ constexpr void save(Bank bank, ReadStage turn) {
+    if (bank.index())
+      high = turn;
+    else
+      low = turn;
+  }
+};
 
 __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, int thread) {
   constexpr int kSlots = plan::CarryLayout::kStreams * plan::CarryLayout::kHeaders;
