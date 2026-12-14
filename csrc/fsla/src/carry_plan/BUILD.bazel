@@ -1,0 +1,79 @@
+"""Blackwell planning launch and its header checks."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
+load("//bazel:measurements.bzl", "kernel_obligations")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh", "*.cu"]))
+
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+filegroup(
+    name = "headers",
+    srcs = glob(["*.cuh"]),
+)
+
+filegroup(
+    name = "cuh",
+    srcs = [":headers"],
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+cuda_src_units(
+    name = "units",
+    srcs = ["dispatch.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "carry_plan",
+    allow = [
+        allow("clock_read", 7, "two launch marks and three phase stamps per warp", where = {"stamp": [1]}),
+    ],
+    sources = [":sources", "//csrc/fsla/src/carry_plan/blackwell:sources"],
+    units = [":units"],
+)
+
+kernel_obligations(
+    kernel = "carry_plan_kernel",
+    oracle = {"owed": "the geometry and range functions are stubs"},
+    sanitizer = {"owed": "no device entry exposes the planning skeleton"},
+    phases = {"owed": "the timing reader needs an executable plan"},
+    manifest = "//csrc/fsla/src/carry_plan:check",
+    stamps = "//:library",
+    time = {"owed": "the planning launch is a skeleton"},
+    stored = {"owed": "no B200 planning sample"},
+    floor = {"owed": "no instruction stream recorded"},
+    unit = "csrc/fsla/src/common/tests/test_planner.py",
+    integration = {"owed": "the prefill composition needs carry, intra and readout"},
+    first_run = {"owed": "the skeleton has no public entry"},
+    layout = {"exempt": "the deciding warp publishes directly to the global plan record"},
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/carry_plan/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)

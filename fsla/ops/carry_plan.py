@@ -6,8 +6,8 @@
 uint8 workspace. The carry launches dependent on it (programmatic dependent launch) and reads both
 (:func:`fsla.ops.carry.carry`).
 
-THE KERNEL IS NOT BUILT: it has no implementation for the built architectures' family, and :func:`plan_carry` refuses every
-call by name (:class:`fsla.ops._ext.KernelNotBuilt`). The host layout sizes :func:`plan_workspace`.
+The Blackwell planning skeleton builds for static checks. :func:`plan_carry` refuses calls by name
+(:class:`fsla.ops._ext.KernelNotBuilt`). The host layout sizes :func:`plan_workspace`.
 :func:`present_masks` is the call's masks as the launch takes them.
 """
 from __future__ import annotations

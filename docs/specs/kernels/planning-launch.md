@@ -3,6 +3,7 @@ id: kernels/planning-launch
 spec: One cooperative launch per call chooses the box and both execution tiles and publishes the per-level range words to the dependent carry.
 applies-to:
   - "fsla/ops/carry_plan.py"
+  - "csrc/fsla/src/carry_plan/**"
 ---
 ## What
 
@@ -14,7 +15,7 @@ Every CTA lets the carry launch at its entry. The carry launches dependent on it
 consumes the plan, ANDing one range word a masked level a (tile, window) into the tile's list words. There is no pass keyed
 by the tile and no line a tile. A mask bit of 0 is the caller's guarantee that the entry's row is zero and a 1 guarantees
 nothing: the launch reads no row to decide what to skip. The workspace's layout is the implementation's
-(`csrc/fsla/src/carry_plan/<family>/`, [families](families.md)); no family's is built, and the op refuses by name.
+(`csrc/fsla/src/carry_plan/<family>/`, [families](families.md)); the Blackwell skeleton is internal and the op refuses by name.
 <a id="arms"></a>THE PLANNING LAUNCH'S LEVELS ARE GENERATED PER-ARM COMPILATION UNITS, like decode's: one arm a unit ([decode](decode.md#arm)).
 <a id="distributed-search"></a>The implementation may distribute selection across CTAs. All range writers agree on one result.
 

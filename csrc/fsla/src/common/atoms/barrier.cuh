@@ -2,6 +2,7 @@
 // see docs/guides/atoms.md
 #pragma once
 
+#include <cooperative_groups.h>
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
@@ -89,6 +90,9 @@ __device__ __forceinline__ void device_fence() { asm volatile("fence.acq_rel.gpu
 __device__ __forceinline__ void async_fence() {
   asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
 }
+
+//: Publish a cooperative grid's writes to all participating blocks.
+__device__ __forceinline__ void grid_publish() { cooperative_groups::this_grid().sync(); }
 
 //: THE DEPENDENT LAUNCH'S TWO EDGES (programmatic dependent launch, sm_90+): the primary lets its dependents launch; a dependent waits for its primaries' grids
 //: to end and their writes to be visible -- see docs/guides/atoms.md

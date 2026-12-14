@@ -31,9 +31,8 @@ load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
 load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 
 #: THE KERNELS A BUILD SHIPS AN IMPLEMENTATION OF, each `kernel_arms`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its
-#: implementation (`csrc/fsla/src/<kernel>/<family>/`): the build rules read this list and no other. No kernel has an implementation for
-#: the built architectures' family: every kernel is `kernel_arms`'d with `impls = []`
-KERNELS = []
+#: implementation (`csrc/fsla/src/<kernel>/<family>/`): the build rules read this list and no other.
+KERNELS = ["carry_plan"]
 
 #: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
 #: docs/specs/interface/descriptors.md): the producer's reads its forward profile's and its backward profile's. `arms_gen` evaluates

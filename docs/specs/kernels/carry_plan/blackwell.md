@@ -3,6 +3,7 @@ id: kernels/carry-plan/blackwell
 spec: The Blackwell planning launch balances reuse across a full state box, selects a dense tile for each side and partitions the supply rings once per call.
 applies-to:
   - "fsla/ops/carry_plan.py"
+  - "csrc/fsla/src/carry_plan/**"
   - "csrc/fsla/src/common/plan/carry_plan.h"
   - "csrc/fsla/src/common/plan/carry_layout.h"
   - "csrc/fsla/src/common/plan/prefill_arms.h"

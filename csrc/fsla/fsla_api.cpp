@@ -14,6 +14,7 @@
 #include <tuple>
 #include <vector>
 
+#include "carry_plan/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
 #include "common/l2_grain.cuh"
@@ -44,6 +45,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("set_l2_fetch_grain(int bytes, int device) -> ()");
 
   // ---- the planner: the descriptors (host only) ------------
+  m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_call_facts(str kernel) -> str");
   m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
   m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
@@ -61,6 +63,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("device_card", TORCH_BOX(&device_card_op));
+  m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_call_facts", TORCH_BOX(&fsla::plan::fsla_call_facts));
   m.impl("fsla_descriptor", TORCH_BOX(&fsla::plan::fsla_descriptor));
   m.impl("fsla_owed_kernels", TORCH_BOX(&fsla::plan::fsla_owed_kernels));

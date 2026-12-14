@@ -22,6 +22,27 @@ can use less. For total aligned width B, depth D and actual value width d, the r
 Only the routing rows use whole 64-token tiles. The layer chooses whole windows for cuts. The allocator sizes
 the actual last stretch, including its partial word. No per-CTA memory is charged to this global budget.
 
+## Cooperative planner
+
+A CTA has 128 threads. Compute the grid from the number of supplied mask words, capped by cooperative
+residency for the compiled kernel and the actual card. At least one CTA participates even on a dense call
+with no masks. Every CTA signals its dependent grid immediately. CTA zero assigns its first warp the decision.
+The other warps can prepare independent work but must all reach the same cooperative publication barrier.
+
+The deciding warp loads density bytes across heads and levels before the first probability update. Keep
+one probability and visit count per owned head and level, two competing scores and the selected extent.
+Doubling an extent consumes the previous probability. Schedule different levels or reader heads independently.
+A candidate needs one multiply and one subtraction for q(2e) from q(e), a product over levels for visits and
+a weighted sum across heads. Only the winning geometry and its traversals, range bases and ring bounds leave
+the warp. The inputs and one result occupy separate global regions.
+
+After publication all four warps write disjoint ranges, including the deciding warp. A range owns one output
+word and e adjacent input words. Group each warp's requests into contiguous strips. Issue the next strip
+before reducing the current one. Budget two input strips in registers, a partial OR, output address and range
+indices. For a non-aliased output the minimum work is e word loads, e−1 binary ORs and one word store.
+Measure launch to publication separately from publication to exit, with one mark per warp at either edge
+and one phase stamp at each of geometry, rendezvous and range writing.
+
 ## Placement in tensor memory
 
 Use the SM100 single-CTA, non-weight-stationary BF16 form. In PTX ISA §9.7.18 the relevant layouts are D and F

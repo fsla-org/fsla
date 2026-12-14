@@ -2,11 +2,12 @@
 (`bazel/arms.bzl`), the registration unit, the generated headers and the device stamp (docs/guides/build-graph.md#compile)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS")
+load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "KERNELS", "arm_plan", "kernel_arms")
 load("//hardware:contract.bzl", "registry_header")
 load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test")
+load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
 
@@ -136,12 +137,21 @@ arm_plan(
     family = "produce",
 )
 
-#: EACH KERNEL'S ARMS (bazel/arms.bzl's `kernel_arms`): no kernel has an implementation for the built architectures' family, so each makes
-#: a selection naming no arm and a table of no row, and no unit or declaration; its op refuses every call by name
+#: The cooperative planning launch has a compilation unit per matched descriptor arm.
 kernel_arms(
     name = "carry_plan",
+    arms_file = ":carry_plan_arm_plan",
     built_archs = BUILT_ARCHS,
-    impls = [],
+    impls = ["blackwell"],
+    includer = "carry_plan/dispatch.cu and the planning arm units",
+    kernel = CARRY_PLAN_KERNEL,
+    key = CARRY_PLAN_KEY,
+    unit = json.encode({
+        "arm_header": "carry_plan/blackwell/carry_plan_arm.cuh",
+        "define": "FSLA_CARRY_PLAN_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
 )
 
 kernel_arms(

@@ -28,7 +28,7 @@ struct CarryRings {
 //: One shared-memory allocation for every legal execution tile of the arm. The device chooses
 //: the actual number of routing lines and units inside the payload region.
 struct CarryLayout {
-  //: FIXED by the K16 tensor step and the token group in a routing line
+  //: FIXED by the 16-wide reduction step and the token group in a routing line
   static constexpr int kUnit = 16;
   //: FIXED by the header ring in the Blackwell carry layout (docs/guides/blackwell/carry.md)
   static constexpr int kHeaders = 16;
@@ -46,7 +46,7 @@ struct CarryLayout {
   //: FIXED by the state format group
   static constexpr int kNarrow = 32;
   static constexpr int kStateChannels = 512 * kWide;
-  //: FIXED by the M64 reader bank
+  //: FIXED by the 64-row reader bank
   static constexpr int kMaxUnits = 64 / kUnit;
   //: FIXED by the overlapping producer and consumer stages
   static constexpr int kMinDepth = 2;

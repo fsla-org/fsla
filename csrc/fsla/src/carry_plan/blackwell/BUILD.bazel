@@ -1,0 +1,35 @@
+"""Blackwell planning launch and its header checks."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//csrc/fsla:src.bzl", "header_selfcheck")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh", "*.bzl"]))
+
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+filegroup(
+    name = "headers",
+    srcs = glob(["*.cuh"]),
+)
+
+filegroup(
+    name = "cuh",
+    srcs = [":headers"],
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
