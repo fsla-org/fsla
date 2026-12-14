@@ -26,7 +26,7 @@
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/memory-layout.md"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/uniform-switch.md"}
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "docs/rules/structure/layout.md"}
-{"pinned_at": "cb5ccb487171", "reviewed": true, "sha256": "ec9faf72c6ea7555", "target": "docs/rules/structure/layout.md#shared-headers"}
+{"pinned_at": "68f870138fca", "reviewed": true, "sha256": "f39fe290904cec62", "target": "docs/rules/structure/layout.md#shared-headers"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/structure/self-contained.md"}
 {"pinned_at": "b292f93dc50c", "reviewed": true, "sha256": "", "target": "docs/rules/style/cuda.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}

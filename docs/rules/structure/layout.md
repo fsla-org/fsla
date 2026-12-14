@@ -9,11 +9,11 @@ Every tracked file belongs to a Bazel target or to this rule's exemptions: the r
 
 ## Shared headers
 
-A header that non-CUDA compilation also includes (the planner's `common/plan/carry_work.h`, which the host and the device both compile) stays a `.h` and marks each function both sides compile with the host/device macro (`FSLA_CARRY_FN`, `__host__ __device__` under `__CUDACC__`, empty otherwise); it is not renamed `.cuh`. The device lints scan every file that uses the macro (or a host/device qualifier directly), not only `.cu` and `.cuh`: one file-set helper, `device_discipline.device_files`, serves `device_discipline.py` and `gate_gaps.py`, and a `.h` with no such mark is host text no device lint reads (Blake, 2026-12-02: "keep .h, but close the lint gap").
+A header that non-CUDA compilation also includes (one the host and the device both compile) stays a `.h` and marks each function both sides compile with a host/device macro (`__host__ __device__` under `__CUDACC__`, empty otherwise); it is not renamed `.cuh`. The device lints scan every file that uses the macro (or a host/device qualifier directly), not only `.cu` and `.cuh`: one file-set helper, `device_discipline.device_files`, serves `device_discipline.py` and `gate_gaps.py`, and a `.h` with no such mark is host text no device lint reads (Blake, 2026-12-02: "keep .h, but close the lint gap").
 
 ## Good
 
-A kernel's source, BUILD, tests and spec in their declared places; a header the host also compiles kept `.h` with its functions marked `FSLA_CARRY_FN`.
+A kernel's source, BUILD, tests and spec in their declared places; a header the host also compiles kept `.h` with its functions marked with the host/device macro.
 
 ## Bad
 
