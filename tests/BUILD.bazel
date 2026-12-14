@@ -44,7 +44,7 @@ _PROBE_ARCHS = ["compute_%s:sm_%s" % (arch, arch) for arch in BUILT_ARCHS]
 _PROBE_COPTS = ["-O3", "--expt-relaxed-constexpr"]
 
 #: WHAT A DEVICE TIER NEEDS of its execution platform (fsla-devtools' README.md#gpu-routing): the build's architecture
-#: (`BUILT_ARCHS`, the hopper's `sm_90a` alone), so each runs on the first of the machine's platforms that has one, keyed
+#: (`BUILT_ARCHS`, the blackwell's `sm_100a` alone), so each runs on the first of the machine's platforms that has one, keyed
 #: on that platform; a machine that has none skips it in `:lane` and refuses it asked for by name, naming the need
 _DEVICE_NEEDS = ["sm_%s" % arch for arch in BUILT_ARCHS]
 
@@ -61,6 +61,7 @@ cuda_unit(
 #: inlined at), which tests/integration/test_sass_gate.py reads for its slow-path call and its architecture
 warpline_listing(
     name = "sass_gate_probe_listing",
+    arch = "sm_%s" % BUILT_ARCHS[0],
     library = ":sass_gate_probe",
     toolkit = "@cuda_tools//:toolkit",
 )

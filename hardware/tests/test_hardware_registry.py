@@ -79,10 +79,12 @@ FIXTURE = Path(__file__).resolve().parent / "registry_fixture.json"
 
 @pytest.fixture()
 def tree(tmp_path):
-    """A copy of the registry to break, with the fixture's device part (its facts stated whole, to be edited) and its
-    descriptors (`registry_fixture.json`): the real registry holds no descriptor."""
+    """A copy of the registry to break, its device part and its descriptors the fixture's (`registry_fixture.json`, the
+    device part's facts stated whole, to be edited): the real registry holds no descriptor."""
     shutil.copytree(registry.ROOT, tmp_path / "hardware",
                     ignore=shutil.ignore_patterns("__pycache__", "*.py", "BUILD.bazel", "tests"))
+    for part in (tmp_path / "hardware" / "parts" / "device").glob("*.json"):
+        part.unlink()
     for path, data in json.loads(FIXTURE.read_text()).items():
         _write(tmp_path / "hardware" / path, data)
     return tmp_path / "hardware"
@@ -135,17 +137,18 @@ def test_each_device_part_states_its_architecture_whole_and_the_registry_builds_
 
 def test_an_architecture_no_part_states_is_neither_tabulated_nor_built():
     text = registry.arch_header(registry.architectures())
-    assert "constexpr bool tabulated(int cc) {\n  return cc == 900;\n}" in text and "1000" not in text
-    with pytest.raises(SystemExit, match="sm_100a has no device part"):
-        registry.builds_header(["100a"])
-    assert "#define FSLA_BUILDS(F) F(900)" in registry.builds_header(["90a"])
+    assert "constexpr bool tabulated(int cc) {\n  return cc == 1000;\n}" in text and "cc == 900" not in text
+    with pytest.raises(SystemExit, match="sm_90a has no device part"):
+        registry.builds_header(["90a"])
+    assert "#define FSLA_BUILDS(F) F(1000)" in registry.builds_header(["100a"])
 
 
 def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
     text = registry.arch_header(registry.architectures())
-    assert "if (cc == 900)" in text and "if (b.cc == 900)" in text and "Traits{Family::kHopper, caps_of(900)}" in text
+    assert "if (cc == 1000)" in text and "if (b.cc == 1000)" in text and "Traits{Family::kBlackwell, caps_of(1000)}" in text
     #: a family is one a device part states: the header names no other
-    assert "enum class Family : int { kHopper };" in text and 'kFamilyNames[] = {"hopper"};' in text
+    assert "enum class Family : int { kBlackwell };" in text and 'kFamilyNames[] = {"blackwell"};' in text
+    assert "constexpr int kBuiltCc[] = {1000};" in text
     for gone in ("Mma", "kMmaRows", "smem_per_cta_max", "max_threads_per_sm", "reg_transpose_b16", "window"):
         assert gone not in text
     for kept in (
@@ -163,7 +166,7 @@ def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
 
 def test_the_device_point_is_the_part_with_each_range_at_its_upper_end():
     assert registry.device_point() == dict(
-        cc=900, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=132
+        cc=1000, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=148
     )
 
 
@@ -532,11 +535,11 @@ def test_a_kernel_with_no_descriptor_at_all_holds_nothing_and_a_registry_with_no
 
 def test_the_device_parts_architecture_facts_are_warpline_s_hardware_facts_read_from_its_file():
     """The five facts an architecture's file of warpline's hardware facts states are written `{"from":
-    "warpline.facts"}` in the device part and read from `sm_90.json`: the value and the citation are warpline's, stated
+    "warpline.facts"}` in the device part and read from `sm_100.json`: the value and the citation are warpline's, stated
     once."""
-    written = json.loads((registry.ROOT / "parts" / "device" / "hopper_sm90a.json").read_text())["facts"]
-    architecture = json.loads((registry.warpline_facts_dir() / "architectures" / "sm_90.json").read_text())["facts"]
-    read = registry.part("device/hopper_sm90a")["facts"]
+    written = json.loads((registry.ROOT / "parts" / "device" / "blackwell_sm100a.json").read_text())["facts"]
+    architecture = json.loads((registry.warpline_facts_dir() / "architectures" / "sm_100.json").read_text())["facts"]
+    read = registry.part("device/blackwell_sm100a")["facts"]
     names = ("cc", "regs_per_sm", "smem_per_sm", "smem_per_cta_optin", "max_threads_per_sm")
     assert all(written[n] == {"from": "warpline.facts"} and read[n] == architecture[n] for n in names)
 

@@ -13,17 +13,13 @@ namespace arch {
 #ifdef __CUDA_ARCH__
 constexpr int kArch = __CUDA_ARCH__;
 #else
-//: THE COMPILING TARGET. FIXED in the host pass, which compiles no kernel: the one family built (below), at its capability
-constexpr int kArch = 900;
+//: THE COMPILING TARGET in the host pass, which compiles no kernel: the first built architecture (`kBuiltCc`)
+constexpr int kArch = kBuiltCc[0];
 #endif
 
+//: A BUILT FAMILY'S ARCHITECTURE: every other is refused by name, here and nowhere else
 static_assert(tabulated(kArch),
-              "untabulated compute capability: add its row to caps_of() rather "
-              "than letting an operation guess which implementation it has");
-
-//: THE ONE FAMILY BUILT: every other family is refused by name, here and nowhere else
-static_assert(traits_of(Build{kArch}).family == Family::kHopper,
-              "only the hopper family is built: build for sm_90a (--//:archs)");
+              "no device part states this architecture: build for one a part states (--//:archs)");
 
 constexpr Caps kCaps = caps_of(kArch);
 

@@ -201,6 +201,7 @@ tool_run(
 #: SASS (`listing.sass`), a SASS diff's text on the graph's toolkit (docs/guides/census.md)
 warpline_listing(
     name = "listing",
+    arch = "sm_%s" % BUILT_ARCHS[0],
     library = ":library",
     toolkit = "@cuda_tools//:toolkit",
 )

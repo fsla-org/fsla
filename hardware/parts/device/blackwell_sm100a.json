@@ -1,0 +1,16 @@
+{
+  "name": "device/blackwell_sm100a",
+  "doc": "the Blackwell device of compute capability 10.0, built as sm_100a: the architecture's whole statement (docs/specs/platform/contract.md)",
+  "arch": "sm_100a",
+  "family": "blackwell",
+  "facts": {
+    "cc": {"from": "warpline.facts"},
+    "regs_per_sm": {"from": "warpline.facts"},
+    "smem_per_sm": {"from": "warpline.facts"},
+    "smem_per_cta_optin": {"from": "warpline.facts"},
+    "max_threads_per_sm": {"from": "warpline.facts"},
+    "sm_count": {"value": {"lo": 148, "hi": 148}, "documented_by": "the B200's CUDA device query (cudaDevAttrMultiProcessorCount): 148 streaming multiprocessors, warpline's card facts (cards/b200.json)"},
+    "tensor": {"value": {"set": ["hmma_f16_f32", "hmma_bf16_f32"]}, "documented_by": "the PTX ISA's warp-level mma (mma.sync): f16 and bf16 operands with f32 accumulation from sm_80, sm_100a among them"},
+    "instructions": {"value": {"set": ["bf16_cvt_packed", "bf16_simd_arith", "bf16_simd_fma"]}, "documented_by": "the PTX ISA: cvt.rn.bf16x2.f32 from sm_80, add, mul and fma on .bf16x2 from sm_90, each held by sm_100a"}
+  }
+}

@@ -15,8 +15,8 @@ load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("//bazel:floor.bzl", "CARD", "FACTOR", "cell_target", "cell_time", "checked_cells")
 
-#: what a kernel's timing needs: the timing architecture and the device to itself
-TIME_NEEDS = ["sm_90a", "gpu_exclusive"]
+#: what a kernel's timing needs: the built architecture and the device to itself
+TIME_NEEDS = ["sm_%s" % BUILT_ARCHS[0], "gpu_exclusive"]
 #: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
 #: what the counters session's profile collects: the source page the regions group (each instruction's executions and its

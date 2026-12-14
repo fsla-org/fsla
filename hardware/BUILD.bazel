@@ -5,8 +5,6 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:arms.bzl", "CONTRACT_FAMILIES")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:floor.bzl", "CARD", "CLOCK_GHZ")
-load("@warpline//:defs.bzl", "warpline_card_header")
 load(":contract.bzl", "family_contexts", "kernel_contracts", "kernel_facts", "registry_header")
 
 package(default_visibility = ["//:__subpackages__"])
@@ -83,26 +81,3 @@ cc_library(
     ],
 )
 
-#: THE CARD A MODEL PRICES WITH (docs/specs/platform/hardware-facts.md): warpline's card the floors price with (bazel/floor.bzl's `CARD`), as warpline's
-#: generated facts header (`warpline/cards/<slug>.hpp`: its facts and its rows' points, the pricing primitive's input), and `plan/card.h`, which
-#: names it for the model and states the floors' SM clock (`CLOCK_GHZ`) the model asks warpline's pricing at
-warpline_card_header(
-    name = "warpline_card",
-    card = CARD,
-)
-
-registry_header(
-    name = "card_header",
-    card = CARD,
-    clock = CLOCK_GHZ,
-    out = "plan/card.h",
-    registry = ":registry",
-    what = "card-header",
-)
-
-cc_library(
-    name = "card",
-    hdrs = [":card_header"],
-    includes = ["."],
-    deps = [":warpline_card"],
-)

@@ -21,11 +21,6 @@ struct ByteCount {
   uint32_t value;
 };
 
-//: AN OFFSET IN 16-BYTE LINES, a step operand's leading and strided offsets (`step_operand`): its own type, so it never stands where a byte count does
-struct StepLines {
-  uint32_t value;
-};
-
 __device__ __forceinline__ SmemAddr smem_addr(const void* p) {
   return static_cast<SmemAddr>(__cvta_generic_to_shared(p));
 }

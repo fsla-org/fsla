@@ -15,14 +15,8 @@ load("@warpline//:defs.bzl", "warpline_floor_test")
 #: THE LINE (docs/guides/pipelining.md): a kernel's time at most 1.15x the largest of its floors
 FACTOR = "1.15"
 
-#: THE SM CLOCK THE FLOOR IS ASKED AT, GHz (warpline's floor is a function of it): the H100's highest clock, the one its rates' table
-#: was a single row's at; the bound judges each run at the clock the run ran at, and this one prices the counters' bands
-CLOCK_GHZ = "1.98"
-
-#: THE CARD THE FLOORS AND THE CARRY'S CARVE PRICE WITH: warpline's H100 card, its facts and measured rates; the carve reads it at `CLOCK_GHZ`
-#: through the hardware descriptor's card header (`//hardware:card`, `plan/card.h`)
-CARD = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json"
-
+#: THE CARD THE FLOORS AND THE SESSIONS PRICE WITH: warpline's card of the built architecture's family (the B200's)
+CARD = "@warpline//warpline/facts/cards:b200.json"
 #: THE WORK FUNCTIONS: every kernel's `<name>_work.py` in measure/floors, `work(descriptor, cell)` its work on a descriptor and a cell's facts
 WORKS = "//measure/floors:works"
 
