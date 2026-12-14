@@ -3,6 +3,7 @@ id: kernels/window
 spec: The window W is per-card configuration the prefill launch function derives from the device's facts, global to every kernel of a call; it is not a data size.
 applies-to:
   - "fsla/ops/window.py"
+  - "csrc/fsla/src/common/plan/prefill_arms.h"
 ---
 ## What
 
@@ -12,7 +13,8 @@ window's fixed work (the hand-off of the state into the image, the staging of th
 card with more shared memory amortizes it over more tokens. <a id="w-is-the-matchers"></a>W is the matcher's: a compiled form parameter it selects, never a constant the kernels read from the generated hardware header. The prefill implementation's
 launch function derives it from the device's facts as it derives the arm; it is no registry fact and no build trait. The
 card reports it to Python from the same function (`fsla.ops.window.window_of`), and Python reads no window to shape a call.
-No family's prefill implementation is built, so no card has a window and `window_of` refuses by name.
+The Blackwell matcher selects 1,024 tokens on an admitted card that fits the full carry envelope. Each
+of the 32 lanes can hold one 32-token mask word. The host planner exposes this choice before a kernel runs.
 <a id="compiled-form"></a>W is a parameter of the compiled form, so another card may take another W; it moves with the
 card's tensor rates, since the window balances the carry against the intra.
 

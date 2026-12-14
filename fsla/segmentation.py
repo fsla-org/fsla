@@ -13,8 +13,8 @@ window::
     plan = fsla.segment_plan(length, policy, batch=..., heads=...)     # the head blocks, and the token steps in each
 
 A caller never needs the card's window: a policy states maxima, and the planner takes the largest whole number of windows
-under the token maximum. The window is the prefill launch function's (docs/specs/kernels/window.md): with no implementation of
-the carry and the intra built, a plan that cuts is refused by name. A sequence of any length is served: one no
+under the token maximum. The window is selected by the prefill matcher (docs/specs/kernels/window.md).
+A sequence of any length is served: one no
 longer than the maximum is ONE step, a partial window included (the kernels run a partial last window; the caller pads
 nothing). A sequence that must be split is split on window boundaries only -- tokens of one window interact, and a
 boundary on a window boundary moves no pair -- so a maximum below one window cannot serve it, and that plan is REFUSED,
@@ -134,9 +134,7 @@ def segment_plan(length: int, policy: SegmentPolicy, *, batch: int, heads: int) 
     whole sequences under it, else the most of one sequence's write heads, the last block of a sequence holding the rest.
     Tokens: a sequence no longer than the token maximum is one step; a longer one is cut into steps of the largest whole
     number of the card's windows under it, the last step shorter; where the maximum is below one window no cut exists, and
-    the planner refuses the plan, naming the window. A call no maximum cuts is one op call and asks no card. The window is
-    the prefill launch function's: with no implementation of the carry and the intra built, a plan that cuts is refused by
-    name."""
+    the planner refuses the plan, naming the window. A call no maximum cuts is one op call and asks no card."""
     for name, value in (("length", length), ("batch", batch), ("heads", heads)):
         _positive(name, value)
     if type(policy) is not SegmentPolicy:
@@ -154,26 +152,36 @@ def segment_plan(length: int, policy: SegmentPolicy, *, batch: int, heads: int) 
                        block_sequences=int(sequences), block_heads=int(block_heads))
 
 
+def _step_shape(context: SegmentContext):
+    """The step's aligned level widths, mask unions and batch-head counts at the planner boundary."""
+    from fsla.ops._ext import device_index
+
+    batch = _positive("batch", context.batch)
+    readers = batch * _positive("query_heads", context.query_heads)
+    writers = batch * _positive("write_heads", context.write_heads)
+    return (device_index(context.device), list(context.widths), list(context.masked), readers, writers,
+            context.value_width)
+
+
 @dataclass(frozen=True, slots=True)
 class _MaxMemory:
-    def __call__(self, context: SegmentContext) -> SegmentPolicy:
-        """The policy under the limit, from the call's shape alone, so the bound holds whatever the data: tokens first, the
-        most whole windows of every head; only where one window of every head does not fit, one window and the most write
-        heads. A step's bytes are the planning launch's workspace's and its projected inputs (:func:`step_bytes`): refused
-        by name, no implementation of the planning launch being built."""
-        from fsla.ops._ext import not_built
+    limit_bytes: int
 
-        not_built("carry_plan")
+    def __call__(self, context: SegmentContext) -> SegmentPolicy:
+        """The most whole windows of every head that fit, then one window of as many write heads as fit."""
+        from fsla.ops._ext import extension
+
+        tokens, heads = extension().fsla_step_policy(*_step_shape(context), self.limit_bytes)
+        return SegmentPolicy(max_tokens=tokens, max_heads=heads or None)
 
 
 def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
-    """WHAT A STEP of ``tokens`` tokens of every head of this call holds beside the state, in bytes, in whole windows: the
-    op's workspace at its worst case, then its projected inputs (each side's rows and scales, the masks, the values). The
-    workspace is the planning launch's: refused by name, no implementation of it being built."""
-    from fsla.ops._ext import not_built
+    """Worst-case workspace and projected inputs for a step of all heads, including a partial last window."""
+    from fsla.ops._ext import extension
 
     _positive("tokens", tokens)
-    not_built("carry_plan")
+    workspace, inputs = extension().fsla_step_bytes(*_step_shape(context), tokens)
+    return workspace, inputs
 
 
 def max_tokens(tokens: int) -> SegmentPolicy:
@@ -188,4 +196,4 @@ def max_memory(limit_bytes: int) -> SegmentHandle:
     fit, one window of the most write heads that fit. The state, the same however the call is cut, and the call's output,
     assembled whole, are beside it. Where one window of one write head does not fit, the call is refused."""
     _positive("limit_bytes", limit_bytes)
-    return _MaxMemory()
+    return _MaxMemory(limit_bytes)

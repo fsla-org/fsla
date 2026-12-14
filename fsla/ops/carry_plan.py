@@ -7,14 +7,14 @@ uint8 workspace. The carry launches dependent on it (programmatic dependent laun
 (:func:`fsla.ops.carry.carry`).
 
 THE KERNEL IS NOT BUILT: it has no implementation for the built architectures' family, and :func:`plan_carry` refuses every
-call by name (:class:`fsla.ops._ext.KernelNotBuilt`), and so does :func:`plan_workspace`, the launch's workspace.
+call by name (:class:`fsla.ops._ext.KernelNotBuilt`). The host layout sizes :func:`plan_workspace`.
 :func:`present_masks` is the call's masks as the launch takes them.
 """
 from __future__ import annotations
 
 import torch
 
-from fsla.ops._ext import not_built
+from fsla.ops._ext import device_index, extension, not_built
 from fsla.routing.masks import Masks
 
 __all__ = ["plan_carry", "plan_workspace", "present_masks"]
@@ -52,6 +52,6 @@ def present_masks(masks: Masks) -> tuple[list[torch.Tensor], list[int], list[int
 
 def plan_workspace(widths, masked, heads, tokens: int, device) -> torch.Tensor:
     """The planning launch's workspace for a call's shape (``widths``, each side's ``masked`` levels and batch-``heads``, its
-    ``tokens``) on ``device``: uint8, zeroed. Its layout is the planning launch's: refused by name, no implementation of it
-    being built."""
-    not_built("carry_plan")
+    ``tokens``) on ``device``: uint8, zeroed. The same bound sizes the layer's steps."""
+    size = extension().carry_plan_bytes(device_index(device), list(widths), list(masked), *heads, tokens)
+    return torch.zeros(size, dtype=torch.uint8, device=device)

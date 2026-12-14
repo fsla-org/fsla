@@ -12,6 +12,7 @@
 #include "plan/environment.h"
 #include "plan/plan_api.cuh"
 #include "plan/prefill/contract.h"
+#include "plan/prefill_arms.h"
 #include "plan/produce_arms.h"
 #include "plan/produce/contract.h"
 #include "plan/produce_backward/contract.h"
@@ -186,12 +187,77 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   return produce_arm(d).lo;
 }
 
+CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
+                         int64_t readers, int64_t writers) {
+  const auto shape = carry_shape(widths, masked, readers, writers);
+  STD_TORCH_CHECK(shape.levels,
+                  "carry_plan takes one to four aligned widths (powers of two from 16 to 256), "
+                  "two level masks and one to eight readers per write head");
+  return shape;
+}
+
+void check_tokens(int64_t tokens) {
+  STD_TORCH_CHECK(tokens > 0 && tokens <= std::numeric_limits<int32_t>::max(),
+                  "carry_plan tokens must be a positive int32, got ", tokens);
+}
+
+StepShape checked_step(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
+                       int64_t readers, int64_t writers, int64_t channels) {
+  constexpr int max_channels = 2 * CarryLayout::kWide;
+  STD_TORCH_CHECK(channels > 0 && channels <= max_channels && channels % 8 == 0,
+                  "step value width must be a multiple of 8 from 8 to 128, got ", channels);
+  return {checked_shape(widths, masked, readers, writers), writers, channels};
+}
+
 }  // namespace
+
+int64_t fsla_prefill_window(int64_t device) {
+  const int window = prefill_window(kernel_device<prefill::Kernel>(static_cast<int>(device)));
+  STD_TORCH_CHECK(window, "the device cannot fit the prefill window");
+  return window;
+}
+
+int64_t carry_plan_bytes(int64_t device, std::vector<int64_t> widths, std::vector<int64_t> masked,
+                         int64_t readers, int64_t writers, int64_t tokens) {
+  fsla_prefill_window(device);
+  check_tokens(tokens);
+  const auto bytes = checked_shape(widths, masked, readers, writers).workspace(writers, tokens);
+  STD_TORCH_CHECK(bytes, "carry_plan workspace exceeds int64 bytes");
+  return bytes;
+}
+
+std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths,
+                                     std::vector<int64_t> masked, int64_t readers, int64_t writers,
+                                     int64_t channels, int64_t tokens) {
+  fsla_prefill_window(device);
+  check_tokens(tokens);
+  const auto step = checked_step(widths, masked, readers, writers, channels);
+  const auto bytes = step.bytes(writers, tokens);
+  STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
+  return {bytes.workspace, bytes.inputs};
+}
+
+std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,
+                                      std::vector<int64_t> masked, int64_t readers, int64_t writers,
+                                      int64_t channels, int64_t limit) {
+  STD_TORCH_CHECK(limit > 0, "max_memory requires a positive byte limit");
+  const int window = static_cast<int>(fsla_prefill_window(device));
+  const auto step = checked_step(widths, masked, readers, writers, channels);
+  const auto policy = step.policy(limit, window);
+  if (!policy.tokens) {
+    const auto minimum = step.bytes(1, window);
+    STD_TORCH_CHECK(false, "max_memory limit of ", limit,
+                    " bytes cannot hold one window of one write head, requiring ",
+                    minimum.workspace + minimum.inputs, " bytes");
+  }
+  return {policy.tokens, policy.heads};
+}
 
 std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,
                                        int64_t batch, int64_t heads, int64_t window) {
   STD_TORCH_CHECK(
-      length >= 1 && batch >= 1 && heads >= 1 && window >= 1 && max_tokens >= kNoMaximum
+      length >= 1 && batch >= 1 && heads >= 1 && window >= 1
+          && window <= std::numeric_limits<int>::max() && max_tokens >= kNoMaximum
           && max_heads >= kNoMaximum,
       "a segment plan takes a token, a sequence, a write head and a window or more, and "
       "each maximum 0 (no limit) or more");

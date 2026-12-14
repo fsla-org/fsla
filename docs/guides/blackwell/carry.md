@@ -5,6 +5,23 @@ Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a single 
 batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Only the ordered stream of
 headers crosses these boundaries. No scheduler needs to reconstruct a token list.
 
+## Call workspace
+
+The [segment policy](../../specs/interface/segments.md#memory-handle) and allocator use the same worst-case
+layout in `common/plan/carry_plan.h`. The first 256 bytes hold the box, traversals, ring allocation and range
+bases for up to eight readers and one writer at four levels. Each base counts digits from the end of the record.
+Multiply it by the number of write batch-heads, ceil(T/32) and four to get a byte offset. Each reserved level
+holds its full aligned width in digits, so its start is a multiple of 64 bytes even for one token.
+
+For each write batch-head and its G readers, charge M masked digits, counting the union of read levels G times.
+Reserve 4M × ceil(T/32) bytes after the record. Count the same number again for the projected masks. A tied mask
+can use less. For total aligned width B, depth D and actual value width d, the remaining projected bytes are
+
+    (G + 1) × (64 × ceil(T/64) × B + 4TD) + 2Td
+
+Only the routing rows use whole 64-token tiles. The layer chooses whole windows for cuts. The allocator sizes
+the actual last stretch, including its partial word. No per-CTA memory is charged to this global budget.
+
 ## Placement in tensor memory
 
 Use the SM100 single-CTA, non-weight-stationary BF16 form. In PTX ISA §9.7.18 the relevant layouts are D and F

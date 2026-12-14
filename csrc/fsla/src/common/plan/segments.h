@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+#include "plan/carry_plan.h"
+
 namespace fsla::plan {
 
 //: FIXED by the entries' contract, no card's fact: a maximum is a token or a write head or more, so 0 is the one that is no limit
@@ -23,7 +25,7 @@ constexpr SegmentPlan segment_plan(std::int64_t length, std::int64_t max_tokens,
                                    std::int64_t max_heads, std::int64_t batch, std::int64_t heads,
                                    int window) {
   SegmentPlan p{1, length, batch, heads};
-  if (max_heads != kNoMaximum && max_heads < batch * heads) {
+  if (max_heads != kNoMaximum && max_heads / heads < batch) {
     if (max_heads >= heads) {
       p.sequences = max_heads / heads;
     } else {
@@ -34,9 +36,54 @@ constexpr SegmentPlan segment_plan(std::int64_t length, std::int64_t max_tokens,
   if (max_tokens == kNoMaximum || length <= max_tokens) return p;
   p.tokens = max_tokens / window * window;
   if (p.tokens == 0) return {0, 0, 0, 0};
-  p.steps = (length + p.tokens - 1) / p.tokens;
+  p.steps = 1 + (length - 1) / p.tokens;
   return p;
 }
+
+struct StepBytes {
+  std::int64_t workspace, inputs;
+
+  constexpr bool fits(std::int64_t limit) const {
+    return workspace > 0 && inputs <= limit - workspace;
+  }
+};
+
+struct StepPolicy {
+  std::int64_t tokens, heads;
+};
+
+struct StepShape {
+  CarryShape carry;
+  std::int64_t heads, channels;
+
+  //: Per write head, including the entire query group. Only routing data rounds up to 64 rows.
+  constexpr StepBytes bytes(std::int64_t count, std::int64_t tokens) const {
+    const auto workspace = carry.workspace(count, tokens);
+    const auto rows = (tokens + 63) / 64 * 64;
+    const auto routes = (carry.group + 1) * (rows * carry.digits + tokens * carry.levels * 4);
+    const auto per_head = routes + carry.mask_bytes(tokens) + tokens * channels * 2;
+    if (!workspace || count > (std::numeric_limits<std::int64_t>::max() - workspace) / per_head)
+      return {};
+    return {workspace, count * per_head};
+  }
+
+  //: First maximize whole windows at full width. Only a single window may split the heads.
+  constexpr StepPolicy policy(std::int64_t limit, int window) const {
+    const bool whole = bytes(heads, window).fits(limit);
+    std::int64_t lo = 0;
+    std::int64_t hi = whole ? std::numeric_limits<std::int32_t>::max() / window : heads;
+    while (lo < hi) {
+      const auto mid = lo + (hi - lo) / 2 + 1;
+      const auto trial = whole ? bytes(heads, mid * window) : bytes(mid, window);
+      if (trial.fits(limit))
+        lo = mid;
+      else
+        hi = mid - 1;
+    }
+    if (!lo) return {};
+    return whole ? StepPolicy{lo * window, kNoMaximum} : StepPolicy{window, lo};
+  }
+};
 
 namespace segments_proof {
 

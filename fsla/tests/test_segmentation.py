@@ -1,11 +1,11 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""SEGMENTATION (docs/specs/interface/segments.md, docs/specs/interface/segments.md): the policy, the plan of a call over its
+"""SEGMENTATION (docs/specs/interface/segments.md): the policy, the plan of a call over its
 head blocks and token steps, the memory handle's policy, and the layer's loop over the plan.
 
 The plan is the planner's (`csrc/fsla/src/common/plan/segments.h`): on the host `plan_tool --segments` prints it for a window
-given by hand, no GPU; on a card `fsla.segment_plan` asks the library at the card's window, the prefill launch function's,
-which no implementation built here derives. A policy states the most tokens and the
+given by hand, no GPU; on a card `fsla.segment_plan` asks the library at the card's window,
+selected by the prefill matcher. A policy states the most tokens and the
 most write heads a step may hold; the plan takes the largest whole number of windows under the first, and whole
 sequences, or a range of one sequence's write heads, under the second. The layer's loop is pinned on the host with a
 stand-in for the op (the prefill's kernels are the card's): the producer's per-head weights sliced against a whole-heads
@@ -330,10 +330,77 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     assert bool((state._plane == (5 if carrying else 0) + plan.steps).all())
 
 
+def _step(tokens, limit, *, heads=6, group=3, widths=(16, 128), masks=(1, 2), channels=40):
+    values = (tokens, W, limit, heads * group, heads, channels, *masks, *widths)
+    run = subprocess.run([str(TOOL), "--step", ",".join(map(str, values))],
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+@pytest.mark.parametrize("tokens", [1, 31, 32, 33, 63, 64, 65, W - 1, W, W + 1])
+@pytest.mark.parametrize("group", [1, 3, 8])
+def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, group):
+    step = _step(tokens, 1, group=group)
+    unmasked = _step(tokens, 1, group=group, masks=(0, 0))
+    masks = 6 * (16 * group + 128) * ((tokens + 31) // 32) * 4
+    assert step["workspace"] == unmasked["workspace"] + masks
+    assert unmasked["workspace"] == 256
+    rows = (tokens + 63) // 64 * 64
+    inputs = 6 * ((group + 1) * (rows * 144 + tokens * 2 * 4) + tokens * 40 * 2)
+    assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
+
+
+@pytest.mark.parametrize("windows,heads", [(1, 1), (1, 3), (1, 6), (2, 6), (65, 6)])
+def test_memory_limit_at_and_one_byte_short_of_a_step(windows, heads):
+    size = _step(windows * W, 1, heads=heads)
+    limit = size["workspace"] + size["inputs"]
+    exact, short = (_step(W, budget) for budget in (limit, limit - 1))
+    assert (exact["tokens"], exact["heads"]) == (windows * W, heads % 6)
+    if windows > 1:
+        assert (short["tokens"], short["heads"]) == ((windows - 1) * W, 0)
+    else:
+        assert (short["tokens"], short["heads"]) == (W if heads > 1 else 0, heads - 1)
+
+
+@pytest.mark.parametrize("suffix", ["7,2,64,1,1,16", "2,2,64,2,0,16", "2,2,64,0,0,48",
+                                    "18,2,64,1,1,16", "2,2,64,1,1,16,16,16,16,16"])
+def test_step_refuses_invalid_groups_masks_and_aligned_widths(suffix):
+    run = subprocess.run([str(TOOL), "--step", f"1024,1024,1,{suffix}"],
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 1 and "invalid carry shape" in run.stderr
+
+
+def test_step_refuses_a_size_that_would_wrap_its_byte_count():
+    run = subprocess.run([str(TOOL), "--step", "2147483647,1024,1,4000000000,500000000,128,15,15,256,256,256,256"],
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 1 and "int64 bytes" in run.stderr
+
+
+def test_memory_handle_forwards_the_budget_and_entire_query_groups(monkeypatch):
+    from fsla.segmentation import SegmentContext, step_bytes
+
+    class Planner:
+        @staticmethod
+        def fsla_step_policy(*args):
+            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 1234567)
+            return [W, 3]
+
+        @staticmethod
+        def fsla_step_bytes(*args):
+            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 33)
+            return [111, 222]
+
+    monkeypatch.setattr("fsla.ops._ext.extension", Planner)
+    monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
+    context = SegmentContext((16, 128), (1, 2), 2, 3, 9, 40, torch.device("cuda:1"))
+    assert fsla.max_memory(1234567)(context) == SegmentPolicy(max_tokens=W, max_heads=3)
+    assert step_bytes(context, 33) == (111, 222)
+
+
 # --- on a card --------------------------------------------------------------------
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("carry", "intra")
 @_ON_A_CARD
 def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_refusal_names_the_window():
     from fsla.ops.window import window_of

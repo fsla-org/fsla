@@ -64,6 +64,7 @@ _LAUNCHLESS = {
     "fsla_owed_kernels": "reads the device's facts once and names the kernels an owed call waits on "
     "(common/plan/environment.cu); no device work",
     "fsla_call_facts": "names a kernel's call facts; no device work",
+    "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
     "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a policy's maxima and the device's "
     "window (common/plan/segments.h); no device work",
     "carry_plan_bytes": "a host derivation over the call's shape and the device's window (the planning launch's workspace "
