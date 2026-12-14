@@ -67,11 +67,11 @@ def device_scope(src: Path | None = None) -> list[Path]:
 
 def _blank_device_bodies(code: str) -> str:
     """`code` with each `__device__`/`__global__` function's body blanked (newlines kept): what is left is host text, and
-    a function both sides compile (`FSLA_CARRY_FN`, a plain `constexpr` helper) stays in it."""
+    a function both sides compile (a header's host/device macro, a plain `constexpr` helper) stays in it."""
     chars = list(code)
     for m in re.finditer(r"\b__(?:device|global)__\b", code):
         if code[code.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("#"):
-            continue  #: a macro that spells the qualifier (`#define FSLA_CARRY_FN __host__ __device__`) bodies nothing
+            continue  #: a macro that spells the qualifier (a header's `#define` of `__host__ __device__`) bodies nothing
         body = Kernel(code, m.start()).body
         if body:
             for i in range(body[0], min(body[1] + 1, len(chars))):
