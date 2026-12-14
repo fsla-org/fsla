@@ -312,3 +312,45 @@ words, up to 32 FP32 values and the row addresses per lane. The exponent reducti
 lane. The mass is one FP32 word per leaf on slice zero. Access only the owned tail fields even for
 in-place updates. A null plane skips the corresponding boundary uniformly across the CTA. Keep the
 window loop independent of those decisions.
+
+### Sparse supply
+
+One warp enumerates writer tiles with a fixed parity, or all reader tiles. A ticket identifies a window,
+a tile in the side's order and one reader within the group. Advance the reader first, the tile next
+and the window last. Preserve a partial reader batch between heads of the same tile. Never join two
+tiles or windows. Each nonempty batch reserves one header and the ceiling of its live count divided
+by 16 in payload units. Terminate each active stream with a zero-count header every window. That
+header participates in the same generation protocol, occupies no units and triggers no global read.
+
+Each lane reads one token word per present level. Select the input mask at extent one or the planner's
+reduced mask at a larger extent, striding by width divided by extent. AND the held words while issuing
+the next ticket. A final window cuts off both excess words and bits. For a 1024-token ticket budget
+one global word per level per lane and one popcount, five prefix shuffles and a final broadcast.
+To find list positions, descend the 32 inclusive lane counts in five shuffles and select the bit in the
+winning word. Retain two 32-entry halves in registers per warp. Estimate four words for the held masks,
+four for the refill, two for the compacted positions, eight for the producer and reclaim cursors and
+four for each gathered quartet. Read each plane's base outside the list walk where the head is fixed.
+
+A producer is the only writer of its stream. Reclaim the oldest released header when there is too little
+space for the requested units or all headers are outstanding. Read its original length before replacing
+it. The payload cursor wraps independently of the header cursor. Writer expansion and tensor issue visit
+the two writer streams in the same rotating order, dropping a stream at its end record until the next
+window. Their header cursors advance independently across windows. Reader expansion, issue and extraction
+traverse the same ordered sequence with a separate cursor per role.
+
+### Staging a listed batch
+
+Use one payload unit per 16 list positions. For each 32 positions the warp holds one token ID per
+lane and forms four value-row indices per issuing lane by shuffle. Gather four rows for each live
+quartet, using out-of-bounds row indices to zero-fill unused positions. One writer unit moves
+16 × S × 2 bytes, counted once on the values barrier. The zero-count end header advances that
+barrier without posting a transfer. Each writer token contributes D scale words. Stage the scales in
+planes with 16 entries each, at the same unit cursor as the routing digits. The list index holds the
+reader number above the window-relative token bits, so one unit can cover several readers.
+
+For every supplied routing line, lane t copies the aligned 16-byte digit run for token t. Store the
+lines plane-major within a unit. Each axis contributes one run through extent 16,
+then one per 16 digits. Count the aligned runs of each axis independently. A partial final unit explicitly clears its
+unused coefficients. Each lane contributes a completion to the routing barrier after its final
+asynchronous copy. Synchronize token stores before the leader publishes the header. Keep the header
+and payload reserved until the last consumer of this generation.

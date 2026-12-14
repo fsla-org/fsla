@@ -56,7 +56,14 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     if (warp == kIssuer) {
       if (lane == 0) pipeline.issue();
     } else {
-      pipeline.supply(warp);
+      //: @region supply
+      if (warp >= kReader) {
+        Supply<Bt, Levels, Share, Window, true>::produce(args, blockIdx.x, slots, warp, windows,
+                                                         writers, lane);
+      } else if (ops::lane_all(warp < writers)) {
+        Supply<Bt, Levels, Share, Window, false>::produce(args, blockIdx.x, slots, warp, windows,
+                                                          writers, lane);
+      }
     }
   } else if (warp < 2 * kGroupWarps) {
     using Publisher = State<Bt, Levels, Share>;

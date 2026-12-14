@@ -7,6 +7,7 @@
 #include "carry/blackwell/handoff.cuh"
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/state.cuh"
+#include "carry/blackwell/supply.cuh"
 #include "common/atoms/warp.cuh"
 
 namespace fsla::carry::blackwell {
@@ -20,33 +21,18 @@ struct Pipeline {
     return slots[stream * plan::CarryLayout::kHeaders + turn.index()];
   }
 
-  //: @region supply
-  __device__ void supply(int stream) const {
-    if (lane != 0 || (stream != kReader && stream >= writers)) return;
-    Header head{};
-#pragma unroll 1
-    for (int w = 0; w < windows; ++w) {
-      auto& record = slot(stream, head);
-      head.acquire(record.released);
-      record.window = w;
-      record.count = 0;
-      ops::mbar_arrive(ops::smem_addr(&record.header_ready));
-      ops::mbar_arrive(ops::smem_addr(&record.routing_ready));
-      if (stream != kReader) ops::mbar_arrive(ops::smem_addr(&record.values_ready));
-      head.advance();
-    }
-  }
-
   template <int Size>
-  __device__ void expand(plan::CarrySlot& input, Header head, Exchange (&ring)[Size],
+  __device__ bool expand(plan::CarrySlot& input, Header head, Exchange (&ring)[Size],
                          Turn<Size>& stage) const {
     auto& operand = ring[stage.index()];
     head.wait(input.header_ready);
+    const bool last = ops::lane_all(input.count == 0);
     stage.acquire(operand.released);
     head.wait(input.routing_ready);
     ops::warp_sync();
     if (lane == 0) ops::mbar_arrive(ops::smem_addr(&operand.ready));
     stage.advance();
+    return last;
   }
 
   //: @region publication
@@ -55,7 +41,7 @@ struct Pipeline {
     state.enter();
     Turn<1> image{};
     FoldStage stage{};
-    Header head{};
+    Writers sources{};
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
       image.acquire(edges.image.released);
@@ -64,10 +50,14 @@ struct Pipeline {
       if (lane == 0) ops::mbar_arrive(ops::smem_addr(&edges.image.ready));
       image.advance();
       //: @region fold
+      sources.begin(writers);
 #pragma unroll 1
-      for (int stream = 0; stream < writers; ++stream)
-        expand(slot(stream, head), head, edges.fold, stage);
-      head.advance();
+      do {
+        const auto head = sources.turn();
+        auto& record = slot(sources.stream, head);
+        const bool last = expand(record, head, edges.fold, stage);
+        sources.advance(last);
+      } while (ops::lane_any(sources.pending != 0));
     }
     image.acquire(edges.image.released);
     state.exit();
@@ -78,8 +68,8 @@ struct Pipeline {
     Header head{};
     ReadStage stage{};
 #pragma unroll 1
-    for (int w = 0; w < windows; ++w) {
-      expand(slot(kReader, head), head, edges.read, stage);
+    for (int w = 0; w < windows;) {
+      w += expand(slot(kReader, head), head, edges.read, stage);
       head.advance();
     }
   }
@@ -88,6 +78,7 @@ struct Pipeline {
   __device__ void issue() const {
     Turn<1> image{};
     Header head{};
+    Writers sources{};
     FoldStage fold_stage{};
     ReadStage read_stage{};
     Bank bank{};
@@ -95,35 +86,37 @@ struct Pipeline {
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
       image.wait(edges.image.ready);
-      int stream = 0;
+      sources.begin(writers);
       bool pending = true;
 #pragma unroll 1
-      while (stream < writers || pending) {
+      while (sources.pending || pending) {
         auto& f = edges.fold[fold_stage.index()];
         auto& r = edges.read[read_stage.index()];
         auto& output = edges.output[bank.index()];
-        const bool can_fold = stream < writers && fold_stage.ready(f.ready)
-                              && head.ready(slot(stream, head).values_ready);
+        const auto writer = sources.turn();
+        auto& input = slot(sources.stream, writer);
+        const bool can_fold =
+            sources.pending && fold_stage.ready(f.ready) && writer.ready(input.values_ready);
         const bool can_read =
             pending && read_stage.ready(r.ready) && bank.available(output.released);
         if (can_read && (prefer_read || !can_fold)) {
+          pending = slot(kReader, head).count != 0;
+          head.advance();
           ops::mbar_arrive(ops::smem_addr(&r.released));
           ops::mbar_arrive(ops::smem_addr(&output.ready));
           read_stage.advance();
           bank.advance();
-          pending = false;
           prefer_read = false;
         } else if (can_fold) {
+          sources.advance(input.count == 0);
           ops::mbar_arrive(ops::smem_addr(&f.released));
-          ops::mbar_arrive(ops::smem_addr(&slot(stream, head).released));
+          ops::mbar_arrive(ops::smem_addr(&input.released));
           fold_stage.advance();
-          ++stream;
           prefer_read = true;
         }
       }
       ops::mbar_arrive(ops::smem_addr(&edges.image.released));
       image.advance();
-      head.advance();
     }
   }
 
@@ -132,9 +125,10 @@ struct Pipeline {
     Header head{};
     Bank bank{};
 #pragma unroll 1
-    for (int w = 0; w < windows; ++w) {
+    for (int w = 0; w < windows;) {
       auto& output = edges.output[bank.index()];
       bank.wait(output.ready);
+      w += ops::lane_all(slot(kReader, head).count == 0);
       ops::warp_sync();
       if (lane == 0) {
         ops::mbar_arrive(ops::smem_addr(&output.released));

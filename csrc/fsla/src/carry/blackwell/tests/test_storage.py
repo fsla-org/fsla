@@ -25,3 +25,10 @@ def test_round_trip_of_fold_image_and_page_orders():
     probe = Path(__file__).resolve().parents[6] / "tests" / "carry_storage_probe"
     run = subprocess.run([str(probe), "--orders"], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
+
+
+def test_round_trip_of_header_and_payload_reuse():
+    """Different rates of header and payload wrap, zero records and unequal stream ends."""
+    probe = Path(__file__).resolve().parents[6] / "tests" / "carry_storage_probe"
+    run = subprocess.run([str(probe), "--queues"], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr

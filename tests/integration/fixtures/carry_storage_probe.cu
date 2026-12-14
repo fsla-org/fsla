@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "carry/blackwell/address.cuh"
+#include "carry/blackwell/list.cuh"
+#include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
 #include "carry_plan/blackwell/geometry.cuh"
 
@@ -89,6 +91,73 @@ bool addressing(Shape shape, int first, int second) {
     plan.fold.order[i] = plan.read.order[i] = i;
   }
   return placement<Depth, Share>(shape, plan);
+}
+
+bool queue_reuse() {
+  for (int size = 4; size <= 64; ++size) {
+    bw::Queue q{{}, {}, 0, 0, size};
+    std::vector<int> headers(16, -1), payload(size, -1);
+    int oldest = 0, cursor = 0;
+    for (int i = 0; i < 4096; ++i) {
+      const int count = i % 23 < 17 && i % 127 < 20 ? 0 : (i * 17 + i / 19) % 65;
+      while (!q.fits(count)) {
+        if (oldest >= i || q.oldest.index() != oldest % 16) return false;
+        const int previous = headers[oldest % 16];
+        if (previous < 0) return false;
+        headers[oldest % 16] = -1;
+        for (int pos = 0; pos < previous; pos += 16) {
+          if (payload[cursor] != oldest) return false;
+          payload[cursor] = -1;
+          cursor = (cursor + 1) % size;
+        }
+        q.retire(previous);
+        ++oldest;
+      }
+      if (headers[i % 16] != -1 || q.producer.index() != i % 16) return false;
+      headers[i % 16] = count;
+      for (int pos = 0; pos < count; pos += 16) {
+        auto& owner = payload[(q.cursor + pos / 16) % size];
+        if (owner != -1) return false;
+        owner = i;
+      }
+      q.post(count, size);
+      if (q.outstanding != i + 1 - oldest || q.free != std::count(payload.begin(), payload.end(), -1))
+        return false;
+    }
+  }
+  return true;
+}
+
+bool writer_turns() {
+  bw::Writers streams{};
+  int posted[2]{};
+  for (int a = 0; a < 100; ++a) {
+    for (int b = 0; b < 100; ++b) {
+      streams.begin(2);
+      int left[2]{a, b};
+      for (int i = 0; i < a + b + 2; ++i) {
+        int stream = streams.stream;
+        if (!streams.pending || left[stream] < 0 || streams.turn().index() != (posted[stream] % 16))
+          return false;
+        ++posted[stream];
+        streams.advance(left[stream]-- == 0);
+      }
+      if (streams.pending || left[0] != -1 || left[1] != -1) return false;
+    }
+  }
+  for (int heads : {1, 2, 3, 4, 8})
+    for (int stride : {1, 2})
+      for (int first = 0; first < stride; ++first) {
+        bw::Ticket key{0, first, 0};
+        for (int window = 0; window < 17; ++window)
+          for (int tile = first; tile < 32; tile += stride)
+            for (int head = 0; head < heads; ++head) {
+              if (key.window != window || key.tile != tile || key.head != head) return false;
+              const bool end = key.advance(heads, stride, 32, first);
+              if (end != (tile + stride >= 32 && head + 1 == heads)) return false;
+            }
+      }
+  return true;
 }
 
 template <int Size>
@@ -268,6 +337,8 @@ int main(int argc, char** argv) {
                ? 0 : 5;
   }
   if (argc == 2 && std::string_view(argv[1]) == "--probabilities") return probabilities() ? 0 : 3;
+  if (argc == 2 && std::string_view(argv[1]) == "--queues")
+    return queue_reuse() && writer_turns() ? 0 : 7;
   if (argc != 1) return 6;
   if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
       || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())

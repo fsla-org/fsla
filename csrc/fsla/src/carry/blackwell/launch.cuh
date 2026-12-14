@@ -16,6 +16,7 @@ namespace fsla::carry::blackwell {
 struct Routes {
   const std::uint8_t* digits[plan::kCarryMaxLevels];
   const std::uint32_t* masks[plan::kCarryMaxLevels];
+  const std::uint32_t* ranges[plan::kCarryMaxLevels];
 };
 
 struct Arguments {
