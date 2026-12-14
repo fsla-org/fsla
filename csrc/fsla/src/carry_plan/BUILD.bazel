@@ -53,7 +53,7 @@ kernel_checks(
 
 kernel_obligations(
     kernel = "carry_plan_kernel",
-    oracle = {"owed": "the geometry and range functions are stubs"},
+    oracle = {"owed": "geometry selection is a stub"},
     sanitizer = {"owed": "no device entry exposes the planning skeleton"},
     phases = {"owed": "the timing reader needs an executable plan"},
     manifest = "//csrc/fsla/src/carry_plan:check",

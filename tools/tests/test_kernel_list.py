@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import kernels  # noqa: E402
+from shipped_kernels import shipped_kernels  # noqa: E402
 
 TEXT = '''
 //: __global__ void commented_out(int x) {}
@@ -45,8 +46,10 @@ def test_the_tree_lists_every_family_and_its_kernels():
     by_family = {}
     for k in kernels.kernels():
         by_family.setdefault(k.family, set()).add(k.name)
-    #: no kernel has an implementation for the built architectures' family: the tree's source holds the shared kernels alone
-    assert set(by_family) == {"common"}
+    families = shipped_kernels(ROOT)
+    assert set(by_family) == {"common", *families}
+    for family in families:
+        assert f"{family}_kernel" in by_family[family]
     assert {"csrc_stamp_kernel", "sm_clock_kernel"} <= by_family["common"]
 
 

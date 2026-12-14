@@ -48,6 +48,11 @@ __device__ __forceinline__ uint32_t lane_ballot(bool pred) {
   return __ballot_sync(0xFFFFFFFFu, pred);
 }
 
+//: Union of the participating warp's mask words, one result in every lane.
+__device__ __forceinline__ std::uint32_t warp_or(std::uint32_t bits) {
+  return __reduce_or_sync(0xFFFFFFFFu, bits);
+}
+
 //: THE WARP'S INDEX AS A WARP-UNIFORM VALUE. -- see docs/guides/atoms.md
 template <int Warps>
 __device__ __forceinline__ int uniform_warp() {

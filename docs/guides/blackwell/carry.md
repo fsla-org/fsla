@@ -43,6 +43,36 @@ indices. For a non-aliased output the minimum work is e word loads, e−1 binary
 Measure launch to publication separately from publication to exit, with one mark per warp at either edge
 and one phase stamp at each of geometry, rendezvous and range writing.
 
+### Instruction targets for range writing
+
+Use one mask plane per grid Y coordinate. All CTAs reach publication, including a CTA that owns no mask.
+Within a plane flatten consecutive digit rows. The aligned width and extent are powers of two with the
+extent dividing the width, so the range index is the input word index shifted by log2(extent). Keep all
+loop-invariant row products and plane bases outside the strip loop. An absent mask has no plane. At extent
+one read the input at the consumer and issue no range store.
+
+Target the following SASS for a warp on 256 adjacent 32-bit mask words. The private input plane is contiguous
+and 16-byte aligned. Handle a final strip with predicates on complete 16-byte loads. No vector spans a level
+boundary. Inactive lanes contribute zero and participate in all warp collectives. Issue both 128-word halves
+before consuming either. In the steady loop, reduce the held words enough to release their vector registers,
+refill those same registers and finish the current output stores. At extent 256 the single warp OR completes
+before refill. For smaller groups, schedule independent shuffles on both halves across the refill.
+
+| Extent | Warp loads | Lane OR instructions | Cross-lane work | Warp stores |
+| --- | --- | --- | --- | --- |
+| 2 | 2 LDG.128 | 4 LOP3 | None | 2 STG.64 |
+| 4 | 2 LDG.128 | 4 LOP3 | None | 2 STG |
+| 8–64 | 2 LDG.128 | 4 LOP3 plus one per shuffle | Two independent trees of log2(e/4) SHFL.XOR | 2 predicated STG |
+| 128 | 2 LDG.128 | 4 LOP3 | 2 REDUX.OR | 2 leader STG |
+| 256 | 2 LDG.128 | 4 LOP3 for eight words | 1 REDUX.OR | 1 leader STG |
+
+Two current vectors and two prefetched vectors take at most 16 data registers per lane, plus two partials,
+two address pairs and the strip indices. With 128 threads a CTA and 64 resident warps, a 32-register peak
+fits the register budget before allocation rounding. Account for the geometry phase's peak as well. Audit
+the hot loop for back-to-back loads into distinct registers, address recurrences, the first use of each
+vector, loop-carried registers and predicate placement. Compare the partial strip separately. Count visits
+from the compiled region on the card. A static instruction count over every alternative overstates each trip.
+
 ## Placement in tensor memory
 
 Use the SM100 single-CTA, non-weight-stationary BF16 form. In PTX ISA §9.7.18 the relevant layouts are D and F
@@ -59,12 +89,12 @@ columns, 128 lanes of four bytes each. The ranges are half open.
 
 Pack the state in fold tile order with its batch digit varying fastest. State row i has slab floor(i/128), warp
 rank floor(i/16) mod 4, half floor(i/64) mod 2 and row i mod 16. Its TMEM lane is 32 × rank + 16 × half + row.
-Its first column is slab × N. This interleaves the two M64 halves in a full M128 slab. Permute A in exactly
-the same order. Select the same half for both A and D at M64. A 16- or 32-leaf tile enables only the corresponding
+Its first column is slab × N. This interleaves the two 64-row halves in a full 128-row slab. Permute A in exactly
+the same order. Select the same half for both A and D at M = 64. A 16- or 32-leaf tile enables only the corresponding
 D lanes in that half. Do not change accumulator shape or address inside a dependent chain.
 
-Each read bank takes one half of the same N columns. A K16 operand occupies eight columns of packed BF16 values
-in its half. The two 64-column input rings each hold eight steps per half, or eight full M128 steps for fold.
+Each read bank takes one half of the same N columns. An operand with K = 16 occupies eight columns of packed BF16 values
+in its half. The two 64-column input rings each hold eight steps per half, or eight full 128-row steps for fold.
 A producer reserves the relevant half or both halves before writing any fragment. Never allow a partly reserved
 burst to wait for its own release. A short read group may begin in a different warp stripe if the extraction
 mapping follows it. Track the bank, stripe and live row count through the last K step.
@@ -116,7 +146,7 @@ tail concurrently with a write to it, and assign disjoint exponent bytes to diff
 The value tensor map has the true d channels as its contiguous dimension. Use per-token row indices that retain
 the correct batch and write head. Four gather4 requests cover 16 full rows. Use MN-major B with a 128-byte
 swizzle at share 64 or 64-byte swizzle at share 32, both with 16-byte atomicity. In 16-byte lines the stride
-to the second eight rows is S. Set the leading displacement relative to each K16 value base to reach one
+to the second eight rows is S. Set the leading displacement relative to the base of each 16-row value tile to reach one
 constant 16 × S BF16 ones tile, shared by all folds. Its start follows both value arrays. The absolute mode
 of this descriptor is unavailable on SM100. The four gathers must preserve the swizzle phase across destinations.
 
@@ -193,7 +223,7 @@ flight across the load-to-use distance. A wait at the point of issue defeats tha
 | --- | --- | --- |
 | Supply and issuer | List prefix, gather coordinates, slot cursors or the two stream descriptors and phases | Four indices per gather. A full 16-writer unit takes four gathers. Budget each routing plane separately. One MMA per physical step and one completion commit per release point. |
 | Fold | Two fragments or a publication stripe | Two loaded byte words and four expanded words per fragment, plus factors. Publishing two stripes holds eight FP32 words and up to four packed words per thread. Budget state encoding as a separate peak. |
-| Reader | Two fragments, reusable byte vectors and factors | Four pair multiplies per thread per active 16 × 16 fragment. Each M64 K16 takes one MMA even when fewer than four fragments are live. |
+| Reader | Two fragments, reusable byte vectors and factors | Four pair multiplies per thread per active 16 × 16 fragment. Each 64 × 16 operand takes one MMA even when fewer than four fragments are live. |
 | Drain | Output addresses and two extraction stripes | Four FP32 words per thread per 16 × 8 stripe. The full 64-channel group contributes 32 pair adds per live reader and one scalar mass add on slice zero. |
 
 Check the generated code by region. Compare actual register and instruction counts with these component counts,

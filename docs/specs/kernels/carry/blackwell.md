@@ -8,7 +8,7 @@ guide: docs/guides/blackwell/carry.md
 ---
 ## What
 
-The [carry contract](../carry.md) fixes the inter-window recurrence and state format. On SM100a a CTA occupies one SM.
+The [carry contract](../carry.md) fixes the inter-window recurrence and state format. On `sm_100a` a CTA occupies one SM.
 The [planner](../carry_plan/blackwell.md) assigns every leaf and channel to exactly one CTA. Across windows that CTA
 retains FP32 state in tensor memory (TMEM). Its state volume at share 32 is at most 1,024 leaves, at share 64 at most
 512. When a head needs two channel slices only slice zero owns mass and adds the denominator. Every slice uses the
@@ -62,7 +62,7 @@ independent completion and reuse edges.
 
 ### Tensor steps
 
-Both sides use single-CTA BF16 tensor steps with FP32 accumulators, K16 and N equal to the internal channel share
+Both sides use single-CTA BF16 tensor steps with FP32 accumulators, K = 16 and N equal to the internal channel share
 plus eight. The factor is rounded to BF16, then multiplied by exact digit bytes in packed BF16 pairs. The same
 rounded coefficients feed all value and mass columns. Write scales belong to the factors. Reader scales remain
 deferred to [final readout](../intra.md#readout).
@@ -72,7 +72,7 @@ deferred to [final readout](../intra.md#readout).
 | Fold | Leaves | Writers | Gathered values and a shared tile of ones | Persistent state |
 | Readout | Readers | Leaves | Immutable BF16 image, mass beside channels | One of two output banks |
 
-For fold use M64 through 64 leaves and disable updates to unrelated state rows. Use M128 per complete 128-leaf
+For fold use M = 64 through 64 leaves and disable updates to unrelated state rows. Use M = 128 per complete 128-leaf
 slab of a larger tile with a common writer list. All steps into the same destination retain its shape and address.
 For readout fill up to 64 readers, accumulate all K runs into the same bank and drain once. Suppress padded output
 rows. Unused K positions contribute zero on both sides. All active entries inside a listed tile execute densely.

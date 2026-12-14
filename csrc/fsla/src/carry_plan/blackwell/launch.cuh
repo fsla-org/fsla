@@ -13,17 +13,20 @@ namespace fsla::carry_plan::blackwell {
 
 struct Mask {
   const std::uint32_t* words;
+  std::uint32_t* output;
+  std::uint64_t count;
   std::uint32_t digit_base;
 };
 
 struct Arguments {
   plan::CarryPlan* record;
-  std::uint32_t* ranges;
   const std::uint8_t* density;
   Mask masks[plan::kCarryMaxGroup + 1][plan::kCarryMaxLevels];
   int widths[plan::kCarryMaxLevels], order[plan::kCarryMaxLevels];
   int group, channels, heads, tokens;
-  std::int64_t mask_words;
+  int slots[(plan::kCarryMaxGroup + 1) * plan::kCarryMaxLevels];
+  int planes;
+  std::int64_t largest_plane_words;
 };
 
 template <int Depth, int Share, int Window, int Stamp>

@@ -19,6 +19,8 @@ cpu_test(
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "//tools:kernels.py",
+        "//tools:shipped_kernels.py",
+        "//bazel:arms.bzl",
     ],
     repos = HOST_TOOLCHAIN,
 )
