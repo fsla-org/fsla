@@ -437,6 +437,8 @@ cpu_test(
 cpu_test(
     name = "test_scoped_units",
     data = [
+        "//bazel:arms.bzl",
+        "//tools:shipped_kernels.py",
         "//:BUILD.bazel",
         "//:pyproject.toml",
         "//csrc/fsla:sources",

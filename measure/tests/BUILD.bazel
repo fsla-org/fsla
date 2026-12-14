@@ -1,7 +1,7 @@
 """THE MEASUREMENT SUITE'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): the runner, the central cells' reading, the decode subjects and the timing entries, each file's CPU rows `<file>`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//tests:tier.bzl", "cpu_test")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 load("//bazel:defs.bzl", "tree_part")
 
 package(default_visibility = ["//tests:__pkg__"])
@@ -11,40 +11,51 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
+_BENCH_DATA = [
+    "//fsla/engine:decode_step",
+    "//fsla/engine:prefill_call",
+    "//fsla/ops:_ext",
+    "//fsla/ops:carry",
+    "//fsla/ops:carry_plan",
+    "//fsla/ops:decode",
+    "//fsla/ops:init",
+    "//fsla/ops:intra",
+    "//fsla/ops:produce",
+    "//fsla/ops:state_format",
+    "//fsla/routing:core",
+    "//fsla/routing:decay",
+    "//fsla/routing:factors",
+    "//fsla/routing:masks",
+    "//fsla/routing:producer",
+    "//fsla/routing:projection",
+    "//fsla/routing:side_gain",
+    "//fsla:_state",
+    "//fsla:init",
+    "//fsla:interface",
+    "//fsla:layer",
+    "//:pyproject.toml",
+    "//measure:__init__.py",
+    "//measure:cells/__init__.py",
+    "//measure:cells/decode.py",
+    "//measure:cells/layer.py",
+    "//measure:provider.py",
+    "//measure:entries.bzl",
+    "//measure:subjects.py",
+    "//tests:conftest.py",
+    "//tests/oracle:tolerances.py",
+    "//tools:shipped_kernels.py",
+]
+
 cpu_test(
     name = "test_bench_provider",
-    data = [
-        "//fsla/engine:decode_step",
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:carry_plan",
-        "//fsla/ops:decode",
-        "//fsla/ops:init",
-        "//fsla/ops:intra",
-        "//fsla/ops:produce",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:factors",
-        "//fsla/routing:masks",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:_state",
-        "//fsla:init",
-        "//fsla:interface",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//measure:__init__.py",
-        "//measure:cells/__init__.py",
-        "//measure:cells/layer.py",
-        "//measure:provider.py",
-        "//measure:entries.bzl",
-        "//measure:subjects.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tools:shipped_kernels.py",
-    ],
+    data = _BENCH_DATA,
+)
+
+device_test(
+    name = "test_bench_provider_device",
+    file = "test_bench_provider",
+    data = _BENCH_DATA + ["//:library", "//hardware:registry", "@warpline//:facts_files"],
+    timeout = "short",
 )
 
 cpu_test(

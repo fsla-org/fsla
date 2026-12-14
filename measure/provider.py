@@ -46,8 +46,7 @@ SCRATCH_ROWS = 1 << 25
 
 def timed(cell, params):
     """A TIMING ENTRY'S EXECUTOR: the arm `params["arm"]` names, on the cell; a cell this tree runs no such arm on is
-    refused, naming the arms it runs there. `params["stamp_level"]`, above none only in a kernel's stamped twin entry (its
-    `:inspect`'s stamped sessions, bazel/measurements.bzl), is the stamp level of the call's descriptor
+    refused, naming the arms it runs there. `params["stamp_level"]` is the stamp level of the call's descriptor
     (docs/specs/measurement/stamps.md): the same library, the arm an internal descriptor reaches -- its scratch rows bound
     before the subject's set-up launches, and the entry's `ready`, `prepare` and `collect` its rows and records (`_stamped`);
     a timing entry never sets it."""
@@ -112,8 +111,7 @@ def read_clock() -> float | None:
 
 def arms(data, stamp_level: int = 0) -> dict:
     """Every arm this checkout runs on a cell's data, each as a builder; raises to refuse the cell. `stamp_level`: the stamp
-    level of the call's descriptor, above none for a kernel subject alone (an op's or a layer's call is never stamped as
-    one)."""
+    level of the call's descriptor. A stamped op must bind every launch before the first runs."""
     from measure.subjects import SUBJECTS, applicable
 
     _refuse_an_iteration_binary()
@@ -122,7 +120,7 @@ def arms(data, stamp_level: int = 0) -> dict:
         raise TypeError(f"fsla's runner takes a central carry, layer or decode cell, got a {data.kind} cell")
     out = {}
     for subject in SUBJECTS.values():
-        if stamp_level and subject.level != "kernel":
+        if stamp_level and subject.level != "kernel" and not subject.stamps_call:
             continue
         if subject.name in applicable(data) and _kernel_carried(subject.name, data):
             out[subject.name] = partial(_build, subject.name, data, stamp_level)

@@ -74,6 +74,7 @@ cuda_unit(
     deps = ["//csrc/fsla:headers"],
 )
 
+#: Host placement and lifetime checks for carry.
 cuda_unit(
     name = "carry_storage_unit",
     srcs = ["//tests/integration/fixtures:carry_storage_probe.cu"],
@@ -86,6 +87,23 @@ cc_binary(
     name = "carry_storage_probe",
     deps = [
         ":carry_storage_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
+#: Host layout and probability checks for the planning launch.
+cuda_unit(
+    name = "carry_probabilities_unit",
+    srcs = ["//tests/integration/fixtures:carry_probabilities_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "carry_probabilities_probe",
+    deps = [
+        ":carry_probabilities_unit",
         "@cuda_tools//:cuda_runtime_static",
     ],
 )

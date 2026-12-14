@@ -84,7 +84,7 @@ block another. A bank remains reserved until its TMEM reads finish. The FP32 red
 ### Irreducible work
 
 Each cell has one write head and 64 channels. Unless marked, it has one reader and starts with fresh state.
-The depth-four cell reads a carried state over two windows. The four-reader cell shares one fold across readers.
+The depth-four cells read a carried state. The four-reader cell shares one fold across readers.
 The labels below give the routing, aligned widths, token count T and seed. A byte count charges each array once in
 each required direction. These are logical HBM payloads before cache effects and repeated CTA visits.
 
@@ -96,6 +96,9 @@ each required direction. These are logical HBM payloads before cache effects and
 | Dense, 256 × 256, 65536, 36208 | 119,275,520 | 65536 / 65536 | 558,345,748,480 | 558,345,748,480 | 4,259,840 |
 | Alternating k4, 16 × 16, 1024, 59245 | 573,440 | 64 / 64 | 8,519,680 | 8,519,680 | 66,560 |
 | Alternating k4, 16 × 16 × 16, 256, 18771 | 1,765,376 | 256 / 1024 | 8,519,680 | 34,078,720 | 16,640 |
+| Alternating k4, 16 × 16 × 16, 65536, 18771 | 34,144,256 | 256 / 1024 | 2,181,038,080 | 8,724,152,320 | 4,259,840 |
+| Alternating k4, 16 × 128 × 32, 65536, 18771 | 75,497,472 | 2048 / 2048 | 17,448,304,640 | 17,448,304,640 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 65536, 41239, carried | 61,079,552 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
 
 - At depth D and widths B, each token has G + 1 sets of digit bytes for G readers, D writer scales, 64 BF16
   values and 65 FP32 outputs per reader. Charge T × ((G + 1) ΣB + 4D + 128 + 260G) plus two passes over

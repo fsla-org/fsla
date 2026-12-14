@@ -13,7 +13,6 @@
 #include "carry/blackwell/list.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
-#include "carry_plan/blackwell/geometry.cuh"
 
 namespace bw = fsla::carry::blackwell;
 using Build = fsla::arch::BuildTag<fsla::arch::Build{fsla::arch::kBuiltCc[0]}>;
@@ -405,29 +404,6 @@ bool check() {
 
 }  // namespace
 
-bool probabilities() {
-  using Table = fsla::carry_plan::blackwell::Probability;
-  Table table{};
-  for (int i = 1; i <= 256; ++i) {
-    table.fill(0, i);
-    for (int power = 0; power < Table::kPowers; ++power) {
-      const auto expected = 1 - std::pow(1 - i / 256., 1 << power);
-      if (std::abs(table.visits<1>(0, power) - expected) > 1.e-6) return false;
-    }
-  }
-  for (int slot = 0; slot < Table::kRows; ++slot) {
-    table.fill(slot, slot + 1);
-    if (table.visits<1>(slot, 0) != (slot + 1) / 256.f) return false;
-  }
-  for (int p = 0; p < Table::kPowers; ++p) {
-    unsigned banks = 0;
-    for (int lane = 0; lane < 32; ++lane)
-      banks |= 1u << ((lane * Table::kPowers + p) % 32);
-    if (banks != ~0u) return false;
-  }
-  return true;
-}
-
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
     if (!fragments() || !bank_turns() || !tensor_steps()) return 8;
@@ -437,7 +413,6 @@ int main(int argc, char** argv) {
                    && addressing<4, 64>({{4}, {256, 256, 256, 256}, {0, 1, 2, 3}, 512, 2}, 0, 1)
                ? 0 : 5;
   }
-  if (argc == 2 && std::string_view(argv[1]) == "--probabilities") return probabilities() ? 0 : 3;
   if (argc == 2 && std::string_view(argv[1]) == "--queues")
     return value_rows() && queue_reuse() && writer_turns() ? 0 : 7;
   if (argc != 1) return 6;

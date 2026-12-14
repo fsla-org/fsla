@@ -5,7 +5,6 @@
 
 #include <cuda_runtime.h>
 
-#include <algorithm>
 #include <cstdint>
 
 #include "carry_plan/blackwell/geometry.cuh"
@@ -15,7 +14,6 @@
 #include "common/atoms/warp.cuh"
 #include "common/select.cuh"
 #include "common/stamp_rows.cuh"
-#include "common/torch_seam.cuh"
 
 namespace fsla::carry_plan::blackwell {
 
@@ -56,34 +54,30 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
 }
 
 template <int Depth, int Share, int Window, int Stamp>
-void launch(const Arguments& args, int sms, cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, int sms, cudaStream_t stream) {
   constexpr auto kernel = carry_plan_kernel<arch::kArch, Depth, Share, Window, Stamp>;
   int resident = 0;
-  FSLA_CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident, kernel, kThreads, 0));
-  STD_TORCH_CHECK(resident > 0, "carry_plan cannot fit a cooperative block");
+  const auto status = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident, kernel, kThreads, 0);
+  if (status != cudaSuccess) return status;
   constexpr int kWords = kThreads / ops::kBallotLanes * Strip::kWords;
-  const int planes = std::max(1, args.planes);
-  const int available = sms * resident / planes;
-  STD_TORCH_CHECK(available, "carry_plan cannot publish all mask planes in a cooperative grid");
-  const auto work = args.planes ? (args.largest_plane_words - 1) / kWords + 1 : 1;
-  const auto blocks = std::min<std::int64_t>(work, available);
   cudaLaunchAttribute attribute{};
   attribute.id = cudaLaunchAttributeCooperative;
   attribute.val.cooperative = 1;
   cudaLaunchConfig_t config{};
-  config.gridDim = dim3(static_cast<unsigned>(blocks), static_cast<unsigned>(planes));
+  config.gridDim = cooperative_grid(args, sms, resident, kWords);
   config.blockDim = dim3(kThreads);
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
   if constexpr (Stamp > 0) {
-    if (!stamp_rows::bind(stream, "carry_plan_kernel", config.gridDim, kThreads, kStampCap)) return;
+    if (!stamp_rows::bind(stream, "carry_plan_kernel", config.gridDim, kThreads, kStampCap))
+      return cudaSuccess;
   }
-  FSLA_CUDA_CHECK(cudaLaunchKernelEx(&config, kernel, args));
+  return cudaLaunchKernelEx(&config, kernel, args);
 }
 
 }  // namespace fsla::carry_plan::blackwell
 
 #define FSLA_CARRY_PLAN_ARM_DEFINE(Index, Depth, Share, Window, Stamp) \
-  template void fsla::carry_plan::blackwell::launch<Depth, Share, Window, Stamp>( \
+  template cudaError_t fsla::carry_plan::blackwell::launch<Depth, Share, Window, Stamp>( \
     const fsla::carry_plan::blackwell::Arguments&, int, cudaStream_t);

@@ -105,6 +105,23 @@ timing_entry(
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
 
+#: Interleave the two isolated launches and the steady-state op on the same main input.
+device_session(
+    name = "session_carry",
+    visibility = ["//:__subpackages__"],
+    clock = ":clock",
+    members = {
+        arm: ":" + entry_name(arm, "carry-alt-k4-256x256-T65536-s6276")
+        for arm in ["carry_plan", "carry", "carry_op"]
+    },
+    needs = TIMING_NEEDS,
+    requires = [
+        "//csrc/fsla/src/carry:check.passed",
+        "//csrc/fsla/src/carry_plan:check.passed",
+    ],
+    split_store = True,
+)
+
 device_session(
     name = "session_entmax",
     visibility = ["//:__subpackages__"],

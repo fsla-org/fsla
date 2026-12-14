@@ -11,6 +11,8 @@ The host layout sizes :func:`plan_workspace` before the device chooses its geome
 """
 from __future__ import annotations
 
+from functools import partial
+
 import torch
 
 from fsla.ops._ext import device_index, extension
@@ -30,6 +32,14 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
     call's tokens a head; ``dv`` the true value width. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
     (head, level); ``density`` is ``[1 + G, D]``. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the
     prefill's), whose arm the planning launch's matcher picks."""
+    workspace, launch = bind_plan(masks, density, widths, heads, tokens, dv, descriptor, workspace=workspace)
+    launch()
+    return workspace
+
+
+def bind_plan(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
+              descriptor, *, workspace: torch.Tensor | None = None):
+    """Validate and pack the input planes once, retaining their aligned storage for repeated launches."""
     readers, writers = heads
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
         raise ValueError("carry_plan requires one mask entry per level and head")
@@ -40,9 +50,9 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
         workspace = plan_workspace(widths, masked, heads, tokens, density.device)
     planes = [mask if mask.is_contiguous() and mask.data_ptr() % 16 == 0
               else mask.clone(memory_format=torch.contiguous_format) for mask in tensors]
-    extension().carry_plan(workspace, density.contiguous(), planes, slots, list(widths), readers, writers,
-                           tokens, dv, list(descriptor.words))
-    return workspace
+    launch = partial(extension().carry_plan, workspace, density.contiguous(), planes, slots, list(widths),
+                     readers, writers, tokens, dv, list(descriptor.words))
+    return workspace, launch
 
 
 def present_masks(masks: Masks) -> tuple[list[torch.Tensor], list[int], list[int]]:

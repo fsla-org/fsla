@@ -4,6 +4,7 @@ change, and this test is what says so."""
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -29,3 +30,11 @@ def test_the_listed_hand_units_are_every_cu_of_the_source():
     """`HAND_UNITS` is every unit of the source (a glob stops at a package)."""
     on_disk = sorted(p.relative_to(kernels.SRC.parent).as_posix() for p in kernels.SRC.rglob("*.cu"))
     assert sorted(_listed("HAND_UNITS")) == on_disk
+
+
+def test_generated_arm_units_do_not_include_torch_indirectly():
+    """Follow project includes through the common headers reached from each generated unit."""
+    torch = re.compile(r'^\s*#\s*include\s*[<"]torch/', re.M)
+    for header in kernels.arm_headers():
+        for dependency in kernels.closure(header):
+            assert not torch.search(dependency.read_text()), (header, dependency)

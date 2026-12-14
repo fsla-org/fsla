@@ -86,8 +86,9 @@ fsla_extension(
         "//csrc/fsla:%s_arm_set" % kernel
         for kernel in KERNELS
     ] + [
-        "//csrc/fsla/src/carry:units",
-        "//csrc/fsla/src/carry_plan:units",
+        "//csrc/fsla/src/%s:units" % kernel
+        for kernel in KERNELS
+    ] + [
         "//csrc/fsla/src/common/plan:runtime",
     ] + select({
         #: the stamped arms' operators, where a stamped arm is: the tree's own library alone

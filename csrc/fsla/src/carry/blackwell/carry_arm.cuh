@@ -6,7 +6,6 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
-#include <limits>
 
 #include "carry/blackwell/drain.cuh"
 #include "carry/blackwell/launch.cuh"
@@ -15,7 +14,6 @@
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
 #include "common/stamp_rows.cuh"
-#include "common/torch_seam.cuh"
 
 namespace fsla::carry::blackwell {
 
@@ -101,14 +99,13 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
 }
 
 template <int Depth, int Share, int Window, int Stamp>
-void launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
   using Tiles = typename Storage<Bt, Depth, Share>::Tiles;
   constexpr auto kernel = carry_kernel<arch::kArch, Depth, Share, Window, Stamp>;
-  STD_TORCH_CHECK(blocks > 0 && blocks <= std::numeric_limits<int>::max(),
-                  "carry grid exceeds the device X dimension");
-  FSLA_CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                       static_cast<int>(Tiles::kBytes)));
+  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                           static_cast<int>(Tiles::kBytes));
+  if (status != cudaSuccess) return status;
   cudaLaunchAttribute attribute{};
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
   attribute.val.programmaticStreamSerializationAllowed = 1;
@@ -120,13 +117,14 @@ void launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
   config.attrs = &attribute;
   config.numAttrs = 1;
   if constexpr (Stamp > 0) {
-    if (!stamp_rows::bind(stream, "carry_kernel", config.gridDim, kThreads, kStampCap)) return;
+    if (!stamp_rows::bind(stream, "carry_kernel", config.gridDim, kThreads, kStampCap))
+      return cudaSuccess;
   }
-  FSLA_CUDA_CHECK(cudaLaunchKernelEx(&config, kernel, args));
+  return cudaLaunchKernelEx(&config, kernel, args);
 }
 
 }  // namespace fsla::carry::blackwell
 
 #define FSLA_CARRY_ARM_DEFINE(Index, Depth, Share, Window, Stamp)                     \
-  template void fsla::carry::blackwell::launch<Depth, Share, Window, Stamp>(          \
+  template cudaError_t fsla::carry::blackwell::launch<Depth, Share, Window, Stamp>(          \
       const fsla::carry::blackwell::Arguments&, std::int64_t, cudaStream_t);

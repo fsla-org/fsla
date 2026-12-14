@@ -20,9 +20,9 @@ Paper: *(link on publication)* · Citation: [below](#citation)
 
 Blackwell (`sm_100a`) is the one architecture built; an architecture that is not built refuses to build and refuses to load
 ([`docs/specs/platform/targets.md`](docs/specs/platform/targets.md)). What each kernel accepts is the generated table
-below: the registry holds no descriptor, and no kernel has an implementation for Blackwell yet, so a call of the producer's,
-the prefill's (the planning launch, the carry, the intra, the readout) or decode's is refused by name
-(`fsla.ops._ext.KernelNotBuilt`), and the fp64 oracle (`fsla.naive_fsla`) stands. A kernel's implementation for a family lives in
+below. The planning launch and carry run independently on Blackwell. The full prefill requires intra and readout.
+Calls that need those kernels, the producer or decode raise `fsla.ops._ext.KernelNotBuilt`.
+The fp64 oracle is available through `fsla.naive_fsla`. A kernel's implementation for a family lives in
 `csrc/fsla/src/<kernel>/<family>/` ([`docs/guides/implementing-a-kernel.md`](docs/guides/implementing-a-kernel.md)); the Hopper
 implementations are on the branch `hopper`.
 

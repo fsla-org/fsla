@@ -43,7 +43,7 @@ A session is a device action (`device_session`, fsla-devtools' README.md#timing)
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
-a tree's arm on a central cell, one of fsla's subjects (`prefill`, `carry_plan`, `produce`,
+a tree's arm on a central cell, one of fsla's subjects (`prefill`, `carry_plan`, `carry`, `carry_op`, `intra`, `produce`,
 `layer_prefill`, `layer_op`, `decode_step`, `layer_decode`) or fsla-bench's `flash` -- are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on the bundle's interpreter
 with the bundle as its whole import path, behind a barrier: nothing is timed until every entry has set up. A worker that
 draws a cell with other code than the cell's description names, or loads a bound module from outside its bundle, fails
@@ -122,8 +122,10 @@ kernels; a KERNEL runs its own launches and nothing around them. Every subject s
 A comparison between this library and another is therefore a LAYER comparison: FSLA's
 own layer against attention's, because FSLA's number includes the state its capacity buys.
 
-What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the carry's planning launch on a carry cell's bundle;
-`produce`, the producer's one launch at a layer cell: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level (`prefill`, `layer_op`,
+What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the planning launch alone,
+`carry`, one carry launch with a prepared plan and zeroed output planes,
+`produce`, the producer's one launch at a layer cell: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level
+(`carry_op`, which clears preallocated outputs and runs both dependent launches, `prefill`, `layer_op`,
 and `decode_step`, the engine's decode step on a decode cell) and the LAYER level (`layer_prefill`; `layer_decode`, a decoded
 token's producer and step, the output projection outside it as it is outside attention's: the entry fsla-bench's decode
 comparison pairs with FlashAttention's decode of one token over its cache). A prefill call is refused by name until its kernels are built,

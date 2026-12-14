@@ -37,6 +37,6 @@ struct Arguments {
 };
 
 template <int Depth, int Share, int Window, int Stamp>
-void launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream);
 
 }  // namespace fsla::carry::blackwell

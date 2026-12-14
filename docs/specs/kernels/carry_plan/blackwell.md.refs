@@ -4,6 +4,6 @@
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/masks.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "59399ddb3223b11a", "target": "docs/specs/interface/segments.md#op-unaware"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}
-{"pinned_at": "d4aaeae8ad2f", "reviewed": true, "sha256": "3238682bf0a822b1", "target": "docs/specs/kernels/carry/blackwell.md#irreducible-work"}
+{"pinned_at": "92d7f58d5f9b", "reviewed": true, "sha256": "86346c805f300ea4", "target": "docs/specs/kernels/carry/blackwell.md#irreducible-work"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/window.md"}

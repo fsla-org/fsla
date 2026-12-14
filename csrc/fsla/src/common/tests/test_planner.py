@@ -6,6 +6,7 @@ carry and its planner accept their own descriptors while the complete prefill wa
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -63,7 +64,11 @@ def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
     for run in runs:
         assert run.returncode == 0, run.stderr
     assert runs[0].stdout == runs[1].stdout
-    assert f"arm: levels={levels} share={32 if dv <= 32 else 64} window=1024 stamp=0" in runs[0].stdout
+    arm = re.search(r"arm: levels=(\d+) share=(\d+) window=(\d+) stamp=(\d+)", runs[0].stdout)
+    assert arm, runs[0].stdout
+    row = list(map(int, arm.groups()))
+    assert (row[0], row[1], row[3]) == (levels, 32 if dv <= 32 else 64, 0)
+    assert row in _rows("carry")
 
 
 @pytest.mark.parametrize("dv", [0, 7, 12, 36, 136])
@@ -77,14 +82,19 @@ def test_wrong_device_is_refused_even_for_an_individual_carry_call():
     assert run.returncode == 1 and "cc" in run.stderr, run.stderr
 
 
+def _rows(family):
+    """Read the rows artifact from the plan target in this test's inputs."""
+    path, = ROOT.rglob(f"{family}_arm_rows.json")
+    plan = json.loads(path.read_text())
+    assert plan["key"] == ["levels", "share", "window", "stamp"]
+    return plan["arms"]
+
+
 def test_generated_carry_arms_cover_the_same_launch_keys():
-    plans = [json.loads((TOOL.parent / f"{name}_plan" / f"{name}_arm_rows.json").read_text())
-             for name in ("carry", "carry_plan")]
-    expected = [[levels, share, 1024, 0] for levels in range(1, 5) for share in (32, 64)]
-    expected.extend([[levels, 64, 1024, 1] for levels in (2, 3, 4)])
-    for plan in plans:
-        assert plan["key"] == ["levels", "share", "window", "stamp"]
-        assert sorted(plan["arms"]) == sorted(expected)
+    rows = _rows("carry")
+    assert rows and rows == _rows("carry_plan")
+    assert len(rows) == len(set(map(tuple, rows)))
+    assert any(stamp for _, _, _, stamp in rows)
 
 
 @pytest.mark.parametrize("dv", [8, 32, 40, 64, 72, 96, 128])

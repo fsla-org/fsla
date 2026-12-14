@@ -1,0 +1,50 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Check the geometry and exact range words without reproducing the planner's scoring policy."""
+from __future__ import annotations
+
+import math
+import struct
+
+import torch
+
+
+def _traversal(record, offset, depth):
+    *fields, lines = struct.unpack_from("<4H4Bi", record, offset)
+    extents = tuple(fields[:depth])
+    assert lines == sum(-(-e // 16) for e in extents)
+    return extents, tuple(fields[4:4 + depth])
+
+
+def check_plan(packed, masks, widths, dv, tokens, writers):
+    """Compare the published ranges with pairwise ORs of the original mask words."""
+    depth, group = len(widths), masks.G
+    record = bytes(packed[:256].tolist())
+    box = struct.unpack_from("<4H", record)[:depth]
+    fold, f_order = _traversal(record, 8, depth)
+    read, r_order = _traversal(record, 24, depth)
+    assert math.prod(box) == min(math.prod(widths), 1024 if dv <= 32 else 512)
+    for w, b, f, r in zip(widths, box, fold, read, strict=True):
+        assert min(b, f, r) > 0 and w % b == 0 and b % f == 0 and b % r == 0
+    for tile, traversal in ((fold, f_order), (read, r_order)):
+        assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
+    first, second, readers, batch, remaining = struct.unpack_from("<5i", record, 40)
+    assert batch in (16, 32, 64) and first * 16 >= 2 * batch and readers >= 8 and remaining >= 0
+    assert second == 0 if fold == box else second * 16 >= 2 * batch
+    bases = struct.unpack_from("<36I", record, 60)
+    output = packed[256:].view(torch.int32)
+    offset = 0
+    present = ((row, level, plane) for row, side in enumerate((*masks.read, masks.write))
+               for level, plane in enumerate(side) if plane is not None)
+    for row, level, plane in present:
+        slot = 4 * row + level
+        extent = (read if row < group else fold)[level]
+        assert bases[slot] == offset
+        start = offset * writers * ((tokens + 31) // 32)
+        if extent > 1:
+            reduced = plane.cpu().reshape(-1, extent)
+            while reduced.shape[1] > 1:
+                reduced = reduced[:, 0::2] | reduced[:, 1::2]
+            assert torch.equal(output[start:start + reduced.numel()], reduced.flatten()), (row, level)
+        offset += widths[level]
+    return box, fold, read, f_order, r_order

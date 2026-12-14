@@ -4,16 +4,25 @@
 from __future__ import annotations
 
 import math
-import struct
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
 
+from csrc.fsla.src.carry_plan.tests.record import check_plan
 from fsla.ops._ext import extension
-from fsla.ops.carry_plan import plan_carry, present_masks
+from fsla.ops.carry_plan import bind_plan, plan_carry
 from fsla.ops.descriptor import descriptor
 from fsla.routing.masks import PREFILL, Masks
+
+
+def test_round_trip_of_planner_probabilities():
+    """All nine lookup columns, all density bytes and distinct banks for all 32 publishing lanes."""
+    probe = Path(__file__).resolve().parents[5] / "tests" / "carry_probabilities_probe"
+    run = subprocess.run([str(probe)], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
 
 
 def test_query_groups_and_offset_mask_storage_reach_the_launch(monkeypatch):
@@ -22,6 +31,7 @@ def test_query_groups_and_offset_mask_storage_reach_the_launch(monkeypatch):
     masks = Masks(PREFILL, ((regular, None), (None, misaligned)), (regular, None))
     density = torch.full((3, 2), 255, dtype=torch.uint8)
     seen = []
+    retained = []
 
     def record(workspace, supplied, planes, slots, widths, *shape):
         assert supplied is density and slots == [0, 5, 8] and widths == [16, 32]
@@ -29,11 +39,16 @@ def test_query_groups_and_offset_mask_storage_reach_the_launch(monkeypatch):
         assert torch.equal(planes[1], misaligned) and planes[1].data_ptr() % 16 == 0
         assert shape == (2, 1, 1, 72, [123])
         seen.append(workspace)
+        retained.append(planes[1])
 
     monkeypatch.setattr("fsla.ops.carry_plan.extension", lambda: SimpleNamespace(carry_plan=record))
     monkeypatch.setattr("fsla.ops.carry_plan.plan_workspace", lambda *a: torch.empty(256, dtype=torch.uint8))
     out = plan_carry(masks, density, (16, 32), (2, 1), 1, 72, SimpleNamespace(words=(123,)))
     assert len(seen) == 1 and seen[0] is out
+    _, launch = bind_plan(masks, density, (16, 32), (2, 1), 1, 72, SimpleNamespace(words=(123,)), workspace=out)
+    launch()
+    launch()
+    assert retained[1] is retained[2] and all(workspace is out for workspace in seen)
     with pytest.raises(ValueError, match="group"):
         plan_carry(masks, density, (16, 32), (3, 1), 1, 72, None)
     with pytest.raises(ValueError, match="level"):
@@ -47,13 +62,6 @@ def _call(widths, dv, tokens, readers, order):
         facts[f"width_bits_{i + 1}"] = facts[f"stored_level_{i + 1}"] = 0
     return descriptor(kernel="prefill", device="cuda", serving="carry_plan", levels=len(widths),
                       d_v=dv, tokens=tokens, batch_heads=readers, stateful=0, stamp=0, decay=0, **facts)
-
-
-def _traversal(record, offset, depth):
-    *fields, lines = struct.unpack_from("<4H4Bi", record, offset)
-    extents = tuple(fields[:depth])
-    assert lines == sum(-(-e // 16) for e in extents)
-    return extents, tuple(fields[4:4 + depth])
 
 
 def _packed(width, tokens, heads, seed):
@@ -76,34 +84,7 @@ def _check(widths, dv, tokens, density, absent=(), order=None, writers=1):
     d = torch.tensor(density, dtype=torch.uint8, device="cuda")
     call = _call(widths, dv, tokens, heads[0], order)
     packed = plan_carry(masks, d, widths, heads, tokens, dv, call).cpu()
-    record = bytes(packed[:256].tolist())
-    box = struct.unpack_from("<4H", record)[:depth]
-    fold, f_order = _traversal(record, 8, depth)
-    read, r_order = _traversal(record, 24, depth)
-    assert math.prod(box) == min(math.prod(widths), 1024 if dv <= 32 else 512)
-    for w, b, f, r in zip(widths, box, fold, read, strict=True):
-        assert w % b == 0 and b % f == 0 and b % r == 0
-    for tile, traversal in ((fold, f_order), (read, r_order)):
-        assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    first, second, readers, batch, remaining = struct.unpack_from("<5i", record, 40)
-    assert batch in (16, 32, 64) and first * 16 >= 2 * batch and readers >= 8 and remaining >= 0
-    assert (second == 0) == (fold == box)
-    bases = struct.unpack_from("<36I", record, 60)
-    output = packed[256:].view(torch.int32)
-    planes, slots, _ = present_masks(masks)
-    offset = 0
-    for plane, slot in zip(planes, slots, strict=True):
-        row, level = divmod(slot, 4)
-        extent = (read if row < group else fold)[level]
-        assert bases[slot] == offset
-        start = offset * writers * ((tokens + 31) // 32)
-        if extent > 1:
-            reduced = plane.cpu().reshape(-1, extent)
-            while reduced.shape[1] > 1:
-                reduced = reduced[:, 0::2] | reduced[:, 1::2]
-            assert torch.equal(output[start:start + reduced.numel()], reduced.flatten()), (row, level)
-        offset += widths[level]
-    return box, fold, read, f_order, r_order
+    return check_plan(packed, masks, widths, dv, tokens, writers)
 
 
 @pytest.mark.cuda

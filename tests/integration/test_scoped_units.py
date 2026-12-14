@@ -10,6 +10,8 @@ import ast
 import re
 from pathlib import Path
 
+from tools.shipped_kernels import shipped_kernels
+
 ROOT = Path(__file__).resolve().parents[2]
 FSLA = ROOT / "csrc" / "fsla"
 SRC = FSLA / "src"
@@ -54,8 +56,14 @@ def _library(keyword: str) -> set[str]:
     for node in ast.walk(ast.parse((ROOT / "BUILD.bazel").read_text())):
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "fsla_extension":
             value = next(k.value for k in node.keywords if k.arg == keyword)
-            return {c.value for c in ast.walk(value) if isinstance(c, ast.Constant) and isinstance(c.value, str)
-                    and c.value.startswith("//csrc/fsla") and "%s" not in c.value}
+            targets = {c.value for c in ast.walk(value) if isinstance(c, ast.Constant) and isinstance(c.value, str)
+                       and c.value.startswith("//csrc/fsla") and "%s" not in c.value}
+            for expr in ast.walk(value):
+                if isinstance(expr, ast.ListComp) and ast.unparse(expr.generators[0].iter) == "KERNELS":
+                    pattern = expr.elt.left.value
+                    if pattern.endswith(":units"):
+                        targets.update(pattern % kernel for kernel in shipped_kernels(ROOT))
+            return targets
     raise AssertionError("the root package declares no fsla_extension")
 
 

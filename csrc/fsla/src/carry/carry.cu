@@ -35,12 +35,16 @@ void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cud
   for (int i = 0; i < arm.levels; ++i) divisor *= 255.0;
   operands.unit = static_cast<float>(1.0 / divisor);
   const auto blocks = args.heads * call.blocks_per_writer();
+  STD_TORCH_CHECK(blocks > 0 && blocks <= std::numeric_limits<int>::max(),
+                  "carry grid exceeds the device X dimension");
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
     operands.value_map = gather_map<Row::values[1]>(
         args.values, args.channels, static_cast<std::int64_t>(args.heads) * args.tokens);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-        operands, blocks, stream);
+    const auto status =
+        blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
+            operands, blocks, stream);
+    FSLA_CUDA_CHECK(status);
   });
 }
 
@@ -79,7 +83,7 @@ void bind_routes(blackwell::Routes& routes, const carry_plan::blackwell::Mask* m
 void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<Tensor> masks,
          std::vector<I64> slots, std::vector<Tensor> read, std::vector<Tensor> write,
          std::vector<Tensor> scales, Tensor values, std::optional<Tensor> state_in,
-         std::optional<Tensor> state_out, std::vector<I64> descriptor) {
+         std::optional<Tensor> state_out, std::vector<I64> descriptor, bool planned) {
   check_arch_table();
   STD_TORCH_CHECK(values.is_cuda(), "carry values must be CUDA");
   const auto device = values.get_device_index();
@@ -166,7 +170,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.num = num.mutable_data_ptr<float>();
   args.den = den.mutable_data_ptr<float>();
   const auto stream = current_stream(device);
-  carry_plan::dispatch(call, plan_args, card.sms, stream);
+  if (!planned) carry_plan::dispatch(call, plan_args, card.sms, stream);
   dispatch(call, args, stream);
 }
 

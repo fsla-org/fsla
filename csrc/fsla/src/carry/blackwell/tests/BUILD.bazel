@@ -6,7 +6,7 @@ load("//tests:tier.bzl", "cpu_test")
 
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*.py"]))
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
 
 cpu_test(
     name = "test_storage",

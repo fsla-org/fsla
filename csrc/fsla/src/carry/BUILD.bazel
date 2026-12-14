@@ -4,28 +4,33 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
-load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//measure:entries.bzl", "CARRY_TIMING_CELLS")
 
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*.cuh", "*.cu"]))
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
 
+#: Sources used for the kernel inventory and inspection.
 filegroup(
     name = "sources",
     srcs = glob(["*"], exclude = ["BUILD.bazel"]),
 )
 
+#: Headers exposed to translation units through the shared include root.
 filegroup(
     name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: Only CUDA headers take the double-include check.
+filegroup(
+    name = "cuh",
     srcs = glob(["*.cuh"]),
 )
 
-filegroup(
-    name = "cuh",
-    srcs = [":headers"],
-)
-
+#: Compile each CUDA header independently.
 header_selfcheck(
     name = "header_selfcheck",
     directory = package_name().removeprefix("csrc/fsla/src/"),
@@ -37,6 +42,7 @@ tree_part(
     files = TRACKED[package_name()],
 )
 
+#: The host dispatch unit selects from the generated arms.
 cuda_src_units(
     name = "units",
     srcs = ["carry.cu"],
@@ -65,28 +71,27 @@ kernel_lint(
     ],
 )
 
-_CELLS = [
-    "carry-alt-k4-256x256-T65536-s6276",
-    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
-    "carry-alt-k4-256x256-T65536-q4-s53743",
-    "carry-dense-256x256-T65536-s36208",
-    "carry-alt-k4-16x16-T1024-s59245",
-    "carry-alt-k4-16x16x16-T256-s18771",
-]
-
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
     arm = "carry",
-    cells = _CELLS,
+    cells = CARRY_TIMING_CELLS,
     requires = [":check.passed"],
+)
+
+kernel_time(
+    name = "time_op",
+    visibility = ["//:__subpackages__"],
+    arm = "carry_op",
+    cells = CARRY_TIMING_CELLS,
+    requires = [":check.passed", "//csrc/fsla/src/carry_plan:check.passed"],
 )
 
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = "carry",
-    cells = _CELLS,
+    cells = CARRY_TIMING_CELLS,
     package = package_name(),
 )
 
@@ -105,11 +110,11 @@ kernel_obligations(
     manifest = "//csrc/fsla/src/carry:check",
     stamps = "//:library",
     time = "//csrc/fsla/src/carry:time",
-    stored = {"owed": "no B200 carry sample"},
+    stored = {"owed": "the data pin holds no isolated B200 carry session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/carry/blackwell/tests/test_storage.py",
     integration = {"owed": "the composed prefill needs the data path"},
-    first_run = "unit",
+    first_run = {"owed": "B200 timing ran, the device unit tier has no run record"},
     layout = "csrc/fsla/src/carry/blackwell/tests/test_storage.py::test_round_trip_of_state_image_and_ring_placements",
 )
 

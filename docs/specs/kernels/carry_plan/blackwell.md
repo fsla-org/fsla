@@ -91,14 +91,17 @@ For depth D and G readers the planner reads (G + 1)D density bytes. For T tokens
 digit. The table gives that input footprint if every supplied mask is consumed once. An absent mask or an
 aliased extent-one word needs no copy. No tensor contraction or floating-point reduction is required.
 
-| Cell seed | Density bytes | Mask words on both sides | Mask bytes |
+| Cell seed and shape where needed | Density bytes | Mask words on both sides | Mask bytes |
 | --- | ---: | ---: | ---: |
 | 6276 | 4 | 2,097,152 | 8,388,608 |
-| 41239 | 8 | 8,192 | 32,768 |
+| 41239, T = 2048 | 8 | 8,192 | 32,768 |
 | 53743 | 10 | 5,242,880 | 20,971,520 |
 | 36208 | 4 | 2,097,152 | 8,388,608 |
 | 59245 | 4 | 2,048 | 8,192 |
-| 18771 | 6 | 768 | 3,072 |
+| 18771, T = 256 | 6 | 768 | 3,072 |
+| 18771, 16 × 16 × 16, T = 65536 | 6 | 196,608 | 786,432 |
+| 18771, 16 × 128 × 32, T = 65536 | 6 | 720,896 | 2,883,584 |
+| 41239, T = 65536 | 8 | 262,144 | 1,048,576 |
 
 For a materialized level of width B and selected extent e, the output is ceil(T/32) × B/e words per head.
 Each word reduces e input words with e−1 binary ORs. The output volume, record size and alignment are costs

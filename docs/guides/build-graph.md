@@ -8,7 +8,7 @@ extension (`//:library`, [below](#compile)), checks it with tests of its own ([b
 The gate is the whole graph less what needs a device (`bazel test --config=gate //...`, CI's on each push to master), and the
 test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`docs/guides/building.md#wheels`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
-([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_90a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
+([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_100a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
 action (`bazel build --gpu_work //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
 the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build --gpu_work //measure:store_oracle_tier`,
@@ -156,8 +156,8 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `csrc/fsla/BUILD.bazel` (`bazel/arms.bzl`), stating `impls`, the architectures' families it is implemented for. An
   implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
   (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
-  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, each with the kernel registries it reads; the producer's alone today,
-  `produce_arms.h`) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
+  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry and its planner
+  and by `produce_arms.h` for the producer) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
   (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
   ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
   kernel reads the rows file its plan writes (`arms_file`, `<family>_arm_rows.json`): no arm is written in the tree. Its units are
@@ -181,7 +181,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   naming the field: a row of the wrong width, a value outside its domain, a duplicate, or rows out of canonical order (an arm's
   index is what the header and the unit names say, so it is the declaration's, not where a row was typed). `tests/BUILD.bazel`'s
   `fixture` kernel exercises the macro on three rows, `bazel/tests/test_arm_family.py` reading what it made. `KERNELS` is the one
-  list of shipped kernels (none: no kernel has an implementation for the built architectures' family): the build's parameters,
+  list of shipped kernels (`carry` and `carry_plan`). The build's parameters,
   record and gates are made for each name in it, so a kernel joins by being named there once its implementation is declared.
 - <a id="two-libraries"></a>TWO LIBRARIES, ONE BUILD OF EVERY ARM. `//:library` is THE TREE'S OWN: its contract holds every
   descriptor, the INTERNAL ones among them (`hardware/kernels/<kernel>/descriptors/internal/`: the calls the tree builds for its own

@@ -141,13 +141,25 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   return args;
 }
 
+dim3 blackwell::cooperative_grid(const Arguments& args, int sms, int resident, int words) {
+  STD_TORCH_CHECK(resident > 0, "carry_plan cannot fit a cooperative block");
+  const int planes = std::max(1, args.planes);
+  const int available = sms * resident / planes;
+  STD_TORCH_CHECK(available, "carry_plan cannot publish all mask planes in a cooperative grid");
+  const auto work = args.planes ? (args.largest_plane_words - 1) / words + 1 : 1;
+  const auto blocks = std::min<std::int64_t>(work, available);
+  return dim3(static_cast<unsigned>(blocks), static_cast<unsigned>(planes));
+}
+
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,
               cudaStream_t stream) {
   const auto arm = call.arm;
   arm_switch<CarryPlanArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(args, sms,
-                                                                                      stream);
+    const auto status =
+        blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(args, sms,
+                                                                                          stream);
+    FSLA_CUDA_CHECK(status);
   });
 }
 

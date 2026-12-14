@@ -5,6 +5,22 @@ Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a single 
 batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Only the ordered stream of
 headers crosses these boundaries. No scheduler needs to reconstruct a token list.
 
+## Measurement boundaries
+
+All three entries allocate their workspace before timing. Use the same input draw and restore the
+in-place state between samples. The names below are relative to `//csrc/fsla/src/`.
+
+| Target | Measured work | Untimed preparation |
+| --- | --- | --- |
+| `carry_plan:time` | One planning launch | Allocate the plan and ranges |
+| `carry:time` | One carry launch | Build the plan once and clear both outputs between samples |
+| `carry:time_op` | Clear both outputs, then issue the planner and dependent carry on one stream | Allocate all three buffers |
+
+The two kernels each have their own `:inspect`, `:check`, `:lint` and `:sanitize`. Inspect the same
+isolated launch that the kernel timing entry measures. Its instruction counts apply to that launch alone.
+Use the op entry to measure the overlap and cost of the combined call. A stamped op binds both launches
+before either one runs. The carry oracle exercises the public call, including planning.
+
 ## Call workspace
 
 The [segment policy](../../specs/interface/segments.md#memory-handle) and allocator use the same worst-case

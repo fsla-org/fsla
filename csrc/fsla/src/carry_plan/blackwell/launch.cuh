@@ -29,7 +29,10 @@ struct Arguments {
   std::int64_t largest_plane_words;
 };
 
+//: Check the arm's residency at the dispatch boundary before forming a cooperative grid.
+dim3 cooperative_grid(const Arguments& args, int sms, int resident, int words);
+
 template <int Depth, int Share, int Window, int Stamp>
-void launch(const Arguments& args, int sms, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, int sms, cudaStream_t stream);
 
 }  // namespace fsla::carry_plan::blackwell

@@ -48,7 +48,7 @@ class Launch:
 
 #: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
 #: call the layer splits into segments carries a state between them, which the prefill refuses until the carry's segment
-#: boundary is built. The op-level paths are the stateless prefill and decode's step.
+#: boundary is built. The carry op includes its output clears and planning launch.
 LEVELS = ("kernel", "op", "layer")
 
 
@@ -70,6 +70,8 @@ class Subject:
     stamp: str
     #: whether it takes only a cell with decode steps (a fact of the cell: `decode_steps`)
     decodes: bool = False
+    #: Whether an op binds all its launches on the same stamped timeline.
+    stamps_call: bool = False
 
     def __post_init__(self) -> None:
         if self.level not in LEVELS:
@@ -121,13 +123,19 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
 
 
 def carry(fx) -> Launch:
-    """THE CARRY on this cell's bundle (`fsla.ops.carry.carry`, docs/specs/kernels/carry.md): the inter term's sums from the
-    state the cell binds (`fresh`: empty; `carried`: its drawn entry, `measure.cells.decode.seed`; `none`: no state), the
-    state's plane read at entry and stored at exit in place; a form the op does not build is refused by name. The launch's
-    reset restores the bound state's plane to the bytes the cell put there."""
+    """One carry kernel over a fixed plan. Zero the sums and restore the entry state between calls."""
+    return _carry(fx, kernel=True)
+
+
+def carry_op(fx) -> Launch:
+    """The steady-state carry op, including clearing both output planes, planning and dependent carry."""
+    return _carry(fx, kernel=False)
+
+
+def _carry(fx, *, kernel: bool) -> Launch:
     import fsla
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import carry as carry_op
+    from fsla.ops.carry import bind_carry, output_planes
     from measure.cells import realize
     from measure.cells.decode import seed
 
@@ -146,10 +154,25 @@ def carry(fx) -> Launch:
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
                                         stamp=stamp_level(fx)), serving="carry")
 
+    plan = None
+    if kernel:
+        plan = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                            state=state), serving="carry_plan")
+    num, den = output_planes(routes, values)
+    launch = bind_carry(routes, values, masks, density, call, num, den, plane, plane, plan_descriptor=plan)
+
+    def clear():
+        num.zero_()
+        den.zero_()
+
     def run():
-        return carry_op(routes, values, masks, density, call, state_in=plane, state_out=plane)
+        if not kernel:
+            clear()
+        launch()
 
     def reset():
+        if kernel:
+            clear()
         if plane is not None:
             plane.copy_(entry)
 
@@ -163,7 +186,7 @@ def carry_plan(fx) -> Launch:
     docs/specs/kernels/planning-launch.md), as the carry's call shape hands it -- the batch-heads of each side, the tokens and
     the value width; a shape outside the launch's contract is refused by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry_plan import plan_carry, plan_workspace, present_masks
+    from fsla.ops.carry_plan import bind_plan
     from measure.cells import realize
 
     spec = fx["cell"]
@@ -173,13 +196,7 @@ def carry_plan(fx) -> Launch:
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)), serving="carry_plan")
 
-    _, _, masked = present_masks(masks)
-    workspace = plan_workspace(widths, masked, heads, routes.tokens, density.device)
-
-    def run():
-        return plan_carry(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call,
-                          workspace=workspace)
-
+    _, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
     run()
     return Launch(call=run)
 
@@ -323,10 +340,10 @@ def _roster() -> dict[str, tuple[str, bool]]:
 _ROSTER = _roster()
 
 
-def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str) -> Subject:
+def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str, *, stamps_call=False) -> Subject:
     """The roster's subject `name`: its kind and decodes from the roster, the rest from here."""
     kind, decodes = _ROSTER[name]
-    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes)
+    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes, stamps_call=stamps_call)
 
 
 #: THE ROSTER: one entry per kernel this line carries, and the op's and the layer's paths over them; a call of a form no
@@ -336,6 +353,7 @@ SUBJECTS = {
     "prefill": _subject("prefill", prefill_op, level="op", stamp="csrc_build_stamp"),
     #: the carry from the state its cell binds
     "carry": _subject("carry", carry, level="kernel", stamp="csrc_build_stamp"),
+    "carry_op": _subject("carry_op", carry_op, level="op", stamp="csrc_build_stamp", stamps_call=True),
     #: the carry's planning launch
     "carry_plan": _subject("carry_plan", carry_plan, level="kernel", stamp="csrc_build_stamp"),
     #: the intra: every within-window pair added into zeroed planes

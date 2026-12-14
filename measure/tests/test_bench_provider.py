@@ -75,13 +75,12 @@ def test_a_binary_built_under_a_narrowed_contract_is_refused_though_its_own_tabl
         provider.arms(by_name(DECODE_CELL))
 
 
-def test_a_stamped_entry_runs_a_kernel_subject_alone_on_the_one_library(binary):
-    #: the stamp level is the call's descriptor's (docs/specs/measurement/stamps.md): the same binary, and a kernel subject's
-    #: call alone -- an op's or a layer's is never stamped as one
-    plain = provider.arms(by_name(DECODE_CELL))
-    stamped = provider.arms(by_name(DECODE_CELL), stamp_level=1)
-    assert set(stamped) <= set(plain)
-    assert all(provider.SUBJECTS[name].level == "kernel" for name in stamped) if hasattr(provider, "SUBJECTS") else True
+def test_stamped_entries_require_kernel_or_whole_call_binding(binary):
+    assert not provider.arms(by_name(DECODE_CELL), stamp_level=1)
+    cell = by_name("carry-alt-k4-256x256-T1024-s26361")
+    stamped = set(provider.arms(cell, stamp_level=1))
+    assert {"carry", "carry_plan", "carry_op"} <= stamped <= set(provider.arms(cell))
+    assert "prefill" not in stamped
 
 
 def test_a_subject_applies_by_the_cells_facts_never_its_name():
@@ -172,18 +171,64 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
         topology=(256,), write=(softmax(),), read=((softmax(),),))
 
 
+@pytest.mark.parametrize("arm", ["carry", "carry_op"])
+def test_carry_timing_boundaries(monkeypatch, arm):
+    """The isolated entry plans once. The op clears outputs on each call. Both restore in-place state."""
+    import torch
+
+    import fsla
+    from fsla.ops import carry as carry_ops
+    from fsla.ops.descriptor import Descriptor
+    from measure import cells
+
+    spec = by_name("carry-alt-k4-16x16-T1024-s59245")
+    draw = cells.realize(spec, device="cpu")
+    monkeypatch.setattr(cells, "realize", lambda _spec: draw)
+    descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
+    monkeypatch.setattr("fsla.engine.prefill_call.descriptor_of", lambda *_a, **_kw: descriptor)
+    state = torch.zeros(8, dtype=torch.uint8)
+    monkeypatch.setattr(fsla, "dense_state", lambda *_a, **_kw: SimpleNamespace(_plane=state))
+    workspace = torch.zeros(256, dtype=torch.uint8)
+    calls, buffers = [], []
+
+    def prepare(*_args, **_kwargs):
+        calls.append("prepare")
+        return workspace
+
+    def execute(num, den, plan, *_args):
+        assert plan is workspace and not num.any() and not den.any()
+        calls.append("carry" if _args[-1] else "both")
+        buffers.append((num, den))
+        num.fill_(1)
+        den.fill_(2)
+        if _args[-4] is not None:
+            assert _args[-4] is _args[-3] is state and not state.any()
+            state.fill_(3)
+
+    monkeypatch.setattr(carry_ops, "extension", lambda: SimpleNamespace(carry=execute))
+    monkeypatch.setattr(carry_ops, "plan_workspace", lambda *_a: workspace)
+    monkeypatch.setattr(carry_ops, "plan_carry", prepare)
+    launch = SUBJECTS[arm].build({"cell": spec})
+    for _ in range(2):
+        launch.call()
+        launch.reset()
+        assert not state.any()
+    assert calls == (["prepare", "carry", "carry", "carry"] if arm == "carry" else ["both"] * 3)
+    assert all(num is buffers[0][0] and den is buffers[0][1] for num, den in buffers)
+    assert bool(buffers[0][0].any()) == (arm == "carry_op")
+
+
 @pytest.mark.cuda
-def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch):
-    """A KERNEL'S `:time` (csrc/fsla/src/carry_plan/BUILD.bazel): the planning launch's entry on its cell under devtools'
-    stopwatch, called as a session calls it, a hundred times: each a host time, a GPU time no longer than it, and the one
-    kernel's window inside the host window."""
+@pytest.mark.parametrize(("arm", "kernel"), [("carry_plan", "carry_plan_kernel"), ("carry", "carry_kernel")])
+def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
+    """Each kernel session must contain exactly its own CUDA launch inside the measured window."""
     import torch
     from fsla_devtools.cells import build, central
 
     #: the bundle's checks of the binary (its generated arm tables, its build record) are the timing bundle's, not this test's
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
-    timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": "carry_plan"})
+    timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": arm})
     assert timed.instrument == "cuda_events+activity"
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
@@ -191,9 +236,13 @@ def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch
     gc.collect()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    times = [timed.call() for _ in range(100)]
+    times = []
+    for _ in range(100):
+        times.append(timed.call())
+        if timed.reset is not None:
+            timed.reset()
     torch.cuda.synchronize()
     for host_ms, gpu_ms, ran, _ops in times:
         assert 0 < gpu_ms <= host_ms
-        assert [name for name, _s, _e in ran] == [ran[0][0]] and "carry_plan_kernel" in ran[0][0]
+        assert len(ran) == 1 and kernel in ran[0][0]
         assert -1.0 <= ran[0][1] < ran[0][2] <= host_ms * 1000.0 + 1e-6

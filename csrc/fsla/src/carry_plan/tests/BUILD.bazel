@@ -6,9 +6,10 @@ load("//tests:tier.bzl", "cpu_test", "device_test")
 
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*.py"]))
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
 
 _DATA = [
+    "record.py",
     "//fsla/ops:_ext",
     "//fsla/ops:carry_plan",
     "//fsla/ops:descriptor",
@@ -28,7 +29,7 @@ _DATA = [
 
 cpu_test(
     name = "test_carry_plan",
-    data = _DATA,
+    data = _DATA + ["//tests:carry_probabilities_probe"],
 )
 
 device_test(
@@ -36,6 +37,28 @@ device_test(
     file = "test_carry_plan",
     data = _DATA + ["//:library"],
     timeout = "short",
+)
+
+device_test(
+    name = "test_carry_plan_oracle",
+    file = "test_carry_plan_oracle",
+    tier = "oracle",
+    data = _DATA + [
+        "//:library",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:init",
+        "//fsla/ops:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:factors",
+        "//fsla:_state",
+        "//fsla:interface",
+        "//hardware:registry",
+        "//measure:cells/__init__.py",
+        "//measure:entries.bzl",
+        "//measure:subjects.py",
+        "//tests:descriptors.py",
+        "@warpline//:facts_files",
+    ],
 )
 
 tree_part(
