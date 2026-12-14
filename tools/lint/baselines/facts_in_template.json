@@ -1,11 +1,4 @@
 {
  "lint": "facts_in_template",
- "findings": [
-  {
-   "path": "csrc/fsla/src/common/plan/levels.h",
-   "message": "kHopperWindow is the number 1024: derive it from the build's facts, or state in its block why the card does not decide it (FIXED ...)",
-   "line_sha256": "cc862254f0c71d3f",
-   "count": 1
-  }
- ]
+ "findings": []
 }

@@ -52,16 +52,12 @@ def _registry_header_impl(ctx):
     if ctx.attr.what == "facts-header":
         args.add("--kernel", ctx.attr.kernel)
         args.add("--facts-header", out)
-    elif ctx.attr.what == "arch-header":
-        args.add("--arch-header", out)
     else:
-        args.add("--card-header", out)
-        args.add("--card", ctx.file.card)
-        args.add("--clock", ctx.attr.clock)
+        args.add("--arch-header", out)
     ctx.actions.run(
         executable = ctx.file._python,
         arguments = [args],
-        inputs = python_inputs(ctx.attr._python, ctx.files.registry + ctx.files.card + [ctx.file._script]),
+        inputs = python_inputs(ctx.attr._python, ctx.files.registry + [ctx.file._script]),
         outputs = [out],
         mnemonic = "FslaRegistryHeader",
         progress_message = "Writing %s of the registry" % ctx.attr.out,
@@ -71,16 +67,14 @@ def _registry_header_impl(ctx):
 registry_header = rule(
     implementation = _registry_header_impl,
     attrs = {
-        "what": attr.string(mandatory = True, values = ["facts-header", "arch-header", "card-header"]),
+        "what": attr.string(mandatory = True, values = ["facts-header", "arch-header"]),
         "kernel": attr.string(doc = "the kernel whose `Facts` class the header holds (`facts-header`)"),
-        "card": attr.label(allow_single_file = True, doc = "warpline's card file the model prices with (`card-header`)"),
-        "clock": attr.string(doc = "the SM clock the model asks warpline's pricing at, GHz (`card-header`)"),
         "out": attr.string(mandatory = True),
         "registry": attr.label(mandatory = True),
         "_script": attr.label(default = "//hardware:emit.py", allow_single_file = True),
         "_python": attr.label(default = "@fsla_env//:python", allow_single_file = True, cfg = "exec"),
     },
-    doc = "A header written from the registry: a kernel's `Facts` class (`plan/<kernel>/facts.h`), the architectures' header (`common/hardware.cuh`) or the card header (`plan/card.h`).",
+    doc = "A header written from the registry: a kernel's `Facts` class (`plan/<kernel>/facts.h`) or the architectures' header (`common/hardware.cuh`).",
 )
 
 def _kernel_facts_impl(name, visibility, kernels, registry):

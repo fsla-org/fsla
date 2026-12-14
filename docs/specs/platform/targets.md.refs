@@ -1,2 +1,3 @@
 {"python": "3.11"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/architecture-dependencies.md"}
+{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}

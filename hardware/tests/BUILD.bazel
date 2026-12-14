@@ -14,6 +14,7 @@ exports_files(
 cpu_test(
     name = "test_hardware_registry",
     data = [
+        "registry_fixture.json",
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
         "//fsla/routing:core",
@@ -35,20 +36,6 @@ cpu_test(
         "@warpline//:recorder",
         "@warpline//:shared",
         "@warpline//warpline:_pricing.so",
-    ],
-)
-
-cpu_test(
-    name = "test_narrowed_contract",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:decode_arm_plan",
-        "//csrc/fsla:decode_plan_narrowed",
-        "//csrc/fsla:plan_tool_narrowed",
-        "//hardware:contract.bzl",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
     ],
 )
 

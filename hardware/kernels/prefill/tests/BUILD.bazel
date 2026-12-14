@@ -58,21 +58,6 @@ filegroup(
 )
 
 #: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
-cpu_test(
-    name = "test_prefill_arms_gen",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:arms_gen",
-        "//csrc/fsla:carry_arm_plan",
-        "//csrc/fsla:carry_plan_arm_plan",
-        "//csrc/fsla:intra_arm_plan",
-        "//csrc/fsla:readout_arm_plan",
-        "//hardware:contract.bzl",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
 
 cpu_test(
     name = "test_prefill_value_width",
@@ -93,17 +78,6 @@ cpu_test(
         "//fsla:interface",
         "//fsla:layer",
         "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_prefill_launch",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:plan_tool",
-        "//hardware:registry",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],

@@ -23,7 +23,7 @@ fixture_arms_checks = macro(
     implementation = _fixture_arms_checks_impl,
     attrs = {
         "archs": attr.string_list(mandatory = True, configurable = False, doc = "the built architectures (`BUILT_ARCHS`)"),
-        "family": attr.string(mandatory = True, configurable = False, doc = "the fixture arm family (`arm_family`): its `<family>_arms_sm_<arch>` units are checked"),
+        "family": attr.string(mandatory = True, configurable = False, doc = "the fixture arm family (`kernel_arms`): its `<family>_arms_sm_<arch>` units are checked"),
         "declarations": attr.label(mandatory = True, allow_single_file = True, configurable = False, doc = "the declarations the manifests are compared with"),
     },
 )

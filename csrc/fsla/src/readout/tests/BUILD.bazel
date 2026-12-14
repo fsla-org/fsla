@@ -71,8 +71,6 @@ cpu_test(
         "//fsla:interface",
         "//fsla:layer",
         "//:pyproject.toml",
-        "//csrc/fsla:readout_arm_plan",
-        "//csrc/fsla/src/readout:sources",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],

@@ -5,6 +5,8 @@ applies-to:
   - "csrc/fsla/src/**"
 enforced-by: review: whether a capacity is the plan's or the data's is a reading of the design
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 A capacity the plan fixes is structure; a capacity the data can overrun is a threshold, taken only with a stated strong reason. Units join by disjoint writes, reductions, atomics or a kernel boundary (run-to-run bitwise determinism is not required); a CTA waiting on another's progress needs a strong reason. A faster form that breaks this is chosen only with its reason and numbers written down.
 
 ## Good

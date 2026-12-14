@@ -31,12 +31,12 @@ memory only when:
 3. it must be buffered beyond what the warp's registers hold (a ring deep enough to cover a stream's latency); or
 4. the MMA reads it from shared memory (wgmma's B operand, by descriptor).
 
-Otherwise it stays in the registers that produce and consume it (wgmma's A operand where it is the warp's own
-accumulators: [mma](mma.md#an-accumulator-becomes-the-next-operand-by-relayout)).
+Otherwise it stays in the registers that produce and consume it (a tensor step's register operand where it is the warp's
+own accumulators, relaid: [mma](../rules/kernels/mma.md)).
 
 ## Global rows into shared memory
 
-- Contiguous global rows: an asynchronous copy (`cp.async.cg`, or TMA on Hopper).
+- Contiguous global rows: an asynchronous copy (`cp.async.cg`, or TMA).
 - Scattered rows, each its own request: warps' own loads, 16 bytes a lane and four rows an instruction, then stores; the
   bulk copy engine, one request a row, is several times slower a row.
 - A warp's copy tasks are contiguous in memory across its lanes (one request a copy otherwise); coalescing is read from

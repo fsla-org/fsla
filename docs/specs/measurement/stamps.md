@@ -3,17 +3,15 @@ id: measurement/stamps
 spec: A kernel's stamp level is a fact of its call's descriptor that its matcher maps to an arm; an unstamped arm has none, and only an internal descriptor states a level above none.
 applies-to:
   - "csrc/fsla/src/common/stamp_rows.cuh"
-  - "csrc/fsla/src/*/*_stamps.cuh"
-  - "csrc/fsla/src/*/arms.bzl"
 ---
 ## What
 
 A kernel's STAMP LEVEL is a fact of its call's descriptor (`stamp`, a call fact of the prefill's schema: 0 none, 1 coarse,
 2 detail), which each kernel's matcher maps to an arm: the kernel takes the level as a template argument
-(`carry_plan_kernel<Build, LEVELS, STAMP>`), so a stamped kernel and an unstamped one are arms of one source and no build
+(a key field of its arm, `stamp`), so a stamped kernel and an unstamped one are arms of one source and no build
 switch exists. THE OP HANDS ITS ONE DESCRIPTOR TO EVERY KERNEL OF THE CALL, and each kernel states the levels it is
-compiled at and the call's level each serves up to (`prefill_arms.h`'s `stamp_levels`): a call above a kernel's highest
-level stamps that kernel at its highest (the planning launch has its coarse set alone, at coarse and at detail). COARSE is a
+compiled at and the call's level each serves up to, in its implementation's matcher: a call above a kernel's highest level
+stamps that kernel at its highest. COARSE is a
 launch's edges and its phases' starts; DETAIL the finer marks a kernel declares for its climb, in its spec.
 
 <a id="internal"></a>EVERY DISTRIBUTED DESCRIPTOR STATES NONE (the part `unstamped`); a level above none is an INTERNAL
@@ -80,17 +78,7 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
 
 A kernel at its register cap keeps its cursor out of the peak: `cursor.park(slot)` before a role's body and `cursor.resume(slot)` after it
 (warpline's, its stamping guide's park and resume; the slot a warp's own 16 bytes in shared memory a stamped arm alone carries, in a tile's
-slack so its tiles and rings are the unstamped arm's). The planning launch carries the coarse set alone: each warp marks its launch's edges and each phase's start (the search's `cell`, `keys`, `chunks`, `entries`, `boxes`, `least`; a writer's `stage`, `wait`, `write`), nothing inside a loop: its sites, names and roles in its stamps header. The carry stamps each warp's role phase (`fold`, `read`, `supply`, after the plan is read) and,
-inside it, its regions, waits and arrivals a window ([carry](../kernels/carry.md#the-stamps)): its sites, names, barriers and roles in its
-stamps header. The producer stamps
-each warp's phases (`load`; a job's `window`, `solve`, `epilogue`) and every wait and arrival beside them: a stage's FULL wait
-and EMPTY release by the math warps, the loader's EMPTY wait and the copies it issues (an operation each stage, its landing
-the FULL wait's end), the CTA's two `__syncthreads` and a bias row's rendezvous (each a rendezvous, its end after
-`after_wait`), so the record's waits, arrivals and path are measured, not inferred: its sites, names and barriers in its
-stamps header. The intra stamps its roles'
-phases and, inside them, its regions (a trip, a consumer's level and value steps, the producer's writer factors: warpline's user
-kinds named `X.begin` and `X.end`), its waits on each barrier, its arrivals and its copies' issues, its row sized for a whole
-window of trips: its sites, names, barriers and operations in its stamps header.
+slack so its tiles and rings are the unstamped arm's). Each kernel's implementation names what it stamps -- its roles' phases and, inside them, its regions, waits, arrivals and copies -- and its sites, names, barriers and roles in its stamps header; the carry's sites are its spec's ([carry](../kernels/carry.md#the-stamps)).
 
 ## Why
 

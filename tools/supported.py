@@ -11,8 +11,8 @@ writes, docs/guides/build-graph.md#committed-files):
 * THE SUMMARY (the README's block): a row a kernel and architecture, in a reader's terms -- the card, the depth, a level's
   width, the value width, the activations, the toolchain, built or not -- read from the call facts each column names
   (`summary`: `_depth`, `_widths`, `_activations`, the `d_v` fact); a kernel whose descriptors are all owed is a row "not
-  built", and so is each row of a kernel whose arm families the build does not ship (`bazel/arms.bzl`'s `ARM_FAMILIES`
-  against `CONTRACT_FAMILIES`, `tools/arm_families.py`).
+  built", and so is each row of a kernel whose arm families the build does not ship (`bazel/arms.bzl`'s `KERNELS`
+  against `CONTRACT_FAMILIES`, `tools/shipped_kernels.py`).
 * THE CONTRACT (docs/specs/platform/support.md's block): each kernel's contexts (``hardware/kernels/<kernel>/descriptors``,
 ``hardware.registry.contexts``), one table a kernel that has a built contract: each descriptor's architecture, the GPUs it
 covers and, for every fact the kernel's
@@ -39,7 +39,7 @@ ROOT = Path(__file__).absolute().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(1, str(ROOT))
 import toolchains  # noqa: E402
-from arm_families import built_kernels  # noqa: E402
+from shipped_kernels import built_kernels  # noqa: E402
 
 from hardware import registry  # noqa: E402 -- the contract
 
@@ -199,10 +199,10 @@ def summary() -> str:
 
 def table() -> str:
     """The support table: a table for each kernel that has a built contract (a kernel whose descriptors are all owed has none),
-    under its name."""
+    under its name; a line saying so where no kernel has one."""
     return "\n\n".join(
         f"**`{kernel}`**\n\n{kernel_table(kernel)}" for kernel in registry.kernels() if registry.contexts(kernel)
-    )
+    ) or "No context is served: the registry holds no descriptor of any kernel."
 
 
 def render(readme: str) -> str:

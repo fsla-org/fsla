@@ -5,8 +5,8 @@ docs/specs/interface/descriptors.md): the producer builds its descriptor from it
 (`produce`), or the backward profile's (`produce_backward`) with a gradient on -- and refuses by name a context no
 descriptor allows; the planner checks the descriptor and picks its matcher's arm (`lo` 0 for the forward, 1 for the
 backward profile), refusing operands of another form. No device: the Python builder's refusals, the planner (`plan_tool
---kernel produce|produce_backward`) on a call by hand, and the planner's refusals read off its source. The producer's
-kernel is not built.
+--kernel produce|produce_backward`) on a call by hand -- the registry holds no descriptor of either profile, so it refuses
+every call -- and the planner's refusals read off its source. The producer's kernel is not built.
 
 Symbols: ``G`` read heads a write head, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -25,7 +25,7 @@ from fsla.ops import produce  # noqa: E402
 from hardware import registry  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
-HOPPER = registry.device_point()
+DEVICE = registry.device_point()
 ENV = (ROOT / "csrc" / "fsla" / "src" / "common" / "plan" / "environment.cu").read_text()
 
 
@@ -38,7 +38,7 @@ def _facts(widths=(16, 64), **override) -> dict[str, int]:
 
 def _plan(profile: str, facts: dict[str, int]):
     return subprocess.run(
-        [str(TOOL), "--kernel", profile, "--device", ",".join(f"{k}={v}" for k, v in HOPPER.items()), "--call",
+        [str(TOOL), "--kernel", profile, "--device", ",".join(f"{k}={v}" for k, v in DEVICE.items()), "--call",
          ",".join(f"{k}={v}" for k, v in facts.items())], capture_output=True, text=True, timeout=120)
 
 
@@ -67,30 +67,12 @@ def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
         _facts(**override)
 
 
-@pytest.mark.parametrize("widths", [(1,), (2, 3), (16, 64), (5, 100, 7), (256, 256, 256, 256)])
-def test_the_forward_profile_describes_any_logical_width_at_the_arm_without_the_lo_plane(widths):
-    facts = _facts(widths, write=[0] * len(widths), read=[0] * (2 * len(widths)))
-    run = _plan("produce", facts)
-    assert run.returncode == 0, run.stderr
-    assert "arm: lo=0" in run.stdout
-
-
-@pytest.mark.parametrize("widths", [(1,), (16, 64), (5, 100, 7), (256, 256, 256, 256)])
-def test_the_backward_profile_describes_the_same_calls_at_the_arm_with_the_lo_plane(widths):
-    facts = _facts(widths, write=[0] * len(widths), read=[0] * (2 * len(widths)))
-    run = _plan("produce_backward", facts)
-    assert run.returncode == 0, run.stderr
-    assert "arm: lo=1" in run.stdout
-
-
 @pytest.mark.parametrize("profile", ["produce", "produce_backward"])
-@pytest.mark.parametrize("override", [{"width_1": 257}, {"width_1": 0}, {"width_3": 16}, {"group": 17}, {"d_v": 258}])
-def test_the_planner_refuses_a_context_outside_the_profile_naming_the_fact(profile, override):
-    facts = _facts()
-    facts.update(override)
-    run = _plan(profile, facts)
-    assert run.returncode != 0
-    assert next(iter(override)) in run.stderr, run.stderr
+def test_the_empty_contract_refuses_every_call_by_name(profile):
+    """The registry holds no descriptor of either profile: the planner refuses the device part's device, naming the
+    profile's contract."""
+    run = _plan(profile, _facts())
+    assert run.returncode == 1 and f"FSLA's {profile} contract" in run.stderr, run.stderr
 
 
 def test_the_planner_checks_the_descriptor_and_picks_its_matchers_arm():

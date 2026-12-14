@@ -4,7 +4,7 @@ CHECKS ARE TESTS, none an action of its build (bazel/checks.bzl's `library_check
 makes the three captured verdicts each reads. A kernel's compiled code is judged beside the kernel (`kernel_checks`' `:check`), never
 here: the library's static manifest is its figures, judged by nothing (census, `//:static_manifest`)."""
 
-load("//bazel:arms.bzl", "ARM_FAMILIES")
+load("//bazel:arms.bzl", "KERNELS")
 load("//bazel:cuda.bzl", "CudaUnitInfo")
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs", _environment = "environment")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
@@ -185,7 +185,7 @@ def _extension_impl(ctx):
         args.add("--torch", ctx.attr.torch)
         args.add("--torch-cuda", ctx.attr.torch_cuda)
         args.add("--cxx11-abi", str(ctx.attr.cxx11_abi))
-        for family in ARM_FAMILIES:
+        for family in KERNELS:
             args.add("--table", "%s=%s" % (family, tables[family].path))
         parameters(ctx, args)
         return args
@@ -213,7 +213,7 @@ def _extension_impl(ctx):
     #: captured verdicts a test reads -- rule 2, and the arm table with its coverage sweep (the binary asked what it carries)
     manifests = _static_manifests(ctx, "fsla_cu13/sass_gate")
     ptx_verdict = _closed_world(ctx, "fsla_cu13/checks/closed_world")
-    headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in ARM_FAMILIES}
+    headers = {family: [f for f in ctx.files._headers if f.basename == "%s_selection.inc" % family][0] for family in KERNELS}
     stub = [f for f in ctx.files._runtime_libs if f.path.endswith("stubs/libcuda.so")][0]
     #: the environment's interpreter: its launcher, a tool of the action, its runfiles staged beside it
     env = _environment(ctx, ctx.attr._venv)
@@ -225,7 +225,7 @@ def _extension_impl(ctx):
         tools = [env.tool],
         mnemonic = "FslaArmGate",
         progress_message = "The %s arm table and its coverage sweep on %%{label}'s library" % family,
-    ) for family in ARM_FAMILIES]
+    ) for family in KERNELS]
 
     #: WHAT SHIPS ASKS FOR EVERY CHECK (the wheels', bazel/private/wheels.bzl, beside each kernel's `:check`): one file that exists only
     #: where each captured verdict held -- an output the library's own build never asks for

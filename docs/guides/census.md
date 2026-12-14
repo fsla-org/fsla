@@ -11,8 +11,8 @@ stamp ties a loaded binary to the source it was built from.
 
 ```bash
 bazel build //:static_manifest      # the library's static manifests, warpline's, one a built architecture
-bazel run @warpline//:checker_cli -- census "$PWD"/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json \
-    --card h100-80gb-hbm3 --threads 256    # the per-kernel table of the build's instantiations
+bazel run @warpline//:checker_cli -- census "$PWD"/.bazel/bin/fsla_cu13/sass_gate.sm_100a.manifest.json \
+    --card b200 --threads 256    # the per-kernel table of the build's instantiations
 ```
 
 The census is warpline's VIEW of the graph's static manifests (`warpline census`, warpline's docs/guides/checking.md#the-census):
@@ -39,9 +39,9 @@ words (warpline's docs/specs/checker/manifest.md#the-same-code). Build the libra
 ```bash
 echo '{"declarations": [{"kernel": "^(?!fsla::stampdet::csrc_stamp_kernel)", "check": "hash", "fields": "code", "hash": "-",
        "reason": "a restructure: every kernel holds the base code"}]}' > same.json
-bazel run @warpline//:checker_cli -- compare <base>/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json --declare "$PWD"/same.json
+bazel run @warpline//:checker_cli -- compare <base>/.bazel/bin/fsla_cu13/sass_gate.sm_100a.manifest.json --declare "$PWD"/same.json
 #   refused: it prints each kernel's code and the hash to write; write it into same.json, then
-bazel run @warpline//:checker_cli -- compare <change>/.bazel/bin/fsla_cu13/sass_gate.sm_90a.manifest.json --declare "$PWD"/same.json
+bazel run @warpline//:checker_cli -- compare <change>/.bazel/bin/fsla_cu13/sass_gate.sm_100a.manifest.json --declare "$PWD"/same.json
 ```
 
 The device stamp's kernel (`csrc_stamp_kernel`) is left out: its body is the source's content hash and moves with every
@@ -122,6 +122,6 @@ wheel with no repository checkout:
 
 ```python
 >>> from fsla_cu13 import _build_config; _build_config.show()
-{'version': ..., 'archs': ['sm_90a'], 'iteration': False, 'toolchain': 'cu13', 'ptxas': ...,
+{'version': ..., 'archs': ['sm_100a'], 'iteration': False, 'toolchain': 'cu13', 'ptxas': ...,
  'ptx_jit_fallback': False, 'vendored': {'cutlass': {...}}}
 ```

@@ -5,9 +5,7 @@
 `Facts` class and reader, from the shared device table and the kernel's schema), `plan/<kernel>/contract.h` (its contract, its
 owed contexts and its `Kernel` definition, as the run time holds them) and the contract as the matchers' tool reads it
 (`--contexts`, a family's with `--serving`). And `common/hardware.cuh`, the architectures the device parts state as the
-kernels read them (`--arch-header`),
-and `plan/card.h`, warpline's facts header of the card a model prices with and the clock it asks at (`--card-header`). Docs:
-docs/specs/platform/contract.md.
+kernels read them (`--arch-header`). Docs: docs/specs/platform/contract.md.
 """
 from __future__ import annotations
 
@@ -28,10 +26,6 @@ def main() -> int:
     ap.add_argument("--contexts", type=Path)
     ap.add_argument("--contract-header", type=Path)
     ap.add_argument("--arch-header", type=Path)
-    ap.add_argument("--card-header", type=Path,
-                    help="`plan/card.h`: warpline's facts header of the card `--card`, and the SM clock `--clock` (GHz)")
-    ap.add_argument("--card", type=Path, help="warpline's card file the card header is read from")
-    ap.add_argument("--clock", type=float, help="the SM clock (GHz) the card header reads the card's rows at")
     ap.add_argument(
         "--contract",
         default=registry.FULL,
@@ -65,10 +59,6 @@ def main() -> int:
         )
     if a.arch_header:
         a.arch_header.write_text(registry.arch_header(registry.architectures(a.root)))
-    if a.card_header:
-        if a.card is None or a.clock is None:
-            ap.error("--card-header is a card's at a clock: name them with --card and --clock")
-        a.card_header.write_text(registry.card_header(a.card, a.clock))
     return 0
 
 

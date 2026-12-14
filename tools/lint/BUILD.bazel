@@ -72,7 +72,7 @@ lint_test(
         #: the families' declarations, which the rules read beside the fixtures' own, and the families the build ships
         "//bazel:arms.bzl",
         "//csrc/fsla:tracked_tree",
-        "//tools:arm_families.py",
+        "//tools:shipped_kernels.py",
     ],
 )
 

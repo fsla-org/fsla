@@ -15,7 +15,7 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
 |---|---|
 | `address.cuh` | shared addresses, gathered and pinned bases |
 | `copy.cuh` | global to shared without the issuing thread, the copies' groups and waits, the tensor copy (TMA) |
-| `tensor.cuh` | the Hopper tensor step, its operands and edges, a warpgroup's registers |
+| `registers.cuh` | a warpgroup's registers, lowered or raised (`setmaxnreg`) |
 | `barrier.cuh` | the CTA's and named rendezvous, the mbarrier's phases, the warp's edge, the publish fence |
 | `warp.cuh` | lane votes and their readings, the warp-uniform index, the lane prefix, broadcast, exchanges and reductions (every warp intrinsic, wrapped here), the controls ptxas cannot see through |
 | `memory.cuh` | shared and global accesses addressed rather than indexed, plain and predicated in the instruction |
@@ -70,7 +70,7 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
 - A MATRIX LOAD (`load_matrix_x2`, `ldmatrix ... x2 ... b16`) is the same collective load in the matrices' own layout: lane `l`
   receives, a matrix a word, row `l / 4`'s elements `2 (l % 4)` and the next -- over reader-major lines, a thread's four bytes `4 t`
   to `4 t + 3` of its two readers' lines, which are a readout step's K columns `2 t`, `2 t + 1`, `2 t + 8`, `2 t + 9` of its register
-  operand: the image's rows are laid in that column order ([the image's layout](carry-implementation.md#image-layout)).
+  operand: a layout that feeds it lays its rows in that column order.
 - A MATRIX STORE (`store_matrix_x4`, `store_matrix_x2`, `stmatrix ... b16`) is one collective store of the whole warp from an
   accumulator's layout: register `i` a thread's two values of matrix `i` (row `lane / 4`, columns `2 (lane % 4)` and the next), lane
   `l` the address of matrix `l / 8`'s 16-byte row `l % 8`. A matrix is one wavefront where its 8 rows are 8 bank groups

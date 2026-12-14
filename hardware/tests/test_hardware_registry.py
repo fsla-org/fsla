@@ -73,12 +73,20 @@ PRODUCE_CALL = (
 )
 
 
+#: THE FIXTURE'S REGISTRY FILES, by path under hardware/: a device part and the descriptors the tests break
+FIXTURE = Path(__file__).resolve().parent / "registry_fixture.json"
+
+
 @pytest.fixture()
 def tree(tmp_path):
-    """A copy of the registry to break, its device part written out whole: the facts it reads from warpline's are stated
-    in the copy, to be edited."""
-    shutil.copytree(registry.ROOT, tmp_path / "hardware", ignore=shutil.ignore_patterns("__pycache__", "*.py", "BUILD.bazel"))
-    _write(tmp_path / "hardware" / "parts" / "device" / "hopper_sm90a.json", registry.part("device/hopper_sm90a"))
+    """A copy of the registry to break, its device part and its descriptors the fixture's (`registry_fixture.json`, the
+    device part's facts stated whole, to be edited): the real registry holds no descriptor."""
+    shutil.copytree(registry.ROOT, tmp_path / "hardware",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.py", "BUILD.bazel", "tests"))
+    for part in (tmp_path / "hardware" / "parts" / "device").glob("*.json"):
+        part.unlink()
+    for path, data in json.loads(FIXTURE.read_text()).items():
+        _write(tmp_path / "hardware" / path, data)
     return tmp_path / "hardware"
 
 
@@ -117,82 +125,30 @@ def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhe
     assert "prefill" not in registry.schema() and not any("prefill" in registry.kernel_schema(k) for k in registry.kernels())
 
 
-def test_the_producer_holds_any_logical_width_in_both_profiles_and_owes_nothing():
-    """The producer's registries (`kernels/produce`, the forward; `kernels/produce_backward`, the training forward that writes
-    the lo plane) each hold its four depths, every level a logical width 1 to 256 and none beyond the depth, every solve and
-    the tied copy free: the producer pads the topology itself, so its contract is any width."""
-    for kernel in ("produce", "produce_backward"):
-        held = registry.contexts(kernel)
-        assert {c.descriptor for c in held} == {f"hopper_{kernel}_d{lv}" for lv in (1, 2, 3, 4)}
-        for c in held:
-            depth = c.facts["levels"][0]
-            assert all(c.facts[f"width_{k}"] == ((1, 256) if k <= depth else (0, 0)) for k in (1, 2, 3, 4))
-            assert c.facts["group"] == (1, 16) and c.facts["d_v"] == (2, 256)
-            assert all(c.facts[f] == (0, 1) for f in ("solve_softmax", "solve_entmax_15", "solve_entmax_2", "copy_tied"))
-        assert registry.owed(kernel) == []
-
-
-def test_the_hopper_instructions_name_only_what_a_kernel_reads():
-    assert "reg_transpose_b16" not in registry.schema()["instructions"].members
-    assert "reg_transpose_b16" not in registry.part("device/hopper_sm90a")["facts"]["instructions"]["value"]["set"]
-
-
-def test_the_decode_contract_is_the_value_widths_two_to_sixty_four_at_each_depth_and_group():
-    contexts = registry.contexts("decode")
-    assert len(contexts) == 16
-    assert {tuple(c.facts[n] for n in ("d_v", "levels", "group")) for c in contexts} == {
-        ((2, 64), (lv, lv), (g, g)) for lv in (1, 2, 3, 4) for g in (1, 2, 4, 8)}
-    for c in contexts:
-        assert set(c.facts) == set(registry.facts("decode")) and c.kernel == "decode"
-        assert c.alternatives == ("group",)
-        assert c.facts["sm_count"] == (114, 132)
-        assert c.facts["batch_heads"] == (1, BATCH_HEADS_MAX)
-        levels = c.facts["levels"][0]
-        assert [c.facts[f"stored_level_{k}"] for k in (1, 2, 3, 4)] == [(1, levels)] * levels + [(0, 0)] * (4 - levels)
-    assert len({c.id for c in contexts}) == 16
-    assert {c.descriptor for c in contexts} == {f"hopper_decode_d{lv}" for lv in (1, 2, 3, 4)}
-
-
-def test_a_level_beyond_the_depth_has_no_width_and_a_level_it_has_is_a_width_from_sixteen_to_two_hundred_fifty_six():
-    """The depth and the widths are correlated, so each depth is a part of its own: width_bits k is the log2 range 4..8
-    (16 to 256) at a level the call has and the point 0 beyond (the floor is `fsla._state.MIN_LEVEL_WIDTH`)."""
-    from fsla._state import MIN_LEVEL_WIDTH
-
-    for c in registry.contexts("decode"):
-        depth = c.facts["levels"][0]
-        for level in (1, 2, 3, 4):
-            want = (MIN_LEVEL_WIDTH.bit_length() - 1, 8) if level <= depth else (0, 0)
-            assert c.facts[f"width_bits_{level}"] == want, (c.id, level)
-
-
-def test_the_hopper_part_states_its_architecture_whole_and_the_registry_builds_it():
-    arch = registry.architecture("device/hopper_sm90a")
-    assert (arch.name, arch.cc, arch.family, arch.regs_per_sm) == ("sm_90a", 900, "hopper", 65536)
-    assert set(arch.instructions) == set(registry.part("device/hopper_sm90a")["facts"]["instructions"]["value"]["set"])
-    assert (
-        registry.built() == ["sm_90a"]
-        and registry.arch_of(900) == "sm_90a"
-        and registry.device_arch(9, 0) == "sm_90a"
-        and registry.cc_of("sm_100a") == 1000
-    )
-    assert {c.arch for c in registry.contexts("decode")} == {"sm_90a"}
+def test_each_device_part_states_its_architecture_whole_and_the_registry_builds_it():
+    archs = registry.architectures()
+    assert archs and registry.built() == [a.name for a in archs]
+    for a in archs:
+        assert registry.arch_of(a.cc) == a.name and registry.cc_of(a.name) == a.cc
+        assert registry.device_arch(a.cc // 100, a.cc // 10 % 10) == a.name
     with pytest.raises(SystemExit, match="no device part"):
-        registry.arch_of(1000)
+        registry.arch_of(800)
 
 
 def test_an_architecture_no_part_states_is_neither_tabulated_nor_built():
     text = registry.arch_header(registry.architectures())
-    assert "constexpr bool tabulated(int cc) {\n  return cc == 900;\n}" in text and "1000" not in text
-    with pytest.raises(SystemExit, match="sm_100a has no device part"):
-        registry.builds_header(["100a"])
-    assert "#define FSLA_BUILDS(F) F(900)" in registry.builds_header(["90a"])
+    assert "constexpr bool tabulated(int cc) {\n  return cc == 1000;\n}" in text and "cc == 900" not in text
+    with pytest.raises(SystemExit, match="sm_90a has no device part"):
+        registry.builds_header(["90a"])
+    assert "#define FSLA_BUILDS(F) F(1000)" in registry.builds_header(["100a"])
 
 
 def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
     text = registry.arch_header(registry.architectures())
-    assert "if (cc == 900)" in text and "if (b.cc == 900)" in text and "Traits{Family::kHopper, caps_of(900)}" in text
+    assert "if (cc == 1000)" in text and "if (b.cc == 1000)" in text and "Traits{Family::kBlackwell, caps_of(1000)}" in text
     #: a family is one a device part states: the header names no other
-    assert "enum class Family : int { kHopper };" in text and 'kFamilyNames[] = {"hopper"};' in text
+    assert "enum class Family : int { kBlackwell };" in text and 'kFamilyNames[] = {"blackwell"};' in text
+    assert "constexpr int kBuiltCc[] = {1000};" in text
     for gone in ("Mma", "kMmaRows", "smem_per_cta_max", "max_threads_per_sm", "reg_transpose_b16", "window"):
         assert gone not in text
     for kept in (
@@ -210,7 +166,7 @@ def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
 
 def test_the_device_point_is_the_part_with_each_range_at_its_upper_end():
     assert registry.device_point() == dict(
-        cc=900, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=132
+        cc=1000, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=148
     )
 
 
@@ -240,8 +196,8 @@ def test_a_descriptor_composes_exactly_one_device_part(tree):
         registry.check(tree)
 
 
-def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads():
-    lines = registry.contexts_text("decode", registry.contexts("decode")).splitlines()
+def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads(tree):
+    lines = registry.contexts_text("decode", registry.contexts("decode", tree)).splitlines()
     assert lines.pop(0) == "# contract: full" and lines.pop(0) == "# kernel: decode"
     assert len(lines) == 16
     cells = lines[0].split("\t")
@@ -272,8 +228,9 @@ def test_the_facts_header_names_each_kernels_call_facts_in_its_schemas_order():
         )
 
 
-def test_the_contract_header_holds_each_context_and_the_kernels_definition():
-    text = registry.contract_header("decode", registry.contexts("decode"), registry.owed("decode"), registry.facts("decode"))
+def test_the_contract_header_holds_each_context_and_the_kernels_definition(tree):
+    text = registry.contract_header("decode", registry.contexts("decode", tree), registry.owed("decode", tree),
+                                    registry.facts("decode", tree))
     assert text.count("out.push_back({\"hopper_decode_d") == 16
     assert "f.assign(\"d_v\", Interval{2, 64});" in text and "f.assign(\"sm_count\", Interval{114, 132});" in text
     assert "f.assign(\"tensor\", EnumSet{7});" in text
@@ -440,36 +397,6 @@ def test_a_descriptor_composing_a_candidate_is_refused(tree):
         registry.contexts("decode", tree)
 
 
-def test_the_prefill_holds_every_value_width_its_kernels_serve_at_three_depths_and_owes_the_fourth():
-    """`kernels/prefill/descriptors` holds the composed prefill's depths 1 to 3 at each of its value-width parts: below 64
-    (`call_narrow`, 8 to 56), 64 (`call`) and above it (`call_wide`, 72 to 128), each a LIST of the op's 8-channel
-    steps (docs/specs/interface/two-contracts.md#unaligned-edge), so the contract is exactly the widths served; the launch
-    function maps a d_v's 32-channel group to the carry's share of 32 or 64, a wider head in slices of 64
-    (docs/specs/kernels/carry-carve.md#channel-share): every one is
-    held. Depth 4 is OWED at each of the three parts, waiting on the planning launch (`descriptors/owed`), and none is held."""
-    held = registry.contexts("prefill")
-    assert {c.descriptor for c in held} == {f"hopper_prefill_{side}d{lv}" for side in ("", "narrow_", "wide_")
-                                            for lv in (1, 2, 3)}
-    steps = {c.facts["d_v"] for c in held}
-    assert steps == {(v, v) for v in range(8, 129, 8)}
-    # a width between the steps (9..55, 57..63, 65..71, ...) lies in no context: the descriptors refuse it themselves
-    assert not any(c.facts["d_v"][0] <= v <= c.facts["d_v"][1] for c in held for v in range(1, 129) if v % 8)
-    assert {c.descriptor.split("_d")[0] for c in held if c.facts["d_v"][0] < 64} == {"hopper_prefill_narrow"}
-    assert all(c.facts["decay"] == (0, 0) and c.facts["stateful"] == (0, 1) and c.facts["tokens"][0] == 1 for c in held)
-    assert not any(
-        name.startswith(("read_listed_", "write_listed_", "read_density_", "write_density_"))
-        for c in held
-        for name in c.facts
-    )
-    owed = registry.owed("prefill")
-    assert {c.descriptor for c, _ in owed} == {f"hopper_prefill_{side}d4" for side in ("", "narrow_", "wide_")}
-    assert {kernels for _, kernels in owed} == {("carry_plan",)} and registry.owed("decode") == []
-    assert {c.facts["levels"] for c, _ in owed} == {(4, 4)}
-    assert not {c.descriptor for c in held} & {c.descriptor for c, _ in owed}
-    assert not registry.descriptors(kernel="prefill", folder=registry.DEV)
-    assert not any(name.startswith("hopper_prefill") for name in registry.descriptors(kernel="decode"))
-
-
 def test_an_owed_descriptor_withholds_its_contexts_only_from_the_kernels_it_waits_on():
     """The contexts an arm family's matcher reads are the contract's and those of the owed descriptors that do not wait on the
     family's kernel: the planning launch's are the contract's, the carry's, the intra's and the readout's add depth 4."""
@@ -596,23 +523,23 @@ def test_check_validates_the_owed_parts_and_descriptors_as_any_others(tree):
         registry.check(tree)
 
 
-def test_a_kernel_with_no_descriptor_at_all_holds_nothing_and_a_registry_with_none_supports_nothing(tree):
+def test_a_kernel_with_no_descriptor_at_all_holds_nothing_and_a_registry_with_none_is_an_empty_contract(tree):
     for kernel in registry.kernels(tree):
         for path in (tree / "kernels" / kernel / "descriptors").glob("*.json"):
             path.unlink()
         for path in (tree / "kernels" / kernel / "descriptors" / "dev").glob("*.json"):
             path.unlink()
-    with pytest.raises(registry.RegistryError, match="nothing is supported"):
-        registry.check(tree)
+    registry.check(tree)
+    assert not any(registry.contexts(kernel, tree) for kernel in registry.kernels(tree))
 
 
 def test_the_device_parts_architecture_facts_are_warpline_s_hardware_facts_read_from_its_file():
     """The five facts an architecture's file of warpline's hardware facts states are written `{"from":
-    "warpline.facts"}` in the device part and read from `sm_90.json`: the value and the citation are warpline's, stated
+    "warpline.facts"}` in the device part and read from `sm_100.json`: the value and the citation are warpline's, stated
     once."""
-    written = json.loads((registry.ROOT / "parts" / "device" / "hopper_sm90a.json").read_text())["facts"]
-    architecture = json.loads((registry.warpline_facts_dir() / "architectures" / "sm_90.json").read_text())["facts"]
-    read = registry.part("device/hopper_sm90a")["facts"]
+    written = json.loads((registry.ROOT / "parts" / "device" / "blackwell_sm100a.json").read_text())["facts"]
+    architecture = json.loads((registry.warpline_facts_dir() / "architectures" / "sm_100.json").read_text())["facts"]
+    read = registry.part("device/blackwell_sm100a")["facts"]
     names = ("cc", "regs_per_sm", "smem_per_sm", "smem_per_cta_optin", "max_threads_per_sm")
     assert all(written[n] == {"from": "warpline.facts"} and read[n] == architecture[n] for n in names)
 

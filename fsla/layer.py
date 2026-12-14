@@ -441,7 +441,7 @@ class FSLA(nn.Module):
                 raise TypeError(f"a segment handle returns a fsla.SegmentPolicy or None, got {type(policy).__name__}")
         if policy is None:
             return SegmentPlan.whole(length, batch, self.num_heads)
-        return segment_plan(length, policy, batch=batch, heads=self.num_heads, device=x.device)
+        return segment_plan(length, policy, batch=batch, heads=self.num_heads)
 
     # --- state accounting (zoology's Hybrid.state_size reads these) ----------
 

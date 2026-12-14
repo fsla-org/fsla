@@ -1,19 +1,11 @@
-"""THE `src/produce` SOURCES: the family's arm key and rows (`arms.bzl`); its kernel is not built, so the directory holds no unit and no
-header (csrc/fsla/src.bzl's `HEADER_DIRS` does not name it)."""
+"""THE `src/produce` PACKAGE: the producer has no implementation for the built architecture's family, so the directory holds no source:
+its oracle's declarations and its tests."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 package(default_visibility = ["//:__subpackages__"])
-
-exports_files(glob(["*"], exclude = ["BUILD.bazel"]), visibility = ["//:__subpackages__"])
-
-#: every file of the directory, for what reads the source (the device stamp, the lints, the tests that read the text)
-filegroup(
-    name = "sources",
-    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
-)
 
 #: this package's part of the tree the checks read
 tree_part(

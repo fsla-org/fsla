@@ -57,11 +57,10 @@ def _record(path: Path) -> dict:
 
 def _verify(record: dict, version: str) -> None:
     """The record is this version's build under this toolchain, and no iteration build (an arm or architecture set other
-    than the declared one is never a wheel), the distributed library (the tree's own carries the internal descriptors' arms)
-    and no decode eight-warps build (a measurement's binary)."""
+    than the declared one is never a wheel) and the distributed library (the tree's own carries the internal descriptors'
+    arms)."""
     wrong = {"version": (record["version"], version), "toolchain": (record["toolchain"], TOOLCHAIN),
-             "iteration": (record["iteration"], False), "distributed": (record["distributed"], True),
-             "decode_eight_warps": (record["decode_eight_warps"], False)}
+             "iteration": (record["iteration"], False), "distributed": (record["distributed"], True)}
     wrong = {k: v for k, v in wrong.items() if v[0] != v[1]}
     if wrong:
         raise SystemExit(f"refusing: the build's record is not a shippable {TOOLCHAIN} build of fsla {version} "

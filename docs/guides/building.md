@@ -28,8 +28,8 @@ bazel run //:wheels                                    # the two wheels of a cle
 ```
 
 A build's PARAMETERS are the graph's settings -- `--//:archs` and `--//:contract`
-([`build-graph.md`](build-graph.md#compile)), `--//:distributed` (the wheels' library, [`build-graph.md`](build-graph.md#two-libraries)) and the measurement-only switch
-`--//:decode_eight_warps` ([`decode.md`](../specs/kernels/decode.md#the-launch)), which the gate and the wheels refuse -- and everything about the MACHINE is the dev config.
+([`build-graph.md`](build-graph.md#compile)) and `--//:distributed` (the wheels' library, [`build-graph.md`](build-graph.md#two-libraries)) --
+and everything about the MACHINE is the dev config.
 `nvcc --threads` is each unit's number of `-gencode` targets, set by the compile rule (`bazel/cuda.bzl`), never by the
 machine: beyond the target count it buys nothing and multiplies the resident set, since the two parallelism axes multiply. Every compile
 declares its size, a cicc at the [ledger](#compile-ledger)'s peak and a CPU an architecture (`bazel/cuda.bzl`'s `compile_size`,
@@ -204,7 +204,7 @@ codegen-affecting flag change is one edit in one file ([`ratification.md`'s clos
 ```bash
 python -c "from fsla_cu13 import _build_config; print(_build_config.show())"
 bazel build //:static_manifest                         # its figures: every rule's count at every kernel, judged by each kernel's own `:check`
-bazel run @warpline//:checker_cli -- census <manifest> --card h100-80gb-hbm3 --threads 256   # its registers and spills
+bazel run @warpline//:checker_cli -- census <manifest> --card b200 --threads 256   # its registers and spills
 ```
 
 The shipped `.so` carries one ELF image per (translation unit, architecture) and **0 PTX images**. That is not a

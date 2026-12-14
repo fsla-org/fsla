@@ -157,10 +157,9 @@ def test_the_instructions_per_step_ceiling_is_the_checkers_density_bound(cubin, 
     _, text, _ = check(
         cubin, tmp_path, written(cubin, declare("^step_clean_probe", "step_density", 1, "the arm's stated ceiling"))
     )
-    assert (
-        "step_clean_probe(int *, const unsigned int *, int): step_density: 23 found, 1 declared (the arm's stated ceiling)"
-        in text
-    )
+    #: the count is the probe's on the built architecture
+    assert re.search(r"step_clean_probe\(int \*, const unsigned int \*, int\): step_density: \d+ found, 1 declared "
+                     r"\(the arm's stated ceiling\)", text), text
     _, text, _ = check(
         cubin, tmp_path, written(cubin, declare("^step_clean_probe", "step_density", 10**6, "the arm's stated ceiling"))
     )

@@ -14,8 +14,6 @@
 
 #include "common/stamp_rows.cuh"
 #include "common/torch_seam.cuh"
-#include "src/carry/carry_stamps.cuh"
-#include "src/carry_plan/carry_plan_stamps.cuh"
 
 using fsla::Tensor;
 
@@ -51,17 +49,9 @@ bool trace_write_op(const Tensor& rows, int64_t launch, std::string name, double
   return fsla::stamp_rows::write_record(
       reinterpret_cast<const warpline::Entry*>(rows.const_data_ptr()), launch, name, plain,
       recorded,
-      //: each built kernel's sites and its warps' roles (the planning launch's by its CTA, the carry's by its warp); any other record names its
-      //: warps by their kind
-      [](warpline::host::Record& rec, const std::string& kernel, int64_t) {
-        if (kernel == "carry_plan_kernel") fsla::carry_plan::sites::declare(rec);
-        if (kernel == "carry_cta_kernel") fsla::carry::sites::declare(rec);
-      },
-      [](const std::string& kernel, int64_t cta, int64_t warp) {
-        if (kernel == "carry_plan_kernel") return fsla::carry_plan::sites::role_of(cta);
-        if (kernel == "carry_cta_kernel") return fsla::carry::sites::role_of(warp);
-        return std::string("warp");
-      });
+      //: no built kernel declares its sites or its warps' roles: a record names its warps by their kind
+      [](warpline::host::Record&, const std::string&, int64_t) {},
+      [](const std::string&, int64_t, int64_t) { return std::string("warp"); });
 }
 
 }  // namespace

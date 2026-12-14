@@ -111,7 +111,7 @@ tell a real finding from a false one, so a human decides each, and the decision 
 | `run_vulture.sh` | 0 | a ruling per finding: delete the dead code, or whitelist a demonstrated dynamic use (name-dispatched methods, fixtures, a library's reads) |
 | `device_discipline.py` | `strong_types` 1 (2026-12-02: the atoms' `SmemAddr` alias, a carry-wide design change); `inline_ptx`, `launch_bounds`, `warp_primitives`, `named_tiles` and `index_at_entry` are hard, at zero | each kernel's conversion to the rules: [the device-discipline lints](#device-discipline) |
 | `drift_guards.py` | 0 (2026-11-28) | nothing: the table below is the inventory at 2026-09-14; the baseline is empty |
-| `facts_in_template.py` | 1 (`kHopperWindow`) | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
+| `facts_in_template.py` | 0 | the rules' findings in kernels and planner headers: [the facts-in-the-template rules](#facts-in-the-template) |
 | `r9_enforcement.py` | 0 (2026-11-28) | nothing: no `switch` on a runtime value stands in a device function |
 | `coverage.py` | 0 (2026-09-29) | nothing: it gates the undeclared gaps (a kernel no `kernel_obligations` names, a pointer to nothing); the owed obligations -- phase ledgers, sanitizers and oracle tests for the kernels that owe them -- are the backlog it prints ([`coverage.md`](coverage.md)) |
 | `burst_tier.py` | 0 (2026-11-09) | `docs/guides/ilp.md`: an MMA issued outside a `//: @burst` function or a vote, sync, barrier, `while`, data `if` or `unroll 1` inside one, over every device function (a `static` or `__host__` one among them); `//: @burst-exempt <reason>` names a debt (the dense fold's and the dense readout's loops over a chunk's slots, `steps_dense`, `read_dense`, `dense_den`). It reads only a function that issues an MMA itself: a loop above a burst function that hand-rolls what `Burst` units do is a debt it cannot see, named on that kernel's page (owed with the kernel) |
@@ -225,7 +225,7 @@ match, `//` and `/* */`. Each has its fixture pair `drift_facts_bad.cuh` / `drif
   other types (`bool`, `float`, `unsigned int`, an alias), a split declaration and several declarators on a line; a
   trailing comment does not state the reason.
 
-The baseline holds one finding of the third rule (`kHopperWindow`, in `common/plan/levels.h`); the first two are at zero.
+The baseline is empty: every rule is at zero.
 
 <a id="gate-gaps"></a>
 ### The gate gaps: `gate_gaps.py`
@@ -239,7 +239,7 @@ quiet beside its good case. The rules that read device code (`tile_carved_at_run
 | `host_dispatch_is_arm_switch` | kernels/uniform-switch | a host `==`/`!=`, `switch` or ternary on a key field, or a ternary between two instantiations of one launch, in any file (a file that mentions `arm_switch` is read too) |
 | `tile_carved_at_run_time` | kernels/memory-layout, facts-in-template | a byte tile handed to a helper (`layout_of(get<Table>(), z)`), offset by arithmetic, or its pointer held by a name and offset by a run-time amount (`room + g.table_at[ring]`) or handed to a function of the file that does, unless a comment block beside the kernel declares the tile (`// RUN-TIME TILE <Tag>: TENANTS ...; DECIDED BY ...; NOT COMPILE TIME BECAUSE ...`); a declaration that lacks a part, names no byte tile of its file or names a tile no longer carved at run time is refused as stale |
 | `literal_in_comparison` | kernels/facts-in-template | a number of 64 or more inline in an `==`/`!=`/`<=`/`>=` or a `static_assert` naming a size or constant, unless `FIXED <why>` is stated above |
-| `table_by_card` | kernels/facts-in-template | a fact chosen by a comparison of the compute capability (`window_of_cc`, a Hopper fork) |
+| `table_by_card` | kernels/facts-in-template | a fact chosen by a comparison of the compute capability (a table by card) |
 | `shipped_arm_keeps_local_memory` | kernels/linting, kernels/registers | a shipped arm's allowance (`allow(...)` in its kernel's `kernel_checks`) of `stack_memory`, `register_spill` or `local_memory_used` (a stamped arm's, selected on the stamp level, is a measurement's) |
 | `applies_to_reaches` | the rules' and specs' `applies-to` | a kernel's seam outside `interface/seam-refuses`, a kernel file outside every `kernels/*` spec, a `*_stamps.cuh` outside `measurement/stamps`, a window-keyed family's `arms.bzl` outside `kernels/window` |
 

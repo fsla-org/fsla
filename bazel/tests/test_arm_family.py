@@ -1,4 +1,4 @@
-"""The arm macro (`bazel/arms.bzl`'s `arm_family`) on the fixture family (tests/integration/fixtures/fixture_arm_rows.json),
+"""The arm macro (`bazel/arms.bzl`'s `kernel_arms`) on the fixture kernel (tests/integration/fixtures/fixture_arm_rows.json),
 which is not a shipped family: the graph made the Python table, the selection header and one unit an arm for each built
 architecture, each with the kernel its arm names and no other. The generated files are the graph's
 (tests/BUILD.bazel's `fixture`), read

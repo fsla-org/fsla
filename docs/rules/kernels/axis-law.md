@@ -6,6 +6,8 @@ applies-to:
   - "hardware/**"
 enforced-by: //:ratchet_drift_guards (arm_axes)
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 The register shape and the shared-memory layout are compiled; what a call needs of a tenant is checked against its capacity at the seam; no run-time trip count sits in a register-shaped loop.
 
 ## Good

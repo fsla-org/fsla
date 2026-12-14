@@ -94,7 +94,7 @@ program do each of these, and no flag skips one.
 
 ## The host a measurement runs on
 
-A session runs on a rented H100 through the router; its worker holds the card to itself. The rules below are the ones a
+A session runs on a rented B200 through the router; its worker holds the card to itself. The rules below are the ones a
 session follows; sizing a cell to fit is the same arithmetic there.
 
 * **A session's whole member set fits the card, with headroom.** A session sets up every entry before timing and holds

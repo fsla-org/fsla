@@ -18,8 +18,8 @@ Checks:
      only be conservative in one direction --  see HEURISTIC LIMITS below.
   2. NO TORCH INCLUDE IN ARM TUs (belt to the ast-grep rule
      torch_include_in_arm_tu.yml). A `#include` line naming `torch/`
-     under csrc/fsla/src/<family>/ of every family the arm registry
-     (`ARM_FAMILIES`, bazel/arms.bzl) names, found by TEXT rather than AST so
+     under csrc/fsla/src/<kernel>/ of every kernel the registry
+     (`KERNELS`, bazel/arms.bzl) names, found by TEXT rather than AST so
      a macro-guarded or unusually-formatted include cannot hide from either
      check; and the AST rule's scope names the same directories.
   3. NO CTA BARRIER IN A DECLARED BARRIER-FREE REGION (Blake, 2026-09-29, generalizing
@@ -249,24 +249,22 @@ def check_unroll_discipline() -> list[str]:
     return findings
 
 
-def arm_families() -> list[str]:
-    """The families the build ships: `ARM_FAMILIES` in bazel/arms.bzl, the one registry, a literal read by AST."""
+def shipped_kernels() -> list[str]:
+    """The kernels the build ships an implementation of: `KERNELS` in bazel/arms.bzl, the one registry, read by AST."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from tools.arm_families import arm_families as read_arm_families
+    from tools.shipped_kernels import shipped_kernels as read_shipped_kernels
 
-    return read_arm_families(ROOT)
+    return read_shipped_kernels(ROOT)
 
 
 def check_no_torch_in_arm_tus() -> list[str]:
-    """No torch include under any registered family's sources (the directory its `arms.bzl` declares it in: the producer's six
-    solves share `entmax/`); and the ast-grep rule scans those same directories."""
+    """No torch include under any shipped kernel's sources (`csrc/fsla/src/<kernel>/`, its implementations' directories
+    `<kernel>/<family>/` within); and the ast-grep rule scans those same directories."""
     import yaml
 
     findings = []
-    families = arm_families()
-    dirs = [arms_bzl.parent for arms_bzl in sorted((CSRC_FSLA / "src").glob("*/arms.bzl"))
-            if any(re.search(rf"^{family.upper()}_KEY\s*=", arms_bzl.read_text(), re.MULTILINE) for family in families)]
+    dirs = [CSRC_FSLA / "src" / kernel for kernel in shipped_kernels()]
     scoped = set(yaml.safe_load(TORCH_RULE.read_text())["files"])
     for directory in dirs:
         glob = f"{directory.relative_to(ROOT)}/**"
@@ -295,19 +293,13 @@ _BOUNDS_RE = re.compile(r"__launch_bounds__\s*\([^()]*(?:\([^()]*\)[^()]*)*\)")
 #: an explicit instantiation: `template` at a line's start, then a declaration (never `template <...>`, a definition)
 _INSTANTIATION_RE = re.compile(r"^\s*template\s+(?!<)\S", re.MULTILINE)
 
-#: THE FAMILIES NOT YET GENERATED PER ARM, each with why: a family's units are generated per arm
-#: (bazel/arms.bzl's `arm_family`), and decode's rows are the contract's contexts evaluated by `arms_gen` at build time
-_HAND_INSTANTIATED = {
-    "decode": "its arm rows come from the contract at build time (`arms_file`), which the per-arm units need at load time",
-}
-
 
 def check_arm_units_are_generated(root: Path = ROOT) -> list[str]:
-    """ONE ARM A UNIT, FROM THE ARM LIST (docs/rules/build/one-arm-per-unit.md, the instantiation half): every kernel family
+    """ONE ARM A UNIT, FROM THE ARM LIST (docs/rules/build/one-arm-per-unit.md, the instantiation half): every kernel
     under csrc/fsla/src (a directory that defines a `__global__` kernel, `common/` the runtime's excepted) has an arm list
-    (its `arms.bzl` with a `<FAMILY>_KEY`), and its kernels are instantiated only in the generated arm units: a hand-written
-    `.cu` of the family defines no kernel, launches none (`<<<`, `cudaLaunchKernel`) and instantiates no template
-    explicitly, so a family compiled by hand in one unit (the producer's before its arms) is a finding."""
+    (its implementation's `<kernel>/<family>/arms.bzl` with a `<KERNEL>_KEY`), and its kernels are instantiated only in the
+    generated arm units: a hand-written `.cu` of the kernel defines no kernel, launches none (`<<<`, `cudaLaunchKernel`) and
+    instantiates no template explicitly, so a kernel compiled by hand in one unit is a finding."""
     findings = []
     src = root / "csrc" / "fsla" / "src"
     for directory in sorted(p for p in src.iterdir() if p.is_dir() and p.name != "common"):
@@ -315,12 +307,12 @@ def check_arm_units_are_generated(root: Path = ROOT) -> list[str]:
         kernels = {name for p in files for name in _GLOBAL_RE.findall(_BOUNDS_RE.sub("", p.read_text()))}
         if not kernels:
             continue
-        arms = directory / "arms.bzl"
-        family = directory.name.upper()
-        if not arms.is_file() or not re.search(rf"^{family}_KEY\s*=", arms.read_text(), re.MULTILINE):
+        kernel = directory.name.upper()
+        if not any(re.search(rf"^{kernel}_KEY\s*=", arms.read_text(), re.MULTILINE) for arms in directory.glob("*/arms.bzl")):
             findings.append(f"one-arm-per-unit: {directory.relative_to(root)} defines kernels ({', '.join(sorted(kernels))}) "
-                            f"and has no arm list: its arms.bzl declares `{family}_KEY` and the arms, each a generated unit")
-        for path in (p for p in files if p.suffix == ".cu" and directory.name not in _HAND_INSTANTIATED):
+                            f"and has no arm list: its implementation's arms.bzl (`<kernel>/<family>/arms.bzl`) declares "
+                            f"`{kernel}_KEY` and the arms, each a generated unit")
+        for path in (p for p in files if p.suffix == ".cu"):
             rel = path.relative_to(root)
             for idx, line in enumerate(path.read_text().splitlines(), start=1):
                 if _LAUNCH_RE.search(line) or _GLOBAL_RE.search(line) or _INSTANTIATION_RE.match(line) or any(

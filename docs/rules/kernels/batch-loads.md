@@ -6,6 +6,8 @@ applies-to:
 enforced-by: each kernel's `:check` (its declared bound on `step_port`, the shared loads a step moves); review: that the load is a batch load laid out as the operand
 guide: docs/guides/atoms.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 ## Good
 
 A fold step's rows' bytes read by one transposed matrix load a warp (`load_matrix_x2_transposed`), a thread's two rows the two

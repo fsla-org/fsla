@@ -48,18 +48,6 @@ filegroup(
 )
 
 #: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
-cpu_test(
-    name = "test_decode_arms_gen",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:arms_gen",
-        "//csrc/fsla:decode_arm_plan",
-        "//hardware:contract.bzl",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
 
 cpu_test(
     name = "test_decode_rows",
@@ -129,16 +117,6 @@ cpu_test(
     name = "test_decode_terms",
     data = [
         "//:pyproject.toml",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_decode_work",
-    data = [
-        "//:pyproject.toml",
-        "//measure/floors:decode_step_work.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],

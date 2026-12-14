@@ -23,7 +23,7 @@ def _headers_impl(ctx):
         mnemonic = "FslaHeaders",
         progress_message = "Writing the build's carried builds",
     )
-    #: each family's selection header and Python table (bazel/arms.bzl's `arm_family`), beside it
+    #: each shipped kernel's selection header and Python table (bazel/arms.bzl's `kernel_arms`), beside it
     arm_files = [f for target in ctx.attr.arm_families for f in target[DefaultInfo].files.to_list()]
     headers = [builds] + [f for f in arm_files if f.extension == "inc"]
     compilation = cc_common.create_compilation_context(headers = depset(headers), includes = depset([builds.dirname]))
@@ -32,7 +32,7 @@ def _headers_impl(ctx):
 fsla_headers = rule(
     implementation = _headers_impl,
     attrs = setting_attrs() | {
-        "arm_families": attr.label_list(allow_files = True, doc = "each arm family's selection header and Python table (`arm_selection`, `arm_table`)"),
+        "arm_families": attr.label_list(allow_files = True, doc = "each shipped kernel's selection header and Python table (`arm_selection`, `arm_table`)"),
         "_script": attr.label(default = "//bazel:headers.py", allow_single_file = True),
         "_sources": attr.label(default = "//bazel:generator_sources"),
         "_python": attr.label(default = "@fsla_env//:python", allow_single_file = True, cfg = "exec"),

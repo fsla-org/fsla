@@ -89,10 +89,10 @@ def runtime_units(src: Path = SRC) -> list[Path]:
 
 
 def arm_headers(src: Path = SRC) -> list[Path]:
-    """The arm headers of the families with per-arm units (`<family>/<family>_arm.cuh`, the `arm_header` its
-    `arm_family` names): each
-    generated unit is its header under a selection guard, so the header stands for the family's units in a closure."""
-    return sorted(p for p in src.glob("*/*_arm.cuh") if p.name == f"{p.parent.name}_arm.cuh")
+    """The arm headers of the kernels' implementations with per-arm units (`<kernel>/<family>/<kernel>_arm.cuh`, the
+    `arm_header` its `kernel_arms` names): each generated unit is its header under a selection guard, so the header stands for
+    the implementation's units in a closure."""
+    return sorted(p for p in src.glob("*/*/*_arm.cuh") if p.name == f"{p.parent.parent.name}_arm.cuh")
 
 
 def units() -> list[Path]:

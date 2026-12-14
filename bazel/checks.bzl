@@ -10,6 +10,7 @@ whenever its code compiles, a kernel's `:time` and `:inspect` run while a check 
 
 load("//bazel:defs.bzl", "kernel_check", "library_verdict_test", "tree_test")
 load("@warpline//:defs.bzl", "warpline_compare_test")
+load("//bazel:arms.bzl", "KERNELS")
 
 #: the checks whose verdict the library's rule captures (bazel/private/extension.bzl's `_captured`), each read by a test
 #: (bazel/verdicts.py): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1, 3 and 5
@@ -95,7 +96,7 @@ kernel_checks = macro(
     - `:check.passed`: warpline's comparison's report, which exists only where nothing was refused: what `:time.store` requires.""",
     implementation = _kernel_checks_impl,
     attrs = {
-        "kernel": attr.string(configurable = False, doc = "the kernel's arm family (`arm_family` in csrc/fsla/BUILD.bazel with its `kernel`), or none for a package whose kernels are hand units alone"),
+        "kernel": attr.string(configurable = False, doc = "the kernel's arm family (`kernel_arms` in csrc/fsla/BUILD.bazel with its `kernel`), or none for a package whose kernels are hand units alone"),
         "sources": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "the kernel's source files"),
         "units": attr.label_list(configurable = False, doc = "the package's hand units (`cuda_src_units`), as the library links them"),
         "allow": attr.string_list(configurable = False, doc = "the allowances (`allow`)"),
@@ -124,7 +125,8 @@ kernel_lint = macro(
 )
 
 def _library_checks_impl(name, visibility, library):
-    for check in CAPTURED:
+    #: the arm table's check reads a verdict a shipped kernel: a build that ships none has no arm table to check
+    for check in [c for c in CAPTURED if c != "arms" or KERNELS]:
         library_verdict_test(
             name = "%s.%s" % (name, check),
             visibility = visibility,
@@ -135,8 +137,9 @@ def _library_checks_impl(name, visibility, library):
         )
 
 library_checks = macro(
-    doc = """The checks of `library` (the shipped build, or a variant of it: each variant has its own, made in its configuration):
-    `<name>.closed_world`, `<name>.arms`, `<name>.build_rules`, each its captured verdict, failing on a refusal.""",
+    doc = """The checks of `library` (the tree's own build or the distributed one: each has its own, made in its configuration):
+    `<name>.closed_world`, `<name>.arms` (where the build ships a kernel), `<name>.build_rules`, each its captured verdict, failing
+    on a refusal.""",
     implementation = _library_checks_impl,
     attrs = {"library": attr.label(mandatory = True, configurable = False, doc = "the library (`fsla_extension`) whose captured verdicts are read")},
 )

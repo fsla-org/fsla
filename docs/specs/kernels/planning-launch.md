@@ -2,19 +2,18 @@
 id: kernels/planning-launch
 spec: One launch a call, between the producer and the carry, runs the carve's search and writes the plan and the per-level range words at the plan's tiles; the carry launches dependent on it and runs no search.
 applies-to:
-  - "csrc/fsla/src/carry_plan/**"
-  - "csrc/fsla/src/common/plan/carry_plan.h"
   - "fsla/ops/carry_plan.py"
 ---
 ## What
 
-THE MASK FORM IS THE PLANNING LAUNCH: one cooperative launch a call. Its CTA 0 runs the carve's search
-([carve](carry-carve.md)) and <a id="plan-record"></a>writes the plan's record (the box, each side's execution tile) into the op's workspace; its
+THE MASK FORM IS THE PLANNING LAUNCH: one cooperative launch a call. Its CTA 0 runs the carve's search (the carry's one cost
+model, [carry](carry.md#cost-model)) and <a id="plan-record"></a>writes the plan's record (the box, each side's execution tile) into the op's workspace; its
 other CTAs, the writers, write the per-level range words for exactly the plan's ranges; every CTA lets the carry launch at
 its entry. The carry launches dependent on it (programmatic dependent launch), its prologue before its wait, and its supply
 consumes the plan, ANDing one range word a masked level a (tile, window) into the tile's list words. There is no pass keyed
 by the tile and no line a tile. A mask bit of 0 is the caller's guarantee that the entry's row is zero and a 1 guarantees
-nothing: the launch reads no row to decide what to skip. The workspace's layout is `carry_plan.h`'s.
+nothing: the launch reads no row to decide what to skip. The workspace's layout is the implementation's
+(`csrc/fsla/src/carry_plan/<family>/`, [families](families.md)); no family's is built, and the op refuses by name.
 <a id="arms"></a>THE PLANNING LAUNCH'S LEVELS ARE GENERATED PER-ARM COMPILATION UNITS, like decode's: one arm a unit ([decode](decode.md#arm)).
 <a id="distributed-search"></a>The search is not tied to one CTA: a form that spreads it across the multiprocessors
 is preferred wherever it can be made.

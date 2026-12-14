@@ -1,6 +1,6 @@
-"""THE ARM UNITS' INSTANTIATION HALF (docs/rules/build/one-arm-per-unit.md): a family's kernels are instantiated only in
-generated arm units, so the check refuses a family a hand-written unit instantiates (the producer's one unit before its arms)
-and passes the same family with its arm list and a host half that only dispatches. Over a made tree; no device."""
+"""THE ARM UNITS' INSTANTIATION HALF (docs/rules/build/one-arm-per-unit.md): a kernel's implementation's kernels are
+instantiated only in generated arm units, so the check refuses a kernel a hand-written unit instantiates and passes the same
+kernel with its arm list and a host half that only dispatches. Over a made tree; no device."""
 from __future__ import annotations
 
 import sys
@@ -24,12 +24,13 @@ cudaError_t dispatch(int grid, cudaStream_t stream) { return host::launch_arm<1>
 
 
 def tree(tmp_path: Path, unit: str, arm_list: bool) -> Path:
-    family = tmp_path / "csrc" / "fsla" / "src" / "fam"
-    family.mkdir(parents=True)
-    (family / "fam_arm.cuh").write_text(KERNEL)
-    (family / "fam.cu").write_text(unit)
+    kernel = tmp_path / "csrc" / "fsla" / "src" / "fam"
+    implementation = kernel / "hopper"
+    implementation.mkdir(parents=True)
+    (implementation / "fam_arm.cuh").write_text(KERNEL)
+    (kernel / "fam.cu").write_text(unit)
     if arm_list:
-        (family / "arms.bzl").write_text('FAM_KEY = ("lo",)\n')
+        (implementation / "arms.bzl").write_text('FAM_KEY = ("lo",)\n')
     return tmp_path
 
 

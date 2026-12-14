@@ -64,7 +64,6 @@ cpu_test(
         "//fsla:init",
         "//fsla:layer",
         "//:pyproject.toml",
-        "//measure/floors:decode_step_work.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "//tests:state_page_probe",

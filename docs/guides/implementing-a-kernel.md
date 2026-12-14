@@ -1,0 +1,110 @@
+# Implementing a kernel for an architecture's family
+
+How this repository takes a kernel's implementation for an architecture's FAMILY (`blackwell`: sm_100a, the one built). A kernel
+is its contract, its op and its declarations, in `csrc/fsla/src/<kernel>/` and `fsla/ops/<kernel>.py`; its implementation for a
+family is `csrc/fsla/src/<kernel>/<family>/`. No kernel has a Blackwell implementation yet: each op refuses every call by name
+(`fsla.ops._ext.not_built`) and the registry holds no descriptor. Where each part lives is
+[`specs/kernels/families.md`](../specs/kernels/families.md#layout); this page is the order to build one in, each step naming the rule
+or spec that governs it. The design is the owner's ([`rules/kernels/process.md`](../rules/kernels/process.md)): an implementation
+builds an approved design and makes no design pick of its own.
+
+## 1. The implementation spec
+
+The design is a spec of its own, `docs/specs/kernels/<kernel>/<family>.md`, written before the code and approved by the owner:
+its front matter is a spec's (the shared documentation rule `documentation/rules-and-specs`, fsla-devtools'), its
+`applies-to` the implementation's directory (`csrc/fsla/src/<kernel>/<family>/**`). Its What is the family's design: the roles
+and what each warp does, the pipeline's stages and barriers, the tiling, the registers and shared memory, the architecture
+features it rests on ([`rules/kernels/architecture-dependencies.md`](../rules/kernels/architecture-dependencies.md)), and the
+work function's form. Its Why is the owner's words alone, quoted with their dates, never the author's reasoning. What holds on
+every family stays in the kernel's own spec, `docs/specs/kernels/<kernel>.md`: what the kernel computes, its operands and outputs,
+its oracle's rule, its stamps' sites -- the carry's ([`specs/kernels/carry.md`](../specs/kernels/carry.md)) is the form. A
+family's guides (how its implementation is written, the hardware facts it rests on) are `docs/guides/<family>/`.
+
+## 2. The rules that bind it
+
+Every rule under `docs/rules/kernels/` states the families it covers (its `FAMILIES:` line): all of them bind every family's
+implementation, and a family's own version of a rule is `docs/rules/kernels/<family>/`, applying to that family's directories
+alone. The kernel rules start at [`rules/kernels/process.md`](../rules/kernels/process.md) (the order: the approved design, then
+a climb to the floor) and [`rules/kernels/development-order.md`](../rules/kernels/development-order.md) (stubs first, each
+component to its floor).
+
+## 3. The device part and the descriptors
+
+The family's architecture is its device part, `hardware/parts/device/<family>_<sm>.json`
+(`hardware/parts/device/blackwell_sm100a.json`): its facts read from warpline's architecture file, its SMs and its instruction
+capabilities each with its source ([`specs/platform/contract.md`](../specs/platform/contract.md),
+[`specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)). The contract the kernel serves is its op's
+descriptors, `hardware/kernels/<op>/descriptors/<family>_*.json`, each composing the device part and the op's call parts
+([`specs/interface/descriptors.md`](../specs/interface/descriptors.md)); a context the kernel does not serve yet is an owed
+descriptor (`descriptors/owed/`) naming it. The support table is generated from them:
+
+    bazel run //:support_update        # docs/specs/platform/support.md and the README's table
+    bazel test //hardware/...          # the registry's checks
+
+## 4. The arm key and the matcher
+
+The implementation's compiled axes are its arm key, declared in `csrc/fsla/src/<kernel>/<family>/arms.bzl`: `<KERNEL>_KEY`, the
+fields of a row, and `<KERNEL>_KERNEL`, the kernel's name as the toolkit demangles it ([`rules/kernels/axis-law.md`](../rules/kernels/axis-law.md),
+[`rules/build/one-arm-per-unit.md`](../rules/build/one-arm-per-unit.md)). Its MATCHER maps a descriptor to an arm: a header of the
+planner's, its arm half evaluated by `arms_gen` over the contract, the matcher's tag in `csrc/fsla/src/common/plan/kernel_arms.h`
+and its entry in `bazel/arms.bzl`'s `CONTRACT_FAMILIES`; a descriptor no arm covers fails the build
+([`rules/kernels/descriptors.md`](../rules/kernels/descriptors.md)). The kernel's `kernel_arms` call in `csrc/fsla/BUILD.bazel`
+then states the family in `impls` with the key, the rows file (`:<kernel>_arm_plan`), the arm header and the kernel pattern, and
+the kernel joins `KERNELS` in `bazel/arms.bzl` ([`guides/build-graph.md`](build-graph.md#arms)).
+
+    bazel build //csrc/fsla:<kernel>_arm_plan     # the rows the matcher reaches, and the selection record
+
+## 5. The sources and the atoms
+
+The implementation's sources are its directory's, a package of its own (`csrc/fsla/src/<kernel>/<family>/BUILD.bazel`) beside the
+kernel's dispatch unit in `csrc/fsla/src/<kernel>/`, which dispatches over the arm set and is the call's seam
+([`rules/kernels/uniform-switch.md`](../rules/kernels/uniform-switch.md),
+[`rules/interface/seam-refuses.md`](../rules/interface/seam-refuses.md)); the source directories the headers and units come from
+are `csrc/fsla/src.bzl`'s. An instruction is an atom, `csrc/fsla/src/common/atoms/<concern>.cuh`, one primitive a job, its body
+per family only where the instruction differs ([`rules/kernels/atoms.md`](../rules/kernels/atoms.md),
+[`guides/atoms.md`](atoms.md)); a card's facts reach the kernel as constants of its build
+([`rules/kernels/facts-in-template.md`](../rules/kernels/facts-in-template.md)). The op module drops its refusal
+(`fsla/ops/<kernel>.py`) and the device tests' `requires_kernel` markers come off in the same change
+([`guides/testing.md`](testing.md#whole-call-gates)).
+
+    bazel build //:library                        # the library at the built architectures
+
+## 6. The allowances, the check and the SASS
+
+The kernel's `kernel_checks` (`bazel/checks.bzl`) holds its compiled arms to what they may keep, each allowance stated with its
+count and reason ([`rules/kernels/linting.md`](../rules/kernels/linting.md)); the SASS is read through warpline
+([`guides/census.md`](census.md)).
+
+    bazel test //csrc/fsla/src/<kernel>:check
+    bazel build //:listing --output_groups=+sass   # the library's line listing and its SASS
+
+## 7. The oracle, the cells and the tests
+
+The kernel's oracle arms are its `kernel_oracle` in `csrc/fsla/src/<kernel>/BUILD.bazel`: each arm owed today, failing by the
+refusal, and live once the kernel serves its cell ([`guides/testing.md`](testing.md#oracle-arms)). Its oracle test calls the op at
+the corners of every active descriptor (`corner_cells("<op>")` of `tests/oracle/<op>_corners.py`,
+[`rules/kernels/testing.md`](../rules/kernels/testing.md)); its unit tests are in its directory's `tests/`
+([`rules/testing/tiers.md`](../rules/testing/tiers.md)), its first device run under a kill timeout
+([`rules/testing/first-run.md`](../rules/testing/first-run.md)), its sanitizer rows its `kernel_sanitize`
+([`rules/testing/sanitizer.md`](../rules/testing/sanitizer.md)).
+
+    bazel test //csrc/fsla/src/<kernel>:all --build_tests_only --test_tag_filters=oracle --gpu_work
+
+## 8. The work function, the time and the floor
+
+The kernel's work function is `measure/floors/<family>/`, the design's work as a function of the cell
+([`specs/kernels/work-function.md`](../specs/kernels/work-function.md)); its `kernel_time` times it on its cells and its
+`kernel_floor` holds the time to warpline's floor at the built card (`bazel/floor.bzl`'s `CARD`)
+([`rules/kernels/measurement.md`](../rules/kernels/measurement.md), [`guides/floors.md`](floors.md#a-kernels-measurements)).
+
+    bazel build //csrc/fsla/src/<kernel>:time --gpu_work
+    bazel test //csrc/fsla/src/<kernel>:floor --gpu_work
+
+## 9. The obligations
+
+Every kernel holds every obligation or says why not, in its `kernel_obligations` in `csrc/fsla/src/<kernel>/BUILD.bazel`
+([`rules/kernels/checklist.md`](../rules/kernels/checklist.md)); the coverage gate reads them
+([`guides/tools/coverage.md`](tools/coverage.md)).
+
+    bazel run //tools/lint:coverage
+    bazel test --config=gate //...

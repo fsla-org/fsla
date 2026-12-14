@@ -344,10 +344,18 @@ def owed() -> list[str]:
     lines = [f"{name}: {obligation} -- {value['owed']}" for name, (entry, _) in sorted(declared.items())
              for obligation, value in sorted(entry.items()) if isinstance(value, dict) and "owed" in value]
     families = {k.family for k in kernels.kernels()}
-    lines += [f"{path.parent.name} (family, kernel not built): oracle -- no test calls the op at the corners of its active "
-              f"descriptors (`corner_cells(\"{OP_OF.get(path.parent.name, path.parent.name)}\")`)"
-              for path in sorted((ROOT / SOURCES).glob("*/arms.bzl")) if path.parent.name not in families]
+    lines += [f"{kernel} (family, kernel not built): oracle -- no test calls the op at the corners of its active "
+              f"descriptors (`corner_cells(\"{OP_OF.get(kernel, kernel)}\")`)" for kernel in unbuilt_kernels()
+              if kernel not in families]
     return lines
+
+
+def unbuilt_kernels() -> list[str]:
+    """The kernels' packages (`csrc/fsla/src/<kernel>/`, `common/` the shared kernels' excepted) whose source defines no
+    kernel: a kernel with no implementation for the built architectures' family."""
+    families = {k.family for k in kernels.kernels()}
+    return [p.parent.name for p in sorted((ROOT / SOURCES).glob("*/BUILD.bazel"))
+            if p.parent.name != "common" and p.parent.name not in families]
 
 
 def main() -> int:

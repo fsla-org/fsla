@@ -179,9 +179,9 @@ work placed under it inside the branch. What a stage ahead holds in registers is
 ## Decide coarsely, burst statically
 
 A phase that issues MMAs is split in the source into a DECIDE tier (everything data-dependent, run at a boundary into a
-list and a count) and a BURST tier (a counted loop over the list with no vote, wait or data branch inside it). On Hopper
-the split is the hardware's -- asynchronous `wgmma`, TMA and mbarriers: producer warps decide and stage, a consumer
-warpgroup issues. Sparsity is a shorter list, never a skip; a decision needed mid-way is two loops with the decision
+list and a count) and a BURST tier (a counted loop over the list with no vote, wait or data branch inside it). Where the
+tensor step, the copies and the barriers are asynchronous the split is the hardware's: producer warps decide and stage, a
+consumer issues. Sparsity is a shorter list, never a skip; a decision needed mid-way is two loops with the decision
 between them; the list is built by the lanes at once, never by a serial scan. `tools/lint/burst_tier.py` holds the
 source side: a function marked `//: @burst` holds no vote, warp sync, shared-memory barrier, rendezvous, `while`,
 non-`constexpr` `if` or `#pragma unroll 1`. Precedent: CUTLASS's tile scheduler against its collective mainloop;

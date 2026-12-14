@@ -9,9 +9,6 @@ Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value w
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
 import torch
 
@@ -19,9 +16,6 @@ import fsla
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.readout import model
 
-ROOT = Path(__file__).resolve().parents[5]
-
-SRC = ROOT / "csrc" / "fsla" / "src" / "readout"
 B, T, H, DV = 2, 96, 2, 64
 #: one bf16 rounding of the result (half its unit in the last place, 2^-8 of it), over the fp32 operations' few ulps
 OUTPUT_ROUNDING = 2.0 ** -8 + 2.0 ** -20
@@ -72,10 +66,4 @@ def test_a_token_that_reads_nothing_reads_zero():
     routes.scales("read")[1][:, :, 5] = 0.0
     y = model(num, den, routes)
     assert bool((y[:, 5] == 0).all()) and bool((y[:, 6] != 0).any())
-
-
-def test_the_arms_are_the_levels():
-    arms = (SRC / "arms.bzl").read_text()
-    rows = json.loads((ROOT / "csrc" / "fsla" / "readout_plan" / "readout_arm_rows.json").read_text())
-    assert 'READOUT_KEY = ("levels",)' in arms and rows["key"] == ["levels"] and rows["arms"] == [[1], [2], [3], [4]]
 

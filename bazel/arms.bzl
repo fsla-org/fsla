@@ -1,25 +1,25 @@
 """A KERNEL'S ARMS, DECLARED IN STARLARK AND INSTANTIATED BY THE GRAPH (docs/guides/build-graph.md#arms).
 
-A kernel declares its arm family in a `.bzl` beside it: the arm's key (`<FAMILY>_KEY`, the fields that make one
-instantiation) and its kernel and declarations. Its arms are what `arms_gen` evaluates the family's matcher (its launch function's
-arm half) into over its kernel's descriptors (docs/specs/interface/descriptors.md): the rows file (`arms_file`, `{"key", "arms"}`, in
-canonical order), written when the build runs. `arm_family` makes, for that one list:
+A kernel's implementation for an architecture's family declares its arms: the arm's key (the fields that make one instantiation)
+and its kernel and declarations, beside its sources. Its arms are what `arms_gen` evaluates the implementation's matcher (its launch
+function's arm half) into over its kernel's descriptors (docs/specs/interface/descriptors.md): the rows file (`arms_file`, `{"key", "arms"}`,
+in canonical order), written when the build runs. `kernel_arms` makes, for that one list:
 
-- one translation unit per arm and per BUILT architecture (`<name>_arm_<i>_sm_<arch>`) when the family has per-arm units
-  (`unit`), whose source is the family's arm header and one `<NAME>_ARM_DEFINE(i, key...)` under the arm's own selection
+- one translation unit per arm and per BUILT architecture (`<name>_arm_<i>_sm_<arch>`) when the kernel has per-arm units
+  (`unit`), whose source is the implementation's arm header and one `<NAME>_ARM_DEFINE(i, key...)` under the arm's own selection
   guard -- an arm the build does not select is a unit that compiles to nothing, and a unit the build never compiles;
 - the selection header of the build (`<name>_selection.inc`): the arms this build carries -- every row of the list, which is the arms the
   build's CONTRACT reaches (`--//:contract`, docs/guides/building.md#narrowed) -- with the arm set the host dispatches over;
 - the Python table (`<name>_arms.py`): the key and the rows, which the build's gates and the measurement read;
-- when the family states its kernel (`kernel`), its KERNEL (`<name>_kernel`, `ArmKernelInfo`): the rows file, the key and the arm's kernel
-  pattern, from which the kernel's checks (bazel/checks.bzl's `kernel_checks`) generate each arm's exact pattern and the allowances
-  and bounds its arguments state over the arms they select (docs/guides/build-graph.md#declarations).
+- when the implementation states its kernel (`kernel`), its KERNEL (`<name>_kernel`, `ArmKernelInfo`): the rows file, the key and the
+  arm's kernel pattern, from which the kernel's checks (bazel/checks.bzl's `kernel_checks`) generate each arm's exact pattern and the
+  allowances and bounds its arguments state over the arms they select (docs/guides/build-graph.md#declarations).
 
-A family with no rows makes no unit and a selection naming none. A family whose kernel is not built (`built = False`) keeps its rows
-and its table, and makes no unit, no kernel and a selection naming none.
+A kernel states `impls`, the families it is implemented for. A kernel with none takes no key, no rows, no unit and no kernel: its
+selection names no arm and its table no row, and its op refuses every call by name (`fsla.ops._ext.not_built`).
 
-`ARM_FAMILIES` is the registry of the families a build ships: its tables, its gates and its census
-parameters are made for each of them, and a family joins by being named there once its kernel is built.
+`KERNELS` is the registry of the kernels a build ships an implementation of: its tables, its gates and its census parameters are made
+for each of them, and a kernel joins by being named there once an implementation of it is built.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -30,27 +30,19 @@ load(":cuda.bzl", "CudaUnitInfo", "arm_subset", "cuda_arm_units", "kernel_patter
 load("@fsla_devtools//bazel:defs.bzl", "python_inputs")
 load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 
-#: THE FAMILIES A BUILD SHIPS, each `arm_family`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its kernel
-#: (`csrc/fsla/src/<family>/arms.bzl`): the build rules read this list and no other. The planning launch's alone is built: every other
-#: family of `CONTRACT_FAMILIES` is `arm_family`'d with `built = False`
-ARM_FAMILIES = ["carry_plan", "carry"]
+#: THE KERNELS A BUILD SHIPS AN IMPLEMENTATION OF, each `kernel_arms`'d in `csrc/fsla/BUILD.bazel` with its declaration beside its
+#: implementation (`csrc/fsla/src/<kernel>/<family>/`): the build rules read this list and no other. No kernel has an implementation for
+#: the built architectures' family: every kernel is `kernel_arms`'d with `impls = []`
+KERNELS = []
 
-#: THE FAMILIES WHOSE ARMS THE CONTRACT REACHES, each with the kernel registries whose descriptors its matcher
-#: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer
-#: its forward profile's and its backward profile's): `arms_gen` evaluates the matcher over those kernels' contexts
-#: (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A family with no
-#: per-arm unit reads them as its rows file (`arms_file`); each family does, built or not
+#: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
+#: docs/specs/interface/descriptors.md): the producer's reads its forward profile's and its backward profile's. `arms_gen` evaluates
+#: the matcher over those kernels' contexts (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed
+#: descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A kernel's implementation
+#: brings its matcher with it (`csrc/fsla/src/<kernel>/<family>/`), and its entry here
 CONTRACT_FAMILIES = {
-    "decode": ["decode"],
-    "carry_plan": ["prefill"],
-    "carry": ["prefill"],
-    "intra": ["prefill"],
-    "readout": ["prefill"],
     "produce": ["produce", "produce_backward"],
 }
-
-#: THE KERNEL REGISTRIES the contract families read, each once
-CONTRACT_KERNELS = sorted({kernel: True for kernels in CONTRACT_FAMILIES.values() for kernel in kernels})
 
 #: the tool every family's generated files come from (bazel/arm_emit.py), and the interpreter that runs it
 _EMIT_ATTRS = {
@@ -63,20 +55,21 @@ def _emit(ctx, what, rows, out, args = [], progress = None):
     arguments = ctx.actions.args()
     arguments.add(ctx.file._script)
     arguments.add(what)
-    arguments.add("--rows", rows)
+    if rows:
+        arguments.add("--rows", rows)
     arguments.add("--family", ctx.attr.family)
     arguments.add_all(args)
     arguments.add("--out", out)
     ctx.actions.run(
         executable = ctx.file._python,
         arguments = [arguments],
-        inputs = python_inputs(ctx.attr._python, [rows, ctx.file._script]),
+        inputs = python_inputs(ctx.attr._python, ([rows] if rows else []) + [ctx.file._script]),
         outputs = [out],
         mnemonic = "FslaArm" + what.capitalize(),
         progress_message = progress or ("Writing %s's arm " + what),
     )
 
-#: AN ARM FAMILY'S KERNEL as its checks read it (`arm_family` with `kernel`): what generates each arm's exact pattern
+#: A KERNEL'S ARMS' KERNEL as its checks read it (`kernel_arms` with `kernel`): what generates each arm's exact pattern
 ArmKernelInfo = provider(
     doc = "An arm family's kernel: its rows file, key, kernel pattern and type spellings, from which bazel/kernel_declarations.py writes " +
           "each arm's exact pattern and expands an allowance or a bound over the arms it selects.",
@@ -108,16 +101,16 @@ arm_kernel = rule(
 def _selection_impl(ctx):
     header = ctx.actions.declare_file("%s/%s_selection.inc" % (ctx.attr.dir, ctx.attr.family))
     args = ["--selected=" + ",".join(ctx.attr.selected)]
-    _emit(ctx, "selection", rows_file(ctx), header, ["--includer", ctx.attr.includer] + args, "Writing %s's arm selection")
+    _emit(ctx, "selection", rows_file(ctx) if ctx.attr.rows else None, header, ["--includer", ctx.attr.includer] + args, "Writing %s's arm selection")
     return [DefaultInfo(files = depset([header]))]
 
 arm_selection = rule(
     implementation = _selection_impl,
     attrs = _EMIT_ATTRS | {
         "family": attr.string(mandatory = True),
-        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file"),
+        "rows": attr.label(allow_files = True, doc = "the family's rows file; none for a kernel with no implementation (no key, no row)"),
         "includer": attr.string(mandatory = True, doc = "who includes the header, for its own comment"),
-        "selected": attr.string_list(default = ["all"], doc = "the arms the header names: every row of the rows file (`all`), which is the arms the build's contract reaches, none (`[]`: a family whose kernel is not built), or a fixed selection of indices (a probe's)"),
+        "selected": attr.string_list(default = ["all"], doc = "the arms the header names: every row of the rows file (`all`), which is the arms the build's contract reaches, or a fixed selection of indices (a probe's)"),
         "dir": attr.string(default = "generated", doc = "the directory the header is written to, in the package"),
     },
     doc = "The selection header of one arm family for one build: the arms it carries, and the arm set the host dispatches over.",
@@ -125,14 +118,14 @@ arm_selection = rule(
 
 def _table_impl(ctx):
     out = ctx.actions.declare_file("generated/%s_arms.py" % ctx.attr.family)
-    _emit(ctx, "table", rows_file(ctx), out, [], "Writing %s's arm table")
+    _emit(ctx, "table", rows_file(ctx) if ctx.attr.rows else None, out, [], "Writing %s's arm table")
     return [DefaultInfo(files = depset([out]))]
 
 arm_table = rule(
     implementation = _table_impl,
     attrs = _EMIT_ATTRS | {
         "family": attr.string(mandatory = True),
-        "rows": attr.label(mandatory = True, allow_files = True, doc = "the family's rows file"),
+        "rows": attr.label(allow_files = True, doc = "the family's rows file; none for a kernel with no implementation (no key, no row)"),
     },
     doc = "The Python table of one arm family: its key and its rows, read by the build's gates and the measurement.",
 )
@@ -217,13 +210,17 @@ arm_plan = rule(
     doc = "A family's plan: its contexts evaluated by the generator (`arms_gen`) into the family's rows file and the selection record (`<family>_plan/<family>_arm_rows.json`, `<family>_plan/<family>_selection_record.txt`).",
 )
 
-def _arm_family_impl(name, visibility, key, includer, built_archs, arms_file, unit, kernel, spellings, built):
+def _kernel_arms_impl(name, visibility, impls, key, includer, built_archs, arms_file, unit, kernel, spellings):
     visibility = visibility or ["//:__subpackages__"]
     unit = json.decode(unit) if unit else None
-    if not built and (unit != None or kernel):
-        fail("%s: a family whose kernel is not built has no unit or kernel" % name)
+    if not impls:
+        if key or arms_file or unit != None or kernel or spellings:
+            fail("%s: a kernel with no implementation takes no key, rows, unit or kernel: they arrive with its implementation" % name)
+        includer = "no unit: the %s kernel has no implementation" % name
+    elif not key or not arms_file or not includer:
+        fail("%s: an implemented kernel states its key, its rows file and the unit that includes its selection" % name)
     rows = arms_file
-    arm_selection(name = name + "_selection", visibility = visibility, family = name, rows = rows, includer = includer, selected = ["all"] if built else [])
+    arm_selection(name = name + "_selection", visibility = visibility, family = name, rows = rows, includer = includer)
     arm_table(name = name + "_table", visibility = visibility, family = name, rows = rows)
     if kernel:
         arm_kernel(
@@ -257,19 +254,19 @@ def _arm_family_impl(name, visibility, key, includer, built_archs, arms_file, un
         units[":" + target] = json.encode({"arch": arch})
     _arm_set(name = name + "_arm_set", visibility = visibility, family = name, units = units, rows = rows, all_rows = rows)
 
-arm_family = macro(
-    doc = """One kernel's arm family: its selection header, its Python table and, when `unit` is given, one translation unit per arm and built
-    architecture. `<name>_selection`, `<name>_table` and `<name>_arm_set` are its targets, `<name>_kernel` where it has a kernel and
-    `<name>_arms_sm_<arch>` its units; visible to the repository's packages unless the caller says more.""",
-    implementation = _arm_family_impl,
+kernel_arms = macro(
+    doc = """One kernel's arms: its selection header, its Python table and, when `unit` is given, one translation unit per arm and built
+    architecture. `<name>_selection` and `<name>_table` are its targets, `<name>_arm_set` where it has units, `<name>_kernel` where it has
+    a kernel and `<name>_arms_sm_<arch>` its units; visible to the repository's packages unless the caller says more.""",
+    implementation = _kernel_arms_impl,
     attrs = {
-        "key": attr.string_list(mandatory = True, configurable = False, doc = "the fields of a row, in order"),
-        "includer": attr.string(mandatory = True, configurable = False, doc = "who includes the selection header, for the header's comment"),
+        "impls": attr.string_list(mandatory = True, configurable = False, doc = "the architectures' families the kernel is implemented for (`hopper`, `blackwell`: the device part's `family`); empty: it has none, and takes no key, rows, unit or kernel"),
+        "key": attr.string_list(configurable = False, doc = "the fields of a row, in order: the implementation's"),
+        "includer": attr.string(configurable = False, doc = "who includes the selection header, for the header's comment"),
         "built_archs": attr.string_list(mandatory = True, configurable = False, doc = "the architectures the units are made for (`BUILT_ARCHS`); a build compiles those its `--//:archs` names"),
-        "arms_file": attr.label(mandatory = True, allow_files = True, configurable = False, doc = "the rows file (`{\"key\", \"arms\"}`), which `arms_gen` writes over the family's descriptors: the arms are known when the build runs, so a family's per-arm units are declared then (`cuda_arm_units`)"),
+        "arms_file": attr.label(allow_files = True, configurable = False, doc = "the rows file (`{\"key\", \"arms\"}`), which `arms_gen` writes over the kernel's descriptors: the arms are known when the build runs, so a kernel's per-arm units are declared then (`cuda_arm_units`)"),
         "unit": attr.string(configurable = False, doc = "none, or JSON text of {arm_header, define, copts, deps}: the header that defines the arm macro, the macro (`<NAME>_ARM_DEFINE`) and the CUDA rule's options and dependencies"),
         "kernel": attr.string(configurable = False, doc = "none, or the arm's kernel name up to its parameter list, as the toolkit demangles it, with `@<field>@` for a template argument and `@cc@` for the architecture (`bazel/cuda.bzl`'s `kernel_pattern`): `<name>_kernel` then carries it, from which the kernel's checks (`kernel_checks`) hold the kernel's units to every arm carried once and to the allowances and bounds beside the kernel"),
         "spellings": attr.string(configurable = False, doc = "JSON text of {field: [spelling of value 0, of value 1, ...]} for each key field whose template argument is a type (`float`, `__nv_bfloat16`), a code in the key: the arm's pattern spells that argument as the type its value indexes, and the host maps the code back to the type in the arm's body"),
-        "built": attr.bool(default = True, configurable = False, doc = "False for a family whose kernel is not built: its rows and its table stand, its selection names no arm, and it takes no `unit` or `kernel`"),
     },
 )

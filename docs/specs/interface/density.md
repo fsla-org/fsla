@@ -4,7 +4,6 @@ spec: The prefill takes a uint8 density a (head, level) beside the masks, byte b
 applies-to:
   - "fsla/routing/masks.py"
   - "fsla/ops/prefill.py"
-  - "csrc/fsla/src/carry_plan/**"
 ---
 ## What
 

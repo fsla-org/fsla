@@ -24,26 +24,8 @@ def test_every_implemented_op_has_a_definition_and_the_reverse():
     assert not defs - impls, f"defined but never implemented: {sorted(defs - impls)}"
 
 
-def test_the_segment_plan_and_a_steps_bytes_and_policy_register_with_their_schemas():
+def test_the_planners_entries_register_with_their_schemas():
     text = re.sub(r'"\s*\n\s*"', "", API.read_text())
-    assert (
-        '"fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, int device) -> int[]");' in text
-    )
-    assert (
-        '"fsla_step_bytes(int[] widths, int[] masked, int[] heads, int value_width, int tokens, int device) -> int[]");'
-        in text
-    )
-    assert (
-        '"fsla_step_policy(int[] widths, int[] masked, int[] heads, int value_width, int limit, int device) -> int[]");'
-        in text
-    )
-
-
-def test_the_launch_queries_register_with_their_schemas():
-    text = re.sub(r'"\s*\n\s*"', "", API.read_text())
-    assert (
-        '"carry_plan_bytes(int[] widths, int[] masked, int[] heads, int tokens, int device) -> int");' in text
-    )
-    assert '"fsla_decode_launch(int[] descriptor, int device) -> int[]");' in text
-    assert 'm.impl("carry_plan_bytes", TORCH_BOX(&fsla::plan::carry_plan_bytes));' in text
-    assert 'm.impl("fsla_decode_launch", TORCH_BOX(&fsla::plan::fsla_decode_launch));' in text
+    assert '"fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");' in text
+    assert '"fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");' in text
+    assert 'm.impl("fsla_descriptor", TORCH_BOX(&fsla::plan::fsla_descriptor));' in text

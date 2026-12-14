@@ -6,6 +6,8 @@ applies-to:
 enforced-by: //csrc/fsla:ast_grep (warp_collective_shortcircuit, leader_only_fence), //:lint_standards (check_barrier_free_regions)
 guide: docs/guides/debugging-hangs.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 A fence orders only the fencing thread's own accesses: every lane that wrote the data fences before the `__syncwarp` ahead of a one-lane publish, and every lane that reads after a one-lane check fences after the broadcast.
 
 ## Good

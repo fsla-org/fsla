@@ -76,8 +76,8 @@ kernel_check = rule(
     implementation = _kernel_check_impl,
     cfg = archs_transition,
     attrs = setting_attrs() | MANIFEST_ATTRS | {
-        "family": attr.label(providers = [ArmKernelInfo], doc = "the kernel's arm family's kernel (`arm_family`'s `<name>_kernel`), or none"),
-        "arm_set": attr.label(providers = [CudaUnitInfo], doc = "the family's arm units (`arm_family`'s `<name>_arm_set`), as the library links them"),
+        "family": attr.label(providers = [ArmKernelInfo], doc = "the kernel's arm family's kernel (`kernel_arms`'s `<name>_kernel`), or none"),
+        "arm_set": attr.label(providers = [CudaUnitInfo], doc = "the family's arm units (`kernel_arms`'s `<name>_arm_set`), as the library links them"),
         "units": attr.label_list(providers = [CudaUnitInfo], cfg = tree_transition, doc = "the package's hand units, as the library links them"),
         "sources": attr.label_list(allow_files = True, doc = "the kernel's sources: each kernel they define is present"),
         "allow": attr.string_list(doc = "the allowances (`allow`), each as JSON"),

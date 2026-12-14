@@ -6,6 +6,8 @@ applies-to:
 enforced-by: each kernel's `:check` (local memory, a stack frame), //:ratchet_gate_gaps (shipped_arm_keeps_local_memory: an allowance of either in a shipped arm); review: a nest's body count
 guide: docs/guides/registers.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 ## Good
 
 A static_for nest over m-tiles x n-tiles x k-steps, its body count stated as a function of the arm.

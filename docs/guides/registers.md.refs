@@ -1,4 +1,4 @@
 {"python": "3.11"}
 {"pinned_at": "2936dada7372", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
-{"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/mma.md"}
+{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/mma.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/registers.md"}

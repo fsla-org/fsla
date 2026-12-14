@@ -97,7 +97,8 @@ def main() -> int:
     )
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
-    key, rows = rows_of(a.rows)
+    #: a kernel with no implementation has no rows file: no key and no row
+    key, rows = rows_of(a.rows) if a.rows else ([], [])
     knob = "--//:contract"
     picked = list(range(len(rows))) if a.selected == "all" else sorted(int(i) for i in a.selected.split(",") if i)
     for i in picked:

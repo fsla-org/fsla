@@ -1,0 +1,360 @@
+{
+ "kernels/decode/descriptors/dev/decode_d32_l2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_narrow_d32",
+   "depth2"
+  ],
+  "gpus": "H100",
+  "name": "decode_d32_l2",
+  "narrowed": true
+ },
+ "kernels/decode/descriptors/hopper_decode_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth1"
+  ],
+  "gpus": "H100",
+  "name": "hopper_decode_d1"
+ },
+ "kernels/decode/descriptors/hopper_decode_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2"
+  ],
+  "gpus": "H100",
+  "name": "hopper_decode_d2"
+ },
+ "kernels/decode/descriptors/hopper_decode_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth3"
+  ],
+  "gpus": "H100",
+  "name": "hopper_decode_d3"
+ },
+ "kernels/decode/descriptors/hopper_decode_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth4"
+  ],
+  "gpus": "H100",
+  "name": "hopper_decode_d4"
+ },
+ "kernels/decode/parts/call_narrow_d32.json": {
+  "doc": "a development build's subset of the decode `call` part: value widths up to the 32-wide arm. Composed beside one depth part (descriptors/dev/decode_d32_l2.json: depth 2). It promises less than the full contract (hardware/tests/test_hardware_registry.py holds every narrowed context inside a full one).",
+  "facts": {
+   "batch_heads": {
+    "declared_by": "docs/specs/interface/op.md: a decode step serves B times H_w write heads from 1 to 536870911, within what the step's work queue of 3 B H_w + 2 int32 counters indexes",
+    "value": {
+     "hi": 536870911,
+     "lo": 1
+    }
+   },
+   "d_v": {
+    "declared_by": "a narrowed contract for development builds: the value widths the 32-wide decode arm serves",
+    "value": {
+     "hi": 32,
+     "lo": 2
+    }
+   },
+   "group": {
+    "declared_by": "the owner, 2026-11-27 (decode decision 3): the group axis is compiled, G in {1, 2, 4, 8}, matching the carry's",
+    "value": [
+     1,
+     2,
+     4,
+     8
+    ]
+   },
+   "l2_fetch_grain": {
+    "declared_by": "the owner, 2026-11-29 (docs/specs/interface/l2-fetch-grain.md): the grain is 32, 64 or 128 bytes, the caller's process-wide opt-in (fsla.set_l2_fetch_grain refuses any other); one context, since no arm reads it",
+    "value": {
+     "hi": 128,
+     "lo": 32
+    }
+   }
+  },
+  "name": "call_narrow_d32"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth1",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_d1"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_d2"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth3",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_d3"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_narrow_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_narrow",
+   "depth1",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_narrow_d1"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_narrow_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_narrow",
+   "depth2",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_narrow_d2"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_narrow_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_narrow",
+   "depth3",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_narrow_d3"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_wide_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_wide",
+   "depth1",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_wide_d1"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_wide_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_wide",
+   "depth2",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_wide_d2"
+ },
+ "kernels/prefill/descriptors/hopper_prefill_wide_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_wide",
+   "depth3",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_wide_d3"
+ },
+ "kernels/prefill/descriptors/internal/hopper_prefill_detailed_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2",
+   "detailed"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_detailed_d2"
+ },
+ "kernels/prefill/descriptors/internal/hopper_prefill_stamped_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2",
+   "stamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_stamped_d2"
+ },
+ "kernels/prefill/descriptors/owed/hopper_prefill_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth4",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_d4",
+  "owed": [
+   "carry_plan"
+  ]
+ },
+ "kernels/prefill/descriptors/owed/hopper_prefill_narrow_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_narrow",
+   "depth4",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_narrow_d4",
+  "owed": [
+   "carry_plan"
+  ]
+ },
+ "kernels/prefill/descriptors/owed/hopper_prefill_wide_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call_wide",
+   "depth4",
+   "unstamped"
+  ],
+  "gpus": "H100",
+  "name": "hopper_prefill_wide_d4",
+  "owed": [
+   "carry_plan"
+  ]
+ },
+ "kernels/produce/descriptors/hopper_produce_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth1"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_d1"
+ },
+ "kernels/produce/descriptors/hopper_produce_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_d2"
+ },
+ "kernels/produce/descriptors/hopper_produce_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth3"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_d3"
+ },
+ "kernels/produce/descriptors/hopper_produce_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth4"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_d4"
+ },
+ "kernels/produce_backward/descriptors/hopper_produce_backward_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth1"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_backward_d1"
+ },
+ "kernels/produce_backward/descriptors/hopper_produce_backward_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_backward_d2"
+ },
+ "kernels/produce_backward/descriptors/hopper_produce_backward_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth3"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_backward_d3"
+ },
+ "kernels/produce_backward/descriptors/hopper_produce_backward_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth4"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_backward_d4"
+ },
+ "parts/device/hopper_sm90a.json": {
+  "arch": "sm_90a",
+  "doc": "the Hopper device of compute capability 9.0, built as sm_90a: the architecture's whole statement (docs/specs/platform/contract.md)",
+  "facts": {
+   "cc": {
+    "documented_by": "CUDA C++ Programming Guide, Compute Capabilities: sm_90 is compute capability 9.0",
+    "value": 900
+   },
+   "instructions": {
+    "documented_by": "the instruction capabilities of compute capability 9.0, each cap's page in docs/specs/kernels/families.md",
+    "value": {
+     "set": [
+      "bf16_cvt_packed",
+      "bf16_simd_arith",
+      "bf16_simd_fma"
+     ]
+    }
+   },
+   "max_threads_per_sm": {
+    "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 9.0",
+    "value": 2048
+   },
+   "regs_per_sm": {
+    "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 9.0",
+    "value": 65536
+   },
+   "sm_count": {
+    "documented_by": "the H100 datasheet: 132 streaming multiprocessors on the SXM5 part and 114 on the PCIe part; the contract admits both and every count between",
+    "value": {
+     "hi": 132,
+     "lo": 114
+    }
+   },
+   "smem_per_cta_optin": {
+    "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 9.0 (227 KB)",
+    "value": 232448
+   },
+   "smem_per_sm": {
+    "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 9.0 (228 KB)",
+    "value": 233472
+   },
+   "tensor": {
+    "documented_by": "the H100 whitepaper: the tensor-core instruction kinds of compute capability 9.0",
+    "value": {
+     "set": [
+      "hmma_f16_f32",
+      "hmma_bf16_f32",
+      "imma_u8_s8_k32"
+     ]
+    }
+   }
+  },
+  "family": "hopper",
+  "name": "device/hopper_sm90a"
+ }
+}

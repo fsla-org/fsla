@@ -18,12 +18,13 @@ Paper: *(link on publication)* · Citation: [below](#citation)
 
 ## Building on it
 
-Hopper (`sm_90a`) is the one architecture built; an architecture that is not built refuses to build and refuses to load
+Blackwell (`sm_100a`) is the one architecture built; an architecture that is not built refuses to build and refuses to load
 ([`docs/specs/platform/targets.md`](docs/specs/platform/targets.md)). What each kernel accepts is the generated table
-below. The carry's planning launch is the one kernel built (`fsla.ops.carry_plan.plan_carry`): a call of the producer's, the
-prefill's (the carry, the intra, the readout) or decode's is refused by name (`fsla.ops._ext.KernelNotBuilt`), and the fp64
-oracle (`fsla.naive_fsla`) stands. A prefill call of a value width its kernels do not build is refused by name, and no call carrying a
-gradient runs.
+below: the registry holds no descriptor, and no kernel has an implementation for Blackwell yet, so a call of the producer's,
+the prefill's (the planning launch, the carry, the intra, the readout) or decode's is refused by name
+(`fsla.ops._ext.KernelNotBuilt`), and the fp64 oracle (`fsla.naive_fsla`) stands. A kernel's implementation for a family lives in
+`csrc/fsla/src/<kernel>/<family>/` ([`docs/guides/implementing-a-kernel.md`](docs/guides/implementing-a-kernel.md)); the Hopper
+implementations are on the branch `hopper`.
 
 ## What the interface looks like
 
@@ -111,7 +112,7 @@ JIT-compiled for a device nobody measured), and gates on every build ([`docs/gui
 [`docs/guides/census.md`](docs/guides/census.md)). The three test tiers (oracle, integration, unit) are described in
 [`docs/guides/testing.md`](docs/guides/testing.md); never run `pytest tests/` unscoped.
 
-Requirements: Python 3.10 or newer, torch 2.13 or newer built for the toolchain's CUDA major, a GPU of a built architecture (Hopper today).
+Requirements: Python 3.10 or newer, torch 2.13 or newer built for the toolchain's CUDA major, a GPU of a built architecture (Blackwell today).
 
 ## Supported configurations
 
@@ -122,10 +123,10 @@ Every fact of every kernel's contract, value by value, is [`docs/specs/platform/
 <!-- BEGIN GENERATED: tools/supported.py -->
 | Kernel | Card | Depth | Level width | Value width (d_v) | Activations | Toolchain | Status |
 |---|---|---|---|---|---|---|---|
-| `decode` | H100 (`sm_90a`) | 1 to 4 | 16 to 256 | 2 to 64 | -- | CUDA 13.5 | not built |
-| `prefill` | H100 (`sm_90a`) | 1 to 3 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | -- | CUDA 13.5 | not built |
-| `produce` | H100 (`sm_90a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | not built |
-| `produce_backward` | H100 (`sm_90a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | not built |
+| `decode` | -- | -- | -- | -- | -- | -- | not built |
+| `prefill` | -- | -- | -- | -- | -- | -- | not built |
+| `produce` | -- | -- | -- | -- | -- | -- | not built |
+| `produce_backward` | -- | -- | -- | -- | -- | -- | not built |
 <!-- END GENERATED: tools/supported.py -->
 
 An architecture that is not built refuses to load. Bringing one up is a measurement:
