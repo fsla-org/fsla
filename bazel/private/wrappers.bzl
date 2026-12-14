@@ -308,7 +308,7 @@ comparison = macro(
     attrs = {"tier": _TIER, "size": _SIZE, "venv": None},
 )
 
-def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, size, tags, **kwargs):
+def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, tool_options, size, tags, **kwargs):
     pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json")
     cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin.name]
     for test in tests:
@@ -317,6 +317,8 @@ def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, size,
         cmd += ["--tool", tool]
     if exceptions:
         cmd += ["--exceptions", exceptions]
+    if tool_options:
+        cmd += ["--tool-options", json.encode(tool_options)]
     given = _given(kwargs)
     _device_lane(
         name = name,
@@ -341,6 +343,7 @@ device_sanitize = macro(
         "tests": attr.string_list(mandatory = True, configurable = False, doc = "pytest node ids, each a test of the kernel"),
         "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions, as JSON text"),
         "tool_names": attr.string_list(configurable = False, doc = "the tools to run; none: memcheck, synccheck and initcheck"),
+        "tool_options": attr.string_list_dict(configurable = False, doc = "for a tool, the options passed to compute-sanitizer for that tool's run alone, as given"),
         "size": attr.string(default = "enormous", values = ["small", "medium", "large", "enormous"], configurable = False),
         "timeout": None,
         "cmd": None,
