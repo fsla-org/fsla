@@ -1,0 +1,120 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// Exercise the Blackwell placement functions on the host, with a distinct label per physical element.
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+#include "carry/blackwell/storage.cuh"
+
+namespace bw = fsla::carry::blackwell;
+using Build = fsla::arch::BuildTag<fsla::arch::Build{fsla::arch::kBuiltCc[0]}>;
+
+namespace {
+
+template <int Share>
+bool tensor() {
+  using T = bw::Tensor<Share>;
+  std::vector<int> cells(128 * T::kCapacity, -1);
+  auto store = [&](int lane, int base, int width, int key) {
+    for (int i = 0; i < width; ++i) {
+      int& cell = cells.at((base + i) * 128 + lane);
+      if (cell != -1) return false;
+      cell = key;
+    }
+    return true;
+  };
+  for (int row = 0; row < T::kSlabs * 128; ++row)
+    if (!store(T::lane(row), T::state(row), T::kN, row)) return false;
+  for (int b = 0; b < 2; ++b)
+    for (int row = 0; row < 64; ++row)
+      if (!store(T::bank(b, row), T::kOutput, T::kN, b)) return false;
+  for (int lane = 0; lane < 128; ++lane) {
+    for (int step = 0; step < 8; ++step)
+      for (int base : {T::kFold, T::kRead})
+        if (!store(lane, base + T::operand(step), 8, step)) return false;
+    for (int slab = 0; slab < T::kSlabs; ++slab) {
+      const int row = slab * 128 + lane / 32 * 16 + (lane / 16 % 2) * 64 + lane % 16;
+      if (cells.at(slab * T::kN * 128 + lane) != row) return false;
+    }
+  }
+  return std::count(cells.begin(), cells.end(), -1) == 128 * (T::kCapacity - T::kColumns);
+}
+
+template <int Share>
+bool image() {
+  using S = bw::Storage<Build, 1, Share>;
+  for (int skew = 0; skew < 8; ++skew) {
+    std::vector<int> lines(S::kLayout.image_bytes() / 16, -1);
+    for (int row = 0; row < S::kLayout.leaves(); ++row) {
+      for (int j = 0; j < S::kN / 8; ++j) {
+        const int pos = S::image(row, j, skew);
+        if (lines.at(pos) != -1) return false;
+        lines[pos] = row * S::kN + j * 8;
+      }
+    }
+    for (int first = 0; first < S::kLayout.leaves(); first += 8) {
+      for (int col = 0; col < S::kN; col += 8) {
+        int banks = 0;
+        const int base = first / 16 * (2 * S::kN + 8) + skew + (first / 8 % 2) * (S::kN + 1);
+        for (int r = 0; r < 8; ++r) {
+          const int index = base + col + r;
+          if (lines.at(index) != (first + r) * S::kN + col) return false;
+          banks |= 1 << (index % 8);
+        }
+        if (banks != 255) return false;
+      }
+    }
+  }
+  return true;
+}
+
+template <int Depth, int Share>
+bool payload() {
+  using S = bw::Storage<Build, Depth, Share>;
+  using Tiles = typename S::Tiles;
+  if (Tiles::template offset<bw::Payload>() != S::kLayout.image_bytes()) return false;
+  for (int w = Depth; w <= Depth + 15; ++w)
+    for (int r = Depth; r <= Depth + 15; ++r)
+      for (int suppliers : {1, 2}) {
+        const auto rings = S::kLayout.partition(S::kCapacity, w, r, suppliers);
+        if (rings.writer_batch < 16 || rings.reader_units < 8) return false;
+        const int units[] = {rings.writer_units[0], rings.writer_units[1], rings.reader_units};
+        std::vector<std::pair<int, int>> regions;
+        regions.emplace_back(S::ones(rings), S::kValueBytes);
+        for (int i = 0; i < 3; ++i) {
+          if (!units[i]) continue;
+          const auto a = S::stream(rings, w, r, i);
+          const int rows = 16 * units[i];
+          regions.emplace_back(a.tokens, rows * 4);
+          regions.emplace_back(a.routes, rows * (i == 2 ? r : w) * 16);
+          if (i == 2) continue;
+          if (a.values % (Share * 16) || rows < 2 * rings.writer_batch) return false;
+          regions.emplace_back(a.values, rows * Share * 2);
+          regions.emplace_back(a.scales, rows * (Depth <= 2 ? Depth : 4) * 4);
+        }
+        std::sort(regions.begin(), regions.end());
+        int end = 0;
+        for (const auto& [start, bytes] : regions) {
+          if (start != end || start % 16) return false;
+          end += bytes;
+        }
+        if (end + rings.remaining_bytes != Tiles::template kCount<bw::Payload>) return false;
+      }
+  return true;
+}
+
+template <int Share>
+bool check() {
+  return tensor<Share>() && image<Share>() && payload<1, Share>() && payload<2, Share>()
+         && payload<3, Share>() && payload<4, Share>();
+}
+
+}  // namespace
+
+int main() {
+  if (!check<32>()) return 1;
+  if (!check<64>()) return 2;
+  std::puts("verified both shares");
+  return 0;
+}

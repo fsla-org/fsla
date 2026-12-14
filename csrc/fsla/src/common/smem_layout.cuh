@@ -20,6 +20,12 @@ struct Fixed {
   static constexpr std::int64_t kWeight = 0;
 };
 
+//: Fixed size in the launch reservation, including tiles larger than the static allocation limit.
+struct LaunchStorage {};
+
+template <class Name, class T, int Count>
+struct Reserved : Fixed<Name, T, Count>, LaunchStorage {};
+
 //: A TILE OF ONE `T`
 template <class Name, class T>
 struct One {
@@ -98,7 +104,10 @@ struct SmemLayout {
       (Tile::kLeast * kElement<Tile> + kSlack<Tile> + kAlign - 1) & ~(kAlign - 1);
 
   template <class Tile>
-  static constexpr std::int64_t kReservedLeast = Tile::kWeight == 0 ? 0 : kLeastBytes<Tile>;
+  static constexpr bool kInLaunch = Tile::kWeight != 0 || std::is_base_of_v<LaunchStorage, Tile>;
+
+  template <class Tile>
+  static constexpr std::int64_t kReservedLeast = kInLaunch<Tile> ? kLeastBytes<Tile> : 0;
 
   static constexpr std::int64_t kLeast = (std::int64_t{0} + ... + kLeastBytes<Tiles>);
   static constexpr std::int64_t kWeights = (std::int64_t{0} + ... + Tiles::kWeight);
@@ -119,9 +128,9 @@ struct SmemLayout {
   template <class Tile>
   static constexpr std::int64_t kTileCount = Tile::kLeast + kExtraBytes<Tile> / kElement<Tile>;
 
-  //: A TILE WITH NO SHARE IS ITS OWN SHARED OBJECT, so the compiler knows no two overlap; a tile with a share is in what the launch reserves -- see docs/rules/kernels/facts-in-template.md
+  //: A share or Reserved tile lives in the launch reservation. Other tiles have their own shared objects -- see docs/rules/kernels/facts-in-template.md
   template <class Tile>
-  static constexpr std::int64_t kReservedBytes = Tile::kWeight == 0 ? 0 : kTileBytes<Tile>;
+  static constexpr std::int64_t kReservedBytes = kInLaunch<Tile> ? kTileBytes<Tile> : 0;
 
   static constexpr std::int64_t kOwnBytes =
       kLeast - (std::int64_t{0} + ... + kReservedLeast<Tiles>);
@@ -163,7 +172,7 @@ struct SmemLayout {
   template <class Tag>
   static constexpr std::int64_t kCount = counted<Tag>();
 
-  //: where a tile with a share starts in what the launch reserves
+  //: where a launch tile starts in what the launch reserves
   template <class Tag>
   static constexpr std::int64_t offset() {
     constexpr std::int64_t each[kTiles] = {kReservedBytes<Tiles>...};
@@ -188,7 +197,7 @@ struct SmemLayout {
     return fsla_shared_memory;
   }
 
-  //: a tile with no share: its own shared object
+  //: a static tile has its own shared object
   template <class Tile>
   __device__ __forceinline__ static typename Tile::Type* own() {
     if constexpr (kSlack<Tile> == 0) {
@@ -205,7 +214,7 @@ struct SmemLayout {
   template <class Tag, class Tile>
   __device__ __forceinline__ static void find(Type<Tag>*& at) {
     if constexpr (std::is_same_v<Tag, typename Tile::Tag>) {
-      if constexpr (Tile::kWeight == 0) {
+      if constexpr (!kInLaunch<Tile>) {
         at = own<Tile>();
       } else {
         at = reinterpret_cast<Type<Tag>*>(base() + offset<Tag>());

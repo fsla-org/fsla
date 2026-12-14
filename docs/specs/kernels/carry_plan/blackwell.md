@@ -38,7 +38,7 @@ Per-CTA shared memory and TMEM do not contribute to the layer's global workspace
 
 ### One cooperative launch
 
-Every CTA signals the dependent launch at entry. One warp in CTA zero selects geometry, with lanes evaluating
+Each CTA has four warps and signals the dependent launch at entry. One warp in CTA zero selects geometry, with lanes evaluating
 levels and heads. It publishes the record to the cooperative grid before range writers consume it. All CTAs,
 including CTA zero, share the word work in disjoint ranges. Size the grid within cooperative residency. All CTAs
 participate in the publication edge, including those with no word to write. The carry may prepare independent
@@ -108,3 +108,5 @@ Blake (2026-12-13): "So then you are still picking execution tile after box righ
 Blake (2026-12-13): "Ok as a starting heuristic as long as implement generically, we could evenet the kenrel accept different hueksrics as template params, that we can switch later"
 
 Blake (2026-12-13): "I think we should drop the concept of python floors entirely, just keep the floors from the measured kernel execution, and the \"floors\" instead are just things we write into the spec / design as estimates. Not something in code. So no need for a shared planner."
+
+Blake (2026-12-13), on four warps per planning CTA: "Starting with 4 is fine I suppose"

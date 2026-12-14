@@ -74,6 +74,22 @@ cuda_unit(
     deps = ["//csrc/fsla:headers"],
 )
 
+cuda_unit(
+    name = "carry_storage_unit",
+    srcs = ["//tests/integration/fixtures:carry_storage_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "carry_storage_probe",
+    deps = [
+        ":carry_storage_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
 #: THE STATE PAGE'S ONE ACCESSOR AS DATA (common/state_page.cuh): host code that prints every offset, which
 #: csrc/fsla/src/common/tests/test_state_page_layout.py holds each mirror of the layout to
 cuda_unit(

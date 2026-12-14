@@ -3,6 +3,7 @@ id: kernels/carry/blackwell
 spec: One Blackwell CTA owns a box for the call, publishes one immutable window image and pipelines fold and readout through independent tensor memory operands.
 applies-to:
   - "fsla/ops/carry.py"
+  - "csrc/fsla/src/carry/blackwell/**"
 guide: docs/guides/blackwell/carry.md
 ---
 ## What

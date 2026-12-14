@@ -1,0 +1,24 @@
+"""Blackwell carry layout tests."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.py"]))
+
+cpu_test(
+    name = "test_storage",
+    data = [
+        "//:pyproject.toml",
+        "//tests:carry_storage_probe",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
