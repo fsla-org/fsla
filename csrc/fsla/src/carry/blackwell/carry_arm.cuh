@@ -24,7 +24,8 @@ inline constexpr int kIssuer = kGroupWarps - 1;
 inline constexpr int kStampCap = 2 * 2 + 2;
 
 template <int kCc, int Levels, int Share, int Window, int Stamp>
-__global__ __launch_bounds__(kThreads) void carry_kernel(const __grid_constant__ Arguments args) {
+__global__ __launch_bounds__(kThreads, 1) void carry_kernel(
+    const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   using Tiles = typename Storage<Bt, Levels, Share>::Tiles;
   constexpr int kColumns = Tensor<Share>::kCapacity;
@@ -58,7 +59,8 @@ __global__ __launch_bounds__(kThreads) void carry_kernel(const __grid_constant__
       pipeline.supply(warp);
     }
   } else if (warp < 2 * kGroupWarps) {
-    pipeline.fold();
+    using Publisher = State<Bt, Levels, Share>;
+    pipeline.fold(Publisher::open(args, blockIdx.x, edges.tensor_base, warp - kGroupWarps, lane));
   } else if (warp < 3 * kGroupWarps) {
     pipeline.read();
   } else {

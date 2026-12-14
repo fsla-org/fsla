@@ -1,0 +1,237 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// A publisher lane owns one leaf in each 128-row state slab (docs/guides/blackwell/carry.md).
+#pragma once
+
+#include <cuda_runtime.h>
+
+#include <cstdint>
+
+#include "carry/blackwell/address.cuh"
+#include "carry/blackwell/launch.cuh"
+#include "carry/blackwell/storage.cuh"
+#include "common/atoms/tensor.cuh"
+#include "common/state_page.cuh"
+#include "common/static_for.cuh"
+
+namespace fsla::carry::blackwell {
+
+struct Decoded {
+  int digits[4][8];
+  float unit;
+};
+
+struct PackedGroup {
+  uint4 high[4];
+  uint2 low[4];
+  int exponent;
+
+  __device__ Decoded decode() const {
+    Decoded ready;
+    ready.unit = state_page::pow2(exponent);
+    static_for<4>([&](auto i) {
+      static_for<8>(
+          [&](auto j) { ready.digits[i][j] = state_page::mantissa8(high[i], low[i], j); });
+    });
+    return ready;
+  }
+};
+
+struct Record {
+  state_page::Geometry layout;
+  std::uint64_t page;
+  unsigned row, begin;
+  bool live;
+
+  __device__ PackedGroup prefetch(const std::uint8_t* plane, unsigned group) const {
+    const auto* p = plane + page;
+    const unsigned channel = begin + group * state_page::kChannelGroup;
+    const auto* hi = reinterpret_cast<const uint4*>(p + layout.hi(row) + channel * 2);
+    const auto* lo = reinterpret_cast<const uint2*>(p + layout.lo(row) + channel);
+    const auto* tail = p + layout.tail(row);
+    const auto* exponents = reinterpret_cast<const std::int8_t*>(tail + state_page::kExpAt);
+    PackedGroup next;
+    next.exponent = exponents[channel / state_page::kChannelGroup];
+    static_for<4>([&](auto i) {
+      next.high[i] = hi[i];
+      next.low[i] = lo[i];
+    });
+    return next;
+  }
+
+  __device__ void store(std::uint8_t* plane, ops::TensorAddress address, unsigned group) const {
+    ops::TensorOctet values[4];
+    static_for<4>([&](auto i) { values[i] = ops::read_tensor_octet(address + 8 * i); });
+    auto* p = plane + page;
+    const unsigned channel = begin + group * state_page::kChannelGroup;
+    auto* hi = reinterpret_cast<uint4*>(p + layout.hi(row) + channel * 2);
+    auto* lo = reinterpret_cast<uint2*>(p + layout.lo(row) + channel);
+    auto* exponents = reinterpret_cast<std::int8_t*>(p + layout.tail(row) + state_page::kExpAt);
+    ops::tensor_reads_done();
+
+    float maximum[4]{};
+    static_for<4>([&](auto i) {
+      static_for<8>([&](auto j) { maximum[i] = fmaxf(maximum[i], fabsf(values[i].values[j])); });
+    });
+    const float peak = fmaxf(fmaxf(maximum[0], maximum[1]), fmaxf(maximum[2], maximum[3]));
+    const int exponent = state_page::group_exponent(peak);
+    ops::store_global_u8_if(exponents + channel / state_page::kChannelGroup, exponent, live);
+    static_for<4>([&](auto i) {
+      int digits[8];
+      static_for<8>(
+          [&](auto j) { digits[j] = state_page::mantissa(values[i].values[j], exponent); });
+      ops::store_global_u128_if(hi + i, state_page::pack_hi8(digits), live);
+      ops::store_global_u64_if(lo + i, state_page::pack_lo8(digits), live);
+    });
+  }
+};
+
+template <class Bt, int Depth, int Share>
+struct State {
+  using S = Storage<Bt, Depth, Share>;
+  using Tiles = typename S::Tiles;
+  using T = Tensor<Share>;
+  const Arguments& args;
+  Box<Depth> box;
+  ops::TensorAddress base;
+  unsigned first, volume;
+  state_page::Geometry layout;
+  std::uint64_t head_offset;
+
+  __device__ static State open(const Arguments& args, unsigned block, unsigned base, int rank,
+                               int lane) {
+    const auto box = Box<Depth>::at(args.grid, *args.record, block);
+    const state_page::Geometry layout{(static_cast<unsigned>(args.channels) + 31) & ~31u};
+    const auto head = static_cast<std::uint64_t>(box.head) * layout.atom();
+    return {args,
+            box,
+            {base + (static_cast<unsigned>(rank) << 21)},
+            static_cast<unsigned>(T::row(rank, lane)),
+            1u << args.grid.volume,
+            layout,
+            head << (args.grid.total - 4)};
+  }
+
+  __device__ Record record(unsigned row) const {
+    const unsigned leaf = box.in_head(args.grid, row);
+    const auto page = static_cast<std::uint64_t>(leaf / state_page::kLeaves) * layout.atom();
+    return {layout, head_offset + page, leaf % state_page::kLeaves, box.slice * Share,
+            row < volume};
+  }
+
+  __device__ void place(unsigned row) const {
+    const auto image = box.image_row(row);
+    Tiles::template get<Publication>()[row] = S::image(image, 0, row & box.skew_mask);
+  }
+
+  template <int Group>
+  __device__ void install(const Decoded& held, ops::TensorAddress address) const {
+    static_for<4>([&](auto i) {
+      ops::TensorOctet octet;
+      static_for<8>([&](auto j) { octet.values[j] = held.digits[i][j] * held.unit; });
+      ops::write_tensor_octet(address + Group * 32 + 8 * i, octet);
+    });
+  }
+
+  //: @region state_mass
+  __device__ void initialize_rows() const {
+    float masses[T::kSlabs]{};
+    if (args.state_in && box.slice == 0) {
+      static_for<T::kSlabs>([&](auto i) {
+        const auto leaf = record(first + 128 * i);
+        const auto* tail = args.state_in + leaf.page + leaf.layout.tail(leaf.row);
+        masses[i] = __uint_as_float(ops::load_global_u32_if(
+            reinterpret_cast<const unsigned*>(tail + state_page::kMassAt), leaf.live, 0));
+      });
+    }
+    static_for<T::kSlabs>([&](auto i) {
+      if (128 * i < volume) {
+        place(first + 128 * i);
+        ops::TensorOctet mass{};
+        mass.values[0] = masses[i];
+        ops::write_tensor_octet(base + T::kN * i + Share, mass);
+      }
+    });
+  }
+
+  //: @region state_entry
+  __device__ void enter() const {
+    initialize_rows();
+    static_for<Share / 32>([&](auto group) {
+      auto address = base;
+      if (args.state_in && box.slice * Share + 32 * group < layout.dv) {
+        auto held = record(first).prefetch(args.state_in, group);
+#pragma unroll 1
+        for (unsigned slab = 128; slab < volume; slab += 128) {
+          const unsigned row = slab + first;
+          const auto next = record(row);
+          const auto ready = held.decode();
+          held = next.prefetch(args.state_in, group);
+          install<group>(ready, address);
+          address = address + T::kN;
+        }
+        install<group>(held.decode(), address);
+      } else {
+#pragma unroll 1
+        for (unsigned slab = 0; slab < volume; slab += 128) {
+          static_for<4>([&](auto i) { ops::write_tensor_octet(address + 32 * group + 8 * i, {}); });
+          address = address + T::kN;
+        }
+      }
+    });
+    ops::tensor_writes_done();
+    ops::before_tensor_handoff();
+    ops::warp_sync();
+  }
+
+  //: @region image
+  __device__ void publish() const {
+    const auto* offsets = Tiles::template get<Publication>();
+    auto* image = Tiles::template get<Image>();
+    ops::after_tensor_handoff();
+    auto address = base;
+#pragma unroll 1
+    for (unsigned slab = 0; slab < volume; slab += 128) {
+      const unsigned row = slab + first;
+      auto held = ops::read_tensor_octet(address);
+      const int start = offsets[row];
+      static_for<T::kN / 8>([&](auto i) {
+        ops::tensor_reads_done();
+        const auto current = held;
+        if constexpr (i + 1 < T::kN / 8) held = ops::read_tensor_octet(address + (i + 1) * 8);
+        const auto& x = current.values;
+        const auto packed = make_uint4(ops::pack_bf16x2(x[0], x[1]), ops::pack_bf16x2(x[2], x[3]),
+                                       ops::pack_bf16x2(x[4], x[5]), ops::pack_bf16x2(x[6], x[7]));
+        if (row < volume) image[start + 8 * i] = packed;
+      });
+      address = address + T::kN;
+    }
+    ops::async_fence();
+    ops::before_tensor_handoff();
+  }
+
+  //: @region state_exit
+  __device__ void exit() const {
+    auto* output = args.state_out;
+    if (!output) return;
+    ops::after_tensor_handoff();
+    auto address = base;
+#pragma unroll 1
+    for (unsigned slab = 0; slab < volume; slab += 128) {
+      const unsigned row = slab + first;
+      const auto mass = ops::read_tensor_octet(address + Share);
+      const auto leaf = record(row);
+      static_for<Share / 32>([&](auto group) {
+        if (leaf.begin + group * 32 < leaf.layout.dv)
+          leaf.store(output, address + group * 32, group);
+      });
+      auto* tail = output + leaf.page + leaf.layout.tail(leaf.row);
+      ops::store_global_u32_if(tail + state_page::kMassAt, __float_as_uint(mass.values[0]),
+                               box.slice == 0 && leaf.live);
+      address = address + T::kN;
+    }
+    ops::before_tensor_handoff();
+  }
+};
+
+}  // namespace fsla::carry::blackwell

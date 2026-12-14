@@ -40,6 +40,10 @@ struct Tensor {
     return ((row & 48) << 1) | ((row & 64) >> 2) | (row & 15);
   }
 
+  __host__ __device__ static constexpr int row(int rank, int lane) {
+    return 16 * rank + (lane & 15) + 4 * (lane & 16);
+  }
+
   __host__ __device__ static constexpr int state(int row) { return row / 128 * kN; }
 
   __host__ __device__ static constexpr int bank(int bank, int row) { return lane(bank * 64 + row); }

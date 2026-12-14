@@ -58,11 +58,13 @@ storage alone: no interface between ops carries it, the call's values and output
 <a id="state-interface"></a>THE STATE IS AN INTERFACE, `fsla.FSLAState` (format, bound shape, device, dtype, whether it carries anything,
 `materialize`, `clone`), with one implementation, the DENSE STATE (`fsla.dense_state(...)`; `layer.new_state(batch,
 device)` the layer's convenience): one `[B H_w, N/16, page_bytes]` plane with every page resident, addressed by the atom
-index. A call's predicate is `state is not None`; a stateless call runs a variant with no state I/O compiled in. The
+index. A stateless carry call uses the same arm with null state operands. It starts at zero and skips the global state loads and stores. The
 plane advances in place each call; only the format is immutable. `materialize()` decodes the pages to `[B, H_w, N,
 d_v + 1]` for the oracle and tests, never on a measured path.
 
 ## Why
+
+Blake (2026-12-14), on using one carry arm for stateless and stateful calls: "Yes, keep one arm"
 
 Blake (2026-12-03), on any level width: "if you had a level width that was like 31, why couldnt the cta just own 32
 digits on that level, one being zero ... true width is fine. and yeah, this is better, it means we can support basically

@@ -1,11 +1,12 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Window handoffs with one end record per active stream. No data steps are issued by these stubs.
+// Window handoffs with one end record per active stream and stub tensor bursts.
 // See docs/guides/blackwell/carry.md for the lifetime of each reservation.
 #pragma once
 
 #include "carry/blackwell/handoff.cuh"
 #include "carry/blackwell/launch.cuh"
+#include "carry/blackwell/state.cuh"
 #include "common/atoms/warp.cuh"
 
 namespace fsla::carry::blackwell {
@@ -49,13 +50,16 @@ struct Pipeline {
   }
 
   //: @region publication
-  __device__ void fold() const {
+  template <class Publisher>
+  __device__ void fold(const Publisher& state) const {
+    state.enter();
     Turn<1> image{};
     FoldStage stage{};
     Header head{};
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
       image.acquire(edges.image.released);
+      state.publish();
       ops::warp_sync();
       if (lane == 0) ops::mbar_arrive(ops::smem_addr(&edges.image.ready));
       image.advance();
@@ -65,6 +69,8 @@ struct Pipeline {
         expand(slot(stream, head), head, edges.fold, stage);
       head.advance();
     }
+    image.acquire(edges.image.released);
+    state.exit();
   }
 
   //: @region readout

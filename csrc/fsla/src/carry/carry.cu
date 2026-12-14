@@ -16,11 +16,13 @@ std::vector<std::vector<std::int64_t>> arms() { return CarryArmSet::rows(); }
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cudaStream_t stream) {
   const auto arm = call.arm;
+  auto operands = args;
+  operands.grid = blackwell::Grid::from(call);
   const auto blocks = args.heads * call.blocks_per_writer();
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(args, blocks,
-                                                                                      stream);
+    blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
+        operands, blocks, stream);
   });
 }
 

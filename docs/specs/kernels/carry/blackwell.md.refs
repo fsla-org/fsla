@@ -4,4 +4,4 @@
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "8f871bf2112bbd8d", "target": "docs/specs/kernels/intra.md#readout"}
-{"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "17b72fb009ef3b8a", "target": "docs/specs/state/format.md#stored-width"}
+{"pinned_at": "170a54053135", "reviewed": true, "sha256": "028ef80db250bd4b", "target": "docs/specs/state/format.md#stored-width"}

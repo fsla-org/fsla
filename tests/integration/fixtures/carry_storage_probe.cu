@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
+#include "carry/blackwell/address.cuh"
 #include "carry/blackwell/storage.cuh"
 #include "carry_plan/blackwell/geometry.cuh"
 
@@ -13,6 +15,81 @@ namespace bw = fsla::carry::blackwell;
 using Build = fsla::arch::BuildTag<fsla::arch::Build{fsla::arch::kBuiltCc[0]}>;
 
 namespace {
+
+struct Shape {
+  struct {
+    int levels;
+  } arm;
+  int widths[4], order[4], rows, parts;
+  int volume() const { return rows; }
+  int slices() const { return parts; }
+};
+
+template <int Depth, int Share>
+bool placement(Shape shape, fsla::plan::CarryPlan plan) {
+  using S = bw::Storage<Build, Depth, Share>;
+  using Box = bw::Box<Depth>;
+  unsigned long long leaves = 1;
+  for (int i = 0; i < Depth; ++i) leaves *= shape.widths[i];
+  const unsigned boxes = leaves / shape.rows;
+  do {
+    const auto grid = bw::Grid::from(shape);
+    do {
+      do {
+        if (plan.box[plan.fold.order[0]] < 16 || plan.box[plan.read.order[0]] < 16) continue;
+        for (unsigned id : {0u, boxes / 2, boxes - 1, boxes, 2 * boxes - 1}) {
+          for (int slice = 0; slice < shape.parts; ++slice) {
+            const auto box = Box::at(grid, plan, id * shape.parts + slice);
+            if (box.head != id / boxes || box.slice != static_cast<unsigned>(slice)) return false;
+            unsigned banks = 0;
+            for (int row = 0; row < shape.rows; ++row) {
+              int inner[4]{}, outer[4]{};
+              unsigned n = id % boxes;
+              int r = row;
+              for (int j = 0; j < Depth; ++j) {
+                int i = plan.fold.order[j];
+                inner[i] = r % plan.box[i];
+                r /= plan.box[i];
+                const int radix = shape.widths[i] / plan.box[i];
+                outer[i] = (n % radix) * plan.box[i];
+                n /= radix;
+              }
+              unsigned long long leaf = id / boxes;
+              int image = 0;
+              for (int j = Depth - 1; j >= 0; --j) {
+                int i = shape.order[j];
+                leaf = leaf * shape.widths[i] + outer[i] + inner[i];
+                i = plan.read.order[j];
+                image = image * plan.box[i] + inner[i];
+              }
+              if (box.in_head(grid, row) != leaf % leaves || box.image_row(row) != static_cast<unsigned>(image))
+                return false;
+              if (box.local(row, box.fold) != box.local(image, box.read)) return false;
+              int line = S::image(image, 0, row & box.skew_mask);
+              if (line < 0 || line + Share >= S::kLayout.image_bytes() / 16) return false;
+              banks |= 1u << (line % 8);
+              if (row % 8 == 7) {
+                if (banks != 255) return false;
+                banks = 0;
+              }
+            }
+          }
+        }
+      } while (std::next_permutation(plan.read.order, plan.read.order + Depth));
+    } while (std::next_permutation(plan.fold.order, plan.fold.order + Depth));
+  } while (std::next_permutation(shape.order, shape.order + Depth));
+  return true;
+}
+
+template <int Depth, int Share>
+bool addressing(Shape shape, int first, int second) {
+  fsla::plan::CarryPlan plan{};
+  for (int i = 0; i < Depth; ++i) {
+    plan.box[i] = i == first ? 16 : i == second ? shape.rows / 16 : 1;
+    plan.fold.order[i] = plan.read.order[i] = i;
+  }
+  return placement<Depth, Share>(shape, plan);
+}
 
 template <int Size>
 bool generations() {
@@ -48,6 +125,7 @@ bool tensor() {
     for (int row = 0; row < 64; ++row)
       if (!store(T::bank(b, row), T::kOutput, T::kN, b)) return false;
   for (int lane = 0; lane < 128; ++lane) {
+    if (T::lane(T::row(lane / 32, lane % 32)) != lane) return false;
     for (int step = 0; step < 8; ++step)
       for (int base : {T::kFold, T::kRead})
         if (!store(lane, base + T::operand(step), 8, step)) return false;
@@ -181,8 +259,16 @@ bool probabilities() {
   return true;
 }
 
-int main(int argc, char**) {
-  if (argc == 2) return probabilities() ? 0 : 3;
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--orders") {
+    return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
+                   && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
+                   && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)
+                   && addressing<4, 64>({{4}, {256, 256, 256, 256}, {0, 1, 2, 3}, 512, 2}, 0, 1)
+               ? 0 : 5;
+  }
+  if (argc == 2 && std::string_view(argv[1]) == "--probabilities") return probabilities() ? 0 : 3;
+  if (argc != 1) return 6;
   if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
       || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())
     return 4;

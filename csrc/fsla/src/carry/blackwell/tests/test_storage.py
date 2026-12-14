@@ -18,3 +18,10 @@ def test_round_trip_of_planner_probabilities():
     probe = Path(__file__).resolve().parents[6] / "tests" / "carry_storage_probe"
     run = subprocess.run([str(probe), "--probabilities"], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
+
+
+def test_round_trip_of_fold_image_and_page_orders():
+    """Check each permutation, the second state head, both slices and 32-bit leaf boundaries."""
+    probe = Path(__file__).resolve().parents[6] / "tests" / "carry_storage_probe"
+    run = subprocess.run([str(probe), "--orders"], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr

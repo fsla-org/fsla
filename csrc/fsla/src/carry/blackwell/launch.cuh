@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "carry/blackwell/address.cuh"
 #include "plan/carry_plan.h"
 
 namespace fsla::carry::blackwell {
@@ -27,7 +28,7 @@ struct Arguments {
   float* num;
   float* den;
   int tokens, channels, group, heads;
-  int widths[plan::kCarryMaxLevels], order[plan::kCarryMaxLevels];
+  Grid grid;
 };
 
 template <int Depth, int Share, int Window, int Stamp>

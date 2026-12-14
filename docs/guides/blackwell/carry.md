@@ -286,3 +286,29 @@ one stream preference and the pending bits. The last consumer releases the A sta
 header with the last value access and a reader header after extraction. A drain warp signals once per
 bank, four arrivals before reuse. Publication has four arrivals and one release per window. The release
 covers the last fold and last image use and is independent of the output reductions.
+
+### Addressing and state handoff
+
+Use the least significant block bit for the slice when a head spans two slices. The following bits
+select the box in fold order, then the write batch-head. For each level split its digit into the low
+bits selected inside the box and the high bits from the box number. The plan grows each execution
+tile by a prefix of that side's traversal, so the low bits of a row in traversal order are the leaf
+within the tile. Permute the local digits from fold order to read order for the image. Insert the
+full digits in the persistent plane in stored order. The flat leaf within one head fits 32 unsigned
+bits. Widen before adding the head or multiplying by page bytes.
+
+Map a publisher warp to its 32 TMEM lanes. In a 128-row slab, lane t of warp rank r owns fold row
+16r + (t mod 16) + 64 floor(t/16). Eight consecutive lanes therefore write eight distinct image
+bank groups. Precompute each live fold row's first image line once in the publication table. The
+publication loop needs one table entry per lane and slab, reused for all channel octets. Each octet
+across a warp takes one 32-row TMEM load, four packed conversions per lane and one 16-byte shared
+store per lane. The 32-row transfer combines the two 16-row blocks above. Keep two octets live. Start
+the next load before packing the previous octet. A tail slab has zeroed inactive TMEM rows, and only
+the live lanes publish. Fence all the stores to the async proxy before signaling the issuer.
+
+At the call boundaries each 32-channel group uses four independent 16-byte hi and 8-byte lo accesses
+per leaf and one exponent byte. Issue all four pairs before decoding or packing. Budget 24 packed
+words, up to 32 FP32 values and the row addresses per lane. The exponent reduction is local to that
+lane. The mass is one FP32 word per leaf on slice zero. Access only the owned tail fields even for
+in-place updates. A null plane skips the corresponding boundary uniformly across the CTA. Keep the
+window loop independent of those decisions.
