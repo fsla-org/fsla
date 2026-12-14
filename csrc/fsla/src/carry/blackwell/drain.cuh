@@ -23,6 +23,7 @@ struct Drain {
   ops::TensorAddress base;
   ops::SmemAddr tokens;
   unsigned first, rank, lane, channel, stride;
+  float* num;
 
   __device__ static Drain open(const Arguments& args, unsigned block, unsigned tensor,
                                unsigned rank, unsigned lane) {
@@ -37,18 +38,19 @@ struct Drain {
             rank,
             lane,
             slice * Share,
-            static_cast<unsigned>(args.group) * args.channels};
+            static_cast<unsigned>(args.group) * args.channels,
+            args.num + slice * Share + 2 * (lane % 4)};
   }
 
   __device__ Output address(unsigned window, unsigned entry, bool live) const {
     const unsigned token = window * Window + entry % Window;
     const unsigned reader = entry / Window;
     const unsigned writer = first + token * args.batch.heads;
-    const unsigned within = reader * args.channels + channel + 2 * (lane % 4);
+    const unsigned within = reader * args.channels;
     const auto offset = static_cast<std::uint64_t>(writer) * stride + within;
     const auto row =
         static_cast<std::uint64_t>(writer) * static_cast<unsigned>(args.group) + reader;
-    return {args.num + offset, args.den + row, live};
+    return {num + offset, args.den + row, live};
   }
 
   __device__ void release(Exchange& output, plan::CarrySlot& input) const {
@@ -82,21 +84,22 @@ struct Drain {
 
   //: @region output
   __device__ bool extract(Bank bank, Exchange& output, plan::CarrySlot& input) const {
-    const auto count = input.count;
-    if (ops::lane_all(rank * 16 >= count)) {
+    const auto stripe = Stripe::unpack(input.stripe[rank]);
+    const auto count = stripe.count;
+    if (ops::lane_all(count == 0)) {
+      const bool end = input.units == 0;
       release(output, input);
-      return count == 0;
+      return end;
     }
 
     ops::after_tensor_handoff();
     const auto tile = base + bank.index() * kHalfOffset;
     const auto data = ops::read_tensor_stripe<Share / 8>(tile);
     const auto mass = ops::read_tensor_stripe<1>(tile + Share);
-    unsigned unit = input.start + rank;
-    if (unit >= input.capacity) unit -= input.capacity;
+    const unsigned unit = stripe.start;
     const auto ids = tokens + (unit * 16 + lane / 4) * 4;
-    const bool low = rank * 16 + lane / 4 < count;
-    const bool high = rank * 16 + lane / 4 + 8 < count;
+    const bool low = lane / 4 < count;
+    const bool high = lane / 4 + 8 < count;
     const auto a = ops::load_shared_u32_if(ids, low);
     const auto b = ops::load_shared_u32_if(ids + 8 * 4, high);
     const auto x = address(input.window, a, low);

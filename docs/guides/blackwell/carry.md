@@ -141,12 +141,18 @@ D lanes in that half. Do not change accumulator shape or address inside a depend
 
 Each read bank takes one half of the same N columns. An operand with K = 16 occupies eight columns of packed BF16 values
 in its half. The two 64-column input rings each hold eight steps per half, or eight full 128-row steps for fold.
-A stage holds two consecutive steps of K = 16. A single step at the end of a batch or slab leaves the
-second position unused. Each writer stream owns two stages in distinct columns across both halves. Each
-read bank uses four stages in its own half. Keep independent sequences for all four queues. The producer
-reserves a whole stage before writing. A stage never straddles a slab, batch or window. End records take
-one generation without storing any fragments. A short read group may begin in a different warp stripe if the extraction
-mapping follows it. Track the bank, stripe and live row count through the last K step.
+A stage holds two consecutive steps of K = 16. Fold has one sequence of four stages covering both
+halves. Each read bank has its own sequence of four stages. The producer initializes its entire A range
+once, then reserves a whole stage before overwriting live stripes. A stage never straddles a slab,
+header or window. An end record takes one generation without storing any fragments.
+
+A stripe belongs to one logical batch for the life of the header. Different stripes may have different
+B descriptors. Only the D rows of the current command are enabled. For fold skip commands that have
+exhausted their writer list. For readout each command initializes only its assigned rows on its first
+K step and accumulates the remaining K steps. A mask protects D writes. All four ranks must finish
+writing A before the first command uses it, and the stage remains reserved until the last command
+completes. A single commit covers those uses. A bank is ready for extraction only after the last K
+step of every command.
 
 ### One warp fragment
 
@@ -235,8 +241,9 @@ enters the proof. The consumer loops over batches for any longer list.
 ## Ownership and progress
 
 A supplier owns the next unit, free count and oldest and next header sequences. Use sequence-derived barrier
-phases independently of the payload cursor. Before posting n = ceil(live/16) units, reclaim the oldest release
-until both a header and n units are free. Read its length before overwriting the header. A batch can wrap,
+phases independently of the payload cursor. Before staging a batch, reclaim the oldest release until
+both a header and enough units for its entire prefix are free. Round each list separately to 16 rows.
+Read the total unit count before overwriting a header. A batch can wrap,
 but no unit wraps. An empty window advances its control generation and all associated release obligations.
 No completion may require a future reservation by the producer it unblocks.
 
@@ -285,8 +292,8 @@ dependency from an empty input ring with an idle issuer.
 The issuer warp owns the tensor allocation. All its lanes allocate and relinquish the permit before the
 entry rendezvous. One lane selects bursts. All its lanes deallocate after the exit rendezvous. Budget one
 allocation, one permit release, one deallocation and two CTA rendezvous per block. Issue the dependent launch
-signal at entry. Initialize headers, image, read and output barriers before waiting for the planner.
-Initialize fold barriers after the plan gives the number of participating ranks. Use the CTA index to identify the channel slice, state box and write head. The number of boxes
+signal at entry. Initialize all header and control barriers before waiting for the planner.
+Use the CTA index to identify the channel slice, state box and write head. The number of boxes
 and slices comes from the launch envelope, independent of their per-level extents.
 
 Use monotonically advancing sequences for headers, A stages and output banks. For capacity C the index is
@@ -302,8 +309,8 @@ For M = 64, a live rank stores one or two fragments, waits for the stores togeth
 the same wait covers both halves. Disabled fold destinations and reader stripes outside the listed count
 need no A store. Every active stripe still consumes zero-filled K tails. The issuer checks the pending streams at a burst
 boundary, skips a busy output bank and retains the other stream's progress. Target one readiness check
-per pending A stage, one values check per fold batch and one bank check per reader batch on reuse.
-Budget four stage cursors, two header cursors for fold, the reader header cursor, one output cursor,
+per pending A stage, one values check per fold header and one bank check per reader header on reuse.
+Budget three stage cursors, two header cursors for fold, the reader header cursor, one output cursor,
 one stream preference and the pending bits. The last consumer releases the A stage. Release a writer
 header with the last value access and a reader header after extraction. A drain warp signals once per
 bank, four arrivals before reuse. Publication has four arrivals and one release per window. The release
@@ -337,12 +344,12 @@ window loop independent of those decisions.
 
 ### Sparse supply
 
-One warp enumerates writer tiles with a fixed parity, or all reader tiles. A ticket identifies a window,
-a tile in the side's order and one reader within the group. Advance the reader first, the tile next
-and the window last. Preserve a partial reader batch between heads of the same tile. Never join two
-tiles or windows. Each nonempty batch reserves one header and the ceiling of its live count divided
-by 16 in payload units. Terminate each active stream with a zero-count header every window. That
-header participates in the same generation protocol, occupies no units and triggers no global read.
+Distribute runs of consecutive tiles to alternating writers. Each run covers one 64-row fold
+destination or one larger tile. Limit the run to the number of tiles per active writer in small
+boxes. The read supplier walks every tile in order. A ticket identifies a window, a tile and a head.
+Preserve a partial reader list across heads of the same tile. Each batch keeps its own tile and rounds
+up to a whole number of 16-token units. Terminate each active stream with a zero-count header every
+window. That header participates in the same generation protocol and occupies no units.
 
 Each lane reads one token word per present level. Select the input mask at extent one or the planner's
 reduced mask at a larger extent, striding by width divided by extent. AND the held words while issuing
@@ -355,20 +362,31 @@ winning word. Retain two 32-entry halves in registers per warp. Estimate four wo
 four for the refill, two for the compacted positions, eight for the producer and reclaim cursors and
 four for each gathered quartet. Read each plane's base outside the list walk where the head is fixed.
 
-A producer is the only writer of its stream. Reclaim the oldest released header when there is too little
-space for the requested units or all headers are outstanding. Read its original length before replacing
-it. Initialize the fixed capacity and plane offsets once per header before the first batch.
-Only the reader writes indices into the token plane. Writer indices feed the gather from registers.
-The payload cursor wraps independently of the header cursor. Tensor issue alternates writer streams
-at batch boundaries, dropping a stream at its end record until the next window. With two streams and
-a tile of 16 or 32 leaves, rank r consumes only the stream of tile parity floor(16r / span) mod 2.
-This follows from the low six bits of the fold row. Every enabled row has its producer in that stream.
-Two ranks follow each stream through its end record, independent of holes in the list. With wider tiles
-or one writer all four ranks follow the issuer's batch order. Each stream's stages are private, so a
-full queue cannot consume the space needed by the other stream's head. Both groups reach publication
-after their own end records. The issuer releases the image only after both streams and readout finish.
-Header cursors advance independently across windows. Reader expansion, issue and extraction
-traverse the same ordered sequence with a separate cursor per role.
+### Shared handoffs
+
+A frame consists of the logical batches published by one header. Admit a writer batch if it starts
+strictly after the previous batch in the same 64-row destination and the combined payload fits half
+the stream. Repeated tiles and tiles at least 64 rows wide get independent frames. For readout admit
+the next whole batch if its padded rows fit in the remaining stripes of the bank. Close the frame at
+the first non-fitting batch or the end of the window. Every first batch fits by the two-batch ring
+guarantee. A producer reclaiming space waits only on older published frames. It never needs a release
+from its own open frame. The four fold ranks and the issuer alternate streams in the same order,
+dropping a stream after its end record until the next window.
+
+The first 32 bytes of a header are barriers. The next four words hold the window, total payload units,
+origin and commands. Origin stores the circular starting unit in the low byte and the longest member's
+unit count above it. Each command byte holds the tile's 16-leaf line in six high bits and the unit
+count minus one in two low bits. Cumulative unit count terminates the command stream, so byte zero
+is a valid command. The last four words describe the ranks. The low ten bits give the tile row, the
+next six the starting unit, and the high half the live count. Each rank loads only its own word.
+An unused stripe has zero count. Only the reader writes indices into the token plane. Writer indices
+feed the gather from registers.
+
+For the issuer, budget one readiness decision per pair, one command per distinct B operand and
+one release after the final command. Each live rank holds two routing fragments and their factors.
+The supply warp holds one stripe word per lane and the packed command word. The issuer retains
+the command words and K positions across scheduler visits. Only the bank header and its stripe
+map survive to extraction.
 
 ### Staging a listed batch
 

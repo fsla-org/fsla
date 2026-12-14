@@ -15,7 +15,8 @@ namespace fsla::plan {
 
 struct CarrySlot {
   std::uint64_t routing_ready, values_ready, released, header_ready;
-  std::uint32_t tile, window, start, count, capacity, routing, values, scales;
+  std::uint32_t window, units, origin, commands;
+  std::uint32_t stripe[4];
 };
 
 struct CarryRings {

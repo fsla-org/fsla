@@ -50,9 +50,15 @@ additional state-store rounding at each cut belongs in the segmented comparison.
 
 ### Batches and lifetimes
 
-Each supply stream has a single writer. One logical batch reserves consecutive 16-token units in a circular payload
-and one header, regardless of wrap. The header identifies the tile, the valid count, the starting unit and stream
-boundaries. A zero-length control record consumes no payload. A slot never joins different tiles or windows.
+Each supply stream has a single writer. Each logical batch keeps its own tile, consecutive 16-token units
+in the circular payload, valid count and tensor operands. A header can publish up to four such batches
+together within one window. They share readiness and release, with a separate row mask for each contraction.
+A zero-length control record consumes no payload. A logical slot never joins different tiles or windows.
+
+For fold assign consecutive tiles in one 64-row destination to the same writer where the box allows it.
+Combine disjoint row stripes of that destination. For readout pack whole batches in order into the four
+16-row stripes of a result bank. A batch keeps its own image rows and initializes only its own output rows.
+An empty stripe produces no output. Publish only batches whose combined reservation fits the stream.
 
 Fold routing and values signal readiness separately. A producer can expand before the value gather lands. The issuer
 requires both the staged A fragment and B. A fold batch remains reserved until the last use of its values by every
@@ -122,3 +128,5 @@ Blake (2026-12-13): "Wrt readout, we might still want the state image, since it 
 Blake (2026-12-13): "I'm fine with smaller execution tile, the original way things were supposed to work is execution tile is executed densely inside itself, even if it's smaller than the mmas granularity."
 
 Blake (2026-12-13): "One warp is fine"
+
+Blake (2026-12-14): "Approve shared handoffs for fold and packed readout banks"

@@ -13,10 +13,12 @@ namespace fsla::carry::blackwell {
 struct Ticket {
   int window, tile, head;
 
-  __host__ __device__ constexpr bool advance(int heads, int stride, int tiles, int first) {
+  __host__ __device__ constexpr bool advance(int heads, int stride, int tiles, int first,
+                                             int run = 1) {
     if (++head < heads) return false;
     head = 0;
-    tile += stride;
+    ++tile;
+    if ((tile & (run - 1)) == 0) tile += (stride - 1) * run;
     if (tile < tiles) return false;
     tile = first;
     ++window;

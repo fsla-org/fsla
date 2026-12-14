@@ -53,13 +53,6 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     ops::async_fence();
   }
   const int writers = 1 + (args.record->rings.writer_units[1] != 0);
-  if (thread < kReader * kFoldStages) {
-    unsigned span = 1;
-    static_for<Levels>([&](auto i) { span *= args.record->fold.extent[i]; });
-    const int ranks = FoldRanks::split(span, writers) ? kGroupWarps / 2 : kGroupWarps;
-    edges.fold[thread].init(ranks, 1);
-    ops::async_fence();
-  }
   const int windows = 1 + (args.tokens - 1) / Window;
   ops::rendezvous();
   if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));

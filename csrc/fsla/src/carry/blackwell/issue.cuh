@@ -11,8 +11,7 @@
 namespace fsla::carry::blackwell {
 
 struct FoldBurst {
-  unsigned row, first, units, capacity, values, k, block;
-  uint4 disable;
+  unsigned first, units, commands, steps, k, block;
 
   __host__ __device__ static constexpr uint4 disabled(unsigned tile, unsigned span) {
     const unsigned first = tile & 63;
@@ -21,18 +20,16 @@ struct FoldBurst {
     return {mask(0), mask(16), mask(32), mask(48)};
   }
 
-  __device__ void open(const plan::CarrySlot& slot, unsigned span, unsigned payload) {
-    row = slot.tile;
-    first = slot.start;
-    units = (slot.count + 15u) >> 4;
-    capacity = slot.capacity;
-    values = payload + slot.values / 16;
-    disable = disabled(row, span);
+  __host__ __device__ void open(const plan::CarrySlot& slot) {
+    first = slot.origin & 255;
+    steps = slot.origin >> 8;
+    units = slot.units;
+    commands = slot.commands;
   }
 
   __host__ __device__ constexpr bool advance(unsigned slabs) {
     k += kBurst;
-    if (k < units) return false;
+    if (k < steps) return false;
     k = 0;
     if (++block < slabs) return false;
     block = 0;
@@ -41,7 +38,12 @@ struct FoldBurst {
 };
 
 struct ReadBurst {
-  unsigned first, k;
+  unsigned commands, units, k;
+
+  __host__ __device__ void open(const plan::CarrySlot& slot) {
+    commands = slot.commands;
+    units = slot.units;
+  }
 };
 
 //: FIXED by the 128 tensor lanes. The two halves occupy alternating 16-lane stripes.
@@ -53,7 +55,7 @@ struct Issue {
   using T = Tensor<Share>;
   using S = Storage<Bt, Depth, Share>;
   ops::TensorAddress base;
-  unsigned payload, ones, image;
+  unsigned payload, ones, image, low, high;
   unsigned span, slabs, runs, skew_shift, skew_mask;
   ops::TensorInstruction instruction;
 
@@ -72,6 +74,8 @@ struct Issue {
             values,
             values + S::ones(plan.rings) / 16,
             published,
+            static_cast<unsigned>(plan.rings.writer_units[0]),
+            static_cast<unsigned>(plan.rings.writer_units[1]),
             fold,
             max(1u, fold / kM),
             read / 16,
@@ -80,30 +84,60 @@ struct Issue {
             ops::TensorInstruction::bf16<T::kN>(fold >= kM ? kM : kM / 2)};
   }
 
+  __device__ ops::MatrixDescriptor value(unsigned start, unsigned unit, unsigned size) const {
+    if (unit >= size) unit -= size;
+    const auto line = start + unit * (S::kValueBytes / 16);
+    return ops::MatrixDescriptor::mn<Share * 2>(line, ones - line, Share);
+  }
+
   //: @region fold_step
-  __device__ void fold(const FoldBurst& job, unsigned step, unsigned delta) const {
-    const unsigned half = (job.row & 64) << 14;
-    unsigned at = job.first + job.k + delta;
-    if (at >= job.capacity) at -= job.capacity;
-    const auto line = job.values + at * (S::kValueBytes / 16);
-    const auto b = ops::MatrixDescriptor::mn<Share * 2>(line, ones - line, Share);
-    const auto a = base + half + T::kFold + T::operand(step + delta);
-    const auto d = base + half + ((job.row >> 7) + job.block) * T::kN;
-    ops::tensor_mma(d, a, b, instruction, job.disable, true);
+  __device__ void fold(const FoldBurst& job, unsigned step, int stream) const {
+    const unsigned row = Command::next(job.commands).row;
+    const unsigned half = (row & 64) << 14;
+    const auto a = base + half + T::kFold + T::operand(step);
+    const auto d = base + half + ((row >> 7) + job.block) * T::kN;
+    const unsigned size = stream ? high : low;
+    const unsigned start = payload + (stream ? low * (S::kValueBytes / 16) : 0);
+    unsigned commands = job.commands, offset = 0;
+#pragma unroll 1
+    do {
+      const auto part = Command::next(commands);
+      const auto mask = FoldBurst::disabled(part.row, span);
+      const unsigned unit = job.first + offset + job.k;
+      if (job.k < part.units) {
+        ops::tensor_mma(d, a, value(start, unit, size), instruction, mask, true);
+        if (job.k + 1 < part.units)
+          ops::tensor_mma(d, a + T::operand(1), value(start, unit + 1, size), instruction, mask,
+                          true);
+      }
+      offset += part.units;
+      commands >>= 8;
+    } while (offset < job.units);
+  }
+
+  __device__ ops::MatrixDescriptor published(unsigned row) const {
+    const unsigned skew = (row >> skew_shift) & skew_mask;
+    const auto line = image + (row >> 4) * (2 * T::kN + 8) + skew;
+    return ops::MatrixDescriptor::mn<0>(line, T::kN + 1, 8);
   }
 
   //: @region read_step
-  __device__ void read(const ReadBurst& job, unsigned step, int bank, unsigned delta) const {
-    const unsigned k = job.k + delta;
-    const auto row = job.first + k * 16;
-    const unsigned skew = (row >> skew_shift) & skew_mask;
-    const auto line = image + (row >> 4) * (2 * T::kN + 8) + skew;
-    const auto b = ops::MatrixDescriptor::mn<0>(line, T::kN + 1, 8);
+  __device__ void read(const ReadBurst& job, unsigned step, int bank) const {
     const auto half = base + bank * kHalfOffset;
-    const auto a = half + T::kRead + T::operand(step + delta);
+    const auto a = half + T::kRead + T::operand(step);
     const auto d = half + T::kOutput;
     constexpr auto kRead = ops::TensorInstruction::bf16<T::kN>(kM / 2);
-    ops::tensor_mma(d, a, b, kRead, {}, k != 0);
+    unsigned commands = job.commands, offset = 0;
+#pragma unroll 1
+    do {
+      const auto part = Command::next(commands);
+      const auto mask = FoldBurst::disabled(offset * 16, part.units * 16);
+      const unsigned row = part.row + job.k * 16;
+      ops::tensor_mma(d, a, published(row), kRead, mask, job.k != 0);
+      if (runs > 1) ops::tensor_mma(d, a + T::operand(1), published(row + 16), kRead, mask, true);
+      offset += part.units;
+      commands >>= 8;
+    } while (offset < job.units);
   }
 };
 

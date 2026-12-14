@@ -68,23 +68,13 @@ inline constexpr int kReader = plan::CarryLayout::kStreams - 1;
 
 //: FIXED by the pair of adjacent K steps issued together under one completion.
 inline constexpr int kBurst = 2;
-inline constexpr int kFoldStages = kSteps / kReader / kBurst;
+inline constexpr int kFoldStages = kSteps / kBurst;
 inline constexpr int kReadStages = kSteps / kBurst;
 static_assert(kFoldStages >= 2 && kReadStages >= 2);
 
-struct FoldRanks {
-  __host__ __device__ static constexpr bool split(unsigned span, int writers) {
-    return writers == 2 && span < kGroupWarps * plan::CarryLayout::kUnit;
-  }
-
-  __host__ __device__ static constexpr int stream(unsigned span, unsigned rank) {
-    return (rank * plan::CarryLayout::kUnit & span) != 0;
-  }
-};
-
 struct Handoffs {
   Exchange image;
-  Exchange fold[kReader * kFoldStages];
+  Exchange fold[kFoldStages];
   Exchange read[kBanks * kReadStages];
   Exchange output[kBanks];
   std::uint32_t tensor_base;
@@ -115,7 +105,7 @@ struct Stages {
   }
 };
 
-using FoldStages = Stages<kFoldStages>;
+using FoldStage = Turn<kFoldStages>;
 using ReadStages = Stages<kReadStages>;
 
 __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, int thread) {
@@ -129,6 +119,7 @@ __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, in
     ops::mbar_init(ops::smem_addr(&slot.released), consumers);
   }
   const int i = thread - kSlots;
+  if (i >= 0 && i < kFoldStages) edges.fold[i].init(kGroupWarps, 1);
   if (i >= 0 && i < kReadStages * kBanks) edges.read[i].init(kGroupWarps, 1);
   if (i >= 0 && i < kBanks) edges.output[i].init(1, kGroupWarps);
   if (i == 0) edges.image.init(kGroupWarps, 1);

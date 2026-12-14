@@ -160,57 +160,121 @@ bool tensor_steps() {
          && (fold >> 32) == 0x40004040 && (fold & 0xffffffffu) == 0x2001900;
 }
 
-//: Cross every physical row with the folded K tails and multiple wraps of each writer queue.
 bool fold_turns() {
+  bw::FoldStage stage{};
+  unsigned n = 0;
   for (unsigned span = 16; span <= 1024; span *= 2) {
-    for (int writers : {1, 2}) {
-      bw::FoldStages stages{};
-      unsigned used[2]{};
-      for (unsigned tile = 0; tile < 1024 / span; ++tile) {
-        const int stream = tile % writers;
-        const auto row = tile * span;
-        unsigned arrivals = 0;
-        for (unsigned rank = 0; rank < 4; ++rank) {
-          bw::Writers inputs{};
-          inputs.assign(writers, span, rank);
-          const bool assigned = inputs.pending & (1 << stream);
-          arrivals += assigned;
-          for (unsigned i = row; i < row + span; ++i)
-            if (bw::Tensor<64>::lane(i) / 32 == rank && !assigned) return false;
-          for (int turn = 0; turn < writers && inputs.pending; ++turn)
-            inputs.advance(true);
-          if (inputs.pending) return false;
+    const unsigned slabs = std::max(1u, span / 128);
+    for (unsigned count = 0; count <= 64; ++count) {
+      bw::FoldBurst job{};
+      job.steps = (count + 15) / 16;
+      unsigned k = 0, block = 0;
+      for (;;) {
+        if (stage.index() != static_cast<int>(n % bw::kFoldStages)
+            || stage.phase() != n / bw::kFoldStages % 2 || stage.first() != (n < bw::kFoldStages))
+          return false;
+        if (job.k != k || job.block != block) return false;
+        stage.advance();
+        ++n;
+        if (!count) break;
+        k += std::min(2u, job.steps - k);
+        if (k == job.steps) {
+          k = 0;
+          ++block;
         }
-        if (arrivals != (bw::FoldRanks::split(span, writers) ? 2u : 4u)) return false;
-        const unsigned slabs = std::max(1u, span / 128);
-        for (unsigned count = 0; count <= 64; ++count) {
-          bw::FoldBurst job{};
-          job.units = (count + 15) / 16;
-          unsigned k = 0, block = 0;
-          auto stage = stages.at(stream);
-          for (;;) {
-            const unsigned n = used[stream]++;
-            if (stage.index() != static_cast<int>(n % bw::kFoldStages)
-                || stage.phase() != n / bw::kFoldStages % 2 || stage.first() != (n < bw::kFoldStages))
-              return false;
-            const unsigned step = (stream * bw::kFoldStages + stage.index()) * bw::kBurst;
-            if (step + bw::kBurst > bw::kSteps || job.k != k || job.block != block) return false;
-            stage.advance();
-            if (!count) break;
-            k += std::min(2u, job.units - k);
-            if (k == job.units) {
-              k = 0;
-              ++block;
-            }
-            if (job.advance(slabs) != (block == slabs)) return false;
-            if (block == slabs) break;
-          }
-          stages.save(stream, stage);
-          if (job.k || job.block) return false;
-        }
+        if (job.advance(slabs) != (block == slabs)) return false;
+        if (block == slabs) break;
       }
+      if (job.k || job.block) return false;
     }
   }
+  return true;
+}
+
+//: Each bit of a command's enable mask must reach the same logical slot as the rank's decode.
+template <bool Read>
+bool frames(unsigned span, unsigned capacity, unsigned cursor, unsigned code) {
+  bw::Frame<Read> frame[4]{};
+  unsigned expected[4]{}, counts[4]{}, used = 0, length = 0, max_steps = 0;
+  for (unsigned j = 0; j < 4; ++j, code /= 5) {
+    const unsigned width = code % 5;
+    if (!width) continue;
+    const unsigned row = Read ? (63 - j * 13) * 16 : 1024 - std::max(64u, span) + j * span;
+    if (row >= 1024) break;
+    const unsigned count = 16 * width - (j + cursor) % 16;
+    const bool fits = Read ? used + width <= 4 : row < 1024 && used + width <= capacity / 2;
+    if (frame[0].accepts(row, width, capacity) != fits) return false;
+    if (!fits) break;
+    for (unsigned rank = 0; rank < 4; ++rank)
+      frame[rank].append(row, span, (cursor + used) % capacity, count, capacity, rank);
+    if (!Read && frame[0].accepts(row, width, capacity)) return false;
+    expected[length] = row;
+    counts[length++] = count;
+    used += width;
+    max_steps = std::max(max_steps, width);
+  }
+
+  unsigned offset = 0, row_mask = 0;
+  if (frame[0].steps != max_steps || frame[0].units != used || frame[0].length != length)
+    return false;
+  auto commands = frame[0].commands;
+  for (unsigned i = 0; i < length; ++i, commands >>= 8) {
+    const auto cmd = bw::Command::next(commands);
+    if (cmd.row != expected[i] || cmd.units != (counts[i] + 15) / 16) return false;
+    const auto first = Read ? offset * 16 : cmd.row % 64;
+    const auto rows = Read ? cmd.units * 16 : span;
+    auto bits = bw::FoldBurst::disabled(first, rows);
+    const unsigned masks[]{bits.x, bits.y, bits.z, bits.w};
+    for (unsigned rank = 0; rank < 4; ++rank) {
+      if (masks[rank]) continue;
+      if (row_mask & (1u << rank)) return false;
+      row_mask |= 1u << rank;
+      const auto stripe = bw::Stripe::unpack(frame[rank].stripe);
+      const unsigned count = Read ? std::min(16u, counts[i] - (rank - offset) * 16) : counts[i];
+      const unsigned unit = (cursor + (Read ? rank : offset)) % capacity;
+      if (stripe.row != cmd.row || stripe.count != count || stripe.start != unit) return false;
+    }
+    offset += cmd.units;
+  }
+  for (unsigned rank = 0; rank < 4; ++rank)
+    if (!(row_mask & (1u << rank)) && frame[rank].stripe) return false;
+  return offset == used;
+}
+
+bool packed_slots() {
+  for (unsigned size : {8u, 13u, 23u, 32u, 64u})
+    for (unsigned start = 0; start < size; ++start)
+      for (unsigned pattern = 0; pattern < 625; ++pattern) {
+        if (!frames<true>(16, size, start, pattern)) return false;
+        for (unsigned span = 16; span <= 1024; span *= 2)
+          if (!frames<false>(span, size, start, pattern)) return false;
+      }
+  for (unsigned span = 16; span <= 1024; span *= 2)
+    for (unsigned row = 0; row < 1024; row += span)
+      for (unsigned size = 1; size <= 4; ++size) {
+        const auto value = bw::Command::next(bw::Command{row, size}.pack());
+        if (value.row != row || value.units != size) return false;
+      }
+  return true;
+}
+
+bool ticket_runs() {
+  for (int tiles = 1; tiles <= 64; tiles *= 2)
+    for (int writers = 1; writers <= std::min(tiles, 2); ++writers)
+      for (int run = 1; run <= std::min(tiles / writers, 4); run *= 2) {
+        unsigned seen[64]{};
+        for (int stream = 0; stream < writers; ++stream) {
+          bw::Ticket t{0, stream * run, 0};
+          for (int i = 0; i < tiles / writers; ++i) {
+            if (t.tile < 0 || t.tile >= tiles || t.tile / run % writers != stream) return false;
+            ++seen[t.tile];
+            const bool end = t.advance(1, writers, tiles, stream * run, run);
+            if (end != (i + 1 == tiles / writers)) return false;
+          }
+          if (t.window != 1 || t.tile != stream * run) return false;
+        }
+        if (std::count(seen, seen + tiles, 1u) != tiles) return false;
+      }
   return true;
 }
 
@@ -465,7 +529,7 @@ bool check() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
-    if (!fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
+    if (!packed_slots() || !ticket_runs() || !fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)

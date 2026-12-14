@@ -4,6 +4,7 @@
 #pragma once
 
 #include "carry/blackwell/launch.cuh"
+#include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/tensor.cuh"
@@ -56,10 +57,10 @@ struct Fragment {
 //: Take the immutable slot fields once before entering the K loop.
 struct Batch {
   unsigned tile, count, start, capacity, routing, scales;
+};
 
-  __device__ static Batch load(const plan::CarrySlot& slot) {
-    return {slot.tile, slot.count, slot.start, slot.capacity, slot.routing, slot.scales};
-  }
+struct OperandStream {
+  unsigned capacity, routing, scales;
 };
 
 template <class Bt, int Depth, int Share, bool Read>
@@ -70,12 +71,35 @@ struct Expand {
   unsigned rank, lane;
   ops::TensorAddress start;
   float unit;
+  OperandStream first, second;
 
   __device__ static Expand open(const Arguments& args, Box<Depth> box, unsigned rank, unsigned lane,
                                 unsigned base) {
     const auto& side = Read ? args.record->read : args.record->fold;
     const auto map = Fragment<Depth>::make(box, side, Read ? box.read : box.fold);
-    return {map, rank, lane, {base + (rank << 21) + (Read ? T::kRead : T::kFold)}, args.unit};
+    const auto& plan = *args.record;
+    const auto source = [&](int id) {
+      const int index = Read ? kReader : id;
+      const auto p = S::stream(plan.rings, plan.fold.lines, plan.read.lines, index);
+      const unsigned size = Read ? plan.rings.reader_units : plan.rings.writer_units[id];
+      return OperandStream{size, static_cast<unsigned>(p.routes), static_cast<unsigned>(p.scales)};
+    };
+    return {map,       rank,      lane,     {base + (rank << 21) + (Read ? T::kRead : T::kFold)},
+            args.unit, source(0), source(1)};
+  }
+
+  __device__ Batch load(const plan::CarrySlot& slot, int stream) const {
+    const auto stripe = Stripe::unpack(slot.stripe[rank]);
+    const auto p = Read || stream == 0 ? first : second;
+    return {stripe.row, stripe.count, stripe.start, p.capacity, p.routing, p.scales};
+  }
+
+  //: Padded M rows may still be fetched by an MMA. Define both halves before the first handoff.
+  __device__ void initialize() const {
+    static_for<kSteps>([&](auto i) { ops::write_tensor_octet(start + T::operand(i), {}); });
+    ops::tensor_writes_done();
+    ops::before_tensor_handoff();
+    ops::warp_sync();
   }
 
   //: A fold lane needs four writers' factors. A reader lane needs two factors, one per row.
@@ -101,8 +125,13 @@ struct Expand {
             ops::mul_bf16x2(b.y, w)};
   }
 
+  struct Factors {
+    uint2 words;
+    float scale;
+  };
+
   //: @region coefficients
-  __device__ uint4 stripe(const Batch& input, unsigned row, unsigned position) const {
+  __device__ Factors stripe(const Batch& input, unsigned row, unsigned position) const {
     unsigned at = input.start + position;
     if (at >= input.capacity) at -= input.capacity;
     const auto src = S::payload(input.routing + at * map.lines * 256 + (lane % 16) * 16);
@@ -114,19 +143,18 @@ struct Expand {
       const auto scale = S::payload(input.scales + (at * kScales * 16 + lane % 16) * 4);
       static_for<Depth>([&](auto i) { f *= ops::load_shared_f32(scale + i * 64); });
     }
-    return weights(words, map.factor(src, row, f));
+    return {words, map.factor(src, row, f)};
   }
 
   __device__ void fill(const Batch& input, unsigned first, unsigned position, unsigned half,
                        unsigned step, bool pair) const {
     const auto address = start + (half << 20) + T::operand(step);
     const auto row = first + (Read ? 0 : 16 * rank);
-    const auto data = stripe(input, row, Read ? rank : position);
-    ops::write_tensor_stripe(address, data);
-    if (pair) {
-      const auto next = stripe(input, row + (Read ? 16 : 0), Read ? rank : position + 1);
-      ops::write_tensor_stripe(address + T::operand(1), next);
-    }
+    const auto data = stripe(input, row, position);
+    Factors next{};
+    if (pair) next = stripe(input, row + (Read ? 16 : 0), Read ? 0 : position + 1);
+    ops::write_tensor_stripe(address, weights(data.words, data.scale));
+    if (pair) ops::write_tensor_stripe(address + T::operand(1), weights(next.words, next.scale));
   }
 };
 

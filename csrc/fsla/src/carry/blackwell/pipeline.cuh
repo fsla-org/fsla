@@ -26,18 +26,15 @@ struct Pipeline {
   //: A burst stays inside one slab and one batch. A marker still consumes one generation.
   template <bool Read, class Producer, int Depth>
   __device__ bool expand(const Producer& producer, plan::CarrySlot& record, Header head,
-                         Exchange* ring, Stages<Depth>& stages, int side) const {
-    auto stage = stages.at(side);
+                         Exchange* ring, Turn<Depth>& stage, int side) const {
     head.wait(record.header_ready);
-    const auto input = Batch::load(record);
+    const auto input = producer.load(record, side);
     const unsigned span = producer.map.span;
     const unsigned blocks = Read ? 1 : max(1u, span >> 7);
-    const unsigned steps = Read ? span >> 4 : (input.count + 15u) >> 4;
-    const unsigned offset = producer.rank * 16;
-    const bool last = ops::lane_all(input.count == 0);
-    const bool live = Read ? offset < input.count : offset - (input.tile & 63) < span;
-    const bool active = ops::lane_all(live && !last);
-    const unsigned group = side * Depth;
+    const unsigned steps = Read ? span >> 4 : record.origin >> 8;
+    const unsigned live = Read ? steps : (input.count + 15u) >> 4;
+    const bool last = ops::lane_all(record.units == 0);
+    const unsigned group = Read ? side * Depth : 0;
     head.wait(record.routing_ready);
 
     unsigned block = 0, k = 0;
@@ -46,10 +43,10 @@ struct Pipeline {
       const auto index = group + stage.index();
       auto& operand = ring[index];
       stage.acquire(operand.released);
-      if (active) {
+      if (ops::lane_all(input.count && k < live)) {
         ops::after_tensor_handoff();
-        const unsigned step = (Read ? stage.index() : index) * kBurst;
-        const bool pair = ops::lane_all(k + 1 < steps);
+        const unsigned step = stage.index() * kBurst;
+        const bool pair = ops::lane_all(k + 1 < live);
         if constexpr (Read) {
           producer.fill(input, input.tile + 16 * k, 0, side, step, pair);
         } else {
@@ -69,16 +66,16 @@ struct Pipeline {
         k = 0;
       }
     } while (ops::lane_any(!last && block < blocks));
-    stages.save(side, stage);
     return last;
   }
 
   //: @region publication
   template <class Publisher, class Producer>
   __device__ void fold(const Publisher& state, const Producer& producer) const {
+    producer.initialize();
     state.enter();
     Turn<1> image{};
-    FoldStages stages{};
+    FoldStage stage{};
     Writers sources{};
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
@@ -88,12 +85,12 @@ struct Pipeline {
       if (lane == 0) ops::mbar_arrive(ops::smem_addr(&edges.image.ready));
       image.advance();
       //: @region fold
-      sources.assign(writers, producer.map.span, producer.rank);
+      sources.begin(writers);
 #pragma unroll 1
       do {
         const auto head = sources.turn();
         auto& record = slot(sources.stream, head);
-        const bool last = expand<false>(producer, record, head, edges.fold, stages, sources.stream);
+        const bool last = expand<false>(producer, record, head, edges.fold, stage, sources.stream);
         sources.advance(last);
       } while (ops::lane_any(sources.pending != 0));
     }
@@ -104,12 +101,15 @@ struct Pipeline {
   //: @region readout
   template <class Producer>
   __device__ void read(const Producer& producer) const {
+    producer.initialize();
     Header head{};
     ReadStages stages{};
     Bank bank{};
 #pragma unroll 1
     for (int w = 0; w < windows;) {
-      w += expand<true>(producer, slot(kReader, head), head, edges.read, stages, bank.index());
+      auto stage = stages.at(bank.index());
+      w += expand<true>(producer, slot(kReader, head), head, edges.read, stage, bank.index());
+      stages.save(bank.index(), stage);
       bank.advance();
       head.advance();
     }
@@ -121,7 +121,7 @@ struct Pipeline {
     Turn<1> image{};
     Header head{};
     Writers sources{};
-    FoldStages fold_stages{};
+    FoldStage fold_stage{};
     ReadStages stages{};
     FoldBurst fold{};
     ReadBurst read{};
@@ -135,9 +135,7 @@ struct Pipeline {
       bool pending = true;
 #pragma unroll 1
       while (sources.pending || pending) {
-        auto fold_stage = fold_stages.at(sources.stream);
-        const auto f_index = sources.stream * kFoldStages + fold_stage.index();
-        auto& f = edges.fold[f_index];
+        auto& f = edges.fold[fold_stage.index()];
         auto read_stage = stages.at(bank.index());
         auto& r = edges.read[bank.index() * kReadStages + read_stage.index()];
         auto& output = edges.output[bank.index()];
@@ -151,15 +149,10 @@ struct Pipeline {
         if (can_read) {
           ops::after_tensor_handoff();
           if (read.k == 0) {
-            const auto& reader = slot(kReader, head);
-            read.first = reader.tile;
-            pending = reader.count != 0;
+            read.open(slot(kReader, head));
+            pending = read.units != 0;
           }
-          if (pending) {
-            const unsigned step = read_stage.index() * kBurst;
-            tensor.read(read, step, bank.index(), 0);
-            if (tensor.runs > 1) tensor.read(read, step, bank.index(), 1);
-          }
+          if (pending) tensor.read(read, read_stage.index() * kBurst, bank.index());
           ops::commit_tensor(ops::smem_addr(&r.released));
           read_stage.advance();
           stages.save(bank.index(), read_stage);
@@ -173,15 +166,10 @@ struct Pipeline {
           prefer_read = false;
         } else if (can_fold) {
           ops::after_tensor_handoff();
-          if (begin) fold.open(input, tensor.span, tensor.payload);
-          if (fold.units) {
-            const unsigned step = f_index * kBurst;
-            tensor.fold(fold, step, 0);
-            if (fold.k + 1 < fold.units) tensor.fold(fold, step, 1);
-          }
+          if (begin) fold.open(input);
+          if (fold.units) tensor.fold(fold, fold_stage.index() * kBurst, sources.stream);
           ops::commit_tensor(ops::smem_addr(&f.released));
           fold_stage.advance();
-          fold_stages.save(sources.stream, fold_stage);
           if (!fold.units || fold.advance(tensor.slabs)) {
             sources.advance(!fold.units);
             ops::commit_tensor(ops::smem_addr(&input.released));

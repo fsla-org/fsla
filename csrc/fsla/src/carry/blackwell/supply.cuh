@@ -23,49 +23,65 @@ struct Supply {
   unsigned first_tile;
   int lines;
 
-  __device__ unsigned position(unsigned offset) const {
-    const unsigned index = queue.cursor * S::kUnit + offset;
-    const unsigned size = capacity * S::kUnit;
-    return index < size ? index : index - size;
+  Frame<Read> frame;
+
+  __device__ unsigned wrap(unsigned unit) const {
+    return unit < static_cast<unsigned>(capacity) ? unit : unit - capacity;
   }
 
   //: @region supply_header
   template <bool End>
-  __device__ void submit(Ticket ticket, Digits digits) {
-    queue.reserve(slots, count);
+  __device__ void publish(int window) {
+    if constexpr (End) queue.reserve(slots, 0);
     auto& record = slots[queue.producer.index()];
-    const int lane = list.lane;
-    if constexpr (Read && !End) {
-      const auto tokens = S::payload(planes.tokens);
-      ops::store_shared_u32_if(tokens + 4 * position(lane), low, lane < count);
-      ops::store_shared_u32_if(tokens + 4 * position(32 + lane), high, lane + 32 < count);
-    }
-    ops::store_shared_u64_if(ops::smem_addr(&record.tile), ticket.tile * list.span, ticket.window,
-                             lane == 0);
-    ops::store_shared_u64_if(ops::smem_addr(&record.start), queue.cursor, count, lane == 1);
+    const unsigned lane = list.lane;
+    const unsigned origin = queue.cursor | (frame.steps << 8);
+    ops::store_shared_u64_if(ops::smem_addr(&record.window), window, frame.units, lane == 0);
+    ops::store_shared_u64_if(ops::smem_addr(&record.origin), origin, frame.commands, lane == 1);
+    ops::store_shared_u32_if(ops::smem_addr(record.stripe) + 4 * lane, frame.stripe,
+                             lane < kGroupWarps);
     ops::warp_sync();
-    const bool leader = lane == 0;
-    const auto values = ops::smem_addr(&record.values_ready);
-    if (leader) ops::mbar_arrive(ops::smem_addr(&record.header_ready));
-    if constexpr (End) {
+    if (lane == 0) ops::mbar_arrive(ops::smem_addr(&record.header_ready));
+    if constexpr (End)
       ops::mbar_arrive(ops::smem_addr(&record.routing_ready));
-      if constexpr (!Read) {
-        if (leader) ops::mbar_arrive(values);
-      }
-    } else {
-      const Gather<Bt, Depth, Share, Window, Read> copy{list,       planes, first_row,
-                                                        first_tile, lines,  capacity};
-      copy.stage(ticket.window, digits, queue.cursor, low, count, values);
-      if (ops::lane_any(count > 32))
-        copy.stage(ticket.window, digits, position(32) / S::kUnit, high, count - 32, values);
+    else
       ops::mbar_arrive_landed(ops::smem_addr(&record.routing_ready));
-      if constexpr (!Read) {
-        if (leader)
-          ops::mbar_expect_bytes(
-              values, ops::ByteCount{static_cast<unsigned>(Queue::units(count) * S::kValueBytes)});
+    if constexpr (!Read) {
+      if (lane == 0) {
+        const auto values = ops::smem_addr(&record.values_ready);
+        if constexpr (End)
+          ops::mbar_arrive(values);
+        else
+          ops::mbar_expect_bytes(values, ops::ByteCount{frame.units * S::kValueBytes});
       }
     }
-    queue.post(count, capacity);
+    queue.post(frame.units * S::kUnit, capacity);
+    frame = {};
+  }
+
+  __device__ void stage(Ticket ticket, Digits digits, unsigned unit, int id, int live) const {
+    const unsigned lane = list.lane;
+    if constexpr (Read) {
+      const unsigned at = wrap(unit + lane / S::kUnit);
+      const auto dst = S::payload(planes.tokens + (at * S::kUnit + lane % S::kUnit) * 4);
+      ops::store_shared_u32_if(dst, id, list.lane < live);
+    }
+    const Gather<Bt, Depth, Share, Window, Read> copy{list,       planes, first_row,
+                                                      first_tile, lines,  capacity};
+    const auto& record = slots[queue.producer.index()];
+    copy.stage(ticket.window, digits, unit, id, live, ops::smem_addr(&record.values_ready));
+  }
+
+  //: Reserve the whole prefix before any transfer. No later reservation is needed for a release.
+  __device__ void submit(Ticket ticket, Digits digits) {
+    const unsigned row = ticket.tile * list.span;
+    const unsigned size = Queue::units(count);
+    if (ops::lane_any(!frame.accepts(row, size, capacity))) publish<false>(ticket.window);
+    queue.reserve(slots, (frame.units + size) * S::kUnit);
+    const auto unit = wrap(queue.cursor + frame.units);
+    stage(ticket, digits, unit, low, count);
+    if (ops::lane_any(count > 32)) stage(ticket, digits, wrap(unit + 2), high, count - 32);
+    frame.append(row, list.span, unit, count, capacity, list.lane);
     count = 0;
   }
 
@@ -89,19 +105,24 @@ struct Supply {
         count += take;
       }
       if (ops::lane_all(count == batch || (ticket.head + 1 == list.heads && count != 0)))
-        submit<false>(ticket, digits);
+        submit(ticket, digits);
     } while (ops::lane_any(first < positions.total));
-    if (ops::lane_all(last)) submit<true>(ticket, digits);
+    if (ops::lane_all(last)) {
+      if (ops::lane_any(frame.units != 0)) publish<false>(ticket.window);
+      publish<true>(ticket.window);
+    }
   }
 
   //: @region listing
   __device__ void run(int windows, int first, int stride) {
+    const int run = Read ? 1 : min(list.tiles >> (stride - 1), max(1, 64 >> bits(list.span)));
+    first *= run;
     Ticket ticket{0, first, 0};
     auto held = list.load(ticket);
 #pragma unroll 1
     do {
       auto next = ticket;
-      const bool last = next.advance(list.heads, stride, list.tiles, first);
+      const bool last = next.advance(list.heads, stride, list.tiles, first, run);
       const auto mask = held.intersect(list.valid(ticket.window));
       const auto digits = held.digits;
       held = list.load(next);
@@ -129,16 +150,8 @@ struct Supply {
                   0,
                   args.batch.first(box.head, args.tokens),
                   base,
-                  Read ? args.record->read.lines : args.record->fold.lines};
-    //: The stream's bounds and offsets stay fixed across every generation of the header ring.
-#pragma unroll 1
-    for (int i = 0; i < plan::CarryLayout::kHeaders; ++i) {
-      auto& slot = supply.slots[i];
-      ops::store_shared_u64_if(ops::smem_addr(&slot.capacity), units, planes.routes, lane == 0);
-      ops::store_shared_u64_if(ops::smem_addr(&slot.values), planes.values, planes.scales,
-                               lane == 1);
-    }
-    ops::warp_sync();
+                  Read ? args.record->read.lines : args.record->fold.lines,
+                  {}};
     supply.run(windows, Read ? 0 : stream, Read ? 1 : writers);
   }
 };
