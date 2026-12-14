@@ -41,6 +41,8 @@ KERNELS = []
 #: descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A kernel's implementation
 #: brings its matcher with it (`csrc/fsla/src/<kernel>/<family>/`), and its entry here
 CONTRACT_FAMILIES = {
+    "carry": ["prefill"],
+    "carry_plan": ["prefill"],
     "produce": ["produce", "produce_backward"],
 }
 

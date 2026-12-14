@@ -24,7 +24,7 @@ namespace {
 template <typename K>
 typename K::Descriptor settle_device(const DeviceFacts& facts);
 
-//: THE ONE READ of a device: the properties and attributes the schema's DEVICE facts name, refused unless every kernel's contract holds the device
+//: THE ONE READ of a device: the properties and attributes the schema's DEVICE facts name, checked against every declared device contract
 DeviceFacts read_device(int device) {
   cudaDeviceProp prop{};
   FSLA_CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
@@ -44,10 +44,18 @@ DeviceFacts read_device(int device) {
                 {"max_threads_per_sm", prop.maxThreadsPerMultiProcessor},
                 {"sm_count", prop.multiProcessorCount}};
   DeviceFacts facts{std::move(read), model, cc, prop.multiProcessorCount};
-  settle_device<decode::Kernel>(facts);
-  settle_device<prefill::Kernel>(facts);
-  settle_device<produce::Kernel>(facts);
-  settle_device<produce_backward::Kernel>(facts);
+  if (!decode::Kernel::contract().empty() || !decode::Kernel::owed().empty()) {
+    settle_device<decode::Kernel>(facts);
+  }
+  if (!prefill::Kernel::contract().empty() || !prefill::Kernel::owed().empty()) {
+    settle_device<prefill::Kernel>(facts);
+  }
+  if (!produce::Kernel::contract().empty() || !produce::Kernel::owed().empty()) {
+    settle_device<produce::Kernel>(facts);
+  }
+  if (!produce_backward::Kernel::contract().empty() || !produce_backward::Kernel::owed().empty()) {
+    settle_device<produce_backward::Kernel>(facts);
+  }
   return facts;
 }
 

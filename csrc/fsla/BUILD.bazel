@@ -119,6 +119,18 @@ cc_binary(
 
 #: EACH FAMILY'S PLAN, `<family>_arm_plan`: the contexts of the kernels whose descriptors its matcher reads (owed descriptors that do not wait on the family's kernel among them) -- `CONTRACT_FAMILIES` (bazel/arms.bzl) -- evaluated by the generator into the family's rows file and its selection record
 arm_plan(
+    name = "carry_arm_plan",
+    contexts = ["//hardware:contexts.carry_prefill"],
+    family = "carry",
+)
+
+arm_plan(
+    name = "carry_plan_arm_plan",
+    contexts = ["//hardware:contexts.carry_plan_prefill"],
+    family = "carry_plan",
+)
+
+arm_plan(
     name = "produce_arm_plan",
     contexts = ["//hardware:contexts.produce_produce", "//hardware:contexts.produce_produce_backward"],
     family = "produce",

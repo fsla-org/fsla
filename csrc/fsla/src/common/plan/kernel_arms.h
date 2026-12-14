@@ -11,6 +11,9 @@
 #include <string_view>
 #include <tuple>
 
+#include "plan/planner.h"
+#include "plan/prefill/contract.h"
+#include "plan/prefill_arms.h"
 #include "plan/produce/contract.h"
 #include "plan/produce_arms.h"
 #include "plan/produce_backward/contract.h"
@@ -19,6 +22,16 @@ namespace fsla::plan {
 
 //: THE MATCHERS, a tag each: its name (`bazel/arms.bzl`'s CONTRACT_FAMILIES) and the registry kernels whose descriptors it reads
 namespace family {
+
+struct Carry {
+  static constexpr std::string_view name = "carry";
+  using Kernels = std::tuple<prefill::Kernel>;
+};
+
+struct CarryPlan {
+  static constexpr std::string_view name = "carry_plan";
+  using Kernels = std::tuple<prefill::Kernel>;
+};
 
 struct Produce {
   static constexpr std::string_view name = "produce";
@@ -30,6 +43,45 @@ struct Produce {
 //: a family `F`: its `Facts`, `Arm`, `Reach`, key, matcher's `reach` and `arm`, `read` and `launch_reflects`
 template <typename F>
 struct ArmFamily;
+
+//: Both halves of the prefill handoff derive exactly the same tile envelope from a descriptor.
+struct CarryMatcher {
+  using Arm = CarryArm;
+  using Reach = CarryReach;
+  using Facts = prefill::Facts;
+  using Read = prefill::Reader;
+
+  static constexpr std::array<const char*, 4> fields = {"levels", "share", "window", "stamp"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_arms.h";
+
+  static constexpr std::array<int, 4> key(const Arm& a) {
+    return {a.levels, a.share, a.window, a.stamp};
+  }
+
+  static constexpr Reach reach(const Facts& d) { return carry_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return carry_arm(d); }
+
+  static std::string read(const Facts& d) {
+    return "levels=" + spell_interval(Read::levels(d)) + " d_v=" + spell_interval(Read::d_v(d))
+           + " stamp=" + spell_interval(Read::stamp(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    const auto a = arm(d);
+    const int share =
+        Read::d_v(d).lo <= CarryLayout::kNarrow ? CarryLayout::kNarrow : CarryLayout::kWide;
+    return a.levels == Read::levels(d).lo && a.share == share && a.stamp == Read::stamp(d).lo
+           && a.window == prefill_window(d)
+           && CarryLayout{a.levels, a.share}.minimum_bytes() <= Read::smem_per_cta_optin(d).lo;
+  }
+};
+
+template <>
+struct ArmFamily<family::Carry> : CarryMatcher {};
+
+template <>
+struct ArmFamily<family::CarryPlan> : CarryMatcher {};
 
 //: THE PRODUCER: its forward profile's descriptors and its backward profile's, each a `Facts` of its own
 template <>

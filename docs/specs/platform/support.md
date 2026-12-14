@@ -15,7 +15,7 @@ width a `width_bits_<l>` log2 (0 where the call has no such level), a code its s
 fails if it drifts): change the contract, not the table.
 
 <!-- BEGIN GENERATED: tools/supported.py --contract -->
-No context is served: the registry holds no descriptor of any kernel.
+No complete operation has an active descriptor.
 <!-- END GENERATED: tools/supported.py --contract -->
 
 ## Why

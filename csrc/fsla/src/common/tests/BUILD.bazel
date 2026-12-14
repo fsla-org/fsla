@@ -16,6 +16,8 @@ cpu_test(
     data = [
         "//docs/specs/interface:op.md",
         "//:pyproject.toml",
+        "//csrc/fsla:carry_arm_plan",
+        "//csrc/fsla:carry_plan_arm_plan",
         "//csrc/fsla:plan_tool",
         "//hardware:registry",
         "//measure:__init__.py",

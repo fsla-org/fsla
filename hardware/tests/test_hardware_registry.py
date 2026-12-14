@@ -80,9 +80,9 @@ FIXTURE = Path(__file__).resolve().parent / "registry_fixture.json"
 @pytest.fixture()
 def tree(tmp_path):
     """A copy of the registry to break, its device part and its descriptors the fixture's (`registry_fixture.json`, the
-    device part's facts stated whole, to be edited): the real registry holds no descriptor."""
+    device part's facts stated whole, to be edited). The fixture supplies every descriptor referencing that device."""
     shutil.copytree(registry.ROOT, tmp_path / "hardware",
-                    ignore=shutil.ignore_patterns("__pycache__", "*.py", "BUILD.bazel", "tests"))
+                    ignore=shutil.ignore_patterns("__pycache__", "*.py", "BUILD.bazel", "tests", "descriptors"))
     for part in (tmp_path / "hardware" / "parts" / "device").glob("*.json"):
         part.unlink()
     for path, data in json.loads(FIXTURE.read_text()).items():
@@ -397,17 +397,17 @@ def test_a_descriptor_composing_a_candidate_is_refused(tree):
         registry.contexts("decode", tree)
 
 
-def test_an_owed_descriptor_withholds_its_contexts_only_from_the_kernels_it_waits_on():
+def test_an_owed_descriptor_withholds_its_contexts_only_from_the_kernels_it_waits_on(tree):
     """The contexts an arm family's matcher reads are the contract's and those of the owed descriptors that do not wait on the
     family's kernel: the planning launch's are the contract's, the carry's, the intra's and the readout's add depth 4."""
-    held = registry.contexts("prefill")
-    owed = {c.descriptor for c, _ in registry.owed("prefill")}
-    assert registry.contexts("prefill", serving="carry_plan") == held
+    held = registry.contexts("prefill", tree)
+    owed = {c.descriptor for c, _ in registry.owed("prefill", tree)}
+    assert registry.contexts("prefill", tree, serving="carry_plan") == held
     for kernel in ("carry", "intra", "readout"):
-        read = registry.contexts("prefill", serving=kernel)
+        read = registry.contexts("prefill", tree, serving=kernel)
         assert read[: len(held)] == held and {c.descriptor for c in read[len(held):]} == owed
-    assert registry.contexts("prefill", serving="not_a_kernel") == registry.contexts("prefill", serving="carry")
-    assert registry.contexts("decode", serving="decode") == registry.contexts("decode")
+    assert registry.contexts("prefill", tree, serving="not_a_kernel") == registry.contexts("prefill", tree, serving="carry")
+    assert registry.contexts("decode", tree, serving="decode") == registry.contexts("decode", tree)
 
 
 #: AN OWED PREFILL DESCRIPTOR planted in a copy of the registry: a value width past the contract's, waiting on the carry

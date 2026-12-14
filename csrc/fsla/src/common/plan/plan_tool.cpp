@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,14 @@ void print_descriptor(const Named& device_facts, const Named& call_facts, const 
   const auto call = fsla::plan::describe<K>(device.descriptor, call_facts, model, serving);
   if (!call.ok()) refuse(call.refusal);
   std::printf("descriptor: %s\n", fsla::plan::spell<K>(call.descriptor).c_str());
+  if constexpr (std::is_same_v<K, Prefill>) {
+    if (serving == fsla::plan::family::Carry::name
+        || serving == fsla::plan::family::CarryPlan::name) {
+      const auto arm = fsla::plan::carry_arm(call.descriptor);
+      std::printf("arm: levels=%d share=%d window=%d stamp=%d\n", arm.levels, arm.share, arm.window,
+                  arm.stamp);
+    }
+  }
 }
 
 //: THE PRODUCER'S PROFILE ON A DEVICE AND A CALL (`K`: the forward's `produce` or the backward profile's `produce_backward`): the
