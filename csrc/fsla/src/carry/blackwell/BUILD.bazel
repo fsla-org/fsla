@@ -6,7 +6,7 @@ load("//csrc/fsla:src.bzl", "header_selfcheck")
 
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(glob(["*.cuh"]))
+exports_files(glob(["*.cuh", "*.bzl"]))
 
 filegroup(
     name = "sources",

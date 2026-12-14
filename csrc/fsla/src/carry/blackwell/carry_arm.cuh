@@ -1,0 +1,106 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// The resident Blackwell carry CTA (docs/specs/kernels/carry/blackwell.md).
+#pragma once
+
+#include <cuda_runtime.h>
+
+#include <cstdint>
+#include <limits>
+
+#include "carry/blackwell/launch.cuh"
+#include "carry/blackwell/pipeline.cuh"
+#include "carry/blackwell/storage.cuh"
+#include "common/atoms/tensor.cuh"
+#include "common/select.cuh"
+#include "common/stamp_rows.cuh"
+#include "common/torch_seam.cuh"
+
+namespace fsla::carry::blackwell {
+
+//: FIXED by the supply, fold, reader and drain groups in the family spec.
+inline constexpr int kThreads = 4 * kGroupWarps * ops::kBallotLanes;
+inline constexpr int kIssuer = kGroupWarps - 1;
+inline constexpr int kStampCap = 2 * 2 + 2;
+
+template <int kCc, int Levels, int Share, int Window, int Stamp>
+__global__ __launch_bounds__(kThreads) void carry_kernel(const __grid_constant__ Arguments args) {
+  using Bt = arch::BuildTag<arch::Build{kCc}>;
+  using Tiles = typename Storage<Bt, Levels, Share>::Tiles;
+  constexpr int kColumns = Tensor<Share>::kCapacity;
+
+  //: @region entry
+  ops::dependents_launch();
+  warpline::Cursor<kStampCap> stamps;
+  if constexpr (Stamp > 0) {
+    stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
+    stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
+    stamps.stamp(warpline::id(warpline::kPhaseBegin, 0));
+  }
+  const int thread = static_cast<int>(threadIdx.x);
+  const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
+  const int lane = thread % ops::kBallotLanes;
+  auto& edges = Tiles::template get<Controls>()->edges;
+  auto* slots = Tiles::template get<Headers>();
+  if (warp == kIssuer) ops::reserve_tensor<kColumns>(ops::smem_addr(&edges.tensor_base));
+  init_handoffs(edges, slots, thread);
+  ops::dependency_wait();
+  const int writers = 1 + (args.record->rings.writer_units[1] != 0);
+  const int windows = 1 + (args.tokens - 1) / Window;
+  ops::rendezvous();
+  if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));
+
+  const Pipeline pipeline{edges, slots, windows, writers, lane};
+  if (warp < kGroupWarps) {
+    if (warp == kIssuer) {
+      if (lane == 0) pipeline.issue();
+    } else {
+      pipeline.supply(warp);
+    }
+  } else if (warp < 2 * kGroupWarps) {
+    pipeline.fold();
+  } else if (warp < 3 * kGroupWarps) {
+    pipeline.read();
+  } else {
+    pipeline.drain();
+  }
+
+  //: @region exit
+  ops::rendezvous();
+  if (warp == kIssuer) ops::release_tensor<kColumns>(edges.tensor_base);
+  if constexpr (Stamp > 0) {
+    stamps.mark(warpline::id(warpline::kLaunchEnd, 0));
+    stamps.close();
+  }
+}
+
+template <int Depth, int Share, int Window, int Stamp>
+void launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
+  using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
+  using Tiles = typename Storage<Bt, Depth, Share>::Tiles;
+  constexpr auto kernel = carry_kernel<arch::kArch, Depth, Share, Window, Stamp>;
+  STD_TORCH_CHECK(blocks > 0 && blocks <= std::numeric_limits<int>::max(),
+                  "carry grid exceeds the device X dimension");
+  FSLA_CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                       static_cast<int>(Tiles::kBytes)));
+  cudaLaunchAttribute attribute{};
+  attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
+  attribute.val.programmaticStreamSerializationAllowed = 1;
+  cudaLaunchConfig_t config{};
+  config.gridDim = dim3(static_cast<unsigned>(blocks));
+  config.blockDim = dim3(kThreads);
+  config.dynamicSmemBytes = Tiles::kBytes;
+  config.stream = stream;
+  config.attrs = &attribute;
+  config.numAttrs = 1;
+  if constexpr (Stamp > 0) {
+    if (!stamp_rows::bind(stream, "carry_kernel", config.gridDim, kThreads, kStampCap)) return;
+  }
+  FSLA_CUDA_CHECK(cudaLaunchKernelEx(&config, kernel, args));
+}
+
+}  // namespace fsla::carry::blackwell
+
+#define FSLA_CARRY_ARM_DEFINE(Index, Depth, Share, Window, Stamp)                     \
+  template void fsla::carry::blackwell::launch<Depth, Share, Window, Stamp>(          \
+      const fsla::carry::blackwell::Arguments&, std::int64_t, cudaStream_t);

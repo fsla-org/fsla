@@ -1,16 +1,83 @@
-"""THE `src/carry` PACKAGE: the carry has no implementation for the built architecture's family, so the directory holds no source:
-its oracle's declarations and its tests."""
+"""Blackwell carry arms, static checks and oracle declarations."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_obligations")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 
 package(default_visibility = ["//:__subpackages__"])
 
-#: this package's part of the tree the checks read
+exports_files(glob(["*.cuh", "*.cu"]))
+
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+filegroup(
+    name = "headers",
+    srcs = glob(["*.cuh"]),
+)
+
+filegroup(
+    name = "cuh",
+    srcs = [":headers"],
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
 tree_part(
     name = "tracked",
     files = TRACKED[package_name()],
+)
+
+cuda_src_units(
+    name = "units",
+    srcs = ["carry.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "carry",
+    allow = [
+        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+        allow("clock_read", 6, "two launch marks and two phase stamps per warp", where = {"stamp": [1]}),
+    ],
+    sources = [":sources", "//csrc/fsla/src/carry/blackwell:sources"],
+    units = [":units"],
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/carry/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)
+
+kernel_obligations(
+    kernel = "carry_kernel",
+    oracle = {"owed": "the public op refuses the skeleton"},
+    sanitizer = {"owed": "the device entry needs the numerical components"},
+    phases = {"owed": "the handoffs need a device capture"},
+    manifest = "//csrc/fsla/src/carry:check",
+    stamps = "//:library",
+    time = {"owed": "the skeleton has no numerical work"},
+    stored = {"owed": "no B200 carry sample"},
+    floor = {"owed": "no instruction stream recorded"},
+    unit = "csrc/fsla/src/carry/blackwell/tests/test_storage.py",
+    integration = {"owed": "the composed prefill needs the data path"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/carry/blackwell/tests/test_storage.py::test_round_trip_of_state_image_and_ring_placements",
 )
 
 #: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle_pair.py) on each cell, its planted errors on

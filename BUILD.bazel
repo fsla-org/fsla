@@ -86,6 +86,7 @@ fsla_extension(
         "//csrc/fsla:%s_arm_set" % kernel
         for kernel in KERNELS
     ] + [
+        "//csrc/fsla/src/carry:units",
         "//csrc/fsla/src/carry_plan:units",
         "//csrc/fsla/src/common/plan:runtime",
     ] + select({

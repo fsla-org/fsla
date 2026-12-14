@@ -5,6 +5,7 @@
 namespace fixture {
 
 void launch(int D, int dv, int warps_per_cta) {
+  fsla::arm_switch<FixturePlanArmSet>(D, [&](auto arm) { (void)decltype(arm)::kIndex; });
   fsla::arm_switch<FixtureArmSet>(D, dv, warps_per_cta, [&](auto arm) {
     (void)decltype(arm)::kIndex;
   });

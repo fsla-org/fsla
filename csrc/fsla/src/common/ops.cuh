@@ -19,3 +19,4 @@
 #include "common/atoms/math.cuh"
 #include "common/atoms/reduce.cuh"
 #include "common/atoms/memory.cuh"
+#include "common/atoms/tensor.cuh"

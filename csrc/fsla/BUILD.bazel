@@ -7,6 +7,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "KERNELS", "arm_plan", "kernel_arms")
 load("//hardware:contract.bzl", "registry_header")
 load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test")
+load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
@@ -156,8 +157,18 @@ kernel_arms(
 
 kernel_arms(
     name = "carry",
+    arms_file = ":carry_arm_plan",
     built_archs = BUILT_ARCHS,
-    impls = [],
+    impls = ["blackwell"],
+    includer = "carry/carry.cu and the carry arm units",
+    kernel = CARRY_KERNEL,
+    key = CARRY_KEY,
+    unit = json.encode({
+        "arm_header": "carry/blackwell/carry_arm.cuh",
+        "define": "FSLA_CARRY_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
 )
 
 kernel_arms(

@@ -260,3 +260,29 @@ Check the generated code by region. Compare actual register and instruction coun
 including address formation, conversion, barriers, predicates and inactive lanes. Measure time waiting on inputs,
 free A, free D and the previous image separately. A full input ring with no free D diagnoses a different
 dependency from an empty input ring with an idle issuer.
+
+### Window handoffs and instruction targets
+
+The issuer warp owns the tensor allocation. All its lanes allocate and relinquish the permit before the
+entry rendezvous. One lane selects bursts. All its lanes deallocate after the exit rendezvous. Budget one
+allocation, one permit release, one deallocation and two CTA rendezvous per block. Issue the dependent launch
+signal at entry. Distribute the header and control initializations across the block before the wait on the
+planner. Use the CTA index to identify the channel slice, state box and write head. The number of boxes
+and slices comes from the launch envelope, independent of their per-level extents.
+
+Use monotonically advancing sequences for headers, A stages and output banks. For capacity C the index is
+sequence modulo C and the wait parity is bit log2(C) of the sequence. The consumer waits for this generation
+on the ready barrier. On reuse the producer waits for the previous generation on the release barrier. The
+first turn has no previous user. Keep each sequence in one register. Never derive a bank generation from a
+window number. The number of batches can vary between windows.
+
+A supplier signals the header, routing and (for writers) values independently. Each header takes three
+ready arrivals for writers and two for readers, and a release from the issuer for writes or each extraction warp for reads. The expansion
+warps publish one arrival each after their fragments. The issuer checks the pending streams at a burst
+boundary, skips a busy output bank and retains the other stream's progress. Target one readiness check
+per pending A stage, one values check per fold batch and one bank check per reader batch on reuse.
+Budget two stage cursors, two header cursors for fold, the reader header cursor, one output cursor,
+one stream preference and the pending bits. The last consumer releases the A stage. Release a writer
+header with the last value access and a reader header after extraction. A drain warp signals once per
+bank, four arrivals before reuse. Publication has four arrivals and one release per window. The release
+covers the last fold and last image use and is independent of the output reductions.

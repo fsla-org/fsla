@@ -299,10 +299,12 @@ def rule_one_body_per_family(files=None) -> list[str]:
     two to measure and two to ratify, and the case it was written for is a point of
     the one body's own parameter space. Heuristic: two `__global__` kernels whose
     names differ only by an infix (`x_kernel` beside `x_<something>_kernel`).
+    As in the arm-axis check, distinct declared families can share a prefix.
     """
     #: A REVERSE PASS IS ITS OWN OP, not a second body of the forward's: it computes
     #: different quantities from different inputs and is measured on its own.
     reverse = re.compile(r"_(backward|reverse|bwd)_")
+    families = arm_keys()
     names: dict[str, tuple[str, int]] = {}
     for path in (cuda_files() if files is None else files):
         for i, line in enumerate(path.read_text().splitlines()):
@@ -316,6 +318,8 @@ def rule_one_body_per_family(files=None) -> list[str]:
             if other == name:
                 continue
             base = other[:-len("_kernel")]
+            if head in families and base in families:
+                continue
             if head.startswith(base + "_") and base and not reverse.search(name + "_"):
                 findings.append(f"{path}:{line}: '{name}' is a second body beside "
                                 f"'{other}' in the same family")

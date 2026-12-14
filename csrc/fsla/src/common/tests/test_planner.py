@@ -81,7 +81,7 @@ def test_generated_carry_arms_cover_the_same_launch_keys():
     plans = [json.loads((TOOL.parent / f"{name}_plan" / f"{name}_arm_rows.json").read_text())
              for name in ("carry", "carry_plan")]
     expected = [[levels, share, 1024, 0] for levels in range(1, 5) for share in (32, 64)]
-    expected.extend([[levels, 64, 1024, 1] for levels in (2, 3)])
+    expected.extend([[levels, 64, 1024, 1] for levels in (2, 3, 4)])
     for plan in plans:
         assert plan["key"] == ["levels", "share", "window", "stamp"]
         assert sorted(plan["arms"]) == sorted(expected)

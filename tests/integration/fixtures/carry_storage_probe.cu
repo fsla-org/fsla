@@ -14,6 +14,22 @@ using Build = fsla::arch::BuildTag<fsla::arch::Build{fsla::arch::kBuiltCc[0]}>;
 
 namespace {
 
+template <int Size>
+bool generations() {
+  bw::Turn<Size> producer{}, consumer{};
+  for (unsigned i = 0; i < 1024; ++i) {
+    if (producer.index() != static_cast<int>(i % Size) || producer.phase() != (i / Size) % 2
+        || producer.first() != (i < Size))
+      return false;
+    if (i >= Size) {
+      if (producer.index() != consumer.index() || producer.phase() == consumer.phase()) return false;
+      consumer.advance();
+    }
+    producer.advance();
+  }
+  return true;
+}
+
 template <int Share>
 bool tensor() {
   using T = bw::Tensor<Share>;
@@ -167,6 +183,9 @@ bool probabilities() {
 
 int main(int argc, char**) {
   if (argc == 2) return probabilities() ? 0 : 3;
+  if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
+      || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())
+    return 4;
   if (!check<32>()) return 1;
   if (!check<64>()) return 2;
   std::puts("verified both shares");

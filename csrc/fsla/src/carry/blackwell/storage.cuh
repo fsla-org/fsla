@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+#include "carry/blackwell/handoff.cuh"
 #include "common/atoms/address.cuh"
 #include "common/smem_layout.cuh"
 #include "plan/carry_layout.h"
@@ -29,8 +30,8 @@ struct Tensor {
   static constexpr int kSlabs = plan::CarryLayout::kStateChannels / Share / 128;
   static constexpr int kOutput = kSlabs * kN;
   static constexpr int kFold = kOutput + kN;
-  static constexpr int kRead = kFold + 8 * 8;
-  static constexpr int kColumns = kRead + 8 * 8;
+  static constexpr int kRead = kFold + kSteps * 8;
+  static constexpr int kColumns = kRead + kSteps * 8;
   //: FIXED by the SM100 single-CTA tensor memory allocation
   static constexpr int kCapacity = 512;
   static_assert(kColumns <= kCapacity);
@@ -43,7 +44,7 @@ struct Tensor {
 
   __host__ __device__ static constexpr int bank(int bank, int row) { return lane(bank * 64 + row); }
 
-  __host__ __device__ static constexpr int operand(int step) { return (step % 8) * 8; }
+  __host__ __device__ static constexpr int operand(int step) { return (step % kSteps) * 8; }
 };
 
 template <class Bt, int Depth, int Share>
@@ -55,11 +56,11 @@ struct Storage {
   static constexpr int kValueBytes = kLayout.ones_bytes();
   static constexpr int kLineBytes = sizeof(uint4);
 
-  using Tiles = SmemLayout<
-      Bt, 1, Fixed<Controls, std::uint64_t, Layout::kControlBytes / sizeof(std::uint64_t)>,
-      Fixed<Headers, plan::CarrySlot, Layout::kStreams * Layout::kHeaders>,
-      Fixed<Publication, std::uint16_t, kLayout.leaves()>,
-      Reserved<Image, uint4, kLayout.image_bytes() / kLineBytes>, Rest<Payload, std::uint8_t>>;
+  using Tiles = SmemLayout<Bt, 1, One<Controls, ControlBlock>,
+                           Fixed<Headers, plan::CarrySlot, Layout::kStreams * Layout::kHeaders>,
+                           Fixed<Publication, std::uint16_t, kLayout.leaves()>,
+                           Reserved<Image, uint4, kLayout.image_bytes() / kLineBytes>,
+                           Rest<Payload, std::uint8_t>>;
 
   static constexpr int kCapacity = Tiles::kBudget;
   static_assert(Tiles::kOwnBytes + Tiles::kBytes == kCapacity);

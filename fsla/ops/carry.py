@@ -10,7 +10,7 @@ kernel reads them and adds into ``num`` at stride ``d_v``. Its sums are fp32 (ru
 box each stores at exit: planes of the dense state's page format in its leaf order (:mod:`fsla._state`); a call with neither
 runs from a zero state and stores none.
 
-THE KERNEL IS NOT BUILT: it has no implementation for the built architectures' family, and :func:`carry` refuses every call
+The Blackwell arms have the window handoffs. Until they compute the recurrence, :func:`carry` refuses every call
 by name (:class:`fsla.ops._ext.KernelNotBuilt`).
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.

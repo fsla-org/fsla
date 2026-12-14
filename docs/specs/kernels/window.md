@@ -3,6 +3,7 @@ id: kernels/window
 spec: The window W is per-card configuration the prefill launch function derives from the device's facts, global to every kernel of a call; it is not a data size.
 applies-to:
   - "fsla/ops/window.py"
+  - "csrc/fsla/src/carry/blackwell/arms.bzl"
   - "csrc/fsla/src/carry_plan/blackwell/arms.bzl"
   - "csrc/fsla/src/common/plan/prefill_arms.h"
 ---
