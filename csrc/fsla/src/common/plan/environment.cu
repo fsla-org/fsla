@@ -8,11 +8,8 @@
 #include <mutex>
 #include <string>
 
-#include "plan/carry_plan.h"
 #include "plan/decode/contract.h"
-#include "plan/decode_launch.h"
 #include "plan/environment.h"
-#include "plan/levels.h"
 #include "plan/plan_api.cuh"
 #include "plan/prefill/contract.h"
 #include "plan/produce_arms.h"
@@ -181,100 +178,22 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   return produce_arm(d).lo;
 }
 
-//: the window of the card `device`, in tokens; a card with none is refused
-int window_of_device(int64_t device) {
-  const int window = window_of_cc(device_facts(static_cast<int>(device)).cc);
-  STD_TORCH_CHECK(window > 0, "no window is derived for this card");
-  return window;
-}
-
-//: A STEP'S SHAPE from an entry's arguments (`plan::step_shape`), a part outside the op's refused
-StepShape shape_of(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
-                   const std::vector<int64_t>& heads, int64_t value_width) {
-  STD_TORCH_CHECK(masked.size() == kPlanSides && heads.size() == kPlanSides,
-                  "a step has each side's masked levels and batch-heads");
-  const StepShape s = step_shape(widths.data(), static_cast<int64_t>(widths.size()), masked.data(),
-                                 heads.data(), value_width);
-  STD_TORCH_CHECK(
-      s.levels > 0, "a step has 1 to ", kCarryMaxLevels,
-      " levels, each a power of two from 2 to 256 wide, a batch-head or more a side "
-      "(the read side's a whole number of the write side's) and a value channel or more");
-  return s;
-}
-
 }  // namespace
 
 std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,
-                                       int64_t batch, int64_t heads, int64_t device) {
-  STD_TORCH_CHECK(length >= 1 && batch >= 1 && heads >= 1 && max_tokens >= kNoMaximum
-                      && max_heads >= kNoMaximum,
-                  "a segment plan takes a token, a sequence and a write head or more, and each "
-                  "maximum 0 (no limit) or more");
-  const int window = window_of_device(device);
-  const SegmentPlan plan = segment_plan(length, max_tokens, max_heads, batch, heads, window);
+                                       int64_t batch, int64_t heads, int64_t window) {
+  STD_TORCH_CHECK(
+      length >= 1 && batch >= 1 && heads >= 1 && window >= 1 && max_tokens >= kNoMaximum
+          && max_heads >= kNoMaximum,
+      "a segment plan takes a token, a sequence, a write head and a window or more, and "
+      "each maximum 0 (no limit) or more");
+  const SegmentPlan plan =
+      segment_plan(length, max_tokens, max_heads, batch, heads, static_cast<int>(window));
   STD_TORCH_CHECK(plan.steps > 0, "a call of ", length, " tokens under a maximum of ", max_tokens,
                   " must be split, and a split sits on a window boundary: the window is ", window,
                   " tokens, so no step of at most ", max_tokens,
                   " exists. The least maximum that serves a call longer than itself is ", window);
   return {plan.steps, plan.tokens, plan.sequences, plan.heads};
-}
-
-std::vector<int64_t> fsla_step_bytes(std::vector<int64_t> widths, std::vector<int64_t> masked,
-                                     std::vector<int64_t> heads, int64_t value_width,
-                                     int64_t tokens, int64_t device) {
-  STD_TORCH_CHECK(tokens >= 1, "a step is a token or more");
-  const StepShape shape = shape_of(widths, masked, heads, value_width);
-  const int window = window_of_device(device);
-  const int64_t windows = (tokens + window - 1) / window;
-  return {workspace_bytes(shape, windows, window), operand_bytes(shape, windows, window)};
-}
-
-std::vector<int64_t> fsla_step_policy(std::vector<int64_t> widths, std::vector<int64_t> masked,
-                                      std::vector<int64_t> heads, int64_t value_width,
-                                      int64_t limit, int64_t device) {
-  STD_TORCH_CHECK(limit >= 1, "a memory limit is a byte or more");
-  const StepShape shape = shape_of(widths, masked, heads, value_width);
-  const int window = window_of_device(device);
-  const StepPolicy policy = step_policy_within(shape, limit, window);
-  if (policy.tokens == 0) {
-    const StepShape one = write_head_of(shape);
-    const int64_t held = workspace_bytes(one, 1, window), given = operand_bytes(one, 1, window);
-    std::string why = "no segmentation serves a memory limit of " + std::to_string(limit);
-    why += " bytes on this call: one window of " + std::to_string(window) + " tokens of one write";
-    why +=
-        " head needs " + std::to_string(held + given) + " bytes, the op's workspace at its worst";
-    why += " case " + std::to_string(held) + " and its projected inputs " + std::to_string(given);
-    STD_TORCH_CHECK(false, why);
-  }
-  return {policy.tokens, policy.heads};
-}
-
-std::vector<int64_t> fsla_decode_launch(std::vector<int64_t> descriptor, int64_t device) {
-  const auto launch =
-      decode_launch(checked_descriptor<decode::Kernel>(descriptor, static_cast<int>(device)));
-  std::vector<int64_t> out = {launch.arm.d_v, launch.arm.levels, launch.arm.group, launch.args.pad};
-  out.insert(out.end(), launch.args.widths, launch.args.widths + kDecodeMaxLevels);
-  out.insert(out.end(), launch.args.stored, launch.args.stored + kDecodeMaxLevels);
-  return out;
-}
-
-int64_t carry_plan_bytes(std::vector<int64_t> widths, std::vector<int64_t> masked,
-                         std::vector<int64_t> heads, int64_t tokens, int64_t device) {
-  STD_TORCH_CHECK(!widths.empty() && widths.size() <= kCarryMaxLevels,
-                  "carry_plan_bytes takes the digits of 1 to 4 levels");
-  STD_TORCH_CHECK(masked.size() == kPlanSides && heads.size() == kPlanSides,
-                  "carry_plan_bytes takes each side's masked levels and batch-heads");
-  STD_TORCH_CHECK(tokens >= 1, "carry_plan_bytes takes a call of a token or more");
-  int bits[kCarryMaxLevels] = {};
-  for (std::size_t l = 0; l < widths.size(); ++l) {
-    bits[l] = carry_width_bits(widths[l]);
-    STD_TORCH_CHECK(bits[l] > 0, "a level's width is a power of two from 2 to 256");
-  }
-  const int listed[kPlanSides] = {static_cast<int>(masked[0]), static_cast<int>(masked[1])};
-  const std::int64_t each[kPlanSides] = {heads[0], heads[1]};
-  return carry_plan_layout(static_cast<int>(widths.size()), bits, listed, each, tokens,
-                           window_of_device(device))
-      .bytes;
 }
 
 std::string fsla_call_facts(std::string kernel) {

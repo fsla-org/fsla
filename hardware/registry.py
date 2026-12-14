@@ -587,7 +587,8 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: boo
 def check(root: Path = ROOT) -> None:
     """The shared table, every kernel's schema, every part (composed or not), every architecture a device part states and every
     descriptor (each kernel's full contract, internal, narrowed and owed ones), the contracts' duplicates, the owed contexts'
-    overlap with their kernel's contract and the narrowed contracts' names, or a RegistryError."""
+    overlap with their kernel's contract and the narrowed contracts' names, or a RegistryError. A kernel with no descriptor has
+    an empty contract: the run time refuses every call of it as outside the contract."""
     device = schema(root)
     for name in parts(root):
         for fname in part(name, root)["facts"]:
@@ -598,14 +599,13 @@ def check(root: Path = ROOT) -> None:
             raise RegistryError(f"the generated Caps holds {cap}, which is no member of the schema's `instructions`")
     if not kernels(root):
         raise RegistryError("the registry holds no kernel: nothing is supported")
-    built = 0
     for kernel in kernels(root):
         call = kernel_schema(kernel, root)
         for name in parts(root, kernel):
             for fname in part(name, root, kernel)["facts"]:
                 if fname not in call:
                     raise RegistryError(f"kernel {kernel}, part {name}: {fname} is no call fact of the kernel")
-        built += len(contexts(kernel, root))
+        contexts(kernel, root)
         contexts(kernel, root, internal=True)
         clash = set(descriptors(root, kernel)) & set(descriptors(root, kernel, INTERNAL))
         if clash:
@@ -616,8 +616,6 @@ def check(root: Path = ROOT) -> None:
         owed(kernel, root)
     if not architectures(root):
         raise RegistryError("the registry holds no device part: no architecture is built")
-    if not built:
-        raise RegistryError("the registry holds no descriptor: nothing is supported")
 
 
 def contexts_text(kernel: str, contexts_: list[Context], contract: str = FULL) -> str:

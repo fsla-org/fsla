@@ -2,8 +2,6 @@
 id: kernels/planning-launch
 spec: One launch a call, between the producer and the carry, runs the carve's search and writes the plan and the per-level range words at the plan's tiles; the carry launches dependent on it and runs no search.
 applies-to:
-  - "csrc/fsla/src/carry_plan/**"
-  - "csrc/fsla/src/common/plan/carry_plan.h"
   - "fsla/ops/carry_plan.py"
 ---
 ## What

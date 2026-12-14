@@ -27,12 +27,13 @@ filegroup(
         "parts/**/*.json",
         "kernels/*/schema.json",
         "kernels/*/parts/**/*.json",
-        "kernels/*/descriptors/*.json",
-        "kernels/*/descriptors/dev/*.json",
     ]) + glob(
-        #: the owed descriptors, the contract not yet served: none while every kernel serves its whole contract; and the internal
-        #: ones, the calls the tree builds for its own measurements (docs/specs/platform/contract.md)
+        #: the descriptors, the contract's statement (none for a family with no implementation of a kernel: the contract is
+        #: empty), the development builds' narrowed ones, the owed ones (the contract not yet served) and the internal ones, the
+        #: calls the tree builds for its own measurements (docs/specs/platform/contract.md)
         [
+            "kernels/*/descriptors/*.json",
+            "kernels/*/descriptors/dev/*.json",
             "kernels/*/descriptors/owed/*.json",
             "kernels/*/descriptors/internal/*.json",
         ],
@@ -70,6 +71,16 @@ kernel_contracts(
     facts = "facts",
     kernels = KERNELS,
     registry = ":registry",
+)
+
+#: EVERY KERNEL'S `Facts` header and contract, which the planner's headers include (`//csrc/fsla:plan_headers`)
+cc_library(
+    name = "contracts",
+    deps = [
+        ":%s.%s" % (part, kernel)
+        for kernel in KERNELS
+        for part in ("contract", "facts")
+    ],
 )
 
 #: THE CARD A MODEL PRICES WITH (docs/specs/platform/hardware-facts.md): warpline's card the floors price with (bazel/floor.bzl's `CARD`), as warpline's

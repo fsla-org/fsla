@@ -2,7 +2,7 @@
 
     bazel build //:library                      # fsla_cu13/_C.abi3.so and its build record, the shipped build, in .bazel/bin
     bazel run //:library                        # the same, with the build's generated headers in build/generated
-    bazel run //:library --//:archs=90a --//:contract=decode_d32_l2    # an iteration build
+    bazel run //:library --//:archs=<arch> --//:contract=<name>    # an iteration build (a kernel's descriptors/dev/<name>.json)
     bazel run //:readme_update                  # write the README's generated block (docs/guides/build-graph.md#committed-files)
     bazel build //:listing --output_groups=+sass   # the library's line listing and its SASS, warpline's (docs/guides/census.md)
 """

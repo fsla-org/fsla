@@ -4,7 +4,6 @@ spec: The carry computes the inter-window term: per window, the readout of the s
 applies-to:
   - "csrc/fsla/src/carry/**"
   - "fsla/ops/carry.py"
-  - "csrc/fsla/src/common/plan/carry_work.h"
 guide: docs/guides/carry-implementation.md
 ---
 ## What

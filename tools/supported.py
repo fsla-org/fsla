@@ -199,10 +199,10 @@ def summary() -> str:
 
 def table() -> str:
     """The support table: a table for each kernel that has a built contract (a kernel whose descriptors are all owed has none),
-    under its name."""
+    under its name; a line saying so where no kernel has one."""
     return "\n\n".join(
         f"**`{kernel}`**\n\n{kernel_table(kernel)}" for kernel in registry.kernels() if registry.contexts(kernel)
-    )
+    ) or "No context is served: the registry holds no descriptor of any kernel."
 
 
 def render(readme: str) -> str:

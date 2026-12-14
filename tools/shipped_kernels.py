@@ -25,6 +25,9 @@ def contract_families(root: Path) -> dict[str, list[str]]:
 
 
 def built_kernels(root: Path, kernels) -> set[str]:
-    """Those of the registry's `kernels` the build ships: each family that reads one a shipped kernel."""
+    """Those of the registry's `kernels` the build ships: a kernel some matcher reads, every matcher that reads it a shipped
+    kernel's."""
     shipped, readers = set(shipped_kernels(root)), contract_families(root)
-    return {k for k in kernels if all(family in shipped for family, read in readers.items() if k in read)}
+    return {k for k in kernels
+            if any(k in read for read in readers.values())
+            and all(family in shipped for family, read in readers.items() if k in read)}

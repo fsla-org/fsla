@@ -35,22 +35,14 @@ load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 #: the built architectures' family: every kernel is `kernel_arms`'d with `impls = []`
 KERNELS = []
 
-#: THE FAMILIES WHOSE ARMS THE CONTRACT REACHES, each with the kernel registries whose descriptors its matcher
-#: reads (`hardware/kernels/<kernel>`, docs/specs/interface/descriptors.md: a family of an op's kernels reads the op's, the producer
-#: its forward profile's and its backward profile's): `arms_gen` evaluates the matcher over those kernels' contexts
-#: (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A family with no
-#: per-arm unit reads them as its rows file (`arms_file`); each family does, built or not
+#: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
+#: docs/specs/interface/descriptors.md): the producer's reads its forward profile's and its backward profile's. `arms_gen` evaluates
+#: the matcher over those kernels' contexts (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed
+#: descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A kernel's implementation
+#: brings its matcher with it (`csrc/fsla/src/<kernel>/<family>/`), and its entry here
 CONTRACT_FAMILIES = {
-    "decode": ["decode"],
-    "carry_plan": ["prefill"],
-    "carry": ["prefill"],
-    "intra": ["prefill"],
-    "readout": ["prefill"],
     "produce": ["produce", "produce_backward"],
 }
-
-#: THE KERNEL REGISTRIES the contract families read, each once
-CONTRACT_KERNELS = sorted({kernel: True for kernels in CONTRACT_FAMILIES.values() for kernel in kernels})
 
 #: the tool every family's generated files come from (bazel/arm_emit.py), and the interpreter that runs it
 _EMIT_ATTRS = {

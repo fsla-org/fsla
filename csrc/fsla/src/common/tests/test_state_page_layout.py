@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE STATE'S VALUE LAYOUT HAS ONE ACCESSOR (docs/specs/state/format.md#value-layout, ruling 2026-12-02: the mirrored
 record): `csrc/fsla/src/common/state_page.cuh`'s `Geometry` is the only code that computes a page offset, and every
-mirror of it -- the host codec (`fsla.ops.fmt.PageLayout`, the oracle's seam) and the decode step's work function's
-byte map (`measure/floors/decode_step_work.py`'s `Page`, which its floors price) -- is held here to the accessor's own
+mirror of it -- the host codec (`fsla.ops.fmt.PageLayout`, the oracle's seam) -- is held here to the accessor's own
 numbers, which its probe prints (tests/BUILD.bazel `state_page_probe`, host code, no device). Then the record's facts the
 ruling rests on, and the codec placing each field where the accessor says. No device.
 
@@ -14,16 +13,11 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
-import sys
 
 import pytest
 import torch
 
 REPO = pathlib.Path(__file__).resolve().parents[5]
-sys.path.insert(0, str(REPO / "measure" / "floors"))
-
-import decode_step_work as work  # noqa: E402
-
 from fsla.ops import state_format as fmt  # noqa: E402
 
 PROBE = REPO / "tests" / "state_page_probe"
@@ -47,25 +41,6 @@ def test_the_codecs_layout_is_the_accessors(accessor, dv):
     for r, leaf in enumerate(want["leaves"]):
         assert (layout.hi(r), layout.tail(r), layout.lo(r), layout.window(r)) == (
             leaf["hi"], leaf["tail"], leaf["lo"], leaf["window"])
-
-
-@pytest.mark.parametrize("dv", WIDTHS)
-def test_the_work_functions_byte_map_is_the_accessors(accessor, dv):
-    """The floor prices the bytes the kernel copies and stores: a leaf's window (and lo line), its four stores, and the
-    leaves a read atom's chunk touches."""
-    want, page = accessor["widths"][str(dv)], work.Page(dv)
-    assert (accessor["tail"], accessor["mass_at"], accessor["exp_at"]) == (work.TAIL, work.MASS_AT, work.EXP_AT)
-    assert (page.record, page.lo, page.bytes) == (want["record"], want["records"], want["atom"])
-    for r, leaf in enumerate(want["leaves"]):
-        only, every = page.copied(r)
-        assert every == [(leaf["window"], leaf["window"] + want["window_bytes"])]
-        assert only == [(leaf["lo"], leaf["lo"] + dv)]
-        tail = leaf["tail"]
-        assert page.stored(r) == [(leaf["hi"], leaf["hi"] + 2 * dv), (leaf["lo"], leaf["lo"] + dv),
-                                  (tail + accessor["exp_at"], tail + accessor["exp_at"] + dv // 32),
-                                  (tail + accessor["mass_at"], tail + accessor["mass_at"] + 4)]
-    for c, bits in enumerate(want["chunk_leaves"]):
-        assert sum(1 << r for r in page.chunk_leaves(c)) == bits
 
 
 @pytest.mark.parametrize("dv", WIDTHS)

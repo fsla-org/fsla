@@ -1,10 +1,9 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
 // THE ARM GENERATOR (docs/specs/interface/descriptors.md): a host tool the graph builds and
-// runs, once for each arm family. It evaluates the family's matcher over every context of the contract of the
-// kernel registry the family reads (decode's, or the prefill's for the planning launch, the carry, the intra
-// and the readout) and writes the arm list the graph instantiates, and the selection record. A context the matcher
-// maps to no arm (some point of its ranges reaches none), fails the run naming the context.
+// runs, once for each matcher (`plan/kernel_arms.h`). It evaluates the matcher over every context of the contract of the
+// kernel registries it reads and writes the arm list the graph instantiates, and the selection record. A context the
+// matcher maps to no arm (some point of its ranges reaches none), fails the run naming the context.
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -18,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "plan/arm_family.h"
+#include "plan/kernel_arms.h"
 #include "plan/rules.h"
 
 namespace {
@@ -147,7 +146,7 @@ class Generator {
     return f;
   }
 
-  //: THE SANITY CHECK of the argument (`--sample N --seed S`, csrc/fsla/src/decode/tests/test_decode_arms_gen.py): N seeded random points inside each context, each
+  //: THE SANITY CHECK of the argument (`--sample N --seed S`): N seeded random points inside each context, each
   //: of which must reach exactly one arm (the matcher's arm over a point) among the context's reach
   static bool sampled_points_agree(const Context& c, const typename Family::Reach& reached,
                                    std::mt19937_64& rng, std::size_t samples) {
@@ -196,7 +195,7 @@ class Generator {
                       std::vector<std::pair<std::string, std::vector<Arm>>>& reach) {
     std::vector<Context> contexts;
     for (const std::string& line : lines) contexts.push_back(parse(line));
-    if (contexts.empty()) refuse(path + " holds no context: nothing is supported");
+    //: an empty contract (a kernel with no descriptor) reaches no arm
 
     const std::string name(F::name);
     const std::string kernel(K::name);
@@ -336,20 +335,12 @@ struct Run {
   }
 };
 
-//: THE FAMILIES the generator serves: `run` is called with the tag of the family named; with no family named, the family of
-//: the one contexts file's kernel's own name (decode's)
+//: THE MATCHERS the generator serves: `run` is called with the tag of the one named
 template <typename Run>
-int with_family(std::string family, const std::vector<File>& files, Run run) {
+int with_family(const std::string& family, Run run) {
   using namespace fsla::plan;
-  if (family.empty() && files.size() == 1) family = files[0].kernel;
-  if (family == family::Decode::name) return run(family::Decode{});
-  if (family == family::CarryPlan::name) return run(family::CarryPlan{});
-  if (family == family::Carry::name) return run(family::Carry{});
-  if (family == family::Intra::name) return run(family::Intra{});
-  if (family == family::Readout::name) return run(family::Readout{});
   if (family == family::Produce::name) return run(family::Produce{});
-  refuse("no family '" + family
-         + "': the families are decode, carry_plan, carry, intra, readout and produce (--family)");
+  refuse("no matcher '" + family + "': the matchers are produce's (--family produce)");
 }
 
 }  // namespace
@@ -374,7 +365,7 @@ int main(int argc, char** argv) {
   }
   if (argc % 2 == 0 || o.contexts_paths.empty() || o.out_dir.empty()) {
     refuse(
-        "usage: arms_gen [--family <name>] --contexts <file> [--contexts <file> ...] --out-dir <dir> "
+        "usage: arms_gen --family <name> --contexts <file> [--contexts <file> ...] --out-dir <dir> "
         "[--sample <points> --seed <n>]");
   }
 
@@ -397,5 +388,5 @@ int main(int argc, char** argv) {
     if (file.kernel.empty()) refuse(path + " does not name its kernel (`# kernel: <name>`)");
     files.push_back(file);
   }
-  return with_family(o.family, files, [&](auto f) { return Run<decltype(f)>::run(o, files); });
+  return with_family(o.family, [&](auto f) { return Run<decltype(f)>::run(o, files); });
 }

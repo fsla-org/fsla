@@ -4,7 +4,6 @@ spec: Decode is its own kernel, one launch a step: a sparse gather-GEMV over the
 applies-to:
   - "csrc/fsla/src/decode/**"
   - "fsla/ops/decode.py"
-  - "csrc/fsla/src/common/plan/decode_launch.h"
 ---
 ## What
 

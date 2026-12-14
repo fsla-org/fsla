@@ -34,7 +34,6 @@ cpu_test(
         "//csrc/fsla:sources",
         "//csrc/fsla/src/common:BUILD.bazel",
         "//csrc/fsla/src/carry:tracked",
-        "//csrc/fsla/src/carry_plan:tracked",
         "//csrc/fsla/src/decode:tracked",
         "//csrc/fsla/src/intra:tracked",
         "//csrc/fsla/src/produce:tracked",

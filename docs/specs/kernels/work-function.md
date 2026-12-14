@@ -2,8 +2,8 @@
 id: kernels/work-function
 spec: A kernel's work function models its design as a black box: what enters and leaves a CTA at each memory level and the compute it must do, as a function of the cell.
 applies-to:
-  - "measure/floors/*_work.py"
-  - "csrc/fsla/src/common/plan/carry_work.h"
+  - "measure/floors/**"
+  - "bazel/floor.bzl"
 ---
 ## What
 

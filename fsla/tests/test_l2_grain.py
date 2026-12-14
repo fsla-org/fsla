@@ -46,6 +46,5 @@ def test_the_grain_is_one_context_of_decodes_contract():
     """A range, not alternatives: no arm reads the grain, so it multiplies no context."""
     schema = json.loads((ROOT / "hardware/kernels/decode/schema.json").read_text())
     assert "l2_fetch_grain" in [f["name"] for f in schema["facts"]]
-    for part in ("call", "call_narrow_d32"):
-        facts = json.loads((ROOT / f"hardware/kernels/decode/parts/{part}.json").read_text())["facts"]
-        assert facts["l2_fetch_grain"]["value"] == {"lo": 32, "hi": 128}
+    facts = json.loads((ROOT / "hardware/kernels/decode/parts/call.json").read_text())["facts"]
+    assert facts["l2_fetch_grain"]["value"] == {"lo": 32, "hi": 128}
