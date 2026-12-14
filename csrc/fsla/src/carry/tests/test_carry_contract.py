@@ -50,7 +50,7 @@ def _launch(routes, values, masks, density, widths):
     workspace = plan_workspace(aligned, masked, (B * H, B * H_w), T, values.device)
     order = list(level_order(routes.topology))
     extension().carry(tensors, slots, [b.data for b in routes.read], [b.data for b in routes.write],
-                      [b.scale for b in routes.write], list(widths), values, density, order[-1], order, None, None,
+                      [b.scale for b in routes.write], list(widths), values, density, order, None, None,
                       workspace, num, den, list(call_descriptor(routes, values, serving="carry").words), None)
 
 

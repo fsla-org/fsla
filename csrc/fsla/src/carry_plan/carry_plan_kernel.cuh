@@ -68,25 +68,25 @@ enum Array : int {
   kArrays
 };
 
-//: A CALL'S SIZES, from its shape alone (no density): codes, the passes over both sides' codes and over one side's, the boxes; each array's byte offset, the
+//: A CALL'S SIZES, from its shape alone (no density): codes, the passes over both sides' codes and over one side's; each array's byte offset, the
 //: chunks' room (chunks a batch) and the whole part's bytes
 struct Sizes {
-  int codes, passes, side_passes, boxes, room;
+  int codes, passes, side_passes, room;
   int at[kArrays];
   int bytes;
 };
 
 //: @region search
-//: the shared part of `codes` codes and `boxes` boxes in `bytes` of shared memory: the fixed arrays, then the chunks' room; 0 bytes where the room holds no key
-inline Sizes sizes_of(int codes, int boxes, int bytes) {
+//: the shared part of `codes` codes in `bytes` of shared memory: the fixed arrays (the box codes' array holds a code each, the most boxes any densities claim), then the chunks' room; 0 bytes where the room holds no key
+inline Sizes sizes_of(int codes, int bytes) {
   Sizes z{
-      codes, (2 * codes + kThreads - 1) / kThreads, (codes + kThreads - 1) / kThreads, boxes, 0, {},
+      codes, (2 * codes + kThreads - 1) / kThreads, (codes + kThreads - 1) / kThreads, 0, {},
       0};
   const int items = 2 * codes;
   const int doubles[] = {kSpareWords, 2 * kFactorSide, 2 * kCarryEntry * codes,
                          items,       items,           kWarps};
   const int ints[] = {
-      items, items, items, items, items, items, items, boxes, kWarps * kWinWords, 2 * kWarps};
+      items, items, items, items, items, items, items, codes, kWarps * kWinWords, 2 * kWarps};
   int at = 0, a = 0;
   for (int n : doubles) z.at[a++] = at, at += n * static_cast<int>(sizeof(double));
   for (int n : ints) z.at[a++] = at, at += n * static_cast<int>(sizeof(int));
@@ -397,7 +397,7 @@ struct Staged {
 
 //: THE CTA'S SHARED MEMORY, A LAYOUT A ROLE -- see docs/specs/kernels/planning-launch.md. Each role lays out its own tiles over what the card's budget leaves:
 //: THE SEARCH (CTA 0) the scan's sums (a word a warp), the call's densities and its TABLE, its arrays laid out at run time over the table's
-//: bytes by the call's sizes (`Sizes`, `Layout`: the codes and the boxes are the call's); A WRITER its STAGE. The search's own tiles are shared objects every
+//: bytes by the call's sizes (`Sizes`, `Layout`: the codes are the call's); A WRITER its STAGE. The search's own tiles are shared objects every
 //: CTA of the kernel holds, so the writers' layout counts them too, and both roles' parts start at the same byte of what the launch reserves
 struct Sums;
 struct Densities;
@@ -422,7 +422,7 @@ struct Args {
   int masked[kPlanSides];
   std::int64_t heads[kPlanSides];
   int width_bits[kCarryMaxLevels];
-  int levels, inner, read_heads, dv, budget;
+  int levels, read_heads, dv, budget;
   std::int64_t tokens;
   int mask_words;
   CarryPlanLayout layout;
@@ -460,8 +460,8 @@ __device__ inline void search_cta(const Args& a, const std::uint8_t* density,
     store_if(&s.chunk_c[z.room], 0.0, lane == 0);
   }
   __syncthreads();
-  const CarryCell cell = carry_plan_cell(LEVELS, a.width_bits, a.inner, *densities, a.read_heads,
-                                         a.tokens, a.dv, a.budget);
+  const CarryCell cell = carry_plan_cell(LEVELS, a.width_bits, *densities, a.read_heads, a.tokens,
+                                         a.dv, a.budget);
 
   //: THE FACTORS: a thread a side's extent, its levels' live shares
   if (ops::lane_any(tid < 2 * kCarryFactors)) {
@@ -930,16 +930,15 @@ namespace fsla {
 namespace carry_plan {
 namespace detail {
 
-//: THE LAUNCH'S FACTS of a call from its shape alone (the host reads no density): the levels' widths as log2, the state's storage-innermost level, each
+//: THE LAUNCH'S FACTS of a call from its shape alone (the host reads no density): the levels' widths as log2, each
 //: row's masked levels, each side's batch-heads and the masks (a row's a level, null where none), the read heads a write head, the tokens a head, the arm's channel share,
 //: the card's window, the writers and the search's shared bytes -- see docs/specs/kernels/planning-launch.md
-inline Args args_of(int levels, const int* width_bits, int inner, const int* rows_masked,
+inline Args args_of(int levels, const int* width_bits, const int* rows_masked,
                     const std::int64_t* heads, int read_heads, std::int64_t tokens, int dv,
                     int window, int writers, int smem_bytes,
                     const std::uint32_t* const (*mask)[kCarryMaxLevels]) {
   Args a{};
   a.levels = levels;
-  a.inner = inner;
   a.read_heads = read_heads;
   a.dv = dv;
   a.budget = carry_leaf_budget(dv);
@@ -962,20 +961,15 @@ inline Args args_of(int levels, const int* width_bits, int inner, const int* row
   a.first[kPlanLevelSides] = at;
   a.writers = at > 0 ? writers : 0;
 
-  //: the codes and the boxes are the widths', the order's and the arm's: a cell of whole densities states them
+  //: the codes are the widths', the order's and the arm's: a cell of whole densities states them
   std::uint8_t whole[kPlanRows * kCarryMaxLevels];
   for (std::uint8_t& byte : whole) byte = 255;
   const CarryCell shape =
-      carry_plan_cell(levels, a.width_bits, inner, carry_plan_densities(levels, whole, read_heads),
+      carry_plan_cell(levels, a.width_bits, carry_plan_densities(levels, whole, read_heads),
                       read_heads, tokens, dv, a.budget);
   a.codes = carry_codes_of(shape);
   a.form = carry_ruled_form(shape.budget);
-  int boxes = 0;
-  for (int code = 0; code < a.codes.count; ++code) {
-    int box[kCarryMaxLevels];
-    boxes += carry_box_at(shape, a.codes, code, box) ? 1 : 0;
-  }
-  a.sizes = sizes_of(a.codes.count, boxes, smem_bytes);
+  a.sizes = sizes_of(a.codes.count, smem_bytes);
   return a;
 }
 

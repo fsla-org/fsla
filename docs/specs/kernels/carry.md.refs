@@ -8,8 +8,8 @@
 {"pinned_at": "52a703f0f220", "reviewed": true, "sha256": "9656e7b6fbdcae7f", "target": "docs/rules/kernels/pipelines.md#depth"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/registers.md"}
 {"pinned_at": "80d47d431a70", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
-{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "8d93e14add3aa34d", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
-{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "9a822a0f9e41046b", "target": "docs/specs/kernels/carry-carve.md#cost-model"}
+{"pinned_at": "b64e6dd0c3a1", "reviewed": true, "sha256": "db4c5281ced9b7b0", "target": "docs/specs/kernels/carry-carve.md#channel-share"}
+{"pinned_at": "b64e6dd0c3a1", "reviewed": true, "sha256": "445af7cb6be6ccd7", "target": "docs/specs/kernels/carry-carve.md#cost-model"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-readout.md"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "8e827be2692a301c", "target": "docs/specs/kernels/carry-readout.md#den"}

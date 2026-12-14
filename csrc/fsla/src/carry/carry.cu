@@ -36,7 +36,7 @@ namespace {
 void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
           const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
           const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-          const Tensor& values, const Tensor& density, int64_t inner,
+          const Tensor& values, const Tensor& density,
           const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
           const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
           const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump, bool planned) {
@@ -134,13 +134,11 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
     STD_TORCH_CHECK(order[at] >= 0 && order[at] < levels, "carry's order names the call's levels");
     a.order[l] = static_cast<int>(order[at]);
   }
-  STD_TORCH_CHECK(inner == order[static_cast<std::size_t>(levels - 1)],
-                  "carry's storage-innermost level is its order's last");
 
   //: THE PLANNING LAUNCH: the search and the range words, the workspace's layout its own; not made over a planned workspace
   const std::vector<int64_t> each = {batch * heads, batch * write_heads};
   const plan::CarryPlanLayout layout = carry_plan::carry_plan_launch(
-      masks, slots, widths, each, tokens, inner, launch.dv, -1, density, workspace, d, !planned);
+      masks, slots, widths, each, tokens, launch.dv, -1, density, workspace, d, !planned);
 
   a.values = static_cast<const std::uint16_t*>(values.data_ptr());
   a.num = static_cast<float*>(num.data_ptr());
@@ -190,25 +188,25 @@ void call(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
 void carry(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
            const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
            const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-           const Tensor& values, const Tensor& density, int64_t inner,
+           const Tensor& values, const Tensor& density,
            const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
            const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num, Tensor& den,
            const std::vector<int64_t>& descriptor, const std::optional<Tensor>& dump) {
   check_arch_table();
-  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, inner, order,
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order,
        state_in, state_out, workspace, num, den, descriptor, dump, false);
 }
 
 void carry_launch(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
                   const std::vector<Tensor>& read_rows, const std::vector<Tensor>& write_rows,
                   const std::vector<Tensor>& write_scales, const std::vector<int64_t>& widths,
-                  const Tensor& values, const Tensor& density, int64_t inner,
+                  const Tensor& values, const Tensor& density,
                   const std::vector<int64_t>& order, const std::optional<Tensor>& state_in,
                   const std::optional<Tensor>& state_out, Tensor& workspace, Tensor& num,
                   Tensor& den, const std::vector<int64_t>& descriptor,
                   const std::optional<Tensor>& dump) {
   check_arch_table();
-  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, inner, order,
+  call(masks, slots, read_rows, write_rows, write_scales, widths, values, density, order,
        state_in, state_out, workspace, num, den, descriptor, dump, true);
 }
 

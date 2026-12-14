@@ -83,10 +83,10 @@ def test_a_call_whose_writes_are_zero_hands_its_entry_state_back_bit_for_bit(nam
     den = torch.zeros(1, tokens, G, device="cuda")
     descriptor = list(supply._descriptor(widths, G, tokens, dv, stateful=1).words)
     operands = (tensors, slots, [p.cuda() for p in planes["read"]], [p.cuda() for p in planes["write"]],
-                [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order[-1], order,
+                [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order,
                 state_in, state_out, workspace, num, den, descriptor, dump)
     if shared:
-        extension().carry_plan(tensors, slots, widths, [G, 1], tokens, order[-1], 32 if dv <= 32 else 64, -1, density,
+        extension().carry_plan(tensors, slots, widths, [G, 1], tokens, 32 if dv <= 32 else 64, -1, density,
                                workspace, descriptor)
         torch.cuda.synchronize()
         supply._force_fold_tile(workspace, supply._shared_tile(read_plan(workspace), levels), widths, masks, masked,

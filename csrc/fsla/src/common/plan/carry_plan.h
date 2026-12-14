@@ -129,12 +129,11 @@ FSLA_CARRY_FN inline CarryDensities carry_plan_densities(int levels, const std::
 
 //: THE CELL THE SEARCH READS, from the call's shape, the host's arm and its densities (`carry_plan_densities`): a level past `levels` whole -- see
 //: docs/specs/kernels/planning-launch.md
-FSLA_CARRY_FN inline CarryCell carry_plan_cell(int levels, const int* width_bits, int inner,
+FSLA_CARRY_FN inline CarryCell carry_plan_cell(int levels, const int* width_bits,
                                                const CarryDensities& d, int read_heads,
                                                std::int64_t tokens, int dv, int budget) {
   CarryCell c{};
   c.levels = levels;
-  c.inner = inner;
   FSLA_CARRY_UNROLL
   for (int l = 0; l < kCarryMaxLevels; ++l) {
     const bool in = l < levels;
