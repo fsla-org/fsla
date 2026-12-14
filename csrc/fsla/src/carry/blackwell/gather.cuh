@@ -46,7 +46,7 @@ struct Gather {
     }
     const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
     const unsigned offset = (Read ? (entry / Window) * tiles : 0) + (token >> 6);
-    const auto tile = static_cast<std::uint64_t>(first_tile + offset);
+    const unsigned tile = first_tile + offset;
     int at = unit + lane / S::kUnit;
     if (at >= capacity) at -= capacity;
     const int within = lane % S::kUnit;
@@ -59,18 +59,19 @@ struct Gather {
     static_for<Depth>([&](auto i) {
       if constexpr (!Read)
         ops::stage_reserved<4>(scale + i * S::kUnit * 4, args.scales[i] + index, reserved, live);
-      const unsigned width = digit(args.grid.widths, i);
       const auto block = digit(digits, i) >> 4;
-      const auto base = (tile << (width + 6)) + block * 1024 + (token & 63) * 16;
+      const auto pitch = args.tile_bytes[i];
+      const auto* base = source.digits[i] + block * 1024 + (token & 63) * 16;
       const int runs = max(1, (1 << digit(list.extent_bits, i)) / S::kUnit);
-      const auto* src = source.digits[i] + base;
-      int remaining = runs;
+      const auto* src = base + std::uint64_t{tile} * pitch;
+      ops::stage_reserved<16>(dst, src, reserved, live);
+      dst += S::kUnit * S::kLineBytes;
 #pragma unroll 1
-      do {
+      for (int run = 1; ops::lane_any(run < runs); ++run) {
+        src += 1024;
         ops::stage_reserved<16>(dst, src, reserved, live);
         dst += S::kUnit * S::kLineBytes;
-        src += 1024;
-      } while (ops::lane_any(--remaining > 0));
+      }
     });
   }
 };

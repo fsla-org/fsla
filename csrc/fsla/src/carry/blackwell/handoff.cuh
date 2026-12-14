@@ -82,7 +82,9 @@ struct Handoffs {
 
 struct ControlBlock {
   Handoffs edges;
-  Signal reserved[(plan::CarryLayout::kControlBytes - sizeof(Handoffs)) / sizeof(Signal)];
+  using Layout = plan::CarryLayout;
+  std::uint32_t indices[Layout::kStreams][Layout::kMaxUnits * Layout::kUnit];
+  Signal reserved[(Layout::kControlBytes - sizeof(Handoffs) - sizeof(indices)) / sizeof(Signal)];
 };
 
 static_assert(sizeof(ControlBlock) == plan::CarryLayout::kControlBytes);

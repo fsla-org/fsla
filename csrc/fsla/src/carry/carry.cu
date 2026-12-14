@@ -144,6 +144,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   const int tiles = call.tokens / kRowTokens;
   for (int i = 0; i < levels; ++i) {
     const int blocks = call.widths[i] / kDigits;
+    args.tile_bytes[i] = call.widths[i] * kRowTokens;
     operand(read[i], device, Dtype::Byte, {batch, readers, tiles, blocks, kRowTokens, kDigits},
             "carry read");
     operand(write[i], device, Dtype::Byte, {batch, heads, tiles, blocks, kRowTokens, kDigits},

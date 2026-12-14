@@ -34,6 +34,7 @@ struct Arguments {
   BatchStride batch;
   float unit;
   Grid grid;
+  unsigned tile_bytes[plan::kCarryMaxLevels];
 };
 
 template <int Depth, int Share, int Window, int Stamp>

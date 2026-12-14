@@ -26,24 +26,15 @@ struct Ticket {
   }
 };
 
-struct List {
-  unsigned mask;
-  int end, total;
+struct Round {
+  int rank, count;
+  bool take;
 
-  __device__ static List make(unsigned mask) {
-    const int end = ops::lane_prefix_incl<ops::kBallotLanes>(ops::bit_count(mask));
-    return {mask, end, ops::lane_broadcast(end, ops::kBallotLanes - 1)};
-  }
-
-  __device__ int select(int index) const {
-    int owner = 0;
-    static_for<5>([&](auto i) {
-      const int mid = owner + (16 >> i);
-      if (ops::lane_broadcast(end, mid - 1) <= index) owner = mid;
-    });
-    const auto word = ops::lane_broadcast(mask, owner);
-    const int stop = ops::lane_broadcast(end, owner);
-    return owner * ops::kBallotLanes + ops::nth_set_bit(word, index - stop + ops::bit_count(word));
+  __host__ __device__ static constexpr Round place(int count, int size, int below, int votes,
+                                                   bool present) {
+    const int rank = count + below;
+    const int end = count + votes;
+    return {rank, end < size ? end : size, present && rank < size};
   }
 };
 
@@ -51,8 +42,10 @@ template <int Depth>
 struct MaskWords {
   unsigned word[Depth];
   Digits digits;
+  bool live;
 
-  __device__ unsigned intersect(unsigned valid) const {
+  __device__ unsigned intersect() const {
+    unsigned valid = live ? ~0u : 0u;
     static_for<Depth>([&](auto i) { valid &= word[i]; });
     return valid;
   }
@@ -63,7 +56,7 @@ template <int Depth, int Window, bool Read>
 struct Listing {
   const Arguments& args;
   Box<Depth> box;
-  Digits extent_bits;
+  Digits extent_bits, low, high;
   int span, tiles, heads;
   unsigned words;
   int lane;
@@ -77,24 +70,24 @@ struct Listing {
       packed |= bits(extent) << (8 * i);
       span *= extent;
     });
+    const auto origin = [&](int tile) {
+      return box.origin | box.local(tile * span, Read ? box.read : box.fold);
+    };
     return {args,
             box,
             packed,
+            origin(lane),
+            origin(lane + ops::kBallotLanes),
             span,
             (1 << args.grid.volume) >> bits(span),
             Read ? args.group : 1,
-            (static_cast<unsigned>(args.tokens) + 31) / 32,
+            static_cast<unsigned>(args.tokens) / 32,
             lane};
   }
 
   __device__ Digits start(int tile) const {
-    return box.origin | box.local(tile * span, Read ? box.read : box.fold);
-  }
-
-  __device__ unsigned valid(int window) const {
-    const unsigned begin = static_cast<unsigned>(window) * Window + lane * 32;
-    const int live = max(0, min(32, args.tokens - static_cast<int>(begin)));
-    return live == 0 ? 0 : ~0u >> (32 - live);
+    const int src = tile % ops::kBallotLanes;
+    return ops::lane_broadcast(tile < ops::kBallotLanes ? low : high, src);
   }
 
   __device__ MaskWords<Depth> load(Ticket ticket) const {
@@ -104,13 +97,15 @@ struct Listing {
     const auto& planes = Read ? args.read[ticket.head] : args.write;
     MaskWords<Depth> result;
     result.digits = at;
+    result.live = static_cast<unsigned>(row) < words;
     static_for<Depth>([&](auto i) {
       const auto shift = digit(extent_bits, i);
-      const auto width = digit(args.grid.widths, i) - shift;
       const auto* base = shift ? planes.ranges[i] : planes.masks[i];
-      const auto offset = (static_cast<std::uint64_t>(index) << width) + (digit(at, i) >> shift);
-      const bool present = base != nullptr && static_cast<unsigned>(row) < words;
-      const auto* p = present ? base + offset : nullptr;
+      const auto stride = args.tile_bytes[i] >> (4 + shift);
+      const auto column = (digit(at, i) >> shift) * 4;
+      const auto start = reinterpret_cast<std::uintptr_t>(base) + column;
+      const auto* p = reinterpret_cast<const unsigned*>(start + std::uint64_t{index} * stride);
+      const bool present = base != nullptr && result.live;
       result.word[i] = ops::load_global_u32_if(p, present, ~0u);
     });
     return result;

@@ -18,7 +18,8 @@ struct Supply {
   plan::CarrySlot* slots;
   Stream planes;
   Queue queue;
-  int capacity, batch, count, low, high;
+  int capacity, batch, count;
+  ops::SmemAddr indices;
   unsigned first_row;
   unsigned first_tile;
   int lines;
@@ -79,34 +80,36 @@ struct Supply {
     if (ops::lane_any(!frame.accepts(row, size, capacity))) publish<false>(ticket.window);
     queue.reserve(slots, (frame.units + size) * S::kUnit);
     const auto unit = wrap(queue.cursor + frame.units);
+    ops::warp_sync();
+    const auto src = indices + 4 * list.lane;
+    const auto low = ops::load_shared_u32_if(src, list.lane < count);
     stage(ticket, digits, unit, low, count);
-    if (ops::lane_any(count > 32)) stage(ticket, digits, wrap(unit + 2), high, count - 32);
+    if (ops::lane_any(count > 32)) {
+      const auto high = ops::load_shared_u32_if(src + 128, list.lane + 32 < count);
+      stage(ticket, digits, wrap(unit + 2), high, count - 32);
+    }
+    ops::warp_sync();
     frame.append(row, list.span, unit, count, capacity, list.lane);
     count = 0;
   }
 
   //: @region compaction
   __device__ void append(Ticket ticket, Digits digits, unsigned mask, bool last) {
-    const auto positions = List::make(mask);
-    int first = 0;
+    const int base = ticket.head * Window + list.lane * 32;
 #pragma unroll 1
     do {
-      if (ops::lane_any(first < positions.total)) {
-        const int offset = first - count + list.lane;
-        const int id = ticket.head * Window;
-        const int a = id + positions.select(offset);
-        if (list.lane >= count) low = a;
-        const int take = min(batch - count, positions.total - first);
-        if (ops::lane_any(count + take > 32)) {
-          const int b = id + positions.select(offset + 32);
-          if (list.lane + 32 >= count) high = b;
-        }
-        first += take;
-        count += take;
+#pragma unroll 1
+      while (const auto vote = ops::lane_ballot(mask && count < batch)) {
+        const auto round = Round::place(count, batch, ops::bit_count(vote & ops::lanes_below()),
+                                        ops::bit_count(vote), mask != 0);
+        const int id = base + ops::lowest_set_raw(mask);
+        ops::store_shared_u32_if(indices + 4 * round.rank, id, round.take);
+        if (round.take) mask &= mask - 1;
+        count = round.count;
       }
       if (ops::lane_all(count == batch || (ticket.head + 1 == list.heads && count != 0)))
         submit(ticket, digits);
-    } while (ops::lane_any(first < positions.total));
+    } while (ops::lane_any(mask != 0));
     if (ops::lane_all(last)) {
       if (ops::lane_any(frame.units != 0)) publish<false>(ticket.window);
       publish<true>(ticket.window);
@@ -123,7 +126,7 @@ struct Supply {
     do {
       auto next = ticket;
       const bool last = next.advance(list.heads, stride, list.tiles, first, run);
-      const auto mask = held.intersect(list.valid(ticket.window));
+      const auto mask = held.intersect();
       const auto digits = held.digits;
       held = list.load(next);
       append(ticket, digits, mask, last);
@@ -133,6 +136,7 @@ struct Supply {
 
   __device__ static void produce(const Arguments& args, unsigned block, plan::CarrySlot* slots,
                                  int stream, int windows, int writers, int lane) {
+    static_assert(S::kLayout.leaves() / S::kUnit <= 2 * ops::kBallotLanes);
     const auto box = Box<Depth>::at(args.grid, *args.record, block);
     const auto& rings = args.record->rings;
     const auto planes = S::stream(rings, args.record->fold.lines, args.record->read.lines, stream);
@@ -146,8 +150,7 @@ struct Supply {
                   units,
                   Read ? 64 : rings.writer_batch,
                   0,
-                  0,
-                  0,
+                  ops::smem_addr(S::Tiles::template get<Controls>()->indices[stream]),
                   args.batch.first(box.head, args.tokens),
                   base,
                   Read ? args.record->read.lines : args.record->fold.lines,

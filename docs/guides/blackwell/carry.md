@@ -353,14 +353,17 @@ window. That header participates in the same generation protocol and occupies no
 
 Each lane reads one token word per present level. Select the input mask at extent one or the planner's
 reduced mask at a larger extent, striding by width divided by extent. AND the held words while issuing
-the next ticket. A final window cuts off both excess words and bits. For a 1024-token ticket budget
-one global word per level per lane and one popcount, five prefix shuffles with one addition under
-each shuffle's in-range predicate and a final broadcast. Hold the ticket's packed starting digits
-alongside its mask words for staging.
-To find list positions, descend the 32 inclusive lane counts in five shuffles and select the bit in the
-winning word. Retain two 32-entry halves in registers per warp. Estimate four words for the held masks,
-four for the refill, two for the compacted positions, eight for the producer and reclaim cursors and
-four for each gathered quartet. Read each plane's base outside the list walk where the head is fixed.
+the next ticket. The call contains whole 64-token rows. Mask off excess words in the final window.
+Bind each level's 64-row byte stride at launch. At entry distribute the at most 64 packed tile
+origins across lanes, two per lane. Broadcast one origin per ticket and hold it for staging.
+
+The control tile gives each supplier 64 consecutive 32-bit indices. In each round ballot the
+nonempty words. A contributing lane takes its lowest bit and stores the token ID at the current
+count plus the popcount of voting lanes below it. Keep the bit for the next round if its rank
+falls outside the batch. Each store covers at most 32 consecutive ranks, hence distinct banks
+and one wavefront. Read back in strips of 32 consecutive words, also one wavefront per strip.
+Synchronize the warp before reading and before reusing the indices. Within a head the order
+is by round then lane. A full ballot may span two batches.
 
 ### Shared handoffs
 

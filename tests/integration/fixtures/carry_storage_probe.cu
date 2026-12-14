@@ -241,6 +241,38 @@ bool frames(unsigned span, unsigned capacity, unsigned cursor, unsigned code) {
   return offset == used;
 }
 
+//: Replay votes with a carried prefix. Every eligible rank belongs to one bank and one lane.
+bool compaction() {
+  for (int size : {16, 32, 64})
+    for (int prefix = 0; prefix < size; ++prefix)
+      for (int active = 0; active <= 32; ++active) {
+        int count = prefix;
+        int pending = active;
+        int seen = 0;
+        do {
+          unsigned banks = 0;
+          int end = count;
+          for (int lane = 0; lane < 32; ++lane) {
+            const bool present = (lane * 13) % 32 < pending;
+            int below = 0;
+            for (int i = 0; i < lane; ++i) below += (i * 13) % 32 < pending;
+            const auto r = bw::Round::place(count, size, below, pending, present);
+            if (r.count != std::min(size, count + pending)) return false;
+            if (!r.take) continue;
+            const unsigned bank = 1u << (r.rank % 32);
+            if (!present || r.rank != end++ || (bank & banks)) return false;
+            banks |= bank;
+            ++seen;
+          }
+          if (end != std::min(size, count + pending)) return false;
+          pending -= end - count;
+          count = end == size ? 0 : end;
+        } while (pending);
+        if (seen != active || count != (prefix + active) % size) return false;
+      }
+  return true;
+}
+
 bool packed_slots() {
   for (unsigned size : {8u, 13u, 23u, 32u, 64u})
     for (unsigned start = 0; start < size; ++start)
@@ -529,7 +561,7 @@ bool check() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
-    if (!packed_slots() || !ticket_runs() || !fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
+    if (!compaction() || !packed_slots() || !ticket_runs() || !fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)
