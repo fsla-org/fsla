@@ -8,7 +8,7 @@ enforced-by: //:ratchet_coverage (each kernel's `:sanitize`); the lane `//csrc/f
 ---
 ## Good
 
-`bazel test --gpu_work //csrc/fsla/src/<kernel>:sanitize` after a component lands; one warp writes and the readers stand behind an edge.
+`bazel test --gpu_work //csrc/fsla/src/<kernel>:sanitize` after a component lands; one warp writes and the readers stand behind an edge; a tool option a kernel needs (`kernel_sanitize(tool_options = {"synccheck": [...]})`) is declared in its BUILD with its reason beside it.
 
 ## Bad
 

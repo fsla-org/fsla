@@ -396,6 +396,10 @@ It runs **when a component lands, before a census, and on a schedule, never per 
 gets disabled -- with `--error-exitcode=1`, and the kernel's exceptions declared beside it (`sanitize_exceptions`): `allowed_api`
 (below) and `asserted`, an adjudicated idiom that still runs and passes only if every record is that idiom. Both are empty, which is
 the standard.
+A tool the kernel's launches overflow (synccheck's barrier tracking at a kernel with many barriers a CTA is one) takes an option of
+its own: `kernel_sanitize(tool_options = {"synccheck": ["--num-cuda-barriers", "512"]})` passes the list to compute-sanitizer for that
+tool's run alone, as given and never parsed, and a tool the lane does not run is refused at loading. The option is declared in the
+kernel's BUILD with its reason in a comment beside it, with the kernel's `exceptions`, and the standard is none.
 
 **It reads the whole report and classifies each record.** compute-sanitizer prints one record a finding and an
 `ERROR SUMMARY: N errors`; a passing test can still carry errors, and the lane keeps the whole report, never its tail.
