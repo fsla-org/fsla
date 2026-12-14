@@ -87,8 +87,6 @@ _LAUNCHLESS = {
     "fsla_trace_hold": "a held call's first pass: rows bound, none launched (common/stamp_rows.cuh); no device work",
     "fsla_trace_play": "a held call's second pass: each launch on its rows (common/stamp_rows.cuh); no device work",
     "fsla_trace_done": "checks a held call's second pass made every launch (common/stamp_rows.cuh); no device work",
-    "l2_fetch_grain": "reads a device's L2 fetch grain, a driver limit (common/l2_grain.cu); no device work",
-    "set_l2_fetch_grain": "sets a device's L2 fetch grain, a driver limit (common/l2_grain.cu); no device work",
     "device_card": "admits the device's card (the closed-world checks, common/select.cu) and reads it; no device work",
 }
 

@@ -24,7 +24,6 @@ filegroup(
         "//fsla/ops:init",
         "//fsla/ops:produce",
         "//fsla:_state",
-        "//fsla:l2_grain",
         ":core",
         ":trace",
     ],

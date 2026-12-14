@@ -25,7 +25,6 @@ DECODE_CALL = (
     "levels",
     "batch_heads",
     "group",
-    "l2_fetch_grain",
     "width_bits_1",
     "width_bits_2",
     "width_bits_3",

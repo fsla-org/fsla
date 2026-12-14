@@ -70,13 +70,6 @@
      4,
      8
     ]
-   },
-   "l2_fetch_grain": {
-    "declared_by": "the owner, 2026-11-29 (docs/specs/interface/l2-fetch-grain.md): the grain is 32, 64 or 128 bytes, the caller's process-wide opt-in (fsla.set_l2_fetch_grain refuses any other); one context, since no arm reads it",
-    "value": {
-     "hi": 128,
-     "lo": 32
-    }
    }
   },
   "name": "call_narrow_d32"
