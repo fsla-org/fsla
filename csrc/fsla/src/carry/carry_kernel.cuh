@@ -349,7 +349,7 @@ inline constexpr int kDumps = kRings + 1;
 //: RUN-TIME TILE Slots: TENANTS the rings' slots, a ring after a ring, each slot its value lines, routing planes, scales and word;
 //: DECIDED BY the plan's tiles a side (the routing planes a token) and the bytes the fixed tiles leave, which set a slot's size and a ring's depth;
 //: NOT COMPILE TIME BECAUSE the plan is made on the device a call, so a slot's size is known only there
-template <class Bt, int LEVELS, int SHARE, int WINDOW, int STAMP = 0>
+template <class Bt, int LEVELS, int SHARE, int WINDOW, int STAMP>
 using CarrySmem = std::conditional_t<
     (STAMP > 0),
     SmemLayout<Bt, 1, Fixed<Bars, std::uint64_t, kRings * kMostDepth * 3 + 2>,

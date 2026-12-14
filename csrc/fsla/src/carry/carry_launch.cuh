@@ -14,10 +14,10 @@ namespace fsla {
 namespace carry {
 namespace detail {
 
-//: THE BYTES THE LAUNCH RESERVES on the build `Bt`: the card's whole budget, the room the plan lays out
-template <class Bt, int LEVELS, int SHARE, int WINDOW>
+//: The dynamic remainder after this arm's fixed tiles, including cursor storage in stamped arms.
+template <class Bt, int LEVELS, int SHARE, int WINDOW, int STAMP>
 constexpr int reserved_bytes() {
-  return static_cast<int>(CarrySmem<Bt, LEVELS, SHARE, WINDOW>::kBytes);
+  return static_cast<int>(CarrySmem<Bt, LEVELS, SHARE, WINDOW, STAMP>::kBytes);
 }
 
 }  // namespace detail
