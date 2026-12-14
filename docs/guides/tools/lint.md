@@ -119,7 +119,7 @@ tell a real finding from a false one, so a human decides each, and the decision 
 <a id="device-discipline"></a>
 ## The device-discipline lints
 
-`device_discipline.py <lint>` is six source lints over the device files of `csrc/fsla` (every `.cu` and `.cuh`, and every `.h`, `.hpp` or `.cpp` that uses a host/device macro such as `FSLA_CARRY_FN`: `device_files`, [`structure/layout`](../../rules/structure/layout.md#shared-headers); a host-only `.h` is not read; the fixtures `shared_header.h` and `host_only_header.h` plant one of each), each its own ratchet (baseline
+`device_discipline.py <lint>` is six source lints over the device files of `csrc/fsla` (every `.cu` and `.cuh`, and every `.h`, `.hpp` or `.cpp` that uses a host/device macro such as a header's function macro marked `__host__ __device__` under `__CUDACC__`: `device_files`, [`structure/layout`](../../rules/structure/layout.md#shared-headers); a host-only `.h` is not read; the fixtures `shared_header.h` and `host_only_header.h` plant one of each), each its own ratchet (baseline
 `tools/lint/baselines/<lint>.json`, target `//:ratchet_<lint>`), with one fixtures target,
 `//tools/lint:device_discipline_fixtures`, whose planted files are `tools/lint/fixtures/device_discipline/<lint>.cuh` (the must-fire case,
 each planted line asserted) and `<lint>_ok.cuh` (the must-not-fire case). Comments and string literals are text. A kernel's

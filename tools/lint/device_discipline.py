@@ -234,14 +234,14 @@ LINTS: dict[str, Callable[[str, str], list[tuple[int, str]]]] = {
 
 #: a host/device qualifier, the spelling a function both compilations read carries
 _QUALIFIER = re.compile(r"\b__(?:host|device|global)__\b")
-#: a macro that spells the qualifier (`#define FSLA_CARRY_FN __host__ __device__`), by name
+#: a macro that spells the qualifier (a header's `#define` of `__host__ __device__`), by name
 _QUALIFIER_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)\b[^\n]*\b__(?:host|device)__", re.M)
 
 
 def device_files(src: Path = SOURCES) -> list[Path]:
     """THE FILE SET OF EVERY DEVICE LINT (docs/rules/structure/layout.md#shared-headers): each `.cu` and
     `.cuh` under `src`, and each `.h`, `.hpp` or `.cpp` that uses a host/device qualifier, directly or through a macro
-    some file defines as one (`FSLA_CARRY_FN`).
+    some file defines as one.
     A header the host and the device both compile stays a `.h` and marks its functions with the macro, so the lints
     read it; a file with no such mark is host text and no device lint reads it."""
     every = sorted(p for s in SUFFIXES for p in src.rglob(f"*{s}") if "third_party" not in p.parts)
