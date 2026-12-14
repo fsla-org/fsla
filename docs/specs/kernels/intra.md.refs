@@ -4,7 +4,7 @@
 {"pinned_at": "3e1313206847", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "4db8ad8a3f3ca460", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "936739b517b03747", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
-{"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "6bae8eb2abedba27", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "8f871bf2112bbd8d", "target": "docs/specs/kernels/intra.md#readout"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "4ff4606614bd2994", "target": "fsla/ops/intra.py::intra"}
 {"pinned_at": "07629f523c26", "reviewed": true, "sha256": "", "target": "fsla/ops/prefill.py"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "fsla/ops/readout.py"}

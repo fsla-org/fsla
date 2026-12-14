@@ -164,7 +164,7 @@ constexpr int64_t entries_for(int64_t blocks, int64_t warps, uint32_t cap) {
 //: stamps nothing, and a CTA none of whose warps stamped is refused), and its plain twin's time beside its own, in one unit.
 //: `declare(rec, kernel, warps)` names the kernel's regions, barriers and operations on the record (warpline's `rec.name`, `barrier`,
 //: `operation`; a rendezvous counts the launch's `warps` a CTA); a kernel that stamps its launch edges alone declares nothing. `role(kernel, cta, warp)` is a warp's lane's role
-//: (its work function's, by warp or by CTA; `"warp"` for one role: docs/specs/measurement/stamps.md).
+//: (the kernel's roles, by warp or by CTA; `"warp"` for one role: docs/specs/measurement/stamps.md).
 template <class Declare, class Role>
 inline bool write_record(const warpline::Entry* entries, int64_t launch, const std::string& name,
                          double plain, double recorded, Declare declare, Role role) {

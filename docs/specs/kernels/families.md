@@ -33,8 +33,17 @@ planning launch, the carry and the intra are compiled at the window the matcher 
 | an atom | `csrc/fsla/src/common/atoms/<concern>.cuh`, a body per family where the instruction differs |
 | the architecture | `hardware/parts/device/<family>_<sm>.json` |
 | the contract a family serves | `hardware/kernels/<op>/descriptors/<family>_*.json` |
-| a kernel's work function | `measure/floors/<family>/` |
 | a kernel's implementation spec, a family's guides | `docs/specs/kernels/<kernel>/<family>.md`, `docs/guides/<family>/` |
+
+<a id="the-implementation-spec"></a>AN IMPLEMENTATION SPEC (`docs/specs/kernels/<kernel>/<family>.md`) holds the family's design --
+its roles and what each warp does, the pipeline's stages and barriers, the tiling, the registers and shared memory, the
+architecture features it rests on -- and <a id="the-irreducible-work"></a>THE IRREDUCIBLE WORK, a section of its own: on each of
+the kernel's cells, the work the semantics require of any implementation, as numbers, each with its derivation in a line or
+two -- the HBM bytes that must move (each operand read once, each output written once, the state's pages the cell reads and
+writes), the tensor-core flops (the contractions the semantics define, at their shapes) and the reductions the semantics
+require (their count and width). It is no model of the design and no code: the kernel's floor is its instruction stream's,
+what a run of the compiled kernel executed priced by warpline at the card ([floors](../../guides/floors.md#how-a-run-becomes-a-floor)),
+and the irreducible work is what that stream's counts are read against.
 
 <a id="adding-a-family"></a>A FAMILY IS ADDED by: its device part (`hardware/parts/device/<family>_<sm>.json`, its facts
 warpline's, which puts its architecture in `BUILT_ARCHS`, `bazel run //:flags_update`, and the gate's `--//bazel:cuda_archs`
@@ -46,3 +55,6 @@ descriptors it serves. No other family's files move ([implementing a kernel](../
 
 Blake (2026-12-13): "blackwell should be structured in such a way that its in like blackwell/ and in the future we can extend to
 more architectures"; on the layout `<kernel>/<arch>/`, the kernels staying as interfaces: approved ("lgtm").
+
+Blake (2026-12-13), on a kernel's floor: "I think we may want to drop the analytical floor thing entirely. Like the modeled
+floor that computes stuff in python. It's far better achieved by our actual floor from the instruction stream."

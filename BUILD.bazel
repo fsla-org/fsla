@@ -131,7 +131,6 @@ filegroup(
     ],
     visibility = [
         "//measure:__pkg__",
-        "//measure/floors:__pkg__",
     ],
 )
 

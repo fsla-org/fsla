@@ -50,8 +50,8 @@ unacceptable devloop. We need to stop until we know what the hell is going in"; 
 
 ## A miss
 
-A component's theory -- what the form must do to its counts and why -- is written as its work function's line before the build,
-and the measurement is read against it. A miss is explained by a measurement that ISOLATES the mechanism (a line, a
+A component's theory -- what the form must do to its counts and why -- is written as its stated line before the build
+([components](components.md#stating-a-component)), and the measurement is read against it. A miss is explained by a measurement that ISOLATES the mechanism (a line, a
 counter, a life range, a variant that removes one thing) before anything is reverted; "it did not work" is no
 explanation. A form that loses stays open until a mechanism-level explanation closes it.
 

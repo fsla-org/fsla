@@ -23,8 +23,8 @@ updates the state's plane in place. No family's implementation is built.
 The step is measured and priced on DECODE CELLS, a cell kind of their own in fsla-devtools' registry (`decode.json`):
 one step's input -- the token's routing at a stated density on each level-side (`dense`, or `k<n>` live digits), its
 depth, its write heads and the `G` read heads a write head, its value width -- and the state it steps from (`fresh`, the
-empty state, or `carried`, a drawn one). An implementation's work function prices a decode cell
-(`measure/floors/<family>/`, [work function](work-function.md)), and its
+empty state, or `carried`, a drawn one). An implementation's spec states each decode cell's irreducible work
+([families](families.md#the-irreducible-work)), and its
 timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
 `measure/cells/decode.py`), and its `:time` and `:floor`, declared next to it when it is rebuilt, are on
 `decode-alt-k4-256x256-carried-h4-s7106`. A layer cell's decoded token is the layer's (`layer_decode`), not the step's.

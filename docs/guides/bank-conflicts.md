@@ -31,9 +31,9 @@ written): on an asynchronous copy the count is the global lines the copy touches
    cost and the pads it forces.
 3. A PAD SITS WHERE A REAL ELEMENT WOULD: a free residue's row for a gather, a dummy row aligned to that residue for an
    add -- never a spare word that may share a bank with real traffic.
-4. WAVEFRONTS ARE STATED LIKE INSTRUCTIONS: the work function has a `wavefronts` line, the design's bytes over 128 a wavefront
-   plus what the counter is known to add, read beside the profiled run's measured count. It is the floor of a card whose
-   shared memory binds.
+4. WAVEFRONTS ARE STATED LIKE INSTRUCTIONS: a component's stated line has a `wavefronts` count, the design's bytes over 128 a
+   wavefront plus what the counter is known to add, read beside the profiled run's measured count. It is the floor of a card
+   whose shared memory binds.
 5. CONFLICTS ARE PRICED ACROSS DENSITIES: a data-dependent conflict rate moves with the distribution.
 6. A store whose places the data picks stands only where Blake accepts it, its spec stating its table and cost.
 

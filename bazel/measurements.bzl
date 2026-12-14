@@ -3,17 +3,18 @@ symbolic macro names its targets under its own name, and its internal targets ar
 BUILD file): `kernel_time` makes `:time`, the iterative run and the canonical time, ONE devtools timing session (`device_session`, `split_store`)
 over the kernel's timing entries on its cells, printed by `bazel build`, stored once by `:time.store`, which requires the kernel's own
 `:check.passed`, its needs `TIME_NEEDS`, and `:time.<cell>` each cell's own record of it; `:lines`, the library's line listing and its SASS, a person's reading of the kernel's code, is warpline's
-`warpline_listing`; `kernel_inspect` makes `:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection;
-`kernel_run_floor` `:run_floor`, the time against what its launch executed; `kernel_sanitize` `:sanitize`, the kernel's compute-sanitizer lane
-(fsla-devtools' `device_sanitize`, which reads each tool's whole report, run by a person when the kernel's stage completes and never part of a
-suite a commit runs); and `:floor` and `:floor.<cell>`, the gate on each cell's time, are `kernel_floor` (bazel/floor.bzl). The first cell
-keeps the unsuffixed names. A kernel with no sanitizer test declares its exemption in its `kernel_obligations`."""
+`warpline_listing`; `kernel_inspect` makes `:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection,
+and beside them each cell's counters session, the instruction stream the floor prices; `kernel_sanitize` `:sanitize`, the kernel's
+compute-sanitizer lane (fsla-devtools' `device_sanitize`, which reads each tool's whole report, run by a person when the kernel's stage
+completes and never part of a suite a commit runs); and `:floor` and `:floor.<cell>`, each cell's time against the floor of what its launch
+executed, are `kernel_floor` (bazel/floor.bzl). The first cell keeps the unsuffixed names. A kernel with no sanitizer test declares its
+exemption in its `kernel_obligations`."""
 
 load("@fsla_env//:flags.bzl", "VENV")
-load("@warpline//:defs.bzl", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
+load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "FACTOR", "cell_target", "cell_time", "checked_cells")
+load("//bazel:floor.bzl", "CARD", "cell_target", "checked_cells")
 
 #: what a kernel's timing needs: the built architecture and the device to itself
 TIME_NEEDS = ["sm_%s" % BUILT_ARCHS[0], "gpu_exclusive"]
@@ -39,9 +40,6 @@ SANITIZE_DATA = ["//:library", "//:tree", "//csrc/fsla:plan_tool", "@warpline//:
 #: the lane's tests run beside a torch process under the tools' instrumentation, which holds far more than a worker slot's share
 #: (an estimate: the lane's first run on a device reads its peak)
 SANITIZE_MEMORY_GB = 4
-
-#: the name of a kernel's inspection (`kernel_inspect`), whose cells' counters sessions its run floors read
-INSPECT = "inspect"
 
 #: the clock reader each kernel's timing session names (devtools' `device_session` `clock`)
 CLOCK = "//measure:clock"
@@ -133,7 +131,8 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
             **common
         )
 
-        #: THE PER-INSTRUCTION COUNTERS, a short session of their own and no part of the overlap: the kernel's regions table
+        #: THE PER-INSTRUCTION COUNTERS, a short session of their own and no part of the overlap: the kernel's regions table and
+        #: the instruction stream its floor prices (`kernel_floor`, bazel/floor.bzl)
         warpline_session(
             name = session + ".counters",
             visibility = visibility,
@@ -143,7 +142,7 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
             library = LIBRARY,
             needs = INSPECT_NEEDS + locked,
             profile = [COUNTERS],
-            #: the run's floor: what the launch executed, priced at the card's best rates (warpline's, in the run manifest)
+            #: the floor of what the launch executed, each stream at the card's best rates (warpline's, in the run manifest)
             rates = CARD,
             reps = counter_reps,
             #: the kernel's regions are the `@region` markers of the sources its line info names: warpline finds them
@@ -206,7 +205,8 @@ kernel_inspect = macro(
     series) and `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's
     timeline). One box serves the three (their affinity key). Beside them, and no part of the overlap, `inspect.counters`: the unstamped
     arm's per-instruction counters grouped into the kernel's regions (the `//: @region NAME` markers in its sources, which warpline finds
-    from the binary's line info: no regions file), a few reps. ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's):
+    from the binary's line info: no regions file) and priced at the card (`CARD`), a few reps: the instruction stream the kernel's
+    `:floor` judges its time against (`kernel_floor`, bazel/floor.bzl). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's):
     a stamped session's entry asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor
     states: docs/specs/measurement/stamps.md), never for another binary.""",
     implementation = _kernel_inspect_impl,
@@ -218,41 +218,6 @@ kernel_inspect = macro(
         "reps": attr.int(default = 30, configurable = False, doc = "the call's repetitions in each session the overlap stacks (the sampled and the stamped ones)"),
         "counter_reps": attr.int(default = 3, configurable = False, doc = "the call's repetitions in `inspect.counters`, the per-instruction counters' own short session"),
         "detail": attr.bool(configurable = False, doc = "the kernel has a detail stamp level (a phase's steps, its climb's): `inspect.detail_bare`, its arm at detail outside the profiler, the L2 flushed, is made beside the three"),
-    },
-)
-
-def _kernel_run_floor_impl(name, visibility, cells, owed):
-    for cell in checked_cells(name, cells):
-        _cell_run_floor(cell_target(name, cells, cell), visibility, cell, cell_target(INSPECT, cells, cell), owed)
-
-    #: the first cell's suffixed name, the unsuffixed test's
-    native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
-
-def _cell_run_floor(name, visibility, cell, inspect, owed):
-    #: THE RUN'S FLOOR: the kernel's time against what its launch executed at the card's best rates (`inspect.counters`' priced
-    #: run), within the project's factor -- nothing stalled, where `:floor` says the design's budget is met; owed with it
-    warpline_run_floor_test(
-        name = name,
-        visibility = visibility,
-        tier = "integration",
-        size = "medium",
-        factor = FACTOR,
-        owed = owed or None,
-        rates = CARD,
-        run = ":%s.counters" % inspect,
-        tags = ["lane", "manual"],
-        time = cell_time(cell),
-    )
-
-kernel_run_floor = macro(
-    doc = """`:run_floor` and `:run_floor.<cell>`, a test a cell (`:run_floor` the first's, `:run_floor.<first cell>` an alias of it): the
-    kernel's time on the cell (its record of the `:time` session, `:time.<cell>`) against what its launch executed at the card's best rates
-    (the cell's counters session, `:inspect.counters` or `:inspect.<cell>.counters`, priced), within the project's factor; `owed`: why the
-    kernel is known to be over its bound.""",
-    implementation = _kernel_run_floor_impl,
-    attrs = {
-        "cells": attr.string_list(mandatory = True, configurable = False, doc = "the cells `:inspect` runs on, in its order"),
-        "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound"),
     },
 )
 

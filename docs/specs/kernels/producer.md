@@ -20,7 +20,7 @@ same call (`fsla.ops.produce.produce_prefill`, `produce_decode`) is the fp64 ref
 
 <a id="solve-method"></a>THE SOLVE'S METHOD is a free axis -- Newton, Halley, bisection, a sorted or bracketed hybrid, packed
 half precision -- chosen by measured speed and held to the producer's accuracy against the fp64 oracle; it has its own
-floor, its instruction count from the design over the issue rate. <a id="decode-grid"></a>At decode's small write-head counts
+floor, its compiled solve's instruction stream at the card's issue rate. <a id="decode-grid"></a>At decode's small write-head counts
 the producer's grid underfills the card, and that is accepted; a split of its reduction is opened only by a decode
 measurement showing the producer binding the step.
 

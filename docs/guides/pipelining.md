@@ -26,9 +26,8 @@ structure that puts it there.
 - Work moved across a rendezvous is priced on the critical path first: reordering around a barrier cannot shorten
   warps that all do the same work.
 
-A kernel's `:inspect` shows this from its stamped runs: a measured phase whose binding stream has no declared work and no
-declared overlap is idle time the work function must explain, declared serial with its reason or named as a miss
-([floors](floors.md#a-kernels-measurements)).
+A kernel's `:inspect` shows this from its stamped runs: a measured phase that leaves the floor's binding stream idle is time
+the design must explain, a serial phase with its reason or named as a miss ([floors](floors.md#a-kernels-measurements)).
 
 ## Two stages in flight
 

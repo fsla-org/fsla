@@ -64,7 +64,6 @@ def test_a_floor_pointer_is_a_kernels_floor_next_to_it(monkeypatch, tmp_path):
     assert coverage.measured("//csrc/fsla/src/fam:floor", "floor")  # the package's (kernel_floor)
     assert not coverage.measured("//csrc/fsla/src/fam:bound", "floor")
     assert not coverage.measured("//csrc/fsla/src/common:floor", "floor")    # a package that declares no measurements
-    assert not coverage.measured("//measure/floors:fam_floor", "floor")
     assert coverage._check("k", "floor", "//csrc/fsla/src/fam:floor", "at") == []
     assert coverage._check("k", "floor", "//csrc/fsla/src/common:floor", "at") != []
 

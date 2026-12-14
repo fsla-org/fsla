@@ -8,7 +8,7 @@ guide: docs/guides/components.md
 ---
 FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
-A stub has the real signature, shared-memory tenants and edges and does the cheapest correct-shaped thing. A component is implemented in its DAG form from its first line, its graph and its registers worked out before code and kept in its implementation guide or its code ([process](process.md#the-dag-first)); its spec states roles, edges and contracts, not the schedule. A design verdict is never drawn from a build whose components are not at their floors.
+A stub has the real signature, shared-memory tenants and edges and does the cheapest correct-shaped thing. A component is implemented in its DAG form from its first line, its graph and its registers worked out before code and kept in its implementation guide or its code ([process](process.md#the-dag-first)); its spec states roles, edges and contracts, not the schedule. A component's floor is its region's in the kernel's instruction stream: what its instructions executed, at the card's best rates, its counts read against the work the component must do. A design verdict is never drawn from a build whose components are not at their floors.
 
 ## Good
 

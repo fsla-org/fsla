@@ -12,7 +12,7 @@
 {"pinned_at": "9cac9351068c", "reviewed": true, "sha256": "1579aa96821db2e9", "target": "docs/guides/build-graph.md#committed-files"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "2b1e1740808529fc", "target": "docs/guides/census.md#the-readers-fail-where-they-must"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/measurement.md"}
-{"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "b5bd37741e8c4784", "target": "docs/guides/measurement.md#the-data"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "2489387b5354c716", "target": "docs/guides/measurement.md#the-data"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "965c89cfed0f", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/lint.md"}
@@ -24,7 +24,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "fd690360b278", "reviewed": true, "sha256": "8d1fdc9a850a0ebe", "target": "docs/specs/kernels/carry.md#oracle-rule"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "3dd92b029f034b71", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "0485ed78370b781a", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "51f7acfb2d34c7cf", "target": "fsla/__init__.py::naive_fsla"}
 {"pinned_at": "aaaca1144dfa", "reviewed": true, "sha256": "", "target": "fsla/engine/tests/test_facts_rules.py"}
 {"pinned_at": "4e1aa3dc842f", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
