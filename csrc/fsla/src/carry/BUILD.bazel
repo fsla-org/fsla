@@ -66,6 +66,11 @@ kernel_checks(
             "One slab publishes nine TMEM octets with a rolling prefetch. State export reads mass and two four-octet groups for independent encoding.",
             where = {"share": [64]},
         ),
+        allow(
+            "branch_around_access",
+            3,
+            "The two partial channel tails guard the last pair to stay inside the row. One scalar mass add belongs only to the first slice and the live row owner.",
+        ),
         allow("clock_read", 6, "two launch marks and two phase stamps per warp", where = {"stamp": [1]}),
     ],
     sources = [":sources", "//csrc/fsla/src/carry/blackwell:sources"],
