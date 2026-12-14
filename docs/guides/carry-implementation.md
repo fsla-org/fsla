@@ -39,11 +39,12 @@ box tile, window end and number of 16-token steps. Each warp sets up its block t
 A row gives the offsets of the batch and other routing lines for the warp's rows of one block.
 The warp keeps its ring base, edges, slot size, header offset and scale offset across slots.
 
-THE BLOCK'S TOKENS' FACTORS, formed once a (slot, block) by the warp's lanes, tokens l and l + 32 in lane l -- their
-scales, token-major, one load per token, and a byte a token a level the warp's rows share --
-and put in the warp's table ([expansion](#expansion)); a step's loads -- its rows' bytes on the batch level, ONE BATCH LOAD the
-warp ([batch loads](../rules/kernels/batch-loads.md)), and its four tokens' factors, one load --; its products and packed words;
-the fused step issued ([den](#den)); the block's stage closed (a step left open across the blocks' branches or the
+For each slot and block, lane `l` forms the factors of tokens `2l` and `2l + 1`. The two tokens' scales
+fit one load at depths one and two, and two loads otherwise. Each lane packs its two factors into one word
+and stores it in the warp's table. After a warp synchronization, each step uses one transposed matrix load
+for the batch bytes and one 64-bit load for its four bf16 factors ([batch loads](../rules/kernels/batch-loads.md)).
+The packed products form the step's register operand. With this operand,
+the warpgroup issues the fused step ([den](#den)) and closes the block's stage (a step left open across the blocks' branches or the
 slots' loop is one the assembler serializes); the slot released behind its last step. A step past the slot's tokens is not
 issued. Two steps of a block are in flight, their operand words two buffers; nothing of the next slot is staged ahead: its
 loads' registers are not the fold's to hold at its line. A short step is padded on the coefficient side, a zero byte, never by
@@ -76,11 +77,9 @@ tokens. Readout pairs 0/1 and 2/3 across digits and broadcasts the appropriate h
 
 A token's factor, for a warp's rows of a block, is its scales'
 product times the digits' unit times its bytes on the levels the warp's rows share -- two multiplied as integers (under 2^16, so
-`2^23 +` them is one float's bits) and taken by one fused multiply-add, a third multiplied in as a float. THE FACTORS ARE FORMED
-ONCE A (SLOT, BLOCK) AND PASS THROUGH SHARED MEMORY: lane l forms the factors of tokens l and l + 32, so the warp's 32 lanes form the slot's 64
-in one pass, and stores them in its warp's table in the order a step's thread loads its four in one load. A factor is no
-coefficient. A thread whose rows are no leaf of its tile loads its factors from a table of zeros, so its words are zeros with no
-mask and no branch. A reader's factor is the digits' unit times its bytes on the levels other than its tile's batch level, the reader
+`2^23 +` them is one float's bits) and taken by one fused multiply-add, a third multiplied in as a float. Each fold warp stores the bf16 factors of adjacent tokens in pairs.
+The two pairs for the same step column, eight tokens apart, occupy adjacent words. A thread whose rows
+are outside its tile loads both words from the table of zeros. A reader's factor is the digits' unit times its bytes on the levels other than its tile's batch level, the reader
 factor left out ([scales](../specs/kernels/carry-readout.md#scales)). This is the arithmetic the oracle's rule counts
 ([oracle's rule](../specs/kernels/carry.md#oracle-rule)): a change to it re-derives the rule.
 
@@ -120,7 +119,7 @@ slots per ring that fit, capped at sixteen (`kMostDepth`).
 | the readout's places | the first readout warp at setup | all four readout warps | 136 run offsets of 2 bytes, 64 tile entries of 8 bytes, shape, ring, output and call facts, 864 bytes total |
 | the readers' factors | a readout warp | the same warp | four combinations of 16 fp32 factors per warp, 1,024 bytes total |
 | the rings' tables | each ring's supply warp | the same warp | one padded warp of 32 rows per fold ring and 64 rows for readout |
-| the folds' factors | a fold warp | the same warp | a table a fold warp, its slot's 64 tokens' factors in fp32 ([expansion](#expansion)), and a table of zeros: 2,304 bytes |
+| the folds' factors | a fold warp | the same warp | eight tables of 64 bf16 factors and one zero table ([expansion](#expansion)), 1,152 bytes total |
 | the folds' blocks | a fold warp, once a call | the same warp | a table a fold warp, a 16-byte row a block of its accumulators ([fold](#fold-slot)): 1,024 bytes |
 | the folds' leaves | a fold warp, at its head | the same warp, at its entry and its exit | a table a fold warp, a block's first leaf and each lane's two rows' leaves, so nothing of them is held across the slots ([registers](registers.md)): 288 bytes a warp, 2,304 |
 | the den's ones | the entry | both folds | one shared 16-row tile, 2,048 bytes at share 64 or 1,024 bytes at share 32 |

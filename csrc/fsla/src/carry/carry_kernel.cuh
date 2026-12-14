@@ -217,7 +217,7 @@ struct alignas(128) TokenList {
 
 //: THE FOLDS' FACTORS (docs/specs/kernels/carry.md#expansion-form): a table a fold warp, and a table of zeros no warp writes
 inline constexpr int kFactorTables = 2 * kGroupWarps + 1, kZeroFactors = 2 * kGroupWarps;
-inline constexpr int kTableBytes = kSlotTokens * 4;
+inline constexpr int kTableBytes = kSlotTokens * 2;
 
 //: THE FOLDS' BLOCKS' TABLES (docs/specs/kernels/carry.md#fold-graph): a table a fold warp, a row a block of its accumulators
 struct alignas(16) BlockRow {
@@ -356,7 +356,7 @@ using CarrySmem = std::conditional_t<
                Fixed<Tables, TableRow, kTableRows>,
                Fixed<Lists, TokenList<WINDOW>, kRings>,
                Fixed<Image, std::uint16_t, (kImageBytes<SHARE> + 2 * kImageGuard<SHARE>) / 2>,
-               Fixed<Factors, float, kFactorTables * kSlotTokens>,
+               Fixed<Factors, std::uint32_t, kFactorTables * kSlotTokens / 2>,
                Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>,
                Fixed<Places, ImagePlaces, 2 * kGroupWarps>,
                Fixed<Leaves, FoldLeaves, 2 * kGroupWarps>, Fixed<Steps, ReadPlaces, kReadGroups>,
@@ -367,7 +367,7 @@ using CarrySmem = std::conditional_t<
                Fixed<Tables, TableRow, kTableRows>,
                Fixed<Lists, TokenList<WINDOW>, kRings>,
                Fixed<Image, std::uint16_t, (kImageBytes<SHARE> + 2 * kImageGuard<SHARE>) / 2>,
-               Fixed<Factors, float, kFactorTables * kSlotTokens>,
+               Fixed<Factors, std::uint32_t, kFactorTables * kSlotTokens / 2>,
                Fixed<Blocks, BlockRow, 2 * kGroupWarps * kMostBlocks>,
                Fixed<Places, ImagePlaces, 2 * kGroupWarps>,
                Fixed<Leaves, FoldLeaves, 2 * kGroupWarps>, Fixed<Steps, ReadPlaces, kReadGroups>,
@@ -1828,24 +1828,22 @@ inline constexpr float kWhole = 8388608.0f;
 //: FIXED by the byte permute's selector: the low byte one of a word's four (add its place), the bytes above it 2^23's (`kWholeBits`) upper three
 inline constexpr std::uint32_t kByteUnderWhole = 0x3214u;
 
-//: A SLOT'S SCALES LOADED ONCE A SLOT, lane `l` tokens `l` and `l + 32` (bank-conflict-free), overlapped with the slot's word and block
-//: row loads and shared across every block of the slot
+//: Each lane takes an adjacent pair of tokens. Load both tokens' scales
+//: together when they fit one vector, then reuse the two products across blocks.
 template <int LEVELS>
 __device__ __forceinline__ void load_slot_scales(SmemAddr scales, float unit, float (&scaled)[2]) {
   if constexpr (LEVELS == 1) {
-    const float s0 = ops::load_shared_f32(scales);
-    const float s1 = ops::load_shared_f32(scales + static_cast<SmemAddr>(kLanes * 4));
-    scaled[0] = s0 * unit;
-    scaled[1] = s1 * unit;
+    const auto w = ops::load_shared_u64(scales);
+    scaled[0] = __uint_as_float(w.x) * unit;
+    scaled[1] = __uint_as_float(w.y) * unit;
   } else if constexpr (LEVELS == 2) {
-    const uint2 w0 = ops::load_shared_u64(scales);
-    const uint2 w1 = ops::load_shared_u64(scales + static_cast<SmemAddr>(kLanes * 8));
-    scaled[0] = (__uint_as_float(w0.x) * __uint_as_float(w0.y)) * unit;
-    scaled[1] = (__uint_as_float(w1.x) * __uint_as_float(w1.y)) * unit;
+    const auto w = ops::load_shared_v4(scales);
+    scaled[0] = (__uint_as_float(w.x) * __uint_as_float(w.y)) * unit;
+    scaled[1] = (__uint_as_float(w.z) * __uint_as_float(w.w)) * unit;
   } else {
     uint4 w[2];
     static_for<2>([&](auto t) {
-      w[t] = ops::load_shared_v4(scales + static_cast<SmemAddr>(decltype(t)::value * kLanes * 16));
+      w[t] = ops::load_shared_v4(scales + static_cast<SmemAddr>(decltype(t)::value * 16));
     });
     static_for<2>([&](auto t) {
       const float three =
@@ -1856,7 +1854,7 @@ __device__ __forceinline__ void load_slot_scales(SmemAddr scales, float unit, fl
   }
 }
 
-//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/specs/kernels/carry.md#expansion-form), lane `l` tokens `l` and `l + 32`
+//: A SLOT'S TOKENS' FACTORS FOR A WARP'S ROWS OF A BLOCK (docs/specs/kernels/carry.md#expansion-form), lane `l` tokens `2l` and `2l + 1`
 template <int LEVELS>
 __device__ __forceinline__ void token_factors(SmemAddr put,
                                               const SmemAddr (&rest)[LEVELS > 1 ? LEVELS - 1 : 1],
@@ -1864,7 +1862,7 @@ __device__ __forceinline__ void token_factors(SmemAddr put,
   std::uint32_t b0[2] = {1u, 1u}, b1[2] = {1u, 1u}, b2[2] = {0u, 0u};
   if constexpr (LEVELS > 1) {
     static_for<2>([&](auto t) {
-      constexpr SmemAddr kAt = decltype(t)::value * kLanes * kLineBytes;
+      constexpr SmemAddr kAt = decltype(t)::value * kLineBytes;
       b0[t] = ops::load_shared_u8(rest[0] + kAt);
       if constexpr (LEVELS > 2) b1[t] = ops::load_shared_u8(rest[1] + kAt);
       if constexpr (LEVELS > 3) b2[t] = ops::load_shared_u8(rest[2] + kAt);
@@ -1882,8 +1880,8 @@ __device__ __forceinline__ void token_factors(SmemAddr put,
     }
     factor[kT] = f;
   });
-  ops::store_shared_f32(put, factor[0]);
-  ops::store_shared_f32(put + static_cast<SmemAddr>(kLanes * 4), factor[1]);
+  ops::store_shared_u32(put, ops::pack_bf16x2(factor[0], factor[1]));
+  ops::warp_sync();
 }
 
 //: A FOLD WARP'S BLOCKS' TABLE, written once a call, a lane a block (docs/specs/kernels/carry.md#fold-graph): a level's line's place in a slot
@@ -1974,14 +1972,14 @@ template <int SHARE, int K>
 __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE> + kDenFloats],
                                            std::uint32_t (&operand)[2][4], std::uint64_t values,
                                            SmemAddr lines, SmemAddr factors,
-                                           int steps, uint2 bytes, uint4 loaded) {
+                                           int steps, uint2 bytes, uint2 loaded) {
   [[maybe_unused]] uint2 next_bytes{};
-  [[maybe_unused]] uint4 next_loaded{};
+  [[maybe_unused]] uint2 next_loaded{};
   if constexpr (K + 1 < kSlotTokens / kStepTokens) {
     next_bytes = ops::load_matrix_x2_transposed(
         lines + static_cast<SmemAddr>((K + 1) * kStepTokens * kLineBytes));
     next_loaded =
-        ops::load_shared_v4(factors + static_cast<SmemAddr>((K + 1) * kStepTokens * 4));
+        ops::load_shared_u64(factors + static_cast<SmemAddr>((K + 1) * kStepTokens * 2));
     ops::stage_apart(bytes, next_bytes);
     ops::stage_apart(loaded, next_loaded);
   }
@@ -1994,9 +1992,7 @@ __device__ __forceinline__ void fold_block(float (&value)[kBlockFloats<SHARE> + 
     constexpr int kP = decltype(pair)::value;
     const std::uint32_t b = kP == 0 ? bytes.x : bytes.y;
     const auto residues = ops::high_digit_residues(b);
-    const float fa = __uint_as_float(kP == 0 ? loaded.x : loaded.z);
-    const float fb = __uint_as_float(kP == 0 ? loaded.y : loaded.w);
-    const auto scale = ops::pack_bf16x2(fa, fb);
+    const auto scale = kP == 0 ? loaded.x : loaded.y;
     word[2 * kP] = ops::mul_bf16x2(ops::digit_pair<0x4240u>(b, residues), scale);
     word[2 * kP + 1] = ops::mul_bf16x2(ops::digit_pair<0x4341u>(b, residues), scale);
   });
@@ -2134,8 +2130,8 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
       static_cast<unsigned>(row_place(call_word::warp(call), static_cast<int>(s_lane >> 2),
                                       call_word::shift(call)))
       < static_cast<unsigned>(call_word::rows(call));
-  const std::uint32_t factor_idx =
-      (s_lane & 16u) | ((s_lane & 6u) << 1) | ((s_lane & 8u) >> 2) | (s_lane & 1u);
+  //: A K step consumes pairs q and q + 4 together, q = lane mod 4.
+  const auto factor_idx = (s_lane & 24u) | ((s_lane & 3u) << 1) | ((s_lane & 4u) >> 2);
   const SmemAddr factor_table =
       factors
       + static_cast<SmemAddr>((call_word::fold(call) * kGroupWarps + call_word::warp(call))
@@ -2143,9 +2139,9 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
   const SmemAddr put = factor_table + static_cast<SmemAddr>(factor_idx * 4u);
   const SmemAddr mine =
       (leaf ? factor_table : factors + static_cast<SmemAddr>(kZeroFactors * kTableBytes))
-      + static_cast<SmemAddr>((s_lane & 3u) * 16u);
+      + static_cast<SmemAddr>((s_lane & 3u) * 8u);
   const std::uint32_t row_at = (s_lane & 15u) * static_cast<std::uint32_t>(kLineBytes);
-  const std::uint32_t tokens_at = s_lane * static_cast<std::uint32_t>(kLineBytes);
+  const std::uint32_t tokens_at = 2u * s_lane * static_cast<std::uint32_t>(kLineBytes);
   Place place{ops::warp_uniform(0), ops::warp_uniform(0)};
 
 #pragma unroll 1
@@ -2184,7 +2180,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
           slot + static_cast<SmemAddr>(f_offs & 0xFFFFu) + slot_word::kAt);
       const SmemAddr scales = slot
                               + static_cast<SmemAddr>((f_offs >> 16)
-                                                      + s_lane * static_cast<std::uint32_t>(kScaleStride<LEVELS>));
+                                                      + 2u * s_lane * static_cast<std::uint32_t>(kScaleStride<LEVELS>));
       float scaled[2];
       load_slot_scales<LEVELS>(scales, a.unit, scaled);
       using Rows = ops::RowsForm<SHARE>;
@@ -2213,7 +2209,7 @@ __device__ __forceinline__ void fold_steps(const Args& a, const FoldFacts<LEVELS
           const SmemAddr lines = slot + row.w + static_cast<SmemAddr>(row_at);
           const uint2 bytes0 = ops::load_matrix_x2_transposed(lines);
           token_factors<LEVELS>(put, rest, scaled);
-          const uint4 loaded0 = ops::load_shared_v4(mine);
+          const uint2 loaded0 = ops::load_shared_u64(mine);
           step<STAMP>(stamps, sites::kF2, stamped);
           if constexpr (STAMP > 0) {
             stamps.park(Smem::template get<StampSlots>() + ops::uniform_warp<kThreads / kLanes>());
