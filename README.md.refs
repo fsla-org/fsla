@@ -2,8 +2,10 @@
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "LICENSE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "NOTICE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "9f96106ba388eedb", "target": "README.md#citation"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "5c63c307ba093492", "target": "README.md#supported-configurations"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "bazel"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "csrc/fsla"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/arch_runtime.cu"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "docs"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "docs/README.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/bringup.md"}
@@ -13,9 +15,16 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/measurement.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/setup.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/testing.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/rules/build/one-arm-per-unit.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/rules/interface/seam-refuses.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/checklist.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/process.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/specs/build/closed-world.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/masks.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "0b664acb48f01d4d", "target": "docs/specs/kernels/families.md#adding-a-family"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/support.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/targets.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/semantics/recurrence.md"}
@@ -28,4 +37,5 @@
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "measure"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "tests"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "tools"}
+{"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "tools/build_record.py"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "tools/supported.py"}
