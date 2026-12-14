@@ -9,6 +9,7 @@
 
 #include "carry/blackwell/address.cuh"
 #include "carry/blackwell/expand.cuh"
+#include "carry/blackwell/issue.cuh"
 #include "carry/blackwell/list.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
@@ -137,6 +138,27 @@ bool fragments() {
     }
   } while (std::next_permutation(side.order, side.order + 4));
   return true;
+}
+
+bool tensor_steps() {
+  for (unsigned span = 16; span <= 1024; span *= 2) {
+    for (unsigned row = 0; row < 1024; row += span) {
+      const auto d = bw::FoldBurst::disabled(row, span);
+      const unsigned mask[] = {d.x, d.y, d.z, d.w};
+      const unsigned m = span >= 128 ? 128 : 64;
+      for (unsigned r = 0; r < m; ++r) {
+        const unsigned first = row / m * m;
+        const auto lane = bw::Tensor<64>::lane((first + r) % 128);
+        const bool disabled = mask[lane / 32] & (1u << (lane % 32));
+        if (disabled != (first + r < row || first + r >= row + span)) return false;
+      }
+    }
+  }
+  using B = fsla::ops::MatrixDescriptor;
+  constexpr auto read = B::mn<0>(123, 73, 8).value;
+  constexpr auto fold = B::mn<128>(6400, 512, 64).value;
+  return (read >> 32) == 0x4008 && (read & 0xffffffffu) == 0x49007b
+         && (fold >> 32) == 0x40004040 && (fold & 0xffffffffu) == 0x2001900;
 }
 
 bool bank_turns() {
@@ -408,7 +430,7 @@ bool probabilities() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
-    if (!fragments() || !bank_turns()) return 8;
+    if (!fragments() || !bank_turns() || !tensor_steps()) return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)

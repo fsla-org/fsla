@@ -1,11 +1,12 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Window handoffs with one end record per active stream and stub tensor bursts.
+// Window handoffs with one end record per active stream and independent tensor bursts.
 // See docs/guides/blackwell/carry.md for the lifetime of each reservation.
 #pragma once
 
 #include "carry/blackwell/expand.cuh"
 #include "carry/blackwell/handoff.cuh"
+#include "carry/blackwell/issue.cuh"
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/state.cuh"
 #include "carry/blackwell/supply.cuh"
@@ -109,13 +110,15 @@ struct Pipeline {
   }
 
   //: @region issue
-  __device__ void issue(unsigned fold_span, unsigned read_span) const {
+  template <class Scheduler>
+  __device__ void issue(const Scheduler& tensor) const {
     Turn<1> image{};
     Header head{};
     Writers sources{};
     FoldStage fold_stage{};
     ReadStages stages{};
-    unsigned fk = 0, rk = 0;
+    FoldBurst fold{};
+    ReadBurst read{};
     Bank bank{};
     bool prefer_read = false;
 
@@ -132,35 +135,43 @@ struct Pipeline {
         auto& output = edges.output[bank.index()];
         const auto writer = sources.turn();
         auto& input = slot(sources.stream, writer);
-        const bool can_fold =
-            sources.pending && fold_stage.ready(f.ready) && writer.ready(input.values_ready);
-        const bool can_read =
-            pending && read_stage.ready(r.ready) && bank.available(output.released);
-        if (can_read && (prefer_read || !can_fold)) {
-          ops::mbar_arrive(ops::smem_addr(&r.released));
+        const bool begin = fold.k == 0 && fold.block == 0;
+        const bool can_fold = sources.pending && fold_stage.ready(f.ready)
+                              && (!begin || writer.ready(input.values_ready));
+        const bool can_read = pending && (prefer_read || !can_fold) && read_stage.ready(r.ready)
+                              && (read.k != 0 || bank.available(output.released));
+        if (can_read) {
+          ops::after_tensor_handoff();
+          if (read.k == 0) {
+            const auto& reader = slot(kReader, head);
+            read.first = reader.tile;
+            pending = reader.count != 0;
+          }
+          if (pending) tensor.read(read, read_stage.index(), bank.index());
+          ops::commit_tensor(ops::smem_addr(&r.released));
           read_stage.advance();
           stages.save(bank, read_stage);
-          pending = slot(kReader, head).count != 0;
-          if (!pending || ++rk == (read_span >> 4)) {
-            rk = 0;
+          if (!pending || ++read.k == tensor.runs) {
+            read.k = 0;
             head.advance();
-            ops::mbar_arrive(ops::smem_addr(&output.ready));
+            ops::commit_tensor(ops::smem_addr(&output.ready));
             bank.advance();
           }
           prefer_read = false;
         } else if (can_fold) {
-          ops::mbar_arrive(ops::smem_addr(&f.released));
+          ops::after_tensor_handoff();
+          if (begin) fold.open(input, tensor.span, tensor.payload);
+          if (fold.units) tensor.fold(fold, fold_stage.index());
+          ops::commit_tensor(ops::smem_addr(&f.released));
           fold_stage.advance();
-          const unsigned steps = Queue::units(input.count) * max(1u, fold_span >> 7);
-          if (++fk >= steps) {
-            fk = 0;
-            sources.advance(input.count == 0);
-            ops::mbar_arrive(ops::smem_addr(&input.released));
+          if (!fold.units || fold.advance(tensor.slabs)) {
+            sources.advance(!fold.units);
+            ops::commit_tensor(ops::smem_addr(&input.released));
           }
           prefer_read = true;
         }
       }
-      ops::mbar_arrive(ops::smem_addr(&edges.image.released));
+      ops::commit_tensor(ops::smem_addr(&edges.image.released));
       image.advance();
     }
   }

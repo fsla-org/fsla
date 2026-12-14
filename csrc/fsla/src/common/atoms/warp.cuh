@@ -12,6 +12,14 @@
 namespace fsla {
 namespace ops {
 
+//: Elect one thread of a converged warp for a sequence of single-thread tensor instructions.
+__device__ __forceinline__ bool elect_issuer() {
+  unsigned leader;
+  asm volatile("{ .reg .pred p; elect.sync _|p, 0xffffffff; selp.u32 %0, 1, 0, p; }"
+               : "=r"(leader));
+  return leader != 0;
+}
+
 //: THE n-TH SET BIT of a word (n from 0), branch free -- see docs/guides/atoms.md
 __device__ __forceinline__ int nth_set_bit(uint32_t w, int n) {
   int pos = 0;

@@ -27,7 +27,8 @@ template <int kCc, int Levels, int Share, int Window, int Stamp>
 __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
-  using Tiles = typename Storage<Bt, Levels, Share>::Tiles;
+  using S = Storage<Bt, Levels, Share>;
+  using Tiles = typename S::Tiles;
   constexpr int kColumns = Tensor<Share>::kCapacity;
 
   //: @region entry
@@ -47,6 +48,11 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   init_handoffs(edges, slots, thread);
   ops::async_fence();
   ops::dependency_wait();
+  if (thread < S::kValueBytes / 4) {
+    const auto ones = S::payload(S::ones(args.record->rings));
+    ops::store_shared_u32(ones + 4 * thread, 0x3f803f80u);
+    ops::async_fence();
+  }
   const int writers = 1 + (args.record->rings.writer_units[1] != 0);
   const int windows = 1 + (args.tokens - 1) / Window;
   ops::rendezvous();
@@ -55,14 +61,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   const Pipeline pipeline{edges, slots, windows, writers, lane};
   if (warp < kGroupWarps) {
     if (warp == kIssuer) {
-      if (lane == 0) {
-        unsigned fold = 1, read = 1;
-        static_for<Levels>([&](auto i) {
-          fold *= args.record->fold.extent[i];
-          read *= args.record->read.extent[i];
-        });
-        pipeline.issue(fold, read);
-      }
+      if (ops::elect_issuer())
+        pipeline.issue(Issue<Bt, Levels, Share>::open(args, edges.tensor_base));
     } else {
       //: @region supply
       if (warp >= kReader) {
