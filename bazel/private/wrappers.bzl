@@ -8,7 +8,7 @@ load(
     _checkout_test = "checkout_test",
     _committed_file = "committed_file",
     _comparison = "comparison",
-    _device_lane = "device_lane",
+    _device_sanitize = "device_sanitize",
     _device_session = "device_session",
     _diff_side = "diff_side",
     _graph_only_test = "graph_only_test",
@@ -308,48 +308,23 @@ comparison = macro(
     attrs = {"tier": _TIER, "size": _SIZE, "venv": None},
 )
 
-def _device_sanitize_impl(name, visibility, tests, exceptions, tool_names, tool_options, size, tags, **kwargs):
-    pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json")
-    cmd = ["python3", "-m", "fsla_devtools.sanitize", "--sanitizer", "{compute-sanitizer}", "--pin", "{%s}" % pin.name]
-    for test in tests:
-        cmd += ["--test", test]
-    for tool in tool_names or []:
-        cmd += ["--tool", tool]
-    if exceptions:
-        cmd += ["--exceptions", exceptions]
-    if tool_options:
-        cmd += ["--tool-options", json.encode(tool_options)]
-    given = _given(kwargs)
-    _device_lane(
+def _device_sanitize_impl(name, visibility, tags, **kwargs):
+    _device_sanitize(
         name = name,
         visibility = visibility,
         venv = VENV,
-        cmd = cmd,
-        timeout = "eternal",
-        size = size or "enormous",
-        tools = {Label("@cuda_tools//:compute_sanitizer"): "compute-sanitizer", pin: pin.name},
+        sanitizer = Label("@cuda_tools//:compute_sanitizer"),
+        pin = Label("@fsla_devtools//pins:cuda_toolkit_pin.json"),
         tags = _tagged(["unit"], tags),
-        **(_TIER_TOOLKIT | _DEVICE | given)
+        **(_TIER_TOOLKIT | _DEVICE | _given(kwargs))
     )
 
 device_sanitize = macro(
-    doc = """A kernel's sanitizer lane: the pinned toolkit's own compute-sanitizer over each of `tests` (pytest node ids, each a test
-    of the kernel) under each tool, by `fsla_devtools.sanitize`, which reads the whole report and holds the binary to the toolkit
-    pin's version text; `exceptions` the kernel's declared exceptions as JSON text. A device lane (`manual`, tagged `lane`), run by a
-    person when the kernel's stage completes: never part of a suite a commit runs.""",
+    doc = """A kernel's sanitizer lane (fsla-devtools' `device_sanitize`) on this workspace's environment: the pinned toolkit's own
+    compute-sanitizer and its pin, the toolkit and the JIT's headers a device tier has, tagged `unit`.""",
     implementation = _device_sanitize_impl,
-    inherit_attrs = _device_lane,
-    attrs = {
-        "tests": attr.string_list(mandatory = True, configurable = False, doc = "pytest node ids, each a test of the kernel"),
-        "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions, as JSON text"),
-        "tool_names": attr.string_list(configurable = False, doc = "the tools to run; none: memcheck, synccheck and initcheck"),
-        "tool_options": attr.string_list_dict(configurable = False, doc = "for a tool, the options passed to compute-sanitizer for that tool's run alone, as given"),
-        "size": attr.string(default = "enormous", values = ["small", "medium", "large", "enormous"], configurable = False),
-        "timeout": None,
-        "cmd": None,
-        "tools": None,
-        "venv": None,
-    },
+    inherit_attrs = _device_sanitize,
+    attrs = {"sanitizer": None, "pin": None, "venv": None},
 )
 
 def _package_hermetic_test_impl(name, visibility, **kwargs):
