@@ -23,7 +23,7 @@ struct Arguments {
   const std::uint8_t* density;
   Mask masks[plan::kCarryMaxGroup + 1][plan::kCarryMaxLevels];
   int widths[plan::kCarryMaxLevels], order[plan::kCarryMaxLevels];
-  int group, channels, heads, tokens;
+  int group, channels;
   int slots[(plan::kCarryMaxGroup + 1) * plan::kCarryMaxLevels];
   int planes;
   std::int64_t largest_plane_words;

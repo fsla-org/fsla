@@ -14,6 +14,7 @@
 
 namespace fsla::carry_plan::blackwell {
 
+//: @region ranges
 struct Strip {
   static constexpr int kVector = sizeof(uint4) / sizeof(std::uint32_t);
   static constexpr int kHalf = ops::kBallotLanes * kVector;

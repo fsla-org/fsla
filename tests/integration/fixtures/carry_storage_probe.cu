@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the Blackwell placement functions on the host, with a distinct label per physical element.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
 #include "carry/blackwell/storage.cuh"
+#include "carry_plan/blackwell/geometry.cuh"
 
 namespace bw = fsla::carry::blackwell;
 using Build = fsla::arch::BuildTag<fsla::arch::Build{fsla::arch::kBuiltCc[0]}>;
@@ -69,6 +71,31 @@ bool image() {
   return true;
 }
 
+bool allocation_matches(const fsla::plan::CarryLayout& layout, int capacity, int w, int r, int suppliers) {
+  const auto result = layout.partition(capacity, w, r, suppliers);
+  const int width[] = {layout.writer_bytes(w), layout.writer_bytes(w), layout.reader_bytes(r)};
+  int left = capacity - layout.fixed_bytes();
+  int batch = 4;
+  while (batch && 2 * (batch * suppliers * width[0] + 4 * width[2]) > left) batch /= 2;
+  if (result.writer_batch != batch * 16) return false;
+  if (!batch) return true;
+  const int size[] = {batch, suppliers == 2 ? batch : 0, 4};
+  int units[] = {batch * 2, size[1] * 2, 8};
+  for (int i = 0; i < 3; ++i) left -= width[i] * units[i];
+  while (true) {
+    int take = -1;
+    for (int i = 0; i < 3; ++i) {
+      if (units[i] == 16 * size[i] || left < width[i]) continue;
+      if (take < 0 || units[i] * size[take] < units[take] * size[i]) take = i;
+    }
+    if (take < 0) break;
+    ++units[take];
+    left -= width[take];
+  }
+  return result.writer_units[0] == units[0] && result.writer_units[1] == units[1]
+         && result.reader_units == units[2] && result.remaining_bytes == left;
+}
+
 template <int Depth, int Share>
 bool payload() {
   using S = bw::Storage<Build, Depth, Share>;
@@ -77,6 +104,9 @@ bool payload() {
   for (int w = Depth; w <= Depth + 15; ++w)
     for (int r = Depth; r <= Depth + 15; ++r)
       for (int suppliers : {1, 2}) {
+        for (int cap = S::kLayout.fixed_bytes(); cap <= S::kCapacity; cap += 509)
+          if (!allocation_matches(S::kLayout, cap, w, r, suppliers)) return false;
+        if (!allocation_matches(S::kLayout, S::kCapacity, w, r, suppliers)) return false;
         const auto rings = S::kLayout.partition(S::kCapacity, w, r, suppliers);
         if (rings.writer_batch < 16 || rings.reader_units < 8) return false;
         const int units[] = {rings.writer_units[0], rings.writer_units[1], rings.reader_units};
@@ -112,7 +142,31 @@ bool check() {
 
 }  // namespace
 
-int main() {
+bool probabilities() {
+  using Table = fsla::carry_plan::blackwell::Probability;
+  Table table{};
+  for (int i = 1; i <= 256; ++i) {
+    table.fill(0, i);
+    for (int power = 0; power < Table::kPowers; ++power) {
+      const auto expected = 1 - std::pow(1 - i / 256., 1 << power);
+      if (std::abs(table.visits<1>(0, power) - expected) > 1.e-6) return false;
+    }
+  }
+  for (int slot = 0; slot < Table::kRows; ++slot) {
+    table.fill(slot, slot + 1);
+    if (table.visits<1>(slot, 0) != (slot + 1) / 256.f) return false;
+  }
+  for (int p = 0; p < Table::kPowers; ++p) {
+    unsigned banks = 0;
+    for (int lane = 0; lane < 32; ++lane)
+      banks |= 1u << ((lane * Table::kPowers + p) % 32);
+    if (banks != ~0u) return false;
+  }
+  return true;
+}
+
+int main(int argc, char**) {
+  if (argc == 2) return probabilities() ? 0 : 3;
   if (!check<32>()) return 1;
   if (!check<64>()) return 2;
   std::puts("verified both shares");

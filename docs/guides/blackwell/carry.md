@@ -43,6 +43,36 @@ indices. For a non-aliased output the minimum work is e word loads, e−1 binary
 Measure launch to publication separately from publication to exit, with one mark per warp at either edge
 and one phase stamp at each of geometry, rendezvous and range writing.
 
+### Instruction targets for geometry selection
+
+The first warp assigns eight lanes to each possible growth axis in storage order, innermost first.
+Within each group a lane owns a prefix with log volume 4 through 10. The spare lane and any longer
+prefixes duplicate the final volume. A three-round butterfly finds each side's minimum independently.
+A ballot on equality chooses the first lane, so an equal score retains the smaller tile. The full warp
+then chooses the largest nonnegative benefit, with the first matching group breaking ties. Evaluate the
+seed once and repeat at most six growth rounds. Keep the winning visits as the next round's baseline.
+
+Transpose the density data once. The 32 lanes own the eight readers by four levels, with the first four
+lanes also staging writer data. Issue the density loads before building the traversal keys. For each
+head and level store q at each of the nine powers of two in a named shared tile. Use a nine-word row
+stride. Concurrent row writes at one power visit distinct banks. When scoring, each instruction reads
+one row, so equal addresses broadcast and different powers occupy distinct banks. The warp rendezvous
+precedes any read of another lane's data. This costs at most 1,296 bytes a CTA.
+
+Pack log extents as bytes. Each side needs one PRMT to visit levels in density order, one subtraction
+and clamp per level to spend the prefix, and one PRMT to restore declared order. For each head issue D
+independent shared loads per candidate, then D−1 multiplies. Cancel the common product of aligned widths
+from all scores. Keep the reciprocal prefix volume exact by a power-of-two scale. Budget two packed
+permutations per side, three packed shapes, the running scores and visits, and up to two sets of four
+probabilities during head accumulation. Inspect the register peak of this warp against the residency
+of the entire planner. A higher peak affects all 128 threads even though one warp selects.
+
+Ring assignment in equal-depth order repeats one writer unit per active writer and 64 divided by the
+maximum fold batch in reader units. Skip complete rounds using an integer affordability vote across
+the warp. Try remaining writer units in stream order, then reader units, then any smaller writer units
+that still fit. Cap each stream at its header capacity. Compare the result with single-unit assignment
+for both writer counts, including partial rounds where the cheaper stream can advance alone.
+
 ### Instruction targets for range writing
 
 Use one mask plane per grid Y coordinate. All CTAs reach publication, including a CTA that owns no mask.

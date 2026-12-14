@@ -41,6 +41,10 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("csrc_build_stamp() -> int");
   m.def("sm_clock_ghz(int spin_cycles=20000000) -> float");
 
+  m.def(
+      "carry_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, int[] widths, "
+      "int readers, int writers, int tokens, int channels, int[] descriptor) -> ()");
+
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_call_facts(str kernel) -> str");
@@ -60,6 +64,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("device_card", TORCH_BOX(&device_card_op));
+  m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_call_facts", TORCH_BOX(&fsla::plan::fsla_call_facts));
   m.impl("fsla_descriptor", TORCH_BOX(&fsla::plan::fsla_descriptor));

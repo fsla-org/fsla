@@ -56,7 +56,12 @@ void print_descriptor(const Named& device_facts, const Named& call_facts, const 
   if constexpr (std::is_same_v<K, Prefill>) {
     if (serving == fsla::plan::family::Carry::name
         || serving == fsla::plan::family::CarryPlan::name) {
-      const auto arm = fsla::plan::carry_arm(call.descriptor);
+      const auto shape = fsla::plan::carry_call(call.descriptor);
+      if (!shape.arm.levels) refuse("stored_level order must be a permutation");
+      const auto arm = shape.arm;
+      std::printf("box: volume=%d slices=%d blocks_per_writer=%lld inner=%d\n", shape.volume(),
+                  shape.slices(), static_cast<long long>(shape.blocks_per_writer()),
+                  shape.order[0]);
       std::printf("arm: levels=%d share=%d window=%d stamp=%d\n", arm.levels, arm.share, arm.window,
                   arm.stamp);
     }

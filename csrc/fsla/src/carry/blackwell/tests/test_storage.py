@@ -11,3 +11,10 @@ def test_round_trip_of_state_image_and_ring_placements():
     run = subprocess.run([str(probe)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "verified both shares"
+
+
+def test_round_trip_of_planner_probabilities():
+    """All nine lookup columns, all density bytes and distinct banks for all 32 publishing lanes."""
+    probe = Path(__file__).resolve().parents[6] / "tests" / "carry_storage_probe"
+    run = subprocess.run([str(probe), "--probabilities"], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr

@@ -1,0 +1,234 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// One warp scores all legal prefixes across the possible box doublings (docs/guides/blackwell/carry.md).
+#pragma once
+
+#include <cuda_runtime.h>
+
+#include <cstdint>
+
+#include "carry_plan/blackwell/launch.cuh"
+#include "common/atoms/barrier.cuh"
+#include "common/atoms/math.cuh"
+#include "common/atoms/warp.cuh"
+#include "common/smem_layout.cuh"
+#include "common/static_for.cuh"
+
+namespace fsla::carry_plan::blackwell {
+
+using Shape = std::uint32_t;
+
+//: FIXED by the four levels sharing a warp of 32 lanes
+inline constexpr int kPrefixes = ops::kBallotLanes / plan::kCarryMaxLevels;
+//: FIXED by the initial 16-digit batch line
+inline constexpr int kSeedBits = 4;
+
+__host__ __device__ constexpr int exponent(Shape shape, int level) {
+  return (shape >> (8 * level)) & 255;
+}
+
+//: @region geometry
+struct AccessOrder {
+  Shape forward, inverse;
+
+  template <int Depth>
+  __device__ __forceinline__ Shape prefix(Shape box, int bits) const {
+    const Shape ordered = ops::prmt(box, 0, forward);
+    Shape tile = 0;
+    static_for<Depth>([&](auto i) {
+      const int used = min(bits, exponent(ordered, i));
+      tile |= used << (8 * i);
+      bits -= used;
+    });
+    constexpr Shape valid = ~Shape{0} >> (8 * (plan::kCarryMaxLevels - Depth));
+    return ops::prmt(tile, 0, inverse) & valid;
+  }
+
+  __host__ __device__ constexpr int level(int rank) const { return (forward >> (rank * 4)) & 15; }
+};
+
+//: Distinct priorities include the storage position so rank is a permutation even on ties.
+template <int Depth>
+__device__ __forceinline__ AccessOrder rank_levels(int sum, int level, int lane) {
+  const int key = ops::lane_broadcast(sum, level) * plan::kCarryMaxLevels - lane;
+  int rank = 0;
+  static_for<Depth>([&](auto i) { rank += ops::lane_broadcast(key, i) > key; });
+  const Shape order = ops::lane_sum(lane < Depth ? level << (4 * rank) : 0);
+  const Shape inverse = ops::lane_sum(lane < Depth ? rank << (4 * level) : 0);
+  return {order, inverse};
+}
+
+struct Probability {
+  //: FIXED by aligned digit widths through 256 and their powers starting at one
+  static constexpr int kPowers = 9;
+  static constexpr int kRows = (plan::kCarryMaxGroup + 1) * plan::kCarryMaxLevels;
+  static constexpr int kWriter = plan::kCarryMaxGroup * plan::kCarryMaxLevels;
+
+  float q[kRows][kPowers];
+
+  __host__ __device__ __forceinline__ void fill(int index, int numerator) {
+    float p = numerator * (1.0f / 256);
+    q[index][0] = p;
+#pragma unroll
+    for (int i = 1; i < kPowers; ++i) {
+      p *= 2.0f - p;
+      q[index][i] = p;
+    }
+  }
+
+  template <int Depth>
+  __host__ __device__ __forceinline__ float visits(int start, Shape tile) const {
+    float value = 1;
+    static_for<Depth>([&](auto level) { value *= q[start + level][exponent(tile, level)]; });
+    return value;
+  }
+};
+
+struct ProbabilityTile;
+
+struct Selection {
+  float visits;
+  Shape tile;
+
+  __device__ __forceinline__ Selection from(int source) const {
+    return {ops::lane_broadcast(visits, source), ops::lane_broadcast(tile, source)};
+  }
+};
+
+struct Work {
+  Selection fold, read;
+};
+
+struct Reuse {
+  int writer, reader, slices;
+
+  __device__ __forceinline__ float score(float visits, int volume, int cost) const {
+    return visits * (cost + 2 * slices * volume);
+  }
+
+  __device__ __forceinline__ float gain(const Work& prev, const Work& next) const {
+    return writer * fmaxf(0.0f, prev.fold.visits - next.fold.visits)
+           + reader * fmaxf(0.0f, prev.read.visits - next.read.visits);
+  }
+
+  __device__ __forceinline__ plan::CarryRings rings(plan::CarryLayout layout, int capacity,
+                                                    int fold, int read, int writers,
+                                                    int lane) const {
+    static_assert(plan::CarryLayout::kMaxUnits * plan::CarryLayout::kHeaders
+                  <= 2 * ops::kBallotLanes);
+    return layout.partition(capacity, fold, read, writers, ops::WarpQuotient{lane});
+  }
+};
+
+__device__ __forceinline__ int cheapest(float score, int base) {
+  float best = score;
+#pragma unroll
+  for (int step = 1; step < kPrefixes; step *= 2) best = fminf(best, ops::lane_xor(best, step));
+  const auto matches = ops::lane_ballot(score == best);
+  return base + ops::lowest_set_raw(matches >> base);
+}
+
+template <int Depth, class Policy>
+struct Candidates {
+  const Probability& table;
+  AccessOrder fold, read;
+  Policy policy;
+  int group, lane;
+
+  __device__ __forceinline__ Work evaluate(Shape box, int log_volume) const {
+    const int base = lane & -kPrefixes;
+    const int bits = min(log_volume, kSeedBits + lane - base);
+    const auto f = fold.prefix<Depth>(box, bits);
+    const auto r = read.prefix<Depth>(box, bits);
+    const float inv = __uint_as_float((127 - bits) << 23);
+    const float writers = table.visits<Depth>(Probability::kWriter, f) * inv;
+    float readers = table.visits<Depth>(0, r);
+#pragma unroll 1
+    for (int head = 1; head < group; ++head)
+      readers += table.visits<Depth>(head * plan::kCarryMaxLevels, r);
+    readers *= inv;
+    const int wi = cheapest(policy.score(writers, 1 << bits, policy.writer), base);
+    const int ri = cheapest(policy.score(readers, 1 << bits, policy.reader), base);
+    return {Selection{writers, f}.from(wi), Selection{readers, r}.from(ri)};
+  }
+};
+
+template <int Depth>
+__device__ __forceinline__ int line_count(Shape tile) {
+  int lines = 0;
+  static_for<Depth>([&](auto i) { lines += max(1, (1 << exponent(tile, i)) >> kSeedBits); });
+  return lines;
+}
+
+template <int Depth, int Share, class Bt, class Policy = Reuse>
+__device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
+  using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
+  auto& table = *Tiles::template get<ProbabilityTile>();
+  constexpr plan::CarryLayout layout{Depth, Share};
+  constexpr int kLevels = plan::kCarryMaxLevels;
+
+  const int row = lane / kLevels, level = lane % kLevels;
+  const int group = args.group;
+  const bool reader = row < group && level < Depth;
+  const bool writer = lane < Depth;
+  const int read_byte = reader ? args.density[row * Depth + level] : 0;
+  const int write_byte = writer ? args.density[group * Depth + level] : 0;
+  const int r = reader ? (args.masks[row][level].words ? read_byte + 1 : 256) : 0;
+  const int w = args.masks[group][level].words ? write_byte + 1 : 256;
+  if (reader) table.fill(lane, r);
+  if (writer) table.fill(Probability::kWriter + level, w);
+  constexpr int kLanes = ops::kBallotLanes;
+  int sum = r;
+#pragma unroll
+  for (int step = kLevels; step < kLanes; step *= 2) sum += ops::lane_xor(sum, step);
+
+  const int axis = lane / kPrefixes;
+  const int storage = args.order[level % Depth];
+  const auto fold = rank_levels<Depth>(w, storage, lane);
+  const auto read = rank_levels<Depth>(sum, storage, lane);
+  const Policy policy{2 * args.channels, 4 * (args.channels + 1), layout.slices(args.channels)};
+  const Candidates<Depth, Policy> choices{table, fold, read, policy, group, lane};
+
+  Shape box = (kSeedBits << (8 * fold.level(0))) | (kSeedBits << (8 * read.level(0)));
+  const int grow = args.order[axis % Depth];
+  const int limit = ops::last_set(args.widths[grow]);
+  const int total = ops::lane_sum(writer ? ops::last_set(args.widths[level]) : 0);
+  const int target = layout.volume_bits(total);
+  int bits = fold.level(0) == read.level(0) ? kSeedBits : 2 * kSeedBits;
+  ops::warp_sync();
+  auto best = choices.evaluate(box, bits);
+#pragma unroll 1
+  for (; ops::lane_any(bits < target); ++bits) {
+    const bool legal = axis < Depth && exponent(box, grow) < limit;
+    const Shape next = box + (static_cast<Shape>(legal) << (8 * grow));
+    const auto candidate = choices.evaluate(next, bits + 1);
+    const int gain = legal ? __float_as_int(policy.gain(best, candidate)) : -1;
+    const int most = ops::lane_max(gain);
+    const int winner = ops::lowest_set_raw(ops::lane_ballot(gain == most));
+    box = ops::lane_broadcast(next, winner);
+    best = {candidate.fold.from(winner), candidate.read.from(winner)};
+  }
+
+  const int f = line_count<Depth>(best.fold.tile);
+  const int t = line_count<Depth>(best.read.tile);
+  const auto rings = policy.rings(layout, Bt::kTraits.caps.smem_per_cta_optin, f, t,
+                                  best.fold.tile == box ? 1 : 2, lane);
+
+  auto& out = *args.record;
+  if (writer) {
+    out.box[level] = 1 << exponent(box, level);
+    out.fold.order[level] = fold.level(level);
+    out.read.order[level] = read.level(level);
+    out.fold.extent[level] = 1 << exponent(best.fold.tile, level);
+    out.read.extent[level] = 1 << exponent(best.read.tile, level);
+  }
+  if (lane == 0) {
+    out.fold.lines = f;
+    out.read.lines = t;
+    out.rings = rings;
+  }
+  if (reader) out.range_base[row][level] = args.masks[row][level].digit_base;
+  if (writer) out.range_base[group][level] = args.masks[group][level].digit_base;
+}
+
+}  // namespace fsla::carry_plan::blackwell

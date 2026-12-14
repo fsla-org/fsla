@@ -1,0 +1,44 @@
+"""The planning launch's host contract and device record."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.py"]))
+
+_DATA = [
+    "//fsla/ops:_ext",
+    "//fsla/ops:carry_plan",
+    "//fsla/ops:descriptor",
+    "//fsla/ops:produce",
+    "//fsla/routing:core",
+    "//fsla/routing:decay",
+    "//fsla/routing:masks",
+    "//fsla/routing:producer",
+    "//fsla/routing:projection",
+    "//fsla/routing:side_gain",
+    "//fsla:init",
+    "//fsla:layer",
+    "//:pyproject.toml",
+    "//tests:conftest.py",
+    "//tests/oracle:tolerances.py",
+]
+
+cpu_test(
+    name = "test_carry_plan",
+    data = _DATA,
+)
+
+device_test(
+    name = "test_carry_plan_device",
+    file = "test_carry_plan",
+    data = _DATA + ["//:library"],
+    timeout = "short",
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

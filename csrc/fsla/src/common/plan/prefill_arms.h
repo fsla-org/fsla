@@ -66,4 +66,47 @@ constexpr CarryReach carry_reach(const prefill::Facts& d) {
 
 constexpr CarryArm carry_arm(const prefill::Facts& d) { return carry_reach(d).one(); }
 
+struct CarryCall {
+  CarryArm arm;
+  int channels, tokens, readers, total_bits;
+  int widths[CarryLayout::kMaxLevels], order[CarryLayout::kMaxLevels];
+
+  constexpr int volume() const {
+    return 1 << CarryLayout{arm.levels, arm.share}.volume_bits(total_bits);
+  }
+
+  constexpr int slices() const { return CarryLayout{arm.levels, arm.share}.slices(channels); }
+
+  constexpr std::int64_t blocks_per_writer() const {
+    return (std::int64_t{1} << total_bits) / volume() * slices();
+  }
+};
+
+//: A point descriptor has one stored permutation, reversed here for innermost-first traversal.
+constexpr CarryCall carry_call(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  const auto arm = carry_arm(d);
+  const Interval widths[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
+                             R::width_bits_4(d)};
+  const Interval order[] = {R::stored_level_1(d), R::stored_level_2(d), R::stored_level_3(d),
+                            R::stored_level_4(d)};
+  CarryCall call{arm,
+                 static_cast<int>(R::d_v(d).lo),
+                 static_cast<int>(R::tokens(d).lo),
+                 static_cast<int>(R::batch_heads(d).lo),
+                 0,
+                 {},
+                 {}};
+  int used = 0;
+  for (int i = 0; i < arm.levels; ++i) {
+    const int level = static_cast<int>(order[i].lo) - 1;
+    if (level < 0 || level >= arm.levels || (used & (1 << level))) return {};
+    used |= 1 << level;
+    call.order[arm.levels - 1 - i] = level;
+    call.widths[i] = 1 << widths[i].lo;
+    call.total_bits += static_cast<int>(widths[i].lo);
+  }
+  return call;
+}
+
 }  // namespace fsla::plan

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "carry_plan/blackwell/geometry.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "carry_plan/blackwell/ranges.cuh"
 #include "common/atoms/barrier.cuh"
@@ -22,46 +23,14 @@ namespace fsla::carry_plan::blackwell {
 inline constexpr int kThreads = 4 * ops::kBallotLanes;
 inline constexpr std::uint32_t kStampCap = 2 * 2 + 3;
 
-//: Geometry stub. One aligned line on the inner axis and a box filled in storage order.
-template <int Depth, int Share, int Capacity>
-__device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
-  auto& out = *args.record;
-  constexpr plan::CarryLayout layout{Depth, Share};
-  constexpr int kLevels = Depth;
-  constexpr int kSlots = (plan::kCarryMaxGroup + 1) * kLevels;
-  if (lane < Depth) {
-    const int level = args.order[lane];
-    int room = layout.leaves();
-#pragma unroll
-    for (int i = 0; i < kLevels; ++i) {
-      if (i < lane) room = max(1, room >> ops::last_set(args.widths[args.order[i]]));
-    }
-    out.box[level] = min(room, args.widths[level]);
-    out.fold.order[lane] = out.read.order[lane] = level;
-    out.fold.extent[level] = out.read.extent[level] = lane == 0 ? layout.kUnit : 1;
-  }
-  if (lane == 0) {
-    out.fold.lines = out.read.lines = Depth;
-    constexpr auto rings = layout.partition(Capacity, Depth, Depth, 2);
-    out.rings = rings;
-  }
-#pragma unroll
-  for (int i = 0; i < kSlots; i += ops::kBallotLanes) {
-    const int slot = i + lane;
-    const int row = slot / Depth;
-    const int level = slot % Depth;
-    if (row <= args.group) out.range_base[row][level] = args.masks[row][level].digit_base;
-  }
-}
-
 template <int kCc, int Levels, int Share, int Window, int Stamp>
 __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
     const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
-  constexpr int capacity = Bt::kTraits.caps.smem_per_cta_optin;
   const int thread = static_cast<int>(threadIdx.x);
   const auto block = static_cast<std::int64_t>(blockIdx.x);
   const auto blocks = static_cast<std::int64_t>(gridDim.x);
+  //: @region geometry
   ops::dependents_launch();
   warpline::Cursor<kStampCap> stamps;
   if constexpr (Stamp > 0) {
@@ -69,13 +38,15 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
     stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
     stamps.stamp(warpline::id(warpline::kPhaseBegin, 0));
   }
-  if (block == 0 && blockIdx.y == 0 && thread < ops::kBallotLanes)
-    select_geometry<Levels, Share, capacity>(args, thread);
+  const int rank = ops::warp_uniform(thread / ops::kBallotLanes);
+  if (block == 0 && blockIdx.y == 0 && rank == 0) select_geometry<Levels, Share, Bt>(args, thread);
   if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));
+  //: @region publication
   ops::grid_publish();
   if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 2));
+  //: @region ranges
   constexpr int kWarps = kThreads / ops::kBallotLanes;
-  const auto warp = block * kWarps + ops::warp_uniform(thread / ops::kBallotLanes);
+  const auto warp = block * kWarps + rank;
   write_ranges(args, static_cast<int>(blockIdx.y), warp * Strip::kWords,
                blocks * kWarps * Strip::kWords, thread % ops::kBallotLanes);
   if constexpr (Stamp > 0) {

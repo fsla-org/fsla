@@ -2,7 +2,7 @@
 
 How this repository takes a kernel's implementation for an architecture's FAMILY (`blackwell`: sm_100a, the one built). A kernel
 is its contract, its op and its declarations, in `csrc/fsla/src/<kernel>/` and `fsla/ops/<kernel>.py`; its implementation for a
-family is `csrc/fsla/src/<kernel>/<family>/`. The Blackwell planning skeleton builds for inspection. The public ops
+family is `csrc/fsla/src/<kernel>/<family>/`. The planning launch has a Blackwell implementation. The other ops
 refuse calls by name (`fsla.ops._ext.not_built`) while the implementations are incomplete. Where each part lives is
 [`specs/kernels/families.md`](../specs/kernels/families.md#layout); this page is the order to build one in, each step naming the rule
 or spec that governs it. The design is the owner's ([`rules/kernels/process.md`](../rules/kernels/process.md)): an implementation

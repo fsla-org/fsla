@@ -163,7 +163,7 @@ def carry_plan(fx) -> Launch:
     docs/specs/kernels/planning-launch.md), as the carry's call shape hands it -- the batch-heads of each side, the tokens and
     the value width; a shape outside the launch's contract is refused by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry_plan import plan_carry
+    from fsla.ops.carry_plan import plan_carry, plan_workspace, present_masks
     from measure.cells import realize
 
     spec = fx["cell"]
@@ -171,10 +171,14 @@ def carry_plan(fx) -> Launch:
     heads = [routes.batch * routes.heads, routes.batch * routes.write_heads]
     widths = [int(w) for w in routes.aligned_topology.widths]
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
-                                        stamp=stamp_level(fx)))
+                                        stamp=stamp_level(fx)), serving="carry_plan")
+
+    _, _, masked = present_masks(masks)
+    workspace = plan_workspace(widths, masked, heads, routes.tokens, density.device)
 
     def run():
-        return plan_carry(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
+        return plan_carry(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call,
+                          workspace=workspace)
 
     run()
     return Launch(call=run)

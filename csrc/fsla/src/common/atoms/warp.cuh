@@ -151,6 +151,23 @@ __device__ __forceinline__ bool lane_any(bool pred) { return __any_sync(0xFFFFFF
 //: WHETHER EVERY LANE'S PREDICATE HOLDS, one answer for every lane
 __device__ __forceinline__ bool lane_all(bool pred) { return __all_sync(0xFFFFFFFFu, pred); }
 
+//: Nonnegative quotient capped at two rounds of the warp. All lanes supply the same operands.
+struct WarpQuotient {
+  int lane;
+
+  __host__ __device__ __forceinline__ int operator()(int numerator, int denominator) const {
+#ifdef __CUDA_ARCH__
+    const int i = lane + 1;
+    const auto low = lane_ballot(i * denominator <= numerator);
+    const auto high = lane_ballot((i + kBallotLanes) * denominator <= numerator);
+    return bit_count(low) + bit_count(high);
+#else
+    const int result = numerator / denominator;
+    return result < 2 * kBallotLanes ? result : 2 * kBallotLanes;
+#endif
+  }
+};
+
 //: THE SUM, AND THE LARGEST, OF EVERY LANE'S VALUE, one result for every lane (one reduction instruction each, never a shuffle tree)
 __device__ __forceinline__ uint32_t lane_sum(uint32_t x) {
   return __reduce_add_sync(0xFFFFFFFFu, x);

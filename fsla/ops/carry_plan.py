@@ -6,15 +6,14 @@
 uint8 workspace. The carry launches dependent on it (programmatic dependent launch) and reads both
 (:func:`fsla.ops.carry.carry`).
 
-The Blackwell planning skeleton builds for static checks. :func:`plan_carry` refuses calls by name
-(:class:`fsla.ops._ext.KernelNotBuilt`). The host layout sizes :func:`plan_workspace`.
+The host layout sizes :func:`plan_workspace` before the device chooses its geometry.
 :func:`present_masks` is the call's masks as the launch takes them.
 """
 from __future__ import annotations
 
 import torch
 
-from fsla.ops._ext import device_index, extension, not_built
+from fsla.ops._ext import device_index, extension
 from fsla.routing.masks import Masks
 
 __all__ = ["plan_carry", "plan_workspace", "present_masks"]
@@ -25,13 +24,25 @@ LEVELS = 4
 
 
 def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
-               descriptor) -> torch.Tensor:
+               descriptor, *, workspace: torch.Tensor | None = None) -> torch.Tensor:
     """The workspace the planning launch wrote for ``masks``, zeroed when made. ``widths`` are the digits of each of the
     call's levels; ``heads`` is ``(read batch-heads, write batch-heads)``, 1 to 8 read heads a write head; ``tokens`` the
-    call's tokens a head; ``dv`` the arm's channel share. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
+    call's tokens a head; ``dv`` the true value width. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
     (head, level); ``density`` is ``[1 + G, D]``. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the
     prefill's), whose arm the planning launch's matcher picks."""
-    not_built("carry_plan")
+    readers, writers = heads
+    if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
+        raise ValueError("carry_plan requires one mask entry per level and head")
+    if readers != writers * masks.G:
+        raise ValueError("carry_plan mask group disagrees with the read and write batch-heads")
+    tensors, slots, masked = present_masks(masks)
+    if workspace is None:
+        workspace = plan_workspace(widths, masked, heads, tokens, density.device)
+    planes = [mask if mask.is_contiguous() and mask.data_ptr() % 16 == 0
+              else mask.clone(memory_format=torch.contiguous_format) for mask in tensors]
+    extension().carry_plan(workspace, density.contiguous(), planes, slots, list(widths), readers, writers,
+                           tokens, dv, list(descriptor.words))
+    return workspace
 
 
 def present_masks(masks: Masks) -> tuple[list[torch.Tensor], list[int], list[int]]:

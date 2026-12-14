@@ -4,7 +4,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
-load("//bazel:measurements.bzl", "kernel_obligations")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -51,20 +51,50 @@ kernel_checks(
     units = [":units"],
 )
 
+_CELLS = [
+    "carry-alt-k4-256x256-T65536-s6276",
+    "carry-dense-256x256-T65536-s36208",
+    "carry-alt-k4-16x16-T1024-s59245",
+    "carry-alt-k4-16x16x16-T256-s18771",
+]
+
+kernel_time(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    arm = "carry_plan",
+    cells = _CELLS,
+    requires = [":check.passed"],
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "carry_plan",
+    cells = _CELLS,
+    package = package_name(),
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = [
+        "csrc/fsla/src/carry_plan/tests/test_carry_plan.py::test_one_cta_range_and_publication",
+    ],
+)
+
 kernel_obligations(
     kernel = "carry_plan_kernel",
-    oracle = {"owed": "geometry selection is a stub"},
-    sanitizer = {"owed": "no device entry exposes the planning skeleton"},
-    phases = {"owed": "the timing reader needs an executable plan"},
+    oracle = {"owed": "bit-exact range tests cover selected shapes, the registry corner derivation is absent"},
+    sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
+    phases = {"owed": "the stamped timeline needs a device capture"},
     manifest = "//csrc/fsla/src/carry_plan:check",
     stamps = "//:library",
-    time = {"owed": "the planning launch is a skeleton"},
+    time = "//csrc/fsla/src/carry_plan:time",
     stored = {"owed": "no B200 planning sample"},
     floor = {"owed": "no instruction stream recorded"},
-    unit = "csrc/fsla/src/common/tests/test_planner.py",
+    unit = "csrc/fsla/src/carry_plan/tests/test_carry_plan.py",
     integration = {"owed": "the prefill composition needs carry, intra and readout"},
-    first_run = {"owed": "the skeleton has no public entry"},
-    layout = {"exempt": "the deciding warp publishes directly to the global plan record"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/carry/blackwell/tests/test_storage.py::test_round_trip_of_planner_probabilities",
 )
 
 kernel_lint(

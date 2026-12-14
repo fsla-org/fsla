@@ -56,6 +56,16 @@ struct CarryLayout {
 
   FSLA_CARRY_LAYOUT_FN constexpr int leaves() const { return kStateChannels / share; }
 
+  FSLA_CARRY_LAYOUT_FN constexpr int volume_bits(int total) const {
+    int limit = 0;
+    for (int n = leaves(); n > 1; n >>= 1) ++limit;
+    return total < limit ? total : limit;
+  }
+
+  FSLA_CARRY_LAYOUT_FN constexpr int slices(int channels) const {
+    return (channels + share - 1) / share;
+  }
+
   FSLA_CARRY_LAYOUT_FN constexpr int image_bytes() const {
     return leaves() / kUnit * (2 * (share + kDen) + 8) * kUnit;
   }
@@ -82,33 +92,47 @@ struct CarryLayout {
     return fixed_bytes() + kMinDepth * (2 * writer_bytes(lines) + kMaxUnits * reader_bytes(lines));
   }
 
-  //: A fold stream is absent when one tile covers the box. Compare depths in maximum batches
-  //: by cross multiplication so no rounding changes the owner of the final unit.
+  struct Quotient {
+    FSLA_CARRY_LAYOUT_FN constexpr int operator()(int numerator, int denominator) const {
+      return numerator / denominator;
+    }
+  };
+
+  //: Equal-coverage order repeats one unit per writer, then enough reader units to catch up.
+  template <class Fit = Quotient>
   FSLA_CARRY_LAYOUT_FN constexpr CarryRings partition(int capacity, int write_lines, int read_lines,
-                                                      int writers) const {
+                                                      int writers, Fit fit = {}) const {
     const int w = writer_bytes(write_lines);
     const int r = reader_bytes(read_lines);
     const int room = capacity - fixed_bytes();
-    int batch = kMaxUnits;
-    while (batch > 0 && kMinDepth * (writers * batch * w + kMaxUnits * r) > room) {
-      batch /= 2;
-    }
-    if (batch == 0) return {};
-    const int limit[kStreams] = {batch, writers == 2 ? batch : 0, kMaxUnits};
-    int units[kStreams] = {limit[0] * kMinDepth, limit[1] * kMinDepth, limit[2] * kMinDepth};
-    const int width[kStreams] = {w, w, r};
-    int left = room - (units[0] + units[1]) * w - units[2] * r;
-    while (true) {
-      int next = -1;
-      for (int i = 0; i < kStreams; ++i) {
-        if (units[i] == kHeaders * limit[i] || width[i] > left) continue;
-        if (next < 0 || units[i] * limit[next] < units[next] * limit[i]) next = i;
-      }
-      if (next < 0) break;
-      ++units[next];
-      left -= width[next];
-    }
-    return {{units[0], units[1]}, units[2], batch * kUnit, left};
+    const int available = room - kMinDepth * kMaxUnits * r;
+    const int cost = kMinDepth * writers * w;
+    if (available < cost) return {};
+    const int shift = (available >= 2 * cost) + (available >= kMaxUnits * cost);
+    const int batch = 1 << shift;
+    const int step = kMaxUnits >> shift;
+    const int cap = kHeaders * batch;
+    const int round = writers * w + step * r;
+    const int full = fit(room, round);
+    if (full >= cap)
+      return {
+          {cap, writers == 2 ? cap : 0}, kHeaders * kMaxUnits, batch * kUnit, room - cap * round};
+
+    int left = room - full * round;
+    const int first = (left >= w) + (writers == 2 && left >= 2 * w);
+    left -= first * w;
+    const int more = fit(left, r);
+    const int free = kHeaders * kMaxUnits - full * step;
+    const int readers = more < free ? more : free;
+    left -= readers * r;
+    const int extra = first + fit(left, w);
+    const int limit = (cap - full) * writers;
+    const int used = extra < limit ? extra : limit;
+    const int second = writers == 2 ? used >> 1 : 0;
+    return {{full + used - second, writers == 2 ? full + second : 0},
+            full * step + readers,
+            batch * kUnit,
+            left - (used - first) * w};
   }
 };
 

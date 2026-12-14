@@ -85,3 +85,25 @@ def test_generated_carry_arms_cover_the_same_launch_keys():
     for plan in plans:
         assert plan["key"] == ["levels", "share", "window", "stamp"]
         assert sorted(plan["arms"]) == sorted(expected)
+
+
+@pytest.mark.parametrize("dv", [8, 32, 40, 64, 72, 96, 128])
+@pytest.mark.parametrize("bits", [(4,), (8,), (4, 4), (4, 5), (8, 8), (5, 6, 7), (8, 8, 8, 8)])
+def test_box_volume_and_channel_slices_follow_true_width_and_topology(dv, bits):
+    levels = len(bits)
+    widths = ",".join(f"width_bits_{i + 1}={b}" for i, b in enumerate(bits))
+    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,{widths}", "carry_plan")
+    assert run.returncode == 0, run.stderr
+    leaves = 1 << sum(bits)
+    volume = min(leaves, 1024 if dv <= 32 else 512)
+    slices = 1 if dv <= 64 else 2
+    count = leaves // volume * slices
+    assert f"box: volume={volume} slices={slices} blocks_per_writer={count} inner={levels - 1}" in run.stdout
+
+
+def test_storage_order_must_be_a_permutation_and_ties_start_on_the_innermost_axis():
+    call = "levels=2,d_v=64,decay=0,stored_level_1=2"
+    invalid = _plan("prefill", call, "carry_plan")
+    assert invalid.returncode == 1 and "stored_level" in invalid.stderr
+    valid = _plan("prefill", f"{call},stored_level_2=1", "carry_plan")
+    assert valid.returncode == 0 and "inner=0" in valid.stdout
