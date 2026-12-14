@@ -139,7 +139,7 @@ An architecture that is not built refuses to load. Bringing one up is a measurem
 | `fsla/` | the Python package: the oracle, routing, the layer, the state, the engine's plans and graphs |
 | `csrc/fsla/` | the CUDA kernels (decode, the producer, the carry, the intra) and the code they share |
 | `tests/` | `oracle/`, `integration/`, `unit/` |
-| `measure/` | the cells, the timing subjects, the floors and the perf-cell rows |
+| `measure/` | the cells, the timing subjects and the perf-cell rows |
 | `tools/` | the gates, the toolchain pins and the generators (`tools/supported.py` writes this README's support summary and docs/specs/platform/support.md's contract tables) |
 | `bazel/`, `BUILD.bazel`, `MODULE.bazel` | the build graph |
 | `docs/` | the documents: `rules/`, `specs/` and `guides/` ([`docs/README.md`](docs/README.md)) |

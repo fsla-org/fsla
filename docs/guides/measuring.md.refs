@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/building-with-warpline.md"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "a10994fbb0b63c26", "target": "docs/guides/components.md#stating-a-component"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/measurement/comparisons.md"}

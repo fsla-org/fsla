@@ -17,7 +17,7 @@ with the state the sequence enters with, which is what the carry family's oracle
 its layer is built with (`measure.cells.layer`), from which the amplitudes are PRODUCED -- the only way to price the
 producer's own solve or the layer's decoded token. ``kind="decode"`` is a decode cell (`fsla_devtools.cells.decode`): one
 step's routing drawn at a stated density on its write heads and read heads, its values and the state it steps from
-(`measure.cells.decode`), which is what the decode step's work function prices.
+(`measure.cells.decode`), which is what the decode step's timing entries run on.
 
 **EVERYTHING OUTSIDE THE LAUNCH IS BUILT ONCE, HERE.** The bundle and its descriptor:
 all of it happens before the callable is returned, so a timed span wraps the launch and nothing else.

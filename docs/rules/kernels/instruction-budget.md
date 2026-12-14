@@ -1,10 +1,9 @@
 ---
 id: kernels/instruction-budget
-rule: A component's instruction counts are its work function's -- what the floor model prices -- stated there before the component is written and compared with the compiled kernel's counts by region; work is hoisted to the lowest frequency that serves it, and no warp does work another warp also does.
+rule: A component's instruction counts are stated before it is written and compared with the compiled kernel's instruction stream by region, against the irreducible work its kernel's implementation spec states; work is hoisted to the lowest frequency that serves it, and no warp does work another warp also does.
 applies-to:
   - "csrc/fsla/src/**"
-  - "measure/floors/**"
-enforced-by: `:floor` (the `:time` session's output against warpline's floor of the work function, docs/guides/floors.md) and review: the regions of a kernel's `:inspect` (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) read against the work function's counts
+enforced-by: review: the regions of a kernel's counters session (warpline's grouping of its instruction stream, docs/guides/floors.md#a-kernels-measurements) read against the stated counts and the irreducible work
 guide: docs/guides/components.md
 ---
 FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.

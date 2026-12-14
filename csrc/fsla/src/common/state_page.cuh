@@ -1,7 +1,7 @@
 #pragma once
 
 // THE STATE PAGE: an atom of 16 leaves as the MIRRORED RECORD, 16 records then the atom's lo plane, and its one accessor.
-// The geometry is one text for the host and the device (the carry's work function prices a page's bytes by it, plan/carry_work.h);
+// The geometry is one text for the host and the device;
 // the lane's reads and writes are the device's. See docs/specs/state/page.md, docs/specs/state/format.md#value-layout
 
 #include <cstdint>

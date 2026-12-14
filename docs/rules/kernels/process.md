@@ -8,7 +8,7 @@ guide: docs/guides/building-with-warpline.md
 ---
 FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
-Occupancy, warp counts, specialization, tiling and register splits are design picks, stated in the kernel's spec. The hill climb reads each change in the kernel's stamped run against warpline's floor until the floor is reached.
+Occupancy, warp counts, specialization, tiling and register splits are design picks, stated in the kernel's spec. The hill climb reads each change against warpline's floor of the kernel's instruction stream (its time over what it executed) and the stream's counts against the irreducible work its implementation spec states, until both gaps close.
 
 ## Good
 

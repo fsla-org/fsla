@@ -3,8 +3,8 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "80d47d431a70", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "6bae8eb2abedba27", "target": "docs/specs/kernels/intra.md#readout"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/work-function.md"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "8f871bf2112bbd8d", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "fsla/ops/carry.py"}
 {"pinned_at": "57942e4409a1", "reviewed": true, "sha256": "902243d18a3c94e8", "target": "tests/oracle/cells.py::carry_rule_cells"}

@@ -9,9 +9,8 @@ read heads a write head (``G``, every head by one read tuple or by a cycle of th
 declared level order where it states one, and the state the step steps from (`fresh`, the empty state; `carried`, a
 drawn one). `topology` declares the cell's routing in fsla's terms -- a `dense` entry the dense activation (`softmax`,
 which makes no exact zeros), a `k<n>` or `zero` entry an opaque one (which may) -- so the state's level order is the one
-the cell's density gives, the order the step's work function prices (measure/floors/decode_step_work.py `order`); a
-cell that declares its order declares the activations that give it. `steps` builds what each step is handed, `step` a
-one-step cell's.
+the cell's density gives; a cell that declares its order declares the activations that give it. `steps` builds what each
+step is handed, `step` a one-step cell's.
 """
 from __future__ import annotations
 

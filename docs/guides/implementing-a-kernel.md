@@ -14,8 +14,11 @@ The design is a spec of its own, `docs/specs/kernels/<kernel>/<family>.md`, writ
 its front matter is a spec's (the shared documentation rule `documentation/rules-and-specs`, fsla-devtools'), its
 `applies-to` the implementation's directory (`csrc/fsla/src/<kernel>/<family>/**`). Its What is the family's design: the roles
 and what each warp does, the pipeline's stages and barriers, the tiling, the registers and shared memory, the architecture
-features it rests on ([`rules/kernels/architecture-dependencies.md`](../rules/kernels/architecture-dependencies.md)), and the
-work function's form. Its Why is the owner's words alone, quoted with their dates, never the author's reasoning. What holds on
+features it rests on ([`rules/kernels/architecture-dependencies.md`](../rules/kernels/architecture-dependencies.md)), and THE
+IRREDUCIBLE WORK: on each of the kernel's cells, the HBM bytes that must move, the tensor-core flops and the reductions the
+semantics require, as numbers, each with its derivation in a line or two
+([`specs/kernels/families.md`](../specs/kernels/families.md#the-irreducible-work)) -- what the compiled kernel's counts are read
+against in step 8. Its Why is the owner's words alone, quoted with their dates, never the author's reasoning. What holds on
 every family stays in the kernel's own spec, `docs/specs/kernels/<kernel>.md`: what the kernel computes, its operands and outputs,
 its oracle's rule, its stamps' sites -- the carry's ([`specs/kernels/carry.md`](../specs/kernels/carry.md)) is the form. A
 family's guides (how its implementation is written, the hardware facts it rests on) are `docs/guides/<family>/`.
@@ -90,14 +93,20 @@ the corners of every active descriptor (`corner_cells("<op>")` of `tests/oracle/
 
     bazel test //csrc/fsla/src/<kernel>:all --build_tests_only --test_tag_filters=oracle --gpu_work
 
-## 8. The work function, the time and the floor
+## 8. The time and the floor
 
-The kernel's work function is `measure/floors/<family>/`, the design's work as a function of the cell
-([`specs/kernels/work-function.md`](../specs/kernels/work-function.md)); its `kernel_time` times it on its cells and its
-`kernel_floor` holds the time to warpline's floor at the built card (`bazel/floor.bzl`'s `CARD`)
-([`rules/kernels/measurement.md`](../rules/kernels/measurement.md), [`guides/floors.md`](floors.md#a-kernels-measurements)).
+The kernel's `kernel_time` times it on its cells, its `kernel_inspect` runs each cell's counters session (what one launch
+executed, read off the profiler), and its `kernel_floor` holds each cell's time to the floor of that instruction stream at the
+built card (`bazel/floor.bzl`'s `CARD`): every stream it executed at the card's best rate, nothing stalled and every stream
+overlapped ([`rules/kernels/measurement.md`](../rules/kernels/measurement.md),
+[`guides/floors.md`](floors.md#a-kernels-measurements)). Two gaps are watched: THE TIME AGAINST THE INSTRUCTION STREAM'S FLOOR
+(stalls and missed overlap), and THE INSTRUCTION STREAM'S COUNTS AGAINST THE IRREDUCIBLE WORK the implementation spec states
+(HBM bytes over the bytes that must move, MMAs over the flops, the warp instructions a unit of work by class and by region):
+a kernel near its floor that executes far more than its work is bloated, not fast
+([`guides/floors.md`](floors.md#how-a-run-becomes-a-floor)).
 
     bazel build //csrc/fsla/src/<kernel>:time --gpu_work
+    bazel build //csrc/fsla/src/<kernel>:inspect.counters --gpu_work   # the central cell's instruction stream, priced
     bazel test //csrc/fsla/src/<kernel>:floor --gpu_work
 
 ## 9. The obligations

@@ -64,8 +64,7 @@ factor `r` out of `num` and `den` and the readout applies it once; a token with 
 - LAUNCHED PLAINLY, in the stream's order: the intra waits on no grid, so its grid's end does not mark the carry's, and
   the planes are whole only once both are done.
 - Its work is a stream: every byte of `num`, `den` and the read scales in and of `y` out crosses HBM once, its floor HBM's, summed with the planning launch's and the classed launch's of the
-  carry and the intra into the call's (the work functions of the intra, the readout and the prefill were shelved with the
-  deleted kernels; the rebuild writes them beside the new kernels). A per-tile last-finisher division
+  carry and the intra into the call's. A per-tile last-finisher division
   in the intra replaces it only if it shows as a real share of the call.
 
 ## Why

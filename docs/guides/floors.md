@@ -1,27 +1,29 @@
-# Floors: a kernel's work, its time and its bound
+# Floors: a kernel's instruction stream, its time and its bound
 
-How a kernel's floor gate is built (`bazel/floor.bzl`, declared next to the kernel by `bazel/measurements.bzl`). The floor is
-a lower bound and predicts nothing; this tree's part is each kernel's work function and the wiring -- which cell, which card,
-which time, and the line. The pricing and the judging are warpline's (`warpline.floor`, at the commit `MODULE.bazel` pins). The rule is
-[`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
+How a kernel's floor is built (`bazel/floor.bzl`, declared next to the kernel beside its measurements, `bazel/measurements.bzl`).
+The floor is a lower bound and predicts nothing; this tree's part is the wiring -- which cells, which card, which time, which
+run, and the line. The counting, the pricing and the judging are warpline's (`warpline.floor`'s run's floor, at the commit
+`MODULE.bazel` pins). The rule is [`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
 
-## How work becomes a floor
+## <a id="how-a-run-becomes-a-floor"></a>How a run becomes a floor
 
-- A kernel's WORK is declared by phase, each phase the whole launch's work on each stream: HBM bytes read and written,
-  L2 bytes (each SM's own lines, or a table every CTA shares, by its footprint), shared-memory bytes, MMAs of a shape and
-  dtype, and warp instructions by class. The instructions are stated before the component is written, each component's
-  warp instructions a trip by class times its trips on the cell, and read after the build from the shipped SASS
-  (`bazel run @warpline//:cli -- manifest <binary> --text --kernel REGEX`): a kernel's is the table beside its work function
-  (`measure/floors/<family>/`). A kernel's regions (`:inspect`) are read against them
-  ([components](components.md#checking-it)).
-- The card's FACTS are warpline's, in their canonical units: an SM's own streams (tensor, issue, shared) a cycle an SM
-  with no clock, the device's streams (HBM, L2) a nanosecond. A floor is therefore a function of the SM clock, and
-  warpline.floor names the binding stream and the crossover clock where it changes; a stamped run records its effective
-  clock (cycles over nanoseconds) and is compared with the floor at that clock.
-- A PHASE'S FLOOR is the largest of its streams' times, and that stream BINDS it. Phases declared to run at once (an
-  overlap set) take the largest of their summed work on each stream.
-- THE LAUNCH'S FLOOR is the larger of the SMs' own streams' phase floors summed in sequence and each device stream's work
-  over the whole launch. Its stream binds the launch, and the idle check reads its family.
+- THE FLOOR IS THE INSTRUCTION STREAM'S: what one launch of the kernel on the cell executed, read off a profiled run (the cell's
+  counters session) -- its warp instructions by class, its MMAs by shape and dtype, its shared-memory reads and writes, its
+  asynchronous copies' landings, its L2 bytes and, from the profiler's counters, its HBM bytes read and written and the
+  hardware's count of every instruction issued. No model of the design is written: the counts are the compiled kernel's own.
+- EACH STREAM IS PRICED AT THE CARD'S BEST RATE, nothing stalled and every stream overlapped, at the run's SM clock over the SMs
+  its grid occupied; the stream that takes longest BINDS. The card's FACTS are warpline's, in their canonical units: an SM's own
+  streams (tensor, issue, shared) a cycle an SM with no clock, the device's streams (HBM, L2) a nanosecond, so the floor is a
+  function of the SM clock and is priced again at the clock the time ran at. A card whose facts hold no rates is refused by name:
+  warpline prices nothing it has not measured.
+- THE TIME OVER IT IS THE STALL-AND-OVERLAP RATIO: how far the launch is from its own instructions at their best. A ratio near 1
+  says nothing stalls and the streams overlap; it does not say the kernel executes no more than it needs. That is read from the
+  counts themselves, against THE IRREDUCIBLE WORK its implementation spec states for the cell -- the HBM bytes that must move,
+  the tensor-core flops, the reductions the semantics require ([families](../specs/kernels/families.md#the-irreducible-work)):
+  HBM bytes over the irreducible bytes, MMAs over the irreducible flops, and the warp instructions a unit of work (a window, a
+  token) by class beside them. The two gaps are the climb's: time against the floor, and the counts against the work.
+- THE REGIONS are the launch's decomposition: each region's own usage and floor (the `@region` markers below), the launch's
+  page summed. A region's counts are read against what its component must do ([components](components.md#checking-it)).
 
 ## <a id="a-kernels-measurements"></a>A kernel's measurements
 
@@ -43,14 +45,14 @@ ones), refusing uncommitted changes and a kernel its own `:check` refuses (the s
 run, and no gate reads it. The op's own `:time` is the same session over the whole call, and has no warpline run.
 
 `:floor` and `:floor.<cell>` are the gates on the kernel's time, a test a cell (`kernel_floor`, bazel/floor.bzl: warpline's
-`warpline_floor_test` handed the kernel's declarations): the cell's record of the `:time` session, a build output
+`warpline_run_floor_test` handed the kernel's declarations): the cell's record of the `:time` session, a build output
 (`:time.<cell>`, a slice of the device action's sample directory holding the cell's median GPU time and the clock it ran at,
-read by warpline), and the kernel's work function on the cell priced by warpline's floor at that clock (`warpline floor --timing`): within the project's factor (`FACTOR`) of the floor and not under
-it. A kernel known to be over its bound has an OWED gate (`owed = "<why>"`,
-warpline's `--owed`, a strict expected failure): it passes while the kernel is over and fails once it is within, so a
-kernel that arrives flips it.
-
-`:run_floor` and `:run_floor.<cell>` (`kernel_run_floor`, bazel/measurements.bzl) are each cell's time (`:time.<cell>`) against what the launch executed: the cell's counters session (`inspect.counters`, `inspect.<cell>.counters`), its run priced at the card's best rates (warpline's `floor --run`: each stream's usage, rate and cycles, the binding one, each region's floor) and `:time` judged within the project's factor of it. Where `:floor` holds and `:run_floor` does not, the time over it is stalls and missed overlap.
+read by warpline), against the floor of what the cell's launch executed (its counters session, `inspect.counters` or
+`inspect.<cell>.counters`, its run priced at the card, `CARD`), priced again at the time's clock (warpline's `floor --run
+--timing`): within the project's factor (`FACTOR`) of the floor and not under it. The test prints, pass or fail, each stream's
+usage, rate and cycles, the binding one, the ratio, the instructions a unit of work by class and each region's floor. A kernel
+known to be over its bound has an OWED gate (`owed = "<why>"`, warpline's `--owed`, a strict expected failure): it passes
+while the kernel is over and fails once it is within, so a kernel that arrives flips it.
 
 `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on each of its cells, one cell a run (the profiler's passes are a session's cost, and a profile is one cell's): the first
@@ -69,7 +71,7 @@ segments -- its whole call where it stamps none -- beside every record's phases,
 arm's source page (each instruction's executions and its warps' states) grouped into THE KERNEL'S REGIONS, a few reps
 (`counter_reps`) -- a rep's counters are the rep before's, and the profiler replays a launch about eleven times for them
 against four or five for the sampling, each replay saving and restoring the process's device memory. <a id="regions"></a>THE
-REGIONS ARE MARKERS IN THE KERNEL'S SOURCE, named for its phases as its stamps and its work function name them: a comment
+REGIONS ARE MARKERS IN THE KERNEL'S SOURCE, named for its phases as its stamps name them: a comment
 line `//: @region NAME` opens a region, which runs to the file's next marker or `//: @region end` (a marker at a header's
 top is the whole header; markers inside a long function split it into its steps). There is no regions file and nothing to
 keep in step: warpline finds the markers in the sources the binary's line info names (the listing is `nvdisasm -gi`'s) and
@@ -82,18 +84,19 @@ own clock); `:time` is `kernel_time`'s session, and a locked one is a `device_se
     bazel build --gpu_work //csrc/fsla/src/carry_plan:time          # the planning launch on every cell, one session, timed and printed
     bazel build --gpu_work //csrc/fsla/src/carry_plan:time.carry-alt-k4-16x16-T1024-s59245   # the same session, that cell's record printed
     bazel build --gpu_work //csrc/fsla/src/carry_plan:time.store    # the session, stored at @fsla//csrc/fsla/src/carry_plan:time
-    bazel test --gpu_work //csrc/fsla/src/carry_plan:floor          # the central cell's time against the floor, where a GPU is served
+    bazel test --gpu_work //csrc/fsla/src/carry_plan:floor          # the central cell's time against its instruction stream's floor, where a GPU is served
     bazel test --gpu_work //csrc/fsla/src/carry_plan:floor.carry-alt-k4-16x16-T1024-s59245   # another cell's
     bazel build --gpu_work //csrc/fsla/src/carry_plan:inspect       # the central cell's sessions and their overlap, in .bazel/bin/.../inspect
     bazel build --gpu_work //csrc/fsla/src/carry_plan:inspect.carry-alt-k4-16x16-T1024-s59245.counters   # another cell's counters session
 
 ## <a id="the-gate-on-the-tree"></a>The gate on the tree
 
-`:floor` depends on the `:time` session's device action through its cell's record, so it judges THE TREE AS IT IS (every
-cell's floor reads the one session, which runs once for all of them): where a platform serves the
-session's needs, the test builds the session (cached for its inputs: an unchanged tree reruns nothing) and judges its time.
+`:floor` depends on the `:time` session's device action through its cell's record and on the cell's counters session, so it
+judges THE TREE AS IT IS (every cell's floor reads the one timing session, which runs once for all of them, and its own cell's
+counters): where a platform serves the sessions' needs, the test builds them (cached for their inputs: an unchanged tree reruns
+nothing) and judges the time.
 Where none is served -- the gate, `bazel test --config=gate //...`, serves no GPU platform (`--@fsla_devtools//platforms:served=`)
--- the session is incompatible and so is the test, which the gate reports SKIPPED, never failed. No store is read: a stored
+-- the sessions are incompatible and so is the test, which the gate reports SKIPPED, never failed. No store is read: a stored
 sample is the record of a run, which may be of older sources. A session that traced nothing (`trace = []`) holds no GPU time and
 is refused by name.
 

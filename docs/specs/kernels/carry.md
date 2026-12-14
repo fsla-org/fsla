@@ -15,8 +15,8 @@ carry is an op of its own ([op](../interface/op.md)): its operands, its outputs 
 (`fsla/ops/carry.py`), and an implementation for an architecture's family is `csrc/fsla/src/carry/<family>/`
 ([families](families.md)). No family's is built.
 
-<a id="cost-model"></a>THE BOX is chosen by ONE COST MODEL, the carry's work function priced by warpline at the card's facts
-([work function](work-function.md)); the floor tests hold the model to the kernel's measured time. A box takes the card's
+<a id="cost-model"></a>THE BOX is chosen by ONE COST MODEL, the carve's: the carry's work on a box priced by warpline at the
+card's facts ([planning launch](planning-launch.md)). A box takes the card's
 whole budget; a smaller box -- fewer leaves, or fewer value channels a CTA -- is the last resort of fitting a call on a card,
 a gradual degradation, never a cliff ([degrade smoothly](../../rules/kernels/degrade-smoothly.md)).
 

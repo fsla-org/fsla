@@ -16,7 +16,7 @@ start releasing the least important / cheapest ones"). A value a loop reads agai
 is read, formed at the lowest frequency that changes it (once a call, a window, a tile). Only where a phase's peak would
 pass its role's line are values released, the cheapest first: the one whose re-derivation costs least a window, its cost a
 use times its uses. A released value is re-derived at its use (`ops::opaque` keeps ptxas from hoisting it back): its
-instructions are counted in the kernel's work function, which the floor prices ([floors](floors.md)), and the register it
+instructions are in the kernel's instruction stream, which the floor prices ([floors](floors.md)), and the register it
 frees is stated in the phase's register budget. The prices are the card's (warpline's facts, never a number kept
 here): a value reloaded from shared memory takes a slot of its sub-core's shared-load pipe and stalls what consumes it
 (`short_sb`); one recomputed takes its instructions' slots of the integer pipe; one held costs nothing a use. A spill is

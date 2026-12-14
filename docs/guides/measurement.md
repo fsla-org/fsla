@@ -375,8 +375,8 @@ provenance does not name, for every checkout it ran, that checkout's commit (`ch
 (fsla-devtools' `environment.data` tag, `@fsla_data`, by the commit's archive digest), never the live checkout: a doc
 cites a record by a sample's output, `data:records/<workspace>/<package>/<target>/<run>/output.json` (fixed bytes: a
 stored sample is never rewritten), which `//:checks.docrefs` resolves inside the pin, and a tool that reads a record reads it there,
-a check handed its root by the graph (`FSLA_DATA`, `measure/data.py`); no gate reads a record (a kernel's floor gate judges its
-`:time` session's output, [`floors.md`](floors.md#the-gate-on-the-tree)). A
+a check handed its root by the graph (`FSLA_DATA`, `measure/data.py`); no gate reads a record (a kernel's floor judges its
+`:time` session's output against its counters session's, [`floors.md`](floors.md#the-gate-on-the-tree)). A
 kernel's stored time is a device action routed by its needs, whose output is the sample
 ([`floors.md`](floors.md#a-kernels-measurements)): `bazel build --gpu_work //csrc/fsla/src/<kernel>:time.store` measures on a
 platform that serves them and the store step stores the sample into the store's checkout (at the `:time` target's label),

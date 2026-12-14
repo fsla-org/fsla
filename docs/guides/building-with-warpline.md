@@ -1,10 +1,10 @@
 # Building a kernel with warpline
 
 <a id="in-the-kernel"></a>A kernel's component is built in the kernel, in the form it will live in, and the kernel reports what it measures itself.
-The loop is the same for every kernel: STAMP it, CHECK it statically, PRICE it from its SASS, and read its STAMPED DEVICE
-RUN against its floor, then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
-the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its work function and
-the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.md) and
+The loop is the same for every kernel: STAMP it, CHECK it statically, COUNT it from its SASS, and read its DEVICE RUNS against
+its floor, then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
+the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its implementation
+spec's irreducible work and the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.md) and
 [`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
 
 ## The timeline
@@ -13,7 +13,9 @@ A composed kernel is read by its TIMELINE -- each warp's instructions on its mul
 and what releases it, the roles beside one another -- stepped through like a debugger. It is warpline's trace: each
 warp's stamps through the kernel's tracer, compiled into the kernel's stamped arm alone, recorded by the kernel's `:inspect`
 stamped runs and read with warpline's `path`, `window` and `rates`. A floor is quoted from warpline's floor of the
-kernel's declared work ([floors](floors.md)); a per-unit bound says what no form can beat, not what a form reaches.
+kernel's instruction stream ([floors](floors.md)): what its launch executed at the card's best rates, which says how far the
+run is from its own instructions, not how little a form could execute; the irreducible work its implementation spec states
+says that.
 
 ## 1. Stamp, at a stamp level
 
@@ -31,26 +33,28 @@ Each kernel's `:check` (declared beside it by `kernel_checks`) runs warpline's c
 its declarations ([ptxas signatures](ptxas-signatures.md)); `bazel test --config=gate //...` runs it with no device, so a
 commit that breaks a kernel's static checks is refused.
 
-## 3. Price from SASS
+## 3. Count from SASS
 
-The kernel's counts are stated in its work function before code ([floors](floors.md#how-work-becomes-a-floor): instructions by warpline's opcode classes, wavefronts,
-the tensor floor) and then read from the build with no device: `bazel run @warpline//:cli -- manifest <binary> --text
+A component's counts are stated before code ([components](components.md#stating-a-component): instructions by warpline's opcode
+classes, wavefronts, the tensor floor) and then read from the build with no device: `bazel run @warpline//:cli -- manifest <binary> --text
 --kernel REGEX` prints a kernel's figures, a path a line (each loop's class counts among them), and `-- held` what each
-loop holds live. A count that misses its line restates the line with its cause, in the commit that reads it. The work function's
-line names the warpline region it is priced against: a kernel's launch span from its stamped run, a component's own
-region where its stamps are.
+loop holds live. A count that misses its line restates the line with its cause, in the commit that reads it. A stated line
+names the region it is read against: a component's `@region` in the kernel's instruction stream, its phase where its stamps
+are.
 
-## 4. The stamped device run, against its floor
+## 4. The device runs, against the floor
 
 The device runs are the kernel's measurements next to it ([floors](floors.md#a-kernels-measurements)): `bazel build
 --gpu_work //csrc/fsla/src/<kernel>:time` times it on its cells, one session (each call's GPU time and its kernels' windows; `:time.<cell>` a cell's own, `:time.store` stores the session),
 `bazel build --gpu_work //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
 to back, overlapped into one view, on a platform its needs route it to; `python -m warpline summary` reads a stamped launch's
-record. The time is read against the kernel's FLOOR: warpline's floor of the kernel's work function at the time's clock
-(`:floor` and `:floor.<cell>`, `kernel_floor`: warpline's `warpline_floor_test` over each cell's record of the `:time` session).
+record. The time is read against the kernel's FLOOR: warpline's floor of what the cell's launch executed (its counters
+session, `inspect.counters`), at the time's clock (`:floor` and `:floor.<cell>`, `kernel_floor`: warpline's
+`warpline_run_floor_test` over each cell's record of the `:time` session and its counters session), and the instruction
+stream's counts against the irreducible work ([floors](floors.md#how-a-run-becomes-a-floor)).
 
 ## 5. Hill climb
 
-The first pass follows the design and the rules; each change after it is read in the stamped run against the floor: which
-stream binds, which phase idles it, which counter is outside its band. A change is kept when the run moves toward the
+The first pass follows the design and the rules; each change after it is read against the floor and the irreducible work:
+which stream binds, which phase idles it, which counts exceed the work the cell requires. A change is kept when the run moves toward the
 floor at both ends of the regime, and the climb ends at the floor.

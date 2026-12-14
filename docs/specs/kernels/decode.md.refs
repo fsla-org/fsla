@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/work-function.md"}
+{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "28715f3a790623b7", "target": "docs/specs/kernels/families.md#the-irreducible-work"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "1098a9bcb7a344d6", "target": "docs/specs/state/format.md#value-layout"}
 {"pinned_at": "bb82865871ef", "reviewed": true, "sha256": "", "target": "measure/cells/decode.py"}
 {"pinned_at": "bb82865871ef", "reviewed": true, "sha256": "c847c37e0b32bfb6", "target": "measure/subjects.py::decode_step"}
