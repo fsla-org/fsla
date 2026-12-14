@@ -18,13 +18,37 @@ Paper: *(link on publication)* · Citation: [below](#citation)
 
 ## Building on it
 
-Blackwell (`sm_100a`) is the one architecture built; an architecture that is not built refuses to build and refuses to load
-([`docs/specs/platform/targets.md`](docs/specs/platform/targets.md)). What each kernel accepts is the generated table
-below. The planning launch and carry run independently on Blackwell. The full prefill requires intra and readout.
-Calls that need those kernels, the producer or decode raise `fsla.ops._ext.KernelNotBuilt`.
-The fp64 oracle is available through `fsla.naive_fsla`. A kernel's implementation for a family lives in
-`csrc/fsla/src/<kernel>/<family>/` ([`docs/guides/implementing-a-kernel.md`](docs/guides/implementing-a-kernel.md)); the Hopper
-implementations are on the branch `hopper`.
+**The model.** A kernel is its contract: the interface, the op, the descriptors and the tests, in `csrc/fsla/src/<kernel>/` and
+`fsla/ops/<kernel>.py`. The contract is the same on every architecture. A kernel's implementation for an architecture family is
+`csrc/fsla/src/<kernel>/<family>/`, and no family's directory reads another's. An instruction that differs between families is an
+atom (`csrc/fsla/src/common/atoms/<concern>.cuh`), its body a family's where it differs; a size is the plan's; what the computation
+is stays one fp64 oracle (`fsla.naive_fsla`) that every implementation is held to
+([`docs/specs/kernels/families.md`](docs/specs/kernels/families.md)).
+
+**What is enforced.**
+
+| property | stated by | enforced by |
+|---|---|---|
+| Closed world: only built architectures compile and load, no PTX ships, an unknown GPU is refused | [`docs/specs/build/closed-world.md`](docs/specs/build/closed-world.md), [`docs/specs/platform/targets.md`](docs/specs/platform/targets.md) | the record action (`tools/build_record.py`), `//:library_checks.closed_world`, and `check_arch_table()` in `csrc/fsla/src/common/arch_runtime.cu` |
+| Arms come from the descriptors through each family's matcher; adding an arm is adding a descriptor, and a descriptor no arm covers fails the build | [`docs/specs/interface/descriptors.md`](docs/specs/interface/descriptors.md) | `arms_gen`, which evaluates each matcher over the contract |
+| One arm is one translation unit, generated from the arm list | [`docs/rules/build/one-arm-per-unit.md`](docs/rules/build/one-arm-per-unit.md) | `//csrc/fsla:ast_grep` and `//:lint_standards` |
+| A call outside the contract, or one a kernel does not serve, is refused by name before any launch | [`docs/specs/interface/descriptors.md`](docs/specs/interface/descriptors.md), [`docs/rules/interface/seam-refuses.md`](docs/rules/interface/seam-refuses.md) | the call's descriptor, built and checked before the launch; the refusal is `fsla.ops._ext.KernelNotBuilt` |
+| Every kernel holds every obligation (oracle test, sanitizer, stamped run, `:check`, floor, timing entry) or says why not | [`docs/rules/kernels/checklist.md`](docs/rules/kernels/checklist.md) | `//:ratchet_coverage`, reading each kernel's `kernel_obligations` |
+
+**Adding a family** changes only the new family's files and the declarations that name it; no other family's files move
+([`docs/specs/kernels/families.md`](docs/specs/kernels/families.md#adding-a-family),
+[`docs/guides/implementing-a-kernel.md`](docs/guides/implementing-a-kernel.md)). In order:
+
+1. The device part, `hardware/parts/device/<family>_<sm>.json`, which puts the architecture in the built set; then `bazel run //:flags_update`.
+2. The family's card (`CARD` in `bazel/floor.bzl`).
+3. For each kernel it implements, an approved implementation spec, `docs/specs/kernels/<kernel>/<family>.md`.
+4. The implementation, `csrc/fsla/src/<kernel>/<family>/`: its sources, atoms, `arms.bzl` (the arm key and the kernel pattern) and tests.
+5. The family in the kernel's `impls`, the kernel in `KERNELS` (`bazel/arms.bzl`), and its matcher in `CONTRACT_FAMILIES`.
+6. The descriptors it serves, `hardware/kernels/<op>/descriptors/<family>_*.json`; a context not yet served is an owed descriptor.
+7. The kernel's oracle, time, floor and obligations, then `bazel run //:support_update` and `bazel test --config=gate //...`.
+
+What is built and served is the generated table under [Supported configurations](#supported-configurations); a call outside it is
+refused by name, and the fp64 oracle stands.
 
 ## What the interface looks like
 
