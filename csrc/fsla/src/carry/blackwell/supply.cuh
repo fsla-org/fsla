@@ -3,6 +3,7 @@
 // One stream owns its list, header and ring cursor (docs/guides/blackwell/carry.md).
 #pragma once
 
+#include "carry/blackwell/gather.cuh"
 #include "carry/blackwell/list.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
@@ -18,6 +19,9 @@ struct Supply {
   Stream planes;
   Queue queue;
   int capacity, batch, count, low, high;
+  unsigned first_row;
+  std::uint64_t first_tile;
+  int lines;
 
   __device__ int position(int offset) const {
     const int index = queue.cursor * S::kUnit + offset;
@@ -26,6 +30,7 @@ struct Supply {
   }
 
   //: @region supply_header
+  template <bool End>
   __device__ void submit(Ticket ticket) {
     queue.reserve(slots, count);
     auto& record = slots[queue.producer.index()];
@@ -40,10 +45,26 @@ struct Supply {
     ops::store_shared_u64_if(ops::smem_addr(&record.values), planes.values, planes.scales,
                              lane == 3);
     ops::warp_sync();
-    if (lane == 0) {
-      ops::mbar_arrive(ops::smem_addr(&record.header_ready));
+    const bool leader = lane == 0;
+    const auto values = ops::smem_addr(&record.values_ready);
+    if (leader) ops::mbar_arrive(ops::smem_addr(&record.header_ready));
+    if constexpr (End) {
       ops::mbar_arrive(ops::smem_addr(&record.routing_ready));
-      if constexpr (!Read) ops::mbar_arrive(ops::smem_addr(&record.values_ready));
+      if constexpr (!Read) {
+        if (leader) ops::mbar_arrive(values);
+      }
+    } else {
+      const Gather<Bt, Depth, Share, Window, Read> copy{list,       planes, first_row,
+                                                        first_tile, lines,  capacity};
+      copy.stage(ticket, queue.cursor, low, count, values);
+      if (ops::lane_any(count > 32))
+        copy.stage(ticket, position(32) / S::kUnit, high, count - 32, values);
+      ops::mbar_arrive_landed(ops::smem_addr(&record.routing_ready));
+      if constexpr (!Read) {
+        if (leader)
+          ops::mbar_expect_bytes(
+              values, ops::ByteCount{static_cast<unsigned>(Queue::units(count) * S::kValueBytes)});
+      }
     }
     queue.post(count, capacity);
     count = 0;
@@ -69,9 +90,9 @@ struct Supply {
         count += take;
       }
       if (ops::lane_all(count == batch || (ticket.head + 1 == list.heads && count != 0)))
-        submit(ticket);
+        submit<false>(ticket);
     } while (ops::lane_any(first < positions.total));
-    if (ops::lane_all(last)) submit(ticket);
+    if (ops::lane_all(last)) submit<true>(ticket);
   }
 
   //: @region listing
@@ -95,6 +116,9 @@ struct Supply {
     const auto& rings = args.record->rings;
     const auto planes = S::stream(rings, args.record->fold.lines, args.record->read.lines, stream);
     const int units = Read ? rings.reader_units : rings.writer_units[stream];
+    const unsigned tiles = (static_cast<unsigned>(args.tokens) + 63) / 64;
+    const auto base = Read ? static_cast<std::uint64_t>(box.head) * (tiles * args.group)
+                           : static_cast<std::uint64_t>(box.head * tiles);
     Supply supply{L::open(args, box, lane),
                   slots + stream * plan::CarryLayout::kHeaders,
                   planes,
@@ -103,7 +127,10 @@ struct Supply {
                   Read ? 64 : rings.writer_batch,
                   0,
                   0,
-                  0};
+                  0,
+                  args.batch.first(box.head, args.tokens),
+                  base,
+                  Read ? args.record->read.lines : args.record->fold.lines};
     supply.run(windows, Read ? 0 : stream, Read ? 1 : writers);
   }
 };

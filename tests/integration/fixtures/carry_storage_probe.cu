@@ -93,6 +93,19 @@ bool addressing(Shape shape, int first, int second) {
   return placement<Depth, Share>(shape, plan);
 }
 
+bool value_rows() {
+  for (unsigned heads : {1u, 2u, 3u, 7u, 16u, 39u, 64u, 257u, 65535u}) {
+    const bw::BatchStride stride{heads, ~0u / heads};
+    for (unsigned head : {0u, heads - 1, heads, 2 * heads + 1, 536870910u}) {
+      for (unsigned tokens : {1u, 23u, 1025u, 65536u}) {
+        const auto row = static_cast<unsigned long long>(head / heads) * tokens * heads + head % heads;
+        if (row <= 0x7fffffffu && stride.first(head, tokens) != row) return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool queue_reuse() {
   for (int size = 4; size <= 64; ++size) {
     bw::Queue q{{}, {}, 0, 0, size};
@@ -338,7 +351,7 @@ int main(int argc, char** argv) {
   }
   if (argc == 2 && std::string_view(argv[1]) == "--probabilities") return probabilities() ? 0 : 3;
   if (argc == 2 && std::string_view(argv[1]) == "--queues")
-    return queue_reuse() && writer_turns() ? 0 : 7;
+    return value_rows() && queue_reuse() && writer_turns() ? 0 : 7;
   if (argc != 1) return 6;
   if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
       || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())

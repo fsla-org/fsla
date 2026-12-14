@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "common/atoms/barrier.cuh"
+#include "common/atoms/warp.cuh"
 #include "plan/carry_layout.h"
 
 namespace fsla::carry::blackwell {
@@ -90,7 +91,7 @@ __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, in
   if (thread < kSlots) {
     auto& slot = slots[thread];
     ops::mbar_init(ops::smem_addr(&slot.header_ready), 1);
-    ops::mbar_init(ops::smem_addr(&slot.routing_ready), 1);
+    ops::mbar_init(ops::smem_addr(&slot.routing_ready), ops::kBallotLanes);
     ops::mbar_init(ops::smem_addr(&slot.values_ready), 1);
     const int consumers = thread >= kReader * plan::CarryLayout::kHeaders ? kGroupWarps : 1;
     ops::mbar_init(ops::smem_addr(&slot.released), consumers);

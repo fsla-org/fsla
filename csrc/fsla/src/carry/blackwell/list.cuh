@@ -97,14 +97,14 @@ struct Listing {
   __device__ MaskWords<Depth> load(Ticket ticket) const {
     const auto at = start(ticket.tile);
     const auto row = ticket.window * (Window / 32) + lane;
-    const auto index = static_cast<std::uint64_t>(box.head) * words + row;
+    const unsigned index = box.head * words + row;
     const auto& planes = Read ? args.read[ticket.head] : args.write;
     MaskWords<Depth> result;
     static_for<Depth>([&](auto i) {
       const auto shift = digit(extent_bits, i);
       const auto width = digit(args.grid.widths, i) - shift;
       const auto* base = shift ? planes.ranges[i] : planes.masks[i];
-      const auto offset = (index << width) + (digit(at, i) >> shift);
+      const auto offset = (static_cast<std::uint64_t>(index) << width) + (digit(at, i) >> shift);
       const bool present = base != nullptr && static_cast<unsigned>(row) < words;
       const auto* p = present ? base + offset : nullptr;
       result.word[i] = ops::load_global_u32_if(p, present, ~0u);

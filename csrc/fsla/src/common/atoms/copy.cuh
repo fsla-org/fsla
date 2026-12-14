@@ -62,6 +62,28 @@ __device__ __forceinline__ void stage_run_if(SmemAddr dst, const void* src, bool
   }
 }
 
+//: Only reserved lanes write. Unused positions within a reserved unit receive zeros.
+template <int Bytes>
+__device__ __forceinline__ void stage_reserved(SmemAddr dst, const void* src, bool reserved,
+                                               bool live) {
+  static_assert(Bytes == 4 || Bytes == kStageBytes);
+  if constexpr (Bytes == kStageBytes) {
+    asm volatile(
+        "{ .reg .pred p; setp.ne.b32 p, %3, 0; "
+        "@p cp.async.cg.shared.global [%0], [%1], 16, %2; }"
+        :
+        : "r"(dst), "l"(src), "r"(live ? Bytes : 0), "r"(static_cast<int>(reserved))
+        : "memory");
+  } else {
+    asm volatile(
+        "{ .reg .pred p; setp.ne.b32 p, %3, 0; "
+        "@p cp.async.ca.shared.global [%0], [%1], 4, %2; }"
+        :
+        : "r"(dst), "l"(src), "r"(live ? Bytes : 0), "r"(static_cast<int>(reserved))
+        : "memory");
+  }
+}
+
 //: THE SAME COPY ISSUED BY THE LIVE LANES ALONE (the calibration rows' form). -- see
 //: docs/guides/atoms.md
 template <int Bytes>
@@ -144,6 +166,19 @@ __device__ __forceinline__ void stage_box_2d(SmemAddr dst, const void* map, int 
       "cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes"
       " [%0], [%1, {%2, %3}], [%4];" ::"r"(dst),
       "l"(map), "r"(c0), "r"(c1), "r"(bar)
+      : "memory");
+}
+
+//: A tensor-map row from each of four gather coordinates.
+__device__ __forceinline__ void gather_rows(SmemAddr dst, const void* map, int column, int4 rows,
+                                            SmemAddr bar, bool live) {
+  asm volatile(
+      "{ .reg .pred p; setp.ne.b32 p, %8, 0; "
+      "@p cp.async.bulk.tensor.2d.tile::gather4.shared::cluster.global.mbarrier::complete_tx::bytes "
+      "[%0], [%1, {%2, %3, %4, %5, %6}], [%7]; }"
+      :
+      : "r"(dst), "l"(map), "r"(column), "r"(rows.x), "r"(rows.y), "r"(rows.z), "r"(rows.w),
+        "r"(bar), "r"(static_cast<int>(live))
       : "memory");
 }
 

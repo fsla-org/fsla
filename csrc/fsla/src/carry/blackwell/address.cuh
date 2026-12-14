@@ -27,6 +27,19 @@ __host__ __device__ constexpr unsigned bits(unsigned width) {
 #endif
 }
 
+//: The high product with floor((2^32-1)/heads) undershoots the quotient by at most one.
+struct BatchStride {
+  unsigned heads, reciprocal;
+
+  __host__ __device__ constexpr unsigned first(unsigned head, unsigned tokens) const {
+    const auto estimate =
+        static_cast<unsigned>((static_cast<std::uint64_t>(head) * reciprocal) >> 32);
+    const unsigned local = head - estimate * heads;
+    const unsigned at = head - (local < heads ? local : local - heads);
+    return at * (tokens - 1) + head;
+  }
+};
+
 //: Fixed per launch. Each level needs at most eight bits. Only the total can reach 32.
 struct Grid {
   Digits widths, stored;

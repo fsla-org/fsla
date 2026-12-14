@@ -45,6 +45,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   auto* slots = Tiles::template get<Headers>();
   if (warp == kIssuer) ops::reserve_tensor<kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, slots, thread);
+  ops::async_fence();
   ops::dependency_wait();
   const int writers = 1 + (args.record->rings.writer_units[1] != 0);
   const int windows = 1 + (args.tokens - 1) / Window;
