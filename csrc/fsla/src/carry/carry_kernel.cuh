@@ -111,7 +111,7 @@ __device__ __forceinline__ bool stamped_window(int window, int windows) {
 template <int SHARE>
 inline constexpr int kFoldRegisters = SHARE == kWideShare ? 184 : 200;
 template <int LEVELS, int SHARE>
-inline constexpr int kReadRegisters = SHARE == kWideShare ? (LEVELS == 2 ? 96 : 80) : (LEVELS == 2 ? 72 : 64);
+inline constexpr int kReadRegisters = SHARE == kWideShare ? (LEVELS == 2 ? 104 : 80) : (LEVELS == 2 ? 72 : 64);
 template <int LEVELS, int SHARE>
 inline constexpr int kSupplyRegisters =
     512 - 2 * kFoldRegisters<SHARE> - kReadRegisters<LEVELS, SHARE>;
@@ -2469,12 +2469,10 @@ __device__ __forceinline__ void scale_readers(std::uint32_t (&word)[4],
 //: two scaled pairs so four steps can be in flight before reusing an A buffer.
 template <int SHARE>
 __device__ __forceinline__ void read_pairs(ReadSums<SHARE>& sums, std::uint32_t (&a)[2][2][4],
-                                           SmemAddr lines, std::uint32_t tile, uint2 runs, uint2 more,
+                                           uint2 lo, uint2 hi, std::uint32_t tile, uint2 runs, uint2 more,
                                            uint2 digits, float unit) {
   constexpr int kPairs = kReadChunk;
   const std::uint32_t offsets[kPairs] = {runs.x, runs.y, more.x, more.y};
-  const uint2 lo = ops::load_matrix_x2(lines);
-  const uint2 hi = ops::load_matrix_x2(lines + kPlaneBytes);
   std::uint32_t unscaled[2][4];
   reader_digits(unscaled[0], lo, ~0u);
   reader_digits(unscaled[1], hi, ~0u);
@@ -2660,6 +2658,8 @@ struct ReadTiles {
 struct ReadHead {
   std::uint32_t x;
   std::uint32_t y;
+  //: The paired schedule takes its slot's bytes alongside the metadata.
+  uint2 lo, hi, digits;
 };
 
 template <int WINDOW>
@@ -2675,7 +2675,8 @@ __device__ __forceinline__ std::uint32_t next_place_ur(std::uint32_t p, int dept
 
 template <int STAMP>
 __device__ __forceinline__ ReadHead read_head(SmemAddr places, SmemAddr bars, SmemAddr ring_first,
-                                              int slot_bytes, SmemAddr word_at,
+                                              int slot_bytes, SmemAddr word_at, bool preload,
+                                              SmemAddr batch_at, SmemAddr other_at,
                                               std::uint32_t place_ur, Stamps<STAMP>& stamps,
                                               bool stamped) {
   const int slot = static_cast<int>(place_ur & 0xFu);
@@ -2685,14 +2686,24 @@ __device__ __forceinline__ ReadHead read_head(SmemAddr places, SmemAddr bars, Sm
   phase<STAMP>(stamps, sites::kTake, stamped);
   const SmemAddr slot_at = ring_first + static_cast<SmemAddr>(slot * slot_bytes);
   const auto word = ops::load_shared_u32(slot_at + word_at + slot_word::kAt);
+  ReadHead head{};
+  if (preload) {
+    head.lo = ops::load_matrix_x2(slot_at + batch_at);
+    head.hi = ops::load_matrix_x2(slot_at + batch_at + kPlaneBytes);
+  }
   const int tile_idx = ops::warp_uniform(static_cast<int>((word >> region_word::kTile) & 0x3Fu));
   const uint2 raw_placed = ops::load_shared_u64(
       places + static_cast<SmemAddr>(offsetof(ReadPlaces, tile) + tile_idx * 8));
-  ReadHead head{};
   head.x = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(
       (raw_placed.x & 0x3FFFu) | ((word & region_word::kCount) << 16)
       | (word & (1u << slot_word::kEnds)))));
   head.y = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(raw_placed.y)));
+  if (preload) {
+    //: Four other digits begin on a four-byte boundary. Each quad shares
+    //: two reader words. Supply zeroes padding in both routing planes.
+    const SmemAddr other = slot_at + other_at + (raw_placed.y & 12u);
+    head.digits = {ops::load_shared_u32(other), ops::load_shared_u32(other + 8 * kLineBytes)};
+  }
   return head;
 }
 
@@ -2767,8 +2778,15 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
                          ops::load_shared_vec16(pictured_at + static_cast<SmemAddr>(line * kLineBytes)));
       }
     }
-    ReadHead head = read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, place_ur,
-                                     stamps, stamped);
+    const bool use_pairs =
+        LEVELS == 2 && SHARE == kWideShare && line_bits == 1 && combos == kReadPassCombos;
+    const auto take = [&](std::uint32_t pos, bool preload) {
+      const SmemAddr batch = planes_at + (w_idx * 16 + (lane & 15u)) * kLineBytes;
+      const SmemAddr other = (shape >> 24) * kPlaneBytes + (w_idx * 16 + (lane >> 2)) * kLineBytes;
+      return read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, preload, batch,
+                              other, pos, stamps, stamped);
+    };
+    ReadHead head = take(place_ur, use_pairs);
     //: an empty window emits one `count == 0` slot that ends it (`supply_ring`): released at once
     if (((head.x >> 16) & 0xFFu) == 0u) {
       ops::async_fence();
@@ -2801,19 +2819,11 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
       int chunk = 0;
       //: THE COMMON SLOT AS ONE STRAIGHT BLOCK (one pass, two full chunks): its steps flow from chunk to chunk, each waiting only for
       //: the step two back; the slot's steps drained once, at its end (a rolled loop's back edge inside an open stage is serialized)
-      if (LEVELS == 2 && SHARE == kWideShare && line_bits == 1 && combos == kReadPassCombos) {
-        //: Four aligned digits in one word. Each quad broadcasts its own reader's
-        //: word on a distinct bank. A pad reader's routing bytes were zero-filled by supply.
-        const SmemAddr other = head_slot + static_cast<SmemAddr>(
-            (shape >> 24) * kPlaneBytes + (w_idx * 16 + (lane >> 2)) * kLineBytes
-            + (head.y & 12u));
-        const auto shift = (head.y & 3u) * 8;
-        const uint2 digits{ops::load_shared_u32(other) >> shift,
-                           ops::load_shared_u32(other + 8 * kLineBytes) >> shift};
+      if (use_pairs) {
         const uint2 runs1 = ops::load_shared_u64(places + static_cast<SmemAddr>(kReadChunk * 2));
         std::uint32_t paired[2][2][4];
-        read_pairs<SHARE>(sums, paired, lines, tile_lo, runs, runs1,
-                          digits, a.unit);
+        read_pairs<SHARE>(sums, paired, head.lo, head.hi, tile_lo, runs, runs1,
+                          head.digits, a.unit);
         {
           const int region_now = static_cast<int>(
               (place_ur >> 5) & static_cast<std::uint32_t>(kListRegions<WINDOW> - 1));
@@ -2822,8 +2832,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
           ops::mbar_arrive(full_edge(bars, kSideRings, slot_now)
                            + static_cast<SmemAddr>(sizeof(std::uint64_t)));
           if (!ended) {
-            after = read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, next_ur,
-                                     stamps, stamped);
+            after = take(next_ur, true);
           }
           ops::steps_wait<0>();
           static_for<kReadColumns<SHARE> / 2>([&](auto i) { ops::step_hold(sums.num[i]); });
@@ -2870,8 +2879,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
             ops::mbar_arrive(full_edge(bars, kSideRings, slot_now)
                              + static_cast<SmemAddr>(sizeof(std::uint64_t)));
             if (!ended) {
-              after = read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, next_ur,
-                                       stamps, stamped);
+              after = take(next_ur, false);
             }
             ops::steps_wait<0>();
             static_for<kReadColumns<SHARE> / 2>([&](auto i) { ops::step_hold(sums.num[i]); });

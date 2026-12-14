@@ -140,7 +140,10 @@ At depth two and share 64 the straight schedule covers a tile of two 16-digit ba
 Each lane loads two words of other digits, one for each reader. Each quad broadcasts one word and the
 eight quads access distinct banks. The four digits are aligned to one word. The supply zero-fills padded rows.
 
-Two matrix loads bring in the batch lines once. Each lane converts them to eight packed bf16 words in A order.
+Two matrix loads bring in the batch lines once, alongside the slot header. When the window continues,
+the last tensor steps of the current slot overlap these loads and the two other-digit words for the next
+slot. Those six words stay in registers across the reductions. Each lane converts the batch lines to
+eight packed bf16 words in A order.
 For each other digit the lane rounds its two factors, then multiplies both lines by them. The unscaled words
 survive all four pairs. Two alternating buffers hold the scaled operands, eight words each. Each pair shares
 a fence and commit. A wait for one group protects reuse, and the eight steps drain once.

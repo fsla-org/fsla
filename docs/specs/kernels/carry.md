@@ -31,7 +31,7 @@ layouts, pipelining, branching, compiled specialization):
 two FOLD warpgroups each holding half the box's fp32 state in its accumulators for the call; one READOUT warpgroup over
 both halves' images; a light SUPPLY of four warps. Each role's warps are one aligned group of four -- the folds' warps 0 to 7, the readout's 8 to 11, the supply's 12 to 15 -- so each sub-core, a warp's index mod 4 (warpline's `issue.placed`), holds a warp of each fold warpgroup, one of the readout and one of the supply, and the four roles share its issue and its pipes. A warpgroup's registers are set once, at
 its role's head: <a id="register-split"></a>registers per thread (each fold / readout / supply) are
-184 / 96 / 48 at share 64 and 200 / 72 / 40 at share 32 for depth two. At other depths they are
+184 / 104 / 40 at share 64 and 200 / 72 / 40 at share 32 for depth two. At other depths they are
 184 / 80 / 64 and 200 / 64 / 48 respectively. Reserve the folds' accumulators first and adjust the split
 within the remaining budget. <a id="register-budget"></a>THE REGISTER BUDGET IS A
 PHASE'S, a thread's peak live against its role's line, the line being the split ([registers](../../rules/kernels/registers.md)): a
