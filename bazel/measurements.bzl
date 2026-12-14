@@ -14,10 +14,11 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "cell_target", "checked_cells")
+load("//bazel:floor.bzl", "CARD", "CARD_NEED", "cell_target", "checked_cells")
 
-#: what a kernel's timing needs: the built architecture and the device to itself
-TIME_NEEDS = ["sm_%s" % BUILT_ARCHS[0], "gpu_exclusive"]
+#: what a kernel's timing needs: the card the floors price (`CARD_NEED`: a timing is of one card, never of any card of the built
+#: architecture) and the device to itself
+TIME_NEEDS = [CARD_NEED, "gpu_exclusive"]
 #: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
 #: what the counters session's profile collects: the source page the regions group (each instruction's executions and its

@@ -101,7 +101,7 @@ timing_entry(
     kind = "clock",
 )
 
-#: WHAT A SESSION NEEDS of its platform (the measurements' rule, bazel/measurements.bzl's `TIME_NEEDS`): the built architecture and the device to itself; no clock
+#: WHAT A SESSION NEEDS of its platform (the measurements' rule, bazel/measurements.bzl's `TIME_NEEDS`): the card the floors price (`card_b200`) and the device to itself; no clock
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
 

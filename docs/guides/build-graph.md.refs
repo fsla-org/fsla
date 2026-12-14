@@ -34,7 +34,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "dd5baf0fb9d96b8c", "target": "docs/guides/setup.md#the-devices"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "35a9ae7eba15e33e", "target": "docs/guides/testing.md#running-it"}
+{"pinned_at": "f42ede43df36", "reviewed": true, "sha256": "5bf123b70f83e198", "target": "docs/guides/testing.md#running-it"}
 {"pinned_at": "cb2be0724cc6", "reviewed": true, "sha256": "df1820809c9f19c0", "target": "docs/guides/testing.md#the-sanitizer-lane"}
 {"pinned_at": "60b1efcca8b7", "reviewed": true, "sha256": "7fe2a350a23529aa", "target": "docs/guides/tools/lint.md#compile-commands"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "45713d1eeb8a8894", "target": "docs/guides/tools/lint.md#unit-lints"}
