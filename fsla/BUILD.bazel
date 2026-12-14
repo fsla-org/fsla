@@ -48,15 +48,6 @@ filegroup(
 )
 
 filegroup(
-    name = "l2_grain",
-    srcs = [
-        "l2_grain.py",
-        "//fsla/ops:_ext",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "layer",
     srcs = [
         "layer.py",
@@ -131,7 +122,6 @@ filegroup(
         "//fsla:_state",
         "//fsla:init",
         "//fsla:interface",
-        "//fsla:l2_grain",
         "//fsla:layer",
         "//fsla:segmentation",
     ],

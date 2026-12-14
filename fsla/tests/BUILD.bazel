@@ -85,26 +85,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_l2_grain",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:l2_grain",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//hardware:registry",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_segmentation",
     data = [
         "//fsla/ops:_ext",

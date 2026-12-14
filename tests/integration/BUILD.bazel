@@ -38,20 +38,6 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
-    "test_l2_grain_device": [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:l2_grain",
-        "//fsla:layer",
-        "//tests/oracle:tolerances.py",
-        "//tests:conftest.py",
-    ],
     "test_layer": [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
@@ -177,13 +163,6 @@ DATA = {
         "//tests:conftest.py",
     ],
 }
-
-dir_device_test(
-    name = "test_l2_grain_device",
-    dir = "integration",
-    data = DATA["test_l2_grain_device"],
-    timeout = "moderate",
-)
 
 cpu_test(
     name = "test_layer",
