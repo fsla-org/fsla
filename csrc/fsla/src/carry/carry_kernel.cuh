@@ -939,8 +939,8 @@ __device__ __forceinline__ void issue_lines(const Args& a, const Sources& source
 
 //: @region supply.close
 //: ONE SLOT CLOSED (docs/specs/kernels/carry-supply.md): the ring's next slot waited empty, the region at `at` of the ring's token list read -- its
-//: word and, a lane two of them, its tokens -- their routing lines and (the write side) scales issued into the slot in list order, the slot's word
-//: stored, the slot posted to the value loader (the write side) and its full edge armed on the copies' landing. Nothing waited for but the slot.
+//: word and, a lane two of them, its tokens -- the slot word stored and posted to the value loader, then the routing
+//: lines and scales issued. The full edge is armed on the copies' landing. Nothing waited for but the slot.
 template <int LEVELS, int SHARE, int WINDOW, int STAMP>
 __device__ __forceinline__ void close_slot(const Args& a, const Sources& sources, int window,
                                            SmemAddr table, SmemAddr list, std::uint32_t at,
@@ -967,9 +967,6 @@ __device__ __forceinline__ void close_slot(const Args& a, const Sources& sources
       ops::load_shared_u16(tokens + static_cast<SmemAddr>(lane * 2)),
       ops::load_shared_u16(tokens + static_cast<SmemAddr>((kLanes + lane) * 2))};
   const SmemAddr word = slot + word_at;
-  issue_lines<LEVELS, SHARE, WINDOW>(a, sources, window, row, slot, scales_at, writes, listed,
-                                     count, lane);
-  step<STAMP>(stamps, sites::kD6, stamped);
   step<STAMP>(stamps, sites::kD7, stamped);
   //: @region supply.close.word
   //: THE SLOT'S WORD, a lane a field, one store a line: no store is predicated on its lane (a predicated store is a branch and a join a slot)
@@ -984,6 +981,12 @@ __device__ __forceinline__ void close_slot(const Args& a, const Sources& sources
   ops::store_shared_u32(word + static_cast<SmemAddr>(lane * 4), field);
   ops::publish_fence();
   if (writes) ops::mbar_arrive(posted);
+  //: @region supply.close
+  //: The helper needs just the count, flags and token list. It can issue values
+  //: while this warp forms routing addresses. Full still waits for both sets of copies.
+  step<STAMP>(stamps, sites::kD5, stamped);
+  issue_lines<LEVELS, SHARE, WINDOW>(a, sources, window, row, slot, scales_at, writes, listed,
+                                     count, lane);
   phase<STAMP>(stamps, sites::kClose, stamped);
   ops::mbar_arrive_landed(full);
   phase<STAMP>(stamps, sites::kRest, stamped);
@@ -2556,15 +2559,14 @@ __device__ __forceinline__ int groups(std::uint32_t w) { return static_cast<int>
 }  // namespace read_out
 
 //: A THREAD'S TWO READERS' TOKENS in a slot's region of the list, loaded before the slot is released so the `LDS.U16` latency is hidden
-//: behind `read_head` and `steps_wait`; pad lanes clamp across the slot's live tokens `[0, count - 1]` so reductions stay in-bounds and L2-hot
+//: behind `read_head` and `steps_wait`.
+//: The empty slot never enters this loop. Clamp padding to the last live token. Only live readers issue reductions.
 __device__ __forceinline__ std::uint32_t read_tokens(SmemAddr tokens, int index, int count,
                                                      std::uint32_t u_lane) {
-  const std::uint32_t cnt = static_cast<std::uint32_t>(count > 0 ? count : 1);
-  const std::uint32_t q = u_lane >> 2;
-  const std::uint32_t r = static_cast<std::uint32_t>(index * 16) + q;
-  const std::uint32_t fb0 = q < cnt ? q : (q - cnt < cnt ? q - cnt : 0u);
-  const std::uint32_t r0 = r < cnt ? r : fb0;
-  const std::uint32_t r1 = (r + 8u) < cnt ? (r + 8u) : r0;
+  const std::uint32_t last = static_cast<std::uint32_t>(count - 1);
+  const std::uint32_t r = static_cast<std::uint32_t>(index * 16) + (u_lane >> 2);
+  const std::uint32_t r0 = r < last ? r : last;
+  const std::uint32_t r1 = r + 8u < last ? r + 8u : last;
   const std::uint32_t low = ops::load_shared_u16(tokens + static_cast<SmemAddr>(r0 * 2u));
   const std::uint32_t high = ops::load_shared_u16(tokens + static_cast<SmemAddr>(r1 * 2u));
   return (low & 0xFFFFu) | (high << 16);
@@ -2574,19 +2576,17 @@ __device__ __forceinline__ std::uint32_t read_tokens(SmemAddr tokens, int index,
 //: ptxas emit a separate convergence pair per channel pair. Keep the sums in their MMA registers.
 template <int WINDOW, int SHARE>
 __device__ __forceinline__ void add_readers(const Args& a, const ReadSums<SHARE>& sums,
-                                            std::uint32_t raw_listed, SmemAddr places,
+                                            std::uint32_t raw_listed, const void* num_col,
+                                            std::uint32_t base_line,
                                             std::uint32_t out_meta, int window, int index, int count) {
   if (index * 16 >= count) return;
   const std::uint32_t u_lane = static_cast<std::uint32_t>(ops::lane_here());
-  const uint4 wp = ops::load_shared_v4(places + static_cast<SmemAddr>(offsetof(ReadPlaces, win)));
-  float* const base_num = reinterpret_cast<float*>(static_cast<std::uint64_t>(wp.y) << 32 | wp.x);
-  const std::uint32_t base_line = wp.z;
   const std::uint32_t r = static_cast<std::uint32_t>(index * 16) + (u_lane >> 2);
   const bool live0 = static_cast<int>(r) < count;
   const bool live1 = static_cast<int>(r + 8u) < count;
 
   const std::uint32_t heads =
-      static_cast<std::uint32_t>(ops::opaque(a.write_heads) * a.read_heads);
+      static_cast<std::uint32_t>(a.write_heads * a.read_heads);
   const std::uint32_t dv_bytes = static_cast<std::uint32_t>(ops::opaque(a.dv)) * 4u;
   const std::uint32_t win_base = static_cast<std::uint32_t>(window * WINDOW) * heads;
   const std::uint32_t lx = raw_listed & 0xFFFFu;
@@ -2594,23 +2594,25 @@ __device__ __forceinline__ void add_readers(const Args& a, const ReadSums<SHARE>
   constexpr std::uint32_t kWin = static_cast<std::uint32_t>(WINDOW);
   const std::uint32_t row0 = win_base + (lx % kWin) * heads + (lx / kWin);
   const std::uint32_t row1 = win_base + (ly % kWin) * heads + (ly / kWin);
+  //: Both addresses must be live before the first reduction. Reusing its pair
+  //: for the second reader otherwise waits for the first eight REDs to consume it.
+  const void* dst0 = ops::gather_wide_here(num_col, row0, dv_bytes);
+  const void* dst1 = ops::gather_wide_here(num_col, row1, dv_bytes);
   if (read_out::slice(out_meta) == 0) {
     const float second = ops::lane_up(sums.num[kBlockFloats<SHARE> + 2], 1);
     const bool odd = (u_lane & 1u) != 0u;
-    const bool live_den = (u_lane & 2u) == 0u && (odd ? live1 : live0);
+    const bool live_den = (u_lane & 2u) == 0u
+                          && static_cast<int>(r + (u_lane & 1u) * 8u) < count;
     const float den_val = odd ? second : sums.num[kBlockFloats<SHARE>];
     const std::uint32_t den_idx = base_line + (odd ? row1 : row0);
     float* den_p = const_cast<float*>(
         static_cast<const float*>(ops::gather_wide_here(a.den, den_idx, 4u)));
     ops::red_global_add_f32_if(den_p, den_val, live_den);
   }
-  float* const num_col = static_cast<float*>(ops::gather_ptr(base_num, (u_lane & 3u) * 8u));
   const int groups = read_out::groups(out_meta);
   static_for<2>([&](auto reader) {
     constexpr int kReader = decltype(reader)::value;
-    const auto row = kReader == 0 ? row0 : row1;
-    auto* dst = const_cast<float*>(
-        static_cast<const float*>(ops::gather_wide_here(num_col, row, dv_bytes)));
+    auto* dst = const_cast<float*>(static_cast<const float*>(kReader == 0 ? dst0 : dst1));
     if (kReader == 0 ? live0 : live1) {
       if (groups >= SHARE / 8) {
         static_for<SHARE / 8>([&](auto j) {
@@ -2705,11 +2707,15 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
   const SmemAddr readers_at =
       places + static_cast<SmemAddr>(tiles.readers + w_idx * kReadFactors * 4);
   //: a chunk's runs of the image, the call's table's, loaded a chunk ahead: the slot's first chunk's, the same every slot
-  uint2 runs = ops::load_shared_u64(places);
-  runs.x = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(runs.x)));
-  runs.y = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(runs.y)));
+  uint2 first_runs = ops::load_shared_u64(places);
+  first_runs.x = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.x)));
+  first_runs.y = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.y)));
 
   const auto lane = static_cast<std::uint32_t>(ops::lane_here());
+  const uint4 wp = ops::load_shared_v4(places + static_cast<SmemAddr>(offsetof(ReadPlaces, win)));
+  float* const base_num = reinterpret_cast<float*>(static_cast<std::uint64_t>(wp.y) << 32 | wp.x);
+  const std::uint32_t base_line = wp.z;
+  const void* num_col = ops::gather_ptr(base_num, (lane & 3u) * 8u);
   const std::uint32_t sh = shape;
   const int line_bits = read_shape::line_bits(sh);
   const std::uint32_t line_mask = (1u << line_bits) - 1u;
@@ -2776,6 +2782,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
       std::uint32_t operand[2][4];
       std::uint32_t listed = 0u;
       ReadHead after{};
+      uint2 runs = first_runs;
       int chunk = 0;
       //: THE COMMON SLOT AS ONE STRAIGHT BLOCK (one pass, two full chunks): its steps flow from chunk to chunk, each waiting only for
       //: the step two back; the slot's steps drained once, at its end (a rolled loop's back edge inside an open stage is serialized)
@@ -2803,9 +2810,6 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
             after = read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, next_ur,
                                      stamps, stamped);
           }
-          const uint2 first_runs = ops::load_shared_u64(places);
-          runs.x = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.x)));
-          runs.y = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.y)));
           ops::steps_wait<0>();
           static_for<kReadColumns<SHARE> / 2>([&](auto i) { ops::step_hold(sums.num[i]); });
           static_for<2>([&](auto b) {
@@ -2843,8 +2847,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
           read_steps<SHARE, 0>(sums, operand, mask, lines, mine, k, line_bits, line_mask, tile_lo,
                                chunk_n, k == 0, runs.x, runs.y, bytes, pair);
           if (chunk + 1 == slot_chunks) {
-            //: UNDER THE SLOT'S LAST STEPS (a block that leaves the loop): its tokens loaded, the slot released, the next slot's
-            //: head taken and the next slot's first runs, then the steps drained
+            //: UNDER THE SLOT'S LAST STEPS (a block that leaves the loop): its tokens loaded, the slot released, the next slot's head taken, then the steps drained
             const int region_now = static_cast<int>(
                 (place_ur >> 5) & static_cast<std::uint32_t>(kListRegions<WINDOW> - 1));
             listed = read_tokens(token_list + static_cast<SmemAddr>(region_now * (kSlotTokens * 2)),
@@ -2855,9 +2858,6 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
               after = read_head<STAMP>(places, bars, ring_first, slot_bytes, word_at, next_ur,
                                        stamps, stamped);
             }
-            const uint2 first_runs = ops::load_shared_u64(places);
-            runs.x = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.x)));
-            runs.y = static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(first_runs.y)));
             ops::steps_wait<0>();
             static_for<kReadColumns<SHARE> / 2>([&](auto i) { ops::step_hold(sums.num[i]); });
             static_for<2>([&](auto b) {
@@ -2881,7 +2881,7 @@ __device__ __forceinline__ void readout(const Args& a, SmemAddr base, const Read
       place_ur = next_ur;
       //: The last step has drained. Let both folds publish under the final reductions.
       if (ended) ops::mbar_arrive(image_read(bars));
-      add_readers<WINDOW>(a, sums, listed, places, out_meta, window, w_idx, count);
+      add_readers<WINDOW>(a, sums, listed, num_col, base_line, out_meta, window, w_idx, count);
       if (ended) break;
       head = after;
     }

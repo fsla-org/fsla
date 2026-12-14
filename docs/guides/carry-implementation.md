@@ -150,7 +150,9 @@ A fragments and drains each rolled chunk before its back edge.
 
 The last steps overlap the two token loads, release of the slot and acquisition of the next slot's metadata when
 the window continues. The final drain frees the image for publication on the last slot. Each warp adds the sums
-directly from the accumulator fragment, with one live guard per reader surrounding its channel groups. Full spans issue without
+directly from the accumulator fragment. The lane holds its output column base across slots and forms both
+reader addresses before the first reduction, so the two spans use separate register pairs. Each reader has
+one live guard surrounding its channel groups. Full spans issue without
 per-group guards. For the den in slice zero, lane zero of each quad adds the first row and lane one takes
 the second row from lane zero with a shuffle. The two remaining lanes issue no scalar reduction. No previous slot's sums survive the loop edge.
 

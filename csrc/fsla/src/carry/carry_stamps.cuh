@@ -58,8 +58,8 @@ inline void declare(warpline::host::Record& rec) {
   rec.name(kD1, "list: staged and waited");
   rec.name(kD2, "list: ranks");
   rec.name(kD3, "list: stores");
-  rec.name(kD4, "close: values");
-  rec.name(kD5, "close: routing");
+  rec.name(kD4, "close: slot inputs");
+  rec.name(kD5, "close: routing and scales");
   rec.name(kD6, "close: scales");
   rec.name(kD7, "close: word and fence");
   rec.name(kF1, "slot: blocks and factors");
