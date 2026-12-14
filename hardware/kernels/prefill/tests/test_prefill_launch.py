@@ -3,7 +3,7 @@
 """THE PREFILL LAUNCH FUNCTION'S HOST HALF (`csrc/fsla/src/common/plan/prefill_launch.h`, docs/specs/kernels/carry-carve.md):
 `plan_tool --launch json` prints what the host decides of a prefill call from its descriptor -- the levels' widths, the leaves
 of a batch-head, the arm's channel share and a write head's slices of it, the share's leaf budget, a CTA's box leaves, the CTAs
-a head, the state's storage-innermost level, the window and the windows -- with no GPU (the search split's host half). The
+a head, the window and the windows -- with no GPU (the search split's host half). The
 densities are no fact of the descriptor: the host never reads them, and the box and the tiles are the device's search's
 (`plan_tool --carry-carve`, the same work function the planning launch runs)."""
 from __future__ import annotations
@@ -44,7 +44,7 @@ def _out(run) -> dict:
     return json.loads(run.stdout)
 
 
-def _searches(widths: list[int], inner: int, dv: int, calls: list[tuple[list[int], list[int]]]) -> list[dict]:
+def _searches(widths: list[int], dv: int, calls: list[tuple[list[int], list[int]]]) -> list[dict]:
     """The work function's searches (`plan_tool --carry-carve`, the planning launch's search on the host) of levels of `widths`
     bits under each (write densities, read densities) in 256ths, one read head, the ruled form (the refined supply, the square
     mapping, the per-level range words, a fold cap of half the budget), a hundred a process."""
@@ -54,7 +54,7 @@ def _searches(widths: list[int], inner: int, dv: int, calls: list[tuple[list[int
     out = []
     for at in range(0, len(calls), 100):
         chunk = calls[at:at + 100]
-        spec = ";".join(f"{join(digits)}/{join(w)}/{join(r)}/1,65536,{dv},{budget},{dv},1,{inner},0/0,{budget // 2}"
+        spec = ";".join(f"{join(digits)}/{join(w)}/{join(r)}/1,65536,{dv},{budget},{dv},1,0/0,{budget // 2}"
                         for w, r in chunk)
         run = subprocess.run([str(TOOL), "--carry-carve", spec], capture_output=True, text=True, timeout=600)
         assert run.returncode == 0, run.stderr
@@ -71,7 +71,7 @@ def test_two_levels_of_256_digits_are_65536_leaves_a_cta_of_512_and_128_ctas_a_h
         512,
         128,
     )
-    assert (out["dv"], out["slices"], out["leaf_budget"], out["inner"]) == (64, 1, 512, 1)
+    assert (out["dv"], out["slices"], out["leaf_budget"]) == (64, 1, 512)
     assert (out["window"], out["windows"]) == (1024, 64)
 
 
@@ -86,11 +86,6 @@ def test_the_arm_is_the_padded_heads_share_and_its_budget_the_cta(d_v, dv, slice
     out = _out(_launch([8, 8], d_v=d_v))
     assert (out["dv"], out["slices"], out["leaf_budget"]) == (dv, slices, budget)
     assert out["cta_leaves"] == min(budget, 65536) and out["ctas_per_head"] == 65536 // budget
-
-
-def test_the_innermost_level_is_the_states_order():
-    assert _out(_launch([8, 4]))["inner"] == 1
-    assert _out(_launch([8, 4], stored_level_1=2, stored_level_2=1))["inner"] == 0
 
 
 def test_one_level_of_256_digits_is_one_cta_of_256_leaves_and_one_level_of_16_a_cta_of_16():
@@ -123,11 +118,13 @@ def test_the_ctas_a_head_do_not_depend_on_how_the_box_falls_across_the_levels():
             assert launch["cta_leaves"] == min(launch["leaf_budget"], 1 << sum(widths))
             densities = [list(w) for w in itertools.product((5, 256), repeat=len(widths))]
             calls = [(w, r) for w in densities for r in densities]
-            for call, search in zip(calls, _searches(widths, launch["inner"], d_v, calls)):
+            for call, search in zip(calls, _searches(widths, d_v, calls)):
                 leaves = 1
                 for extent in search["box"]:
                     leaves *= extent
                 assert leaves == launch["cta_leaves"], (widths, d_v, call)
+                # the planning launch's box array holds a box code a code: the boxes any densities admit are at most the codes
+                assert search["search"]["boxes"] <= search["search"]["codes"], (widths, d_v, call)
 
 
 @pytest.mark.parametrize("override", [dict(tokens=0), dict(levels=5), dict(write_density_1=256), dict(read_listed_1=1)])

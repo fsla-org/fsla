@@ -238,11 +238,10 @@ FSLA_CARRY_FN constexpr int carry_leaf_budget(int dv) { return 2 * 128 * 128 / d
 //: over its aligned width in its byte (255 where the two are one), never a whole 1.0 assumed
 FSLA_CARRY_FN constexpr double carry_density(int byte) { return (byte + 1) / 256.0; }
 
-//: A CELL: `levels` levels in the declared order and `inner` the state's storage-innermost of them, each side's density a level, `heads` read heads of one write head,
+//: A CELL: `levels` levels in the declared order, each side's density a level, `heads` read heads of one write head,
 //: `tokens` tokens, the CTA's channel share `dv` and its leaf budget `budget`; every array whole (a level past `levels` read and ignored)
 struct CarryCell {
   int levels;
-  int inner;
   int width[kCarryMaxLevels];
   double write_p[kCarryMaxLevels];
   double read_p[kCarryMaxLevels];
@@ -893,21 +892,20 @@ FSLA_CARRY_FN inline void carry_fold_box(const CarryCell& c, const int* box, int
 //: FIXED by the fold's batch load (docs/specs/kernels/carry-execution-tile.md#batch-level): a fold tile holds 16 digits of one level
 inline constexpr int kCarryBatchBits = 4;
 
-//: A BOX OF THE SEARCH: its extents fill the box's leaves, the storage-innermost level holds 16 digits or its whole width, and the folds' half
-//: holds 16 digits of one level or its whole width (or is under 16 leaves): a fold tile's batch level
+//: A BOX OF THE SEARCH: its extents fill the box's leaves, and the folds' half holds 16 digits of one level or its whole width (or is under
+//: 16 leaves): a fold tile's batch level
 FSLA_CARRY_FN inline bool carry_box_at(const CarryCell& c, const CarryCodes& k, int code,
                                        int* box) {
   carry_shape_of(k, code, box);
   int half[kCarryMaxLevels];
   carry_fold_box(c, box, half);
-  bool inner = true, batch = carry_product(half, c.levels) < (1 << kCarryBatchBits);
+  bool batch = carry_product(half, c.levels) < (1 << kCarryBatchBits);
   FSLA_CARRY_UNROLL
   for (int l = 0; l < kCarryMaxLevels; ++l) {
     const int least = c.width[l] < (1 << kCarryBatchBits) ? c.width[l] : 1 << kCarryBatchBits;
-    inner = inner & ((l != c.inner) | (box[l] >= least));
     batch = batch | ((l < c.levels) & (half[l] >= least));
   }
-  return (carry_product(box, c.levels) == carry_box_leaves(c)) & inner & batch;
+  return (carry_product(box, c.levels) == carry_box_leaves(c)) & batch;
 }
 
 //: THE PRICER a search reads a tile's work from (`code` the tile's code): the work function itself; `p` a tile's share

@@ -57,7 +57,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     order = list(level_order(routes.topology))
     for _ in call_passes(descriptor):
         extension().carry(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
-                          [block.scale for block in routes.write], widths, values, density, order[-1], order, state_in,
+                          [block.scale for block in routes.write], widths, values, density, order, state_in,
                           state_out, workspace, num, den, list(descriptor.words), None)
     return num, den
 
@@ -73,7 +73,7 @@ def carry_launch(routes, values, masks, density, descriptor, workspace, num, den
     tensors, slots, _ = present_masks(masks)
     order = list(level_order(routes.topology))
     extension().carry_launch(tensors, slots, [block.data for block in routes.read], [block.data for block in routes.write],
-                             [block.scale for block in routes.write], widths, values, density, order[-1], order,
+                             [block.scale for block in routes.write], widths, values, density, order,
                              state_in, state_out, workspace, num, den, list(descriptor.words), None)
 
 

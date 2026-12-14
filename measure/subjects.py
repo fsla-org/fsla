@@ -131,7 +131,6 @@ def carry(fx) -> Launch:
     form. The launch's reset restores ONLY what a call changed: its `num` and `den` to zero, and a bound state's plane to the
     bytes the cell put there. The carry's work function prices the same (measure/floors/carry_work.py)."""
     import fsla
-    from fsla._state import level_order
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import carry_launch
     from fsla.ops.carry_plan import plan_carry
@@ -155,7 +154,7 @@ def carry(fx) -> Launch:
     #: the plan, written once: the planning launch at the same call's descriptor, its arm's channel share the host's
     share = max((n for n in (8, 16, 32, 64) if values.shape[-1] % n == 0), default=0)
     widths = [int(w) for w in routes.aligned_topology.widths]
-    workspace = plan_carry(masks, density, widths, [B * H, B * H_w], T, level_order(routes.topology)[-1], share, call)
+    workspace = plan_carry(masks, density, widths, [B * H, B * H_w], T, share, call)
     num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
 
@@ -176,12 +175,11 @@ def carry(fx) -> Launch:
 def carry_plan(fx) -> Launch:
     """THE CARRY'S PLANNING LAUNCH ALONE on this cell's bundle (docs/specs/kernels/planning-launch.md): the search over the
     cell's density and the writers' range words over its masks, one cooperative launch, as the carry's call shape hands it --
-    the batch-heads of each side, the tokens, the state's storage-innermost level (its level order's last) and the arm's
+    the batch-heads of each side, the tokens, and the arm's
     channel share (the widest step of 64 to 8 dividing d_v: the host's `prefill_channel_share`, which has no Python face).
     Its arguments and its workspace are made once (`fsla.ops.carry_plan.plan_carry`'s, the workspace zeroed: every call
     leaves its flag words zero), so a call is the launch alone; the op's whole call is the prefill's own entry. A shape
     outside the launch's contract is refused by name."""
-    from fsla._state import level_order
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops._ext import extension
     from fsla.ops.carry_plan import plan_carry, present_masks
@@ -191,16 +189,15 @@ def carry_plan(fx) -> Launch:
     routes, values, masks, density = bundle_of(spec, realize(spec))
     heads = [routes.batch * routes.heads, routes.batch * routes.write_heads]
     share = max((n for n in (8, 16, 32, 64) if values.shape[-1] % n == 0), default=0)
-    inner = level_order(routes.topology)[-1]
     widths = [int(w) for w in spec.routing.topology]
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)))
-    workspace = plan_carry(masks, density, widths, heads, routes.tokens, inner, share, call)
+    workspace = plan_carry(masks, density, widths, heads, routes.tokens, share, call)
     tensors, slots, _ = present_masks(masks)
     launch, words = extension().carry_plan, list(call.words)
 
     def run():
-        launch(tensors, slots, widths, heads, int(routes.tokens), int(inner), int(share), -1, density, workspace, words)
+        launch(tensors, slots, widths, heads, int(routes.tokens), int(share), -1, density, workspace, words)
 
     run()
     return Launch(call=run)

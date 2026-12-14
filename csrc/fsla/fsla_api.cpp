@@ -51,19 +51,19 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
   // ---- the carry's planning launch -------------------------------------------
   m.def(
-      "carry_plan(Tensor[] masks, int[] slots, int[] widths, int[] heads, int tokens, int inner, "
+      "carry_plan(Tensor[] masks, int[] slots, int[] widths, int[] heads, int tokens, "
       "int dv, int writers, Tensor density, Tensor(a!) workspace, int[] descriptor) -> ()");
   m.def("fsla_carry_plan_arms() -> int[][]");
 
   // ---- the carry: the planning launch, then the carry dependent on it ------------------------------------------
   m.def(
       "carry(Tensor[] masks, int[] slots, Tensor[] read_rows, Tensor[] write_rows, "
-      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int inner, int[] order, Tensor? state_in, "
+      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int[] order, Tensor? state_in, "
       "Tensor(d!)? state_out, Tensor(a!) workspace, Tensor(b!) num, Tensor(c!) den, int[] descriptor, "
       "Tensor(e!)? dump) -> ()");
   m.def(
       "carry_launch(Tensor[] masks, int[] slots, Tensor[] read_rows, Tensor[] write_rows, "
-      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int inner, int[] order, Tensor? state_in, "
+      "Tensor[] write_scales, int[] widths, Tensor values, Tensor density, int[] order, Tensor? state_in, "
       "Tensor(d!)? state_out, Tensor(a!) workspace, Tensor(b!) num, Tensor(c!) den, int[] descriptor, "
       "Tensor(e!)? dump) -> ()");
   m.def("fsla_carry_arms() -> int[][]");

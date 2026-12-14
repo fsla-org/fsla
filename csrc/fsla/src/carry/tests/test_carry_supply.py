@@ -302,10 +302,10 @@ def _slots_are_exact(name, widths, write, read, tokens, dv, live, checked, share
     den = torch.zeros(1, tokens, G, device="cuda")
     descriptor = list(_descriptor(widths, G, tokens, dv).words)
     operands = (tensors, slots, [p.cuda() for p in planes["read"]], [p.cuda() for p in planes["write"]],
-                [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order[-1], order,
+                [s.cuda() for s in planes["scales"]], widths, planes["values"].cuda(), density, order,
                 None, None, workspace, num, den, descriptor, dump)
     if shared:
-        extension().carry_plan(tensors, slots, widths, [G, 1], tokens, order[-1], 32 if dv <= 32 else 64, -1, density,
+        extension().carry_plan(tensors, slots, widths, [G, 1], tokens, 32 if dv <= 32 else 64, -1, density,
                                workspace, descriptor)
         torch.cuda.synchronize()
         _force_fold_tile(workspace, _shared_tile(read_plan(workspace), levels), widths, masks, masked, (G, 1), tokens)

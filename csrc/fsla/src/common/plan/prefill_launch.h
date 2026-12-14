@@ -57,7 +57,7 @@ static_assert(prefill_channel_share(8) == 32 && prefill_channel_share(32) == 32
                   && prefill_slices(160) == 3,
               "the share is the padded head's up to 64, a wider head's slices of 64");
 
-//: THE LAUNCH'S HOST HALF: the leaves a batch-head, the stored width (the state's and the carry's tile's, inside the CTA), the arm, a CTA's box leaves, the CTAs a head, the innermost level, the windows -- see
+//: THE LAUNCH'S HOST HALF: the leaves a batch-head, the stored width (the state's and the carry's tile's, inside the CTA), the arm, a CTA's box leaves, the CTAs a head, the windows -- see
 //: docs/specs/kernels/carry-carve.md
 struct PrefillLaunch {
   int levels;
@@ -70,13 +70,12 @@ struct PrefillLaunch {
   int leaf_budget;
   int cta_leaves;
   std::int64_t ctas_per_head;
-  int inner;
   int window;
   std::int64_t windows;
 };
 
-//: the launch's counts of `levels` levels from their width bits at a value width of `d_v`, its tile the stored width's (`inner`,
-//: `window` and `windows` left 0)
+//: the launch's counts of `levels` levels from their width bits at a value width of `d_v`, its tile the stored width's (`window` and
+//: `windows` left 0)
 constexpr PrefillLaunch prefill_launch_of(const int* width_bits, int levels, int d_v) {
   PrefillLaunch p{};
   p.levels = levels;
@@ -115,7 +114,6 @@ constexpr PrefillLaunch prefill_launch(const PrefillDescriptor& d) {
   for (int l = 0; l < levels; ++l) width_bits[l] = static_cast<int>(level_width_bits(d, l).lo);
   PrefillLaunch p =
       prefill_launch_of(width_bits, levels, static_cast<int>(prefill::Reader::d_v(d).lo));
-  p.inner = static_cast<int>(level_stored_at(d, levels - 1).lo) - 1;
   p.window = prefill_window(d);
   p.windows = (prefill::Reader::tokens(d).lo + p.window - 1) / p.window;
   p.stateful = prefill::Reader::stateful(d).lo > 0;
