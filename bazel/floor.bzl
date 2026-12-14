@@ -18,6 +18,10 @@ FACTOR = "1.15"
 #: THE CARD THE FLOORS AND THE SESSIONS PRICE WITH: warpline's card of the built architecture's family (the B200's)
 CARD = "@warpline//warpline/facts/cards:b200.json"
 
+#: THE NEED OF THAT CARD (fsla-devtools' `card_<model>`, the card file's name): a session or a recording that must run on that one card
+#: declares it, where a correctness test names the architecture alone
+CARD_NEED = "card_" + CARD.rsplit(":", 1)[1].removesuffix(".json")
+
 #: THE KERNEL'S TIMING SESSION, one device action over its cells (`kernel_time`, bazel/measurements.bzl)
 TIME_SESSION = "time"
 #: THE KERNEL'S INSPECTION (`kernel_inspect`, bazel/measurements.bzl), whose cells' counters sessions the floors price

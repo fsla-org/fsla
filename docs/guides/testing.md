@@ -316,7 +316,8 @@ path of the checkout.
 
 **A device tier declares what it needs, never where** (`needs`, fsla-devtools' README.md#gpu-routing): the build's
 architecture, `sm_100a` (`tests/BUILD.bazel`'s `_DEVICE_NEEDS`, from `BUILT_ARCHS`), for the unit tier's CUDA rows, `oracle`,
-`integration` and a kernel's sanitizer lane. Each runs on the first of the machine's execution
+`integration` and a kernel's sanitizer lane; a correctness test names the architecture alone, and only a timing or a counters session, which a
+card's rates price, names the card (`card_b200`, `bazel/measurements.bzl`'s `TIME_NEEDS`). Each runs on the first of the machine's execution
 platforms that has it: this machine's own device (`machine.devices`) first, then a remote GPU pool the dev config declares
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
