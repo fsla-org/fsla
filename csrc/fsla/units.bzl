@@ -12,8 +12,6 @@ RUNTIME_UNITS = [
 #: EVERY HAND UNIT of `src/` (the runtime's and the dispatch units, the device stamp's and the planner's), which the scoped units'
 #: test reads (`tests/integration/test_scoped_units.py`); `tests/integration/test_units_list.py` holds this list to the sources
 HAND_UNITS = [
-    "src/carry/carry.cu",
-    "src/carry_plan/carry_plan.cu",
     "src/common/arch_runtime.cu",
     "src/common/build_stamp.cu",
     "src/common/l2_grain.cu",
@@ -27,7 +25,5 @@ HAND_UNITS = [
 #: compiled once a scope and named by the library's `scoped_deps`; every other unit is compiled once and linked by the tree's own
 #: library and the distributed one. `tests/integration/test_scoped_units.py` holds this list, and the library's two lists, to the sources
 SCOPED_UNITS = [
-    "src/carry/carry.cu",
-    "src/carry_plan/carry_plan.cu",
     "src/common/plan/environment.cu",
 ]

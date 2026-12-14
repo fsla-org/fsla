@@ -1,5 +1,5 @@
-"""THE ONE READER OF `ARM_FAMILIES`: the registry of the arm families this tree ships (`bazel/arms.bzl`, a literal read by
-AST), and of `CONTRACT_FAMILIES`, the kernel registries each family's matcher reads. The lint, the measure provider and the
+"""THE ONE READER OF `KERNELS`: the registry of the kernels this tree ships an implementation of (`bazel/arms.bzl`, a literal
+read by AST), and of `CONTRACT_FAMILIES`, the kernel registries each matcher reads. The lint, the measure provider and the
 support tables call it, so the registry has one reader and one refusal text."""
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ def _literal(root: Path, name: str):
     raise SystemExit(f"bazel/arms.bzl declares no `{name}`")
 
 
-def arm_families(root: Path) -> list[str]:
-    """The families `ARM_FAMILIES` declares in `<root>/bazel/arms.bzl`, in declared order."""
-    return list(_literal(root, "ARM_FAMILIES"))
+def shipped_kernels(root: Path) -> list[str]:
+    """The kernels `KERNELS` declares in `<root>/bazel/arms.bzl`, in declared order: those with an implementation built."""
+    return list(_literal(root, "KERNELS"))
 
 
 def contract_families(root: Path) -> dict[str, list[str]]:
@@ -25,6 +25,6 @@ def contract_families(root: Path) -> dict[str, list[str]]:
 
 
 def built_kernels(root: Path, kernels) -> set[str]:
-    """Those of the registry's `kernels` the build ships: each family that reads one a shipped family."""
-    shipped, readers = set(arm_families(root)), contract_families(root)
+    """Those of the registry's `kernels` the build ships: each family that reads one a shipped kernel."""
+    shipped, readers = set(shipped_kernels(root)), contract_families(root)
     return {k for k in kernels if all(family in shipped for family, read in readers.items() if k in read)}

@@ -1,7 +1,7 @@
 """FSLA-DEVTOOLS' RULES BOUND TO THIS WORKSPACE (docs/guides/build-graph.md#rules): each handed the environment
 (`@fsla_env`), the tracked tree (`@fsla_tree`) and the workspace's own labels."""
 
-load("//bazel:arms.bzl", "ARM_FAMILIES")
+load("//bazel:arms.bzl", "KERNELS")
 load(
     "@fsla_devtools//bazel:defs.bzl",
     _arm = "arm",
@@ -183,7 +183,7 @@ tool_run = macro(
 
 #: THIS TREE'S BUNDLE LAYOUT (docs/guides/measurement.md#entries): the arm tables laid out where `measure/provider.py` reads a
 #: tree's (`build/generated`); `fsla` and the extension must load from inside the bundle
-_ARM_TABLES = {Label("//csrc/fsla:%s_table" % family): "build/generated/%s_arms.py" % family for family in ARM_FAMILIES}
+_ARM_TABLES = {Label("//csrc/fsla:%s_table" % family): "build/generated/%s_arms.py" % family for family in KERNELS}
 
 def _timing_bundle_impl(name, visibility, **kwargs):
     _timing_bundle(name = name, visibility = visibility, layout = _ARM_TABLES, venv = VENV, python = _PYTHON, **_given(kwargs))

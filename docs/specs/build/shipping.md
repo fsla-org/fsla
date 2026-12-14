@@ -2,7 +2,6 @@
 id: build/shipping
 spec: A package user never registers an arm at run time; the shipped set is what the build declares.
 applies-to:
-  - "csrc/fsla/src/**/arms.bzl"
   - "bazel/arms.bzl"
   - "fsla/ops/_ext.py"
 ---

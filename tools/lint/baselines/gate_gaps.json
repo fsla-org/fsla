@@ -33,20 +33,8 @@
   },
   {
    "path": "csrc/fsla/src/common/plan/carry_work.h",
-   "message": "a host dispatch on the arm key outside arm_switch<ArmSet>: const double prefixes = share ? 1 : 2, digits = share ? 2 : 1;",
-   "line_sha256": "0f797e2542a84de6",
-   "count": 1
-  },
-  {
-   "path": "csrc/fsla/src/common/plan/carry_work.h",
    "message": "a host dispatch on the arm key outside arm_switch<ArmSet>: return dv == 8 ? 0 : dv == 16 ? 1 : dv == 32 ? 2 : dv == 64 ? 3 : -1;",
    "line_sha256": "5e14bd02974926f5",
-   "count": 1
-  },
-  {
-   "path": "csrc/fsla/src/common/plan/carry_work.h",
-   "message": "a host dispatch on the arm key outside arm_switch<ArmSet>: return levels == 1 ? 2.5 + kCarryDenOps : ops;",
-   "line_sha256": "66bb63eb47e180e3",
    "count": 1
   },
   {

@@ -31,12 +31,41 @@ def test_a_test_node_that_is_gone_does_not_resolve():
     assert not coverage.test_node_exists("tests/integration/no_such_file.py")
 
 
-def test_a_floor_pointer_is_a_kernels_floor_next_to_it():
-    assert coverage.measured("//csrc/fsla/src/carry_plan:floor", "floor")  # the planning launch's (kernel_floor)
-    assert not coverage.measured("//csrc/fsla/src/carry_plan:bound", "floor")
+#: A KERNEL'S PACKAGE in a made tree: its checks and its measurements declared, and a unit test named for it
+FAMILY = """kernel_checks(
+    name = "check",
+)
+
+kernel_time(
+    name = "time",
+)
+
+kernel_floor(
+    name = "floor",
+)
+
+kernel_sanitize(
+    name = "sanitize",
+)
+"""
+
+
+def _made_tree(monkeypatch, tmp_path: Path) -> None:
+    """The coverage gate over a made tree whose one kernel package, `fam`, declares every measurement."""
+    package = tmp_path / coverage.SOURCES / "fam"
+    (package / "tests").mkdir(parents=True)
+    (package / "BUILD.bazel").write_text(FAMILY)
+    (package / "tests" / "test_fam.py").write_text("")
+    monkeypatch.setattr(coverage, "ROOT", tmp_path)
+
+
+def test_a_floor_pointer_is_a_kernels_floor_next_to_it(monkeypatch, tmp_path):
+    _made_tree(monkeypatch, tmp_path)
+    assert coverage.measured("//csrc/fsla/src/fam:floor", "floor")  # the package's (kernel_floor)
+    assert not coverage.measured("//csrc/fsla/src/fam:bound", "floor")
     assert not coverage.measured("//csrc/fsla/src/common:floor", "floor")    # a package that declares no measurements
-    assert not coverage.measured("//measure/floors:carry_plan_floor", "floor")
-    assert coverage._check("k", "floor", "//csrc/fsla/src/carry_plan:floor", "at") == []
+    assert not coverage.measured("//measure/floors:fam_floor", "floor")
+    assert coverage._check("k", "floor", "//csrc/fsla/src/fam:floor", "at") == []
     assert coverage._check("k", "floor", "//csrc/fsla/src/common:floor", "at") != []
 
 
@@ -73,15 +102,16 @@ def test_an_owed_obligation_is_backlog_and_not_a_finding(monkeypatch):
     assert any("phases" in line for line in coverage.owed())
 
 
-def test_the_check_and_the_stamps_are_never_owed():
+def test_the_check_and_the_stamps_are_never_owed(monkeypatch, tmp_path):
     """A kernel lands with its `:check` and its stamps: an `owed` entry of either is a finding, an exemption is not; its
     manifest is its own package's `:check`, a package that declares `kernel_checks`."""
     for obligation in coverage.NEVER_OWED:
         assert coverage._check("k", obligation, {"owed": "later"}, "at") != []
         assert coverage._check("k", obligation, {"exempt": "a stamp kernel"}, "at") == []
     assert coverage._check("k", "runs", {"owed": "one H100 hold"}, "at") == []
-    assert coverage._check("k", "manifest", "//csrc/fsla/src/carry_plan:check", "at", "carry_plan") == []
-    assert coverage._check("k", "manifest", "//csrc/fsla/src/common:check", "at", "carry_plan") != []
+    _made_tree(monkeypatch, tmp_path)
+    assert coverage._check("k", "manifest", "//csrc/fsla/src/fam:check", "at", "fam") == []
+    assert coverage._check("k", "manifest", "//csrc/fsla/src/common:check", "at", "fam") != []
     assert coverage._check("k", "manifest", "//csrc/fsla/src/decode:check", "at", "decode") != []
     assert coverage._check("k", "manifest", "//:static_manifest", "at") != []
 
@@ -124,23 +154,25 @@ def test_the_stamped_families_kernels_are_the_declarations_stamped_kernels():
     assert pointed == {k.name for k in kernels.kernels() if k.family in stamped}
 
 
-def test_a_time_pointer_is_a_kernels_time_and_a_stored_pointer_its_records_label():
-    assert coverage._check("k", "time", "//csrc/fsla/src/carry_plan:time", "at") == []
+def test_a_time_pointer_is_a_kernels_time_and_a_stored_pointer_its_records_label(monkeypatch, tmp_path):
+    _made_tree(monkeypatch, tmp_path)
+    assert coverage._check("k", "time", "//csrc/fsla/src/fam:time", "at") == []
     assert coverage._check("k", "time", "//csrc/fsla/src/common:time", "at") != []
-    assert coverage._check("k", "time", "//csrc/fsla/src/carry_plan", "at") != []
-    assert coverage._check("k", "stored", "@fsla//csrc/fsla/src/carry_plan:time", "at") == []
-    assert coverage._check("k", "stored", "//csrc/fsla/src/carry_plan:time", "at") != []
+    assert coverage._check("k", "time", "//csrc/fsla/src/fam", "at") != []
+    assert coverage._check("k", "stored", "@fsla//csrc/fsla/src/fam:time", "at") == []
+    assert coverage._check("k", "stored", "//csrc/fsla/src/fam:time", "at") != []
 
 
-def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding():
-    """The planning launch's `:sanitize` exists: `owed` is refused; a family whose package declares none may owe it."""
-    stale = coverage._check("carry_plan_kernel", "sanitizer", {"owed": "later"}, "at", "carry_plan")
-    assert stale != [] and "//csrc/fsla/src/carry_plan:sanitize exists" in stale[0]
+def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding(monkeypatch, tmp_path):
+    """A package's `:sanitize` exists: `owed` is refused; a family whose package declares none may owe it."""
+    _made_tree(monkeypatch, tmp_path)
+    stale = coverage._check("fam_kernel", "sanitizer", {"owed": "later"}, "at", "fam")
+    assert stale != [] and "//csrc/fsla/src/fam:sanitize exists" in stale[0]
     assert coverage._check("sm_clock_kernel", "sanitizer", {"owed": "later"}, "at", "common") == []
-    assert coverage._check("carry_plan_kernel", "sanitizer", "//csrc/fsla/src/carry_plan:sanitize", "at") == []
+    assert coverage._check("fam_kernel", "sanitizer", "//csrc/fsla/src/fam:sanitize", "at") == []
     assert coverage._check("sm_clock_kernel", "sanitizer", "//csrc/fsla/src/common:sanitize", "at") != []
-    #: test_carry_plan.py exists
-    assert coverage._check("carry_plan_kernel", "unit", {"owed": "later"}, "at", "carry_plan") != []
+    #: test_fam.py exists
+    assert coverage._check("fam_kernel", "unit", {"owed": "later"}, "at", "fam") != []
     assert coverage._check("sm_clock_kernel", "unit", {"owed": "later"}, "at", "common") == []
 
 
@@ -164,32 +196,20 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
     assert coverage._check("k", "layout", {"owed": "no test"}, "at") == []
 
 
-def test_an_oracle_test_over_a_hand_list_is_a_finding_and_the_corners_derivation_is_not():
+def test_an_oracle_test_is_one_that_takes_the_corners_derivation(monkeypatch, tmp_path):
     here = "tools/lint/tests/test_coverage_gate.py"
-    assert coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "prefill")
-    assert not coverage.takes_corners("csrc/fsla/src/carry_plan/tests/test_carry_plan.py", "decode")  # another op's corners
     assert not coverage.takes_corners(here, "prefill")  # a module that names the derivation is not one that imports it
     assert not coverage.takes_corners("tests/integration/no_such_file.py", "prefill")
-    declared = coverage.declarations()
-    entry, at = declared["carry_plan_kernel"]
-    assert coverage.findings() == []
-    bad = {**declared, "carry_plan_kernel": ({**entry, "oracle": here}, at)}
-    assert any("`carry_plan_kernel`'s oracle test" in f and "corners' derivation" in f
-               for f in _findings_over(bad))
-
-
-def _findings_over(declared):
-    import pytest
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(coverage, "declarations", lambda: declared)
-        return coverage.findings()
+    _made_tree(monkeypatch, tmp_path)
+    oracle = tmp_path / coverage.SOURCES / "fam" / "tests" / "test_fam.py"
+    derivation = f"from tests.oracle.{coverage.CORNERS_MODULE} import corner_cells\n"
+    oracle.write_text(derivation + '\nCELLS = corner_cells("prefill")\n')
+    assert coverage.takes_corners("csrc/fsla/src/fam/tests/test_fam.py", "prefill")
+    assert not coverage.takes_corners("csrc/fsla/src/fam/tests/test_fam.py", "decode")  # another op's corners
 
 
 def test_a_family_whose_kernel_is_not_built_is_a_named_backlog_line_of_its_oracle_over_the_corners():
     lines = [line for line in coverage.owed() if "(family, kernel not built): oracle" in line]
     families = sorted(line.split(" ")[0] for line in lines)
-    built = {k.family for k in kernels.kernels()}
-    assert families == sorted(p.parent.name for p in (ROOT / coverage.SOURCES).glob("*/arms.bzl")
-                              if p.parent.name not in built)
+    assert families == sorted(coverage.unbuilt_kernels())
     assert all("corner_cells(" in line for line in lines) and lines

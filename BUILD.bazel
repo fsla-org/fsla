@@ -10,7 +10,7 @@
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
 load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
-load("//bazel:arms.bzl", "ARM_FAMILIES")
+load("//bazel:arms.bzl", "KERNELS")
 load("//bazel:checks.bzl", "library_checks")
 load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_output", "tool_run", "tool_test", "tree_part", "variant_library")
 load("@warpline//:defs.bzl", "warpline_listing")
@@ -95,14 +95,12 @@ fsla_extension(
     shared_libraries = ["//bazel:torch_libraries"],
     #: the unit lints read the units it links; the test tiers import it (a target a test file, in its tier's package); a timing entry's bundle carries it
     visibility = ["//:__subpackages__"],
-    #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each family's arm set, and the units that read the contract or a selection
-    #: header -- a family's dispatch unit, the planner's environment unit (tests/integration/test_scoped_units.py holds the list)
+    #: WHAT THE BUILD'S SCOPE DECIDES (`--//:distributed`): each shipped kernel's arm set, and the units that read the contract or a
+    #: selection header -- a kernel's dispatch unit, the planner's environment unit (tests/integration/test_scoped_units.py holds the list)
     scoped_deps = [
-        "//csrc/fsla:%s_arm_set" % family
-        for family in ARM_FAMILIES
+        "//csrc/fsla:%s_arm_set" % kernel
+        for kernel in KERNELS
     ] + [
-        "//csrc/fsla/src/carry:units",
-        "//csrc/fsla/src/carry_plan:units",
         "//csrc/fsla/src/common/plan:runtime",
     ] + select({
         #: the stamped arms' operators, where a stamped arm is: the tree's own library alone
@@ -225,7 +223,7 @@ tool_output(
         "README.md",
         "//bazel:arms.bzl",
         "//hardware:registry",
-        "//tools:arm_families.py",
+        "//tools:shipped_kernels.py",
         "//tools:toolchains.py",
         "@fsla_devtools//pins:cuda_toolkit_pin.json",
     ],
@@ -276,7 +274,7 @@ tool_output(
         "docs/specs/platform/support.md",
         "//bazel:arms.bzl",
         "//hardware:registry",
-        "//tools:arm_families.py",
+        "//tools:shipped_kernels.py",
         "//tools:toolchains.py",
         "@fsla_devtools//pins:cuda_toolkit_pin.json",
     ],
@@ -296,8 +294,6 @@ committed_file(
 fsla_wheels(
     name = "wheels",
     checks = [
-        "//csrc/fsla/src/carry:check.passed",
-        "//csrc/fsla/src/carry_plan:check.passed",
         "//csrc/fsla/src/common:check.passed",
     ],
     library = ":library_distributed",

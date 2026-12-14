@@ -56,7 +56,7 @@ filegroup(
         "//:package",
         "//bazel:arms.bzl",
         "//hardware:registry",
-        "//tools:arm_families.py",
+        "//tools:shipped_kernels.py",
     ],
     visibility = ["//:__subpackages__"],
 )

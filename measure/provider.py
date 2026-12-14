@@ -148,11 +148,11 @@ def _declared(family: str) -> tuple:
 
 
 def _declared_families() -> list[str]:
-    """The families this tree declares: `ARM_FAMILIES` in `bazel/arms.bzl`, the one registry (a literal read by AST), each
+    """The kernels this tree ships: `KERNELS` in `bazel/arms.bzl`, the one registry (a literal read by AST), each
     answering what the binary carries through its own op (`fsla_<family>_arms`)."""
-    from tools.arm_families import arm_families
+    from tools.shipped_kernels import shipped_kernels
 
-    return sorted(arm_families(CHECKOUT))
+    return sorted(shipped_kernels(CHECKOUT))
 
 
 def _build_config() -> dict:

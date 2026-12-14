@@ -3,8 +3,6 @@ id: measurement/stamps
 spec: A kernel's stamp level is a fact of its call's descriptor that its matcher maps to an arm; an unstamped arm has none, and only an internal descriptor states a level above none.
 applies-to:
   - "csrc/fsla/src/common/stamp_rows.cuh"
-  - "csrc/fsla/src/*/*_stamps.cuh"
-  - "csrc/fsla/src/*/arms.bzl"
 ---
 ## What
 

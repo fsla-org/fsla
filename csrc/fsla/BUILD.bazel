@@ -2,17 +2,11 @@
 (`bazel/arms.bzl`), the registration unit, the generated headers and the device stamp (docs/guides/build-graph.md#compile)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS", "NVCC_FLAGS")
+load("//bazel:flags.bzl", "BUILT_ARCHS", "HOST_CXX_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel:arms.bzl", "ARM_FAMILIES", "CONTRACT_KERNELS", "arm_family", "arm_plan")
+load("//bazel:arms.bzl", "CONTRACT_KERNELS", "KERNELS", "arm_plan", "kernel_arms")
 load("//hardware:contract.bzl", "registry_header")
 load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test", "with_contract")
-load("//csrc/fsla/src/carry:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
-load("//csrc/fsla/src/carry_plan:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
-load("//csrc/fsla/src/decode:arms.bzl", "DECODE_KEY")
-load("//csrc/fsla/src/produce:arms.bzl", "PRODUCE_KEY")
-load("//csrc/fsla/src/intra:arms.bzl", "INTRA_KEY")
-load("//csrc/fsla/src/readout:arms.bzl", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
 
@@ -54,10 +48,10 @@ include_root(
     ],
 )
 
-#: each arm family's selection header and Python table (docs/guides/build-graph.md#arms)
+#: each shipped kernel's selection header and Python table (docs/guides/build-graph.md#arms)
 fsla_headers(
     name = "generated",
-    arm_families = [":%s_%s" % (family, part) for family in ARM_FAMILIES for part in ("selection", "table")],
+    arm_families = [":%s_%s" % (kernel, part) for kernel in KERNELS for part in ("selection", "table")],
 )
 
 #: THE KERNELS' SOURCES: the files the units compile from -- every hand unit (`csrc/fsla/units.bzl`'s `HAND_UNITS`) and
@@ -128,7 +122,7 @@ cc_library(
     ],
 )
 
-#: THE ARM GENERATOR, one for every family: the family's matcher evaluated over the whole of its contract. It writes the rows file `arm_family` instantiates and
+#: THE ARM GENERATOR, one for every family: the family's matcher evaluated over the whole of its contract. It writes the rows file `kernel_arms` instantiates and
 #: the selection record, and FAILS the build, naming the context, when a contract context reaches no arm (docs/specs/interface/descriptors.md)
 cc_binary(
     name = "arms_gen",
@@ -195,78 +189,42 @@ with_contract(
     target = ":plan_tool",
 )
 
-#: THE PLANNING LAUNCH'S ARMS, each its own unit (csrc/fsla/src/carry_plan/arms.bzl): the arm header defines the kernel and its launch at the arm's levels
-arm_family(
+#: EACH KERNEL'S ARMS (bazel/arms.bzl's `kernel_arms`): no kernel has an implementation for the built architectures' family, so each makes
+#: a selection naming no arm and a table of no row, and no unit or declaration; its op refuses every call by name
+kernel_arms(
     name = "carry_plan",
-    arms_file = ":carry_plan_arm_plan",
     built_archs = BUILT_ARCHS,
-    includer = "csrc/fsla/src/carry_plan/carry_plan.cu",
-    kernel = CARRY_PLAN_KERNEL,
-    key = CARRY_PLAN_KEY,
-    unit = json.encode({
-        "arm_header": "carry_plan/carry_plan_arm.cuh",
-        "copts": NVCC_FLAGS,
-        "define": "FSLA_CARRY_PLAN_ARM_DEFINE",
-        "deps": UNIT_DEPS,
-    }),
+    impls = [],
 )
 
-#: EACH OTHER FAMILY'S ARMS, NOT BUILT: its kernel is not built, so it makes its rows, its table and a selection naming no arm, and no unit
-#: or declaration (bazel/arms.bzl's `arm_family` with `built = False`)
-#: THE CARRY'S ARMS (csrc/fsla/src/carry/arms.bzl)
-arm_family(
+kernel_arms(
     name = "carry",
-    arms_file = ":carry_arm_plan",
     built_archs = BUILT_ARCHS,
-    includer = "csrc/fsla/src/carry/carry.cu",
-    kernel = CARRY_KERNEL,
-    key = CARRY_KEY,
-    unit = json.encode({
-        "arm_header": "carry/carry_arm.cuh",
-        "copts": NVCC_FLAGS,
-        "define": "FSLA_CARRY_ARM_DEFINE",
-        "deps": UNIT_DEPS,
-    }),
+    impls = [],
 )
 
-#: THE PRODUCER'S ARMS (csrc/fsla/src/produce/arms.bzl)
-arm_family(
+kernel_arms(
     name = "produce",
-    arms_file = ":produce_arm_plan",
-    built = False,
     built_archs = BUILT_ARCHS,
-    includer = "the produce family's host half, not built",
-    key = PRODUCE_KEY,
+    impls = [],
 )
 
-#: THE INTRA'S ARMS (csrc/fsla/src/intra/arms.bzl)
-arm_family(
+kernel_arms(
     name = "intra",
-    arms_file = ":intra_arm_plan",
-    built = False,
     built_archs = BUILT_ARCHS,
-    includer = "the intra family's host half, not built",
-    key = INTRA_KEY,
+    impls = [],
 )
 
-#: THE PREFILL'S READOUT'S ARMS (csrc/fsla/src/readout/arms.bzl)
-arm_family(
+kernel_arms(
     name = "readout",
-    arms_file = ":readout_arm_plan",
-    built = False,
     built_archs = BUILT_ARCHS,
-    includer = "the readout family's host half, not built",
-    key = READOUT_KEY,
+    impls = [],
 )
 
-#: THE DECODE FAMILY'S ARMS (csrc/fsla/src/decode/arms.bzl): its rows file, the generator's
-arm_family(
+kernel_arms(
     name = "decode",
-    arms_file = ":decode_arm_plan",
-    built = False,
     built_archs = BUILT_ARCHS,
-    includer = "the decode family's host half, not built",
-    key = DECODE_KEY,
+    impls = [],
 )
 
 cc_library(

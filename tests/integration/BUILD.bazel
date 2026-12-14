@@ -356,10 +356,6 @@ cpu_test(
 cpu_test(
     name = "test_kernel_measurements",
     data = [
-        "//csrc/fsla/src/carry:BUILD.bazel",
-        "//csrc/fsla/src/carry:time.program",
-        "//csrc/fsla/src/carry_plan:BUILD.bazel",
-        "//csrc/fsla/src/carry_plan:time.program",
         "//bazel:floor.bzl",
         "//bazel:measurements.bzl",
         "//tests:conftest.py",

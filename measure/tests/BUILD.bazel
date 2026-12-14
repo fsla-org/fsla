@@ -43,7 +43,7 @@ cpu_test(
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
-        "//tools:arm_families.py",
+        "//tools:shipped_kernels.py",
     ],
 )
 

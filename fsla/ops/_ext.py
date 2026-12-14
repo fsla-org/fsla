@@ -155,8 +155,9 @@ def not_built(*kernels: str):
     """Raise :class:`KernelNotBuilt` naming each of ``kernels``."""
     names = " and ".join(kernels)
     raise KernelNotBuilt(
-        f"the {names} {'kernel is' if len(kernels) == 1 else 'kernels are'} not built in this rebuild; the old "
-        f"{'one is' if len(kernels) == 1 else 'ones are'} in the tag `archive/kernels-2026-12-04`. "
+        f"the {names} {'kernel is' if len(kernels) == 1 else 'kernels are'} not built: this build has no implementation "
+        f"of {'it' if len(kernels) == 1 else 'them'} for its architectures' family. The Hopper implementations are on the "
+        "branch `hopper` (those removed before it, in the tag `archive/kernels-2026-12-04`). "
         "The op's fp64 definition is fsla.ops.naive.naive_fsla."
     )
 

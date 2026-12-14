@@ -34,26 +34,6 @@ cpu_test(
     ],
 )
 
-cpu_test(
-    name = "test_carry_plan_stamps",
-    data = [
-        "//:pyproject.toml",
-        "//csrc/fsla:plan_tool",
-        "//csrc/fsla/src/carry_plan:sources",
-        "//measure/floors:carry_plan_instructions.json",
-        "//measure/floors:carry_plan_work.py",
-        "//measure/floors:carry_work.py",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-        "//tests:warpline_checker",
-        "@warpline//:facts",
-        "@warpline//:facts_files",
-        "@warpline//:recorder",
-        "@warpline//:shared",
-        "@warpline//warpline:_pricing.so",
-    ],
-)
-
 device_test(
     name = "test_carry_plan_device",
     file = "test_carry_plan",

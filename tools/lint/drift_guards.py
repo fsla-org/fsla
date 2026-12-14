@@ -35,15 +35,16 @@ PYPKG = ROOT / "fsla"
 TESTS = ROOT / "tests"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
-#: THE DECLARED ARM KEYS, read from the declarations rather than restated: one `arms.bzl` beside each family's kernel
-#: (`csrc/fsla/src/<family>/arms.bzl`, the family `bazel/arms.bzl`'s `arm_family` instantiates). A lint that
+#: THE DECLARED ARM KEYS, read from the declarations rather than restated: one `arms.bzl` beside each kernel's implementation
+#: (`csrc/fsla/src/<kernel>/<family>/arms.bzl`, the kernel `bazel/arms.bzl`'s `kernel_arms` instantiates). A lint that
 #: hard-codes the key it enforces is a second declaration of it.
-ARM_DECLARATIONS = sorted((CSRC / "src").glob("*/arms.bzl"))
+ARM_DECLARATIONS = sorted((CSRC / "src").glob("*/*/arms.bzl"))
 
 
 def arm_keys() -> dict[str, tuple[str, ...]]:
-    """Every family's declared key, by family: `<FAMILY>_KEY` in its Starlark declaration, a literal read by AST (a lint
-    imports nothing to learn a fact about the repo's files)."""
+    """Every implemented kernel's declared key, by kernel: `<KERNEL>_KEY` in its implementation's Starlark declaration, a
+    literal read by AST (a lint imports nothing to learn a fact about the repo's files); none where no kernel has an
+    implementation."""
     keys = {}
     for path in ARM_DECLARATIONS:
         for node in ast.parse(path.read_text()).body:
@@ -52,8 +53,6 @@ def arm_keys() -> dict[str, tuple[str, ...]]:
                     name = getattr(target, "id", "")
                     if name.endswith("_KEY"):
                         keys[name.removesuffix("_KEY").lower()] = tuple(ast.literal_eval(node.value))
-    if not keys:
-        raise SystemExit("drift_guards: no `arms.bzl` declares a `<FAMILY>_KEY`")
     return keys
 
 
@@ -377,7 +376,7 @@ def rule_switch_keeps_its_layers(files=None) -> list[str]:  #: reserved: the sel
 
 def rule_every_family_dispatches_through_its_set(files=None) -> list[str]:  #: reserved: the self-test passes its own files
     """The seam reads the same set as the kernel (docs/rules/kernels/uniform-switch.md): each family an `arms.bzl` declares
-    whose kernel the build ships (`bazel/arms.bzl`'s `ARM_FAMILIES`) has a host entry calling `arm_switch<<Family>ArmSet>`
+    whose kernel the build ships (`bazel/arms.bzl`'s `KERNELS`) has a host entry calling `arm_switch<<Family>ArmSet>`
     (`carry_plan` as `CarryPlanArmSet`); a family whose kernel is not built has no host entry.
 
     Heuristic: the text `arm_switch<CamelFamilyArmSet>` in some file of the scope. A family dispatched by another form is a
@@ -388,9 +387,9 @@ def rule_every_family_dispatches_through_its_set(files=None) -> list[str]:  #: r
     if files is None:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
-        from tools.arm_families import arm_families
+        from tools.shipped_kernels import shipped_kernels
 
-        families = [family for family in families if family in arm_families(ROOT)]
+        families = [family for family in families if family in shipped_kernels(ROOT)]
     findings = []
     for family in families:
         camel = "".join(part.capitalize() for part in family.split("_"))
