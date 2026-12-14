@@ -1,6 +1,6 @@
 ---
 id: platform/targets
-spec: The library builds for Hopper (sm_90a) only; sm_100 is next, other GPUs, Ampere among them, later.
+spec: The library builds for Blackwell (sm_100a) only, its kernels' implementations Blackwell's; Hopper's are on the branch `hopper`, Ampere's on `ampere`.
 applies-to:
   - "hardware/**"
   - "bazel/flags.bzl"
@@ -8,14 +8,18 @@ applies-to:
 ---
 ## What
 
-The build is sm_90a and every GPU test and measurement runs on an H100. No Ampere card row, build, atom, schedule, tool
-or tolerance is on master; the Ampere family is the branch `ampere`, a frozen reference and no input to a Hopper
-design. A design names the architecture features it rests on ([`rules/kernels/architecture-dependencies.md`](../../rules/kernels/architecture-dependencies.md)),
-so a later port swaps primitives and the designs above them stay. The order of the next targets: sm_100, then other
-GPUs, Ampere among them, at lower priority.
+The build is sm_100a and every GPU test and measurement runs on a B200. A kernel is its contract, its op and its declarations
+on master; its implementation for an architecture's family is `csrc/fsla/src/<kernel>/<family>/`
+([families](../kernels/families.md)), and no kernel has a Blackwell implementation yet: every call is refused by name. The
+Hopper implementations and their specs, guides and measurements are the branch `hopper` (and the carry's climb `hopper-carry`);
+the Ampere family is the branch `ampere`. Neither is an input to a Blackwell design. A design names the architecture features
+it rests on ([`rules/kernels/architecture-dependencies.md`](../../rules/kernels/architecture-dependencies.md)), so a later port
+swaps primitives and the designs above them stay.
 
 ## Why
 
-Blake (2026-11-09, 2026-11-20): "it may be more simple to just completely delete all ampere and move to fully hopper,
-since it seems very cheap adn easy to use an h100 at this point"; (2026-12-01) "Right now we are just doing hopper, later
-we may extend support to all kinds of gpus including ampere, but that's low priority vs sm90 sm100".
+Blake (2026-12-13): "i think what we will do is make a remote branch with all our hopper work, clean up the hopper work, and
+then make blackwell fresh"; "even though the repo today is 'hopper only' thats not how its supposed to be, the way its supposed
+to work is the repo has like blackwell/ even if there is no other supported platform"; "'Hopper code off master and kept only
+on a hopper branch' is what i want, but blackwell should be structured in such a way that its in like blackwell/ and in the
+future we can extend to more architectures".

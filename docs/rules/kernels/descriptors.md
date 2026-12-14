@@ -7,6 +7,8 @@ applies-to:
   - "fsla/ops/descriptor.py"
 enforced-by: the build (`//csrc/fsla:arms_gen` fails when a contract context reaches no arm); review: a field naming a data property
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 Everything derived from the facts -- the window, the grid, the segment -- is computed by the family's launch function right before the launch and stored nowhere.
 
 ## Good

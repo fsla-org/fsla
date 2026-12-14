@@ -50,8 +50,6 @@ def main() -> int:
         choices=("True", "False"),
         help="the distributed library (`--//:distributed`): the contract without the internal descriptors, a wheel's",
     )
-    ap.add_argument("--decode-eight-warps", required=True, choices=("True", "False"),
-                    help="decode's measurement-only switch (`--//:decode_eight_warps`): every decode arm at eight warps")
     ap.add_argument("--torch", required=True, help="the environment's torch version")
     ap.add_argument("--torch-cuda", required=True, help="the CUDA release the environment's torch was built for")
     ap.add_argument("--cxx11-abi", required=True, choices=("True", "False"))
@@ -68,7 +66,6 @@ def main() -> int:
         version=build_record.version(ROOT / "fsla" / "__init__.py"), archs=archs,
         iteration=arms.is_iteration(a.contract, archs, built),
         distributed=a.distributed == "True",
-        decode_eight_warps=a.decode_eight_warps == "True",
         toolchain=toolchain.name,
         #: the assembler the build ran, as it names itself: rule 1 holds it to the pin's
         ptxas=toolchains.normalize(toolchains.version_text(a.ptxas)), torch=a.torch, cxx11_abi=a.cxx11_abi == "True",

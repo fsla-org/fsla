@@ -6,6 +6,8 @@ applies-to:
 enforced-by: review: whether a choice is the design's is read against the kernel's spec
 guide: docs/guides/building-with-warpline.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 Occupancy, warp counts, specialization, tiling and register splits are design picks, stated in the kernel's spec. The hill climb reads each change in the kernel's stamped run against warpline's floor until the floor is reached.
 
 ## Good
@@ -20,7 +22,7 @@ An agent changes a kernel's warp count and occupancy because it measured faster,
 
 A kernel is designed and built DAG first. Before code, its graph is worked out: each level of work, what each level waits
 on, how many stages and loads are in flight ahead of use, and the registers the stages in flight hold. That graph lives in the
-kernel's implementation guide (the carry's is [carry-implementation](../../guides/carry-implementation.md)) or in the code,
+kernel's implementation guide (`docs/guides/<family>/`) or in the code,
 and is kept true as the code changes; where it is a free axis it is taken by measurement. The first build issues every level a
 stage ahead of its use and never waits on work it just issued. A serial form is no acceptable intermediate, even to reach the
 oracle sooner: the stubs and the oracle's test come first ([development order](development-order.md)), the component itself is

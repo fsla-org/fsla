@@ -5,6 +5,8 @@ applies-to:
   - "csrc/fsla/src/**"
 enforced-by: //:ratchet_facts_in_template, //:named_tiles, //csrc/fsla:ast_grep, //:ratchet_gate_gaps (literal_in_comparison: a number inline in a comparison or a static_assert; table_by_card: a fact chosen by the compute capability; tile_carved_at_run_time: run-time offset arithmetic on a tile that is not declared a run-time tile); review: the host computing the grid from its own copy of a rule
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 What run-time values decide is a case of the kernel's uniform switch; the host decides none of it. A literal stays only where the hardware fixes it, as the declaration's closed-world bound, or as an encoding.
 
 ## Good

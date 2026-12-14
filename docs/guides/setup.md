@@ -50,8 +50,8 @@ tracked action hooks from any session, rooted by `workspace.hook_roots` in the d
 
 * **An NVIDIA driver for the toolchain's CUDA major.** The toolchain is `cu13` (CUDA 13.5,
   fsla-devtools' `pins/cuda_toolkit_pin.json`), so any driver >= 580 works. This repo's own dev box runs driver `595.95` against an
-  RTX 3080 Ti, which builds, lints and checks SASS but runs no GPU test: master is hopper only, and every GPU test
-  runs on a rented H100.
+  RTX 3080 Ti, which builds, lints and checks SASS but runs no GPU test: master builds Blackwell only, and every GPU
+  test runs on a rented B200.
 * **Docker**, with the NVIDIA container runtime wired in: every build runs through the router, the one build path, and
   its default dev config is local-only -- no account: the desk's own workers, a long-lived container of the pinned
   devbox_base a worker (the CPU worker and one a GPU), each action under linux-sandbox in it (fsla-devtools'

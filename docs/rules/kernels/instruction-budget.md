@@ -7,6 +7,8 @@ applies-to:
 enforced-by: `:floor` (the `:time` session's output against warpline's floor of the work function, docs/guides/floors.md) and review: the regions of a kernel's `:inspect` (warpline's grouping, docs/guides/floors.md#a-kernels-measurements) read against the work function's counts
 guide: docs/guides/components.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 ## Good
 
 A per-window derivation is done once a CTA, published behind a barrier the kernel already pays.

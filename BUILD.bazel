@@ -12,7 +12,7 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "CXX11_ABI", "TORCH", "TORCH_CUDA")
 load("//bazel:arms.bzl", "KERNELS")
 load("//bazel:checks.bzl", "library_checks")
-load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "measurement_switch_test", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_output", "tool_run", "tool_test", "tree_part", "variant_library")
+load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", "distributed_library", "full_contract_test", "graph_only_test", "lint_test", "lock_update", "fsla_extension", "fsla_wheels", "ratchet_test", "package_hermetic_test", "repo_checks", "tool_output", "tool_run", "tool_test", "tree_part")
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
@@ -72,21 +72,6 @@ config_setting(
     visibility = ["//:__subpackages__"],
 )
 
-#: DECODE AT EIGHT WARPS, a measurement-only switch (`--//:decode_eight_warps`): every decode arm at the `G = 8` arm's registers a
-#: thread, so at eight warps, for the 8-against-16-warps comparison at `G` 1 and 4 (docs/specs/kernels/decode.md#the-launch);
-#: the gate refuses it (`:shipped_decode_warps`) and a binary's build record names it
-bool_flag(
-    name = "decode_eight_warps",
-    build_setting_default = False,
-    visibility = ["//:__subpackages__"],
-)
-
-config_setting(
-    name = "decode_eight_warps_build",
-    flag_values = {":decode_eight_warps": "true"},
-    visibility = ["//:__subpackages__"],
-)
-
 fsla_extension(
     name = "library",
     cxx11_abi = CXX11_ABI,
@@ -124,22 +109,6 @@ distributed_library(
     library = ":library",
 )
 
-#: THE BUILD VARIANT a kernel's measurements may name beside the tree's own library: `//:library` as a measurement-only switch
-#: (`bazel/private/contract.bzl`'s `VARIANT_SWITCHES`) builds it, laid out as the plugin's package, and its static manifests (its figures)
-variant_library(
-    name = "library_decode_eight_warps",
-    library = ":library",
-    variant = "decode_eight_warps",
-    visibility = ["//csrc/fsla/src:__subpackages__"],
-)
-
-filegroup(
-    name = "static_manifest_decode_eight_warps",
-    srcs = [":library_decode_eight_warps"],
-    output_group = "manifest",
-    visibility = ["//measure:__subpackages__"],
-)
-
 #: EVERY LIBRARY'S CHECKS, ordinary tests (bazel/checks.bzl): closed-world rule 2, the arm table and its sweep, and the build's rules,
 #: none an action of the library's build, `:<library>_checks.<check>`. Its kernels' compiled code is checked beside each kernel (`kernel_checks`' `:check`)
 library_checks(
@@ -150,11 +119,6 @@ library_checks(
 library_checks(
     name = "library_distributed_checks",
     library = ":library_distributed",
-)
-
-library_checks(
-    name = "library_decode_eight_warps_checks",
-    library = ":library_decode_eight_warps",
 )
 
 #: the `fsla` package and the plugin package's source half (`fsla_cu13/__init__.py`; the library is its built half), as
@@ -506,14 +470,6 @@ full_contract_test(
     tags = ["lint"],
 )
 
-#: the gate's refusal of decode's measurement-only eight-warps build: it fails, naming the switch, under `--//:decode_eight_warps`
-measurement_switch_test(
-    name = "shipped_decode_warps",
-    size = "small",
-    tags = ["lint"],
-    switch = ":decode_eight_warps",
-)
-
 #: THE STANDARD CHECKS (fsla-devtools' `repo_checks`, docs/guides/build-graph.md#checks): the Bazel release, the front door stub (the
 #: pinned commit's `bazel/bazel` byte for byte), ruff (one run, configured in `pyproject.toml`), the declarations, the rules, the
 #: doc references (every one pinned and read, under this tree's configuration: docs/guides/testing.md), the Starlark layout (the
@@ -579,7 +535,6 @@ repo_checks(
         ":listing",
         ":lock_update",
         ":readme_update",
-        ":shipped_decode_warps",
         ":static_manifest",
         ":support_update",
         "//measure:memory.program",

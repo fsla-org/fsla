@@ -18,8 +18,7 @@ is never live, read or written, and no kernel code knows padding happened.
 
 <a id="true-d-v"></a>THE VALUE WIDTH IS NEVER PADDED FROM ANY INTERFACE'S POINT OF VIEW: the bundle, the descriptor, the launch
 object and every tensor between ops (`v`, the fp32 planes `num` and `den`, `y`) carry the caller's `d_v`. A kernel's tile
--- the carry's channel share and slices ([carve](../kernels/carry-carve.md#channel-share)), the intra's and the readout's
-steps -- is its own choice, padded inside the CTA: its HBM edges read the values and write their outputs at stride `d_v`,
+-- the carry's channel share and slices, the intra's and the readout's steps, each its implementation's -- is its own choice, padded inside the CTA: its HBM edges read the values and write their outputs at stride `d_v`,
 only the channels `d_v` covers, a CTA-uniform bound a channel group, and the tile's pad is computed whole on chip from
 zeros and never stored. The state's 32-channel group is its storage format ([stored width](../state/format.md#stored-width)),
 no width of the call.

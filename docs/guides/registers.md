@@ -1,7 +1,7 @@
 # Registers
 
 How a kernel's registers are held, budgeted and moved between roles. The rule is
-[`rules/kernels/registers.md`](../rules/kernels/registers.md); fragments are [mma](mma.md).
+[`rules/kernels/registers.md`](../rules/kernels/registers.md); fragments are [mma](../rules/kernels/mma.md).
 
 ## Budgeted per phase
 

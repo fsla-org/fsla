@@ -152,35 +152,37 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   family's dispatch unit its directory's `:units`), the runtime's among them (`csrc/fsla/units.bzl`'s `RUNTIME_UNITS`, `//csrc/fsla/src/common:runtime` and `//csrc/fsla/src/common/plan:runtime`, held to
   `tools/kernels.py`'s `runtime_units` by `tests/integration/test_units_list.py`, as `HAND_UNITS`, which names each unit's SASS target, is held to the sources); a family's arm
   units are the next section's.
-- <a id="arms"></a>A KERNEL'S ARMS are compiled by the graph, an action an arm: `csrc/fsla/src/<kernel>/arms.bzl` holds the arm
-  key (`<FAMILY>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a family of
-  `CONTRACT_FAMILIES` (`bazel/arms.bzl`: decode, carry_plan, carry, intra, readout and produce, each with the kernel registries it reads,
-  decode's, the prefill's, or the producer's forward and backward profiles') `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates the family's matcher -- its launch function's arm half, `decode_launch.h`'s,
-  `prefill_arms.h`'s or `produce_arms.h`'s -- over those kernels' active descriptors (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor
-  no arm covers ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)). EVERY FAMILY READS THE ROWS FILE ITS PLAN WRITES
-  (`arms_file`, `//csrc/fsla:<family>_arm_plan`'s `<family>_arm_rows.json`): no arm is written in the tree. A built family's units are
+- <a id="arms"></a>A KERNEL'S ARMS are compiled by the graph, an action an arm: each kernel is `kernel_arms`'d in
+  `csrc/fsla/BUILD.bazel` (`bazel/arms.bzl`), stating `impls`, the architectures' families it is implemented for. An
+  implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
+  (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
+  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, each with the kernel registries it reads; the producer's alone today,
+  `produce_arms.h`) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
+  (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
+  ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
+  kernel reads the rows file its plan writes (`arms_file`, `<family>_arm_rows.json`): no arm is written in the tree. Its units are
   compiled from that file BY DYNAMIC ACTIONS (`bazel/cuda.bzl`'s `cuda_arm_units`): one action writes a directory of arm sources, a
   file an arm (`bazel/arm_sources.py`), and the graph then declares one compile and one SASS listing a file of it
   (`ctx.actions.map_directory`), so how many arms there are is read from the matcher's output when the build runs, each arm its own
-  cached, remotely run action. An arm family's units are therefore DIRECTORIES (its sources, objects, ptxas reports, SASS listings:
+  cached, remotely run action. A kernel's units are therefore DIRECTORIES (its sources, objects, ptxas reports, SASS listings:
   `CudaUnitInfo.directories`), and whatever reads a unit reads a directory's files: the library's checks, warpline's manifests
-  (`binary_directories`) and the unit lints (`CudaArmUnitsInfo`, [below](#checks)). A tool that reads a target's planned actions
-  finds no arm compile among them: it is given the directory. A key's field that is a type in the kernel's name is an integer code, and `arm_family`'s `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which type each code spells in the pattern a kernel's `:check` holds its units to. <a id="not-built"></a>A FAMILY WHOSE KERNEL IS
-  NOT BUILT is `arm_family`'d with `built = False`: its rows and its table stand, its
-  selection header names no arm, and it has no unit, no kernel pattern and no declaration; its directory holds its `arms.bzl`
-  alone (`csrc/fsla/src.bzl`'s `HEADER_DIRS` does not name it), and its op refuses by name (`fsla.ops._ext.not_built`).
-  `bazel/arms.bzl`'s `arm_family` reads
-  that one list and makes the family's pieces (the selection header, table and declarations written by `bazel/arm_emit.py` over the rows file): one target a built architecture (`<family>_arms_sm_<arch>`) holding a unit per arm (`<family>_arm_<i>`, from
-  a generated source that defines the arm under its own selection guard) when the family is built; the selection
-  header of the build (`<family>_selection.inc`: every row of the list, which is the arms the build's contract reaches); and the Python table (`<family>_arms.py`: the key and the rows) that the record, the arm gate and
-  `bazel run //:library`'s copy into `build/generated` give the measurement. `<family>_arm_set` hands the link only the
-  units the build's architectures name, so an unwanted architecture is never compiled (the arms are the contract's). A malformed
-  declaration is refused at analysis, naming the field: a row of the wrong width, a value outside its domain, a duplicate,
-  or rows out of canonical order (an arm's index is what the header and the unit names say, so it is the
-  declaration's, not where a row was typed). `tests/BUILD.bazel`'s `fixture` family exercises the macro on three rows,
-  `bazel/tests/test_arm_family.py` reading what it made. `ARM_FAMILIES` is the one list of shipped families (the planning launch's alone: no other kernel is built): the build's
-  parameters, record and gates are made for each name in it, so a family joins by being named there and declared beside its
-  kernel with `built` left true.
+  (`binary_directories`) and the unit lints (`CudaArmUnitsInfo`, [below](#checks)). A key's field that is a type in the kernel's
+  name is an integer code, and `kernel_arms`' `spellings` (`{field: [the type's name for value 0, for value 1, ...]}`) says which
+  type each code spells in the pattern a kernel's `:check` holds its units to. <a id="not-built"></a>A KERNEL WITH NO
+  IMPLEMENTATION states `impls = []` and takes no key, no rows, no unit and no kernel: its selection header names no arm, its table
+  no row, its directory holds its tests and its oracle's declarations alone (`csrc/fsla/src.bzl`'s `HEADER_DIRS` does not name
+  it), and its op refuses by name (`fsla.ops._ext.not_built`). For an implemented kernel `kernel_arms` makes, over its one rows
+  file (the selection header and table written by `bazel/arm_emit.py`): one target a built architecture
+  (`<kernel>_arms_sm_<arch>`) holding a unit per arm (`<kernel>_arm_<i>`, from a generated source that defines the arm under its
+  own selection guard); the selection header of the build (`<kernel>_selection.inc`: every row of the list, which is the arms the
+  build's contract reaches); and the Python table (`<kernel>_arms.py`: the key and the rows) that the record, the arm gate and
+  `bazel run //:library`'s copy into `build/generated` give the measurement. `<kernel>_arm_set` hands the link only the units the
+  build's architectures name, so an unwanted architecture is never compiled. A malformed declaration is refused at analysis,
+  naming the field: a row of the wrong width, a value outside its domain, a duplicate, or rows out of canonical order (an arm's
+  index is what the header and the unit names say, so it is the declaration's, not where a row was typed). `tests/BUILD.bazel`'s
+  `fixture` kernel exercises the macro on three rows, `bazel/tests/test_arm_family.py` reading what it made. `KERNELS` is the one
+  list of shipped kernels (none: no kernel has an implementation for the built architectures' family): the build's parameters,
+  record and gates are made for each name in it, so a kernel joins by being named there once its implementation is declared.
 - <a id="two-libraries"></a>TWO LIBRARIES, ONE BUILD OF EVERY ARM. `//:library` is THE TREE'S OWN: its contract holds every
   descriptor, the INTERNAL ones among them (`hardware/kernels/<kernel>/descriptors/internal/`: the calls the tree builds for its own
   measurements, [`contract.md`](../specs/platform/contract.md)), so it links every arm, a kernel's stamped arm among them
@@ -353,7 +355,7 @@ and a remote executor's one equal, which a local and a remote build's logs compa
   tier the tests carrying its tag, one target a test file (`tests/tier.bzl`), as pytest runs it ([`testing.md`](testing.md#running-it)), over the files the test reads (and the built library where it calls a kernel) copied into a real tree, every tier on the router's workers (a CPU tier on a CPU worker, a device tier
   on a card's, each under linux-sandbox in the one image's container: fsla-devtools' README.md#the-one-worker). The CPU tier is
   sharded by Bazel's protocol (`fsla_devtools.graph.pytest_shards`), each shard holding the quiet lock shared, and sees no device; a
-  device tier takes the server's GPU (`resources:gpu:1`), its worker holding the card's GPU lock; it declares its needs (`sm_90a`),
+  device tier takes the server's GPU (`resources:gpu:1`), its worker holding the card's GPU lock; it declares its needs (`sm_100a`),
   which route it to an execution platform that has them and key its pass on that platform ([`testing.md`](testing.md#running-it)).
   `--test_filter` is pytest's `-k`, `--test_arg` passes pytest an argument. A CPU tier reads the machine's dev
   config, an input (the locks' keys of its config, fsla-devtools' `//platforms:dev_config`), never a path of the checkout

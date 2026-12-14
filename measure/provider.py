@@ -50,11 +50,10 @@ def timed(cell, params):
     `:inspect`'s stamped sessions, bazel/measurements.bzl), is the stamp level of the call's descriptor
     (docs/specs/measurement/stamps.md): the same library, the arm an internal descriptor reaches -- its scratch rows bound
     before the subject's set-up launches, and the entry's `ready`, `prepare` and `collect` its rows and records (`_stamped`);
-    a timing entry never sets it. `params["decode_eight_warps"]`, true only in the 8-against-16-warps comparison's entries,
-    asks for decode's measurement-only eight-warps build (`--//:decode_eight_warps`)."""
+    a timing entry never sets it."""
     level = int(params.get("stamp_level", 0))
     held = [_bind_scratch()] if level else []
-    offered = arms(cell, stamp_level=level, decode_eight_warps=bool(params.get("decode_eight_warps", False)))
+    offered = arms(cell, stamp_level=level)
     if params["arm"] not in offered:
         raise LookupError(f"{cell.name}: this tree runs no arm {params['arm']} there; it runs {sorted(offered)}")
     built = offered[params["arm"]]()
@@ -111,14 +110,13 @@ def read_clock() -> float | None:
     return carry.sm_clock_ghz()
 
 
-def arms(data, stamp_level: int = 0, decode_eight_warps: bool = False) -> dict:
+def arms(data, stamp_level: int = 0) -> dict:
     """Every arm this checkout runs on a cell's data, each as a builder; raises to refuse the cell. `stamp_level`: the stamp
     level of the call's descriptor, above none for a kernel subject alone (an op's or a layer's call is never stamped as
-    one). `decode_eight_warps`: the binary must be decode's eight-warps build (`--//:decode_eight_warps`); by default it
-    must not."""
+    one)."""
     from measure.subjects import SUBJECTS, applicable
 
-    _refuse_an_iteration_binary(decode_eight_warps)
+    _refuse_an_iteration_binary()
     _refuse_a_partial_binary()
     if data.kind not in ("carry", "layer", "decode"):
         raise TypeError(f"fsla's runner takes a central carry, layer or decode cell, got a {data.kind} cell")
@@ -164,11 +162,9 @@ def _build_config() -> dict:
     return BUILD_CONFIG
 
 
-def _refuse_an_iteration_binary(decode_eight_warps: bool) -> None:
+def _refuse_an_iteration_binary() -> None:
     """A binary built under a non-default `--//:contract` (or other than the built architectures) is refused: its generated
-    arm table is its own narrowed one, so the declared-against-built comparison below cannot see that it is partial. A binary
-    whose record's `decode_eight_warps` is not the one asked for is refused: an entry times the build it names (a record
-    from before the switch has no such field, and was none)."""
+    arm table is its own narrowed one, so the declared-against-built comparison below cannot see that it is partial."""
     record = _build_config()
     if not record:
         raise RuntimeError(
@@ -181,12 +177,6 @@ def _refuse_an_iteration_binary(decode_eight_warps: bool) -> None:
             "other architectures than the built set), a subset of the tree; measure a build under the full contract "
             "(`bazel run //:library`, no --//:contract)"
         )
-    built = record.get("decode_eight_warps", False)
-    if built != decode_eight_warps:
-        wanted = "it" if decode_eight_warps else "the shipped warps"
-        raise RuntimeError(f"this binary is {'' if built else 'not '}decode's eight-warps build (its build record's "
-                           f"`decode_eight_warps`), and this entry times {wanted}: "
-                           f"{'build with' if decode_eight_warps else 'build without'} --//:decode_eight_warps")
 
 
 def _carried(family: str) -> tuple:

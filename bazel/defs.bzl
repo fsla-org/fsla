@@ -3,12 +3,12 @@
 (`headers.bzl`), the library with its static manifest and captured verdicts (`extension.bzl`, docs/guides/build-graph.md#compile), a
 kernel's compiled-code check and a library verdict's test (`checks.bzl`, docs/guides/build-graph.md#gates), the wheels
 (`wheels.bzl`), the unit lints and the compile database (`lints.bzl`, docs/guides/build-graph.md#checks), the full contract
-and the library's variants (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers and the comparisons, the timing
+and the distributed library (`contract.bzl`) and fsla-devtools' rules bound to this workspace (`wrappers.bzl`: the checks, the tiers and the comparisons, the timing
 entries and sessions, the instruments and the records' stores, docs/guides/measurement.md). The CUDA rule (`cuda.bzl`), the arm
 families (`arms.bzl`), the floor (`floor.bzl`), a kernel's measurements (`measurements.bzl`), its checks (`checks.bzl`) and its oracle (`oracle.bzl`) are their own
 files beside this one."""
 
-load("//bazel/private:contract.bzl", _full_contract_test = "full_contract_test", _measurement_switch_test = "measurement_switch_test", _distributed_library = "distributed_library", _variant_library = "variant_library", _VARIANT_SWITCHES = "VARIANT_SWITCHES", _with_contract = "with_contract")
+load("//bazel/private:contract.bzl", _distributed_library = "distributed_library", _full_contract_test = "full_contract_test", _with_contract = "with_contract")
 load("//bazel/private:checks.bzl", _kernel_check = "kernel_check", _library_verdict_test = "library_verdict_test")
 load("//bazel/private:extension.bzl", _fsla_extension = "fsla_extension")
 load(
@@ -79,11 +79,8 @@ unit_lint_test = _unit_lint_test
 unit_lints = _unit_lints
 
 full_contract_test = _full_contract_test
-measurement_switch_test = _measurement_switch_test
 with_contract = _with_contract
 distributed_library = _distributed_library
-variant_library = _variant_library
-VARIANT_SWITCHES = _VARIANT_SWITCHES
 
 arm = _arm
 checkout_test = _checkout_test

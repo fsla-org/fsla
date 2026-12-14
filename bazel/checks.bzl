@@ -137,7 +137,7 @@ def _library_checks_impl(name, visibility, library):
         )
 
 library_checks = macro(
-    doc = """The checks of `library` (the shipped build, or a variant of it: each variant has its own, made in its configuration):
+    doc = """The checks of `library` (the tree's own build or the distributed one: each has its own, made in its configuration):
     `<name>.closed_world`, `<name>.arms` (where the build ships a kernel), `<name>.build_rules`, each its captured verdict, failing
     on a refusal.""",
     implementation = _library_checks_impl,

@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "10406b4b71005ec2", "target": "docs/guides/floors.md#a-kernels-measurements"}
-{"pinned_at": "246010b46542", "reviewed": true, "sha256": "161b84491478936c", "target": "docs/guides/floors.md#how-work-becomes-a-floor"}
+{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "cf3ce479527ddf78", "target": "docs/guides/floors.md#how-work-becomes-a-floor"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/process.md"}

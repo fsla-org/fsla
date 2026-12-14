@@ -6,6 +6,8 @@ applies-to:
 enforced-by: review: a tenant's two edges are read from its ledger
 guide: docs/guides/pipelining.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 A wait covers only completion; the issue edge is the barrier after the last read of the old contents by any warp. A role-to-role hand-off between whole warps may be a named barrier.
 
 ## Good

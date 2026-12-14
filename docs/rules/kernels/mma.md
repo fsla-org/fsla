@@ -4,11 +4,12 @@ rule: A tensor step is one block whose width is chosen for its operands, not tie
 applies-to:
   - "csrc/fsla/src/**"
 enforced-by: //:ratchet_burst_tier; each kernel's `:check` (a branch inside a step)
-guide: docs/guides/mma.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 ## Good
 
-An attention kernel's P relaid in place as its value step's A; the carry readout's 72-wide step, the value columns and the den's in one step.
+An attention kernel's P relaid in place as its value step's A; a readout's step over the value columns and the den's together, one step.
 
 ## Bad
 

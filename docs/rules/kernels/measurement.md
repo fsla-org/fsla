@@ -7,6 +7,8 @@ applies-to:
 enforced-by: //:ratchet_coverage (every kernel's stamped run and floor), //measure/floors:floor
 guide: docs/guides/building-with-warpline.md
 ---
+FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
+
 Count times rate is a floor, never a prediction. Real-world time is measured at the card's own clocks.
 
 ## Good

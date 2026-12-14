@@ -15,7 +15,7 @@ enforced-by: //:lint_standards (check_tests_tier_directories)
 A check that does not run the code under test is a lint and lives in tools/lint/. A package's own tests live in its
 `tests/` subfolder, a BUILD file of its own beside them: a kernel's oracle pair is `csrc/fsla/src/<kernel>/tests/oracle_pair.py`,
 its arms declared in the kernel's BUILD file (`kernel_oracle`); the prefill op, several kernels and no kernel directory,
-keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/`). Its unit tests are there too (`csrc/fsla/src/carry/tests/test_carry_fold.py`,
+keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/`). Its unit tests are there too (`csrc/fsla/src/carry/tests/test_carry_contract.py`,
 `fsla/routing/tests/test_routing_types.py`, `hardware/tests/test_hardware_registry.py`, `measure/tests/test_bench_provider.py`), each file's targets in that BUILD file through
 `tests/tier.bzl`'s `cpu_test` and `device_test`, which take the file from the package they are called in. A tool's, a lint's and a `.bzl` family's
 are beside them (`tools/tests/`, `tools/lint/tests/`, `bazel/tests/`). A test that spans packages or reads the whole build graph, the registry as a whole
