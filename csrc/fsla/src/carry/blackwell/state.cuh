@@ -101,7 +101,9 @@ struct State {
   __device__ static State open(const Arguments& args, unsigned block, unsigned base, int rank,
                                int lane) {
     const auto box = Box<Depth>::at(args.grid, *args.record, block);
-    const state_page::Geometry layout{(static_cast<unsigned>(args.channels) + 31) & ~31u};
+    constexpr auto kGroup = state_page::kChannelGroup;
+    const auto padded = (static_cast<unsigned>(args.channels) + kGroup - 1) & ~(kGroup - 1);
+    const state_page::Geometry layout{Share == kGroup ? kGroup : padded};
     const auto head = static_cast<std::uint64_t>(box.head) * layout.atom();
     return {args,
             box,

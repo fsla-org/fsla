@@ -47,6 +47,7 @@ kernel_checks(
     kernel = "carry",
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+        allow("loop_convergence", 2, "one BSSY and BSYNC around the drain warp's partial reader rows and mass owners after the bank load"),
         allow("clock_read", 6, "two launch marks and two phase stamps per warp", where = {"stamp": [1]}),
     ],
     sources = [":sources", "//csrc/fsla/src/carry/blackwell:sources"],

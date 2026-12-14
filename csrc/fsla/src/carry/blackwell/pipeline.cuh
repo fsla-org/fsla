@@ -177,19 +177,15 @@ struct Pipeline {
   }
 
   //: @region extraction
-  __device__ void drain() const {
+  template <class Consumer>
+  __device__ void drain(const Consumer& consumer) const {
     Header head{};
     Bank bank{};
 #pragma unroll 1
     for (int w = 0; w < windows;) {
       auto& output = edges.output[bank.index()];
       bank.wait(output.ready);
-      w += ops::lane_all(slot(kReader, head).count == 0);
-      ops::warp_sync();
-      if (lane == 0) {
-        ops::mbar_arrive(ops::smem_addr(&output.released));
-        ops::mbar_arrive(ops::smem_addr(&slot(kReader, head).released));
-      }
+      w += ops::lane_all(consumer.extract(bank, output, slot(kReader, head)));
       bank.advance();
       head.advance();
     }

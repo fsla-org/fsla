@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "carry/blackwell/drain.cuh"
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/pipeline.cuh"
 #include "carry/blackwell/storage.cuh"
@@ -85,7 +86,9 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     using Producer = Expand<Bt, Levels, Share, true>;
     pipeline.read(Producer::open(args, box, warp - 2 * kGroupWarps, lane, edges.tensor_base));
   } else {
-    pipeline.drain();
+    using Consumer = Drain<Bt, Levels, Share, Window>;
+    pipeline.drain(
+        Consumer::open(args, blockIdx.x, edges.tensor_base, warp - 3 * kGroupWarps, lane));
   }
 
   //: @region exit

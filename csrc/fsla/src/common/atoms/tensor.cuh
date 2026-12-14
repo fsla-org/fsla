@@ -68,6 +68,48 @@ __device__ __forceinline__ void write_tensor_stripe(TensorAddress address, uint4
                : "memory");
 }
 
+//: The warp owns 16 rows. Each octet contributes four values per lane.
+template <int Octets>
+struct TensorStripe {
+  float data[Octets * 4];
+};
+
+template <int Octets>
+__device__ __forceinline__ TensorStripe<Octets> read_tensor_stripe(TensorAddress address) {
+  static_assert(Octets == 1 || Octets == 4 || Octets == 8);
+  TensorStripe<Octets> result;
+  auto& x = result.data;
+  if constexpr (Octets == 1) {
+    asm volatile(
+        "tcgen05.ld.sync.aligned.16x256b.x1.b32 "
+        "{%0,%1,%2,%3}, [%4];"
+        : "=f"(x[0]), "=f"(x[1]), "=f"(x[2]), "=f"(x[3])
+        : "r"(address.value)
+        : "memory");
+  } else if constexpr (Octets == 4) {
+    asm volatile(
+        "tcgen05.ld.sync.aligned.16x256b.x4.b32 "
+        "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15}, [%16];"
+        : "=f"(x[0]), "=f"(x[1]), "=f"(x[2]), "=f"(x[3]), "=f"(x[4]), "=f"(x[5]), "=f"(x[6]),
+          "=f"(x[7]), "=f"(x[8]), "=f"(x[9]), "=f"(x[10]), "=f"(x[11]), "=f"(x[12]), "=f"(x[13]),
+          "=f"(x[14]), "=f"(x[15])
+        : "r"(address.value)
+        : "memory");
+  } else if constexpr (Octets == 8) {
+    asm volatile(
+        "tcgen05.ld.sync.aligned.16x256b.x8.b32 "
+        "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31}, [%32];"
+        : "=f"(x[0]), "=f"(x[1]), "=f"(x[2]), "=f"(x[3]), "=f"(x[4]), "=f"(x[5]), "=f"(x[6]),
+          "=f"(x[7]), "=f"(x[8]), "=f"(x[9]), "=f"(x[10]), "=f"(x[11]), "=f"(x[12]), "=f"(x[13]),
+          "=f"(x[14]), "=f"(x[15]), "=f"(x[16]), "=f"(x[17]), "=f"(x[18]), "=f"(x[19]), "=f"(x[20]),
+          "=f"(x[21]), "=f"(x[22]), "=f"(x[23]), "=f"(x[24]), "=f"(x[25]), "=f"(x[26]), "=f"(x[27]),
+          "=f"(x[28]), "=f"(x[29]), "=f"(x[30]), "=f"(x[31])
+        : "r"(address.value)
+        : "memory");
+  }
+  return result;
+}
+
 __device__ __forceinline__ void tensor_reads_done() {
   asm volatile("tcgen05.wait::ld.sync.aligned;" : : : "memory");
 }
