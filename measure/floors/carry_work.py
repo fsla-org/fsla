@@ -85,8 +85,7 @@ def _256ths(live: list[int], widths: list[int], heads: int, what: str) -> list[i
 def call_of(cell: dict) -> dict:
     """The carve's call on a carry cell: its widths, each side's density a level, its read heads a write head, its tokens, the
     channel share (the head padded to its 32-channel group, 32 or 64, a wider head in slices of 64:
-    `prefill_channel_share`) and its leaf budget, the write heads, the state's storage-innermost level (its level order's
-    last: the level the most parties read dense, the later on a tie) and whether the call carries a state (the cell binds
+    `prefill_channel_share`) and its leaf budget, the write heads and whether the call carries a state (the cell binds
     one, `fresh` or `carried`: the stateful form; `none`: the stateless)."""
     if cell.get("kind") != "carry":
         raise ValueError(f"carry_work: a carry cell's work, not a {cell.get('kind')!r} cell's")
@@ -99,7 +98,6 @@ def call_of(cell: dict) -> dict:
         raise ValueError(f"carry_work: a cell's write side and each of its {group} read heads route every level")
     write = [_live(k, w, "the write side") for k, w in zip(routing["write"], widths)]
     read = [sum(_live(head[l], w, "a read head") for head in reads) for l, w in enumerate(widths)]
-    dense = [int(routing["write"][l] == "dense") + sum(head[l] == "dense" for head in reads) for l in range(len(widths))]
     if cell.get("state", "fresh") not in STATES:
         raise ValueError(f"carry_work: a carry cell's state is one of {STATES}, not {cell.get('state')!r}")
     dv = int(cell["dv"])
@@ -110,7 +108,6 @@ def call_of(cell: dict) -> dict:
     return {"widths": widths, "write": _256ths(write, widths, 1, "the write side"),
             "read": _256ths(read, widths, group, "the read heads"), "heads": group, "tokens": int(cell["tokens"]),
             "share": share, "budget": ACCUMULATORS // share, "head_dv": dv, "write_heads": int(cell["B"]) * int(cell["H"]),
-            "inner": max(range(len(widths)), key=lambda level: (dense[level], level)),
             "state": int(cell.get("state", "fresh") != "none")}
 
 
@@ -120,7 +117,7 @@ def carve(call: dict) -> dict:
     state's each way), the card's SMs."""
     j = lambda v: ",".join(map(str, v))  # noqa: E731
     numbers = [call["heads"], call["tokens"], call["share"], call["budget"], call["head_dv"], call["write_heads"],
-               call["inner"], call["state"]]
+               call["state"]]
     spec = "/".join([j(call["widths"]), j(call["write"]), j(call["read"]), j(numbers), j([0, call["budget"] // 2])])
     run = subprocess.run([str(TOOL), "--carry-carve", spec], capture_output=True, text=True, timeout=600, check=False)
     if run.returncode != 0:

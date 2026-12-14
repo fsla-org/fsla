@@ -103,7 +103,7 @@ void print_launch(const fsla::plan::PrefillDescriptor& device, const Named& call
   const PrefillLaunch p = prefill_launch(d);
   std::printf("{\"kernels\": \"%s\",\n \"owed\": [%s],\n ", held.c_str(), kernels.c_str());
   print_launch_fields(p, ",\n ");
-  std::printf(",\n \"inner\": %d,\n \"window\": %d,\n \"windows\": %lld}\n", p.inner, p.window,
+  std::printf(",\n \"window\": %d,\n \"windows\": %lld}\n", p.window,
               static_cast<long long>(p.windows));
 }
 
@@ -293,7 +293,7 @@ std::string work_json(const fsla::plan::CarryWork& w) {
 constexpr const char* kCarryStreamNames[] = {"tensor",    "shared_read", "shared_write", "issue",
                                              "l2_shared", "reduce",      "port",         "hbm"};
 
-//: THE CARRY'S CARVE of one call (`widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,inner,state/mapping,fold_cap[/box[/fold_tile/read_tile]]`): the
+//: THE CARRY'S CARVE of one call (`widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,state/mapping,fold_cap[/box[/fold_tile/read_tile]]`): the
 //: search's box, or the given box solved, or the given tiles priced, by the work function and again over the device's tile tables, as one line of JSON; with
 //: the call's CTAs, windows, HBM bytes (the operands' read, the state's each way, and the bytes the state's stores hand the L2) and the L2's table, and the card's SMs, clock and window, the work the floor gates declare (measure/floors/carry_work.py,
 //: carry_plan_work.py)
@@ -309,12 +309,12 @@ void print_carry_carve(const std::string& text) {
   const std::size_t levels = part.empty() ? 0 : part[0].size();
   const bool sized = (part.size() == 5 || part.size() == 6 || part.size() == 8) && levels >= 1
                      && levels <= kCarryMaxLevels && part[1].size() == levels
-                     && part[2].size() == levels && part[3].size() == 8 && part[4].size() == 2
+                     && part[2].size() == levels && part[3].size() == 7 && part[4].size() == 2
                      && (part.size() < 6 || part[5].size() == levels)
                      && (part.size() < 8 || (part[6].size() == levels && part[7].size() == levels));
   if (!sized) {
     refuse(
-        "--carry-carve takes widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,inner,state/"
+        "--carry-carve takes widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,state/"
         "mapping,fold_cap[/box[/fold_tile/read_tile]], densities in 256ths");
   }
   CarryCell c{};
@@ -328,15 +328,12 @@ void print_carry_carve(const std::string& text) {
   c.tokens = part[3][1];
   c.dv = static_cast<int>(part[3][2]);
   c.budget = static_cast<int>(part[3][3]);
-  c.inner = static_cast<int>(part[3][6]);
   if (carry_step_index(c.dv) < 0) refuse("--carry-carve: a channel share is 8, 16, 32 or 64");
   if (c.heads < 1 || c.heads > kCarryMaxReadHeads)
     refuse("--carry-carve: a write head has 1 to 8 read heads (the interface's)");
-  if (c.inner < 0 || c.inner >= c.levels)
-    refuse("--carry-carve: the innermost level is one of the levels");
-  if (part[3][7] != 0 && part[3][7] != 1)
+  if (part[3][6] != 0 && part[3][6] != 1)
     refuse("--carry-carve: the call carries a state (1) or none (0)");
-  const bool state = part[3][7] == 1;
+  const bool state = part[3][6] == 1;
   if (state && (part[3][4] + 31) / 32 * 32 > 128)
     refuse(
         "--carry-carve: a state's stored width is at most 128 (a record's tail holds four exponents)");
@@ -512,7 +509,7 @@ int main(int argc, char** argv) {
         "usage: plan_tool --kernel decode|prefill|produce|produce_backward --device name=v,... --call name=v,... [--model text] "
         "[--launch json] [--serving kernel] (prefill: the descriptor for a kernel, or the launch's host half) | "
         "plan_tool --card (the card the planner is compiled for: its SMs, clock and window) | "
-        "plan_tool --carry-carve widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,inner,state/mapping,fold_cap[/box[/fold_tile/read_tile]];... "
+        "plan_tool --carry-carve widths/write/read/heads,tokens,dv,budget,head_dv,write_heads,state/mapping,fold_cap[/box[/fold_tile/read_tile]];... "
         "(the carry's carve of a call by its work function, no device) | "
         "plan_tool --carry-plan widths/masked/heads/tokens/window;... (the planning launch's workspace of a call, no device) | "
         "plan_tool --segments length,max_tokens,max_heads,batch,heads,window;... (the segment plan of a call, no device) | "

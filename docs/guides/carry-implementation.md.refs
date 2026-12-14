@@ -15,7 +15,7 @@
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/guides/registers.md"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/batch-loads.md"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-carve.md"}
-{"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "9a822a0f9e41046b", "target": "docs/specs/kernels/carry-carve.md#cost-model"}
+{"pinned_at": "b64e6dd0c3a1", "reviewed": true, "sha256": "445af7cb6be6ccd7", "target": "docs/specs/kernels/carry-carve.md#cost-model"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-execution-tile.md"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "9304ccc66605df60", "target": "docs/specs/kernels/carry-execution-tile.md#batch-level"}
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry-readout.md"}

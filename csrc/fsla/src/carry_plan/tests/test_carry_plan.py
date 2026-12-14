@@ -157,7 +157,7 @@ def _cell(widths, write, read, tokens, seed=0):
     return Masks(PREFILL, tuple(rows[:-1]), rows[-1]), density.cuda()
 
 
-def _host_search(widths, density, inner, G, tokens, dv):
+def _host_search(widths, density, G, tokens, dv):
     """The host's search of the cell the device builds: the write side's row, and the read heads' mean (G x window readers
     head-major; its sum in 256ths divides by G at the cells below)."""
     j = lambda v: ",".join(map(str, v))  # noqa: E731
@@ -166,7 +166,7 @@ def _host_search(widths, density, inner, G, tokens, dv):
     assert all(total % G == 0 for total in sums), "a cell whose read heads' mean is a whole 256th"
     read = [total // G for total in sums]
     budget = 2 * 128 * 128 // dv
-    spec = f"{j(widths)}/{j(write)}/{j(read)}/{G},{tokens},{dv},{budget},{dv},1,{inner},0/0,{budget // 2}"
+    spec = f"{j(widths)}/{j(write)}/{j(read)}/{G},{tokens},{dv},{budget},{dv},1,0/0,{budget // 2}"
     run = subprocess.run([str(TOOL), "--carry-carve", spec], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
@@ -240,12 +240,11 @@ def _check_cell(widths, write, read, tokens, share, d_v, order, stateful, writer
 
     G = len(read)
     masks, density = _cell(widths, write, read, tokens)
-    inner = order[-1]
     call = _descriptor(widths, G, tokens, d_v, order, stateful)
-    workspace = plan_carry(masks, density, widths, (G, 1), tokens, inner, share, call)
+    workspace = plan_carry(masks, density, widths, (G, 1), tokens, share, call)
     torch.cuda.synchronize()
     plan = read_plan(workspace)
-    want = _host_search(widths, density.cpu(), inner, G, tokens, share)
+    want = _host_search(widths, density.cpu(), G, tokens, share)
     assert (plan["box"], plan["fold_box"], plan["fold_tile"], plan["read_tile"]) == (
         want["box"], want["fold_box"], want["fold_tile"], want["read_tile"])
     assert plan["stream"] == want["binding"] and abs(plan["cycles"] - want["cycles"]) <= 1e-9 * want["cycles"]
@@ -262,7 +261,7 @@ def _check_cell(widths, write, read, tokens, share, d_v, order, stateful, writer
     for writers in writer_counts:
         again = workspace.clone()
         extension().carry_plan(
-            [m for _, m in present], [s for s, _ in present], widths, [G, 1], tokens, inner, share, writers, density,
+            [m for _, m in present], [s for s, _ in present], widths, [G, 1], tokens, share, writers, density,
             again, list(call.words)
         )
         torch.cuda.synchronize()
@@ -341,14 +340,13 @@ def test_a_call_deeper_than_the_descriptors_hold_is_refused_by_name_as_owed_to_t
 @pytest.mark.parametrize("change, match", [
     (dict(dv=48), "channel share"),
     (dict(heads=[3, 2]), "read heads a write head"),
-    (dict(inner=2), "storage-innermost"),
     (dict(tokens=0), "a token or more"),
 ])
 def test_a_call_outside_the_launchs_contract_is_refused_by_name(change, match):
     from fsla.ops._ext import extension
 
     masks, density = _cell([256, 256], "sd", ("ds",), 4096)
-    call = dict(widths=[256, 256], heads=[1, 1], tokens=4096, inner=1, dv=64) | change
+    call = dict(widths=[256, 256], heads=[1, 1], tokens=4096, dv=64) | change
     present = _present(masks)
     workspace = torch.zeros(1 << 22, dtype=torch.uint8, device="cuda")
     with pytest.raises(RuntimeError, match=match):
@@ -358,7 +356,6 @@ def test_a_call_outside_the_launchs_contract_is_refused_by_name(change, match):
             call["widths"],
             call["heads"],
             call["tokens"],
-            call["inner"],
             call["dv"],
             -1,
             density,

@@ -15,8 +15,8 @@ SHARE, and the leaves a CTA owns adjust with `d_v`: at a 64-channel share the tw
 registers are 512 leaves, at 32 channels 1,024. <a id="channels-on-n"></a>The value width is on the step's N: the kernel takes the caller's
 `d_v` ([true d_v](../interface/two-contracts.md#true-d-v)) and its tile is the share's, `d_v` to its 32-channel group (the state's stored
 width, [format](../state/format.md#stored-width)) inside the CTA; a share's channels past `d_v` (the pad of a 40-channel head to 64, the
-second slice of a 96-channel head past its 32) are zeros in shared memory, never copied, added or stored. The storage-innermost level gets at least 16 digits, so a CTA's leaves are
-whole pages.
+second slice of a 96-channel head past its 32) are zeros in shared memory, never copied, added or stored. A box takes its extents from any level, whole pages or not: each leaf's state bytes are its own
+([format](../state/format.md)), and no CTA reads the state by pages.
 
 <a id="cost-model"></a>THE CARVE IS THE CARRY'S ONE COST MODEL, split by what each decision needs.
 <a id="channel-share"></a>THE MATCHER (the host) maps the descriptor -- the hardware facts and the user's shape -- to the arm and
@@ -25,7 +25,8 @@ to 32 channels, share 64 up to 64 -- and a head above 64 is split into slices of
 slices); one width a launch, the grid's x a head's boxes of slice 0, then of slice 1; only slice 0 computes
 and adds the den, with a CTA's leaves and the grid. The compiled shares are 32 and 64; a share chosen among more by the arms'
 compiled facts (register split, shared-memory footprint, least ring depth) is a later form. THE DEVICE then runs an exhaustive search inside that arm over the budget-filling box shapes
--- the extents' product the leaf budget, the storage-innermost level at least 16 digits -- each shape priced with its
+-- the extents' product the leaf budget, the folds' half of the box holding 16 digits of one level or its whole width (a fold tile's
+batch level) -- each shape priced with its
 sides' execution tiles by the carry's WORK FUNCTION on the card's facts, the least floor taken, the wave tail included.
 The work function is one C++ text compiled for host and device (`csrc/fsla/src/common/plan/carry_work.h`); the search
 runs on the device once a call, in the planning launch ([planning launch](planning-launch.md)), into the workspace the
@@ -55,7 +56,8 @@ padded d_v 1:1, or split if its bigger (128) ... ok".
 
 Blake (2026-11-29): "that sounds good to me, and the floor tests also keep us honest and ensure our model is actually
 accurate, which makes the carve work better"; "then its fine for us to use those in our descriptor system"; (2026-11-28)
-"the inner level must always get at least 16 carve"; (2026-11-29) on the leaves a CTA owns: "we have to decide the d_V per
+"the inner level must always get at least 16 carve"; (2026-12-13), on removing the box's inner-level rule: "Yes" (the rule is not needed:
+no box reads state by pages; the state's page format and level order stay, decode needs them); (2026-11-29) on the leaves a CTA owns: "we have to decide the d_V per
 cta, which determines the leaves".
 
 Blake (2026-11-12): "we can adjust the box to fix the card as a last resort when we cant reduce depth anymore. it will hurt,

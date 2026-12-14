@@ -56,9 +56,9 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
                                         const std::vector<int64_t>& slots,
                                         const std::vector<int64_t>& widths,
                                         const std::vector<int64_t>& heads, int64_t tokens,
-                                        int64_t inner, int64_t dv, int64_t writers,
-                                        const Tensor& density, Tensor& workspace,
-                                        const plan::PrefillDescriptor& d, bool launch) {
+                                        int64_t dv, int64_t writers, const Tensor& density,
+                                        Tensor& workspace, const plan::PrefillDescriptor& d,
+                                        bool launch) {
   check_arch_table();
   using namespace detail;
   STD_TORCH_CHECK(
@@ -89,8 +89,6 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
   for (int l = 0; l < levels; ++l)
     width_bits[l] = width_bits_of(widths[static_cast<std::size_t>(l)]);
   STD_TORCH_CHECK(tokens >= 1, "carry_plan takes a call of a token or more");
-  STD_TORCH_CHECK(inner >= 0 && inner < levels,
-                  "carry_plan's storage-innermost level is one of the call's");
   check_dv(dv);
 
   const std::int64_t words = (tokens + 31) / 32;
@@ -142,9 +140,8 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
       constexpr ::fsla::arch::Build kB = decltype(b)::build;
       if constexpr (in_image(kB)) {
         using Bt = ::fsla::arch::BuildTag<kB>;
-        const Args a =
-            args_of(levels, width_bits, static_cast<int>(inner), rows_masked, each, group, tokens,
-                    static_cast<int>(dv), window, w, part_bytes<Bt>(), mask);
+        const Args a = args_of(levels, width_bits, rows_masked, each, group, tokens,
+                               static_cast<int>(dv), window, w, part_bytes<Bt>(), mask);
         STD_TORCH_CHECK(a.sizes.bytes > 0, "carry_plan's search fits the card's shared memory");
         const cudaError_t launched = host::launch_arm<kLevels, kStamp>(
             card, a, static_cast<const std::uint8_t*>(density.data_ptr()),
@@ -158,11 +155,11 @@ plan::CarryPlanLayout carry_plan_launch(const std::vector<Tensor>& masks,
 
 void carry_plan(const std::vector<Tensor>& masks, const std::vector<int64_t>& slots,
                 const std::vector<int64_t>& widths, const std::vector<int64_t>& heads,
-                int64_t tokens, int64_t inner, int64_t dv, int64_t writers, const Tensor& density,
+                int64_t tokens, int64_t dv, int64_t writers, const Tensor& density,
                 Tensor& workspace, const std::vector<int64_t>& descriptor) {
   check_arch_table();
   STD_TORCH_CHECK(density.is_cuda(), "carry_plan's density is on a card");
-  carry_plan_launch(masks, slots, widths, heads, tokens, inner, dv, writers, density, workspace,
+  carry_plan_launch(masks, slots, widths, heads, tokens, dv, writers, density, workspace,
                     plan::checked_descriptor<plan::prefill::Kernel>(
                         descriptor, density.get_device_index(), "carry_plan"),
                     true);

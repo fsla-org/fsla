@@ -3,4 +3,5 @@
 {"pinned_at": "ee76b5d52fab", "reviewed": true, "sha256": "80fd9543af62d515", "target": "docs/guides/carry-implementation.md#work-function"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "38c6fa0860a77691", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}
+{"pinned_at": "dc4142e43d38", "reviewed": true, "sha256": "", "target": "docs/specs/state/format.md"}
 {"pinned_at": "14e9c57681ab", "reviewed": true, "sha256": "17b72fb009ef3b8a", "target": "docs/specs/state/format.md#stored-width"}

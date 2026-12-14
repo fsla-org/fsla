@@ -35,12 +35,12 @@ _RECORD = struct.Struct("<16id3i")
 _STREAMS = ("tensor", "shared_read", "shared_write", "issue", "l2_shared", "reduce", "port")
 
 
-def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, inner: int, dv: int,
+def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
                descriptor) -> torch.Tensor:
     """The workspace the planning launch wrote for ``masks``: uint8 on the density's device, ``carry_plan_bytes`` long, zeroed
     when made (the record's flag words must be zero before a call, and every call leaves them so). ``widths`` are the digits of
     each of the call's levels; ``heads`` is ``(read batch-heads, write batch-heads)``, 1 to 8 read heads a write head;
-    ``tokens`` the call's tokens a head; ``inner`` the state's storage-innermost level (0-based); ``dv`` the arm's channel
+    ``tokens`` the call's tokens a head; ``dv`` the arm's channel
     share (the host's, `prefill_channel_share`: 32 or 64; the search prices 8 to 64). The writers are the launch's default (the
     fewest items a writer the card allows beside the search, at the fewest writers that hold them; the op's ``writers``
     argument, -1 here). A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a (head, level); ``density`` is
@@ -57,7 +57,7 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
     widths = [int(w) for w in widths]
     heads = [int(h) for h in heads]
     workspace = plan_workspace(widths, masked, heads, tokens, density.device)
-    extension().carry_plan(tensors, slots, widths, heads, int(tokens), int(inner), int(dv), -1, density, workspace,
+    extension().carry_plan(tensors, slots, widths, heads, int(tokens), int(dv), -1, density, workspace,
                            list(descriptor.words))
     return workspace
 
