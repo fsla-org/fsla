@@ -86,14 +86,16 @@ reservation. A long list continues through successive batches, including when ev
 
 ### Irreducible work
 
-The four [timing cells](../carry/blackwell.md#irreducible-work) use opaque routing with masks on both sides.
-For depth D the planner reads 2D density bytes. For T tokens, each side presents ceil(T/32) 32-bit words per
+The [timing cells](../carry/blackwell.md#irreducible-work) use opaque routing with masks on both sides.
+For depth D and G readers the planner reads (G + 1)D density bytes. For T tokens, each head presents ceil(T/32) 32-bit words per
 digit. The table gives that input footprint if every supplied mask is consumed once. An absent mask or an
 aliased extent-one word needs no copy. No tensor contraction or floating-point reduction is required.
 
 | Cell seed | Density bytes | Mask words on both sides | Mask bytes |
 | --- | ---: | ---: | ---: |
 | 6276 | 4 | 2,097,152 | 8,388,608 |
+| 41239 | 8 | 8,192 | 32,768 |
+| 53743 | 10 | 5,242,880 | 20,971,520 |
 | 36208 | 4 | 2,097,152 | 8,388,608 |
 | 59245 | 4 | 2,048 | 8,192 |
 | 18771 | 6 | 768 | 3,072 |

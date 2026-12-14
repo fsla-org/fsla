@@ -83,26 +83,30 @@ block another. A bank remains reserved until its TMEM reads finish. The FP32 red
 
 ### Irreducible work
 
-The four timing cells have one write head, one reader head, 64 channels and a fresh state plane passed in and out.
+Each cell has one write head and 64 channels. Unless marked, it has one reader and starts with fresh state.
+The depth-four cell reads a carried state over two windows. The four-reader cell shares one fold across readers.
 The labels below give the routing, aligned widths, token count T and seed. A byte count charges each array once in
 each required direction. These are logical HBM payloads before cache effects and repeated CTA visits.
 
 | Cell | Carry bytes | Writer / reader leaves per token | Fold FLOPs | Read FLOPs | FP32 output scalars |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Alternating k4, 256 × 256, 65536, 6276 | 119,275,520 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 2048, 41239, carried | 27,303,936 | 1024 / 1024 | 272,629,760 | 272,629,760 | 133,120 |
+| Alternating k4, 256 × 256, 65536, 53743, four readers | 271,056,896 | 1024 / 1024 per reader | 8,724,152,320 | 34,896,609,280 | 17,039,360 |
 | Dense, 256 × 256, 65536, 36208 | 119,275,520 | 65536 / 65536 | 558,345,748,480 | 558,345,748,480 | 4,259,840 |
 | Alternating k4, 16 × 16, 1024, 59245 | 573,440 | 64 / 64 | 8,519,680 | 8,519,680 | 66,560 |
 | Alternating k4, 16 × 16 × 16, 256, 18771 | 1,765,376 | 256 / 1024 | 8,519,680 | 34,078,720 | 16,640 |
 
-- At depth D and widths B, each token has two sets of digit bytes, D writer scales, 64 BF16 values and 65 FP32
-  outputs. Charge T × (2 ΣB + 4D + 128 + 260) plus two passes over N/16 state pages of 3,200 bytes for N leaves.
+- At depth D and widths B, each token has G + 1 sets of digit bytes for G readers, D writer scales, 64 BF16
+  values and 65 FP32 outputs per reader. Charge T × ((G + 1) ΣB + 4D + 128 + 260G) plus two passes over
+  N/16 state pages of 3,200 bytes for N leaves.
   The planning launch accounts for the masks separately. Repeated reduction traffic and workspace reads depend on
   the selected tiling.
-- Multiply the declared support widths on each side, taking four for k4 and the whole width for dense. Each resulting
+- Multiply the declared support widths on each side, taking k for sparse levels and the whole width for dense. Each resulting
   leaf contributes 65 multiply-adds per token, two FLOPs each. These are the contraction sizes at declared support.
   Quantized zeros can reduce useful work. The read column includes the entry-state contraction. For a known zero
   entry, its first min(W,T) rows contribute zero, including the entire read term when T fits one window.
-- Per token, 65 FP32 outputs reduce the listed reader leaves. Fold reduces writers into 65 FP32 fields per leaf.
+- Per token, each reader reduces its listed leaves into 65 FP32 outputs. Fold reduces writers into 65 FP32 fields per leaf.
   Only one mass column is semantically needed. The other seven, physical M and K padding and repeated global adds
   are execution costs. No particular number of atomic instructions is mandated by the recurrence.
 

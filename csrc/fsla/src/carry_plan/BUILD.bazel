@@ -53,6 +53,8 @@ kernel_checks(
 
 _CELLS = [
     "carry-alt-k4-256x256-T65536-s6276",
+    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
+    "carry-alt-k4-256x256-T65536-q4-s53743",
     "carry-dense-256x256-T65536-s36208",
     "carry-alt-k4-16x16-T1024-s59245",
     "carry-alt-k4-16x16x16-T256-s18771",
