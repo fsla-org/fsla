@@ -160,20 +160,79 @@ bool tensor_steps() {
          && (fold >> 32) == 0x40004040 && (fold & 0xffffffffu) == 0x2001900;
 }
 
+//: Cross every physical row with the folded K tails and multiple wraps of each writer queue.
+bool fold_turns() {
+  for (unsigned span = 16; span <= 1024; span *= 2) {
+    for (int writers : {1, 2}) {
+      bw::FoldStages stages{};
+      unsigned used[2]{};
+      for (unsigned tile = 0; tile < 1024 / span; ++tile) {
+        const int stream = tile % writers;
+        const auto row = tile * span;
+        unsigned arrivals = 0;
+        for (unsigned rank = 0; rank < 4; ++rank) {
+          bw::Writers inputs{};
+          inputs.assign(writers, span, rank);
+          const bool assigned = inputs.pending & (1 << stream);
+          arrivals += assigned;
+          for (unsigned i = row; i < row + span; ++i)
+            if (bw::Tensor<64>::lane(i) / 32 == rank && !assigned) return false;
+          for (int turn = 0; turn < writers && inputs.pending; ++turn)
+            inputs.advance(true);
+          if (inputs.pending) return false;
+        }
+        if (arrivals != (bw::FoldRanks::split(span, writers) ? 2u : 4u)) return false;
+        const unsigned slabs = std::max(1u, span / 128);
+        for (unsigned count = 0; count <= 64; ++count) {
+          bw::FoldBurst job{};
+          job.units = (count + 15) / 16;
+          unsigned k = 0, block = 0;
+          auto stage = stages.at(stream);
+          for (;;) {
+            const unsigned n = used[stream]++;
+            if (stage.index() != static_cast<int>(n % bw::kFoldStages)
+                || stage.phase() != n / bw::kFoldStages % 2 || stage.first() != (n < bw::kFoldStages))
+              return false;
+            const unsigned step = (stream * bw::kFoldStages + stage.index()) * bw::kBurst;
+            if (step + bw::kBurst > bw::kSteps || job.k != k || job.block != block) return false;
+            stage.advance();
+            if (!count) break;
+            k += std::min(2u, job.units - k);
+            if (k == job.units) {
+              k = 0;
+              ++block;
+            }
+            if (job.advance(slabs) != (block == slabs)) return false;
+            if (block == slabs) break;
+          }
+          stages.save(stream, stage);
+          if (job.k || job.block) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 bool bank_turns() {
   bw::ReadStages stages{};
   bw::Bank bank{};
   unsigned used[2]{};
   for (unsigned i = 0; i < 4096; ++i) {
     const int b = bank.index();
-    auto stage = stages.at(bank);
-    for (unsigned j = 0; j < (1u << ((i * 3) % 7)); ++j) {
+    auto stage = stages.at(b);
+    const unsigned runs = i % 11 == 0 ? 0 : 1u << ((i * 3) % 7);
+    unsigned issued = 0;
+    do {
       const unsigned n = used[b]++;
-      if (stage.index() != static_cast<int>(n % 8) || stage.phase() != (n / 8) % 2
-          || stage.first() != (n < 8)) return false;
+      if (stage.index() != static_cast<int>(n % bw::kReadStages)
+          || stage.phase() != (n / bw::kReadStages) % 2 || stage.first() != (n < bw::kReadStages))
+        return false;
+      if (runs) issued += runs == 1 ? 1 : bw::kBurst;
       stage.advance();
-    }
-    stages.save(bank, stage);
+    } while (issued < runs);
+    if (issued != runs) return false;
+    stages.save(b, stage);
     bank.advance();
   }
   return true;
@@ -406,7 +465,7 @@ bool check() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
-    if (!fragments() || !bank_turns() || !tensor_steps()) return 8;
+    if (!fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)

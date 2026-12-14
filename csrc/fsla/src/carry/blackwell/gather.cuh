@@ -32,13 +32,14 @@ struct Gather {
   }
 
   //: @region routing
-  __device__ void stage(Ticket ticket, int unit, int id, int count, ops::SmemAddr ready) const {
+  __device__ void stage(int window, Digits digits, int unit, int id, int count,
+                        ops::SmemAddr ready) const {
     const auto& args = list.args;
     const int lane = list.lane;
     const bool live = lane < count;
     const bool reserved = lane / S::kUnit * S::kUnit < count;
     const int entry = live ? id : 0;
-    const unsigned token = ticket.window * Window + entry % Window;
+    const unsigned token = window * Window + entry % Window;
     if constexpr (!Read) {
       const int row = live ? static_cast<int>(first_row + token * args.batch.heads) : -1;
       values(unit, row, count, ready);
@@ -46,7 +47,6 @@ struct Gather {
     const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
     const unsigned offset = (Read ? (entry / Window) * tiles : 0) + (token >> 6);
     const auto tile = static_cast<std::uint64_t>(first_tile + offset);
-    const auto digits = list.start(ticket.tile);
     int at = unit + lane / S::kUnit;
     if (at >= capacity) at -= capacity;
     const int within = lane % S::kUnit;

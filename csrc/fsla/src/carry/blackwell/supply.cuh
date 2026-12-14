@@ -23,27 +23,26 @@ struct Supply {
   unsigned first_tile;
   int lines;
 
-  __device__ int position(int offset) const {
-    const int index = queue.cursor * S::kUnit + offset;
-    const int size = capacity * S::kUnit;
+  __device__ unsigned position(unsigned offset) const {
+    const unsigned index = queue.cursor * S::kUnit + offset;
+    const unsigned size = capacity * S::kUnit;
     return index < size ? index : index - size;
   }
 
   //: @region supply_header
   template <bool End>
-  __device__ void submit(Ticket ticket) {
+  __device__ void submit(Ticket ticket, Digits digits) {
     queue.reserve(slots, count);
     auto& record = slots[queue.producer.index()];
     const int lane = list.lane;
-    const auto tokens = S::payload(planes.tokens);
-    ops::store_shared_u32_if(tokens + 4 * position(lane), low, lane < count);
-    ops::store_shared_u32_if(tokens + 4 * position(32 + lane), high, lane + 32 < count);
+    if constexpr (Read && !End) {
+      const auto tokens = S::payload(planes.tokens);
+      ops::store_shared_u32_if(tokens + 4 * position(lane), low, lane < count);
+      ops::store_shared_u32_if(tokens + 4 * position(32 + lane), high, lane + 32 < count);
+    }
     ops::store_shared_u64_if(ops::smem_addr(&record.tile), ticket.tile * list.span, ticket.window,
                              lane == 0);
     ops::store_shared_u64_if(ops::smem_addr(&record.start), queue.cursor, count, lane == 1);
-    ops::store_shared_u64_if(ops::smem_addr(&record.capacity), capacity, planes.routes, lane == 2);
-    ops::store_shared_u64_if(ops::smem_addr(&record.values), planes.values, planes.scales,
-                             lane == 3);
     ops::warp_sync();
     const bool leader = lane == 0;
     const auto values = ops::smem_addr(&record.values_ready);
@@ -56,9 +55,9 @@ struct Supply {
     } else {
       const Gather<Bt, Depth, Share, Window, Read> copy{list,       planes, first_row,
                                                         first_tile, lines,  capacity};
-      copy.stage(ticket, queue.cursor, low, count, values);
+      copy.stage(ticket.window, digits, queue.cursor, low, count, values);
       if (ops::lane_any(count > 32))
-        copy.stage(ticket, position(32) / S::kUnit, high, count - 32, values);
+        copy.stage(ticket.window, digits, position(32) / S::kUnit, high, count - 32, values);
       ops::mbar_arrive_landed(ops::smem_addr(&record.routing_ready));
       if constexpr (!Read) {
         if (leader)
@@ -71,7 +70,7 @@ struct Supply {
   }
 
   //: @region compaction
-  __device__ void append(Ticket ticket, unsigned mask, bool last) {
+  __device__ void append(Ticket ticket, Digits digits, unsigned mask, bool last) {
     const auto positions = List::make(mask);
     int first = 0;
 #pragma unroll 1
@@ -90,9 +89,9 @@ struct Supply {
         count += take;
       }
       if (ops::lane_all(count == batch || (ticket.head + 1 == list.heads && count != 0)))
-        submit<false>(ticket);
+        submit<false>(ticket, digits);
     } while (ops::lane_any(first < positions.total));
-    if (ops::lane_all(last)) submit<true>(ticket);
+    if (ops::lane_all(last)) submit<true>(ticket, digits);
   }
 
   //: @region listing
@@ -104,8 +103,9 @@ struct Supply {
       auto next = ticket;
       const bool last = next.advance(list.heads, stride, list.tiles, first);
       const auto mask = held.intersect(list.valid(ticket.window));
+      const auto digits = held.digits;
       held = list.load(next);
-      append(ticket, mask, last);
+      append(ticket, digits, mask, last);
       ticket = next;
     } while (ops::lane_any(ticket.window < windows));
   }
@@ -130,6 +130,15 @@ struct Supply {
                   args.batch.first(box.head, args.tokens),
                   base,
                   Read ? args.record->read.lines : args.record->fold.lines};
+    //: The stream's bounds and offsets stay fixed across every generation of the header ring.
+#pragma unroll 1
+    for (int i = 0; i < plan::CarryLayout::kHeaders; ++i) {
+      auto& slot = supply.slots[i];
+      ops::store_shared_u64_if(ops::smem_addr(&slot.capacity), units, planes.routes, lane == 0);
+      ops::store_shared_u64_if(ops::smem_addr(&slot.values), planes.values, planes.scales,
+                               lane == 1);
+    }
+    ops::warp_sync();
     supply.run(windows, Read ? 0 : stream, Read ? 1 : writers);
   }
 };

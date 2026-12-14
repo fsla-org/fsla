@@ -48,6 +48,7 @@ struct List {
 template <int Depth>
 struct MaskWords {
   unsigned word[Depth];
+  Digits digits;
 
   __device__ unsigned intersect(unsigned valid) const {
     static_for<Depth>([&](auto i) { valid &= word[i]; });
@@ -100,6 +101,7 @@ struct Listing {
     const unsigned index = box.head * words + row;
     const auto& planes = Read ? args.read[ticket.head] : args.write;
     MaskWords<Depth> result;
+    result.digits = at;
     static_for<Depth>([&](auto i) {
       const auto shift = digit(extent_bits, i);
       const auto width = digit(args.grid.widths, i) - shift;

@@ -118,14 +118,15 @@ struct Expand {
   }
 
   __device__ void fill(const Batch& input, unsigned first, unsigned position, unsigned half,
-                       unsigned step) const {
+                       unsigned step, bool pair) const {
     const auto address = start + (half << 20) + T::operand(step);
-    const auto row = Read ? first : first + 16 * rank;
-    const bool live =
-        Read ? rank * 16 < input.count : row >= input.tile && row < input.tile + map.span;
-    uint4 data{};
-    if (ops::lane_all(live)) data = stripe(input, row, Read ? rank : position);
+    const auto row = first + (Read ? 0 : 16 * rank);
+    const auto data = stripe(input, row, Read ? rank : position);
     ops::write_tensor_stripe(address, data);
+    if (pair) {
+      const auto next = stripe(input, row + (Read ? 16 : 0), Read ? rank : position + 1);
+      ops::write_tensor_stripe(address + T::operand(1), next);
+    }
   }
 };
 

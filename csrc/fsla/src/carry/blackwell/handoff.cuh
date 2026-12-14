@@ -66,10 +66,26 @@ inline constexpr int kBanks = 2;
 inline constexpr int kGroupWarps = 4;
 inline constexpr int kReader = plan::CarryLayout::kStreams - 1;
 
+//: FIXED by the pair of adjacent K steps issued together under one completion.
+inline constexpr int kBurst = 2;
+inline constexpr int kFoldStages = kSteps / kReader / kBurst;
+inline constexpr int kReadStages = kSteps / kBurst;
+static_assert(kFoldStages >= 2 && kReadStages >= 2);
+
+struct FoldRanks {
+  __host__ __device__ static constexpr bool split(unsigned span, int writers) {
+    return writers == 2 && span < kGroupWarps * plan::CarryLayout::kUnit;
+  }
+
+  __host__ __device__ static constexpr int stream(unsigned span, unsigned rank) {
+    return (rank * plan::CarryLayout::kUnit & span) != 0;
+  }
+};
+
 struct Handoffs {
   Exchange image;
-  Exchange fold[kSteps];
-  Exchange read[kBanks * kSteps];
+  Exchange fold[kReader * kFoldStages];
+  Exchange read[kBanks * kReadStages];
   Exchange output[kBanks];
   std::uint32_t tensor_base;
 };
@@ -82,23 +98,25 @@ struct ControlBlock {
 static_assert(sizeof(ControlBlock) == plan::CarryLayout::kControlBytes);
 
 using Header = Turn<plan::CarryLayout::kHeaders>;
-using FoldStage = Turn<kSteps>;
-using ReadStage = Turn<kSteps>;
 using Bank = Turn<kBanks>;
 
-//: Unequal K counts and empty records must never let a full bank overwrite its first stage.
-struct ReadStages {
-  ReadStage low, high;
+//: Different streams may see different burst counts, even within one window.
+template <int Depth>
+struct Stages {
+  Turn<Depth> low, high;
 
-  __host__ __device__ constexpr ReadStage at(Bank bank) const { return bank.index() ? high : low; }
+  __host__ __device__ constexpr Turn<Depth> at(int side) const { return side ? high : low; }
 
-  __host__ __device__ constexpr void save(Bank bank, ReadStage turn) {
-    if (bank.index())
+  __host__ __device__ constexpr void save(int side, Turn<Depth> turn) {
+    if (side)
       high = turn;
     else
       low = turn;
   }
 };
+
+using FoldStages = Stages<kFoldStages>;
+using ReadStages = Stages<kReadStages>;
 
 __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, int thread) {
   constexpr int kSlots = plan::CarryLayout::kStreams * plan::CarryLayout::kHeaders;
@@ -111,8 +129,7 @@ __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, in
     ops::mbar_init(ops::smem_addr(&slot.released), consumers);
   }
   const int i = thread - kSlots;
-  if (i >= 0 && i < kSteps) edges.fold[i].init(kGroupWarps, 1);
-  if (i >= 0 && i < kSteps * kBanks) edges.read[i].init(kGroupWarps, 1);
+  if (i >= 0 && i < kReadStages * kBanks) edges.read[i].init(kGroupWarps, 1);
   if (i >= 0 && i < kBanks) edges.output[i].init(1, kGroupWarps);
   if (i == 0) edges.image.init(kGroupWarps, 1);
 }

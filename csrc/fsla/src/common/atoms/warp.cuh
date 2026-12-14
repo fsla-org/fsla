@@ -120,8 +120,11 @@ template <int N>
 __device__ __forceinline__ int lane_prefix_incl(int x) {
 #pragma unroll
   for (int d = 1; d < N; d <<= 1) {
-    const int up = lane_up(x, d);
-    if ((int)(threadIdx.x & (kBallotLanes - 1)) >= d) x += up;
+    asm("{ .reg .pred valid; .reg .s32 up; "
+        "shfl.sync.up.b32 up|valid, %0, %1, 0, 0xffffffff; "
+        "@valid add.s32 %0, %0, up; }"
+        : "+r"(x)
+        : "r"(d));
   }
   return x;
 }

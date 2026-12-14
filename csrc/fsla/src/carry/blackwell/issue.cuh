@@ -30,8 +30,9 @@ struct FoldBurst {
     disable = disabled(row, span);
   }
 
-  __device__ bool advance(unsigned slabs) {
-    if (++k < units) return false;
+  __host__ __device__ constexpr bool advance(unsigned slabs) {
+    k += kBurst;
+    if (k < units) return false;
     k = 0;
     if (++block < slabs) return false;
     block = 0;
@@ -80,28 +81,29 @@ struct Issue {
   }
 
   //: @region fold_step
-  __device__ void fold(const FoldBurst& job, int step) const {
+  __device__ void fold(const FoldBurst& job, unsigned step, unsigned delta) const {
     const unsigned half = (job.row & 64) << 14;
-    unsigned at = job.first + job.k;
+    unsigned at = job.first + job.k + delta;
     if (at >= job.capacity) at -= job.capacity;
     const auto line = job.values + at * (S::kValueBytes / 16);
     const auto b = ops::MatrixDescriptor::mn<Share * 2>(line, ones - line, Share);
-    const auto a = base + half + T::kFold + T::operand(step);
+    const auto a = base + half + T::kFold + T::operand(step + delta);
     const auto d = base + half + ((job.row >> 7) + job.block) * T::kN;
     ops::tensor_mma(d, a, b, instruction, job.disable, true);
   }
 
   //: @region read_step
-  __device__ void read(const ReadBurst& job, int step, int bank) const {
-    const auto row = job.first + job.k * 16;
+  __device__ void read(const ReadBurst& job, unsigned step, int bank, unsigned delta) const {
+    const unsigned k = job.k + delta;
+    const auto row = job.first + k * 16;
     const unsigned skew = (row >> skew_shift) & skew_mask;
     const auto line = image + (row >> 4) * (2 * T::kN + 8) + skew;
     const auto b = ops::MatrixDescriptor::mn<0>(line, T::kN + 1, 8);
     const auto half = base + bank * kHalfOffset;
-    const auto a = half + T::kRead + T::operand(step);
+    const auto a = half + T::kRead + T::operand(step + delta);
     const auto d = half + T::kOutput;
     constexpr auto kRead = ops::TensorInstruction::bf16<T::kN>(kM / 2);
-    ops::tensor_mma(d, a, b, kRead, {}, job.k != 0);
+    ops::tensor_mma(d, a, b, kRead, {}, k != 0);
   }
 };
 

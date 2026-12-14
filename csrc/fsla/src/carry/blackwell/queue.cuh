@@ -13,7 +13,7 @@ struct Queue {
 
   __host__ __device__ static constexpr int units(int count) {
     constexpr int kUnit = plan::CarryLayout::kUnit;
-    return (count + kUnit - 1) / kUnit;
+    return (static_cast<unsigned>(count) + kUnit - 1) / kUnit;
   }
 
   __host__ __device__ constexpr bool fits(int count) const {
@@ -51,6 +51,14 @@ struct Writers {
   __host__ __device__ constexpr void begin(int writers) {
     pending = (1 << writers) - 1;
     stream = 0;
+  }
+
+  __host__ __device__ constexpr void assign(int writers, unsigned span, unsigned rank) {
+    begin(writers);
+    if (FoldRanks::split(span, writers)) {
+      stream = FoldRanks::stream(span, rank);
+      pending = 1 << stream;
+    }
   }
 
   __host__ __device__ constexpr Header turn() const { return stream ? b : a; }
