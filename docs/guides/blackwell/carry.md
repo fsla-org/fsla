@@ -404,6 +404,16 @@ The supply warp holds one stripe word per lane and the packed command word. The 
 the command words and K positions across scheduler visits. Only the bank header and its stripe
 map survive to extraction.
 
+Pack one disable byte per physical stripe, then replicate each byte into its own mask register.
+Fold selects the stripe from the tile row and fills all four stripes for spans of 64 or more.
+Readout selects consecutive stripes from its running offset and the command's unit count.
+
+Precompute a value descriptor per writer stream. After wrapping the unit index, add
+`unit × 2S × (1 − 65536)` modulo 2³² to its low word. Advancing one unit moves the start
+forward by 2S lines and shortens the distance to the ones tile by the same amount. Both fields
+stay within shared memory. For paired reads the first row is a multiple of 32, so adding 16 sets
+one bit without a carry. Advance the image descriptor by `2N + 8 + skew(16)` lines for that pair.
+
 ### Staging a listed batch
 
 Use one unit per 16 list positions. Each writer token contributes D scale words. Stage the scales

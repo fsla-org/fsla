@@ -139,17 +139,57 @@ bool fragments() {
   return true;
 }
 
+//: Compare every wrapped descriptor with separately constructed fields, including the upper word.
+template <int Share>
+bool operand_descriptors() {
+  using I = bw::Issue<Build, 2, Share>;
+  using B = fsla::ops::MatrixDescriptor;
+  constexpr unsigned step = Share * 2;
+  for (unsigned size = 1; size <= 64; ++size)
+    for (unsigned before = 0; before <= 64; ++before) {
+      const auto start = before * step;
+      const auto ones = (before + size) * step;
+      if (ones >= 16384) continue;
+      const auto base = B::mn<Share * 2>(start, ones - start, Share);
+      for (unsigned unit = 0; unit < size * 2; ++unit) {
+        const auto line = start + (unit % size) * step;
+        const auto expected = B::mn<Share * 2>(line, ones - line, Share);
+        if (I::value(base, unit, size).value != expected.value) return false;
+      }
+    }
+  I issue{};
+  issue.image = 320;
+  for (unsigned shift = 0; shift <= 10; ++shift)
+    for (unsigned mask : {0u, 7u}) {
+      issue.skew_mask = mask;
+      issue.skew_shift = shift;
+      for (unsigned row = 0; row < 32768 / Share; row += 32) {
+        const auto a = issue.published(row);
+        if (issue.next_image(a).value != issue.published(row + 16).value) return false;
+      }
+    }
+  return true;
+}
+
 bool tensor_steps() {
+  if (!operand_descriptors<32>() || !operand_descriptors<64>()) return false;
+  for (unsigned first = 0; first < 4; ++first)
+    for (unsigned units = 1; units <= 4 - first; ++units) {
+      const auto mask = bw::StripeMask::disabled(first, units);
+      for (unsigned rank = 0; rank < 4; ++rank) {
+        const bool off = rank < first || rank >= first + units;
+        if (bw::digit(mask, rank) != (off ? 255u : 0u)) return false;
+      }
+    }
   for (unsigned span = 16; span <= 1024; span *= 2) {
     for (unsigned row = 0; row < 1024; row += span) {
-      const auto d = bw::FoldBurst::disabled(row, span);
-      const unsigned mask[] = {d.x, d.y, d.z, d.w};
+      const auto d = bw::StripeMask::fold(row, span);
       const unsigned m = span >= 128 ? 128 : 64;
       for (unsigned r = 0; r < m; ++r) {
         const unsigned first = row / m * m;
         const auto lane = bw::Tensor<64>::lane((first + r) % 128);
-        const bool disabled = mask[lane / 32] & (1u << (lane % 32));
-        if (disabled != (first + r < row || first + r >= row + span)) return false;
+        const bool disabled = first + r < row || first + r >= row + span;
+        if (bw::digit(d, lane / 32) != (disabled ? 255u : 0u)) return false;
       }
     }
   }
@@ -244,10 +284,11 @@ bool frames(unsigned span, unsigned capacity, unsigned cursor, unsigned code) {
     if (cmd.row != expected[i] || cmd.units != (counts[i] + 15) / 16) return false;
     const auto first = Read ? offset * 16 : cmd.row % 64;
     const auto rows = Read ? cmd.units * 16 : span;
-    auto bits = bw::FoldBurst::disabled(first, rows);
-    const unsigned masks[]{bits.x, bits.y, bits.z, bits.w};
+    const auto bits = Read ? bw::StripeMask::disabled(offset, cmd.units) : bw::StripeMask::fold(cmd.row, span);
     for (unsigned rank = 0; rank < 4; ++rank) {
-      if (masks[rank]) continue;
+      const bool off = rank * 16 < first || rank * 16 >= first + rows;
+      if (bw::digit(bits, rank) != (off ? 255u : 0u)) return false;
+      if (off) continue;
       if (row_mask & (1u << rank)) return false;
       row_mask |= 1u << rank;
       const auto stripe = bw::Stripe::unpack(frame[rank].stripe);

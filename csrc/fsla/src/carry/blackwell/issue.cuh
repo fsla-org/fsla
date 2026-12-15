@@ -6,20 +6,34 @@
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
+#include "common/atoms/math.cuh"
 #include "common/atoms/mma.cuh"
 
 namespace fsla::carry::blackwell {
 
+//: Each mask register covers one 16-row stripe. Pack its disable flag into one byte.
+struct StripeMask {
+  //: Frame admission ensures 1 <= units and first + units <= kGroupWarps.
+  __host__ __device__ static constexpr unsigned disabled(unsigned first, unsigned units) {
+    const unsigned enabled = ~0u >> (8 * (kGroupWarps - units));
+    return ~(enabled << (8 * first));
+  }
+
+  __host__ __device__ static constexpr unsigned fold(unsigned row, unsigned span) {
+    constexpr unsigned kRows = plan::CarryLayout::kUnit;
+    return disabled(row / kRows % kGroupWarps,
+                    span >= kGroupWarps * kRows ? kGroupWarps : span / kRows);
+  }
+
+  __device__ static uint4 expand(unsigned bytes) {
+    return {ops::prmt(bytes, 0, 0x0000), ops::prmt(bytes, 0, 0x1111), ops::prmt(bytes, 0, 0x2222),
+            ops::prmt(bytes, 0, 0x3333)};
+  }
+};
+
 struct FoldBurst {
   unsigned first, units, commands, steps, k, block;
   bool last;
-
-  __host__ __device__ static constexpr uint4 disabled(unsigned tile, unsigned span) {
-    const unsigned first = tile & 63;
-    const unsigned last = first + span;
-    const auto mask = [&](unsigned r) { return r >= first && r < last ? 0u : ~0u; };
-    return {mask(0), mask(16), mask(32), mask(48)};
-  }
 
   __host__ __device__ void open(const plan::CarrySlot& slot) {
     first = slot.origin & 255;
@@ -67,7 +81,8 @@ struct Issue {
   using T = Tensor<Share>;
   using S = Storage<Bt, Depth, Share>;
   ops::TensorAddress base;
-  unsigned payload, ones, image, low, high;
+  ops::MatrixDescriptor writer[2];
+  unsigned image, low, high;
   unsigned span, slabs, runs, skew_shift, skew_mask;
   ops::TensorInstruction instruction;
 
@@ -82,9 +97,11 @@ struct Issue {
     const auto box = Box<Depth>::at(args.grid, plan, blockIdx.x);
     const unsigned values = (S::payload(0) & 0x3ffffu) >> 4;
     const unsigned published = (ops::smem_addr(S::Tiles::template get<Image>()) & 0x3ffffu) >> 4;
+    const unsigned ones = values + S::ones(plan.rings) / 16;
+    const unsigned second = values + plan.rings.writer_units[0] * (S::kValueBytes / 16);
     return {{tensor},
-            values,
-            values + S::ones(plan.rings) / 16,
+            {ops::MatrixDescriptor::mn<Share * 2>(values, ones - values, Share),
+             ops::MatrixDescriptor::mn<Share * 2>(second, ones - second, Share)},
             published,
             static_cast<unsigned>(plan.rings.writer_units[0]),
             static_cast<unsigned>(plan.rings.writer_units[1]),
@@ -96,10 +113,17 @@ struct Issue {
             ops::TensorInstruction::bf16<T::kN>(fold >= kM ? kM : kM / 2)};
   }
 
-  __device__ ops::MatrixDescriptor value(unsigned start, unsigned unit, unsigned size) const {
+  //: Only the low word changes. Its two fields count lines to the operand and to the ones tile.
+  __host__ __device__ static constexpr ops::MatrixDescriptor shift(ops::MatrixDescriptor b,
+                                                                   unsigned delta) {
+    return {(b.value & 0xffffffff00000000ull) | (static_cast<unsigned>(b.value) + delta)};
+  }
+
+  __host__ __device__ static constexpr ops::MatrixDescriptor value(ops::MatrixDescriptor start,
+                                                                   unsigned unit, unsigned size) {
+    constexpr unsigned kStep = (S::kValueBytes / 16) * (1u - (1u << 16));
     if (unit >= size) unit -= size;
-    const auto line = start + unit * (S::kValueBytes / 16);
-    return ops::MatrixDescriptor::mn<Share * 2>(line, ones - line, Share);
+    return shift(start, unit * kStep);
   }
 
   //: @region fold_step
@@ -109,12 +133,12 @@ struct Issue {
     const auto a = base + half + T::kFold + T::operand(step);
     const auto d = base + half + ((row >> 7) + job.block) * T::kN;
     const unsigned size = stream ? high : low;
-    const unsigned start = payload + (stream ? low * (S::kValueBytes / 16) : 0);
+    const auto start = stream ? writer[1] : writer[0];
     unsigned commands = job.commands, offset = 0;
 #pragma unroll 1
     do {
       const auto part = Command::next(commands);
-      const auto mask = FoldBurst::disabled(part.row, span);
+      const auto mask = StripeMask::expand(StripeMask::fold(part.row, span));
       const unsigned unit = job.first + offset + job.k;
       if (job.k < part.units) {
         ops::tensor_mma(d, a, value(start, unit, size), instruction, mask, true);
@@ -127,10 +151,15 @@ struct Issue {
     } while (offset < job.units);
   }
 
-  __device__ ops::MatrixDescriptor published(unsigned row) const {
+  __host__ __device__ ops::MatrixDescriptor published(unsigned row) const {
     const unsigned skew = (row >> skew_shift) & skew_mask;
     const auto line = image + (row >> 4) * (2 * T::kN + 8) + skew;
     return ops::MatrixDescriptor::mn<0>(line, T::kN + 1, 8);
+  }
+
+  //: A paired first row is a multiple of 32. The second sets bit four without a carry.
+  __host__ __device__ ops::MatrixDescriptor next_image(ops::MatrixDescriptor first) const {
+    return shift(first, 2 * T::kN + 8 + ((16u >> skew_shift) & skew_mask));
   }
 
   //: @region read_step
@@ -143,10 +172,11 @@ struct Issue {
 #pragma unroll 1
     do {
       const auto part = Command::next(commands);
-      const auto mask = FoldBurst::disabled(offset * 16, part.units * 16);
+      const auto mask = StripeMask::expand(StripeMask::disabled(offset, part.units));
       const unsigned row = part.row + job.k * 16;
-      ops::tensor_mma(d, a, published(row), kRead, mask, job.k != 0);
-      if (runs > 1) ops::tensor_mma(d, a + T::operand(1), published(row + 16), kRead, mask, true);
+      const auto first = published(row);
+      ops::tensor_mma(d, a, first, kRead, mask, job.k != 0);
+      if (runs > 1) ops::tensor_mma(d, a + T::operand(1), next_image(first), kRead, mask, true);
       offset += part.units;
       commands >>= 8;
     } while (offset < job.units);
