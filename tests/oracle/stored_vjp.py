@@ -35,26 +35,26 @@ def activation_vjp(stored, cotangent, activation):
 def gradient_from_stored(layout: RouterLayout, reads, writes, read_cotangents, write_cotangents):
     """``(d logits, covered)``: the gradient into the projection's logits, fp64 ``[S, T, packed_router_width]``, a solve
     at a time from the stored per-level outputs (``[S, T, width]`` a write level, ``[S * G, T, width]`` a read level,
-    read head ``g`` at rows ``s * G + g``), and ``covered``: the column spans of the solves this reference states. A
+    read term ``g`` at rows ``s * G + g``), and ``covered``: the column spans of the solves this reference states. A
     tied read entry is the write solve's: its cotangent adds to the write side's on the one stored value."""
-    S, T, G = writes[0].shape[0], writes[0].shape[1], layout.group
+    S, T, read_terms = writes[0].shape[0], writes[0].shape[1], layout.read_terms
 
-    def head(t, g):
-        return t.reshape(S, G, *t.shape[1:])[:, g]
+    def term(t, g):
+        return t.reshape(S, read_terms, *t.shape[1:])[:, g]
 
     d_logits = torch.zeros((S, T, layout.packed_router_width), dtype=torch.float64, device=writes[0].device)
     covered = []
     for index in range(layout.D):
         span = layout.write_columns(index)
         cotangent = write_cotangents[index].double()
-        for g in layout.tied_heads(index):
-            cotangent = cotangent + head(read_cotangents[index], g).double()
+        for g in layout.tied_terms(index):
+            cotangent = cotangent + term(read_cotangents[index], g).double()
         d_logits[..., span] = activation_vjp(writes[index], cotangent, layout.topology.write[index])
         covered.append(span)
-        for g, entries in enumerate(layout.heads):
+        for g, entries in enumerate(layout.terms):
             span = layout.read_columns(g, index)
             if span is not None:
-                d_logits[..., span] = activation_vjp(head(reads[index], g), head(read_cotangents[index], g),
+                d_logits[..., span] = activation_vjp(term(reads[index], g), term(read_cotangents[index], g),
                                                      entries[index])
                 covered.append(span)
     return d_logits, covered

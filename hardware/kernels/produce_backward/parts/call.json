@@ -2,12 +2,12 @@
   "name": "call",
   "doc": "the producer in the backward profile: the training forward, which writes the lo plane and the gain a gradient reads beside the forward's planes (fsla/ops/produce.py `launch`, `lo` true; docs/specs/precision/lo-plane.md): the facts that do not depend on the depth. The depth and the levels' widths are a depth part's (depth1 .. depth4)",
   "facts": {
-    "group": {
+    "read_terms": {
       "value": {
         "lo": 1,
         "hi": 16
       },
-      "declared_by": "csrc/fsla/src/produce/produce.cuh kMaxGroup: the read heads a write head the job table holds; produce.cu refuses more by name"
+      "declared_by": "The producer schema admits 1 to 16 read terms per write head."
     },
     "write_heads": {
       "value": {
@@ -37,7 +37,7 @@
       },
       "declared_by": "the widest a token index of the kernels holds (int32); produce.cu refuses a grid of 2^31 CTAs or more by name"
     },
-    "batch_heads": {
+    "batch_terms": {
       "value": {
         "lo": 1,
         "hi": 536870911

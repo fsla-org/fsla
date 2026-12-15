@@ -26,23 +26,23 @@ _SCRATCH: WeakKeyDictionary = WeakKeyDictionary()
 
 
 def descriptor_of(routes, values, state):
-    """THE STEP'S DESCRIPTOR, from what the step is handed: the declaration, the value width, the group, the state's level
+    """THE STEP'S DESCRIPTOR, from what the step is handed: the declaration, the value width, the term count, the state's level
     order, ``B H_w`` and the device. Memoized by the call
     (:func:`fsla.ops.produce._decode_descriptor`): after a call's first, a host dictionary lookup, no
     device memory read and no allocation, which keeps the step capturable."""
     device = device_index(routes.device)
-    return _decode_descriptor(routes.aligned_topology, values.shape[-1], routes.group, state.format.order,
+    return _decode_descriptor(routes.aligned_topology, values.shape[-1], routes.read_terms, state.format.order,
                               routes.batch * routes.write_heads, device)
 
 
-def scratch(state, descriptor, batch: int, heads: int, write_heads: int, cols: int, device):
+def scratch(state, descriptor, batch: int, term_planes: int, write_heads: int, cols: int, device):
     """The per-sequence buffers, held WEAKLY against the state that owns them: being held is what hoists the allocation and
     the one-time zeroing of the queue above any captured region (docs/specs/kernels/decode.md). The state is
     the table's KEY and never an input: what is held is a function of the call alone."""
     held = _SCRATCH.setdefault(state, {})
     if descriptor not in held:
         with span("scratch"):
-            held[descriptor] = bodies.DecodeScratch.build(batch, heads, write_heads, cols, device)
+            held[descriptor] = bodies.DecodeScratch.build(batch, term_planes, write_heads, cols, device)
     return held[descriptor]
 
 
@@ -57,7 +57,7 @@ def prepare(routes, values, state):
     against the state) and the state's plane it updates in place -- ``(descriptor, held, plane)``, the one form of it, which
     a caller that holds a sequence ready before its first step (a timing entry) calls as the step does."""
     descriptor = descriptor_of(routes, values, state)
-    held = scratch(state, descriptor, routes.batch, routes.heads, routes.write_heads, stored_width(values.shape[-1]) + 1,
+    held = scratch(state, descriptor, routes.batch, routes.term_planes, routes.write_heads, stored_width(values.shape[-1]) + 1,
                    routes.device)
     return descriptor, held, backing(state, routes, values)
 
@@ -110,11 +110,11 @@ def validate_context(routes, values, state, decay) -> None:
 
 
 def decode_step(routes, values, state, *, decay=None):
-    """ONE DECODE STEP: ``(y, state)``, ``y`` the token's bf16 ``[B, 1, H, d_v]`` over the ``H`` query heads, ``state``
+    """ONE DECODE STEP: ``(y, state)``, ``y`` the token's bf16 ``[B, 1, H_w, d_v]`` over the write heads, ``state``
     advanced IN PLACE and returned.
 
-    ``routes`` is the one-token bundle (:class:`~fsla.routing.factors.RouteFactors`: the read side over ``H`` query
-    heads, the write side over ``H_w`` write heads, ``G = H / H_w``), ``values`` the raw bf16 ``[B, 1, H_w, d_v]``,
+    ``routes`` is the one-token bundle (:class:`~fsla.routing.factors.RouteFactors`: each of the ``H_w`` heads has
+    one read with G terms), ``values`` the raw bf16 ``[B, 1, H_w, d_v]``,
     ``state`` a :class:`~fsla.FSLAState` over the write heads, ``decay`` the recurrence dial, which v1 refuses unless it is
     ``None`` (:func:`validate_context`). The step takes no
     masks: it reads every digit it loads (docs/specs/interface/op.md). It builds its own descriptor and scratch; after a

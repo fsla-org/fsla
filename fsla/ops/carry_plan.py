@@ -19,7 +19,7 @@ from fsla.routing.masks import Masks
 
 __all__ = ["plan_carry", "plan_workspace", "present_masks"]
 
-#: a density's levels at most (`plan::kCarryMaxLevels`): a (row, level)'s slot is `row * LEVELS + level`, read head `g`'s row
+#: a density's levels at most (`plan::kCarryMaxLevels`): a (row, level)'s slot is `row * LEVELS + level`, read term `g`'s row
 #: `g`, the write side's `G`
 LEVELS = 4
 
@@ -27,7 +27,7 @@ LEVELS = 4
 def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
                descriptor) -> torch.Tensor:
     """The workspace the planning launch wrote for ``masks``, zeroed when made. ``widths`` are the digits of each of the
-    call's levels; ``heads`` is ``(read batch-heads, write batch-heads)``, 1 to 8 read heads a write head; ``tokens`` the
+    call's levels; ``heads`` is ``(batch terms, write batch-heads)``, 1 to 8 read terms a write head; ``tokens`` the
     call's tokens a head; ``dv`` the arm's channel share. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
     (head, level); ``density`` is ``[1 + G, D]``. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the
     prefill's), whose arm the planning launch's matcher picks."""
@@ -35,14 +35,15 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
 
 
 def present_masks(masks: Masks) -> tuple[list[torch.Tensor], list[int], list[int]]:
-    """``(tensors, slots, masked)``: the present (head, level) masks, each one's slot (``row * LEVELS + level``, read head
-    ``g``'s row ``g``, the write side's ``G``) and each side's masked levels as bits (the read side's the OR of its heads'), as
+    """``(tensors, slots, masked)``: the present (head, level) masks, each one's slot (``row * LEVELS + level``, read term
+    ``g``'s row ``g``, the write side's ``G``) and each side's masked levels as bits (the read side's the OR of its terms'), as
     the planning launch takes them."""
     present = [(row * LEVELS + level, masks.entry(row, level))
-               for row in range(masks.G + 1) for level in range(len(masks.write)) if masks.entry(row, level) is not None]
+               for row in range(masks.read_terms + 1) for level in range(len(masks.write))
+               if masks.entry(row, level) is not None]
     rows = [
         sum(1 << level for level in range(len(masks.write)) if masks.entry(row, level) is not None)
-        for row in range(masks.G + 1)
+        for row in range(masks.read_terms + 1)
     ]
     read = 0
     for bits in rows[:-1]:

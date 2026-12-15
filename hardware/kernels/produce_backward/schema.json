@@ -36,11 +36,11 @@
       "doc": "level 4's logical width, as the routing declares it, 1 to 256 (produce.cuh kMostColumns), any width: the aligned width the kernels read is the one shared padding function's (fsla/routing/topology.py padded_level_width), never a fact; 0 for a level beyond the call's `levels`"
     },
     {
-      "name": "group",
+      "name": "read_terms",
       "type": "int",
-      "unit": "read heads a write head",
+      "unit": "read terms per head",
       "read": "CALL",
-      "doc": "G, the read heads a write head, 1 to 16 (produce.cuh kMaxGroup)"
+      "doc": "G, the read terms per head, 1 to 16"
     },
     {
       "name": "write_heads",
@@ -71,11 +71,11 @@
       "doc": "the call's sequence length T"
     },
     {
-      "name": "batch_heads",
+      "name": "batch_terms",
       "type": "int",
-      "unit": "batch times heads",
+      "unit": "batch times heads times read terms",
       "read": "CALL",
-      "doc": "B times H, the call's query-head streams"
+      "doc": "B times H_w times G, the flattened term count"
     },
     {
       "name": "solve_softmax",

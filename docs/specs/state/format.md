@@ -14,7 +14,7 @@ widths, the logical and the aligned ([two topologies](#two-topologies)); the lea
 most significant, the storage-innermost varying fastest); the page rectangle, the order's trailing four bits (16 digits of
 the storage-innermost level); `DV`, `d_v` rounded up to the format's 32-channel group and no further; and the stored
 form. <a id="level-order"></a>THE LEVEL ORDER is set from the routing's static facts, best effort: the levels ordered by how many parties -- the
-write side and the `G` read heads -- read them dense, the fewest outermost, ties in the declared order, so the innermost is
+write side and the `G` terms of the read -- read them dense, the fewest outermost, ties in the declared order, so the innermost is
 the level the carve keeps wide; it is recorded in the format. <a id="declared-order"></a>The oracle and `materialize()` report leaves in the
 declared level order, the permutation undone there and nowhere else. <a id="owners-format"></a>The format -- its order, its page and
 the page's layout -- is the owner's: fixed axes, never chosen by an agent or by a measurement alone.

@@ -1,4 +1,4 @@
 {"python": "3.11"}
-{"pinned_at": "e220dcc03b6c", "reviewed": true, "sha256": "9cb6cd2b1e93bf74", "target": "docs/specs/kernels/carry.md#cost-model"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "b2e0d866f51449de", "target": "docs/specs/kernels/decode.md#arm"}
+{"pinned_at": "e744ba846387", "reviewed": true, "sha256": "7c83f30f02887f77", "target": "docs/specs/kernels/carry.md#cost-model"}
+{"pinned_at": "e744ba846387", "reviewed": true, "sha256": "171703d5a75681f1", "target": "docs/specs/kernels/decode.md#arm"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}

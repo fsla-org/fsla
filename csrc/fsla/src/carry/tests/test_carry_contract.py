@@ -4,7 +4,7 @@
 strict shape -- each level at its aligned width (the producer's, `fsla.routing.topology.padded_level_width`) -- and refuses
 a value width off the kernel's 8-channel piece by name before any launch.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` read heads, ``H_w`` write heads, ``d_v`` value channels."""
+Symbols: ``B`` batch, ``T`` tokens, ``H`` read terms, ``H_w`` write heads, ``d_v`` value channels."""
 from __future__ import annotations
 
 import pytest

@@ -1,11 +1,11 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PREFILL'S MASKS: its DATA operand beside the rows, like attention's mask -- a bit per (head, level), digit and
-token, ONE MASK A (HEAD, LEVEL), THE WRITE SIDE INCLUDED: each write head's on each level and each read head's own
+"""THE PREFILL'S MASKS: scheduling hints beside the rows -- a bit per (head, level), digit and
+token, ONE MASK A (HEAD, LEVEL), THE WRITE SIDE INCLUDED: each write head's on each level and each read term's own
 (docs/specs/interface/masks.md). A bit of 0 is the caller's GUARANTEE that the entry's row is zero and a bit of 1 guarantees
 nothing. A bit is data and is never tested against the rows. The decode step takes no masks: it ballots the digits it
-loads. The prefill's DENSITY, ``[1 + G, D]``, is its own input beside the masks, a row a head as the masks are -- rows
-``0 .. G - 1`` read head ``g``, row ``G`` the write side: :func:`masks_and_density` builds both from a bundle's rows and
+loads. The prefill's DENSITY, ``[1 + G, D]``, is its own input beside the masks, one row per term and one for the write. Rows
+``0 .. G - 1`` read term ``g``, row ``G`` the write side: :func:`masks_and_density` builds both from a bundle's rows and
 :func:`density_of_masks` the density of masks a caller already has.
 
 THE DENSE FLAG IS THE DENSITY BYTE 255: a (head, level) at 255 is computed with every digit live and its mask is never
@@ -13,14 +13,14 @@ read, so its entry may be ABSENT, ``None``. An absent entry's byte is 255: its s
 check. The library's producer and helpers leave a mask absent, and state the 255, exactly where the (head, level)'s
 declared activation cannot make exact zeros (:func:`fsla.routing.types.mask_rows`: softmax), from the declaration and
 never from the data; one that can make zeros (entmax, an opaque level) always gets its mask, however dense its data
-turns out. A TIED read head reads the write side's mask: its entry is the write side's own tensor (or absent with it).
+turns out. A TIED read term reads the write side's mask: its entry is the write side's own tensor (or absent with it).
 
 The layout is the consumer's native one, made by :func:`fsla.ops.produce.produce_prefill` with no conversion between the
 producer and the op:
 
 * ``PREFILL``: token-packed. A (head, level)'s mask is int32 ``[B, H_w, ceil(T / 32), B_l]`` over the write heads, ``B_l``
-  the level's ALIGNED width (the data format, docs/specs/state/format.md#two-topologies) (read head ``g`` of write head
-  ``w`` is query head ``w * G + g``): bit ``t % 32`` of word ``t // 32`` at digit ``d`` = token ``t`` live at digit ``d``.
+  the level's ALIGNED width (the data format, docs/specs/state/format.md#two-topologies) (read term ``g`` of write head
+  ``w`` is term plane ``w * G + g``): bit ``t % 32`` of word ``t // 32`` at digit ``d`` = token ``t`` live at digit ``d``.
   Bits past ``T`` are zero, and so are the digits' past the level's logical width (never live).
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ from fsla.routing.types import Tied, mask_rows
 if TYPE_CHECKING:
     from fsla.routing.factors import RouteFactors
 
-__all__ = ["PREFILL", "Masks", "aligned_words", "density_of_masks", "head_rows", "masks_and_density", "pack_tokens",
+__all__ = ["PREFILL", "Masks", "aligned_words", "density_of_masks", "mask_digits", "masks_and_density", "pack_tokens",
            "unpack_tokens"]
 
 PREFILL = "prefill"
@@ -84,10 +84,10 @@ def unpack_tokens(words: torch.Tensor, tokens: int) -> torch.Tensor:
 @dataclass(frozen=True, slots=True)
 class Masks:
     """One bit per (head, level), digit and token, in the layout of the consumer named by ``consumer``: ``write`` one
-    int32 tensor a level, ``read`` one such tuple a read head, ``G`` of them (:data:`PREFILL` above), an entry ``None``
+    int32 tensor a level, ``read`` one such tuple a read term, ``G`` of them (:data:`PREFILL` above), an entry ``None``
     where ABSENT -- DENSE, every digit of every token live there. Tensors and a static name, nothing else. They are
     DATA: validated for shape, dtype and device (:meth:`check`), never for their values. A ROW is the density's: rows
-    ``0 .. G - 1`` read head ``g``, row ``G`` the write side (:meth:`entry`)."""
+    ``0 .. G - 1`` read term ``g``, row ``G`` the write side (:meth:`entry`)."""
 
     consumer: str
     read: tuple[tuple[torch.Tensor | None, ...], ...]
@@ -96,23 +96,23 @@ class Masks:
     def __post_init__(self) -> None:
         if self.consumer != PREFILL:
             raise ValueError(f"Masks.consumer is {PREFILL!r} (the decode step takes no masks), got {self.consumer!r}")
-        object.__setattr__(self, "read", tuple(tuple(head) for head in self.read))
+        object.__setattr__(self, "read", tuple(tuple(term) for term in self.read))
         object.__setattr__(self, "write", tuple(self.write))
 
     @property
-    def G(self) -> int:
-        """The read heads a write head: one mask tuple each."""
+    def read_terms(self) -> int:
+        """The read terms per write head: one mask tuple each."""
         return len(self.read)
 
     def entry(self, row: int, level: int) -> torch.Tensor | None:
-        """Row ``row``'s mask on ``level`` (read head ``row`` below ``G``, the write side at ``G``), or ``None`` where it
+        """Row ``row``'s mask on ``level`` (read term ``row`` below ``G``, the write side at ``G``), or ``None`` where it
         is absent (dense)."""
-        return self.write[level] if row == self.G else self.read[row][level]
+        return self.write[level] if row == self.read_terms else self.read[row][level]
 
     def tensors(self) -> tuple[torch.Tensor, ...]:
-        """The mask tensors that are present, each once (a tied read head's is the write side's)."""
+        """The mask tensors that are present, each once (a tied read term's is the write side's)."""
         seen: dict[int, torch.Tensor] = {}
-        for mask in (*self.write, *(mask for head in self.read for mask in head)):
+        for mask in (*self.write, *(mask for term in self.read for mask in term)):
             if mask is not None:
                 seen.setdefault(id(mask), mask)
         return tuple(seen.values())
@@ -126,11 +126,11 @@ class Masks:
         """Shape, dtype and device against the bundle, and nothing about the values; an absent (``None``) entry is dense
         and holds nothing to check."""
         D = routes.topology.D
-        if routes.group != self.G:
-            raise ValueError(f"Masks.read holds one tuple a read head (G={routes.group}), got {self.G}")
-        for row in range(self.G + 1):
-            name = "write" if row == self.G else f"read[{row}]"
-            masks = self.write if row == self.G else self.read[row]
+        if routes.read_terms != self.read_terms:
+            raise ValueError(f"Masks.read holds one tuple a read term (G={routes.read_terms}), got {self.read_terms}")
+        for row in range(self.read_terms + 1):
+            name = "write" if row == self.read_terms else f"read[{row}]"
+            masks = self.write if row == self.read_terms else self.read[row]
             if len(masks) != D:
                 raise ValueError(f"Masks.{name} holds one tensor per level (D={D}), got {len(masks)}")
             for level, mask in enumerate(masks):
@@ -165,12 +165,12 @@ class Masks:
         return self.bits(row, level, routes.tokens)[..., :width]
 
 
-def head_rows(routes: RouteFactors, row: int, level: int) -> torch.Tensor:
-    """Row ``row``'s ``level`` token-major, ``[B, T, H_w, width]``: the write side's rows at ``G``, read head ``g``'s
-    (query heads ``w * G + g``) below it. A copy, for the references."""
-    if row == routes.group:
+def mask_digits(routes: RouteFactors, row: int, level: int) -> torch.Tensor:
+    """Row ``row``'s ``level`` token-major, ``[B, T, H_w, width]``: the write side's rows at ``G``, read term ``g``'s
+    (term planes ``w * G + g``) below it. A copy, for the references."""
+    if row == routes.read_terms:
         return routes.rows(level, "write")
-    return routes.rows(level, "read")[:, :, row::routes.group]
+    return routes.rows(level, "read")[:, :, row::routes.read_terms]
 
 
 def _live_byte(live: torch.Tensor, total: int) -> torch.Tensor:
@@ -183,7 +183,7 @@ def _live_byte(live: torch.Tensor, total: int) -> torch.Tensor:
 
 
 def _density(rows, device: torch.device) -> torch.Tensor:
-    """``[1 + G, D]`` uint8 on ``device``, a row a head (read head ``g``, then the write side) and an entry a level; an entry
+    """``[1 + G, D]`` uint8 on ``device``, one row per read term and one for the write. Each entry
     is ``(live, total)``: the live digits and the aligned digits of its (head, level), whose byte :func:`_live_byte` makes. A
     level with no mask (dense) has its LOGICAL width's digits live of the aligned total, a constant made with no read."""
     return torch.stack([torch.stack([_live_byte(torch.as_tensor(live, dtype=torch.int64, device=device), total)
@@ -192,8 +192,8 @@ def _density(rows, device: torch.device) -> torch.Tensor:
 
 def masks_and_density(routes: RouteFactors) -> tuple[Masks, torch.Tensor]:
     """THE PREFILL'S MASKS AND DENSITY from a bundle's rows: a digit is live where its row is not zero. Returns the
-    :data:`PREFILL`-layout :class:`Masks` and ``density`` ``[1 + G, D]`` uint8 on the rows' device -- a row a head (read
-    head ``g``, then the write side), an entry a level: a byte ``b`` for the share ``(b + 1) / 256`` of the (head,
+    :data:`PREFILL`-layout :class:`Masks` and ``density`` ``[1 + G, D]`` uint8 on the rows' device,
+    one row per read term and one for the write, an entry a level: a byte ``b`` for the share ``(b + 1) / 256`` of the (head,
     level)'s ``(token, digit)`` pairs, over the batch and the write heads, that are live, over the
     ALIGNED width (255 where every aligned digit is, 0 where one in 256 or fewer is). With ``live`` those pairs and
     ``total`` all of them,
@@ -202,24 +202,24 @@ def masks_and_density(routes: RouteFactors) -> tuple[Masks, torch.Tensor]:
     (head, level) whose declared activation cannot make exact zeros (softmax) gets NO mask (``None``: dense) and the
     byte of its LOGICAL over its ALIGNED width (255 where they are one), decided from the declaration with no read of the
     rows; every other gets its mask, however dense its rows
-    are, and a tied read head the write side's. Torch operations on the rows' device; no host read."""
-    topology, G = routes.topology, routes.group
+    are, and a tied read term the write side's. Torch operations on the rows' device; no host read."""
+    topology, read_terms = routes.topology, routes.read_terms
     can_zero, aligned = mask_rows(topology), routes.aligned_topology.widths
 
     def made(row: int, level: int) -> torch.Tensor:
-        return aligned_words(pack_tokens(head_rows(routes, row, level) != 0), aligned[level])
+        return aligned_words(pack_tokens(mask_digits(routes, row, level) != 0), aligned[level])
 
-    write = tuple(made(G, level) if can_zero[G][level] else None for level in range(topology.D))
-    read = tuple(tuple(write[level] if type(topology.read[head][level]) is Tied
-                       else made(head, level) if can_zero[head][level] else None
-                       for level in range(topology.D)) for head in range(G))
+    write = tuple(made(read_terms, level) if can_zero[read_terms][level] else None for level in range(topology.D))
+    read = tuple(tuple(write[level] if type(topology.read[g][level]) is Tied
+                       else made(g, level) if can_zero[g][level] else None
+                       for level in range(topology.D)) for g in range(read_terms))
     masks = Masks(PREFILL, read, write)
     return masks, density_of_masks(routes, masks)
 
 
 def density_of_masks(routes: RouteFactors, masks: Masks) -> torch.Tensor:
-    """THE DENSITY of :data:`PREFILL` masks a caller already has: ``[1 + G, D]`` uint8 on the masks' device, a row a head
-    (read head ``g``, then the write side), an entry a level -- a byte ``b`` for the share ``(b + 1) / 256`` of the
+    """THE DENSITY of :data:`PREFILL` masks a caller already has: ``[1 + G, D]`` uint8 on the masks' device
+    (read term ``g``, then the write side), an entry a level -- a byte ``b`` for the share ``(b + 1) / 256`` of the
     (head, level)'s ``(token, digit)`` pairs, over the batch and the write heads, whose bit is set (255 where every bit
     is, 0 where one in 256 or fewer is), rounded as :func:`masks_and_density` rounds it:
     ``b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1``, ``total`` over the ALIGNED width (the digits past
@@ -242,5 +242,5 @@ def density_of_masks(routes: RouteFactors, masks: Masks) -> torch.Tensor:
                 else masks.live(routes, row, level).sum(dtype=torch.int64))
         return live, cells * aligned[level]
 
-    rows = tuple(tuple(counted(row, level) for level in range(routes.topology.D)) for row in range(masks.G + 1))
+    rows = tuple(tuple(counted(row, level) for level in range(routes.topology.D)) for row in range(masks.read_terms + 1))
     return _density(rows, routes.device)

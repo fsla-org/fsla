@@ -10,7 +10,7 @@ function's, computed right before the launch and never stored (docs/specs/kernel
 A LAUNCH is one internal bundle per kernel family (:class:`DecodeLaunch`, :class:`PrefillLaunch`), built by the call's launch
 step (``build_launch`` in ``fsla/engine/decode_step.py``, ``launch`` in ``fsla/engine/prefill_call.py``) and passed to the
 launcher, never public. It holds three named parts: the ``descriptor``, the ``operands`` (the data -- rows, scales, values,
-masks, the prefill's decay and the state -- what the oracle also takes) and the ``workspace`` (what the call derives for
+masks, the prefill's decay and the state) and the ``workspace`` (what the call derives for
 itself). The public op takes the operands as arguments; the launch is how they and the call's descriptor travel inside it
 (docs/specs/interface/engine.md).
 """
@@ -56,8 +56,8 @@ class PrefillLaunch:
 
 @dataclass(frozen=True, slots=True)
 class DecodeOperands:
-    """The decode step's data: the bundle's own tile-major read and write unit-max coefficient rows (u8 ``[B, heads, 1,
-    ceil(width_l / 16), 64, 16]``, the token tile 0's line 0) and their fp32 ``[B, heads, 1]`` maxima head-major, per side; the
+    """The decode step's data: the bundle's own tile-major read and write unit-max coefficient rows (u8 ``[B, planes, 1,
+    ceil(width_l / 16), 64, 16]``, tile 0, line 0) and their fp32 ``[B, planes, 1]`` maxima plane-major, per side; the
     raw bf16 value ``[B, 1, H_w, d_v]`` (docs/specs/precision/formats.md); the state plane. No masks: the step ballots its own
     digits."""
 

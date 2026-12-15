@@ -80,7 +80,7 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
     because what is being compared here is the REFERENCE's arithmetic and not a kernel's rounding.
     """
     from fsla.ops.naive import naive_fsla
-    from fsla.routing.types import LeafMassDecay, Topology, softmax
+    from fsla.routing.types import LeafMassDecay, Topology
 
     cell = build_cell(record)
     drawn = carry_cells.realize(cell, B=batch, H=heads, device="cpu")
@@ -93,10 +93,10 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
         gen = torch.Generator().manual_seed(cell.seed + 1)
         decay = LeafMassDecay(dials=tuple(torch.rand(heads, w, generator=gen, dtype=torch.float64) * 0.3 + 0.1
                                           for w in cell.routing.topology))
-    #: THE SAME ROUTING THE ORACLE TIER BUILDS OVER -- untied softmax on both sides -- so this comparison and the
-    #: kernel-vs-oracle gates are asking about one object
+    #: Drawn levels already carry their magnitudes. One plane per term, no learned projection in a carry draw.
     widths = cell.routing.topology
-    topology = Topology(widths=widths, write=(softmax(),) * len(widths), read=((softmax(),) * len(widths),))
+    read_terms = read[0].shape[2] // write[0].shape[2]
+    topology = Topology.opaque(widths, read_terms=read_terms)
     operands = _flatten(v=v, g_write=g_write, read=read, write=write,
                         dials=None if decay is None else decay.dials)
     #: a CARRIED cell enters with its own state, which is the cell's claim and not this comparison's

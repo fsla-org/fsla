@@ -153,8 +153,9 @@ launch, partial last window and wave quantization.
 
 AT LAYER LEVEL, WITH BOTH SIDES' PROJECTIONS: FlashAttention's QKV projection of the `c` tokens (the entry's `hidden`:
 one cuBLAS GEMM for every head, the library's own form) against FSLA's producer (its routing, gain and values: its
-wider per-head outputs against QKV's 192), so a number is what a user pays. The output projection is the same on both
-sides and is in neither.
+wider per-head outputs against QKV's 192), so a number is what a user pays. The joint read gives FSLA's output
+projection H_w × d_v input channels. Omit the output projections as a common cost only when the two shapes
+match. When they differ, include both projections for an end-to-end layer comparison.
 
 `N = L` -- `T = 0`, `c = L`, the whole sequence from zero tokens -- is the grid's whole-sequence case and the
 capacity-fair point a single-length cell states (`N = L`); it averages FlashAttention over contexts from 0 to `L` and

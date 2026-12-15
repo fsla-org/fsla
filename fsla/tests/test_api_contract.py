@@ -36,7 +36,8 @@ def _routes(*, widths=(4, 4), hidden=32, heads=2, read=None, **kwargs):
     layer's."""
     D = len(widths)
     read = ((fsla.softmax(),) * D,) if read is None else read
-    routing = fsla.Routing(topology=tuple(widths), write=(fsla.softmax(),) * D, read=read, **kwargs)
+    routing = fsla.Routing(topology=tuple(widths), write=fsla.RoutingTerm((fsla.softmax(),) * D),
+                           read=tuple(fsla.RoutingTerm(levels) for levels in read), **kwargs)
     return fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=32)
 
 
@@ -151,7 +152,7 @@ def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, mes
 
 
 def _grouped(heads, write_heads, *, B=2, T=6):
-    """A hand-built bundle of ``heads`` query heads over ``write_heads`` write heads, the layer's topology."""
+    """A hand-built bundle of ``heads`` term planes over ``write_heads`` write heads, the layer's topology."""
     base, gen = _factors(_routes()).topology, torch.Generator().manual_seed(11)
     topology = dataclasses.replace(base, read=base.read * max(heads // write_heads, 1))
 
@@ -161,46 +162,45 @@ def _grouped(heads, write_heads, *, B=2, T=6):
     return RouteFactors.from_levels(topology, side(heads), side(write_heads))
 
 
-def test_a_grouped_bundle_names_its_query_heads_write_heads_and_group():
-    """GROUPED QUERIES (docs/specs/interface/bundle.md): the read side at H query heads, the write side at H_w write heads,
-    each write head read by H / H_w consecutive query heads."""
+def test_a_bundle_has_one_plane_per_head_and_term():
+    """READ TERMS (docs/specs/interface/bundle.md): the read side at H term planes, the write side at H_w write heads,
+    each write head read by H / H_w consecutive term planes."""
     routes = _grouped(4, 2)
-    assert (routes.heads, routes.write_heads, routes.group) == (4, 2, 2)
+    assert (routes.term_planes, routes.write_heads, routes.read_terms) == (4, 2, 2)
     assert routes.write[0].scale.shape == (2, 2, 6) and routes.read[0].scale.shape == (2, 4, 6)
 
 
-def test_a_grouped_layer_produces_its_read_heads_each_by_its_own_tuple():
-    """THE ROUTING'S G READ HEADS (docs/specs/interface/routing.md): the topology's ``G`` query heads read each write head,
-    head ``g`` by the routing's ``g``-th read tuple -- a tied entry its write head's rows on that level -- and the
+def test_a_grouped_layer_produces_its_read_terms_each_by_its_own_tuple():
+    """THE ROUTING'S G READ TERMS (docs/specs/interface/routing.md): the topology's ``G`` term planes read each write head,
+    term ``g`` by the routing's ``g``-th read tuple -- a tied entry its write head's rows on that level -- and the
     producer's bundle is the grouped one the prefill admits."""
     layer = _routes(read=((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.softmax()))).double()
-    assert layer.query_heads == 4 and layer.o_proj.in_features == 4 * 32
+    assert layer.read_terms == 2 and layer.o_proj.in_features == 2 * 32
     routes, values, masks, density = layer._produce(_x(layer))
-    assert (routes.heads, routes.write_heads, routes.group) == (4, 2, 2)
+    assert (routes.term_planes, routes.write_heads, routes.read_terms) == (4, 2, 2)
     read, write = routes.dequantized()
-    #: query head w * 2 + 1 is write head w's tied read head: its level 0 is the write side's, but for the gain
-    #: folded into write level 0's scale
+    #: term plane w * 2 + 1 shares its first solve with write head w. Their gains can differ.
     torch.testing.assert_close(read[0][:, :, 1::2] / read[0][:, :, 1::2].amax(-1, keepdim=True),
                                write[0] / write[0].amax(-1, keepdim=True), rtol=0, atol=1 / 255)
-    assert not torch.equal(read[1][:, :, 1::2], write[1]), "the untied head's level is its own solve"
+    assert not torch.equal(read[1][:, :, 1::2], write[1]), "the untied term's level is its own solve"
     _admitted(routes, values.double())
     assert tuple(density.shape) == (3, 2)
 
 
-def test_the_layers_group_is_the_count_of_the_routings_read_tuples():
+def test_the_layers_read_terms_is_the_count_of_the_routings_read_tuples():
     two = ((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.tied()))
-    assert _routes(read=two).group == 2 and _routes(read=two).query_heads == 4
-    assert _routes(read=((fsla.softmax(), fsla.softmax()),) * 3).query_heads == 6, "(row,) * G reads every head alike"
+    assert _routes(read=two).read_terms == 2
+    assert _routes(read=((fsla.softmax(), fsla.softmax()),) * 3).read_terms == 3
 
 
-def test_the_write_heads_must_divide_the_query_heads():
-    with pytest.raises(ValueError, match="its H_w divide H"):
+def test_the_write_heads_must_divide_the_term_planes():
+    with pytest.raises(ValueError, match="H_w must divide the term planes"):
         _grouped(3, 2)
 
 
-def test_the_prefill_reads_groups():
-    """The prefill's kernels read groups -- the values a write head's, the bundle's rows its query heads' -- so its
-    fast-fail admits a grouped bundle (the decode step reads groups too: G is a compiled axis of its arms)."""
+def test_prefill_accepts_multiple_terms():
+    """The prefill's kernels process all terms -- the values a write head's, the bundle's rows its term planes' -- so its
+    fast-fail admits a grouped bundle (the decode step does too: G is a compiled axis of its arms)."""
     _admitted(_grouped(4, 2), torch.randn(2, 6, 2, 8, dtype=torch.float64))
 
 

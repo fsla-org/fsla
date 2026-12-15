@@ -5,7 +5,7 @@
 exactly as the kernel reads it, from the producer's own bundle, against the bundle's stored digits. No device: it is the
 layout a kernel must address, checked where a wrong address would show before a card runs.
 
-Symbols: ``B`` sequences, ``H_w`` write heads, ``G`` read heads a write head, ``H = H_w G`` query heads, ``d_v`` channels.
+Symbols: ``B`` sequences, ``H_w`` write heads, ``G`` read terms per write head, ``H = H_w G`` term planes, ``d_v`` channels.
 """
 from __future__ import annotations
 
@@ -33,10 +33,10 @@ def _step_digits(block) -> torch.Tensor:
                          for b in range(B)], dtype=torch.uint8).unsqueeze(1)
 
 
-@pytest.mark.parametrize("widths, G", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
-def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, G):
-    routing = fsla.Routing(topology=widths, write=(fsla.entmax(1.5), fsla.softmax()),
-                           read=((fsla.softmax(), fsla.entmax(1.5)),) * G)
+@pytest.mark.parametrize("widths, read_terms", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
+def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_terms):
+    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+                           read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * read_terms)
     torch.manual_seed(3)
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=16).double()
     x = torch.randn(3, 1, 32, dtype=torch.float64)

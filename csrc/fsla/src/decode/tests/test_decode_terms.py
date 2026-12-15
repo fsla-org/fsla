@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """DECODE'S TOUCHED SET AS THE STEP ENUMERATES IT (docs/specs/kernels/decode.md, #exact), mirrored on the host: the
 D + 1 terms over the storage levels -- the write term `prod W` and read term `t`'s `prod_{k < t-1} (U & W) x (U & ~W)_{t-1} x
-prod_{k > t-1} U` -- cover the union of the write side's and the read heads' leaf supports EXACTLY ONCE, at the atom grain
+prod_{k > t-1} U` -- cover the union of the write side's and the read terms' leaf supports EXACTLY ONCE, at the atom grain
 (an inner level's 16-digit runs) with each atom's live leaves; and a unit's split by `ceil(2^32 / n)` is exact over the
 whole contract, a ticket split by the host's divisor is exact below 2^31, and the walk's takes (#claim) claim every
 position once. No GPU."""
@@ -38,7 +38,7 @@ def _touched(widths, w_sides, r_sides):
     `r_sides[g][k]` are by storage level (outermost first); a unit is an outer digit tuple and an inner run, the inner
     list a word a run (its number above its 16-bit kind mask, `Step::make_lists`). A unit is split innermost first,
     `D - 1` splits: the outermost level's digit is the quotient left. Its live leaves (`Step::resolve`): the write
-    term's the list's mask; a read term's that mask under the OR of each head's own 16 bits on the run, over the heads
+    term's the list's mask; a read term's that mask under the OR of each term's own 16 bits on the run, over the terms
     whose outer digits all live -- so a dead atom of the union's product loads nothing."""
     D = len(widths)
     u_sides = [set().union(*(r[k] for r in r_sides)) for k in range(D)]
@@ -79,13 +79,13 @@ def test_the_terms_cover_the_union_of_supports_exactly_once(seed):
     D = rng.randint(1, 4)
     #: the leaf space at most 2^16 leaves, so the host enumerates it whole
     widths = [1 << rng.choice((4, 5, 6) if D <= 2 else (4, 5) if D == 3 else (4,)) for _ in range(D)]
-    G = rng.choice((1, 2, 4))
+    read_terms = rng.choice((1, 2, 4))
 
     def side():
         densities = [rng.choice((0.0, 0.1, 0.5, 1.0)) for _ in widths]
         return [{d for d in range(b) if rng.random() < p} for b, p in zip(widths, densities, strict=True)]
 
-    w_sides, r_sides = side(), [side() for _ in range(G)]
+    w_sides, r_sides = side(), [side() for _ in range(read_terms)]
     got = _touched(widths, w_sides, r_sides)
     leaves = [leaf for _, leaf in got]
     assert len(leaves) == len(set(leaves)), "a leaf is enumerated once"

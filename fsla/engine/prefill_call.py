@@ -54,7 +54,7 @@ def backing(state, routes, d_v):
 
 def launch(descriptor, workspace, routes, values, masks, density, decay, state_in, state_out):
     """The planning launch, the carry dependent on it and the intra dependent on the carry, into the same planes, then the
-    readout: ``y [B, T, H, d_v]`` bf16 (`fsla.ops.prefill.prefill`), over the launch's three named parts -- the
+    readout: ``y [B, T, H_w, d_v]`` bf16 (`fsla.ops.prefill.prefill`), over the launch's three named parts -- the
     descriptor, the operands and the workspace (:class:`fsla.engine.plan.PrefillLaunch`)."""
     from fsla.ops import prefill as prefill_ops
 
@@ -81,7 +81,7 @@ def descriptor_of(ctx: PrefillContext, serving: str = ""):
     routes = ctx.routes
     order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
     return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), ctx.decay is not None,
-                               routes.tokens, routes.batch * routes.heads, ctx.state is not None, order,
+                               routes.tokens, routes.batch * routes.term_planes, ctx.state is not None, order,
                                device_index(routes.device), ctx.stamp, serving)
 
 
@@ -159,13 +159,13 @@ def _check_value_width(d_v: int) -> None:
 def _check_density(density, routes) -> None:
     """The density's type, shape, uint8 dtype and device against the rows, and nothing about its values: every byte is a
     valid density."""
-    shape = (routes.group + 1, routes.topology.D)
+    shape = (routes.read_terms + 1, routes.topology.D)
     if not isinstance(density, torch.Tensor):
         raise TypeError(f"prefill's `density` is a uint8 torch.Tensor [1 + G, D], got {type(density).__name__}; build it with "
                         "fsla.masks_and_density or fsla.density_of_masks (docs/specs/interface/masks.md)")
     if tuple(density.shape) != shape:
         raise ValueError(
-            f"prefill's `density` is [1 + G, D]={shape} (rows 0 .. G - 1 the read heads, row G the write side, an "
+            f"prefill's `density` is [1 + G, D]={shape} (rows 0 .. G - 1 the read terms, row G the write side, an "
             f"entry a level), got {tuple(density.shape)}"
         )
     if density.dtype is not torch.uint8:
@@ -179,9 +179,9 @@ def _check_density(density, routes) -> None:
 
 def run_prefill(ctx: PrefillContext, descriptor) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Run the prefill over a VALIDATED `ctx` and its `descriptor` (:func:`validate_context`, which the caller runs in its own
-    grad mode): ``(y, plane)``, ``y`` ``[B, T, H, d_v]``, the state's plane the call advanced in place, or ``None``.
+    grad mode): ``(y, plane)``, ``y`` ``[B, T, H_w, d_v]``, the state's plane the call advanced in place, or ``None``.
 
-    The carry and the intra read the bundle: the carry its tile-major rows and head-major scales as stored (`fsla.ops.carry`),
+    The carry and the intra read the bundle: the carry its tile-major rows and plane-major scales as stored (`fsla.ops.carry`),
     both the caller's values as they are, ``d_v`` wide (contiguous: a strided tensor is made so, its width kept). The state
     is checked against the caller's ``d_v``: its format stores it at its own width (docs/specs/state/format.md).
     """

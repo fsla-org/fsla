@@ -41,7 +41,7 @@ def _positive(name: str, value) -> int:
 @dataclass(frozen=True, slots=True)
 class SegmentPolicy:
     """THE MOST A STEP MAY HOLD: ``max_tokens`` tokens and ``max_heads`` WRITE heads (the state's owners; a step takes
-    every query head reading them and never splits a write head's query group), each a positive exact int or ``None``,
+    all their read terms together), each a positive exact int or ``None``,
     no limit on that axis."""
 
     max_tokens: int | None = None
@@ -63,13 +63,13 @@ class SegmentContext:
     """WHAT A HANDLE IS TOLD of a call, none of it data: the digits of each level (its ALIGNED width, the data format a step
     holds: docs/specs/state/format.md#two-topologies), which levels each side can hold a
     mask on (a bit a level, the read side first: a level-side whose activation cannot make exact zeros has none), the
-    batch, the write heads and the query heads a sequence, the values' channels a head, and the device."""
+    batch, the write heads and the read terms per head, the values' channels a head, and the device."""
 
     widths: tuple[int, ...]
     masked: tuple[int, int]
     batch: int
     write_heads: int
-    query_heads: int
+    read_terms: int
     value_width: int
     device: torch.device
 

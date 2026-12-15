@@ -165,12 +165,12 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   for (std::size_t l = 0; l < 4; ++l)
     same_fact(stated[l], l < call.widths.size() ? call.widths[l] : 0,
               "level " + std::to_string(l + 1) + "'s width");
-  same_fact(R::group(d), call.group, "group");
+  same_fact(R::read_terms(d), call.read_terms, "read terms");
   same_fact(R::write_heads(d), call.write_heads, "write heads");
   same_fact(R::hidden(d), call.hidden, "hidden width");
   same_fact(R::d_v(d), call.d_v, "d_v");
   same_fact(R::tokens(d), call.tokens, "tokens");
-  same_fact(R::batch_heads(d), call.batch_heads, "batch heads");
+  same_fact(R::batch_terms(d), call.batch_terms, "batch terms");
   same_fact(R::solve_softmax(d), call.solves[0], "softmax solve");
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");

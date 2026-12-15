@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE FUSED PRODUCER'S PAIR (`fsla_devtools.compare.pair`; csrc/fsla/src/produce/produce.cu,
 docs/specs/kernels/producer.md): the one launch's every plane against the composition in fp64 on the same bf16 inputs,
-each slot under its rule (`tests/oracle/tolerances.py`) -- each scale within 1e-3 of the exact solve's row max (write
-level 0's carrying the gain, a tied read head's copy not; PRODUCE_SCALE), each digit within one of
+each slot under its rule (`tests/oracle/tolerances.py`) -- each scale within 1e-3 of the exact solve's row max (including
+that term's gain on level zero, PRODUCE_SCALE), each digit within one of
 ``rint(255 level / max)`` (PRODUCE_DIGIT), each level as the rows dequantize it within its derived share of its row's max
 of the exact level, an exact zero read as exactly zero (PRODUCE_LEVELS: the quantization itself), the values within a bf16
 step (PRODUCE_VALUES), and with the lo plane each
@@ -17,7 +17,7 @@ A cell is a central LAYER cell: the layer is built as its construction is seeded
 immediately before `fsla.FSLA` over the cell's routing with a projection bias, the biases then drawn ``N(0, 0.5)`` --
 and its input ``x`` is the cell's draw (`fsla_devtools.cells.layer.realize`, the prefill tokens).
 
-Symbols: ``B`` sequences, ``T`` tokens, ``H_w`` write heads, ``G`` read heads a write head, ``d_v`` value channels.
+Symbols: ``B`` sequences, ``T`` tokens, ``H_w`` write heads, ``G`` read terms per write head, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ from fsla_devtools.compare.pair import Pair
 
 import fsla
 from fsla.ops.produce import _composition, launch
-from fsla.routing.masks import density_of_masks, head_rows
-from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
+from fsla.routing.masks import density_of_masks, mask_digits
+from fsla.routing.side_gain import softplus_side_gain
 from measure.cells.layer import routing
 from tests.oracle.tolerances import (
     PRODUCE_DIGIT,
@@ -62,8 +62,8 @@ class Call:
 
 def build(cell, device: str = "cuda") -> Call:
     """The cell's layer on ``device``, seeded and biased, its prefill input, and the composition in fp64 on the launch's own
-    bf16 inputs: the weights widened, the bundle, the values and the exact levels ``(read, write)`` (write level 0
-    gained)."""
+    bf16 inputs: the weights widened, the bundle, the values and the exact levels ``(read, write)`` with each gain
+    folded into its own first level."""
     torch.manual_seed(cell.seed)
     layer = fsla.FSLA(routing(cell, bias=True), hidden_size=cell.hidden_size, num_heads=cell.H,
                       d_v=cell.dv).to(device).eval()
@@ -113,11 +113,11 @@ def planes(made, again) -> dict:
             out[f"{side}.{level}.levels"] = dequantized[side][level]
             assert int((got.data != 0).sum()) == int((got.rows() != 0).sum()), \
                 f"{side} level {level}: a padded token or digit is not zero"
-    for row in range(made.masks.G + 1):
+    for row in range(made.masks.read_terms + 1):
         for level in range(routes.topology.D):
             live = made.masks.live(routes, row, level)
             if made.masks.entry(row, level) is not None:
-                assert torch.equal(live, head_rows(routes, row, level) != 0), f"row {row} level {level}: a bit is its digit's"
+                assert torch.equal(live, mask_digits(routes, row, level) != 0), f"mask mismatch at row {row}, level {level}"
     assert torch.equal(made.density, density_of_masks(routes, made.masks))
     out["values"] = made.values
     for first, second in zip(_planes(made), _planes(again), strict=True):
@@ -154,7 +154,8 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
             logical = call.levels[0 if side == "read" else 1][level].shape[-1]
             assert bool((rebuilt[..., logical:] == 0).all()), f"{side} level {level}: the aligned pad is not zero"
             out[f"lo.{side}.{level}"] = rebuilt[..., :logical].contiguous()
-    out["gain"] = lo_made.gain
+    if declared.gain_columns:
+        out["gain"] = lo_made.gain
     return out
 
 
@@ -164,9 +165,10 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     for side, exacts in zip(("read", "write"), call.levels, strict=True):
         for level, exact in enumerate(exacts):
             want[f"lo.{side}.{level}"] = exact.double()
-    logits = (torch.einsum("bth,wh->bwt", call.x.double(), call.wide.route_W[:, -1].double())
-              + call.wide.gain_bias[:, WRITE_GAIN, None])
-    want["gain"] = softplus_side_gain(logits)
+    columns = call.layer.routing.gain_columns
+    if columns:
+        logits = torch.einsum("bth,wch->bwct", call.x.double(), call.wide.route_W[:, -columns:])
+        want["gain"] = softplus_side_gain(logits, call.wide.gain_bias[..., None])
     return want, {}
 
 

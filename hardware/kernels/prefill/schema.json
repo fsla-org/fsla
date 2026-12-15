@@ -29,11 +29,11 @@
       "doc": "the call's sequence length T (a decode step: 1)"
     },
     {
-      "name": "batch_heads",
+      "name": "batch_terms",
       "type": "int",
-      "unit": "batch times heads",
+      "unit": "batch times heads times read terms",
       "read": "CALL",
-      "doc": "B times H, the call's independent streams: the extent the kernels' queues and grids are sized by"
+      "doc": "B times H_w times G, the flat term count: the extent the kernels' queues and grids are sized by"
     },
     {
       "name": "stateful",

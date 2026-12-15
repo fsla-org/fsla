@@ -11,7 +11,7 @@ back the readout of planes of its own (or the fp64 oracle's readout of the hande
 recorded where it is made. What the kernels compute is the oracle tier's (the op's pair,
 `hardware/kernels/prefill/tests/oracle_pair.py`).
 
-Symbols: ``B`` batch, ``T`` tokens, ``H_w`` write heads, ``H`` query heads, ``d_v`` the caller's value channels, ``DV`` the
+Symbols: ``B`` batch, ``T`` tokens, ``H_w`` write heads, ``H`` term planes, ``d_v`` the caller's value channels, ``DV`` the
 state's stored width.
 """
 from __future__ import annotations
@@ -34,7 +34,8 @@ LAYER_WIDTHS = (63, 100, 64)
 def _bundle(d_v: int):
     """``(routes, values, masks, density)`` on the CPU: a layer's producer over random tokens, the values ``d_v`` wide."""
     torch.manual_seed(d_v)
-    routing = fsla.Routing(topology=(16, 16), write=(fsla.softmax(),) * 2, read=((fsla.softmax(),) * 2,))
+    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+                           read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v)
     routes, _values, masks, density = layer._produce(torch.randn(B, T, 32))
     values = torch.randn(B, T, routes.write_heads, d_v).bfloat16()
@@ -64,7 +65,7 @@ class _Kernels:
         return model(*self.planes(bundle), bundle.operands.routes)
 
     def planes(self, bundle):
-        heads, width = bundle.operands.routes.heads, bundle.operands.values.shape[-1]
+        heads, width = bundle.operands.routes.write_heads, bundle.operands.values.shape[-1]
         num = torch.arange(B * T * heads * width, dtype=torch.float32).reshape(B, T, heads, width) + 1.0
         return num, torch.ones(B, T, heads)
 
@@ -101,7 +102,7 @@ def test_the_kernels_are_handed_the_callers_values_and_write_the_callers_readout
         assert stored_width(d_v) == state.format.DV
         assert bundle.operands.state_in is bundle.operands.state_out is state._entry(routes, d_v=d_v)
     num, den = kernels.planes(bundle)
-    assert tuple(y.shape) == (B, T, routes.heads, d_v) and y.is_contiguous()
+    assert tuple(y.shape) == (B, T, routes.write_heads, d_v) and y.is_contiguous()
     assert torch.equal(y, model(num, den, routes))
 
 
@@ -118,7 +119,8 @@ def test_a_value_width_off_the_piece_is_refused_by_name(d_v, monkeypatch):
 
 def _layer(d_v: int):
     torch.manual_seed(d_v)
-    routing = fsla.Routing(topology=(16, 16), write=(fsla.softmax(),) * 2, read=((fsla.softmax(),) * 2,))
+    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+                           read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     return fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v).eval()
 
 
@@ -176,14 +178,14 @@ def test_the_layer_feeds_the_padded_y_to_o_proj_with_no_copy_and_equals_the_orac
     (bundle, _again) = handed
     padded = bundle.operands.values
     assert kernels.widths == [layer.op_d_v, layer.op_d_v] and padded.shape[-1] == layer.op_d_v
-    assert tuple(y.shape) == (B, T, layer.query_heads, layer.op_d_v) and y.is_contiguous()
+    assert tuple(y.shape) == (B, T, layer.num_heads, layer.op_d_v) and y.is_contiguous()
     assert not y[..., d_v:].any()
     want = oracle(bundle.operands.routes, padded)
     assert y.view(torch.int16).equal(want.view(torch.int16))
-    (operand,) = [o for o in projected if o.shape[-1] == layer.query_heads * layer.op_d_v]
+    (operand,) = [o for o in projected if o.shape[-1] == layer.num_heads * layer.op_d_v]
     assert operand.untyped_storage().data_ptr() == outputs[-1].untyped_storage().data_ptr()
     with torch.no_grad():
-        plain = real(y[..., :d_v].reshape(B, T, layer.query_heads * d_v), layer.o_proj.weight.bfloat16()).to(x.dtype)
+        plain = real(y[..., :d_v].reshape(B, T, layer.num_heads * d_v), layer.o_proj.weight.bfloat16()).to(x.dtype)
     assert torch.equal(out, plain)
 
 
@@ -192,7 +194,7 @@ def test_o_proj_gradients_reach_only_the_real_columns_and_equal_the_unpadded_pro
     """THE WEIGHT'S GRAD: the padded weight is built in the graph, so ``o_proj.weight.grad`` has the weight's own shape
     (the pad columns take no parameter) and equals the grad of the unpadded projection of ``y[..., :d_v]``."""
     layer = _layer(d_v)
-    heads, width = layer.query_heads, layer.op_d_v
+    heads, width = layer.num_heads, layer.op_d_v
     y = torch.randn(B, T, heads, width).bfloat16()
     y[..., d_v:] = 0
     out = layer._project(y.reshape(B, T, heads * width), torch.float32)

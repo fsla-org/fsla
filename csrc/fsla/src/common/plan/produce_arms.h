@@ -46,7 +46,7 @@ std::string produce_facts_read(const Facts& d) {
   auto at = [](Interval v) {
     return v.point() ? std::to_string(v.lo) : std::to_string(v.lo) + ".." + std::to_string(v.hi);
   };
-  return "levels=" + at(Reader::levels(d)) + " group=" + at(Reader::group(d))
+  return "levels=" + at(Reader::levels(d)) + " read_terms=" + at(Reader::read_terms(d))
          + " d_v=" + at(Reader::d_v(d));
 }
 

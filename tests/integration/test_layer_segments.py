@@ -9,10 +9,10 @@ range of one sequence's heads, stateless and on views of the caller's state, and
 
 A SEGMENTED CALL AGAINST THE WHOLE CALL IS A CONSISTENCY CHECK, not a measurement of the stored state's error: the two agree
 to `2^-20` of the largest output (fp32 ULPs of a different summation order) plus the store's rounding of each state the
-segmented call stores between its segments and the whole call does not, read through the readers' leaf weights where a
+segmented call stores between its segments and the whole call does not, read through the terms' leaf weights where a
 readout is compared, and each readout's one rounding to bf16 (docs/specs/interface/op.md#bf16-output). The store's
 rounding is the declared store (`tests.oracle.cells.state_quantum`, twice an s24 quantum a store, `entry_rounding`
-read through the readers); its error against the fp64 recurrence is measured by the oracle tier (the prefill op's pair,
+read through the terms); its error against the fp64 recurrence is measured by the oracle tier (the prefill op's pair,
 `hardware/kernels/prefill/tests/oracle_pair.py`: the handed-back state under PREFILL_STATE, the chained call's readout
 under PREFILL_READOUT, the worst error a rule allows recorded with `--oracle-margins`). A split sits on a window boundary: a
 boundary inside a window moves its pairs from the intra to the carry, a different arithmetic. """
@@ -38,8 +38,8 @@ WIDTHS = (256, 256)
 
 
 def _routing() -> fsla.Routing:
-    return fsla.Routing(topology=tuple(WIDTHS[:2]), write=(fsla.entmax(1.5), fsla.softmax()),
-                        read=((fsla.softmax(), fsla.entmax(1.5)),))
+    return fsla.Routing(topology=tuple(WIDTHS[:2]), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+                        read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),))
 
 
 def _layer(hidden: int = 64, heads: int = 2, **kwargs) -> fsla.FSLA:
@@ -61,7 +61,7 @@ def _cut_masks(masks, span: slice):
     absent (dense) entry stays absent."""
     first, last = span.start // 32, -(-span.stop // 32)
     cut = lambda m: None if m is None else m[:, :, first:last].contiguous()  # noqa: E731
-    return fsla.Masks(masks.consumer, tuple(tuple(cut(m) for m in head) for head in masks.read),
+    return fsla.Masks(masks.consumer, tuple(tuple(cut(m) for m in term) for term in masks.read),
                       tuple(cut(m) for m in masks.write))
 
 
@@ -105,7 +105,7 @@ _SPLITS = [(1,), (3,), (1, 2)]
 def test_segments_carried_through_a_state_are_the_whole_call(splits):
     """The window grid is global, so a segment boundary on a window boundary moves no pair: segments through one state are
     the whole call to fp32 ULPs, the store's rounding of each state handed between them, read by every later segment
-    through its readers' leaf weights (`entry_rounding`), and each readout's one rounding to bf16."""
+    through its terms' leaf weights (`entry_rounding`), and each readout's one rounding to bf16."""
     W = window_of()
     routes, values, masks = _bundles(4 * W)
     bounds = [0, *(k * W for k in splits), 4 * W]
@@ -199,7 +199,7 @@ def test_the_memory_handle_cuts_a_call_whose_one_window_of_every_head_does_not_f
     layer = _layer(heads=4, segments=None).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")
     context = layer._segment_context(x)
-    head = sum(step_bytes(dataclasses.replace(context, batch=1, write_heads=1, query_heads=1), window_of()))
+    head = sum(step_bytes(dataclasses.replace(context, batch=1, write_heads=1), window_of()))
     layer.segments = fsla.max_memory(3 * head)
     plan = layer._segment_plan(x)
     assert (plan.tokens, plan.block_sequences, plan.block_heads) == (window_of(), 1, 3) and len(plan.blocks()) == 4

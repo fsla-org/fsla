@@ -13,7 +13,7 @@ runs from a zero state and stores none.
 THE KERNEL IS NOT BUILT: it has no implementation for the built architectures' family, and :func:`carry` refuses every call
 by name (:class:`fsla.ops._ext.KernelNotBuilt`).
 
-Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
+Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ __all__ = ["carry"]
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
           workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's reader factor
+    """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each term's scale factor
     ``r`` (:func:`fsla.ops.readout.readout` applies it), from ``state_in`` or a zero state. ``routes`` is the
     bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales head-major), ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask

@@ -7,7 +7,7 @@ applies-to:
 ## What
 
 A call's token axis is cut into windows of W tokens, global to every box and every kernel: the carry reads each window's
-state out to its readers and folds its writes, the intra takes the pairs inside one window. W sets how many tokens share a
+state for each term of the read and folds its writes, the intra takes the pairs inside one window. W sets how many tokens share a
 window's fixed work (the hand-off of the state into the image, the staging of the next window's inputs, the barriers); a
 card with more shared memory amortizes it over more tokens. <a id="w-is-the-matchers"></a>W is the matcher's: a compiled form parameter it selects, never a constant the kernels read from the generated hardware header. The prefill implementation's
 launch function derives it from the device's facts as it derives the arm; it is no registry fact and no build trait. The

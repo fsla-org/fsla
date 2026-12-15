@@ -7,10 +7,11 @@ applies-to:
 ---
 ## What
 
-A window at a time, global to every CTA: THE READOUT of the state as of the window's start by the window's readers into
-`num` and `den`, then THE FOLD of the window's writes into the state. There are NO GROUPS: no side has a group size, a
-leaf group, a set or a least set; a CTA owns a BOX of one batch-head's leaves for the whole call, and each side has its own
-loop order over the levels, by its own densities: the fold's by the write side's, the readout's by the read side's. The
+A window at a time, global to every CTA: THE READOUT of the state as of the window's start by the window's terms into
+`num` and `den`, then THE FOLD of the window's writes into the state. A CTA owns a BOX of one batch and write
+head's leaves for the whole call. All G terms use the same state image. Increasing G introduces
+no leaf groups and no additional folds. Each side has its own loop order over the levels, by its own densities.
+The fold uses write densities and the readout uses read densities. The
 carry is an op of its own ([op](../interface/op.md)): its operands, its outputs and its refusals are its op module's
 (`fsla/ops/carry.py`), and an implementation for an architecture's family is `csrc/fsla/src/carry/<family>/`
 ([families](families.md)). No family's is built.
@@ -20,7 +21,7 @@ card's facts ([planning launch](planning-launch.md)). A box takes the card's
 whole budget; a smaller box -- fewer leaves, or fewer value channels a CTA -- is the last resort of fitting a call on a card,
 a gradual degradation, never a cliff ([degrade smoothly](../../rules/kernels/degrade-smoothly.md)).
 
-<a id="skipping"></a>SKIPPING is in a side's loop over the box's tiles alone: a tile no live token or reader reaches is not
+<a id="skipping"></a>SKIPPING is in a side's loop over the box's tiles alone: a tile no live write or read term reaches is not
 stepped, and a tile that is stepped is stepped whole.
 
 <a id="the-stamps"></a>THE STAMPS ([stamps](../measurement/stamps.md)): in the stamped variant each warp stamps the CTA's
@@ -29,11 +30,14 @@ is too heavy to store), a window at a time, its regions, waits and arrivals. The
 implementation's stamps header's.
 
 <a id="expansion-form"></a>THE EXPANSION is one form at every depth. A COEFFICIENT is a token's bytes on its leaf's digits times
-its rows' scales (a write row's; a read row's are left out: the readout applies the reader factor,
+its rows' scales (a write row's; a read row's are left out: the readout applies the term factor,
 [readout](intra.md#readout)) times the DIGITS' UNIT `255^-D` (the rows unit-max, a digit `1 / 255` of its row's scale,
 [operands](../interface/operands.md); the host forms it to the call's depth, rounded to fp32 once), formed in fp32 and
 narrowed to bf16 once. So every write coefficient, the state and its mass are in the operands' units, the units the entry's
-state is loaded in, and `num` and `den` are in them over the reader factor.
+state is loaded in, and `num` and `den` are in them over the term factor.
+Carry and intra both add to fp32 planes indexed by term `h = w G + g`. The shapes are
+`[B, T, H_w G, d_v]` for `num` and `[B, T, H_w G]` for `den`. The readout weights both planes per term
+and forms one ratio per write head.
 
 <a id="oracle-rule"></a>THE ORACLE'S RULE, derived from the arithmetic as built, not measured, and ruled
 (`tests/oracle/tolerances.py`'s `CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE`). Each output, against the fp64 inter term on the
@@ -44,9 +48,9 @@ units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, 
 - A COEFFICIENT, either side, is bytes (exact) times an fp32 factor, narrowed to bf16 once. A writer's is its batch
   level's byte times its token's factor by one fused multiply-add (one rounding), the factor its scales' product (`D - 1`
   roundings) times the digits' unit (itself rounded once: two more) times its other levels' bytes (two as an integer
-  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A reader's is its batch level's byte times its FACTOR by one fused multiply-add, the factor the digits' unit times its other
+  product by one fused multiply-add, one; a third multiplied in, one more): `D + 4` at most. A read term's is its batch level's byte times its FACTOR by one fused multiply-add, the factor the digits' unit times its other
   levels' bytes (two as an integer product by one fused multiply-add, a third multiplied in): four roundings at most. Either is within
-  `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a reader's over the reader
+  `2^-8 + 20 u` of the reference's product of levels (each level `byte / 255 x scale` in fp32, two roundings; a read term's over the term
   factor, the comparison's fp32 product of it, `D - 1`, counted in the `20 u`). A value is bf16 and a tensor step's
   products are exact.
 - THE FOLD: the entry loads exactly (an s24 mantissa times a power of two). A step takes 16 of a (tile, window)'s listed
@@ -70,6 +74,8 @@ hands back this state, so its rule's share is the same. ASSUMED, and what the de
 tensor step sums its 16 exact products and its accumulator within one unit of the fp32 result.
 
 ## Why
+
+Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
 
 Blake (2026-11-29): "we need to drop the concept of groups"; (2026-11-25) "Obviously each side has its own loop order";
 (2026-11-15) "we want to hit the floor of the current design's hardware when perfectly overlapped, as close as possible".

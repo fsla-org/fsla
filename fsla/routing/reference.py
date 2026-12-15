@@ -45,7 +45,7 @@ def routing_factor_levels(
     layout: RouterLayout,
 ) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
     """Solve reference semantic read/write factors from the projection's flat logits ``[S, T, packed_router_width]``:
-    ``[S, T, width_l]`` a write level and ``[S * G, T, width_l]`` a read level, read head ``g`` at rows ``s * G + g``,
+    ``[S, T, width_l]`` a write level and ``[S * G, T, width_l]`` a read level, read term ``g`` at rows ``s * G + g``,
     a tied entry its write level's."""
     if type(layout) is not RouterLayout:
         raise TypeError(f"layout must be a RouterLayout, got {type(layout).__name__}")
@@ -59,12 +59,12 @@ def routing_factor_levels(
     for index in range(layout.D):
         write_factor, _ = _activation_factors(
             logits[..., layout.write_columns(index)], layout.topology.write[index], mask=None)
-        heads = []
-        for g, entries in enumerate(layout.heads):
+        terms = []
+        for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)
-            heads.append(write_factor if columns is None
+            terms.append(write_factor if columns is None
                          else _activation_factors(logits[..., columns], entries[index], mask=None)[0])
-        reads.append(heads[0] if len(heads) == 1 else torch.stack(heads, dim=1).flatten(0, 1))
+        reads.append(terms[0] if len(terms) == 1 else torch.stack(terms, dim=1).flatten(0, 1))
         writes.append(write_factor)
 
     return tuple(reads), tuple(writes)

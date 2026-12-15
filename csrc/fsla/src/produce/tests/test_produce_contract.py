@@ -26,7 +26,8 @@ def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax, softmax
 
-    routing = fsla.Routing(topology=(4, 5), write=(entmax(1.5), softmax()), read=((entmax(1.5), softmax()),), bias=True)
+    routing = fsla.Routing(topology=(4, 5), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=(fsla.RoutingTerm((entmax(1.5), softmax())),), bias=True)
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=2, d_v=32).cuda().eval()
     x = torch.randn(1, 8, hidden, device="cuda").bfloat16()
     weights = layer._weights(x)

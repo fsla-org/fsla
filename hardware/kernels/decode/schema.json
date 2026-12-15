@@ -22,11 +22,11 @@
       "doc": "B times H_w, the write heads the step visits: the extent its queue and grid are sized by"
     },
     {
-      "name": "group",
+      "name": "read_terms",
       "type": "int",
-      "unit": "read heads a write head",
+      "unit": "read terms per head",
       "read": "CALL",
-      "doc": "G = H / H_w, the query heads reading each write head (grouped queries): a compiled axis of the arm, the register shape a lane's accumulators take (docs/rules/kernels/axis-law.md)"
+      "doc": "G, the number of terms in each head's read: a compiled axis of the arm, the register shape a lane's accumulators take (docs/rules/kernels/axis-law.md)"
     },
     {
       "name": "width_bits_1",

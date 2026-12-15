@@ -1,17 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""The gain surface (user ruling, 2026-08-01): one public flag, no dead knobs.
-
-The design claim being gated is not "the gains compute the right numbers" -- the
-tier-1 gates do that. It is that **every reachable setting of the configuration is
-connected to real behaviour**: a disabled gain is a missing projection column rather
-than a pinned parameter, and the one combination that would optimize a parameter with
-an identically zero gradient is refused at construction.
-
-The gain's WEIGHT is columns of the router GEMM (`route_W`'s trailing span), so
-"a disabled gain is a missing column" is now literally a narrower parameter, and the
-rows below read it off a real layer built from a declared `Routing`.
-"""
+"""Independent gain columns on write and read terms, including shared solves."""
 
 from __future__ import annotations
 
@@ -19,9 +8,8 @@ import pytest
 import torch
 
 from fsla.layer import FSLA
-from fsla.routing.producer import Routing
-from fsla.routing.side_gain import GainConfig
-from fsla.routing.types import entmax, softmax
+from fsla.routing.producer import Routing, RoutingTerm
+from fsla.routing.types import entmax, softmax, tied
 
 _H, _DV = 2, 32
 _HIDDEN = _H * _DV
@@ -29,7 +17,8 @@ _HIDDEN = _H * _DV
 
 def _layer(*, gain: bool, **kwargs) -> FSLA:
     #: the alternating scheme: every side has a dense level (docs/specs/interface/bundle.md)
-    routing = Routing(topology=(4, 4), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),), gain=gain,
+    routing = Routing(topology=(4, 4), write=RoutingTerm((entmax(1.5), softmax()), gain=gain),
+                      read=(RoutingTerm((softmax(), entmax(1.5)), gain=False),),
                       **kwargs)
     return FSLA(routing, hidden_size=_HIDDEN, num_heads=_H, d_v=_DV).double()
 
@@ -54,44 +43,74 @@ def _gain(layer: FSLA, x: torch.Tensor):
     with_gain, without = _factors(layer, x), _factors(twin, x)
     return with_gain.write[0].scale / without.write[0].scale, with_gain, without
 
-# --- the public flag ---------------------------------------------------------
 
+def test_gain_is_declared_only_on_a_term():
+    import inspect
 
-def test_the_public_flag_maps_onto_the_one_internal_boolean():
-    """`gain` enables the WRITE gain, and there is no second side to enable:
-    the readout is a ratio, which fixes `g_read := 1`."""
-    assert GainConfig.from_public(True) == GainConfig(write_gain=True)
-    assert GainConfig.from_public(False) == GainConfig(write_gain=False)
-
-
-def test_the_public_flag_is_the_only_gain_parameter_on_the_routing():
-    """A tri-state, or a pair of booleans, would put a research surface in the public
-    signature. The fine-grained combinations stay reachable via `gain_config`.
-
-    The gain is a fact about the routing's side gains, not about the layer wrapping
-    it, so it sits on the declared `Routing` (`FSLA`'s own signature carries no gain
-    knob at all)."""
-    import dataclasses
-
-    layer_parameters = __import__("inspect").signature(FSLA.__init__).parameters
-    assert not any(name in layer_parameters for name in ("gain", "write_gain", "read_gain"))
-
-    fields = {f.name: f for f in dataclasses.fields(Routing)}
-    assert "gain" in fields and fields["gain"].default is True
-    assert not any(name in fields for name in ("write_gain", "read_gain"))
-
-
-def test_the_public_flag_rejects_a_non_bool_rather_than_coercing_it():
+    for cls in (Routing, FSLA):
+        assert {"gain", "write_gain", "read_gain", "gain_config"}.isdisjoint(inspect.signature(cls).parameters)
     with pytest.raises(TypeError, match="gain must be a bool"):
-        GainConfig.from_public("auto")
+        RoutingTerm((softmax(),), gain="auto")
 
 
-# --- what the engine actually receives ---------------------------------------
+def test_defaults_follow_the_registry_after_resolving_ties(monkeypatch):
+    from dataclasses import replace
 
-def test_the_gain_is_write_level_0s_scale_and_there_is_never_a_read_gain():
-    """The engine's contract has no gain field: the producer's write gain is a factor of write level 0's scale, and
-    every other scale, every read scale and every level's rows are the gain-free layer's -- the ratio readout fixes a
-    read gain to 1 identically, so there is none."""
+    from fsla.routing.activations import ACTIVATION_REGISTRY
+
+    tag = entmax(1.5).tag
+    monkeypatch.setitem(ACTIVATION_REGISTRY, tag, replace(ACTIVATION_REGISTRY[tag], simplex=False))
+    levels = (entmax(1.5), softmax())
+    read = (RoutingTerm((tied(), softmax())), RoutingTerm((softmax(), tied())),
+            RoutingTerm(levels, gain=True), RoutingTerm((softmax(), softmax()), gain=False))
+    routing = Routing(topology=(4, 4), write=RoutingTerm(levels), read=read)
+    assert routing.write.gain is False
+    assert tuple(t.gain for t in routing.read) == (False, True, True, False)
+    assert routing.gain_columns == 2
+    assert routing.layout().gain_offsets == (None, None, 0, 1, None)
+    defaults = Routing(topology=(4, 4), write=RoutingTerm((softmax(), softmax())), read=(read[0],))
+    assert defaults.write.gain and defaults.read[0].gain
+    assert defaults.layout().gain_offsets == (0, 1)
+
+
+@pytest.mark.parametrize("flags", [(True, True, True), (False, True, False), (True, False, True), (False, False, False)])
+def test_gain_columns_scale_only_their_own_first_level(flags):
+    def make(enabled):
+        w, a, b = enabled
+        r = Routing(topology=(4, 4), write=RoutingTerm((softmax(), softmax()), gain=w),
+                    read=(RoutingTerm((tied(), softmax()), gain=a), RoutingTerm((softmax(), softmax()), gain=b)))
+        return FSLA(r, hidden_size=_HIDDEN, num_heads=_H, d_v=_DV).double()
+
+    torch.manual_seed(19)
+    layer, twin = make(flags), make((False, False, False))
+    cols = twin.route_W.shape[1]
+    assert layer.route_W.shape[1] == cols + sum(flags)
+    x = torch.randn(2, 6, _HIDDEN, dtype=torch.float64)
+    with torch.no_grad():
+        twin.route_W.copy_(layer.route_W[:, :cols])
+        layer.gain_bias.normal_()
+        before, after = _factors(twin, x), _factors(layer, x)
+        logits = torch.einsum("btd,hcd->bhct", x, layer.route_W[:, cols:])
+        gains = torch.nn.functional.softplus(logits + layer.gain_bias[..., None]).float()
+    for side in ("write", "read"):
+        for a, b in zip(before.side(side), after.side(side), strict=True):
+            assert torch.equal(a.data, b.data)
+        assert torch.equal(before.side(side)[1].scale, after.side(side)[1].scale)
+    columns = iter(gains.unbind(2))
+    for enabled, side, selection in zip(flags, ("write", "read", "read"),
+                                       (slice(None), slice(0, None, 2), slice(1, None, 2)), strict=True):
+        base = before.side(side)[0].scale[:, selection]
+        expected = base * next(columns) if enabled else base
+        torch.testing.assert_close(after.side(side)[0].scale[:, selection], expected)
+    if any(flags):
+        routes = _factors(layer, x)
+        read, write = routes.dequantized()
+        (read[0].sum() + write[0].sum()).backward()
+        assert (layer.gain_bias.grad.abs() > 0).all()
+        assert (layer.route_W.grad[:, cols:].abs().sum(-1) > 0).all()
+
+
+def test_write_gain_only_changes_write_level_zero_scale():
     torch.manual_seed(5)
     x = torch.randn(2, 6, _HIDDEN, dtype=torch.float64)
     layer = _layer(gain=True)
@@ -141,7 +160,7 @@ def test_the_side_gain_bias_init_places_the_zero_logit_gain():
     """`gain_bias_init` is the flagged model-level init decision, inverted through
     `softplus` so an all-zero-logit gain starts where the caller asked."""
     layer = _layer(gain=True, gain_bias_init=1.0)
-    assert layer.routing.gain_layout.layout == ("write",) and layer.gain_bias.shape == (_H, 1)
+    assert layer.routing.write.gain and not layer.routing.read[0].gain and layer.gain_bias.shape == (_H, 1)
     with torch.no_grad():
         layer.route_W.zero_()
     gain, _, _ = _gain(layer, torch.randn(1, 3, _HIDDEN, dtype=torch.float64))

@@ -189,13 +189,14 @@ def test_this_device_is_tabulated_and_the_gate_admits_it():
     reached, so the admitted case is asserted too -- and asserted through a real entry,
     because the entry is where the call site is. The producer's one launch is that entry.
     """
-    from fsla import Routing
+    from fsla import Routing, RoutingTerm
     from fsla.ops.produce import ProducerWeights, produce_prefill
     from fsla.routing.types import softmax
     #: refuses by name where no device part of the registry states this device's architecture: the part is then the one to add
     registry.device_arch(*torch.cuda.get_device_capability())
     L, width = 32, 16
-    routing = Routing(topology=(width,), write=(softmax(),), read=((softmax(),),), gain=False)
+    routing = Routing(topology=(width,), write=RoutingTerm((softmax(),), gain=False),
+                      read=(RoutingTerm((softmax(),), gain=False),))
     #: `route_W`'s columns a write head are the routing's own (every level's write and read slots, then the gain's)
     weights = ProducerWeights(
         route_W=torch.randn(1, routing.columns(), 16, device="cuda", dtype=torch.bfloat16),

@@ -91,10 +91,10 @@ def test_dv_is_whole_channel_groups_and_the_stored_width_rounds_up_to_one():
     assert [stored_width(d) for d in (1, 32, 33, 64)] == [32, 32, 64, 64]
 
 
-def test_the_level_order_puts_the_fewest_dense_readers_outermost_ties_declared():
-    #: G = 1: level 0 is dense for the read head, level 1 for the write side -- a tie, so the declared order
+def test_the_level_order_puts_the_fewest_dense_read_terms_outermost_ties_declared():
+    #: G = 1: level 0 is dense for the read term, level 1 for the write side -- a tie, so the declared order
     assert level_order(ALTERNATING) == (0, 1)
-    #: G = 4 read heads dense on level 0 outnumber the write side on level 1: level 0 goes innermost
+    #: G = 4 read terms dense on level 0 outnumber the write side on level 1: level 0 goes innermost
     assert level_order(ALTERNATING_G4) == (1, 0)
     #: a tied read entry reads as the write side's activation
     tied_read = Topology(widths=(16, 16), write=(softmax(), entmax(1.5)), read=((entmax(1.5), tied()),))

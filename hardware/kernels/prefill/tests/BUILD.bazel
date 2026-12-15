@@ -149,7 +149,6 @@ cpu_test(
     name = "test_density",
     data = [
         "//fsla/ops:_ext",
-        "//fsla/ops:naive",
         "//fsla/ops:produce",
         "//fsla/routing:core",
         "//fsla/routing:decay",

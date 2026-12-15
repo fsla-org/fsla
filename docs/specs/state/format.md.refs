@@ -5,7 +5,7 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "936739b517b03747", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "7ecf6464b980e620", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "f02f35b309ebfb4d", "target": "fsla/__init__.py::FSLAState"}
-{"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "91f54b3b9cdfb791", "target": "fsla/__init__.py::Routing"}
+{"pinned_at": "e744ba846387", "reviewed": true, "sha256": "0012bbb957e1b695", "target": "fsla/__init__.py::Routing"}
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "", "target": "fsla/ops/produce.py"}
 {"pinned_at": "60f60d37b1a9", "reviewed": true, "sha256": "75c41d3ea231f433", "target": "fsla/ops/state_format.py::PageLayout"}
 {"pinned_at": "8efe8d393d8f", "reviewed": true, "sha256": "b256a61517151e75", "target": "fsla/routing/topology.py::padded_level_width"}

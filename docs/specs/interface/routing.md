@@ -1,6 +1,6 @@
 ---
 id: interface/routing
-spec: A layer's routing is declared once -- one topology, a flat activation a level, G read tuples -- and the layer owns every weight it implies.
+spec: A layer's routing is declared once -- one topology, a flat activation a level, one read with G terms -- and the layer owns every weight it implies.
 applies-to:
   - "fsla/routing/**"
   - "fsla/layer.py"
@@ -8,33 +8,51 @@ applies-to:
 ## What
 
 ```python
-Routing(topology=(w0, w1, ...), write=(a0, a1, ...), read=((r0, r1, ...), ...), *, gain=True, gain_bias_init=None,
-        gain_config=None, bias=False)
+Routing(topology=(256, 256),
+        write=RoutingTerm((entmax(1.5), softmax()), gain=True),
+        read=(RoutingTerm((softmax(), entmax(1.5))),
+              RoutingTerm((softmax(), entmax(1.5)), gain=False)))
 ```
 
-`topology` is the level widths, outermost first. `write` is one flat activation a level (`softmax()`, `entmax(alpha)`, a
-registry row). <a id="read-tuples"></a>`read` is one tuple a READ HEAD, `G = len(read)`, each entry an activation or `tied()` -- a positional marker:
-the read head's level is the write side's routing there, one solve. <a id="tied-copies"></a>In the format a tied level is a MATERIALIZED COPY:
-each read head has its own rows and scale on every level. Every read head has the write side's topology.
+`topology` lists the widths outermost first. A `RoutingTerm(levels, gain=None)` declares a product of level
+activations and one optional learned magnitude. <a id="read-tuples"></a>`write` is one such product and
+`read` is a nonempty tuple of them. Each write head has one read with `read_terms = len(read)` summands.
+A read of G terms has nonnegative rank at most G. Its output has one joint normalization.
 
-Every activation is nonnegative; the read side refuses a non-simplex activation. Construction refuses, naming the reason:
-an activation with no registry row or not nonnegative, a non-simplex read entry, one the producer does not solve, a read
-tuple of the wrong depth, a width below 2. <a id="untied-zeros"></a>An untied read entry that makes exact zeros over a level whose write side makes them too is
-allowed. Activation properties come from the closed registry
-(`fsla/routing/activations.py`) keyed on the tag, never from a caller; activations are width-free.
+Each term has one entry per level. A write entry is an activation. A read entry is an activation or
+`tied()`. <a id="tied-copies"></a>A tied entry takes the write activation's solve and digits before any gain.
+Each term has its own materialized rows and scale. Tying level zero leaves the two gains independent.
 
-Depth, `N`, the packed router width and the per-level logit offsets are derived from the declaration
-(`fsla.routing.projection.RouterLayout`). <a id="route-w"></a>The layer owns `route_W` (`[H_w, columns, hidden]`: a write head's write levels'
-columns, then each read head's untied columns, then the gain's span -- one GEMM over the whole parameter), <a id="one-bias"></a>`route_bias` (the
-routing columns'), `gain_bias` (the gain's only bias), `v_proj` and `o_proj`. The side gain is columns of the router GEMM;
-`gain=False` removes the column. The projection reads a cast copy of `route_W` when no gradient flows, remade when the
-parameter's version, storage, device or dtype moves (`fsla/_inference_copy.py`).
+Both sides accept nonnegative activations without a sum constraint. Construction checks that every
+activation has a nonnegative registry row and a producer solve, every term has the declared depth and
+each width is between 1 and 256. <a id="untied-zeros"></a>Untied read and write entries may both make
+exact zeros. Their supports need not overlap.
+
+The default for each gain is on exactly when all its level activations have `simplex=True` in
+`fsla/routing/activations.py`, after resolving ties. A caller can explicitly enable or disable any gain,
+including enabling it on a term that already carries magnitude. A disabled gain contributes a factor
+of one and has no projection column or bias.
+
+<a id="route-w"></a>Per write head, `route_W` projects the write levels, then each read term's untied levels,
+then the enabled gains in write and read-term order. Its shape is `[H_w, columns, hidden]`. The
+`RouterLayout` derives these offsets and widths from the declaration. <a id="one-bias"></a>The optional
+`bias=True` adds `route_bias` only to the activation columns. Each gain column uses only its own
+`gain_bias`. A gain is `softplus(logit + bias)` per token and head. The optional `gain_bias_init`
+sets a common positive starting value at zero logits. Without it the initial bias is zero.
+The projection reads a cast copy of `route_W` when no gradient flows, remade when the parameter's
+version, storage, device or dtype moves (`fsla/_inference_copy.py`).
 
 PRODUCTION LIVES IN THE FRAMEWORK: a new kind of production is added as its activation's registry row, its solve in the
 producer, its reference and its oracle; there is no duck-typed producer and the layer takes no callable feature map. A level
-from a production naming none of our activations is opaque (`Topology.opaque(widths, read_heads)`).
+from a production naming none of our activations is opaque (`Topology.opaque` with the widths and `read_terms`).
 
 ## Why
+
+Blake (2026-12-15): "I do agree we need to generalize, since per term magnitudes now correctly matter, and I don't think we actually care about the simplex anymore".
+
+Blake (2026-12-15): "I agree gain belongs to term".
+
+Blake (2026-12-15): "ok lets use read_terms".
 
 Blake (2026-11-27): "its not worth it. just have a flat activation for each pattern"; the producer is a declared
 configuration (2026-09-29).

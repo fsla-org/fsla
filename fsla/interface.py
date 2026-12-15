@@ -6,12 +6,12 @@
 
 That is the whole functional surface. It is linear attention's contract with the feature map named: ``routes`` is the
 ``(q, k)`` pair AFTER the map -- a :class:`~fsla.routing.factors.RouteFactors` bundle -- ``values`` is the value stream
-RAW, ``v_proj``'s bf16 ``[B, T, H_w, d_v]`` output as it is -- ``masks`` is the DATA beside the rows, like attention's
-mask (:class:`~fsla.routing.masks.Masks`: a bit a (head, level), digit and token; a bit of 0 is the caller's guarantee
+RAW, ``v_proj``'s bf16 ``[B, T, H_w, d_v]`` output as it is -- ``masks`` supplies scheduling hints beside the
+rows (:class:`~fsla.routing.masks.Masks`: a bit a (head, level), digit and token; a bit of 0 is the caller's guarantee
 that the row is zero; a (head, level)'s mask may be ABSENT, ``None``, and ABSENT MEANS DENSE: every digit of every token
-live), ``density`` is how full each level is for each head (a uint8 ``[1 + G, D]``, a byte ``b`` the share ``(b + 1) /
+live), ``density`` is the density per write or read term and level (a uint8 ``[1 + G, D]``, a byte ``b`` the share ``(b + 1) /
 256``, 255 for every aligned digit live), the ``state`` is its own argument, in and out, and ``decay`` is the recurrence dial:
-the data changes the mathematics. The call carries only its inputs: it builds its own validated descriptor from the
+the recurrence depends on the rows, values, state and decay. The call builds a validated descriptor from the
 bundles, the dial, the state and the operands' device, and the workspace it passes around inside
 (docs/specs/interface/op.md).
 
@@ -66,7 +66,7 @@ def prefill(
     width; one that can make
     zeros (entmax, an opaque level) always gets its mask, however dense its data turns out; an absent entry's density
     byte is its logical over its aligned width (its supplier's duty, unchecked), and the call reads nothing back to
-    the host; ``density``: a ``torch.uint8`` tensor ``[1 + G, D]`` on the rows' device, rows ``0 .. G - 1`` the read heads
+    the host; ``density``: a ``torch.uint8`` tensor ``[1 + G, D]`` on the rows' device, rows ``0 .. G - 1`` the read terms
     and row ``G`` the write side, an entry a level -- a byte ``b`` for the share ``(b + 1) / 256`` of the level's digits
     a token is live on, over the aligned width, 255 every digit and 0 one in 256 (:func:`fsla.masks_and_density` and
     :func:`fsla.density_of_masks` build it). The call checks its type, shape, dtype and device and NOTHING about its
@@ -75,7 +75,7 @@ def prefill(
     reference path does not use it: as a fact of the contract, the density changes no defined result. ``state``:
     ``None`` for a stateless call, or a :class:`~fsla.FSLAState` constructed for this call's routing and shape
     (:func:`fsla.dense_state`), which the call continues in place; ``decay``: the recurrence dial, or ``None``. Returns
-    ``y: [B, T, H, d_v]`` bf16 and the SAME state object, mutated in place (``None`` when the call was stateless).
+    ``y: [B, T, H_w, d_v]`` bf16 and the SAME state object, mutated in place (``None`` when the call was stateless).
 
     ``d_v`` is the caller's and never padded: the kernels read ``values`` and write ``y`` at stride ``d_v``, any tile
     padding inside their CTAs (docs/specs/interface/two-contracts.md). A call outside the built envelope -- a CPU operand,

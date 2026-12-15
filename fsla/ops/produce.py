@@ -7,7 +7,7 @@
 The layer declares WHAT it routes (:class:`fsla.routing.producer.Routing`) and owns the weights; these two are the one
 primitive per consumer that computes the bundle from them, and the masks beside it in the layout of that consumer
 (:mod:`fsla.routing.masks`). The heads, the hidden width and the value width are read off the arguments, never declared twice.
-It is the whole job -- the projection, every level's solve, the write gain (folded into write level 0's scale), the
+It is the whole job -- the projection, every level's solve, the gains (folded into each term's first scale), the
 quantization into unit-max tile-major rows and the raw bf16 values -- because every step reads the same declaration, and
 it is one call so that one fused kernel stands behind it (docs/specs/interface/bundle.md): on CUDA with no gradient, the
 producer kernel's one launch (:func:`launch`, not built: it refuses by name). The torch composition is the reference --
@@ -22,7 +22,7 @@ logical width a zero byte and a mask bit 0. The bundle carries both (:class:`~fs
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 
 import torch
@@ -37,7 +37,7 @@ from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks, aligned_words, density_of_masks, pack_tokens
 from fsla.routing.producer import Routing
 from fsla.routing.projection import RouterLayout, router_logits
-from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
+from fsla.routing.side_gain import softplus_side_gain
 from fsla.routing.types import Tied, mask_rows
 
 __all__ = [
@@ -110,7 +110,9 @@ def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) 
 def _admitted(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> RouterLayout:
     """The call's layout, after the shapes are checked."""
     layout = routing.layout()
-    _geometry(x, weights)
+    heads, _ = _geometry(x, weights)
+    if tuple(weights.gain_bias.shape) != (heads, routing.gain_columns):
+        raise ValueError(f"gain_bias must have shape {(heads, routing.gain_columns)}, got {tuple(weights.gain_bias.shape)}")
     return layout
 
 
@@ -143,7 +145,7 @@ def _code(entry) -> int:
 @dataclass(frozen=True)
 class Produced:
     """Every plane one launch writes: the bundle, the raw values, the masks and their density, and with ``lo`` the lo
-    plane a level-side and the gain ``[B, H_w, T]`` the backward reads (``None`` without)."""
+    plane a level-side and the gains ``[B, H_w, gain_columns, T]`` the backward reads (``None`` without)."""
 
     routes: RouteFactors
     values: torch.Tensor
@@ -158,10 +160,10 @@ class Produced:
 FORWARD, BACKWARD = "produce", "produce_backward"
 
 
-def producer_call_facts(widths: tuple[int, ...], group: int, write_heads: int, hidden: int, d_v: int, tokens: int,
-                        batch_heads: int, write: list[int], read: list[int]) -> dict[str, int]:
+def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: int, hidden: int, d_v: int, tokens: int,
+                        batch_terms: int, write: list[int], read: list[int]) -> dict[str, int]:
     """THE PRODUCER'S CALL FACTS (the schema of ``hardware/kernels/produce``) from the call's run-time context: the levels,
-    each level's LOGICAL width (1 to 256, any width; 0 beyond the depth), the read heads a write head, the write heads, the
+    each level's LOGICAL width (1 to 256, any width; 0 beyond the depth), the read terms per write head, the write heads, the
     hidden width, the value width, the tokens, the batch-heads and the solves the routing's codes use. A context no
     descriptor of the producer allows is refused here, by name (the planner refuses the rest against the registry's
     contract)."""
@@ -171,18 +173,19 @@ def producer_call_facts(widths: tuple[int, ...], group: int, write_heads: int, h
     for level, width in enumerate(widths):
         if not 1 <= width <= 256:
             raise ValueError(f"the producer's level {level + 1} is {width} wide: a level's logical width is 1 to 256")
-    if not 1 <= group <= 16:
-        raise ValueError(f"the producer takes 1 to 16 read heads a write head, got {group}")
+    if not 1 <= read_terms <= 16:
+        raise ValueError(f"the producer takes 1 to 16 read terms per write head, got {read_terms}")
     if hidden < 8 or hidden % 8:
         raise ValueError(f"the producer's hidden width is a multiple of 8 (a row's 16-byte stride), at least 8, got {hidden}")
     if d_v < 2 or d_v % 2 or d_v > 256:
         raise ValueError(f"the producer's value channels are even and at most 256, got {d_v}")
-    if tokens < 1 or write_heads < 1 or batch_heads < 1:
+    if tokens < 1 or write_heads < 1 or batch_terms < 1:
         raise ValueError(f"the producer takes a token, a write head and a batch-head or more, got tokens {tokens}, "
-                         f"write heads {write_heads}, batch-heads {batch_heads}")
+                         f"write heads {write_heads}, batch terms {batch_terms}")
     codes = [*write, *read]
-    facts = {"levels": levels, "group": group, "write_heads": write_heads, "hidden": hidden, "d_v": d_v, "tokens": tokens,
-             "batch_heads": batch_heads, "solve_softmax": int(0 in codes), "solve_entmax_15": int(1 in codes),
+    facts = {"levels": levels, "read_terms": read_terms, "write_heads": write_heads, "hidden": hidden, "d_v": d_v,
+             "tokens": tokens, "batch_terms": batch_terms, "solve_softmax": int(0 in codes),
+             "solve_entmax_15": int(1 in codes),
              "solve_entmax_2": int(2 in codes), "copy_tied": int(_TIED in read)}
     for level in range(_MAX_LEVELS):
         facts[f"width_{level + 1}"] = widths[level] if level < levels else 0
@@ -204,10 +207,10 @@ def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracl
     topology = layout.topology
     H_w, d_v = _geometry(x, weights)
     B, T, hidden = x.shape
-    G = layout.group
+    read_terms = layout.read_terms
     write = [_code(a) for a in topology.write]
-    read = [_code(entry) for head in layout.heads for entry in head]
-    facts = producer_call_facts(tuple(topology.widths), G, H_w, hidden, d_v, T, B * H_w * G, write, read)
+    read = [_code(entry) for term in layout.terms for entry in term]
+    facts = producer_call_facts(tuple(topology.widths), read_terms, H_w, hidden, d_v, T, B * H_w * read_terms, write, read)
     return _produce_descriptor(BACKWARD if lo else FORWARD, device_index(x.device), tuple(sorted(facts.items())))
 
 
@@ -248,13 +251,20 @@ def _composition(x: torch.Tensor, routing: Routing, layout: RouterLayout, weight
     logits, gain_logits = route_logits(x, routing, weights)
     read_bh, write_bh, support = production_routing_levels(logits, layout)
 
-    #: THE LEVELS AS THEY ARE: no level need sum to 1 (docs/specs/interface/operands.md). The producer's write gain is its
-    #: own, folded into write level 0, so its scale carries it as the kernel's level-0 job stores it.
-    read_levels, write_levels = _public(read_bh, B=B, H=H_w * layout.group), _public(write_bh, B=B, H=H_w)
-    g_write = _write_gain(gain_logits, weights.gain_bias, B=B, T=T, H=H_w, dtype=read_levels[0].dtype,
-                          device=x.device)
-    write_levels = (write_levels[0] * g_write.unsqueeze(-1), *write_levels[1:])
+    read_levels = _public(read_bh, B=B, H=H_w * layout.read_terms)
+    write_levels = _public(write_bh, B=B, H=H_w)
     routes = RouteFactors.from_levels(routing.topology, read_levels, write_levels)
+    if gain_logits is not None:
+        gains = softplus_side_gain(gain_logits, weights.gain_bias.to(gain_logits.dtype))
+        write_column, *read_columns = layout.gain_offsets
+        if write_column is not None:
+            write, write_levels = _fold_gain(routes.write, write_levels, gains[..., write_column])
+            routes = replace(routes, write=write)
+        if any(col is not None for col in read_columns):
+            one = gains.new_ones(B, T, H_w)
+            factors = torch.stack([one if col is None else gains[..., col] for col in read_columns], dim=-1)
+            read, read_levels = _fold_gain(routes.read, read_levels, factors.flatten(2))
+            routes = replace(routes, read=read)
 
     #: `v` FLOWS bf16 into the format (docs/specs/interface/layer.md); the fp64 reference computes it in fp64
     v_dtype = torch.float64 if x.dtype == torch.float64 else torch.bfloat16
@@ -273,15 +283,17 @@ def route_logits(x: torch.Tensor, routing: Routing, weights: ProducerWeights):
     dtype = projection_dtype(x)
     return router_logits(
         x, weights.route_W, routing.layout(), route_bias=weights.route_bias, projection_dtype=dtype,
-        token_major=dtype is torch.bfloat16, gain_columns=routing.gain_columns)
+        token_major=dtype is torch.bfloat16)
 
 
-def _write_gain(gain_logits, gain_bias, *, B, T, H, dtype, device) -> torch.Tensor:
-    """``g_write [B, T, H]``: ``softplus(logit + bias)``, or the constant 1 when the gain column is ablated."""
-    if gain_logits is None or gain_logits.shape[-1] == 0:
-        return torch.ones(B, T, H, dtype=dtype, device=device)
-    biased = gain_logits + gain_bias.to(gain_logits.dtype)[None, None, :, :]
-    return softplus_side_gain(biased[..., WRITE_GAIN]).to(dtype)
+def _fold_gain(blocks, levels, gain):
+    """Scale level zero after digit selection. Preserve the weighted floating source for the straight-through gradient."""
+    first = blocks[0]
+    weighted = levels[0] * gain.unsqueeze(-1)
+    source = F.pad(weighted, (0, first.width - weighted.shape[-1])) if weighted.requires_grad else None
+    scale = (first.scale * gain.detach().transpose(1, 2)).float().contiguous()
+    block = replace(first, scale=scale, source=source)
+    return (block, *blocks[1:]), (weighted, *levels[1:])
 
 
 def _public(levels: tuple[torch.Tensor, ...], *, B: int, H: int) -> tuple[torch.Tensor, ...]:
@@ -294,10 +306,10 @@ def _masks(layout: RouterLayout, routes: RouteFactors, support, *, B: int, H_w: 
     (a mask bit says the digit is nonzero; a tiny level that rounds to digit 0 has no bit). A (head, level) the CUDA solve
     wrote support words for takes them as the kernel wrote them (:func:`_solve_words`); the host composition packs the
     bundle's digits. A (head, level) whose declared activation cannot make exact zeros gets no mask (``None``: dense), and a
-    tied read head takes the write side's own tensor. The words are at the ALIGNED widths, zero past the logical ones."""
+    tied read term takes the write side's own tensor. The words are at the ALIGNED widths, zero past the logical ones."""
     read_levels = tuple(block.rows() for block in routes.read)
     write_levels = tuple(block.rows() for block in routes.write)
-    rows, G = mask_rows(layout.topology), layout.group
+    rows, read_terms = mask_rows(layout.topology), layout.read_terms
     aligned = routes.aligned_topology.widths
 
     def made(row: int, level: int, digits: torch.Tensor) -> torch.Tensor | None:
@@ -306,31 +318,31 @@ def _masks(layout: RouterLayout, routes: RouteFactors, support, *, B: int, H_w: 
         words = None if support is None else _solve_words(layout, level, row, support, B=B, H_w=H_w)
         return aligned_words(pack_tokens(digits != 0) if words is None else words, aligned[level])
 
-    write = tuple(made(G, level, digits) for level, digits in enumerate(write_levels))
-    read = tuple(tuple(write[level] if type(layout.heads[head][level]) is Tied
-                       else made(head, level, digits[:, :, head::G]) for level, digits in enumerate(read_levels))
-                 for head in range(G))
+    write = tuple(made(read_terms, level, digits) for level, digits in enumerate(write_levels))
+    read = tuple(tuple(write[level] if type(layout.terms[g][level]) is Tied
+                       else made(g, level, digits[:, :, g::read_terms]) for level, digits in enumerate(read_levels))
+                 for g in range(read_terms))
     return Masks(PREFILL, read, write)
 
 
 def _solve_words(layout: RouterLayout, index: int, row: int, support, *, B: int, H_w: int) -> torch.Tensor | None:
-    """The CUDA solve's own support words of row ``row``'s level ``index`` (read head ``row`` below ``G``, the write side
+    """The CUDA solve's own support words of row ``row``'s level ``index`` (read term ``row`` below ``G``, the write side
     at ``G``) as ``[B, H_w, ceil(T / 32), width]``, or ``None`` where no solve wrote words for it. The write side's are a
-    free view of its plane, whose stream axis is ``B * H_w``; an untied read head's its heads of the read plane, whose
-    stream axis is ``B * H_w * G`` with ``G`` inner (query head ``w * G + g``)."""
+    free view of its plane, whose stream axis is ``B * H_w``; an untied read term's its heads of the read plane, whose
+    stream axis is ``B * H_w * G`` with ``G`` inner (term plane ``w * G + g``)."""
     write_support, read_support = support
-    width, group = layout.widths[index], layout.group
+    width, read_terms = layout.widths[index], layout.read_terms
 
     def words(plane: torch.Tensor, heads: int, offset: int) -> torch.Tensor:
         return plane.view(B, heads, plane.shape[1], -1)[..., offset:offset + width]
 
-    if row == group:
+    if row == read_terms:
         offset = layout.write_support_offsets[index]
         return None if offset < 0 else words(write_support, H_w, offset)
     offset = layout.read_support_offsets[index]
     if offset < 0:
         return None
-    return words(read_support, H_w * group, offset)[:, row::group].contiguous()
+    return words(read_support, H_w * read_terms, offset)[:, row::read_terms].contiguous()
 
 
 def level_facts(kernel: str, topology, widths: tuple[int, ...]) -> dict[str, int]:
@@ -361,13 +373,14 @@ def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
 
 
 @cache
-def _decode_descriptor(topology, d_v: int, group: int, order: tuple[int, ...], batch_heads: int, device: int) -> Descriptor:
-    return descriptor(kernel="decode", device=device, d_v=d_v, group=group, batch_heads=batch_heads,
+def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ...],
+                       batch_heads: int, device: int) -> Descriptor:
+    return descriptor(kernel="decode", device=device, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
                       **level_facts("decode", topology, tuple(topology.widths)), **order_facts("decode", order))
 
 
 @cache
-def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_heads: int, stateful: bool, order,
+def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_terms: int, stateful: bool, order,
                         device: int, stamp: int, serving: str = "") -> Descriptor:
     return descriptor(
         kernel="prefill",
@@ -376,7 +389,7 @@ def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_head
         d_v=d_v,
         decay=int(decay),
         tokens=tokens,
-        batch_heads=batch_heads,
+        batch_terms=batch_terms,
         stateful=int(stateful),
         #: the stamp level of the call's kernels: none on every call but a measurement's (docs/specs/measurement/stamps.md)
         stamp=stamp,

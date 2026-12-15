@@ -48,7 +48,6 @@ filegroup(
         "producer.py",
         ":core",
         ":projection",
-        ":side_gain",
     ],
 )
 

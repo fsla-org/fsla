@@ -179,14 +179,14 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: of the magnitude at `T = 2^18` tokens and `N = 2^16` leaves (`5 2^-12` at `T = N = 2^16`); the intra's share is under
 #: `INTRA_MAGNITUDE`, and the plane takes the two terms' sum in fp32. So `num` and `den` are each off by at most
 #: `PREFILL_MAGNITUDE` of their magnitudes (`3 2^-8 + 60 2^-24 + 11 2^-12` and the second order, `0.014454 < 2^-6`).
-#: THE READOUT divides them, ONE QUOTIENT A SLOT OVER THE `G` READERS IT JOINS: `y = (sum_g r_g num_g) / (sum_g r_g den_g +
-#: eps)`, `r_g` reader `g`'s factor (`fsla.ops.readout.reader_factor`, the product the comparison's planes are taken in), eps
-#: applied once; `G = 1` is one reader's ratio (`READOUT_READERS`). `M` and `den` are the slot's magnitudes summed over its
-#: readers (the cell's ``magnitudes`` hold `A = (M + |y| den) / (den + eps)`). Each `r_g num_g` and `r_g den_g` is one fp32
+#: THE READOUT divides them, ONE QUOTIENT A SLOT OVER THE `G` TERMS IT JOINS: `y = (sum_g r_g num_g) / (sum_g r_g den_g +
+#: eps)`, `r_g` term `g`'s factor (`fsla.ops.readout.term_factor`, the product the comparison's planes are taken in), eps
+#: applied once; `G = 1` is one term's ratio. `M` and `den` are the slot's magnitudes summed over its
+#: terms (the cell's ``magnitudes`` hold `A = (M + |y| den) / (den + eps)`). Each `r_g num_g` and `r_g den_g` is one fp32
 #: product and their sums over `G` at most `G - 1` fp32 adds a term, so with `gamma = G 2^-24 / (1 - G 2^-24)` the joint
 #: numerator is off by at most `gamma` of `sum_g |r_g num_g| <= (1 + delta) M` (its terms' signs may cancel, so it is charged
 #: on the magnitude) and the joint mass by `gamma` of itself (its terms are nonnegative): both inside `delta_G = delta + gamma
-#: (1 + delta)` of their magnitudes, `delta = PREFILL_MAGNITUDE` each reader's planes' share. Their quotient is off the
+#: (1 + delta)` of their magnitudes, `delta = PREFILL_MAGNITUDE` each term's planes' share. Their quotient is off the
 #: oracle's `y` by at most `delta_G / (1 - delta_G)` of `A`, and the readout's last operations move that quotient `q` by at
 #: most `PREFILL_READOUT_ROUNDING` of `|q|`: eps in fp32 and `+ eps` (each under `2^-24` of the joint mass plus eps), the
 #: division (a reciprocal refined by one Newton step, within `2 2^-24`, and the product with the numerator), `5 2^-24` with
@@ -201,31 +201,28 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: range. The state the call hands back is the fold's sums alone, one bf16 rounding (the expansion) and the fold's fp32 sums:
 #: `PREFILL_STATE_MAGNITUDE` (`2^-8 + 24 2^-24 + 2^-9`, `0.005861 < 2^-7`) of its magnitude, the cell's ``upstream_atol``
 #: charging the store's rounding (twice the s24 quantum, `tests.oracle.cells.state_quantum`, as the decode state's); the
-#: chained call's readout adds the entry state's store rounding read through each reader's leaf weights
+#: chained call's readout adds the entry state's store rounding read through each term's leaf weights
 #: (`tests.oracle.cells.entry_rounding`). The device run's margins (`--oracle-margins`, read with
 #: `fsla_devtools.compare.frontier_rtols`) record the worst error a rule allows; they are owed.
 PREFILL_MAGNITUDE = 2.0 ** -6
 PREFILL_STATE_MAGNITUDE = 2.0 ** -7
 #: The readout's own share of its quotient: its last fp32 operations' `2^-21` and `y`'s bf16 rounding.
 PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
-#: The readers a slot of `y` joins: one, `y` is a read head's (docs/specs/interface/op.md#bf16-output).
-READOUT_READERS = 1
 
 
-def readout_share(readers: int) -> float:
-    """`delta_G`: the joint numerator's and mass's share of their magnitudes over ``readers`` readers, each reader's
-    planes' `PREFILL_MAGNITUDE` and the readers' products and fp32 sum."""
-    gamma = readers * 2.0 ** -24 / (1.0 - readers * 2.0 ** -24)
+def readout_share(read_terms: int) -> float:
+    """Each weighted term incurs one product and at most G-1 additions in fp32."""
+    gamma = read_terms * 2.0 ** -24 / (1.0 - read_terms * 2.0 ** -24)
     return PREFILL_MAGNITUDE + gamma * (1.0 + PREFILL_MAGNITUDE)
 
 
 def _derive_prefill_readout(reference, cell):
     """The readout's derived class: `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G)` of each slot's `(M + |y| den) /
-    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(READOUT_READERS)`) and `PREFILL_READOUT_ROUNDING` of the
+    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(cell.read_terms)`) and `PREFILL_READOUT_ROUNDING` of the
     oracle's `|y|`, with the cell's ``upstream_atol`` (added once by the rule's form) carried through the quotient and the
     rounding."""
     assert cell.magnitudes is not None, "the prefill readout's rule reads the readout's magnitudes from its cell"
-    share = readout_share(READOUT_READERS)
+    share = readout_share(cell.read_terms)
     quotient = (1.0 + PREFILL_READOUT_ROUNDING) / (1.0 - share)
     y = reference.double().abs()
     upstream = torch.as_tensor(cell.upstream_atol, dtype=torch.float64, device=y.device)

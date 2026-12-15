@@ -5,10 +5,10 @@ from fsla.routing.projection import RouterLayout, router_logits
 from fsla.routing.types import Topology, entmax, softmax, tied
 
 
-def _layout(levels, untied_levels, branch, group=1):
+def _layout(levels, untied_levels, branch, read_terms=1):
     """``levels`` softmax levels of width ``branch``; the read entry of a level not in ``untied_levels`` is tied."""
     read = tuple(softmax() if level in untied_levels else tied() for level in range(levels))
-    return RouterLayout(Topology(widths=(branch,) * levels, write=(softmax(),) * levels, read=(read,) * group))
+    return RouterLayout(Topology(widths=(branch,) * levels, write=(softmax(),) * levels, read=(read,) * read_terms))
 
 
 def _reference(hidden, route_W, bias):
@@ -50,7 +50,7 @@ def test_a_tied_read_entry_has_no_columns_of_its_own():
     #: write-0 (w=4), write-1 (w=3), read-1 (untied, w=3) -> 10 columns
     assert layout.packed_router_width == 10
     assert layout.read_columns(0, 0) is None and layout.read_columns(0, 1) == slice(7, 10)
-    assert layout.tied_heads(0) == (0,) and layout.tied_heads(1) == ()
+    assert layout.tied_terms(0) == (0,) and layout.tied_terms(1) == ()
 
 
 def test_the_packed_router_rejects_shape_mismatches():
@@ -69,8 +69,8 @@ def test_the_packed_router_rejects_shape_mismatches():
 
 @pytest.mark.parametrize("untied_levels", [(), (0,), (0, 1, 2)])
 @pytest.mark.parametrize("with_bias", [False, True])
-@pytest.mark.parametrize("group", [1, 2])
-def test_the_two_projection_layouts_are_one_gemm_and_agree_at_the_bit(untied_levels, with_bias, group):
+@pytest.mark.parametrize("read_terms", [1, 2])
+def test_the_two_projection_layouts_are_one_gemm_and_agree_at_the_bit(untied_levels, with_bias, read_terms):
     """`token_major=True` returns `[B, T, H_w, W]` instead of `[B*H_w, T, W]`.
 
     TWO claims, and they are separate. **The numbers are the same bytes**: a column of
@@ -83,12 +83,12 @@ def test_the_two_projection_layouts_are_one_gemm_and_agree_at_the_bit(untied_lev
     form needs a transpose of the whole plane to make `(B, H_w)` one axis. That is the
     0.085 ms this layout exists to delete, and asserting contiguity is what keeps a
     future edit from silently reintroducing the copy while still returning the right
-    numbers. Swept over the tie states and the read heads, which decide the columns, and the bias (a different
+    numbers. Swept over the tie states and the read terms, which decide the columns, and the bias (a different
     broadcast per layout).
     """
     torch.manual_seed(23)
     heads, batch, tokens, hidden = 3, 2, 5, 4
-    layout = _layout(3, untied_levels, 2, group)
+    layout = _layout(3, untied_levels, 2, read_terms)
     h = torch.randn(batch, tokens, hidden)
     route_W = torch.randn(heads, layout.packed_router_width, hidden)
     route_bias = torch.randn(heads, layout.packed_router_width) if with_bias else None

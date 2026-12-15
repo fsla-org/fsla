@@ -22,11 +22,10 @@ The planes and the workspace are zeroed and ``y`` made before the first launch. 
 level above none) runs the launches' host halves twice (:func:`fsla.ops._ext.call_passes`): every launch's stamp rows
 are bound before the first launch, so nothing sits between them there either.
 
-THE UNITS. Every kernel leaves each token's READER FACTOR ``r`` (its read levels' scales,
-:func:`fsla.ops.readout.reader_factor`) out of its sums, and the readout applies it once: ``y = num / (den + eps / r)``
-is the defined readout exactly.
+Carry and intra omit the per-term scale product (:func:`fsla.ops.readout.term_factor`). The finish
+weights each term's numerator and mass, adds all terms and normalizes once per write head.
 
-Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
+Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -36,9 +35,9 @@ from fsla.ops._ext import call_passes
 from fsla.ops.carry import carry
 from fsla.ops.carry_plan import plan_workspace, present_masks
 from fsla.ops.intra import intra
-from fsla.ops.readout import reader_factor, readout
+from fsla.ops.readout import readout, term_factor
 
-__all__ = ["MAX_VALUE_WIDTH", "VALUE_PIECE", "op_value_width", "prefill", "reader_factor"]
+__all__ = ["MAX_VALUE_WIDTH", "VALUE_PIECE", "op_value_width", "prefill", "term_factor"]
 
 #: THE OP'S VALUE-WIDTH LAW (docs/specs/interface/two-contracts.md#unaligned-edge): ``d_v`` a whole number of its kernels'
 #: 8-channel pieces (a value line's 16 bytes at stride ``d_v``), up to 128; any other is refused by name
@@ -52,13 +51,13 @@ def op_value_width(d_v: int) -> int:
 
 
 def prefill(launch) -> torch.Tensor:
-    """``launch`` is the :class:`fsla.engine.plan.PrefillLaunch`. ``y``: bf16 ``[B, T, H, d_v]`` at the values'
+    """``launch`` is the :class:`fsla.engine.plan.PrefillLaunch`. ``y``: bf16 ``[B, T, H_w, d_v]`` at the values'
     width, the readout of the carry's and the intra's sums reduced into the same planes: the planning launch and the
     carry dependent on it (from ``state_in``, stored into ``state_out``), the intra dependent on the carry, then the
     readout."""
     ops = launch.operands
     routes = ops.routes
-    y = torch.empty((routes.batch, routes.tokens, routes.heads, ops.values.shape[-1]), dtype=torch.bfloat16,
+    y = torch.empty((routes.batch, routes.tokens, routes.write_heads, ops.values.shape[-1]), dtype=torch.bfloat16,
                     device=ops.values.device)
     for _ in call_passes(launch.descriptor):
         num, den = carry(routes, ops.values, ops.masks, ops.density, launch.descriptor, state_in=ops.state_in,
@@ -76,5 +75,5 @@ def _build_workspace(descriptor, routes, masks) -> torch.Tensor:
     del descriptor
     _tensors, _slots, masked = present_masks(masks)
     widths = [int(w) for w in routes.aligned_topology.widths]  # the data format the kernel reads
-    heads = (routes.batch * routes.heads, routes.batch * routes.write_heads)
+    heads = (routes.batch * routes.term_planes, routes.batch * routes.write_heads)
     return plan_workspace(widths, masked, heads, routes.tokens, routes.device)

@@ -47,16 +47,17 @@ DEPTH_SHAPES = {1: lambda w: (w,), 2: lambda w: (3, w), 3: lambda w: (w, 1, 3), 
 ODD_CASES = [(depth, DEPTH_SHAPES[depth](w)) for depth in DEPTH_SHAPES for w in ODD_WIDTHS]
 
 
-def _produced(widths, *, G=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8):
+def _produced(widths, *, read_terms=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8):
     """``(routing, routes, v, masks, density)``: the producer's torch composition in fp64 on the CPU
     (`fsla.ops.produce.produce_prefill`) over a routing declared at the logical ``widths`` -- entmax 1.5 on the even levels
-    (masked), softmax on the odd (dense), both sides, ``G`` read heads a write head."""
-    from fsla import Routing
+    (masked), softmax on the odd (dense), both sides, ``G`` read terms per write head."""
+    from fsla import Routing, RoutingTerm
     from fsla.ops.produce import ProducerWeights, produce_prefill
     from fsla.routing.types import entmax, softmax
 
     row = tuple(entmax(1.5) if level % 2 == 0 else softmax() for level in range(len(widths)))
-    routing = Routing(topology=tuple(widths), write=row, read=(row,) * G, bias=False, gain=True)
+    routing = Routing(topology=tuple(widths), write=RoutingTerm(row, gain=True), read=(RoutingTerm(row),) * read_terms,
+                      bias=False)
     generator = torch.Generator().manual_seed(seed)
     weights = ProducerWeights(
         route_W=torch.randn(H_w, routing.columns(), hidden, dtype=torch.float64, generator=generator),
@@ -78,14 +79,13 @@ def _embedded(state, widths, aligned):
 
 def _both(widths, **call):
     """``(routes, masks, aligned, logical)``: the oracle's ``(y, state)`` over the producer's data in the ALIGNED topology
-    (its blocks as written, `ScaledBlock.dequantized`) and over the same bundle's LOGICAL view (`RouteFactors.dequantized`,
-    the masks read to the logical widths), both with the producer's masks."""
+    (its blocks as written, `ScaledBlock.dequantized`) and over the same bundle's LOGICAL view (`RouteFactors.dequantized`)."""
     _, routes, v, masks, _density = _produced(widths, **call)
     aligned = naive_fsla(v, tuple(block.dequantized() for block in routes.read),
                          tuple(block.dequantized() for block in routes.write), routes.aligned_topology, None,
-                         masks=masks, output_final_state=True)
+                         output_final_state=True)
     read, write = routes.dequantized()
-    logical = naive_fsla(v, read, write, routes.topology, None, masks=masks, output_final_state=True)
+    logical = naive_fsla(v, read, write, routes.topology, None, output_final_state=True)
     return routes, masks, aligned, logical
 
 
@@ -105,7 +105,7 @@ def test_any_logical_width_written_aligned_equals_the_oracle_at_the_logical_widt
         for level, (b, block) in enumerate(zip(widths, routes.side(side), strict=True)):
             assert block.width == aligned[level] and block.data.shape[3] == aligned[level] // BLOCK_DIGITS
             assert not block.rows()[..., b:].any() and routes.rows(level, side).shape[-1] == b
-    for row in range(masks.G + 1):
+    for row in range(masks.read_terms + 1):
         for level, b in enumerate(widths):
             mask = masks.entry(row, level)
             assert (mask is None) == (level % 2 == 1)
@@ -118,8 +118,8 @@ def test_any_logical_width_written_aligned_equals_the_oracle_at_the_logical_widt
 
 @pytest.mark.parametrize("widths", [(31, 100), (200, 3)], ids=["31x100", "200x3"])
 def test_any_logical_width_with_grouped_reads(widths):
-    """The same equality with two read heads a write head and two write heads."""
-    routes, _, (y_al, leaves_al), (y_lo, leaves_lo) = _both(widths, G=2, seed=3, B=2, H_w=2)
+    """The same equality with two read terms per write head and two write heads."""
+    routes, _, (y_al, leaves_al), (y_lo, leaves_lo) = _both(widths, read_terms=2, seed=3, B=2, H_w=2)
     torch.testing.assert_close(y_al, y_lo, rtol=1e-13, atol=1e-15)
     logical, unused = _embedded(leaves_al, widths, routes.aligned_topology.widths)
     assert torch.equal(logical, leaves_lo) and not unused.any()
@@ -134,10 +134,10 @@ def test_the_state_holds_both_topologies_and_the_density_is_of_the_logical_width
 
     routing, routes, v, masks, density = _produced((100, 3), seed=5, B=2, T=70, H_w=2)
     assert torch.equal(density_of_masks(routes, masks), density)
-    live = masks.live(routes, masks.G, 0)
+    live = masks.live(routes, masks.read_terms, 0)
     assert live.shape[-1] == 100
     total = live.numel() // 100 * 128
-    assert int(density[masks.G, 0]) == min(max((2 * 256 * int(live.sum()) + total) // (2 * total), 1), 256) - 1
+    assert int(density[masks.read_terms, 0]) == min(max((2 * 256 * int(live.sum()) + total) // (2 * total), 1), 256) - 1
     state = fsla.dense_state(routing, batch=2, write_heads=2, d_v=v.shape[-1], device="cpu")
     assert (state.format.widths, state.format.B) == ((100, 3), (128, 16))
     assert state.shape[2] == 300 and state._entry(routes, d_v=v.shape[-1]) is state._plane

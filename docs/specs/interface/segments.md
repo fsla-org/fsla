@@ -16,7 +16,7 @@ call's descriptor, which reads the card's window:
 
 - <a id="largest-segment"></a>the plan takes the largest whole number of windows under the token maximum, so a caller never needs the window; a
   boundary on the global window grid moves no pair, so a segmented call is the whole call;
-- <a id="write-heads"></a>`max_heads` counts write heads and never splits a query group; a head block is whole sequences or a range of one
+- <a id="write-heads"></a>`max_heads` counts write heads and keeps all G terms of each head together; a head block is whole sequences or a range of one
   sequence's write heads;
 - the layer's loop: for each head block, for each token range, project only that block's heads over that stretch, run
   `prefill`, write the output's block; stateless blocks carry a fresh state, stateful ones run on a view of the caller's

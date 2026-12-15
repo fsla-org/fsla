@@ -62,7 +62,7 @@ def stored_width(d_v: int) -> int:
 
 def level_order(topology) -> tuple[int, ...]:
     """THE STATE'S LEVEL ORDER (docs/specs/state/format.md): the declared levels, outermost first, ordered by how
-    many parties -- the write side and the ``G`` read heads -- read each one dense (its activation makes no exact
+    many parties -- the write side and the ``G`` read terms -- read each one dense (its activation makes no exact
     zeros), the fewest outermost and ties in the declared order. Read from the routing's declaration alone."""
     from fsla.routing.types import Tied, activation_properties
 
@@ -171,7 +171,7 @@ class StateFormat:
 
 def format_of(topology, *, batch_heads: int, d_v: int) -> StateFormat:
     """The format of ``batch_heads`` write streams over ``topology`` (its logical widths, stored at their aligned widths,
-    read by its ``G`` heads a write head), at value width ``d_v``: what construction fixes and what a call presents."""
+    with G terms per read), at value width ``d_v``: what construction fixes and what a call presents."""
     widths = tuple(topology.widths)
     stored = tuple(aligned_width(width) for width in widths)
     n = 1
@@ -184,7 +184,7 @@ def format_of(topology, *, batch_heads: int, d_v: int) -> StateFormat:
 
 def dense_state(routing, *, batch: int, write_heads: int, d_v: int, device) -> DenseState:
     """THE CONSTRUCTOR: a dense state of ``batch`` sequences' ``write_heads`` write heads over ``routing`` (a
-    :class:`fsla.Routing`, or its :class:`~fsla.routing.types.Topology`), read by its ``G`` query heads a write head, at
+    :class:`fsla.Routing`, or its :class:`~fsla.routing.types.Topology`), with G terms per read, at
     value width ``d_v``, on ``device``; its plane allocated and zeroed here."""
     from fsla.engine.facts.planes import dense_plane
 
