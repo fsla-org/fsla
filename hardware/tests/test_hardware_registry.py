@@ -409,6 +409,46 @@ def test_an_owed_descriptor_withholds_its_contexts_only_from_the_kernels_it_wait
     assert registry.contexts("decode", tree, serving="decode") == registry.contexts("decode", tree)
 
 
+def test_prefill_development_contract_selects_one_unstamped_carry_shape():
+    name = "prefill_d64_l2"
+    calls = registry.contexts("prefill", contract=name, serving="carry", internal=True)
+    assert calls == registry.contexts("prefill", contract=name, serving="carry_plan", internal=True)
+    assert calls and all(c.facts["levels"] == (2, 2) and c.facts["d_v"] == (64, 64)
+                         and c.facts["stamp"] == (0, 0) for c in calls)
+    full = registry.contexts("prefill", serving="carry", internal=True)
+    assert {c.key() for c in calls} < {c.key() for c in full}
+    assert all(c.descriptor != name for c in full)
+
+
+def test_narrowing_preserves_owed_calls_and_excludes_unselected_calls(tree):
+    name = "prefill_d64_l4"
+    base = tree / "kernels" / "prefill" / "descriptors"
+    _write(base / "dev" / f"{name}.json", {"name": name, "gpus": "H100", "narrowed": True,
+                                           "compose": ["device/hopper_sm90a", "call", "depth4", "unstamped"]})
+    registry.check(tree)
+    calls = registry.contexts("prefill", tree, name, serving="carry")
+    assert calls and all(c.descriptor == name for c in calls)
+    assert registry.contexts("prefill", tree, name, serving="carry_plan") == []
+    assert registry.contexts("prefill", tree, name) == []
+    assert registry.owed("prefill", tree, name) == [(c, ("carry_plan",)) for c in calls]
+    assert registry.contexts("decode", tree, name) == registry.contexts("decode", tree)
+    assert registry.contexts("prefill", tree, "decode_d32_l2") == registry.contexts("prefill", tree)
+    assert registry.owed("prefill", tree, "decode_d32_l2") == registry.owed("prefill", tree)
+    (base / "owed" / "hopper_prefill_d4.json").unlink()
+    with pytest.raises(registry.RegistryError, match="outside the full contract"):
+        registry.check(tree)
+
+
+def test_narrowing_a_built_call_does_not_keep_unrelated_owed_calls(tree):
+    name = "prefill_d64_l1"
+    path = tree / "kernels" / "prefill" / "descriptors" / "dev" / f"{name}.json"
+    _write(path, {"name": name, "gpus": "H100", "narrowed": True,
+                  "compose": ["device/hopper_sm90a", "call", "depth1", "unstamped"]})
+    held = registry.contexts("prefill", tree, name)
+    assert held and held == registry.contexts("prefill", tree, name, serving="carry")
+    assert registry.owed("prefill", tree, name) == []
+
+
 #: AN OWED PREFILL DESCRIPTOR planted in a copy of the registry: a value width past the contract's, waiting on the carry
 OWED_PART = {"name": "call_past", "doc": "a test's owed value widths", "facts": {
     "d_v": {"value": {"lo": 129, "hi": 256}, "declared_by": "a test"},

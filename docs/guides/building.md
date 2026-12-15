@@ -23,7 +23,7 @@ silently.
 
 ```bash
 bazel run //:library                                   # every built architecture and arm, left in .bazel/bin/fsla_cu13/
-bazel run //:library --//:archs=90a --//:contract=decode_d32_l2  # an iteration build (below)
+bazel build //:library --//:contract=prefill_d64_l2  # an iteration build (below)
 bazel run //:wheels                                    # the two wheels of a clean commit (below)
 ```
 
@@ -79,17 +79,21 @@ changes with every `csrc/` edit.
 
 ## <a id="iteration"></a><a id="narrowed"></a><a id="arm-subset"></a>An iteration build compiles against a narrowed contract
 
-Instantiation is the dominant build resource, so a developer testing a few arms compiles the arms of a DECLARED NARROWED CONTRACT on one
-architecture:
+Use a development descriptor to compile the arms needed for a particular call. For example, to inspect
+unstamped two-level prefill at value width 64 on B200, run
 
 ```bash
-bazel run //:library --//:archs=90a --//:contract=decode_d32_l2
+bazel build //:library --//:contract=prefill_d64_l2
+bazel build //:listing --output_groups=sass --//:contract=prefill_d64_l2
+bazel test //csrc/fsla/src/carry:check //csrc/fsla/src/carry_plan:check --//:contract=prefill_d64_l2
 ```
 
-A narrowed contract is a descriptor of its own in one kernel's registry (`hardware/kernels/<kernel>/descriptors/dev/<name>.json`, marked narrowed, composing a subset of that kernel's call parts; it narrows that kernel alone;
-[`docs/specs/platform/contract.md`](../specs/platform/contract.md)); `--//:contract` names it, and `arms_gen` compiles exactly the arms it
-reaches (`decode_d32_l2`: 2 of the full contract's 16). There is no index into an arm list. Any parameter but a default makes an ITERATION build
-(`bazel/arms.py`'s `is_iteration`, which the record states), and three properties make it safe to have:
+The `--//:contract` setting names a development descriptor in
+`hardware/kernels/<kernel>/descriptors/dev/<name>.json`. Each matcher that reads that registry sees the selected
+calls it serves. The [prefill contract](../specs/platform/contract.md) above selects one carry arm and one planning
+arm. A call that still needs kernels keeps those restrictions. Other registries keep their full contracts.
+
+Any non-default build parameter makes an iteration build (`bazel/arms.py`'s `is_iteration`). Three properties keep it separate from releases.
 
 * **The default is the full contract and every built architecture.** `--//:contract` defaults to `full`, so a plain build and every wheel are the
   closed-world one, and the gate refuses any other value (its `full_contract` test fails, naming it). There is no configuration in which a narrowed

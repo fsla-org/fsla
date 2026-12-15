@@ -52,7 +52,7 @@ def main() -> int:
             registry.contract_header(
                 a.kernel,
                 registry.contexts(a.kernel, a.root, a.contract, a.internal),
-                registry.owed(a.kernel, a.root),
+                registry.owed(a.kernel, a.root, a.contract),
                 registry.facts(a.kernel, a.root),
                 applied,
             )

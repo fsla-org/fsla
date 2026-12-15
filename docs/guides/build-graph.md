@@ -528,7 +528,7 @@ names one).
     bazel build //:compile_commands                                 # the editor's .bazel/bin/compile_commands.json
     bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier
     bazel run //:library                                            # the shipped build, in .bazel/bin/fsla_cu13/
-    bazel run //:library --//:archs=90a --//:contract=decode_d32_l2   # an iteration build
+    bazel build //:library --//:contract=prefill_d64_l2   # an iteration build
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
     bazel run //:checks.docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets

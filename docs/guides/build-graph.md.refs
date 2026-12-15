@@ -25,7 +25,7 @@
 {"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "d8dea27b3ecb833d", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
-{"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "fa7f81a7804d39c8", "target": "docs/guides/building.md#narrowed"}
+{"pinned_at": "e9bf71de1871", "reviewed": true, "sha256": "b5e725004e3c3879", "target": "docs/guides/building.md#narrowed"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "3293ec41b5913d3b", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "a7c7eadb4f0b384a", "target": "docs/guides/measurement.md#instruments"}

@@ -34,8 +34,8 @@ FULL = "full"
 #: its own measurements and never distributes (a stamp level above none, docs/specs/measurement/stamps.md): it is in the
 #: contract the tree's library compiles against (`contexts(internal=True)`), and never in the distributed library's
 #: contract, the README's table or the support page. An OWED descriptor (`descriptors/owed/<name>.json`) is a call the
-#: contract does not guarantee yet because the kernels it waits on are not built. It composes parts and is validated as
-#: any descriptor is, and is never in the full contract, a narrowed one, the README's table or the arms a build compiles
+#: contract does not guarantee yet because the kernels it waits on are not built. A narrowed selection keeps those waits.
+#: Only the kernels already serving it compile its arms. It stays out of the README's table and the support page.
 BUILT = "descriptors"
 INTERNAL = "descriptors/internal"
 DEV = "descriptors/dev"
@@ -486,10 +486,9 @@ def applied(kernel: str, contract: str = FULL, root: Path = ROOT) -> str:
     return contract if narrowing_kernel(contract, root) == kernel else FULL
 
 
-def narrowed(name: str, kernel: str, root: Path = ROOT) -> dict:
-    """A DECLARED NARROWED CONTRACT of a kernel by name (`kernels/<kernel>/descriptors/dev/<name>.json`): a descriptor of its
-    own, marked `"narrowed": true`, whose every context lies inside a context of the kernel's full contract (a narrowed
-    contract promises less, never more), or a RegistryError."""
+def narrowed(name: str, kernel: str, root: Path = ROOT) -> list[tuple[Context, tuple[str, ...]]]:
+    """The selected contexts and the kernels each still waits on. A development descriptor can restrict a
+    guaranteed or owed call. Only its containing descriptor determines which kernels serve it."""
     found = descriptors(root, kernel, DEV)
     if name not in found:
         raise RegistryError(
@@ -503,14 +502,21 @@ def narrowed(name: str, kernel: str, root: Path = ROOT) -> dict:
             "narrow a build"
         )
     held = contexts(kernel, root)
+    pending = owed(kernel, root)
+    selected = []
     for context in expand(descriptor, kernel, root):
-        if not any(_inside(context, whole) for whole in held):
+        if any(_inside(context, whole) for whole in held):
+            selected.append((context, ()))
+            continue
+        matches = {waits for whole, waits in pending if _inside(context, whole)}
+        if not matches:
             raise RegistryError(
-                f"narrowed contract {name}: its context '{context.id}' lies outside the full contract: "
-                "a narrowed contract may "
-                "promise less than the full one, never more"
+                f"narrowed contract {name}: its context '{context.id}' lies outside the full contract and its owed calls"
             )
-    return descriptor
+        if len(matches) != 1:
+            raise RegistryError(f"narrowed contract {name}: ambiguous owed kernels for '{context.id}'")
+        selected.append((context, matches.pop()))
+    return selected
 
 
 def _inside(context: Context, whole: Context) -> bool:
@@ -536,10 +542,13 @@ def _reaches(a: Context, b: Context) -> bool:
     return True
 
 
-def owed(kernel: str, root: Path = ROOT) -> list[tuple[Context, tuple[str, ...]]]:
-    """Every context of every OWED descriptor of a kernel with the kernels it waits on, refused when a call of it is also in
+def owed(kernel: str, root: Path = ROOT, contract: str = FULL) -> list[tuple[Context, tuple[str, ...]]]:
+    """The selected OWED contexts with the kernels they wait on, refused when a call of one is also in
     the kernel's full contract (a call is held by the contract or owed, never both: the run time refuses an owed call naming
     its kernels, which a guaranteed call must not meet)."""
+    which = applied(kernel, contract, root)
+    if which != FULL:
+        return [(context, waits) for context, waits in narrowed(which, kernel, root) if waits]
     held = contexts(kernel, root)
     out: list[tuple[Context, tuple[str, ...]]] = []
     for name, descriptor in owed_descriptors(root, kernel).items():
@@ -565,7 +574,8 @@ def contexts(kernel: str, root: Path = ROOT, contract: str = FULL, internal: boo
     descriptor withholds only the kernels it names); empty, the contract the op's call is held by."""
     which = applied(kernel, contract, root)
     if which != FULL:
-        return expand(narrowed(which, kernel, root), kernel, root)
+        return [context for context, waits in narrowed(which, kernel, root)
+                if not waits or (serving and serving not in waits)]
     refused = [n for n in parts(root) if n.endswith(CANDIDATE)]
     if refused:
         part(refused[0], root)

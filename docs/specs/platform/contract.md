@@ -21,6 +21,11 @@ its call facts, and `emit.py --kernel <k>` generates the kernel's `Facts` class 
 build refuses a contract context no arm serves (`//csrc/fsla:arms_gen`), so a run-time refusal means one thing: the caller's
 context is outside the contract. A device is onboarded by a reviewed candidate part.
 
+A development descriptor marked `"narrowed": true` selects a subset of the calls in its registry. Each selected
+context must fit inside a built or owed context. An owed context keeps the kernels it waits on. The generated
+runtime tables and every matcher use the same selection, including when several kernels share prefill.
+A development build excludes calls outside the selection from both runtime tables of that registry.
+
 ## Why
 
 Blake (2026-11-23): "a kernel is a thing that has compiled arms that we run, the desciproits describe the public contract
