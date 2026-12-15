@@ -50,6 +50,7 @@ struct Fragment {
 //: Take the immutable slot fields once before entering the K loop.
 struct Batch {
   unsigned tile, count, start, capacity, routing, scales;
+  FrameExtent extent;
 };
 
 struct OperandStream {
@@ -82,9 +83,16 @@ struct Expand {
   }
 
   __device__ Batch load(const plan::CarrySlot& slot, int stream) const {
-    const auto stripe = Stripe::unpack(slot.stripe[rank]);
+    const auto word = slot.stripe[rank];
+    const auto stripe = Stripe::unpack(word);
     const auto p = Read || stream == 0 ? first : second;
-    return {stripe.row, stripe.count, stripe.start, p.capacity, p.routing, p.scales};
+    return {stripe.row,
+            stripe.count,
+            stripe.start,
+            p.capacity,
+            p.routing,
+            p.scales,
+            FrameExtent::unpack(word)};
   }
 
   //: Padded M rows may still be fetched by an MMA. Define both halves before the first handoff.
@@ -148,7 +156,7 @@ struct Expand {
   __device__ Inputs stripe(const Batch& input, Offsets at, unsigned position, ops::SmemAddr routes,
                            ops::SmemAddr scales) const {
     unsigned index = input.start + position;
-    if (index >= input.capacity) index -= input.capacity;
+    if (!Read && index >= input.capacity) index -= input.capacity;
     const auto src = routes + index * map.lines * 256;
     const auto plane = src + at.matrix;
     Inputs raw{};

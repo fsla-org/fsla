@@ -60,6 +60,11 @@ struct Listing {
   int span, tiles, heads;
   unsigned words;
   int lane;
+  unsigned long long mask_base[Depth];
+
+  __device__ static const unsigned* plane(const Routes& routes, int level, unsigned shift) {
+    return shift ? routes.ranges[level] : routes.masks[level];
+  }
 
   __device__ static Listing open(const Arguments& args, Box<Depth> box, int lane) {
     const auto& side = Read ? args.record->read : args.record->fold;
@@ -73,19 +78,27 @@ struct Listing {
     const auto origin = [&](int tile) {
       return box.origin | box.local(tile * span, Read ? box.read : box.fold);
     };
-    return {args,
-            box,
-            packed,
-            origin(lane),
-            origin(lane + ops::kBallotLanes),
-            span,
-            (1 << args.grid.volume) >> bits(span),
-            Read ? args.group : 1,
-            static_cast<unsigned>(args.tokens) / 32,
-            lane};
+    Listing result{args,
+                   box,
+                   packed,
+                   origin(lane),
+                   origin(lane + ops::kBallotLanes),
+                   span,
+                   (1 << args.grid.volume) >> bits(span),
+                   Read ? args.group : 1,
+                   static_cast<unsigned>(args.tokens) / 32,
+                   lane,
+                   {}};
+    static_assert(plan::kCarryMaxGroup <= ops::kBallotLanes);
+    const auto& routes = Read ? args.read[lane < args.group ? lane : 0] : args.write;
+    static_for<Depth>([&](auto i) {
+      const auto* base = plane(routes, i, digit(packed, i));
+      result.mask_base[i] = reinterpret_cast<unsigned long long>(base);
+    });
+    return result;
   }
 
-  __device__ Digits start(int tile) const {
+  __device__ Digits start(unsigned tile) const {
     const int src = tile % ops::kBallotLanes;
     return ops::lane_broadcast(tile < ops::kBallotLanes ? low : high, src);
   }
@@ -94,18 +107,17 @@ struct Listing {
     const auto at = start(ticket.tile);
     const auto row = ticket.window * (Window / 32) + lane;
     const unsigned index = box.head * words + row;
-    const auto& planes = Read ? args.read[ticket.head] : args.write;
     MaskWords<Depth> result;
     result.digits = at;
     result.live = static_cast<unsigned>(row) < words;
     static_for<Depth>([&](auto i) {
       const auto shift = digit(extent_bits, i);
-      const auto* base = shift ? planes.ranges[i] : planes.masks[i];
+      const auto base = Read ? ops::lane_broadcast(mask_base[i], ticket.head) : mask_base[i];
       const auto stride = args.tile_bytes[i] >> (4 + shift);
       const auto column = (digit(at, i) >> shift) * 4;
-      const auto start = reinterpret_cast<std::uintptr_t>(base) + column;
+      const auto start = base + column;
       const auto* p = reinterpret_cast<const unsigned*>(start + std::uint64_t{index} * stride);
-      const bool present = base != nullptr && result.live;
+      const bool present = base != 0 && result.live;
       result.word[i] = ops::load_global_u32_if(p, present, ~0u);
     });
     return result;

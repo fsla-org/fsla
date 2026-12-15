@@ -12,6 +12,7 @@ namespace fsla::carry::blackwell {
 
 struct FoldBurst {
   unsigned first, units, commands, steps, k, block;
+  bool last;
 
   __host__ __device__ static constexpr uint4 disabled(unsigned tile, unsigned span) {
     const unsigned first = tile & 63;
@@ -22,7 +23,9 @@ struct FoldBurst {
 
   __host__ __device__ void open(const plan::CarrySlot& slot) {
     first = slot.origin & 255;
-    steps = slot.origin >> 8;
+    const auto extent = FrameExtent::unpack(slot.origin);
+    steps = extent.steps;
+    last = extent.last;
     units = slot.units;
     commands = slot.commands;
   }
@@ -39,10 +42,19 @@ struct FoldBurst {
 
 struct ReadBurst {
   unsigned commands, units, k;
+  bool last;
 
   __host__ __device__ void open(const plan::CarrySlot& slot) {
     commands = slot.commands;
     units = slot.units;
+    last = FrameExtent::unpack(slot.origin).last;
+  }
+
+  __host__ __device__ constexpr bool advance(unsigned runs) {
+    k += kBurst;
+    if (units && k < runs) return false;
+    k = 0;
+    return true;
   }
 };
 

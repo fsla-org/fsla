@@ -214,6 +214,27 @@ bool frames(unsigned span, unsigned capacity, unsigned cursor, unsigned code) {
     max_steps = std::max(max_steps, width);
   }
 
+  for (bool last : {false, true}) {
+    if (!used && !last) continue;
+    const auto extent = bw::FrameExtent{max_steps, last}.pack();
+    fsla::plan::CarrySlot slot{};
+    slot.origin = cursor | extent;
+    slot.units = used;
+    slot.commands = frame[0].commands;
+    bw::FoldBurst fold{};
+    bw::ReadBurst read{};
+    fold.open(slot);
+    read.open(slot);
+    if (fold.last != last || read.last != last || fold.first != cursor || fold.steps != max_steps)
+      return false;
+    for (unsigned rank = 0; rank < 4; ++rank) {
+      const auto word = frame[rank].stripe | extent;
+      const auto decoded = bw::FrameExtent::unpack(word);
+      if (decoded.last != last || decoded.steps != max_steps) return false;
+      if (bw::Stripe::unpack(word).pack() != frame[rank].stripe) return false;
+    }
+  }
+
   unsigned offset = 0, row_mask = 0;
   if (frame[0].steps != max_steps || frame[0].units != used || frame[0].length != length)
     return false;
@@ -314,20 +335,28 @@ bool bank_turns() {
   bw::ReadStages stages{};
   bw::Bank bank{};
   unsigned used[2]{};
+  bw::ReadBurst job{};
   for (unsigned i = 0; i < 4096; ++i) {
     const int b = bank.index();
     auto stage = stages.at(b);
     const unsigned runs = i % 11 == 0 ? 0 : 1u << ((i * 3) % 7);
+    const bool last = !runs || i % 3 == 0;
+    fsla::plan::CarrySlot slot{};
+    slot.units = runs ? 1 : 0;
+    slot.origin = bw::FrameExtent{slot.units, last}.pack();
+    job.open(slot);
     unsigned issued = 0;
     do {
+      if (job.k != issued || job.last != last) return false;
       const unsigned n = used[b]++;
       if (stage.index() != static_cast<int>(n % bw::kReadStages)
           || stage.phase() != (n / bw::kReadStages) % 2 || stage.first() != (n < bw::kReadStages))
         return false;
       if (runs) issued += runs == 1 ? 1 : bw::kBurst;
       stage.advance();
+      if (job.advance(runs ? runs : 64) != (issued == runs)) return false;
     } while (issued < runs);
-    if (issued != runs) return false;
+    if (issued != runs || job.k) return false;
     stages.save(b, stage);
     bank.advance();
   }
@@ -354,7 +383,7 @@ bool queue_reuse() {
     int oldest = 0, cursor = 0;
     for (int i = 0; i < 4096; ++i) {
       const int count = i % 23 < 17 && i % 127 < 20 ? 0 : (i * 17 + i / 19) % 65;
-      while (!q.fits(count)) {
+      while (!q.fits(bw::Queue::units(count))) {
         if (oldest >= i || q.oldest.index() != oldest % 16) return false;
         const int previous = headers[oldest % 16];
         if (previous < 0) return false;
@@ -364,7 +393,7 @@ bool queue_reuse() {
           payload[cursor] = -1;
           cursor = (cursor + 1) % size;
         }
-        q.retire(previous);
+        q.retire(bw::Queue::units(previous));
         ++oldest;
       }
       if (headers[i % 16] != -1 || q.producer.index() != i % 16) return false;
@@ -374,7 +403,7 @@ bool queue_reuse() {
         if (owner != -1) return false;
         owner = i;
       }
-      q.post(count, size);
+      q.post(bw::Queue::units(count), size);
       if (q.outstanding != i + 1 - oldest || q.free != std::count(payload.begin(), payload.end(), -1))
         return false;
     }
@@ -388,15 +417,16 @@ bool writer_turns() {
   for (int a = 0; a < 100; ++a) {
     for (int b = 0; b < 100; ++b) {
       streams.begin(2);
-      int left[2]{a, b};
-      for (int i = 0; i < a + b + 2; ++i) {
+      int left[2]{std::max(a, 1), std::max(b, 1)};
+      const int headers = left[0] + left[1];
+      for (int i = 0; i < headers; ++i) {
         int stream = streams.stream;
-        if (!streams.pending || left[stream] < 0 || streams.turn().index() != (posted[stream] % 16))
+        if (!streams.pending || left[stream] <= 0 || streams.turn().index() != (posted[stream] % 16))
           return false;
         ++posted[stream];
-        streams.advance(left[stream]-- == 0);
+        streams.advance(--left[stream] == 0);
       }
-      if (streams.pending || left[0] != -1 || left[1] != -1) return false;
+      if (streams.pending || left[0] || left[1]) return false;
     }
   }
   for (int heads : {1, 2, 3, 4, 8})

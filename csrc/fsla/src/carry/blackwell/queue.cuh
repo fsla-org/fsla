@@ -16,31 +16,45 @@ struct Queue {
     return (static_cast<unsigned>(count) + kUnit - 1) / kUnit;
   }
 
-  __host__ __device__ constexpr bool fits(int count) const {
-    return outstanding < plan::CarryLayout::kHeaders && units(count) <= free;
+  __host__ __device__ constexpr bool fits(int needed) const {
+    return outstanding < plan::CarryLayout::kHeaders && needed <= free;
   }
 
-  __host__ __device__ constexpr void retire(int count) {
-    free += units(count);
+  __host__ __device__ constexpr void retire(int released) {
+    free += released;
     --outstanding;
     oldest.advance();
   }
 
-  __host__ __device__ constexpr void post(int count, int capacity) {
-    cursor += units(count);
+  __host__ __device__ constexpr void post(int used, int capacity) {
+    cursor += used;
     if (cursor >= capacity) cursor -= capacity;
-    free -= units(count);
+    free -= used;
     ++outstanding;
     producer.advance();
   }
 
-  __device__ void reserve(plan::CarrySlot* slots, int count) {
+  __device__ void reserve(plan::CarrySlot* slots, int needed) {
 #pragma unroll 1
-    while (ops::lane_any(!fits(count))) {
+    while (ops::lane_any(!fits(needed))) {
       auto& front = slots[oldest.index()];
       oldest.wait(front.released);
-      retire(ops::warp_uniform(front.units) * plan::CarryLayout::kUnit);
+      retire(ops::warp_uniform(front.units));
     }
+  }
+};
+
+//: The issuer and all ranks see the same extent, even ranks without a stripe.
+struct FrameExtent {
+  unsigned steps;
+  bool last;
+
+  __host__ __device__ constexpr unsigned pack() const {
+    return (steps << 24) | (static_cast<unsigned>(last) << 31);
+  }
+
+  __host__ __device__ static constexpr FrameExtent unpack(unsigned word) {
+    return {(word >> 24) & 127, (word >> 31) != 0};
   }
 };
 
@@ -53,7 +67,7 @@ struct Stripe {
   }
 
   __host__ __device__ static constexpr Stripe unpack(unsigned word) {
-    return {word & 1023, (word >> 10) & 63, word >> 16};
+    return {word & 1023, (word >> 10) & 63, (word >> 16) & 255};
   }
 };
 
@@ -104,7 +118,7 @@ struct Writers {
   int pending, stream;
 
   __host__ __device__ constexpr void begin(int writers) {
-    pending = (1 << writers) - 1;
+    pending = writers;
     stream = 0;
   }
 
@@ -115,11 +129,8 @@ struct Writers {
       b.advance();
     else
       a.advance();
-    if (last) pending &= ~(1 << stream);
-    if (pending == 3)
-      stream ^= 1;
-    else
-      stream = pending >> 1;
+    if (pending == 2) stream ^= 1;
+    pending -= last;
   }
 };
 

@@ -31,9 +31,8 @@ struct Pipeline {
     const auto input = producer.load(record, side);
     const unsigned span = producer.map.span;
     const unsigned blocks = Read ? 1 : max(1u, span >> 7);
-    const unsigned steps = Read ? span >> 4 : record.origin >> 8;
-    const unsigned live = Read ? steps : (input.count + 15u) >> 4;
-    const bool last = ops::lane_all(record.units == 0);
+    const unsigned steps = Read ? span >> 4 : input.extent.steps;
+    const unsigned live = (input.count + 15u) >> 4;
     const unsigned group = Read ? side * Depth : 0;
     head.wait(record.routing_ready);
 
@@ -43,10 +42,10 @@ struct Pipeline {
       const auto index = group + stage.index();
       auto& operand = ring[index];
       stage.acquire(operand.released);
-      if (ops::lane_all(input.count && k < live)) {
+      if (ops::lane_all(Read ? input.count != 0 : k < live)) {
         ops::after_tensor_handoff();
         const unsigned step = stage.index() * kBurst;
-        const bool pair = ops::lane_all(k + 1 < live);
+        const bool pair = ops::lane_all(Read ? steps > 1 : k + 1 < live);
         if constexpr (Read) {
           producer.fill(input, input.tile + 16 * k, 0, side, step, pair);
         } else {
@@ -61,12 +60,12 @@ struct Pipeline {
       if (lane == 0) ops::mbar_arrive(ops::smem_addr(&operand.ready));
       stage.advance();
       k += kBurst;
-      if (k >= steps) {
+      if (!Read && k >= steps) {
         ++block;
         k = 0;
       }
-    } while (ops::lane_any(!last && block < blocks));
-    return last;
+    } while (ops::lane_any(input.extent.steps && (Read ? k < steps : block < blocks)));
+    return ops::lane_all(input.extent.last);
   }
 
   //: @region publication
@@ -148,17 +147,13 @@ struct Pipeline {
                               && (read.k != 0 || bank.available(output.released));
         if (can_read) {
           ops::after_tensor_handoff();
-          if (read.k == 0) {
-            read.open(slot(kReader, head));
-            pending = read.units != 0;
-          }
-          if (pending) tensor.read(read, read_stage.index() * kBurst, bank.index());
+          if (read.k == 0) read.open(slot(kReader, head));
+          if (read.units) tensor.read(read, read_stage.index() * kBurst, bank.index());
           ops::commit_tensor(ops::smem_addr(&r.released));
           read_stage.advance();
           stages.save(bank.index(), read_stage);
-          read.k += kBurst;
-          if (!pending || read.k >= tensor.runs) {
-            read.k = 0;
+          if (read.advance(tensor.runs)) {
+            pending = !read.last;
             head.advance();
             ops::commit_tensor(ops::smem_addr(&output.ready));
             bank.advance();
@@ -171,7 +166,7 @@ struct Pipeline {
           ops::commit_tensor(ops::smem_addr(&f.released));
           fold_stage.advance();
           if (!fold.units || fold.advance(tensor.slabs)) {
-            sources.advance(!fold.units);
+            sources.advance(fold.last);
             ops::commit_tensor(ops::smem_addr(&input.released));
           }
           prefer_read = true;

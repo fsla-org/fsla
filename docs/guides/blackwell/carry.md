@@ -144,7 +144,7 @@ in its half. The two 64-column input rings each hold eight steps per half, or ei
 A stage holds two consecutive steps of K = 16. Fold has one sequence of four stages covering both
 halves. Each read bank has its own sequence of four stages. The producer initializes its entire A range
 once, then reserves a whole stage before overwriting live stripes. A stage never straddles a slab,
-header or window. An end record takes one generation without storing any fragments.
+header or window. An empty stream takes one generation without storing any fragments.
 
 A stripe belongs to one logical batch for the life of the header. Different stripes may have different
 B descriptors. Only the D rows of the current command are enabled. For fold skip commands that have
@@ -348,12 +348,14 @@ Distribute runs of consecutive tiles to alternating writers. Each run covers one
 destination or one larger tile. Limit the run to the number of tiles per active writer in small
 boxes. The read supplier walks every tile in order. A ticket identifies a window, a tile and a head.
 Preserve a partial reader list across heads of the same tile. Each batch keeps its own tile and rounds
-up to a whole number of 16-token units. Terminate each active stream with a zero-count header every
-window. That header participates in the same generation protocol and occupies no units.
+up to a whole number of 16-token units. Mark the last frame of each stream in each window. Only an empty
+stream issues a zero-count header. It participates in the same generation protocol and occupies no units.
 
 Each lane reads one token word per present level. Select the input mask at extent one or the planner's
-reduced mask at a larger extent, striding by width divided by extent. AND the held words while issuing
-the next ticket. The call contains whole 64-token rows. Mask off excess words in the final window.
+reduced mask at a larger extent, striding by width divided by extent. Select the plane bases once at
+entry. Reader lane h holds the bases for head h and broadcasts them for that head's tickets.
+AND the held words while issuing the next ticket. The call contains whole 64-token rows.
+Mask off excess words in the final window.
 Bind each level's 64-row byte stride at launch. At entry distribute the at most 64 packed tile
 origins across lanes, two per lane. Broadcast one origin per ticket and hold it for staging.
 
@@ -377,11 +379,14 @@ from its own open frame. The four fold ranks and the issuer alternate streams in
 dropping a stream after its end record until the next window.
 
 The first 32 bytes of a header are barriers. The next four words hold the window, total payload units,
-origin and commands. Origin stores the circular starting unit in the low byte and the longest member's
-unit count above it. Each command byte holds the tile's 16-leaf line in six high bits and the unit
-count minus one in two low bits. Cumulative unit count terminates the command stream, so byte zero
-is a valid command. The last four words describe the ranks. The low ten bits give the tile row, the
-next six the starting unit, and the high half the live count. Each rank loads only its own word.
+origin and commands. Origin stores the circular starting unit in the low byte. Its high byte holds the
+longest member's unit count in bits 24–30 and the end-of-window flag in bit 31. Each command byte holds
+the tile's 16-leaf line in six high bits and the unit count minus one in two low bits.
+Cumulative unit count terminates the command stream, so byte zero is a valid command.
+The last four words describe the ranks. The low ten bits give the tile row, the
+next six the starting unit and the third byte the live count. Copy the high byte of the origin to
+every rank, including inactive ones. Each rank loads only its own word. A final frame with payload
+completes every K step and slab before the issuer advances to the next window.
 An unused stripe has zero count. Only the reader writes indices into the token plane. Writer indices
 feed the gather from registers.
 
@@ -397,8 +402,9 @@ Use one payload unit per 16 list positions. For each 32 positions the warp holds
 lane and forms four value-row indices per issuing lane by shuffle. Gather four rows for each live
 quartet, using out-of-bounds row indices to zero-fill unused positions. One writer unit moves
 16 × S × 2 bytes, counted once on the values barrier. The zero-count end header advances that
-barrier without posting a transfer. Each writer token contributes D scale words. Stage the scales in
-planes with 16 entries each, at the same unit cursor as the routing digits. The list index holds the
+barrier without posting a transfer. Each writer token contributes D scale words. Stage all scale planes
+first, then the routing digits, then issue the value gathers. Each scale plane has 16 entries
+within a unit at the same unit cursor as the routing digits. The list index holds the
 reader number above the window-relative token bits, so one unit can cover several readers.
 
 For every supplied routing line, lane t copies the aligned 16-byte digit run for token t. Store the

@@ -84,10 +84,11 @@ struct Drain {
 
   //: @region output
   __device__ bool extract(Bank bank, Exchange& output, plan::CarrySlot& input) const {
-    const auto stripe = Stripe::unpack(input.stripe[rank]);
+    const auto word = input.stripe[rank];
+    const auto stripe = Stripe::unpack(word);
+    const bool end = FrameExtent::unpack(word).last;
     const auto count = stripe.count;
     if (ops::lane_all(count == 0)) {
-      const bool end = input.units == 0;
       release(output, input);
       return end;
     }
@@ -110,7 +111,7 @@ struct Drain {
     //: @region reductions
     const bool owner = channel == 0 && lane % 4 == 0;
     const unsigned channels = ops::warp_uniform(static_cast<unsigned>(args.channels) - channel);
-    if (!x.live) return false;
+    if (!x.live) return end;
     add_channels<0>(x, data, channels);
     if (y.live) {
       add_channels<1>(y, data, channels);
@@ -121,7 +122,7 @@ struct Drain {
     } else {
       ops::red_global_add_f32_if(x.den, mass.data[0], owner);
     }
-    return false;
+    return end;
   }
 };
 

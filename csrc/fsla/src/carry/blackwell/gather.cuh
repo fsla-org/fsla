@@ -32,18 +32,13 @@ struct Gather {
   }
 
   //: @region routing
-  __device__ void stage(int window, Digits digits, int unit, int id, int count,
+  __device__ void stage(int window, Digits digits, int unit, unsigned entry, int count,
                         ops::SmemAddr ready) const {
     const auto& args = list.args;
     const int lane = list.lane;
     const bool live = lane < count;
     const bool reserved = lane / S::kUnit * S::kUnit < count;
-    const int entry = live ? id : 0;
-    const unsigned token = window * Window + entry % Window;
-    if constexpr (!Read) {
-      const int row = live ? static_cast<int>(first_row + token * args.batch.heads) : -1;
-      values(unit, row, count, ready);
-    }
+    const unsigned token = window * Window + (Read ? entry % Window : entry);
     const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
     const unsigned offset = (Read ? (entry / Window) * tiles : 0) + (token >> 6);
     const unsigned tile = first_tile + offset;
@@ -56,9 +51,11 @@ struct Gather {
     const auto scale = S::payload(planes.scales + (at * kScales * S::kUnit + within) * 4);
     const auto& source = Read ? args.read[0] : args.write;
 
-    static_for<Depth>([&](auto i) {
-      if constexpr (!Read)
+    if constexpr (!Read)
+      static_for<Depth>([&](auto i) {
         ops::stage_reserved<4>(scale + i * S::kUnit * 4, args.scales[i] + index, reserved, live);
+      });
+    static_for<Depth>([&](auto i) {
       const auto block = digit(digits, i) >> 4;
       const auto pitch = args.tile_bytes[i];
       const auto* base = source.digits[i] + block * 1024 + (token & 63) * 16;
@@ -73,6 +70,10 @@ struct Gather {
         dst += S::kUnit * S::kLineBytes;
       }
     });
+    if constexpr (!Read) {
+      const int row = live ? static_cast<int>(first_row + token * args.batch.heads) : -1;
+      values(unit, row, count, ready);
+    }
   }
 };
 

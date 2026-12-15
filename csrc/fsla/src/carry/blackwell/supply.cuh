@@ -31,36 +31,37 @@ struct Supply {
   }
 
   //: @region supply_header
-  template <bool End>
-  __device__ void publish(int window) {
-    if constexpr (End) queue.reserve(slots, 0);
+  template <bool Empty>
+  __device__ void publish(int window, bool last) {
+    if constexpr (Empty) queue.reserve(slots, 0);
     auto& record = slots[queue.producer.index()];
     const unsigned lane = list.lane;
-    const unsigned origin = queue.cursor | (frame.steps << 8);
+    const auto extent = FrameExtent{frame.steps, last}.pack();
+    const unsigned origin = queue.cursor | extent;
     ops::store_shared_u64_if(ops::smem_addr(&record.window), window, frame.units, lane == 0);
     ops::store_shared_u64_if(ops::smem_addr(&record.origin), origin, frame.commands, lane == 1);
-    ops::store_shared_u32_if(ops::smem_addr(record.stripe) + 4 * lane, frame.stripe,
+    ops::store_shared_u32_if(ops::smem_addr(record.stripe) + 4 * lane, frame.stripe | extent,
                              lane < kGroupWarps);
     ops::warp_sync();
     if (lane == 0) ops::mbar_arrive(ops::smem_addr(&record.header_ready));
-    if constexpr (End)
+    if constexpr (Empty)
       ops::mbar_arrive(ops::smem_addr(&record.routing_ready));
     else
       ops::mbar_arrive_landed(ops::smem_addr(&record.routing_ready));
     if constexpr (!Read) {
       if (lane == 0) {
         const auto values = ops::smem_addr(&record.values_ready);
-        if constexpr (End)
+        if constexpr (Empty)
           ops::mbar_arrive(values);
         else
           ops::mbar_expect_bytes(values, ops::ByteCount{frame.units * S::kValueBytes});
       }
     }
-    queue.post(frame.units * S::kUnit, capacity);
+    queue.post(frame.units, capacity);
     frame = {};
   }
 
-  __device__ void stage(Ticket ticket, Digits digits, unsigned unit, int id, int live) const {
+  __device__ void stage(Ticket ticket, Digits digits, unsigned unit, unsigned id, int live) const {
     const unsigned lane = list.lane;
     if constexpr (Read) {
       const unsigned at = wrap(unit + lane / S::kUnit);
@@ -77,8 +78,8 @@ struct Supply {
   __device__ void submit(Ticket ticket, Digits digits) {
     const unsigned row = ticket.tile * list.span;
     const unsigned size = Queue::units(count);
-    if (ops::lane_any(!frame.accepts(row, size, capacity))) publish<false>(ticket.window);
-    queue.reserve(slots, (frame.units + size) * S::kUnit);
+    if (ops::lane_any(!frame.accepts(row, size, capacity))) publish<false>(ticket.window, false);
+    queue.reserve(slots, frame.units + size);
     const auto unit = wrap(queue.cursor + frame.units);
     ops::warp_sync();
     const auto src = indices + 4 * list.lane;
@@ -111,8 +112,10 @@ struct Supply {
         submit(ticket, digits);
     } while (ops::lane_any(mask != 0));
     if (ops::lane_all(last)) {
-      if (ops::lane_any(frame.units != 0)) publish<false>(ticket.window);
-      publish<true>(ticket.window);
+      if (ops::lane_any(frame.units != 0))
+        publish<false>(ticket.window, true);
+      else
+        publish<true>(ticket.window, true);
     }
   }
 
