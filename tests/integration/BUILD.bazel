@@ -375,6 +375,7 @@ cpu_test(
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:produce",
+        "//fsla/ops:readout",
         "//fsla/ops:state_format",
         "//fsla/ops:window",
         "//fsla/routing:core",

@@ -61,7 +61,8 @@ units of `u = 2^-24`, one fp32 rounding, and `2^-8`, one bf16 round to nearest, 
 
 So `num` and `den` take three bf16 roundings and their sums, `3 2^-8 + 60 u + (T / 16) 2^-23 + (N / 16) 3 u` and the
 products' second order (under `2^-14`): under `2^-6` (`CARRY_MAGNITUDE`) of their magnitudes for `T <= 2^18` tokens and
-`N <= 2^16` leaves. The exit state takes one bf16 rounding and the fold's sums, `2^-8 + 24 u + (T / 16) 2^-23`: under
+`N <= 2^16` leaves, where the fp32 sums are `2^-9 + 3 2^-12 = 11 2^-12` (`5 2^-12` at `T = N = 2^16`) and the whole
+`0.014454`. This sum term is the composed prefill's too ([its tolerances](intra.md#tolerances)). The exit state takes one bf16 rounding and the fold's sums, `2^-8 + 24 u + (T / 16) 2^-23`: under
 `2^-7` (`CARRY_STATE_MAGNITUDE`) of its magnitude for `T <= 2^18`. Its store rounds each leaf-channel once at the group's
 exponent from the fp32 group maximum, within the oracle state's s24 quantum `q` (the kernel's quantum is at most `2 q`
 where the maximum crosses a power of two), charged `2 q` as the decode's state is; the mass is stored fp32. The prefill

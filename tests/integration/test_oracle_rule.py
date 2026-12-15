@@ -5,7 +5,8 @@ within the clause's atol OR its relative error within its rtol, and must pass ev
 that bound; the cell's upstream atol moves every clause's atol; a rule may derive a clause from its cell; and every declared
 rule carries clauses with a measurement behind them; and the decode state's declared store, mirrored
 (`fixtures.state_rounded`, the codec in fp64) with its derived allowance (`fixtures.stored_step`) holding a host model
-of the kernel's fp32 deposit, one step and a chain. No CUDA: nothing here launches anything.
+of the kernel's fp32 deposit, one step and a chain; the prefill readout's derived rule holding the readout's host model on
+planes at their share; and the quantization's rule on planted levels. No CUDA: nothing here launches anything.
 """
 from __future__ import annotations
 
@@ -20,12 +21,19 @@ from tests.oracle.tolerances import (
     CARRY_STATE,
     DECODE_STATE,
     DECODE_Y,
+    PREFILL_MAGNITUDE,
+    PREFILL_READOUT,
+    PREFILL_READOUT_ROUNDING,
     PRODUCE_DIGIT,
+    PRODUCE_LEVELS,
+    PRODUCE_LEVELS_SHARE,
     PRODUCE_LO_LEVELS,
     PRODUCE_SCALE,
     PRODUCE_VALUES,
     PROJECTION_LOGITS,
+    READOUT_READERS,
     RULES,
+    readout_share,
 )
 
 ONE_CLAUSE = Rule("one clause", clauses=(Clause(atol=1e-3, rtol=1e-2),))
@@ -221,3 +229,67 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
     for wrong in (torch.tensor([[0.0, 2e-3, 0.0]]), torch.tensor([[1e-9, 0.0, 0.0]])):
         with pytest.raises(AssertionError):
             assert_slots_close(levels + wrong, levels, rule=PRODUCE_LO_LEVELS, what="past it, or a zero not exact")
+
+
+class _ReadScales:
+    """A bundle as the readout reads it: its read scales head-major ``[B, H, T]`` a level, and its shape."""
+
+    def __init__(self, scales):
+        self._scales, (self.batch, self.heads, self.tokens) = scales, scales[0].shape
+
+    def scales(self, side):
+        assert side == "read"
+        return self._scales
+
+
+def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share():
+    """The readout's derived rule against the readout's host model (`fsla.ops.readout.model`, the kernel's arithmetic) on
+    planes off the oracle's by the whole of `PREFILL_MAGNITUDE`, on cold reads (``den`` far under eps) and warm ones, with
+    a declared numerator error: every slot inside the rule, and the readout's own rounding is what takes a cold slot past
+    the quotient's share alone. Its form: the quotient's share of the cell's magnitudes, the rounding's of ``|y|``, the
+    upstream error carried through both."""
+    from fsla.ops.constants import READOUT_EPS
+    from fsla.ops.readout import model
+
+    gen = torch.Generator().manual_seed(5)
+    B, H, T, C, S = 1, 2, 64, 32, 48
+    #: each token's nonnegative weights over S writers, their sizes from far under eps to far over it
+    size = torch.logspace(-10, 2, T, dtype=torch.float64).repeat(B, H, 1).transpose(1, 2)
+    w = torch.rand(B, T, H, S, generator=gen, dtype=torch.float64) * size.unsqueeze(-1) / S
+    v = torch.randn(B, T, H, S, C, generator=gen, dtype=torch.float64).to(torch.bfloat16).double()
+    v[:, ::2] = v[:, ::2].abs()
+    num, M, den = (w.unsqueeze(-1) * v).sum(3), (w.unsqueeze(-1) * v.abs()).sum(3), w.sum(-1)
+    y = num / (den + READOUT_EPS).unsqueeze(-1)
+    A = (M + y.abs() * den.unsqueeze(-1)) / (den + READOUT_EPS).unsqueeze(-1)
+    scales = tuple(0.5 + torch.rand(B, H, T, generator=gen) for _ in range(2))
+    r = (scales[0] * scales[1]).transpose(1, 2).double()
+    #: the planes at the share's edge (less the fp32 planes' own rounding), each moved the way that moves y most
+    edge = PREFILL_MAGNITUDE * (1 - 2.0 ** -12)
+    U = 1e-3 * M
+    up = num + torch.where(num >= 0, 1.0, -1.0) * (edge * M + U)
+    down = den * (1 - edge)
+    got = model((up / r.unsqueeze(-1)).float(), (down / r).float(), _ReadScales(scales)).double()
+    over = (den + READOUT_EPS).unsqueeze(-1)
+    cell = Cell(magnitudes=A, upstream_atol=U / over)
+    assert_slots_close(got, y, rule=PREFILL_READOUT, what="the readout's model at the planes' share", cell=cell)
+    assert_planted_errors_fail(got, y, rule=PREFILL_READOUT, cell=cell, what="the readout's model")
+    share = readout_share(READOUT_READERS)
+    quotient = (1 + PREFILL_READOUT_ROUNDING) / (1 - share)
+    allowance, _ = allowances(y, PREFILL_READOUT, cell)
+    assert torch.allclose(allowance, quotient * (share * A + U / over) + PREFILL_READOUT_ROUNDING * y.abs())
+    cold = (den < 1e-3 * READOUT_EPS).unsqueeze(-1).expand_as(y)
+    beyond = (got - y).abs() > PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE) * A + U / over
+    assert bool(beyond[cold].any()), "a cold read's own rounding passes the quotient's share"
+
+
+def test_the_quantizations_rule_holds_a_level_within_its_rows_share_and_a_zero_exact():
+    """`PRODUCE_LEVELS` on planted numbers: a level inside its row's derived share of its largest passes, past it fails; a
+    level under 1 / 510 of its row's largest read as zero passes; an exact zero read as anything else fails."""
+    levels = torch.tensor([[0.0, 0.5, 0.25, 9e-4]], dtype=torch.float64)
+    inside = PRODUCE_LEVELS_SHARE * 0.5 * 0.99
+    assert_slots_close(levels + torch.tensor([[0.0, inside, -inside, -9e-4]]), levels, rule=PRODUCE_LEVELS,
+                       what="inside the row's share, a small level read as zero")
+    for wrong in (torch.tensor([[0.0, PRODUCE_LEVELS_SHARE * 0.5 * 1.01, 0.0, 0.0]]),
+                  torch.tensor([[1e-9, 0.0, 0.0, 0.0]])):
+        with pytest.raises(AssertionError):
+            assert_slots_close(levels + wrong, levels, rule=PRODUCE_LEVELS, what="past it, or a zero not exact")

@@ -26,6 +26,13 @@ measurement showing the producer binding the step.
 
 <a id="the-solve"></a>THE SOLVE'S PASS CAP IS ITS PRECISION DIAL (16 today): a row the cap ends keeps its last bound, a valid bound near tau but not exact, with no refusal.
 
+<a id="quantization-rule"></a>THE QUANTIZATION IS HELD AT ITS OWN SEAM. Every kernel's rule compares on the dequantized
+rows, so the rows against the floating levels are the producer's pair's (`csrc/fsla/src/produce/tests/oracle_pair.py`):
+each level as the rows dequantize it (`digit / 255 x scale` in fp32) against the fp64 level it quantizes, under
+`tests/oracle/tolerances.py`'s `PRODUCE_LEVELS`, derived from the digit's and the scale's clauses: `rint`'s half digit, the
+digit's one, the scale's `1e-3` and the fp32 roundings, `0.006889` of the row's largest. A level under `1 / 510` of its
+row's largest reads as an exact zero inside that share, and an exact zero reads exactly zero.
+
 ## Why
 
 Blake (2026-11-27): one fused forward for inference and training; (2026-11-13) the order of a plane's bytes follows its

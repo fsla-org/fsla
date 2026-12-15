@@ -4,7 +4,9 @@
 docs/specs/kernels/producer.md): the one launch's every plane against the composition in fp64 on the same bf16 inputs,
 each slot under its rule (`tests/oracle/tolerances.py`) -- each scale within 1e-3 of the exact solve's row max (write
 level 0's carrying the gain, a tied read head's copy not; PRODUCE_SCALE), each digit within one of
-``rint(255 level / max)`` (PRODUCE_DIGIT), the values within a bf16 step (PRODUCE_VALUES), and with the lo plane each
+``rint(255 level / max)`` (PRODUCE_DIGIT), each level as the rows dequantize it within its derived share of its row's max
+of the exact level, an exact zero read as exactly zero (PRODUCE_LEVELS: the quantization itself), the values within a bf16
+step (PRODUCE_VALUES), and with the lo plane each
 rebuilt level within 1e-3 of the row's max (PRODUCE_LO_LEVELS), an exact zero rebuilt to exactly zero, the gain within
 1e-3 (PRODUCE_GAIN). The launch's own identities hold its subject, which fails the arm where one does not (they compare
 the launch with itself, so no reference slot holds them): a padded token or digit holds no nonzero byte, a mask bit is
@@ -32,7 +34,14 @@ from fsla.ops.produce import _composition, launch
 from fsla.routing.masks import density_of_masks, head_rows
 from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
 from measure.cells.layer import routing
-from tests.oracle.tolerances import PRODUCE_DIGIT, PRODUCE_GAIN, PRODUCE_LO_LEVELS, PRODUCE_SCALE, PRODUCE_VALUES
+from tests.oracle.tolerances import (
+    PRODUCE_DIGIT,
+    PRODUCE_GAIN,
+    PRODUCE_LEVELS,
+    PRODUCE_LO_LEVELS,
+    PRODUCE_SCALE,
+    PRODUCE_VALUES,
+)
 
 #: the std the projection's biases are drawn at after construction
 BIAS_STD = 0.5
@@ -91,15 +100,17 @@ def _rebuilt(block, lo):
 
 
 def planes(made, again) -> dict:
-    """``made``'s planes as slots -- each level-side's scale and digits, the values -- and its identities asserted (each
-    fails the arm): no nonzero byte in a padded token or digit, a mask bit set exactly where its digit is nonzero, the
-    density the masks' own, and ``again`` (a second launch) the same bytes."""
+    """``made``'s planes as slots -- each level-side's scale, digits and levels as the rows dequantize them, the values --
+    and its identities asserted (each fails the arm): no nonzero byte in a padded token or digit, a mask bit set exactly
+    where its digit is nonzero, the density the masks' own, and ``again`` (a second launch) the same bytes."""
     routes, out = made.routes, {}
+    dequantized = dict(zip(("read", "write"), routes.dequantized(), strict=True))
     for side in ("read", "write"):
         for level in range(routes.topology.D):
             got = routes.side(side)[level]
             out[f"{side}.{level}.scale"] = got.scale
             out[f"{side}.{level}.digits"] = got.rows()
+            out[f"{side}.{level}.levels"] = dequantized[side][level]
             assert int((got.data != 0).sum()) == int((got.rows() != 0).sum()), \
                 f"{side} level {level}: a padded token or digit is not zero"
     for row in range(made.masks.G + 1):
@@ -114,14 +125,16 @@ def planes(made, again) -> dict:
     return out
 
 
-def want_planes(ref, v_ref) -> dict:
-    """The composition's planes as slots: each level-side's scale and digits, and the values."""
+def want_planes(ref, v_ref, levels) -> dict:
+    """The composition's planes as slots: each level-side's scale and digits, the exact levels ``(read, write)`` it
+    quantizes, and the values."""
     want = {}
-    for side in ("read", "write"):
+    for side, exacts in zip(("read", "write"), levels, strict=True):
         for level in range(ref.topology.D):
             block = ref.side(side)[level]
             want[f"{side}.{level}.scale"] = block.scale
             want[f"{side}.{level}.digits"] = block.rows()
+            want[f"{side}.{level}.levels"] = exacts[level].double()
     want["values"] = v_ref
     return want
 
@@ -147,7 +160,7 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
 
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     """The composition's planes (`want_planes`), the exact levels and the exact gain."""
-    want = want_planes(call.ref, call.v_ref)
+    want = want_planes(call.ref, call.v_ref, call.levels)
     for side, exacts in zip(("read", "write"), call.levels, strict=True):
         for level, exact in enumerate(exacts):
             want[f"lo.{side}.{level}"] = exact.double()
@@ -159,10 +172,10 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
 
 #: the most levels a routing declares: each level-side's slots are named whatever the cell's depth
 MAX_LEVELS = 4
-#: EACH SLOT'S RULE: a level-side's scale, digits and rebuilt level, the values and the gain
+#: EACH SLOT'S RULE: a level-side's scale, digits, dequantized level and rebuilt level, the values and the gain
 SLOTS = {
     **{f"{side}.{level}.{kind}": rule for side in ("read", "write") for level in range(MAX_LEVELS)
-       for kind, rule in (("scale", PRODUCE_SCALE), ("digits", PRODUCE_DIGIT))},
+       for kind, rule in (("scale", PRODUCE_SCALE), ("digits", PRODUCE_DIGIT), ("levels", PRODUCE_LEVELS))},
     "values": PRODUCE_VALUES,
     **{f"lo.{side}.{level}": PRODUCE_LO_LEVELS for side in ("read", "write") for level in range(MAX_LEVELS)},
     "gain": PRODUCE_GAIN,

@@ -110,9 +110,11 @@ STORED_ROUTE = Rule(
 #: measured; the device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) are owed and
 #: tighten them. A stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the
 #: assert's own).
-PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=1e-3),))
+PRODUCE_SCALE_RTOL = 1e-3
+PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=PRODUCE_SCALE_RTOL),))
 #: A u8 digit within one of ``rint(255 level / max)`` (a digit is an integer, so one digit is an absolute clause).
-PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=1.0),))
+PRODUCE_DIGIT_ATOL = 1.0
+PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=PRODUCE_DIGIT_ATOL),))
 #: The value plane within a bf16 step of the composition's: ``2^-7`` of the slot, over the plane's own ``2^-7`` of its largest.
 PRODUCE_VALUES = Rule("produce values", clauses=(),
                       derive=lambda reference, cell: (Clause(atol=2.0 ** -7 * float(reference.abs().max()), rtol=2.0 ** -7),))
@@ -123,6 +125,25 @@ PRODUCE_LO_LEVELS = Rule(
     clauses=(),
     derive=lambda reference, cell: (
         Clause(atol=torch.where(reference == 0, 0.0, 1e-3 * reference.abs().amax(-1, keepdim=True))),
+    ),
+)
+#: THE QUANTIZATION ITSELF: each level-side's u8 rows as every kernel and the oracle read them (``digit / 255 x scale`` in
+#: fp32, `fsla.routing.quant.ScaledBlock.dequantized`) against the fp64 floating level the producer quantizes, DERIVED from
+#: the two clauses above, not measured. The composition's digit is ``rint`` of the fp32 ``255 level / max``, four fp32
+#: roundings from the exact ratio (``1020 2^-24`` of a digit); the launch's digit is within `PRODUCE_DIGIT_ATOL` of it and its
+#: scale within `PRODUCE_SCALE_RTOL` of the fp32 max (itself within ``2^-24`` of the max), and the dequantization rounds
+#: twice. So a level is off by at most ``(PRODUCE_DIGIT_ATOL + 1/2) (1 + PRODUCE_SCALE_RTOL) / 255 + PRODUCE_SCALE_RTOL``
+#: and the roundings' ``7 2^-24`` (held at ``2^-21``) of ITS ROW's largest (the reference's last axis), ``0.006889`` of it: a
+#: level below ``1 / 510`` of its row's largest rounds to digit 0 and reads as an exact zero inside that bound. An exact
+#: zero reads exactly zero (the rows' law, docs/specs/interface/operands.md), so a slot whose level is zero has no
+#: allowance. The floating levels to the rows are held here; the rows to every output by each kernel's rule on the
+#: dequantized operands.
+PRODUCE_LEVELS_SHARE = (PRODUCE_DIGIT_ATOL + 0.5) * (1.0 + PRODUCE_SCALE_RTOL) / 255.0 + PRODUCE_SCALE_RTOL + 2.0 ** -21
+PRODUCE_LEVELS = Rule(
+    "produce levels",
+    clauses=(),
+    derive=lambda reference, cell: (
+        Clause(atol=torch.where(reference == 0, 0.0, PRODUCE_LEVELS_SHARE * reference.abs().amax(-1, keepdim=True))),
     ),
 )
 #: The gain plane, the exact softplus of the gain's logit, within 1e-3 over a 1e-6 floor.
@@ -153,25 +174,63 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: values). Every pair's weight is a nonnegative product of its levels, so each sum is off by at most a share of its OPERAND
 #: MAGNITUDE, the same sum on the values' magnitudes. The carry's path rounds three times to bf16 (the write coefficient's
 #: expansion, the published image of the state, the read coefficient's expansion: `U_BF16` of a term or of a leaf's `|S|`,
-#: which is at most its terms' magnitude) and sums in fp32 (the fold over the windows, the readout over a box, the CTAs'
-#: reductions: under 2^-12 of the magnitude at 64K tokens); the intra's is under `INTRA_MAGNITUDE`. So `num` and `den` are each
-#: off by at most `PREFILL_MAGNITUDE` (`3 * 2^-8 + 2^-12 < 2^-6`) of their magnitudes, and the readout `y = num / (den + eps)`
-#: by at most `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of `(M + |y| den) / (den + eps)`, `M` the numerator's magnitude
-#: (the cell's ``magnitudes``, the test's `readout_magnitude`). The state the call hands back is the fold's sums alone, one
-#: bf16 rounding (the expansion) and fp32 sums: `PREFILL_STATE_MAGNITUDE` (`2^-8 + 2^-12 < 2^-7`) of its magnitude, the cell's
-#: ``upstream_atol`` charging the store's rounding (twice the s24 quantum, `fixtures.state_quantum`, as the decode state's);
-#: the chained call's readout adds the entry state's store rounding read through each reader's leaf weights
-#: (`fixtures.entry_rounding`). The device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`)
-#: record the worst error a rule allows; they are owed.
+#: which is at most its terms' magnitude) and sums in fp32, its terms docs/specs/kernels/carry.md#oracle-rule's: the fold,
+#: `(T / 16) 2^-23`, and the readout over a box with its tile adds, `(N / 16) 3 2^-24`, together `2^-9 + 3 2^-12` (`11 2^-12`)
+#: of the magnitude at `T = 2^18` tokens and `N = 2^16` leaves (`5 2^-12` at `T = N = 2^16`); the intra's share is under
+#: `INTRA_MAGNITUDE`, and the plane takes the two terms' sum in fp32. So `num` and `den` are each off by at most
+#: `PREFILL_MAGNITUDE` of their magnitudes (`3 2^-8 + 60 2^-24 + 11 2^-12` and the second order, `0.014454 < 2^-6`).
+#: THE READOUT divides them, ONE QUOTIENT A SLOT OVER THE `G` READERS IT JOINS: `y = (sum_g r_g num_g) / (sum_g r_g den_g +
+#: eps)`, `r_g` reader `g`'s factor (`fsla.ops.readout.reader_factor`, the product the comparison's planes are taken in), eps
+#: applied once; `G = 1` is one reader's ratio (`READOUT_READERS`). `M` and `den` are the slot's magnitudes summed over its
+#: readers (the cell's ``magnitudes`` hold `A = (M + |y| den) / (den + eps)`). Each `r_g num_g` and `r_g den_g` is one fp32
+#: product and their sums over `G` at most `G - 1` fp32 adds a term, so with `gamma = G 2^-24 / (1 - G 2^-24)` the joint
+#: numerator is off by at most `gamma` of `sum_g |r_g num_g| <= (1 + delta) M` (its terms' signs may cancel, so it is charged
+#: on the magnitude) and the joint mass by `gamma` of itself (its terms are nonnegative): both inside `delta_G = delta + gamma
+#: (1 + delta)` of their magnitudes, `delta = PREFILL_MAGNITUDE` each reader's planes' share. Their quotient is off the
+#: oracle's `y` by at most `delta_G / (1 - delta_G)` of `A`, and the readout's last operations move that quotient `q` by at
+#: most `PREFILL_READOUT_ROUNDING` of `|q|`: eps in fp32 and `+ eps` (each under `2^-24` of the joint mass plus eps), the
+#: division (a reciprocal refined by one Newton step, within `2 2^-24`, and the product with the numerator), `5 2^-24` with
+#: the second order under `2^-21`, then `y`'s bf16 rounding (`U_BF16`): `2^-8 + 2^-21`. As `|q| <= |y| + delta_G / (1 -
+#: delta_G) A`, a slot is off by at most `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G) A + PREFILL_READOUT_ROUNDING
+#: |y|`. The last term is the slot's own `|y|`, which `A` bounds by `(den + eps) / (2 den + eps)` of itself: half of `A` on
+#: a warm read (`den >> eps`), all of it on a COLD read (`den <~ eps`), so a slot is held at most `0.017888 A` warm and
+#: `0.019842 A` cold at `G = 1` (`0.017892 A` and `0.019846 A` at `G = 64`). The per-head readout's form (`w = r / (den r +
+#: eps)`, `y = num w`, `fsla.ops.readout.model`) is the `G = 1` case, operation for operation. A numerator error a call's entry
+#: declares (the cell's ``upstream_atol``, `U / (den + eps)`) passes through the same quotient and rounding, `(1 +
+#: PREFILL_READOUT_ROUNDING) / (1 - delta_G)` of it. Every sum and quotient is in fp32's normal
+#: range. The state the call hands back is the fold's sums alone, one bf16 rounding (the expansion) and the fold's fp32 sums:
+#: `PREFILL_STATE_MAGNITUDE` (`2^-8 + 24 2^-24 + 2^-9`, `0.005861 < 2^-7`) of its magnitude, the cell's ``upstream_atol``
+#: charging the store's rounding (twice the s24 quantum, `tests.oracle.cells.state_quantum`, as the decode state's); the
+#: chained call's readout adds the entry state's store rounding read through each reader's leaf weights
+#: (`tests.oracle.cells.entry_rounding`). The device run's margins (`--oracle-margins`, read with
+#: `fsla_devtools.compare.frontier_rtols`) record the worst error a rule allows; they are owed.
 PREFILL_MAGNITUDE = 2.0 ** -6
 PREFILL_STATE_MAGNITUDE = 2.0 ** -7
+#: The readout's own share of its quotient: its last fp32 operations' `2^-21` and `y`'s bf16 rounding.
+PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
+#: The readers a slot of `y` joins: one, `y` is a read head's (docs/specs/interface/op.md#bf16-output).
+READOUT_READERS = 1
+
+
+def readout_share(readers: int) -> float:
+    """`delta_G`: the joint numerator's and mass's share of their magnitudes over ``readers`` readers, each reader's
+    planes' `PREFILL_MAGNITUDE` and the readers' products and fp32 sum."""
+    gamma = readers * 2.0 ** -24 / (1.0 - readers * 2.0 ** -24)
+    return PREFILL_MAGNITUDE + gamma * (1.0 + PREFILL_MAGNITUDE)
 
 
 def _derive_prefill_readout(reference, cell):
-    """The readout's derived class: `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of each slot's `(M + |y| den) / (den +
-    eps)`, the cell's ``magnitudes``."""
+    """The readout's derived class: `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G)` of each slot's `(M + |y| den) /
+    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(READOUT_READERS)`) and `PREFILL_READOUT_ROUNDING` of the
+    oracle's `|y|`, with the cell's ``upstream_atol`` (added once by the rule's form) carried through the quotient and the
+    rounding."""
     assert cell.magnitudes is not None, "the prefill readout's rule reads the readout's magnitudes from its cell"
-    return (Clause(atol=PREFILL_MAGNITUDE / (1.0 - PREFILL_MAGNITUDE) * cell.magnitudes.double()),)
+    share = readout_share(READOUT_READERS)
+    quotient = (1.0 + PREFILL_READOUT_ROUNDING) / (1.0 - share)
+    y = reference.double().abs()
+    upstream = torch.as_tensor(cell.upstream_atol, dtype=torch.float64, device=y.device)
+    return (Clause(atol=quotient * share * cell.magnitudes.double().to(y.device)
+                   + PREFILL_READOUT_ROUNDING * y + (quotient - 1.0) * upstream),)
 
 
 def _derive_prefill_state(reference, cell):
@@ -225,6 +284,7 @@ RULES = (
     PRODUCE_DIGIT,
     PRODUCE_VALUES,
     PRODUCE_LO_LEVELS,
+    PRODUCE_LEVELS,
     PRODUCE_GAIN,
     INTRA_NUM,
     INTRA_DEN,

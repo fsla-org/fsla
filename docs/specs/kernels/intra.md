@@ -43,9 +43,18 @@ call's prefill descriptor ([descriptors](../interface/descriptors.md)); the dept
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
-`PREFILL_READOUT`, `2^-6 / (1 - 2^-6)` of `(M + |y| den) / (den + eps)`, `M` the numerator's operand magnitude; `PREFILL_STATE`, `2^-7`
-of the state's operand magnitude plus two s24 quanta; the chained call's readout adds the entry state's store rounding read through
-each reader's leaf weights. The device run's margins (`--oracle-margins`) record the worst error each allows.
+`num` and `den` each within `2^-6` of their operand magnitudes (the carry's three bf16 roundings and its fp32 sums,
+[`11 2^-12`](carry.md#oracle-rule) at its range's ends, and the intra's share under `2^-7`). `PREFILL_READOUT` is ONE QUOTIENT
+A SLOT OVER THE `G` READERS IT JOINS, `y = (sum_g r_g num_g) / (sum_g r_g den_g + eps)`, eps applied once (`G = 1`: a read
+head's own ratio, this op's `y`): each reader's products and their fp32 sum add `G 2^-24 / (1 - G 2^-24)` of the joint
+numerator's magnitude `M` (its terms may cancel) and of the joint mass, so both are within `delta_G = 2^-6 + G 2^-24 (1 +
+2^-6) / (1 - G 2^-24)` of their magnitudes; their quotient is within `delta_G / (1 - delta_G)` of
+`A = (M + |y| den) / (den + eps)`, and the readout's last operations and `y`'s bf16 rounding move it by `2^-8 + 2^-21` of itself. So a slot is within
+`(1 + 2^-8 + 2^-21) delta_G / (1 - delta_G) A + (2^-8 + 2^-21) |y|`: at most `0.017888 A` on a warm read (`den >> eps`, `|y|
+<= A / 2`) and `0.019842 A` on a cold one (`den <~ eps`, `|y|` up to `A`) at `G = 1`. `PREFILL_STATE`, `2^-7` of the state's
+operand magnitude (`2^-8 + 24 2^-24 + 2^-9`, `0.005861`) plus two s24 quanta; the chained call's readout adds the entry state's
+store rounding read through each reader's leaf weights, carried through the quotient and the rounding. The device run's
+margins (`--oracle-margins`) record the worst error each allows.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,
 `csrc/fsla/src/readout/`): from the planes and each token's read scales, `y = num / (den + eps / r)` in fp32, written bf16
