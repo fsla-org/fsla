@@ -148,7 +148,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   device stamp (`tools/csrc_stamp.py` over the files the units compile from, `//csrc/fsla:stamped_sources`, handed as a list). Only `build_stamp.cu`'s unit reads the stamp
   and depends on it (`stamp_unit`): a digest of every source, as any unit's input it would recompile every unit on
   any edit.
-- THE UNIT LIST: every `.cu` under `csrc/fsla/src` is a hand unit, each directory's own target (`//csrc/fsla/src/common:units`; a built
+- THE UNIT LIST: every `.cu` under `csrc/fsla/src` is a hand unit, each directory's own target (a built
   family's dispatch unit its directory's `:units`), the runtime's among them (`csrc/fsla/units.bzl`'s `RUNTIME_UNITS`, `//csrc/fsla/src/common:runtime` and `//csrc/fsla/src/common/plan:runtime`, held to
   `tools/kernels.py`'s `runtime_units` by `tests/integration/test_units_list.py`, as `HAND_UNITS`, which names each unit's SASS target, is held to the sources); a family's arm
   units are the next section's.

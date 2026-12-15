@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """FSLA'S RUNNER: this tree's bench subjects as timed arms, built on central cells for the timing system, and the
-executors its timing entries name (`timed`, `read_clock`; `measure/BUILD.bazel`).
+executors its timing entries name (`timed`; `measure/BUILD.bazel`).
 
 `arms(cell)` takes a central carry cell (a routing, a draw and the state it binds), a central layer cell (an input, and
 the routing and gain its layer is built with) or a central decode cell (one step's routing at a stated density, its
@@ -100,14 +100,6 @@ def _stamped(built, held):
         held.clear()
 
     return dataclasses.replace(built, ready=allocate, prepare=bind, collect=write_records)
-
-
-def read_clock() -> float | None:
-    """THE CLOCK READER'S EXECUTOR: the SM clock as this binary reads it, which proves a locked host's clock before and
-    after a session."""
-    from fsla.ops import carry
-
-    return carry.sm_clock_ghz()
 
 
 def arms(data, stamp_level: int = 0) -> dict:
@@ -239,7 +231,7 @@ def _build(name: str, spec, stamp_level: int):
             "ptxas": BUILD_CONFIG.get("ptxas"),
             "family_stamp": int(stamp()), "device": torch.cuda.get_device_name(0),
             "sm": registry.device_arch(props.major, props.minor),
-            "torch": torch.__version__, "sm_ghz_at_build": carry_ops.sm_clock_ghz()}
+            "torch": torch.__version__}
     return Timed(call=call, built=cell, instrument=instrument, reset=launch.reset,
                  outside_allocator=launch.outside_allocator, launch=launch.call)
 

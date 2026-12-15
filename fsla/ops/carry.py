@@ -21,7 +21,7 @@ import torch
 
 from fsla.ops._ext import extension, not_built
 
-__all__ = ["carry", "sm_clock_ghz"]
+__all__ = ["carry"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
@@ -34,10 +34,3 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
     not_built("carry")
-
-
-def sm_clock_ghz() -> float | None:
-    """The SM's effective clock under load, read off the device beside a measurement; None from a binary without the
-    probe."""
-    fn = getattr(extension(), "sm_clock_ghz", None)
-    return None if fn is None else float(fn())

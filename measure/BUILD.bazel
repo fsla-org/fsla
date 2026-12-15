@@ -26,7 +26,7 @@ load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 load("//bazel:measurements.bzl", "TIME_NEEDS")
 
 #: the root package's hermetic check (`//:checks.hermetic`) reads this package's targets whole
-#: the entries and the clock reader are also each kernel's own `:time` session's (csrc/fsla/src/<kernel>/BUILD.bazel)
+#: the entries are also each kernel's own `:time` session's (csrc/fsla/src/<kernel>/BUILD.bazel)
 package(default_visibility = ["//:__subpackages__"])
 
 #: the modules the tests and the kernels' oracle pairs import (`measure/` is on their path, tests/conftest.py), each its own file
@@ -93,14 +93,6 @@ timing_bundle(
 #: this line does not build records its refusal when a session sets it up
 ENTRIES = timing_entries()
 
-#: the SM clock as this binary reads it, which proves a locked host's clock before and after a session
-timing_entry(
-    name = "clock",
-    visibility = ["//:__subpackages__"],
-    executor = "measure.provider:read_clock",
-    kind = "clock",
-)
-
 #: WHAT A SESSION NEEDS of its platform (the measurements' rule, bazel/measurements.bzl's `TIME_NEEDS`): the built architecture and the device to itself; no clock
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
@@ -108,7 +100,6 @@ TIMING_NEEDS = TIME_NEEDS
 device_session(
     name = "session_entmax",
     visibility = ["//:__subpackages__"],
-    clock = ":clock",
     entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048-s0")],
     needs = TIMING_NEEDS,
 )
@@ -117,7 +108,6 @@ device_session(
 device_session(
     name = "session_entmax_256",
     visibility = ["//:__subpackages__"],
-    clock = ":clock",
     entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
     needs = TIMING_NEEDS,
 )

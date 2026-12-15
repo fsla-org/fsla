@@ -41,9 +41,6 @@ SANITIZE_DATA = ["//:library", "//:tree", "//csrc/fsla:plan_tool", "@warpline//:
 #: (an estimate: the lane's first run on a device reads its peak)
 SANITIZE_MEMORY_GB = 4
 
-#: the clock reader each kernel's timing session names (devtools' `device_session` `clock`)
-CLOCK = "//measure:clock"
-
 def time_members(arm, cells):
     """THE TIMING SESSION'S MEMBERS: each cell's timing entry of the kernel's subject `arm` (`//measure:<arm>_<cell>`,
     measure/entries.bzl), keyed by the cell, in the cells' order."""
@@ -53,7 +50,6 @@ def _kernel_time_impl(name, visibility, arm, cells, requires):
     device_session(
         name = name,
         visibility = visibility,
-        clock = CLOCK,
         members = time_members(arm, checked_cells(name, cells)),
         needs = TIME_NEEDS,
         requires = requires,

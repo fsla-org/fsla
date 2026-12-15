@@ -47,7 +47,7 @@ def test_the_tree_lists_every_family_and_its_kernels():
         by_family.setdefault(k.family, set()).add(k.name)
     #: no kernel has an implementation for the built architectures' family: the tree's source holds the shared kernels alone
     assert set(by_family) == {"common"}
-    assert {"csrc_stamp_kernel", "sm_clock_kernel"} <= by_family["common"]
+    assert {"csrc_stamp_kernel"} <= by_family["common"]
 
 
 def test_every_kernel_is_compiled_by_a_unit():

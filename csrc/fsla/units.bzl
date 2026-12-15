@@ -15,7 +15,6 @@ HAND_UNITS = [
     "src/common/build_stamp.cu",
     "src/common/plan/environment.cu",
     "src/common/select.cu",
-    "src/common/sm_clock.cu",
 ]
 
 #: THE UNITS THE BUILD'S SCOPE DECIDES (`--//:distributed`, docs/guides/build-graph.md#arms): the hand units that read the contract

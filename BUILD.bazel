@@ -97,7 +97,6 @@ fsla_extension(
         "//csrc/fsla:registration",
         "//csrc/fsla/src/common:runtime",
         "//csrc/fsla/src/common:stamp_unit",
-        "//csrc/fsla/src/common:units",
     ],
 )
 

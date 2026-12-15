@@ -38,7 +38,6 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   // ---- the device's card and the stamps -------------------
   m.def("device_card(int device) -> (int, str)");
   m.def("csrc_build_stamp() -> int");
-  m.def("sm_clock_ghz(int spin_cycles=20000000) -> float");
 
   m.def("fsla_call_facts(str kernel) -> str");
   m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
@@ -56,7 +55,6 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_segment_plan", TORCH_BOX(&fsla::plan::fsla_segment_plan));
 
   m.impl("csrc_build_stamp", TORCH_BOX(&fsla::csrc_build_stamp));
-  m.impl("sm_clock_ghz", TORCH_BOX(&fsla::sm_clock_ghz));
 }
 
 // THE MODULE OBJECT: importing `fsla_cu13._C` loads this library, whose static registrations above run on load. The module
