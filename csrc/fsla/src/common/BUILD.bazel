@@ -2,7 +2,7 @@
 and the checks of its stamp kernel (`:check`, `:lint`: bazel/checks.bzl)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
+load("//bazel:checks.bzl", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_obligations")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
