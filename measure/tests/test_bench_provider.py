@@ -184,14 +184,16 @@ def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": "carry_plan"})
-    assert timed.instrument == "cuda_events+activity"
+    from fsla_devtools.timing.stopwatch import stopwatch
+
+    call, _instrument = stopwatch(timed.launch)
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
 
     gc.collect()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    times = [timed.call() for _ in range(100)]
+    times = [call() for _ in range(100)]
     torch.cuda.synchronize()
     for host_ms, gpu_ms, ran, _ops in times:
         assert 0 < gpu_ms <= host_ms

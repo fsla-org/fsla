@@ -20,8 +20,8 @@ is timed, from a fact the device produces, that this binary carries the subject'
 cannot catch a stale binary), and refuses the arm by name when it does not. That `fsla` and the extension loaded from inside
 the entry's bundle is the session's check (the bundle's `binds`).
 
-A built arm is a `fsla_devtools.timing.Timed`: its call times one launch between two CUDA events (the canonical
-instrument, `cuda_events`) and returns milliseconds; its reset is the launch's (a carried state restored, a decode
+A built arm is a `fsla_devtools.timing.Timed`: its launch is the subject's, which devtools' stopwatch times (the session
+program builds the timed call from it; an arm never times itself); its reset is the launch's (a carried state restored, a decode
 plane zeroed again), run untimed between two calls and never before the first, restoring only what a call changed.
 What an arm reports is the cell's facts beside the binary's: the family stamp, the device, torch, the assembler, and
 the SM clock read when the arm was built (docs/guides/measurement.md).
@@ -203,11 +203,10 @@ def _kernel_carried(subject: str, spec) -> bool:
 
 
 def _build(name: str, spec, stamp_level: int):
-    """The subject `name` on the cell `spec`, timed by devtools' stopwatch (`fsla_devtools.timing.stopwatch`: each call's host
-    time, its GPU time and its kernels' windows)."""
+    """The subject `name` on the cell `spec`, handed to devtools' timing system as a launch, which times it with its stopwatch
+    (`fsla_devtools.timing.stopwatch`: each call's host time, its GPU time and its kernels' windows)."""
     import torch
     from fsla_devtools.timing import Timed
-    from fsla_devtools.timing.stopwatch import stopwatch
 
     from fsla.ops._ext import extension
     from hardware import registry
@@ -223,7 +222,6 @@ def _build(name: str, spec, stamp_level: int):
     BUILD_CONFIG = _build_config()
     props = torch.cuda.get_device_properties(0)
 
-    call, instrument = stopwatch(launch.call)
     cell = {"cell": spec.name, "kind": spec.kind, "subject": name, "level": subject.level,
             "state": spec.state, "backing": spec.backing, "tokens": spec.tokens, "d_v": spec.dv,
             "widths": list(spec.routing.topology),
@@ -231,8 +229,7 @@ def _build(name: str, spec, stamp_level: int):
             "family_stamp": int(stamp()), "device": torch.cuda.get_device_name(0),
             "sm": registry.device_arch(props.major, props.minor),
             "torch": torch.__version__}
-    return Timed(call=call, built=cell, instrument=instrument, reset=launch.reset,
-                 outside_allocator=launch.outside_allocator, launch=launch.call)
+    return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
 
 
 def _layer_fixture(spec):
