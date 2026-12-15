@@ -38,7 +38,11 @@ commit that breaks a kernel's static checks is refused.
 A component's counts are stated before code ([components](components.md#stating-a-component): instructions by warpline's opcode
 classes, wavefronts, the tensor floor) and then read from the build with no device: `bazel run @warpline//:cli -- manifest <binary> --text
 --kernel REGEX` prints a kernel's figures, a path a line (each loop's class counts among them), and `-- held` what each
-loop holds live. A count that misses its line restates the line with its cause, in the commit that reads it. A stated line
+loop holds live. A listing is read by its views: `bazel run @warpline//:cfg -- <listing>` prints a function's control-flow graph
+(blocks, edges and loops priced in instructions, with `--counters DIR` the profiler's counts on them), `bazel run @warpline//:chain -- <listing> --at PC|FILE:LINE`
+follows one dependency to its producers and consumers, and `bazel run @warpline//:sass_diff -- OLD NEW` prints what a change did
+to a kernel, its loops matched across the two builds; `--encoding` and `chain` read the scheduling bits from the listing's `encoded` output group
+(`bazel build //:listing --output_groups=+encoded`). A count that misses its line restates the line with its cause, in the commit that reads it. A stated line
 names the region it is read against: a component's `@region` in the kernel's instruction stream, its phase where its stamps
 are.
 
