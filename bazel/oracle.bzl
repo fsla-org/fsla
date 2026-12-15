@@ -12,7 +12,7 @@ load("//tests:tier.bzl", "DEVICE_NEEDS")
 
 #: one arm: a central cell, its parameters, and its form -- `refuses` (the text the kernel's refusal must match), `owed`
 #: (why it fails today, with how: `failing`, the slots whose comparison fails, or `raises`, a pattern its failure matches; it
-#: fails once it passes or fails another way), `teeth` (planted errors on the first slot) and its own `timeout_s` in its batch, seconds
+#: fails once it passes or fails another way) and its own `timeout_s` in its batch, seconds
 arm = _arm
 
 def _kernel_oracle_impl(name, visibility, pair, arms, data, arm_timeout_s):

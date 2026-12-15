@@ -32,7 +32,6 @@ reads a random-signed entry state over up to 65536 leaves, so its terms cancel t
 fortieth of their sizes, which is why its clauses are absolute caps and not relative ones.
 The decode state is graded through the declared store (`fixtures.stored_step`), its clauses
 measured under it on an H100, 2026-11-29 (see `DECODE_STATE`): worst 0.436 of its allowance.
-The TEETH are planted on the kernels' own outputs (`fsla_devtools.compare.assert_planted_errors_fail`).
 """
 from __future__ import annotations
 
@@ -76,7 +75,7 @@ DECODE_Y = Rule("decode y", clauses=(Clause(atol=3.52e-3), Clause(atol=1.25e-3, 
 #: 2026-11-29): the oracle tier on an H100 (sm_90a), `//measure:store_oracle_tier` sample
 #: 20261129T183121Z-846385-d33fb2b3 at 42bd040e
 #: (data:records/fsla/measure/store_oracle_tier/20261129T183121Z-846385-d33fb2b3/output.json), 38 passing comparisons
-#: over 129,049,600 slots (the planted ones excluded, every planted slot failed): the frontier 1.431e-6 past rel 0,
+#: over 129,049,600 slots: the frontier 1.431e-6 past rel 0,
 #: 2.384e-7 past 1e-2, 0 past 1e-1, so twice each; worst 0.436 of the allowance.
 DECODE_STATE = Rule("decode state", clauses=(Clause(atol=2.862e-6), Clause(atol=4.768e-7, rtol=1e-2), Clause(rtol=1e-1)))
 #: The logits' measured clauses (2026-09-14: worst 0.42 of the allowance) and the projection class's own per-slot clause.

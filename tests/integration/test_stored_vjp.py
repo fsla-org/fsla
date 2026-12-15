@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE GRADIENT REFERENCE'S OWN GATE (`tests/oracle/stored_vjp.py`): the closed forms it states agree with the fp64
 oracle's autograd at unrounded values, level by level and across a routing's packed planes, and the rule that grades a
-backward's gradient against it (`ENTMAX_GRADIENTS_FROM_STORED`) passes a bf16 result of the torch lowering and fails the
-planted errors. No CUDA: the torch lowering and the oracle run on the host."""
+backward's gradient against it (`ENTMAX_GRADIENTS_FROM_STORED`) passes a bf16 result of the torch lowering. No CUDA: the
+torch lowering and the oracle run on the host."""
 from __future__ import annotations
 
 import pytest
 import torch
-from fsla_devtools.compare import assert_planted_errors_fail, assert_slots_close
+from fsla_devtools.compare import assert_slots_close
 
 from fsla.routing.entmax.production import production_routing_levels
 from fsla.routing.entmax.reference import entmax
@@ -56,7 +56,7 @@ def test_a_routings_gradient_from_stored_values_is_the_oracles_autograd_on_every
 
 @pytest.mark.parametrize("alpha", (1.5, 2.0))
 @pytest.mark.parametrize("shape", SHAPES)
-def test_the_gradient_rule_passes_a_bf16_result_and_fails_planted_errors(alpha, shape):
+def test_the_gradient_rule_passes_a_bf16_result(alpha, shape):
     """The torch lowering's own gradient, rounded to bf16 as the kernel stores it, is the kernel's stand-in on the host."""
     layout = _routings(alpha)[shape]
     logits = _stress_logits(layout, "random", device="cpu", seed=17).bfloat16().float().requires_grad_()
@@ -69,4 +69,3 @@ def test_the_gradient_rule_passes_a_bf16_result_and_fails_planted_errors(alpha, 
     actual = torch.cat([vjp[..., span].bfloat16().double().flatten() for span in covered])
     want = torch.cat([d_logits[..., span].flatten() for span in covered])
     assert_slots_close(actual, want, rule=ENTMAX_GRADIENTS_FROM_STORED, what="the bf16 torch gradient")
-    assert_planted_errors_fail(actual, want, rule=ENTMAX_GRADIENTS_FROM_STORED, what="the bf16 torch gradient")

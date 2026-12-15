@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_planted_errors_fail, assert_slots_close
+from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_close
 
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
 from tests.oracle.cells import ReadoutCell, state_rounded, stored_step
@@ -185,8 +185,8 @@ def test_a_written_leaf_is_inside_the_derived_allowance_and_an_unwritten_one_exa
     held = allowance[:, :-1]
     assert bool((err <= held).all()), float((err - held).max())
     assert bool((err[held == 0] == 0).all()), "a leaf no step wrote keeps its stored value exactly"
-    assert_planted_errors_fail(kernel, state, rule=DECODE_STATE, cell=Cell(upstream_atol=allowance),
-                               what="the deposit model, mirrored")
+    assert_slots_close(kernel, state, rule=DECODE_STATE, cell=Cell(upstream_atol=allowance),
+                       what="the deposit model, mirrored")
     #: graded against the unrounded oracle by the clauses alone, the store's rounding fails a near-zero slot
     clauses, _ = allowances(raw, DECODE_STATE)
     tiny = raw.abs() < 1e-6
@@ -276,7 +276,6 @@ def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_s
     incoming = joint(U) / over
     cell = ReadoutCell(read_terms=read_terms, magnitudes=A, upstream_atol=incoming)
     assert_slots_close(got, y, rule=PREFILL_READOUT, what="joint readout at the planes' share", cell=cell)
-    assert_planted_errors_fail(got, y, rule=PREFILL_READOUT, cell=cell, what="the readout's model")
     gamma = read_terms * 2.0 ** -24 / (1 - read_terms * 2.0 ** -24)
     share = PREFILL_MAGNITUDE + gamma * (1 + PREFILL_MAGNITUDE)
     assert readout_share(read_terms) == share

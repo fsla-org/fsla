@@ -81,8 +81,7 @@ running the production gradient in fp64 against the fp64 oracle, where it collap
 the family budget `BF16_RTOL` on its result over the rule's own absolute floor, and the reference
 evaluates the operator's closed form (softmax and alpha-entmax with `s = p^(2 - alpha)` on the support, published) in
 fp64 at the kernel's own stored outputs, widened. `tests/integration/test_stored_vjp.py` holds each form to the fp64 oracle's
-autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas), and the
-gradient gate's teeth. The error against the oracle's gradient at the unrounded
+autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas). The error against the oracle's gradient at the unrounded
 values is reported by each gate, never gated. The kind's margins are to be recorded by the device run.
 
 **A derivation feeding kernel arithmetic is checked symbolically before its gates are trusted**: exact rationals on
@@ -167,9 +166,8 @@ performance-only under drifting realized routing.
    denominator is accumulated write mass, so `|y|` at the cold start exceeds the rest of the sequence by orders of
    magnitude, and a single normalizer set by that token was measured BIT-IDENTICAL between two arms it was supposed to
    separate.
-2. **A rule that cannot fail is the same defect as a tolerance that cannot fail**, so each gate plants errors on the
-   kernel's own output that must fail (`fsla_devtools.compare.assert_planted_errors_fail`), and
-   `tests/integration/test_oracle_rule.py` holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
+2. **`tests/integration/test_oracle_rule.py` holds the comparison itself**, each rule's value against its derivation, and
+   `tests/oracle/tolerances.py` records the measured margins.
 3. **A kernel whose arithmetic is declared is graded against a reference that mirrors it** (the decode
    state's declared store, rounded once a leaf-channel at its group's quantum: `tests.oracle.cells.stored_step`,
    which derives each write's allowance, two quanta and the fp32 deposit's rounding, and adds nothing to a leaf no

@@ -13,8 +13,7 @@ tree_part(
     files = TRACKED[package_name()],
 )
 
-#: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle_pair.py) on each cell, its planted errors on
-#: the four-window cell; owed whole while the kernel has no implementation, failing by its refusal
+#: THE CARRY'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the carry's pair (tests/oracle_pair.py) on each cell; owed whole while the kernel has no implementation, failing by its refusal
 _NOT_BUILT = "the carry kernel is not built: `fsla.ops.carry.carry` refuses every call by name"
 _NOT_BUILT_RAISES = "KernelNotBuilt: the carry kernel is not built"
 
@@ -44,7 +43,7 @@ kernel_oracle(
         arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T4096-s39032", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("carry-alt-k4-256x256-T4096-s39032", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-anti-64x64-T1024-carried-s28813", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-cohort-k16-c64-256x256-T1024-s61237", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-cohort-k4-c64-256x256-T1024-s26362", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),

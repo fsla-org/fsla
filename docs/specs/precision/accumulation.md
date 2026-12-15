@@ -11,7 +11,7 @@ The fold's state, the mass, the readout's and the den's sums and the output's su
 integer). The stored state between calls is the page's s24 at a group exponent ([page](../state/page.md)), each written
 element updated in fp32 and rounded once to its group's unit. Decay dials accumulate in fp32 as well (`1 - rate` near 1
 cancels inside a narrow product). A precision change is gated before it lands by a length-scaling arm (`T` in {512, 2048,
-8192}) that halts on a monotone trend, and the gate is shown capable of failing.
+8192}) that halts on a monotone trend.
 
 ## Why
 

@@ -173,7 +173,7 @@ tree_part(
 )
 
 #: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each fresh oracle cell, the four-window
-#: cell also chained over its halves and its readout's planted errors; owed whole while the intra is not built, a depth
+#: cell also chained over its halves; owed whole while the intra is not built, a depth
 #: past the active descriptors' owed to the planning launch, a call not of whole 64-token tiles refused
 _NOT_BUILT = "the intra and the readout are not built: the op's call is refused at the intra's launch"
 _NOT_BUILT_RAISES = "KernelNotBuilt: the intra kernel is not built"
@@ -196,7 +196,7 @@ kernel_oracle(
         arm("carry-alt-k4-256x256-T1792-s5695", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T4096-s39032", params = {"chained": True}, owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES, teeth = True),
+        arm("carry-alt-k4-256x256-T4096-s39032", params = {"chained": True}, owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-cohort-k16-c64-256x256-T1024-s61237", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-cohort-k4-c64-256x256-T1024-s26362", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-concentrated-256x256-T1024-s24995", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),

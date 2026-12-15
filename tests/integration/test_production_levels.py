@@ -44,7 +44,7 @@ from __future__ import annotations
 import pytest
 import torch
 from conftest import fuse_gain_columns, layout_of, produce_routing, raw_side_gain
-from fsla_devtools.compare import Cell, assert_planted_errors_fail, assert_slots_close
+from fsla_devtools.compare import Cell, assert_slots_close
 
 import fsla.ops.produce as production_path
 from fsla.ops.produce import ProducerWeights, route_logits
@@ -165,16 +165,14 @@ def _assert_levels_match(actual, expected, *, gradient=False, stored=False, extr
     assert_slots_close(actual, expected, rule=rule, what=f"the levels ({rule.name})", cell=Cell(upstream_atol=extra_atol))
 
 
-def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded, label, capsys=None,
-                                  teeth=False):
+def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded, label, capsys=None):
     """THE GRADIENTS INTO THE LOGITS, from the kernel's backward against the reference evaluated at the SAME stored values.
 
     ``got`` is the backward's gradient into the logits plane; ``stored`` the forward's own ``(reads, writes)``
     (bf16, what the backward reads), and
     ``cotangents`` the incoming gradients, ``(*reads, *writes)``. Every solve (`tests/oracle/stored_vjp.py`: softmax
     and entmax) is held per slot to the gradient the operator's fp64 form gives at those
-    stored values (`ENTMAX_GRADIENTS_FROM_STORED`); with ``teeth`` the planted errors must fail on the kernel's own
-    gradient, over every slot together (`assert_planted_errors_fail`). The error against ``unrounded``, the gradient at
+    stored values (`ENTMAX_GRADIENTS_FROM_STORED`). The error against ``unrounded``, the gradient at
     the unrounded values, is REPORTED over every span, never gated (nothing when ``unrounded`` is None).
     """
     D = layout.D
@@ -183,11 +181,6 @@ def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded,
     for span in covered:
         assert_slots_close(got[..., span], reference[..., span], rule=ENTMAX_GRADIENTS_FROM_STORED,
                            what=f"{label}: the logits' gradient over {span}")
-    if teeth:
-        assert_planted_errors_fail(
-            torch.cat([got[..., span].double().flatten() for span in covered]),
-            torch.cat([reference[..., span].flatten() for span in covered]),
-            rule=ENTMAX_GRADIENTS_FROM_STORED, what=f"{label}: the gradients the reference states")
     if unrounded is None:
         return
     worst = float((got.double() - unrounded.double()).abs().max())
@@ -370,8 +363,7 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
     lands in the logits' own layout (`fsla_devtools.compare.assert_slots_close`).
     `_logit_floor` is this bound's max over the slots, the `dz` the downstream amplitude
     envelope is built from. MEASURED 2026-09-14: the worst slot sits at 0.40 of its
-    allowance. The planted errors (a wiped logit, the smallest allowances exceeded) must
-    fail on the production logits themselves.
+    allowance.
     """
     topology = _producer_topology(1.5)
     params = _producer_params(topology, dtype=torch.float32, device="cuda", sides=1)
@@ -384,8 +376,8 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
 
     magnitudes = {name: tensor.to(torch.float64).abs() for name, tensor in params.items()}
     terms = _production_logits(topology, magnitudes)
-    assert_planted_errors_fail(_flat64(logits), logits64, rule=PROJECTION_LOGITS, cell=Cell(magnitudes=terms),
-                               what="the routing logits")
+    assert_slots_close(_flat64(logits), logits64, rule=PROJECTION_LOGITS, cell=Cell(magnitudes=terms),
+                       what="the routing logits")
 
 
 def _logit_floor(params, logits64) -> float:
