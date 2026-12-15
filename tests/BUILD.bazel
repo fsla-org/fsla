@@ -31,8 +31,10 @@ filegroup(
     srcs = [
         "//csrc/fsla/src/carry/tests:oracle_pair.py",
         "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
         "//tests/oracle:sides.py",
         "//tests/oracle:tolerances.py",
+        "//tests:descriptors.py",
     ],
     visibility = ["//measure:__pkg__"],
 )
