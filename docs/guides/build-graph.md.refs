@@ -19,7 +19,7 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "110c3fb34caa0dfc", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "2202400a40107486", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "0e9e251b667fcba2", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "b3559e17ba5e", "reviewed": true, "sha256": "3f56fb56b65c474a", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "93284526de5bc779", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}

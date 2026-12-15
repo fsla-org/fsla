@@ -100,10 +100,12 @@ ENTRIES = [(name, fn.rsplit("::", 1)[-1]) for name, fn in _registered_entries() 
 
 
 def test_the_entry_surfaces_are_declared_where_this_gate_looks():
-    """The scan has something to scan: an entry list that came back empty would
-    otherwise make this whole file vacuously green."""
-    assert _registered_entries(), f"no m.impl entries found in {REGISTRATION_TU}"
-    assert ENTRIES, "every declared entry is exempt; the gate would be vacuous"
+    """The scan has something to scan: a registration that came back empty would otherwise make this whole file
+    vacuously green. Every registered entry is a launch or is named launchless; none launches while no kernel is built,
+    and the first one that does is a case of the parametrized gate below."""
+    registered = _registered_entries()
+    assert registered, f"no m.impl entries found in {REGISTRATION_TU}"
+    assert len(ENTRIES) + sum(name in _LAUNCHLESS for name, _ in registered) == len(registered)
 
 
 def test_the_compile_time_half_is_a_table_and_a_static_assert():

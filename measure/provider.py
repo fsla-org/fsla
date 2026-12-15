@@ -209,7 +209,6 @@ def _build(name: str, spec, stamp_level: int):
     from fsla_devtools.timing import Timed
     from fsla_devtools.timing.stopwatch import stopwatch
 
-    from fsla.ops import carry as carry_ops
     from fsla.ops._ext import extension
     from hardware import registry
     from measure.subjects import SUBJECTS

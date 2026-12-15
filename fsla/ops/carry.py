@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import torch
 
-from fsla.ops._ext import extension, not_built
+from fsla.ops._ext import not_built
 
 __all__ = ["carry"]
 
