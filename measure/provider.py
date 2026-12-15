@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """FSLA'S RUNNER: this tree's bench subjects as timed arms, built on central cells for the timing system, and the
-executors its timing entries name (`timed`, `read_clock`; `measure/BUILD.bazel`).
+executors its timing entries name (`timed`; `measure/BUILD.bazel`).
 
 `arms(cell)` takes a central carry cell (a routing, a draw and the state it binds), a central layer cell (an input, and
 the routing and gain its layer is built with) or a central decode cell (one step's routing at a stated density, its
@@ -20,11 +20,11 @@ is timed, from a fact the device produces, that this binary carries the subject'
 cannot catch a stale binary), and refuses the arm by name when it does not. That `fsla` and the extension loaded from inside
 the entry's bundle is the session's check (the bundle's `binds`).
 
-A built arm is a `fsla_devtools.timing.Timed`: its call times one launch between two CUDA events (the canonical
-instrument, `cuda_events`) and returns milliseconds; its reset is the launch's (a carried state restored, a decode
-plane zeroed again), run untimed between two calls and never before the first, restoring only what a call changed.
-What an arm reports is the cell's facts beside the binary's: the family stamp, the device, torch, the assembler, and
-the SM clock read when the arm was built (docs/guides/measurement.md).
+Each arm returns a `fsla_devtools.timing.Timed` with the subject's launch and reset callbacks. The session
+times the launch with the devtools stopwatch. Between calls it runs the reset outside the timed window to restore
+only what changed, such as a carried state or a decode plane. The first call uses the state prepared at setup.
+Each arm reports the cell facts, family stamp, device, torch and assembler. The timing session records the SM clock
+(docs/guides/measurement.md).
 """
 from __future__ import annotations
 
@@ -99,14 +99,6 @@ def _stamped(built, held):
         held.clear()
 
     return dataclasses.replace(built, ready=allocate, prepare=bind, collect=write_records)
-
-
-def read_clock() -> float | None:
-    """THE CLOCK READER'S EXECUTOR: the SM clock as this binary reads it, which proves a locked host's clock before and
-    after a session."""
-    from fsla.ops import carry
-
-    return carry.sm_clock_ghz()
 
 
 def arms(data, stamp_level: int = 0) -> dict:
@@ -209,13 +201,11 @@ def _kernel_carried(subject: str, spec) -> bool:
 
 
 def _build(name: str, spec, stamp_level: int):
-    """The subject `name` on the cell `spec`, timed by devtools' stopwatch (`fsla_devtools.timing.stopwatch`: each call's host
-    time, its GPU time and its kernels' windows)."""
+    """The subject `name` on the cell `spec`, handed to devtools' timing system as a launch, which times it with its stopwatch
+    (`fsla_devtools.timing.stopwatch`: each call's host time, its GPU time and its kernels' windows)."""
     import torch
     from fsla_devtools.timing import Timed
-    from fsla_devtools.timing.stopwatch import stopwatch
 
-    from fsla.ops import carry as carry_ops
     from fsla.ops._ext import extension
     from hardware import registry
     from measure.subjects import SUBJECTS
@@ -230,16 +220,14 @@ def _build(name: str, spec, stamp_level: int):
     BUILD_CONFIG = _build_config()
     props = torch.cuda.get_device_properties(0)
 
-    call, instrument = stopwatch(launch.call)
     cell = {"cell": spec.name, "kind": spec.kind, "subject": name, "level": subject.level,
             "state": spec.state, "backing": spec.backing, "tokens": spec.tokens, "d_v": spec.dv,
             "widths": list(spec.routing.topology),
             "ptxas": BUILD_CONFIG.get("ptxas"),
             "family_stamp": int(stamp()), "device": torch.cuda.get_device_name(0),
             "sm": registry.device_arch(props.major, props.minor),
-            "torch": torch.__version__, "sm_ghz_at_build": carry_ops.sm_clock_ghz()}
-    return Timed(call=call, built=cell, instrument=instrument, reset=launch.reset,
-                 outside_allocator=launch.outside_allocator, launch=launch.call)
+            "torch": torch.__version__}
+    return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
 
 
 def _layer_fixture(spec):

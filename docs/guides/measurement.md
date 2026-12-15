@@ -24,7 +24,7 @@ beside its attention reference in sessions of the same rules. Every session runs
 ## <a id="entries"></a>Timing entries and their bundles
 
 A TIMING ENTRY is a Bazel target (`timing_entry`, this tree's wrapper in `bazel/defs.bzl`): an executor of
-`measure/provider.py` (`timed`, one of fsla's arms by name; `read_clock`, the clock reader) on central cells named as
+`measure/provider.py` (`timed`, one of fsla's arms by name) on central cells named as
 targets (`@fsla_cells//:<cell>`, each the cell's description -- its record and the digest of the code that draws it,
 never its tensors). `measure/entries.bzl` declares one entry an arm and a cell, `<arm>_<cell>`: every subject of
 `measure/subjects.py` on every central cell of its kind, a layer's decoded token on the layer cells that take steps (the
@@ -88,7 +88,7 @@ program do each of these, and no flag skips one.
 | card | THE CARD IS A NEED: a session declares the one card the floors price (`TIME_NEEDS`'s `card_b200`, fsla-devtools' README.md#gpu-routing), so it runs on that model and never on another card of the built architecture. |
 | GPU lock | the card's GPU lock exclusive (`gpu_exclusive`), taken by the session's worker for the whole action, before the program starts; the program takes no lock of its own. |
 | quiet lock | the machine's quiet lock, shared as every action holds it, or exclusive where the session needs a quiet host (`host_quiet`): then no other action of ours runs beside it on its machine. |
-| clock | THE CLOCK IT RAN AT IS RECORDED (fsla-devtools' README.md#timing): real-world performance is measured at the card's own clocks (Blake, 2026-11-27), so no session target here locks one; a session that needs a locked clock for isolation work declares `gpu_clock_lock` (at the card's default level, or `clock_mhz`), its worker locks it, and the program proves it with the clock reader (`//measure:clock`, this binary's read of the SM clock) before the members set up and after the last call -- a read off the lock fails the session, and a session claiming `locked` is refused where its worker locked none. The semantics say which (`clock`: `locked` or `unlocked`, `clock_mhz`), so a locked and an unlocked session are never one record. |
+| clock | THE CLOCK IT RAN AT IS RECORDED: real-world performance is measured at the card's own clocks (Blake, 2026-11-27), so no session target here locks one; the session program reads the SM clock itself around every timed call (fsla-devtools' docs/specs/measurement/timing.md), so a session names no clock reader here. |
 | binary identity | building an arm refuses a binary whose build record marks it an iteration build or that lacks an arm its tree declares, and asks the device for the subject's family stamp, refusing the arm without it: a path or a hash passes against a stale extension, a device-side fact does not. |
 | extension identity | each worker reports the file every module the entry `binds` (`fsla` and the extension) was loaded from, and a file outside the entry's bundle refuses the member: an import path that names another tree (a checkout's venv, another output base) otherwise answers with that tree's kernel while the record carries this tree's commit. |
 | tree identity | every bundle carries its workspace's stamp -- the commit and the sha256 of its uncommitted tracked diff -- and every stored session names each bundle's; a stored number names a commit, so the store refuses a sample whose checkouts carry uncommitted changes (a measured variant is a commit; a row's unstored sample is its build output), a workspace that stamps no commit is refused, and a status command that fails fails the build. |
@@ -312,7 +312,7 @@ fsla's master), and
 its front door (`bazel --bundle NAME [PATH]` in the bench, which a run naming the candidate does first) -- a commit
 checked out under the machine's bundle cache and built by its own pins, the machine's fsla-devtools override dropped;
 a checkout in place, with it, its lockfile held as it is -- and what `//measure:all` holds of `_timing_entry` targets
-(entries, the clock reader, diff sides) is kept by content in the bundle cache with this tree's environment lock
+(entries, diff sides) is kept by content in the bundle cache with this tree's environment lock
 (`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:produce_<cell>`
 is this tree's entry of that commit, its bundle the commit's own, on an environment the bench composes from that lock. A record names each member by that label and by its bundle's digest and stamp. A
 commit older than the `timing_entry` rule is no bundle, and a commit predating an arm contributes none of it to a

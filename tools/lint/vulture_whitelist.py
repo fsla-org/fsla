@@ -47,9 +47,8 @@ class _Whitelist:
     __dir__ = None
 
     # THE TIMING ENTRIES' EXECUTORS: an entry's worker calls them from their `module:function` strings in
-    # `measure/BUILD.bazel` and `measure/entries.bzl` (`measure/provider.py`'s `timed`, `read_clock`).
+    # `measure/BUILD.bazel` and `measure/entries.bzl` (`measure/provider.py`'s `timed`).
     timed = None
-    read_clock = None
 
     # THE DIFF SIDES (`tests/oracle/sides.py`) are executors a `diff_side` names by `module:function` string
     # (`measure/entries.bzl`'s SURFACES), called by the side's program and never by name in code.
@@ -114,7 +113,6 @@ _referenced = (
     _.pytest_terminal_summary,  # ruff B018: a bare attribute is "useless"
     _.MARGINS_FILE,
     _.timed,
-    _.read_clock,
     _.forward,
     _.poison_torch_memory,
     _.union_table,

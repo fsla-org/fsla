@@ -218,18 +218,38 @@ def test_carry_timing_boundaries(monkeypatch, arm):
     assert bool(buffers[0][0].any()) == (arm == "carry_op")
 
 
+@pytest.mark.parametrize("arm", ["carry_plan", "carry", "carry_op"])
+def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch, arm):
+    """Exercise the installed Timed interface without creating a CUDA stopwatch or running a launch."""
+    from dataclasses import replace
+
+    import torch
+
+    launch = subjects.Launch(call=lambda: None, reset=lambda: None, outside_allocator=lambda: 0)
+    monkeypatch.setitem(SUBJECTS, arm, replace(SUBJECTS[arm], build=lambda _fixture: launch))
+    monkeypatch.setattr("fsla.ops._ext.extension", lambda: SimpleNamespace(csrc_build_stamp=lambda: 42))
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: SimpleNamespace(major=10, minor=0))
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _device: "B200")
+    timed = provider.timed(by_name("carry-alt-k4-256x256-T65536-s6276"), {"arm": arm})
+    assert timed.launch is launch.call
+    assert timed.reset is launch.reset
+    assert timed.outside_allocator is launch.outside_allocator
+    assert timed.built["subject"] == arm
+
+
 @pytest.mark.cuda
 @pytest.mark.parametrize(("arm", "kernel"), [("carry_plan", "carry_plan_kernel"), ("carry", "carry_kernel")])
 def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     """Each kernel session must contain exactly its own CUDA launch inside the measured window."""
     import torch
     from fsla_devtools.cells import build, central
+    from fsla_devtools.timing.stopwatch import stopwatch
 
     #: the bundle's checks of the binary (its generated arm tables, its build record) are the timing bundle's, not this test's
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": arm})
-    assert timed.instrument == "cuda_events+activity"
+    call, _instrument = stopwatch(timed.launch)
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
 
@@ -238,7 +258,7 @@ def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     torch.cuda.empty_cache()
     times = []
     for _ in range(100):
-        times.append(timed.call())
+        times.append(call())
         if timed.reset is not None:
             timed.reset()
     torch.cuda.synchronize()

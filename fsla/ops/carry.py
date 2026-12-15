@@ -23,7 +23,7 @@ import torch
 from fsla.ops._ext import call_passes, extension
 from fsla.ops.carry_plan import plan_carry, plan_workspace, present_masks
 
-__all__ = ["carry", "sm_clock_ghz"]
+__all__ = ["carry"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
@@ -81,10 +81,3 @@ def bind_carry(routes, values, masks, density, descriptor, num, den, state_in, s
             launch()
 
     return run
-
-
-def sm_clock_ghz() -> float | None:
-    """The SM's effective clock under load, read off the device beside a measurement; None from a binary without the
-    probe."""
-    fn = getattr(extension(), "sm_clock_ghz", None)
-    return None if fn is None else float(fn())

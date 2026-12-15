@@ -50,7 +50,7 @@ def test_the_tree_lists_every_family_and_its_kernels():
     assert set(by_family) == {"common", *families}
     for family in families:
         assert f"{family}_kernel" in by_family[family]
-    assert {"csrc_stamp_kernel", "sm_clock_kernel"} <= by_family["common"]
+    assert "csrc_stamp_kernel" in by_family["common"]
 
 
 def test_every_kernel_is_compiled_by_a_unit():

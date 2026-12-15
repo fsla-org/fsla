@@ -33,6 +33,7 @@ _BENCH_DATA = [
     "//fsla:init",
     "//fsla:interface",
     "//fsla:layer",
+    "//hardware:registry",
     "//:pyproject.toml",
     "//measure:__init__.py",
     "//measure:cells/__init__.py",
@@ -54,7 +55,7 @@ cpu_test(
 device_test(
     name = "test_bench_provider_device",
     file = "test_bench_provider",
-    data = _BENCH_DATA + ["//:library", "//hardware:registry", "@warpline//:facts_files"],
+    data = _BENCH_DATA + ["//:library", "@warpline//:facts_files"],
     timeout = "short",
 )
 
