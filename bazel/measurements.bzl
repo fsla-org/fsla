@@ -134,6 +134,7 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
             name = session + ".counters",
             visibility = visibility,
             entry = entry,
+            arch = "sm_%s" % BUILT_ARCHS[0],
             identity = identity,
             launch = 0,
             library = LIBRARY,
@@ -203,7 +204,7 @@ kernel_inspect = macro(
     timeline). One box serves the three (their affinity key). Beside them, and no part of the overlap, `inspect.counters`: the unstamped
     arm's per-instruction counters grouped into the kernel's regions (the `//: @region NAME` markers in its sources, which warpline finds
     from the binary's line info: no regions file) and priced at the card (`CARD`), a few reps: the instruction stream the kernel's
-    `:floor` judges its time against (`kernel_floor`, bazel/floor.bzl). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's):
+    `:floor` judges its time against (`kernel_floor`, bazel/floor.bzl). ONE LIBRARY SERVES THEM ALL, the tree's own (`//:library`, the timing bundle's), the counters' line listing reading the image of the architecture it is built for (`BUILT_ARCHS`):
     a stamped session's entry asks for its arm by its call's descriptor (`params["stamp_level"]`, the stamp level an internal descriptor
     states: docs/specs/measurement/stamps.md), never for another binary.""",
     implementation = _kernel_inspect_impl,
