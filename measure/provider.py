@@ -21,8 +21,8 @@ cannot catch a stale binary), and refuses the arm by name when it does not. That
 the entry's bundle is the session's check (the bundle's `binds`).
 
 A built arm is a `fsla_devtools.timing.Timed`: its launch is the subject's, which devtools' stopwatch times (the session
-program builds the timed call from it; an arm never times itself); its reset is the launch's (a carried state restored, a decode
-plane zeroed again), run untimed between two calls and never before the first, restoring only what a call changed.
+program builds the timed call from it; an arm never times itself); its reset is the launch's (a carried state restored, a
+decode plane zeroed again), run untimed between two calls and never before the first, restoring only what a call changed.
 What an arm reports is the cell's facts beside the binary's: the family stamp, the device, torch, the assembler, and
 the SM clock read when the arm was built (docs/guides/measurement.md).
 """
