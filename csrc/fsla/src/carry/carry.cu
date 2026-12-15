@@ -17,7 +17,6 @@
 #include "carry/blackwell/launch.cuh"
 #include "carry_selection.inc"
 #include "common/arm_switch.cuh"
-#include "common/tensor_map.cuh"
 #include "plan/prefill_arms.h"
 
 namespace fsla::carry {
@@ -39,8 +38,6 @@ void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cud
                   "carry grid exceeds the device X dimension");
   arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    operands.value_map = gather_map<Row::values[1]>(
-        args.values, args.channels, static_cast<std::int64_t>(args.heads) * args.tokens);
     const auto status =
         blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
             operands, blocks, stream);
@@ -111,7 +108,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
           "carry values");
   const auto rows = writers * call.tokens;
   STD_TORCH_CHECK(rows <= std::numeric_limits<int>::max(),
-                  "carry value row exceeds tensor coordinates");
+                  "carry value row exceeds the index range");
   const I64 pages = (I64{1} << call.total_bits) / state_page::kLeaves;
   const state_page::Geometry layout{(static_cast<unsigned>(call.channels) + 31) & ~31u};
   if (state_in)

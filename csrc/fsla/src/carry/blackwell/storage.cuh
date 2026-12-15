@@ -24,6 +24,38 @@ struct Stream {
   int tokens, routes, scales, values;
 };
 
+//: A lane copies one 16-byte line per strip. A vector of row indices serves every strip.
+template <int Share>
+struct ValueLayout {
+  static constexpr unsigned kLines = Share / 8;
+  static constexpr unsigned kRows = ops::kBallotLanes / kLines;
+  static constexpr unsigned kCopies = plan::CarryLayout::kUnit / kRows;
+  static_assert(kCopies == 2 || kCopies == 4);
+
+  __host__ __device__ static constexpr unsigned index(unsigned position) {
+    return (position % kRows) * kCopies + position / kRows;
+  }
+
+  __host__ __device__ static constexpr unsigned first(unsigned lane) {
+    return lane / kLines * kCopies;
+  }
+
+  __host__ __device__ static constexpr unsigned column(unsigned slice, unsigned lane) {
+    return slice * Share + (lane % kLines) * 8;
+  }
+
+  //: Row numbers fit below the sign bit. A padded row or missing channel clears its line.
+  __host__ __device__ static constexpr unsigned limit(unsigned column, unsigned channels) {
+    return column < channels ? (1u << 31) : 0u;
+  }
+
+  __host__ __device__ static constexpr unsigned line(unsigned lane, unsigned copy) {
+    const auto first = lane ^ ((lane >> 3) & (kLines - 1));
+    const auto strip = copy * ops::kBallotLanes;
+    return (first ^ ((strip >> 3) & (kLines - 1))) + strip;
+  }
+};
+
 template <int Share>
 struct Tensor {
   static constexpr int kN = Share + plan::CarryLayout::kDen;

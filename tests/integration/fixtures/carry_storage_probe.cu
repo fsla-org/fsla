@@ -363,6 +363,56 @@ bool bank_turns() {
   return true;
 }
 
+//: Write compact indices, load a vector per row group, and decode the tensor descriptor independently.
+template <int Share>
+bool value_lines() {
+  using V = bw::ValueLayout<Share>;
+  constexpr unsigned lines = Share / 8;
+  constexpr unsigned per_unit = 16 * lines;
+  constexpr unsigned capacity = 23;
+  for (unsigned start : {0u, capacity - 1}) {
+    for (unsigned count = 1; count <= 64; ++count) {
+      unsigned ids[capacity * 16]{};
+      const unsigned units = (count + 15) / 16;
+      for (unsigned t = 0; t < units * 16; ++t) {
+        const unsigned unit = (start + t / 16) % capacity;
+        const unsigned pos = V::index(t % 16);
+        if (pos >= 16 || ids[unit * 16 + pos]) return false;
+        ids[unit * 16 + pos] = t < count ? 17 + t * 3 : ~0u;
+      }
+      for (unsigned channels = 8; channels <= 3 * Share; channels += 8) {
+        for (unsigned slice = 0; slice * Share < channels; ++slice) {
+          for (unsigned u = 0; u < units; ++u) {
+            const auto unit = (start + u) % capacity;
+            unsigned seen[per_unit]{};
+            for (unsigned lane = 0; lane < 32; ++lane) {
+              const unsigned first = V::first(lane);
+              if (first % V::kCopies || first + V::kCopies > 16) return false;
+              const unsigned column = V::column(slice, lane);
+              const auto limit = V::limit(column, channels);
+              if ((0x7ffffffeu < limit) != (column < channels)) return false;
+              for (unsigned i = 0; i < V::kCopies; ++i) {
+                const unsigned pos = V::line(lane, i);
+                if (pos >= per_unit || ++seen[pos] != 1) return false;
+                const unsigned row = pos / lines;
+                const unsigned octet = (pos % lines) ^ ((row * Share * 2 / 128) % lines);
+                if (column != slice * Share + octet * 8) return false;
+                const unsigned t = u * 16 + row;
+                const auto id = ids[unit * 16 + first + i];
+                if (id != (t < count ? 17 + t * 3 : ~0u)) return false;
+                if ((id < limit) != (t < count && column + 8 <= channels)) return false;
+              }
+            }
+            for (unsigned hits : seen)
+              if (hits != 1) return false;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
 bool value_rows() {
   for (unsigned heads : {1u, 2u, 3u, 7u, 16u, 39u, 64u, 257u, 65535u}) {
     const bw::BatchStride stride{heads, ~0u / heads};
@@ -604,6 +654,7 @@ int main(int argc, char** argv) {
   if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
       || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())
     return 4;
+  if (!value_lines<32>() || !value_lines<64>()) return 9;
   if (!check<32>()) return 1;
   if (!check<64>()) return 2;
   std::puts("verified both shares");

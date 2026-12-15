@@ -12,6 +12,7 @@ namespace fsla::carry::blackwell {
 template <class Bt, int Depth, int Share, int Window, bool Read>
 struct Gather {
   using S = Storage<Bt, Depth, Share>;
+  using V = ValueLayout<Share>;
   const Listing<Depth, Window, Read>& list;
   Stream planes;
   unsigned first_row;
@@ -19,21 +20,40 @@ struct Gather {
   int lines, capacity;
 
   //: @region values
-  __device__ void values(int unit, int row, int count, ops::SmemAddr completion) const {
-    const int lane = list.lane;
-    const int start = (lane & 7) * 4;
-    const int4 rows{ops::lane_broadcast(row, start), ops::lane_broadcast(row, start + 1),
-                    ops::lane_broadcast(row, start + 2), ops::lane_broadcast(row, start + 3)};
-    int at = unit + lane / 4;
-    if (at >= capacity) at -= capacity;
-    const auto dst = S::payload(planes.values + at * S::kValueBytes + (lane % 4) * 4 * Share * 2);
-    ops::gather_rows(dst, &list.args.value_map, list.box.slice * Share, rows, completion,
-                     lane < 8 && lane / 4 * S::kUnit < count);
+  __device__ void values(unsigned unit, unsigned units) const {
+    const auto& args = list.args;
+    const unsigned lane = list.lane;
+    const unsigned column = V::column(list.box.slice, lane);
+    const unsigned limit = V::limit(column, args.channels);
+    const auto ids = S::payload(planes.tokens + V::first(lane) * 4);
+    const auto base = reinterpret_cast<std::uintptr_t>(args.values) + column * 2;
+    const unsigned pitch = args.channels * 2u;
+    const auto dst = S::payload(planes.values);
+#pragma unroll 1
+    do {
+      const auto index = ids + unit * S::kUnit * 4;
+      const auto at = dst + unit * S::kValueBytes;
+      const auto rows = [&] {
+        if constexpr (V::kCopies == 4)
+          return ops::load_shared_v4(index);
+        else {
+          const auto pair = ops::load_shared_u64(index);
+          return uint4{pair.x, pair.y, 0, 0};
+        }
+      }();
+      const unsigned row[]{rows.x, rows.y, rows.z, rows.w};
+      static_for<V::kCopies>([&](auto i) {
+        const auto swizzled = V::line(lane, i);
+        const auto src = base + std::uint64_t{row[i]} * pitch;
+        const bool live = row[i] < limit;
+        ops::stage_run_if<16>(at + swizzled * 16, reinterpret_cast<const void*>(src), live);
+      });
+      if (++unit == capacity) unit = 0;
+    } while (ops::lane_any(--units != 0));
   }
 
   //: @region routing
-  __device__ void stage(int window, Digits digits, int unit, unsigned entry, int count,
-                        ops::SmemAddr ready) const {
+  __device__ void stage(int window, Digits digits, int unit, unsigned entry, int count) const {
     const auto& args = list.args;
     const int lane = list.lane;
     const bool live = lane < count;
@@ -71,8 +91,10 @@ struct Gather {
       }
     });
     if constexpr (!Read) {
-      const int row = live ? static_cast<int>(first_row + token * args.batch.heads) : -1;
-      values(unit, row, count, ready);
+      const unsigned row = live ? first_row + token * args.batch.heads : ~0u;
+      const auto pos = V::index(within);
+      const auto address = S::payload(planes.tokens + (at * S::kUnit + pos) * 4);
+      ops::store_shared_u32_if(address, row, reserved);
     }
   }
 };

@@ -198,17 +198,23 @@ tail concurrently with a write to it, and assign disjoint exponent bytes to diff
 
 ### Gathered values
 
-The value tensor map has the true d channels as its contiguous dimension. Use per-token row indices that retain
-the correct batch and write head. Four gather4 requests cover 16 full rows. Use MN-major B with a 128-byte
-swizzle at share 64 or 64-byte swizzle at share 32, both with 16-byte atomicity. In 16-byte lines the stride
-to the second eight rows is S. Set the leading displacement relative to the base of each 16-row value tile to reach one
-constant 16 × S BF16 ones tile, shared by all folds. Its start follows both value arrays. The absolute mode
-of this descriptor is unavailable on SM100. The four gathers must preserve the swizzle phase across destinations.
+For a share S, a value row contains L = S/8 lines of 16 bytes each. The warp copies 32 lines
+per strip, covering R = 32/L rows. One unit holds 16 rows and needs C = 16/R strips. Store the
+global row number for position t at word (t mod R) × C + floor(t/R) of the unit's token plane.
+Fill unused positions with all bits set. Every live row number fits in 31 bits.
 
-Every issued transfer contributes its actual completion bytes. Omitted copies cannot leave stale values in a
-consumed tail. Use the tensor map's zero fill for out-of-range pieces and zero coefficients on padded K positions.
-Test a partial channel slice next to a nonzero head, a partial quartet of writers, the second swizzle period
-and the final unit before wrap. Verify the mass and every output channel against labeled operands.
+Each group of L lanes loads its C consecutive indices in one vector. For lane l and strip i, read
+eight channels at slice × S + 8 × (l mod L) from the indexed row using the caller's full channel
+stride. The valid row limit is 2³¹ for a live channel octet and zero otherwise. A failed unsigned
+comparison zero-fills the full 16-byte destination line, including channel tails and missing rows.
+
+For logical line x = l + 32i, write line x XOR (floor(x/8) mod L). This is the MN-major B swizzle
+with 16-byte atomicity, 128 bytes wide for S = 64 and 64 bytes wide for S = 32. Each warp strip
+covers four disjoint groups of eight lines. The stride to the second eight rows is S lines.
+The relative leading displacement reaches the common tile of ones after the value arrays.
+
+Check both swizzle periods, every partial unit and the first unit after ring wrap. Decode
+destinations with the descriptor's row and octet formula independently of the copy order.
 
 ### Ring sizing
 
@@ -277,7 +283,7 @@ flight across the load-to-use distance. A wait at the point of issue defeats tha
 
 | Group | Values live together | Initial instruction and register accounting |
 | --- | --- | --- |
-| Supply and issuer | List prefix, gather coordinates, slot cursors or the two stream descriptors and phases | Four indices per gather. A full 16-writer unit takes four gathers. Budget each routing plane separately. One MMA per physical step and one completion commit per release point. |
+| Supply and issuer | List prefix, value row indices, slot cursors or the two stream descriptors and phases | One vector of indices and four or two 16-byte copies per lane per unit. Budget each routing plane separately. One MMA per physical step and one completion commit per release point. |
 | Fold | Two fragments or a publication stripe | Two loaded byte words and four expanded words per fragment, plus factors. Publishing two stripes holds eight FP32 words and up to four packed words per thread. Budget state encoding as a separate peak. |
 | Reader | Two fragments, reusable byte vectors and factors | Four pair multiplies per thread per active 16 × 16 fragment. Each 64 × 16 operand takes one MMA even when fewer than four fragments are live. |
 | Drain | Output addresses and two extraction stripes | Four FP32 words per thread per 16 × 8 stripe. The full 64-channel group contributes 32 pair adds per live reader and one scalar mass add on slice zero. |
@@ -302,8 +308,10 @@ on the ready barrier. On reuse the producer waits for the previous generation on
 first turn has no previous user. Keep each sequence in one register. Never derive a bank generation from a
 window number. The number of batches can vary between windows.
 
-A supplier signals the header, routing and (for writers) values independently. Each header takes three
-ready arrivals for writers and two for readers, and a release from the issuer for writes or each extraction warp for reads.
+A supplier signals the header once after a warp rendezvous. Each lane signals routing on copy
+completion and, for a writer, signals values separately after its value copies. An empty header
+uses ordinary arrivals with the same counts. The issuer releases a writer header. Each extraction
+warp contributes one release for a reader header.
 Each participating expansion warp posts one arrival for the entire burst, including ranks without live rows.
 For M = 64, a live rank stores one or two fragments, waits for the stores together and fences once. For M = 128
 the same wait covers both halves. Disabled fold destinations and reader stripes outside the listed count
@@ -387,8 +395,8 @@ The last four words describe the ranks. The low ten bits give the tile row, the
 next six the starting unit and the third byte the live count. Copy the high byte of the origin to
 every rank, including inactive ones. Each rank loads only its own word. A final frame with payload
 completes every K step and slab before the issuer advances to the next window.
-An unused stripe has zero count. Only the reader writes indices into the token plane. Writer indices
-feed the gather from registers.
+An unused stripe has zero count. The reader token plane holds window-relative indices and reader
+numbers. The writer token plane holds global value row numbers until the supply warp loads them.
 
 For the issuer, budget one readiness decision per pair, one command per distinct B operand and
 one release after the final command. Each live rank holds two routing fragments and their factors.
@@ -398,14 +406,12 @@ map survive to extraction.
 
 ### Staging a listed batch
 
-Use one payload unit per 16 list positions. For each 32 positions the warp holds one token ID per
-lane and forms four value-row indices per issuing lane by shuffle. Gather four rows for each live
-quartet, using out-of-bounds row indices to zero-fill unused positions. One writer unit moves
-16 × S × 2 bytes, counted once on the values barrier. The zero-count end header advances that
-barrier without posting a transfer. Each writer token contributes D scale words. Stage all scale planes
-first, then the routing digits, then issue the value gathers. Each scale plane has 16 entries
-within a unit at the same unit cursor as the routing digits. The list index holds the
-reader number above the window-relative token bits, so one unit can cover several readers.
+Use one unit per 16 list positions. Each writer token contributes D scale words. Stage the scales
+in planes of 16 entries each and copy the routing digits. Synchronize the supplier warp after storing
+the row indices. At publication post routing completion before issuing the value copies so expansion
+can begin while values are in flight. Copy all reserved writer units in order from the frame's ring
+cursor, wrapping between units. Each copy completion arrival covers the lane's preceding asynchronous
+copies, so a later frame can also depend on older outstanding transfers.
 
 For every supplied routing line, lane t copies the aligned 16-byte digit run for token t. Store the
 lines plane-major within a unit. Each axis contributes one run through extent 16,

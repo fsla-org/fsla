@@ -169,19 +169,6 @@ __device__ __forceinline__ void stage_box_2d(SmemAddr dst, const void* map, int 
       : "memory");
 }
 
-//: A tensor-map row from each of four gather coordinates.
-__device__ __forceinline__ void gather_rows(SmemAddr dst, const void* map, int column, int4 rows,
-                                            SmemAddr bar, bool live) {
-  asm volatile(
-      "{ .reg .pred p; setp.ne.b32 p, %8, 0; "
-      "@p cp.async.bulk.tensor.2d.tile::gather4.shared::cluster.global.mbarrier::complete_tx::bytes "
-      "[%0], [%1, {%2, %3, %4, %5, %6}], [%7]; }"
-      :
-      : "r"(dst), "l"(map), "r"(column), "r"(rows.x), "r"(rows.y), "r"(rows.z), "r"(rows.w),
-        "r"(bar), "r"(static_cast<int>(live))
-      : "memory");
-}
-
 __device__ __forceinline__ void stage_box_3d(SmemAddr dst, const void* map, int c0, int c1, int c2,
                                              SmemAddr bar) {
   asm volatile(

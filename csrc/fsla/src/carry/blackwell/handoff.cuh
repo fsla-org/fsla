@@ -116,7 +116,7 @@ __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, in
     auto& slot = slots[thread];
     ops::mbar_init(ops::smem_addr(&slot.header_ready), 1);
     ops::mbar_init(ops::smem_addr(&slot.routing_ready), ops::kBallotLanes);
-    ops::mbar_init(ops::smem_addr(&slot.values_ready), 1);
+    ops::mbar_init(ops::smem_addr(&slot.values_ready), ops::kBallotLanes);
     const int consumers = thread >= kReader * plan::CarryLayout::kHeaders ? kGroupWarps : 1;
     ops::mbar_init(ops::smem_addr(&slot.released), consumers);
   }

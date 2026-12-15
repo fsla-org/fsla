@@ -3,11 +3,9 @@
 #pragma once
 
 #include <cuda.h>
-#include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
 #include <cstdint>
-#include <limits>
 
 #include "common/torch_seam.cuh"
 
@@ -30,29 +28,6 @@ inline TensorMapEncode tensor_map_encoder() {
     return reinterpret_cast<TensorMapEncode>(fn);
   }();
   return kEncode;
-}
-
-//: A gather takes four independent one-row boxes, zero-filling out-of-bounds coordinates.
-template <int Columns>
-inline CUtensorMap gather_map(const void* base, int channels, std::int64_t rows) {
-  STD_TORCH_CHECK(rows > 0 && rows <= std::numeric_limits<int>::max(),
-                  "gather row count exceeds the signed tensor coordinate range");
-  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(channels), static_cast<cuuint64_t>(rows)};
-  const cuuint64_t strides[1] = {dims[0] * sizeof(__nv_bfloat16)};
-  const cuuint32_t boxes[2] = {static_cast<cuuint32_t>(Columns), 1};
-  const cuuint32_t steps[2] = {1, 1};
-  constexpr int kWideBytes = 128;
-  constexpr auto swizzle = Columns * sizeof(__nv_bfloat16) == kWideBytes
-                               ? CU_TENSOR_MAP_SWIZZLE_128B
-                               : CU_TENSOR_MAP_SWIZZLE_64B;
-  CUtensorMap map{};
-  const auto result =
-      tensor_map_encoder()(&map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, const_cast<void*>(base), dims,
-                           strides, boxes, steps, CU_TENSOR_MAP_INTERLEAVE_NONE, swizzle,
-                           CU_TENSOR_MAP_L2_PROMOTION_L2_128B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-  STD_TORCH_CHECK(result == CUDA_SUCCESS, "carry value tensor map refused, CUDA error ",
-                  static_cast<int>(result));
-  return map;
 }
 
 //: A 3-D MAP of the tensor at `base`, dims `{d0, d1, d2}` (d0 fastest) of `element` bytes each, in boxes `{b0, b1, 1}`, past every

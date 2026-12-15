@@ -30,6 +30,10 @@ struct Supply {
     return unit < static_cast<unsigned>(capacity) ? unit : unit - capacity;
   }
 
+  __device__ Gather<Bt, Depth, Share, Window, Read> gather() const {
+    return {list, planes, first_row, first_tile, lines, capacity};
+  }
+
   //: @region supply_header
   template <bool Empty>
   __device__ void publish(int window, bool last) {
@@ -49,12 +53,12 @@ struct Supply {
     else
       ops::mbar_arrive_landed(ops::smem_addr(&record.routing_ready));
     if constexpr (!Read) {
-      if (lane == 0) {
-        const auto values = ops::smem_addr(&record.values_ready);
-        if constexpr (Empty)
-          ops::mbar_arrive(values);
-        else
-          ops::mbar_expect_bytes(values, ops::ByteCount{frame.units * S::kValueBytes});
+      const auto values = ops::smem_addr(&record.values_ready);
+      if constexpr (Empty) {
+        ops::mbar_arrive(values);
+      } else {
+        gather().values(queue.cursor, frame.units);
+        ops::mbar_arrive_landed(values);
       }
     }
     queue.post(frame.units, capacity);
@@ -68,10 +72,7 @@ struct Supply {
       const auto dst = S::payload(planes.tokens + (at * S::kUnit + lane % S::kUnit) * 4);
       ops::store_shared_u32_if(dst, id, list.lane < live);
     }
-    const Gather<Bt, Depth, Share, Window, Read> copy{list,       planes, first_row,
-                                                      first_tile, lines,  capacity};
-    const auto& record = slots[queue.producer.index()];
-    copy.stage(ticket.window, digits, unit, id, live, ops::smem_addr(&record.values_ready));
+    gather().stage(ticket.window, digits, unit, id, live);
   }
 
   //: Reserve the whole prefix before any transfer. No later reservation is needed for a release.
