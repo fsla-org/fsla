@@ -480,6 +480,12 @@ cpu_test(
 )
 
 cpu_test(
+    name = "test_side_bundle_imports",
+    data = ["//measure:side_code"],
+    repos = HOST_TOOLCHAIN,
+)
+
+cpu_test(
     name = "test_units_list",
     data = [
         "//:pyproject.toml",

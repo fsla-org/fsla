@@ -76,6 +76,17 @@ timing_bundle(
     ],
 )
 
+#: THE SIDES' CODE: the bundle's code and the oracle's sides with what they import (`tests/oracle/`), read whole by the test
+#: that the sides import nothing it omits (`tests/integration/test_side_bundle_imports.py`)
+filegroup(
+    name = "side_code",
+    srcs = [
+        ":bundle_code",
+        "//tests:oracle_sides",
+    ],
+    visibility = ["//tests/integration:__pkg__"],
+)
+
 #: THE SIDES' BUNDLE: the same, and the oracle's sides with what they import (`tests/oracle/`); a side proves `fsla` is
 #: the bundle's
 timing_bundle(
@@ -83,9 +94,8 @@ timing_bundle(
     visibility = ["//:__subpackages__"],
     binds = ["fsla"],
     data = [
-        ":bundle_code",
+        ":side_code",
         "//:library",
-        "//tests:oracle_sides",
     ],
 )
 
