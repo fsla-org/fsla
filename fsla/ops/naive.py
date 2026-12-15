@@ -136,8 +136,9 @@ def naive_fsla(
     clock still.
 
     The oracle reads the rows alone. The number of terms is the ratio of the read
-    and write plane counts. Masks and density guide the prefill schedule and have
-    no role in the recurrence or its gradients (docs/specs/interface/masks.md).
+    and write plane counts, and the topology's `read_terms` must equal it (a mismatch is refused). Masks and
+    density guide the prefill schedule and have no role in the recurrence or its gradients
+    (docs/specs/interface/masks.md).
 
     Returns ``(y, final_state)`` with ``y: [B,T,H_w,d_v]`` and, if
     ``output_final_state``, ``final_state: [B,H_w,N,d_v+1]`` (the last column
