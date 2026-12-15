@@ -43,10 +43,15 @@ call's prefill descriptor ([descriptors](../interface/descriptors.md)); the dept
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
-let E be the larger of the intra and [carry](carry.md#oracle-rule) magnitude bounds for the two disjoint terms.
-`PREFILL_READOUT` allows `E / (1 - E)` of `(M + |y| den) / (den + eps)`, where M is the numerator's operand magnitude.
-`PREFILL_STATE` uses the carry exit bound including two s24 quanta. The chained call's readout adds the entry state's store rounding read through
-each reader's leaf weights. The device run's margins (`--oracle-margins`) record the worst error each allows.
+Let E be the larger of the intra and [carry](carry.md#oracle-rule) magnitude bounds for the disjoint sums.
+For G terms, the products and fp32 additions contribute `gamma = G u / (1 - G u)` with u = 2^-24.
+Both joint sums have magnitude error bounded by `delta_G = E + gamma (1 + E)`.
+The readout divides once by joint mass plus epsilon. With `A = (M + |y| den) / (den + eps)`,
+M the sum on absolute operands and den the joint mass, the quotient contributes at most
+`delta_G / (1 - delta_G) A`. Finish rounding contributes `beta = 2^-8 + 2^-21` of the computed quotient.
+Thus `PREFILL_READOUT` allows `(1+beta) delta_G / (1-delta_G) A + beta |y|`, including cold reads.
+An incoming numerator allowance U adds `(1+beta) U / ((1-delta_G)(den + eps))`.
+`PREFILL_STATE` uses the carry exit bound including two s24 quanta.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,
 `csrc/fsla/src/readout/`): from the planes and each token's read scales, `y = num / (den + eps / r)` in fp32, written bf16

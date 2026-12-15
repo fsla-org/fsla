@@ -110,9 +110,11 @@ STORED_ROUTE = Rule(
 #: measured; the device run's margins (`--oracle-margins`, read with `fsla_devtools.compare.frontier_rtols`) are owed and
 #: tighten them. A stored fp32 scale within 1e-3 of the exact solve's row max (relative to the slot; the 1e-30 floor is the
 #: assert's own).
-PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=1e-3),))
+PRODUCE_SCALE_RTOL = 1e-3
+PRODUCE_SCALE = Rule("produce scale", clauses=(Clause(atol=1e-30, rtol=PRODUCE_SCALE_RTOL),))
 #: A u8 digit within one of ``rint(255 level / max)`` (a digit is an integer, so one digit is an absolute clause).
-PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=1.0),))
+PRODUCE_DIGIT_ATOL = 1.0
+PRODUCE_DIGIT = Rule("produce digit", clauses=(Clause(atol=PRODUCE_DIGIT_ATOL),))
 #: The value plane within a bf16 step of the composition's: ``2^-7`` of the slot, over the plane's own ``2^-7`` of its largest.
 PRODUCE_VALUES = Rule("produce values", clauses=(),
                       derive=lambda reference, cell: (Clause(atol=2.0 ** -7 * float(reference.abs().max()), rtol=2.0 ** -7),))
@@ -123,6 +125,25 @@ PRODUCE_LO_LEVELS = Rule(
     clauses=(),
     derive=lambda reference, cell: (
         Clause(atol=torch.where(reference == 0, 0.0, 1e-3 * reference.abs().amax(-1, keepdim=True))),
+    ),
+)
+#: THE QUANTIZATION ITSELF: each level-side's u8 rows as every kernel and the oracle read them (``digit / 255 x scale`` in
+#: fp32, `fsla.routing.quant.ScaledBlock.dequantized`) against the fp64 floating level the producer quantizes, DERIVED from
+#: the two clauses above, not measured. The composition's digit is ``rint`` of the fp32 ``255 level / max``, four fp32
+#: roundings from the exact ratio (``1020 2^-24`` of a digit); the launch's digit is within `PRODUCE_DIGIT_ATOL` of it and its
+#: scale within `PRODUCE_SCALE_RTOL` of the fp32 max (itself within ``2^-24`` of the max), and the dequantization rounds
+#: twice. So a level is off by at most ``(PRODUCE_DIGIT_ATOL + 1/2) (1 + PRODUCE_SCALE_RTOL) / 255 + PRODUCE_SCALE_RTOL``
+#: and the roundings' ``7 2^-24`` (held at ``2^-21``) of ITS ROW's largest (the reference's last axis), ``0.006889`` of it: a
+#: level below ``1 / 510`` of its row's largest rounds to digit 0 and reads as an exact zero inside that bound. An exact
+#: zero reads exactly zero (the rows' law, docs/specs/interface/operands.md), so a slot whose level is zero has no
+#: allowance. The floating levels to the rows are held here; the rows to every output by each kernel's rule on the
+#: dequantized operands.
+PRODUCE_LEVELS_SHARE = (PRODUCE_DIGIT_ATOL + 0.5) * (1.0 + PRODUCE_SCALE_RTOL) / 255.0 + PRODUCE_SCALE_RTOL + 2.0 ** -21
+PRODUCE_LEVELS = Rule(
+    "produce levels",
+    clauses=(),
+    derive=lambda reference, cell: (
+        Clause(atol=torch.where(reference == 0, 0.0, PRODUCE_LEVELS_SHARE * reference.abs().amax(-1, keepdim=True))),
     ),
 )
 #: The gain plane, the exact softplus of the gain's logit, within 1e-3 over a 1e-6 floor.
@@ -168,12 +189,31 @@ CARRY_MAGNITUDE = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * _CARRY_STEP ** (2 
 PREFILL_MAGNITUDE = max(INTRA_MAGNITUDE, CARRY_MAGNITUDE)
 PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
 
+#: The readout's own share of its quotient: its last fp32 operations' `2^-21` and `y`'s bf16 rounding.
+PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
+#: The readers a slot of `y` joins: one, `y` is a read head's (docs/specs/interface/op.md#bf16-output).
+READOUT_READERS = 1
+
+
+def readout_share(readers: int) -> float:
+    """`delta_G`: the joint numerator's and mass's share of their magnitudes over ``readers`` readers, each reader's
+    planes' `PREFILL_MAGNITUDE` and the readers' products and fp32 sum."""
+    gamma = readers * 2.0 ** -24 / (1.0 - readers * 2.0 ** -24)
+    return PREFILL_MAGNITUDE + gamma * (1.0 + PREFILL_MAGNITUDE)
+
 
 def _derive_prefill_readout(reference, cell):
-    """The readout's derived class: `PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE)` of each slot's `(M + |y| den) / (den +
-    eps)`, the cell's ``magnitudes``."""
+    """The readout's derived class: `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G)` of each slot's `(M + |y| den) /
+    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(READOUT_READERS)`) and `PREFILL_READOUT_ROUNDING` of the
+    oracle's `|y|`, with the cell's ``upstream_atol`` (added once by the rule's form) carried through the quotient and the
+    rounding."""
     assert cell.magnitudes is not None, "the prefill readout's rule reads the readout's magnitudes from its cell"
-    return (Clause(atol=PREFILL_MAGNITUDE / (1.0 - PREFILL_MAGNITUDE) * cell.magnitudes.double()),)
+    share = readout_share(READOUT_READERS)
+    quotient = (1.0 + PREFILL_READOUT_ROUNDING) / (1.0 - share)
+    y = reference.double().abs()
+    upstream = torch.as_tensor(cell.upstream_atol, dtype=torch.float64, device=y.device)
+    return (Clause(atol=quotient * share * cell.magnitudes.double().to(y.device)
+                   + PREFILL_READOUT_ROUNDING * y + (quotient - 1.0) * upstream),)
 
 
 def _derive_prefill_state(reference, cell):
@@ -221,6 +261,7 @@ RULES = (
     PRODUCE_DIGIT,
     PRODUCE_VALUES,
     PRODUCE_LO_LEVELS,
+    PRODUCE_LEVELS,
     PRODUCE_GAIN,
     INTRA_NUM,
     INTRA_DEN,

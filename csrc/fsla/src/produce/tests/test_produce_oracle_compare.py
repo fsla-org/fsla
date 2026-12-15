@@ -26,10 +26,10 @@ CELLS = {
 }
 
 
-def assert_planes_are_the_compositions(made, again, ref, v_ref) -> None:
-    """The pair's plane comparison: ``made``'s planes (its identities asserted with ``again``) against the composition's,
-    slot by slot under the pair's rules."""
-    got, want = planes(made, again), want_planes(ref, v_ref)
+def assert_planes_are_the_compositions(made, again, ref, v_ref, levels) -> None:
+    """The pair's plane comparison: ``made``'s planes (its identities asserted with ``again``) against the composition's
+    and the exact ``levels`` it quantizes, slot by slot under the pair's rules."""
+    got, want = planes(made, again), want_planes(ref, v_ref, levels)
     for slot in want:
         assert_slots_close(got[slot], want[slot], rule=SLOTS[slot], what=slot)
 
@@ -48,7 +48,7 @@ def test_the_oracle_comparison_runs_to_the_end_on_the_launchs_dtypes(name):
     with torch.no_grad():
         made, again = _host_made(layer, x), _host_made(layer, x)
     assert made.routes.write[0].scale.dtype is torch.float32 and made.values.dtype is torch.bfloat16
-    assert_planes_are_the_compositions(made, again, ref, v_ref)
+    assert_planes_are_the_compositions(made, again, ref, v_ref, call.levels)
 
 
 def _with_block(made: Produced, level: int, **fields) -> Produced:
@@ -73,7 +73,7 @@ def test_a_planted_error_fails_the_comparison():
     }
     for what, wrong in planted.items():
         try:
-            assert_planes_are_the_compositions(wrong, wrong, ref, v_ref)
+            assert_planes_are_the_compositions(wrong, wrong, ref, v_ref, call.levels)
         except AssertionError:
             continue
         pytest.fail(f"{what} off by a planted error passes the comparison")
