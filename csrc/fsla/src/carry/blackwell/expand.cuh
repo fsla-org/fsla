@@ -45,13 +45,6 @@ struct Fragment {
     });
     return result;
   }
-
-  __device__ float factor(ops::SmemAddr src, unsigned row, float unit) const {
-    static_for<Depth - 1>([&](auto j) {
-      unit *= static_cast<float>(ops::load_shared_u8(src + axis[j + 1].offset(row)));
-    });
-    return unit;
-  }
 };
 
 //: Take the immutable slot fields once before entering the K loop.
@@ -125,36 +118,63 @@ struct Expand {
             ops::mul_bf16x2(b.y, w)};
   }
 
-  struct Factors {
+  //: Hold both fragments' independent loads before multiplying any factors.
+  struct Inputs {
     uint2 words;
-    float scale;
+    float scales[Depth];
+    unsigned digits[Depth];
   };
 
-  //: @region coefficients
-  __device__ Factors stripe(const Batch& input, unsigned row, unsigned position) const {
-    unsigned at = input.start + position;
-    if (at >= input.capacity) at -= input.capacity;
-    const auto src = S::payload(input.routing + at * map.lines * 256 + (lane % 16) * 16);
-    const auto plane = src + map.axis[0].base + (row & map.axis[0].mask) * 16;
-    const auto words = Read ? ops::load_matrix_x2(plane) : ops::load_byte_matrix_transposed(plane);
+  __device__ float factor(const Inputs& input) const {
     float f = unit;
+    if constexpr (!Read) static_for<Depth>([&](auto i) { f *= input.scales[i]; });
+    static_for<Depth - 1>([&](auto i) { f *= static_cast<float>(input.digits[i]); });
+    return f;
+  }
+
+  struct Offsets {
+    unsigned matrix;
+    unsigned digit[Depth];
+  };
+
+  __device__ Offsets offsets(unsigned row) const {
+    Offsets at{};
+    at.matrix = map.axis[0].base + (row & map.axis[0].mask) * 16;
+    static_for<Depth - 1>([&](auto i) { at.digit[i] = map.axis[i + 1].offset(row); });
+    return at;
+  }
+
+  //: @region coefficients
+  __device__ Inputs stripe(const Batch& input, Offsets at, unsigned position, ops::SmemAddr routes,
+                           ops::SmemAddr scales) const {
+    unsigned index = input.start + position;
+    if (index >= input.capacity) index -= input.capacity;
+    const auto src = routes + index * map.lines * 256;
+    const auto plane = src + at.matrix;
+    Inputs raw{};
+    raw.words = Read ? ops::load_matrix_x2(plane) : ops::load_byte_matrix_transposed(plane);
     if constexpr (!Read) {
       constexpr int kScales = Depth <= 2 ? Depth : 4;
-      const auto scale = S::payload(input.scales + (at * kScales * 16 + lane % 16) * 4);
-      static_for<Depth>([&](auto i) { f *= ops::load_shared_f32(scale + i * 64); });
+      const auto scale = scales + index * kScales * 64;
+      static_for<Depth>([&](auto i) { raw.scales[i] = ops::load_shared_f32(scale + i * 64); });
     }
-    return {words, map.factor(src, row, f)};
+    static_for<Depth - 1>([&](auto i) { raw.digits[i] = ops::load_shared_u8(src + at.digit[i]); });
+    return raw;
   }
 
   __device__ void fill(const Batch& input, unsigned first, unsigned position, unsigned half,
                        unsigned step, bool pair) const {
     const auto address = start + (half << 20) + T::operand(step);
     const auto row = first + (Read ? 0 : 16 * rank);
-    const auto data = stripe(input, row, position);
-    Factors next{};
-    if (pair) next = stripe(input, row + (Read ? 16 : 0), Read ? 0 : position + 1);
-    ops::write_tensor_stripe(address, weights(data.words, data.scale));
-    if (pair) ops::write_tensor_stripe(address + T::operand(1), weights(next.words, next.scale));
+    const auto routes = S::payload(input.routing + (lane % 16) * 16);
+    const auto scales = S::payload(input.scales + (lane % 16) * 4);
+    const auto at = offsets(row);
+    Inputs next{};
+    if (pair)
+      next = stripe(input, Read ? offsets(row + 16) : at, Read ? 0 : position + 1, routes, scales);
+    const auto data = stripe(input, at, position, routes, scales);
+    ops::write_tensor_stripe(address, weights(data.words, factor(data)));
+    if (pair) ops::write_tensor_stripe(address + T::operand(1), weights(next.words, factor(next)));
   }
 };
 
