@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "a8a7cb0923116a63f2f8b22e8904eaece5c36a62",
+    commit = "228d6c32336fef8a99466306d2de508eefe23259",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
