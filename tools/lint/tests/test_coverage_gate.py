@@ -96,7 +96,7 @@ def _declared(monkeypatch, kernel: str, **entries) -> None:
 
 def test_an_owed_obligation_is_backlog_and_not_a_finding(monkeypatch):
     assert not any("owes" in f for f in coverage.findings())
-    _declared(monkeypatch, "sm_clock_kernel", phases={"owed": "a ledger not yet read"})
+    _declared(monkeypatch, "csrc_stamp_kernel", phases={"owed": "a ledger not yet read"})
     assert not any("owes" in f for f in coverage.findings())
     assert any("phases" in line for line in coverage.owed())
 
@@ -118,17 +118,17 @@ def test_the_check_and_the_stamps_are_never_owed(monkeypatch, tmp_path):
 def test_a_kernels_stamps_are_its_familys_stamped_arms_declarations(monkeypatch):
     monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("decode",))
     assert coverage._check("decode_step_kernel", "stamps", "//:library", "at", "decode") == []
-    assert coverage._check("sm_clock_kernel", "stamps", "//:library", "at", "common") != []
+    assert coverage._check("csrc_stamp_kernel", "stamps", "//:library", "at", "common") != []
     assert coverage._check("decode_step_kernel", "stamps", "//:library_distributed", "at", "decode") != []
     #: a kernel of a family that declares a stamped arm is refused when the declaration does not point at the tree's own
     #: library, and so is a pointer at it from a kernel whose family declares none
     monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("common",))
     found = coverage.findings()
-    assert any("`sm_clock_kernel` is a kernel of common, whose declarations declare its stamped arm's stamps" in f
+    assert any("`csrc_stamp_kernel` is a kernel of common, whose declarations declare its stamped arm's stamps" in f
                for f in found)
     monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ())
-    _declared(monkeypatch, "sm_clock_kernel", stamps="//:library")
-    assert any("`sm_clock_kernel`'s stamps point at the tree's own library" in f for f in coverage.findings())
+    _declared(monkeypatch, "csrc_stamp_kernel", stamps="//:library")
+    assert any("`csrc_stamp_kernel`'s stamps point at the tree's own library" in f for f in coverage.findings())
 
 
 def test_the_stamped_families_are_those_whose_checks_allow_the_clocks_reads_on_a_stamp_level(tmp_path):
@@ -167,12 +167,12 @@ def test_an_owed_obligation_whose_artifact_exists_is_stale_and_a_finding(monkeyp
     _made_tree(monkeypatch, tmp_path)
     stale = coverage._check("fam_kernel", "sanitizer", {"owed": "later"}, "at", "fam")
     assert stale != [] and "//csrc/fsla/src/fam:sanitize exists" in stale[0]
-    assert coverage._check("sm_clock_kernel", "sanitizer", {"owed": "later"}, "at", "common") == []
+    assert coverage._check("csrc_stamp_kernel", "sanitizer", {"owed": "later"}, "at", "common") == []
     assert coverage._check("fam_kernel", "sanitizer", "//csrc/fsla/src/fam:sanitize", "at") == []
-    assert coverage._check("sm_clock_kernel", "sanitizer", "//csrc/fsla/src/common:sanitize", "at") != []
+    assert coverage._check("csrc_stamp_kernel", "sanitizer", "//csrc/fsla/src/common:sanitize", "at") != []
     #: test_fam.py exists
     assert coverage._check("fam_kernel", "unit", {"owed": "later"}, "at", "fam") != []
-    assert coverage._check("sm_clock_kernel", "unit", {"owed": "later"}, "at", "common") == []
+    assert coverage._check("csrc_stamp_kernel", "unit", {"owed": "later"}, "at", "common") == []
 
 
 def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
