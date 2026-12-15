@@ -8,7 +8,7 @@ entries and sessions, the instruments and the records' stores, docs/guides/measu
 families (`arms.bzl`), the floor (`floor.bzl`), a kernel's measurements (`measurements.bzl`), its checks (`checks.bzl`) and its oracle (`oracle.bzl`) are their own
 files beside this one."""
 
-load("//bazel/private:contract.bzl", _distributed_library = "distributed_library", _full_contract_test = "full_contract_test", _with_contract = "with_contract")
+load("//bazel/private:contract.bzl", _distributed_library = "distributed_library", _full_contract_test = "full_contract_test")
 load("//bazel/private:checks.bzl", _kernel_check = "kernel_check", _library_verdict_test = "library_verdict_test")
 load("//bazel/private:extension.bzl", _fsla_extension = "fsla_extension")
 load(
@@ -79,7 +79,6 @@ unit_lint_test = _unit_lint_test
 unit_lints = _unit_lints
 
 full_contract_test = _full_contract_test
-with_contract = _with_contract
 distributed_library = _distributed_library
 
 arm = _arm
