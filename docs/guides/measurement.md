@@ -85,6 +85,7 @@ program do each of these, and no flag skips one.
 
 | step | what happens |
 |---|---|
+| card | THE CARD IS A NEED: a session declares the one card the floors price (`TIME_NEEDS`'s `card_b200`, fsla-devtools' README.md#gpu-routing), so it runs on that model and never on another card of the built architecture. |
 | GPU lock | the card's GPU lock exclusive (`gpu_exclusive`), taken by the session's worker for the whole action, before the program starts; the program takes no lock of its own. |
 | quiet lock | the machine's quiet lock, shared as every action holds it, or exclusive where the session needs a quiet host (`host_quiet`): then no other action of ours runs beside it on its machine. |
 | clock | THE CLOCK IT RAN AT IS RECORDED: real-world performance is measured at the card's own clocks (Blake, 2026-11-27), so no session target here locks one; fsla-devtools' session program reads the SM clock itself around every timed call (its `docs/specs/measurement/timing.md`), so a session names no clock reader here. |

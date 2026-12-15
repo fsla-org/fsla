@@ -316,7 +316,8 @@ path of the checkout.
 
 **A device tier declares what it needs, never where** (`needs`, fsla-devtools' README.md#gpu-routing): the build's
 architecture, `sm_100a` (`tests/BUILD.bazel`'s `_DEVICE_NEEDS`, from `BUILT_ARCHS`), for the unit tier's CUDA rows, `oracle`,
-`integration` and a kernel's sanitizer lane. Each runs on the first of the machine's execution
+`integration` and a kernel's sanitizer lane; a correctness test names the architecture alone, and only a timing or a counters session, which a
+card's rates price, names the card (`card_b200`, `bazel/measurements.bzl`'s `TIME_NEEDS`). Each runs on the first of the machine's execution
 platforms that has it: this machine's own device (`machine.devices`) first, then a remote GPU pool the dev config declares
 (`router.gpu_platforms`, while an executor is set), and its pass is keyed on that platform (its exec properties: this
 machine's devices, a pool's pool), never replayed for another. On a machine with none (the desk's sm_86, CI's no
@@ -396,6 +397,10 @@ It runs **when a component lands, before a census, and on a schedule, never per 
 gets disabled -- with `--error-exitcode=1`, and the kernel's exceptions declared beside it (`sanitize_exceptions`): `allowed_api`
 (below) and `asserted`, an adjudicated idiom that still runs and passes only if every record is that idiom. Both are empty, which is
 the standard.
+A tool the kernel's launches overflow (synccheck's barrier tracking at a kernel with many barriers a CTA is one) takes an option of
+its own: `kernel_sanitize(tool_options = {"synccheck": ["--num-cuda-barriers", "512"]})` passes the list to compute-sanitizer for that
+tool's run alone, as given and never parsed, and a tool the lane does not run is refused at loading. The option is declared in the
+kernel's BUILD with its reason in a comment beside it, with the kernel's `exceptions`, and the standard is none.
 
 **It reads the whole report and classifies each record.** compute-sanitizer prints one record a finding and an
 `ERROR SUMMARY: N errors`; a passing test can still carry errors, and the lane keeps the whole report, never its tail.

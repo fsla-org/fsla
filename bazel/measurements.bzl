@@ -14,10 +14,11 @@ load("@fsla_env//:flags.bzl", "VENV")
 load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
-load("//bazel:floor.bzl", "CARD", "cell_target", "checked_cells")
+load("//bazel:floor.bzl", "CARD", "CARD_NEED", "cell_target", "checked_cells")
 
-#: what a kernel's timing needs: the built architecture and the device to itself
-TIME_NEEDS = ["sm_%s" % BUILT_ARCHS[0], "gpu_exclusive"]
+#: what a kernel's timing needs: the card the floors price (`CARD_NEED`: a timing is of one card, never of any card of the built
+#: architecture) and the device to itself
+TIME_NEEDS = [CARD_NEED, "gpu_exclusive"]
 #: what a profiled session of its inspection needs beside them: the profiler's counters
 INSPECT_NEEDS = TIME_NEEDS + ["gpu_counters"]
 #: what the counters session's profile collects: the source page the regions group (each instruction's executions and its
@@ -217,13 +218,14 @@ kernel_inspect = macro(
     },
 )
 
-def _kernel_sanitize_impl(name, visibility, tests, exceptions):
+def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options):
     device_sanitize(
         name = name,
         visibility = visibility,
         tests = tests,
         needs = ["sm_%s" % arch for arch in BUILT_ARCHS],
         exceptions = exceptions,
+        tool_options = tool_options,
         data = SANITIZE_DATA,
         memory_gb = SANITIZE_MEMORY_GB,
     )
@@ -231,12 +233,14 @@ def _kernel_sanitize_impl(name, visibility, tests, exceptions):
 kernel_sanitize = macro(
     doc = """`:sanitize`, the kernel's compute-sanitizer lane (fsla-devtools' `device_sanitize`, which reads each tool's whole report): the
     tests it launches under each tool (`tests`) and the exceptions the kernel declares beside it (`exceptions`, JSON text: `allowed_api`,
-    `asserted`), run by a person when the kernel's stage completes and never part of a suite a commit runs. A kernel with no such test
+    `asserted`) and the options a tool needs of compute-sanitizer for this kernel (`tool_options`: a tool to its option list, each option
+    with its reason in the kernel's BUILD), run by a person when the kernel's stage completes and never part of a suite a commit runs. A kernel with no such test
     declares its exemption in its `kernel_obligations`.""",
     implementation = _kernel_sanitize_impl,
     attrs = {
         "tests": attr.string_list(mandatory = True, configurable = False, doc = "the pytest node ids it runs under compute-sanitizer, each a test of the kernel"),
         "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions (`fsla_devtools.sanitize.exceptions_of`), as JSON text"),
+        "tool_options": attr.string_list_dict(configurable = False, doc = "for a tool (memcheck, racecheck, synccheck, initcheck), the options passed to compute-sanitizer for that tool's run alone, as given"),
     },
 )
 
