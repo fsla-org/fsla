@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "tools" / "lint"))
 
 import coverage  # noqa: E402
 import kernels  # noqa: E402
+from fsla_devtools import cells  # noqa: E402
+from fsla_devtools.cells import carry  # noqa: E402
 
 
 def test_an_undeclared_kernel_is_a_finding(monkeypatch):
@@ -195,20 +197,37 @@ def test_the_unit_integration_layout_and_first_run_pointers_are_of_their_kind():
     assert coverage._check("k", "layout", {"owed": "no test"}, "at") == []
 
 
-def test_an_oracle_test_is_one_that_takes_the_corners_derivation(monkeypatch, tmp_path):
-    here = "tools/lint/tests/test_coverage_gate.py"
-    assert not coverage.takes_corners(here, "prefill")  # a module that names the derivation is not one that imports it
-    assert not coverage.takes_corners("tests/integration/no_such_file.py", "prefill")
+def _all_corner_arms() -> list[str]:
+    """One central carry cell of every corner draw."""
+    central = cells.central().cells
+    return [next(n for n, c in central.items() if cells.build(c).kind == "carry" and cells.build(c).draw == draw)
+            for draw in carry.CORNERS]
+
+
+def test_a_kernel_oracle_whose_carry_arms_leave_a_corner_out_is_a_finding(monkeypatch, tmp_path):
+    arms = _all_corner_arms()
+    assert coverage.missing_corners(arms) == []
+    assert coverage.missing_corners(arms[1:]) == [carry.CORNERS[0]]
+    assert coverage.missing_corners([]) == []  # no carry cell among the arms: no carry corner to draw
     _made_tree(monkeypatch, tmp_path)
-    oracle = tmp_path / coverage.SOURCES / "fam" / "tests" / "test_fam.py"
-    derivation = f"from tests.oracle.{coverage.CORNERS_MODULE} import corner_cells\n"
-    oracle.write_text(derivation + '\nCELLS = corner_cells("prefill")\n')
-    assert coverage.takes_corners("csrc/fsla/src/fam/tests/test_fam.py", "prefill")
-    assert not coverage.takes_corners("csrc/fsla/src/fam/tests/test_fam.py", "decode")  # another op's corners
+    build = tmp_path / coverage.SOURCES / "fam" / "BUILD.bazel"
+    call = "kernel_oracle(\n    name = \"oracle\",\n    arms = [{}],\n)\n"
+    build.write_text(FAMILY + call.format(", ".join(f'arm("{a}")' for a in arms[1:])))
+    found = coverage.corner_findings()
+    assert len(found) == 1 and carry.CORNERS[0] in found[0] and "`fam`" in found[0]
+    build.write_text(FAMILY + call.format(", ".join(f'arm("{a}")' for a in arms)))
+    assert coverage.corner_findings() == []
 
 
-def test_a_family_whose_kernel_is_not_built_is_a_named_backlog_line_of_its_oracle_over_the_corners():
+def test_the_trees_kernel_oracles_draw_every_corner():
+    assert coverage.corner_findings() == []
+
+
+def test_a_family_whose_kernel_is_not_built_and_declares_no_oracle_is_a_named_backlog_line(monkeypatch, tmp_path):
+    _made_tree(monkeypatch, tmp_path)
+    monkeypatch.setattr(coverage, "unbuilt_kernels", lambda: ["fam"])
     lines = [line for line in coverage.owed() if "(family, kernel not built): oracle" in line]
-    families = sorted(line.split(" ")[0] for line in lines)
-    assert families == sorted(coverage.unbuilt_kernels())
-    assert all("corner_cells(" in line for line in lines) and lines
+    assert [line.split(" ")[0] for line in lines] == ["fam"]
+    build = tmp_path / coverage.SOURCES / "fam" / "BUILD.bazel"
+    build.write_text(FAMILY + 'kernel_oracle(\n    name = "oracle",\n    arms = [],\n)\n')
+    assert not [line for line in coverage.owed() if "(family, kernel not built): oracle" in line]
