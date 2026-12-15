@@ -5,8 +5,8 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "421398139631c2a0", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "9586ddbb1ab0106f", "target": "docs/guides/floors.md#how-a-run-becomes-a-floor"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "db377808e898b72f", "target": "docs/guides/testing.md#oracle-arms"}
-{"pinned_at": "a75468c8711a", "reviewed": true, "sha256": "2b78ecc0156fe6e0", "target": "docs/guides/testing.md#whole-call-gates"}
+{"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "cde2131ba7826d88", "target": "docs/guides/testing.md#oracle-arms"}
+{"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "df1c544fc4ffe260", "target": "docs/guides/testing.md#whole-call-gates"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/build/one-arm-per-unit.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/interface/seam-refuses.md"}

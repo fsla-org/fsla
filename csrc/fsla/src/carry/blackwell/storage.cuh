@@ -118,8 +118,8 @@ struct Storage {
     const int before = index == 0 ? 0 : (index == 1 ? rings.writer_units[0] : writers);
     const int routes = ones(rings) + kValueBytes;
     const int scales =
-        routes + kUnit * kLineBytes * (writers * write_lines + rings.reader_units * read_lines);
-    const int scale_bytes = kLayout.writer_bytes(0) - kLayout.reader_bytes(0) - kValueBytes;
+        routes + kUnit * kLineBytes * (writers * write_lines + rings.read_units * read_lines);
+    const int scale_bytes = kLayout.writer_bytes(0) - kLayout.read_bytes(0) - kValueBytes;
     const int tokens = scales + writers * scale_bytes;
     return {tokens + before * kUnit * 4, routes + before * write_lines * kUnit * kLineBytes,
             scales + before * scale_bytes, before * kValueBytes};

@@ -31,7 +31,7 @@ typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words
 //: the producer's call as its operands state it
 struct ProduceCall {
   std::vector<std::int64_t> widths;
-  std::int64_t group, write_heads, hidden, d_v, tokens, batch_heads;
+  std::int64_t read_terms, write_heads, hidden, d_v, tokens, batch_terms;
   bool solves[3];
   bool tied;
 };

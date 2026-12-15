@@ -1,16 +1,9 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PREFILL'S READOUT, as a caller reaches it (docs/specs/kernels/intra.md#readout): the
-call's last launch, after the intra on the same stream, from the planes the carry and the intra reduced into to the op's
-``y``.
+"""One final read per write head after carry and intra (docs/specs/kernels/intra.md#readout).
 
-The kernels' sums leave each token's READER FACTOR ``r`` (its read levels' scales multiplied) out of ``num`` and ``den``,
-and the readout applies it once: ``y = num / (den + eps / r)``, computed as ``num * w`` with the token's weight
-``w = r / (den r + eps)``, each operation in fp32 rounded once, ``y`` written bf16 (docs/specs/interface/op.md#bf16-output).
-A token that reads nothing (``r = 0``) reads zero. :func:`model` is the kernel's arithmetic on the host, operation for
-operation, so the kernel equals it bit for bit (its oracle pair, `csrc/fsla/src/readout/tests/oracle_pair.py`).
-
-Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``d_v`` value channels.
+Each token has G terms per head. The planes flatten (w, g) as w * G + g. Scale the numerator
+and mass of each term before summing, then divide once and store one bf16 vector per head.
 """
 from __future__ import annotations
 
@@ -19,34 +12,38 @@ import torch
 from fsla.ops._ext import not_built
 from fsla.ops.constants import READOUT_EPS
 
-__all__ = ["arms", "model", "reader_factor", "readout"]
+__all__ = ["arms", "model", "readout", "term_factor"]
 
 
 def readout(num: torch.Tensor, den: torch.Tensor, routes, y: torch.Tensor, descriptor) -> None:
-    """WRITE ``y`` bf16 ``[B, T, H, d_v]`` from ``num`` fp32 ``[B, T, H, d_v]`` and ``den`` fp32 ``[B, T, H]``, each over the
-    reader factor, and ``routes``' read scales (fp32 ``[B, H, T]`` a level), after the stream's last launch, the arm the
-    readout's matcher picks from ``descriptor`` (the call's, :class:`fsla.ops.descriptor.Descriptor`). It makes no tensor:
-    the prefill's passes hold no operation between their launches (docs/specs/measurement/stamps.md)."""
+    """Write bf16 ``[B, T, H_w, d_v]`` from the fp32 numerator and mass planes and the per-level scales.
+    The input planes flatten (w, g) with g varying fastest. The prefill supplies all storage.
+    """
     not_built("readout")
 
 
 def model(num: torch.Tensor, den: torch.Tensor, routes) -> torch.Tensor:
-    """THE KERNEL'S ARITHMETIC ON THE HOST, bf16 ``[B, T, H, d_v]``: the reader factor ``r`` the read scales multiplied in
-    level order, the weight ``w = r * (1 / (den * r + eps))`` and ``y = num * w`` rounded to bf16, every operation fp32
-    and rounded once, as the kernel's are."""
-    r = reader_factor(routes).reshape(routes.batch, routes.heads, routes.tokens).transpose(1, 2)
-    w = r * (den * r + READOUT_EPS).reciprocal()
-    return (num * w.unsqueeze(-1)).to(torch.bfloat16)
+    """Model the fp32 operations in level order, then term order, including the single bf16 store."""
+    shape = (routes.batch, routes.tokens, routes.write_heads, routes.read_terms)
+    factors = term_factor(routes).reshape(routes.batch, routes.term_planes, routes.tokens).transpose(1, 2)
+    weights = factors.reshape(shape)
+    scaled_num = num.reshape(*shape, num.shape[-1]) * weights.unsqueeze(-1)
+    scaled_den = den.reshape(shape) * weights
+    numerator, mass = scaled_num[..., 0, :], scaled_den[..., 0]
+    for g in range(1, routes.read_terms):
+        numerator = numerator + scaled_num[..., g, :]
+        mass = mass + scaled_den[..., g]
+    return (numerator * (mass + READOUT_EPS).reciprocal().unsqueeze(-1)).to(torch.bfloat16)
 
 
-def reader_factor(routes) -> torch.Tensor:
-    """``[BH, L]``: each token's read scales multiplied -- the per-token factor the kernels leave out of ``num`` and
-    ``den``; the scales head-major ``[B, H, T]``, so a view of the product."""
+def term_factor(routes) -> torch.Tensor:
+    """``[B H_w G, T]``: each token's read scales multiplied -- the per-token factor the kernels leave out of ``num`` and
+    ``den``; the scales plane-major ``[B, H_w G, T]``, so a view of the product."""
     scales = routes.scales("read")
     r = scales[0]
     for scale in scales[1:]:
         r = r * scale
-    return r.reshape(routes.batch * routes.heads, routes.tokens)
+    return r.reshape(routes.batch * routes.term_planes, routes.tokens)
 
 
 def arms() -> list[list[int]]:

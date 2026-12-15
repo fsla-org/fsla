@@ -32,7 +32,6 @@ reads a random-signed entry state over up to 65536 leaves, so its terms cancel t
 fortieth of their sizes, which is why its clauses are absolute caps and not relative ones.
 The decode state is graded through the declared store (`fixtures.stored_step`), its clauses
 measured under it on an H100, 2026-11-29 (see `DECODE_STATE`): worst 0.436 of its allowance.
-The TEETH are planted on the kernels' own outputs (`fsla_devtools.compare.assert_planted_errors_fail`).
 """
 from __future__ import annotations
 
@@ -76,7 +75,7 @@ DECODE_Y = Rule("decode y", clauses=(Clause(atol=3.52e-3), Clause(atol=1.25e-3, 
 #: 2026-11-29): the oracle tier on an H100 (sm_90a), `//measure:store_oracle_tier` sample
 #: 20261129T183121Z-846385-d33fb2b3 at 42bd040e
 #: (data:records/fsla/measure/store_oracle_tier/20261129T183121Z-846385-d33fb2b3/output.json), 38 passing comparisons
-#: over 129,049,600 slots (the planted ones excluded, every planted slot failed): the frontier 1.431e-6 past rel 0,
+#: over 129,049,600 slots: the frontier 1.431e-6 past rel 0,
 #: 2.384e-7 past 1e-2, 0 past 1e-1, so twice each; worst 0.436 of the allowance.
 DECODE_STATE = Rule("decode state", clauses=(Clause(atol=2.862e-6), Clause(atol=4.768e-7, rtol=1e-2), Clause(rtol=1e-1)))
 #: The logits' measured clauses (2026-09-14: worst 0.42 of the allowance) and the projection class's own per-slot clause.
@@ -183,32 +182,27 @@ CARRY_STATE_MAGNITUDE = _CARRY_STATE - 1
 _CARRY_STEP = (1 + 2 * _CARRY_U) * (1 + _CARRY_U)
 CARRY_MAGNITUDE = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * _CARRY_STEP ** (2 ** 16 // 16) - 1
 
-#: Disjoint intra and inter terms share the larger relative magnitude bound. The readout divides by
-#: a denominator at least (1 - PREFILL_MAGNITUDE) times its reference. The exit state is carry's.
-#: The cells add s24 store error at exit and propagate it through the reader weights at the next entry.
+#: Each term carries the larger of the two disjoint magnitude bounds. The scale product is
+#: already charged in each. Two denominator roundings (eps conversion and addition), two
+#: numerator roundings (reciprocal and product) and the bf16 store follow the joint sum.
 PREFILL_MAGNITUDE = max(INTRA_MAGNITUDE, CARRY_MAGNITUDE)
 PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
-
-#: The readout's own share of its quotient: its last fp32 operations' `2^-21` and `y`'s bf16 rounding.
 PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
-#: The readers a slot of `y` joins: one, `y` is a read head's (docs/specs/interface/op.md#bf16-output).
-READOUT_READERS = 1
 
 
-def readout_share(readers: int) -> float:
-    """`delta_G`: the joint numerator's and mass's share of their magnitudes over ``readers`` readers, each reader's
-    planes' `PREFILL_MAGNITUDE` and the readers' products and fp32 sum."""
-    gamma = readers * 2.0 ** -24 / (1.0 - readers * 2.0 ** -24)
+def readout_share(read_terms: int) -> float:
+    """One product and at most G-1 additions per term, charged on the sum of absolute magnitudes."""
+    gamma = read_terms * _CARRY_U / (1.0 - read_terms * _CARRY_U)
     return PREFILL_MAGNITUDE + gamma * (1.0 + PREFILL_MAGNITUDE)
 
 
 def _derive_prefill_readout(reference, cell):
     """The readout's derived class: `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G)` of each slot's `(M + |y| den) /
-    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(READOUT_READERS)`) and `PREFILL_READOUT_ROUNDING` of the
+    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(cell.read_terms)`) and `PREFILL_READOUT_ROUNDING` of the
     oracle's `|y|`, with the cell's ``upstream_atol`` (added once by the rule's form) carried through the quotient and the
     rounding."""
     assert cell.magnitudes is not None, "the prefill readout's rule reads the readout's magnitudes from its cell"
-    share = readout_share(READOUT_READERS)
+    share = readout_share(cell.read_terms)
     quotient = (1.0 + PREFILL_READOUT_ROUNDING) / (1.0 - share)
     y = reference.double().abs()
     upstream = torch.as_tensor(cell.upstream_atol, dtype=torch.float64, device=y.device)

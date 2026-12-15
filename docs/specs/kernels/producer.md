@@ -1,6 +1,6 @@
 ---
 id: kernels/producer
-spec: The producer is one launch a call from a stretch of tokens to the bundle -- every level's projection, its exact solve, its unit-max rows, the write gain and the values -- with or without a gradient.
+spec: The producer is one launch a call from a stretch of tokens to the bundle -- every level's projection, its exact solve, its unit-max rows, the term gains and the values -- with or without a gradient.
 applies-to:
   - "csrc/fsla/src/produce/**"
   - "fsla/ops/produce.py"
@@ -14,9 +14,16 @@ class, so no threshold counts them and no exponent sums them, and each solves to
 its aligned width, its width class -- every 16-digit block and every mask column of it; the density counts the live digits over the
 aligned width (a level with no mask is its logical width's digits live of it). Its CTA's form is its implementation's
 (`csrc/fsla/src/produce/<family>/`, [families](families.md)); no family's is built. It writes each plane in the layout its
-readers want (the rows tile-major, the scales head-major, the values token-major), the masks and the density beside them.
+consumers want (the rows tile-major, the scales head-major, the values token-major), the masks and the density beside them.
 With a gradient on it also writes the lo plane ([lo plane](../precision/lo-plane.md)). The torch composition behind the
 same call (`fsla.ops.produce.produce_prefill`, `produce_decode`) is the fp64 reference.
+
+Each enabled gain occupies one column of the same projection. The producer applies softplus to
+that column plus its own bias and multiplies the term's first-level scale by the result. It selects
+digits and support before applying any gain, including on tied levels. The floating levels used
+for the straight-through gradient and the fp64 reference carry that same factor once on level zero.
+With the lo plane, the producer retains enabled gains as `[B, H_w, gain_columns, T]` in projection order.
+Carry, intra and decode receive the scaled blocks without separate gain operands.
 
 <a id="solve-method"></a>THE SOLVE'S METHOD is a free axis -- Newton, Halley, bisection, a sorted or bracketed hybrid, packed
 half precision -- chosen by measured speed and held to the producer's accuracy against the fp64 oracle; it has its own
@@ -35,8 +42,10 @@ row's largest reads as an exact zero inside that share, and an exact zero reads 
 
 ## Why
 
+Blake (2026-12-15): "I agree gain belongs to term".
+
 Blake (2026-11-27): one fused forward for inference and training; (2026-11-13) the order of a plane's bytes follows its
-readers' measured access.
+consumers' measured access.
 
 Blake (2026-11-28): "i dont really care about the method as long as its fast and relatively precise"; (2026-11-27) the decode
 producer's underfilled grid, accepted; (2026-12-02) "valid bound near τ, but not exact" is fine, "that can be our precision dial, and today its just 16".

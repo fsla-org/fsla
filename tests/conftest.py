@@ -273,20 +273,20 @@ def alternating_routing(depth):
     return [(entmax(1.5), softmax()) if level % 2 == 0 else (softmax(), entmax(1.5)) for level in range(depth)]
 
 
-def build_routing(*, widths=(16,), routing=None, gain=True, bias=False, gain_bias_init=None, gain_config=None):
-    """One declared :class:`fsla.Routing` over ``widths``, one read head's tuple for every head; ``routing`` is one
+def build_routing(*, widths=(16,), routing=None, bias=False, gain_bias_init=None):
+    """One declared :class:`fsla.Routing` over ``widths``, one read term's tuple for every head; ``routing`` is one
     ``(write, read)`` pair for every level (``None``: softmax on both), or a list with one a level
     (`alternating_routing`); a read entry may be ``fsla.tied()``."""
-    from fsla import Routing, softmax
+    from fsla import Routing, RoutingTerm, softmax
 
     per_level = routing if isinstance(routing, list) else [routing] * len(widths)
     pairs = [(softmax(), softmax()) if pair is None else pair for pair in per_level]
-    return Routing(topology=tuple(widths), write=tuple(w for w, _ in pairs), read=(tuple(r for _, r in pairs),),
-                   gain=gain, bias=bias, gain_bias_init=gain_bias_init, gain_config=gain_config)
+    return Routing(topology=tuple(widths), write=RoutingTerm(tuple(w for w, _ in pairs)),
+                   read=(RoutingTerm(tuple(r for _, r in pairs)),), bias=bias, gain_bias_init=gain_bias_init)
 
 
 def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=None,
-                decay=None, decay_rate=2.0 ** -8, gain=True,
+                decay=None, decay_rate=2.0 ** -8,
                 bias=False, layer_idx=None, **kwargs):
     """A :class:`fsla.FSLA` over :func:`build_routing`.
 
@@ -297,7 +297,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
     """
     from fsla import FSLA, ConstantDecay, LearnedDecay
 
-    declared = build_routing(widths=widths, routing=routing, gain=gain, bias=bias, **kwargs)
+    declared = build_routing(widths=widths, routing=routing, bias=bias, **kwargs)
     sources = {"learned": LearnedDecay, "constant": ConstantDecay}
     source = None if decay is None else sources[decay](
         decay_rate, widths=declared.widths, num_heads=num_heads)
@@ -345,16 +345,17 @@ def raw_side_gain(x, route_W, gain_W, gain_bias, layout):
     scale (docs/specs/interface/operands.md), which is what a gate on that fold has to see.
     """
     from fsla.routing.projection import router_logits
-    from fsla.routing.side_gain import WRITE_GAIN, softplus_side_gain
+    from fsla.routing.side_gain import softplus_side_gain
 
     columns = gain_W.shape[1]
+    layout = type(layout)(layout.topology, tuple(range(columns)))
     _, gain_logits = router_logits(
         x, fuse_gain_columns(route_W, gain_W), layout, route_bias=None,
-        projection_dtype=x.dtype, gain_columns=columns)
+        projection_dtype=x.dtype)
     if not columns:
         return torch.ones(x.shape[0], x.shape[1], gain_W.shape[0], dtype=x.dtype, device=x.device)
     biased = gain_logits + gain_bias.to(gain_logits.dtype)[None, None, :, :]
-    return softplus_side_gain(biased[..., WRITE_GAIN]).to(x.dtype)
+    return softplus_side_gain(biased[..., 0]).to(x.dtype)
 
 
 def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, topology):
@@ -367,13 +368,13 @@ def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, topology):
     """
     from types import SimpleNamespace
 
-    from fsla import Routing
+    from fsla import Routing, RoutingTerm
     from fsla.ops.produce import ProducerWeights, produce_prefill, projection_dtype
 
     H, _, hidden_size = route_W.shape
     d_v = v.shape[-1]
-    routing = Routing(topology=topology.widths, write=topology.write, read=topology.read,
-                      bias=route_bias is not None, gain=bool(gain_W.shape[1]))
+    routing = Routing(topology=topology.widths, write=RoutingTerm(topology.write, gain=bool(gain_W.shape[1])),
+                      read=tuple(RoutingTerm(levels, gain=False) for levels in topology.read), bias=route_bias is not None)
     #: THE WEIGHTS IN THE PRODUCER'S CONTRACT FORM: the projection's dtype
     fused = fuse_gain_columns(route_W, gain_W).to(projection_dtype(x))
     weights = ProducerWeights(route_W=fused,

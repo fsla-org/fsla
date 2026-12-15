@@ -40,7 +40,6 @@ cpu_test(
         "//csrc/fsla/src/readout:tracked",
         "//csrc/fsla/src/common/tests:test_state_page_layout.py",
         "//tests:conftest.py",
-        "//csrc/fsla/src/decode/tests:test_decode_vs_oracle.py",
         "//tests/oracle:tolerances.py",
         "//bazel:measurements.bzl",
         "//tools/lint:coverage.py",

@@ -17,7 +17,7 @@ from tests.descriptors import call_descriptor
 def test_published_plan_and_ranges(cell):
     routes, values, masks, density = bundle_of(cell, realize(cell))
     widths = routes.aligned_topology.widths
-    heads = routes.batch * routes.heads, routes.batch * routes.write_heads
+    heads = routes.batch * routes.term_planes, routes.batch * routes.write_heads
     call = call_descriptor(routes, values, serving="carry_plan")
     packed = plan_carry(masks, density, widths, heads, routes.tokens, values.shape[-1], call)
     check_plan(packed.cpu(), masks, widths, values.shape[-1], routes.tokens, heads[1])

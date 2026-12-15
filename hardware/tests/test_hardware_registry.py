@@ -24,7 +24,7 @@ DECODE_CALL = (
     "d_v",
     "levels",
     "batch_heads",
-    "group",
+    "read_terms",
     "width_bits_1",
     "width_bits_2",
     "width_bits_3",
@@ -39,7 +39,7 @@ PREFILL_CALL = (
     "levels",
     "decay",
     "tokens",
-    "batch_heads",
+    "batch_terms",
     "stateful",
     "width_bits_1",
     "width_bits_2",
@@ -59,12 +59,12 @@ PRODUCE_CALL = (
     "width_2",
     "width_3",
     "width_4",
-    "group",
+    "read_terms",
     "write_heads",
     "hidden",
     "d_v",
     "tokens",
-    "batch_heads",
+    "batch_terms",
     "solve_softmax",
     "solve_entmax_15",
     "solve_entmax_2",
@@ -200,7 +200,7 @@ def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads(tree):
     assert lines.pop(0) == "# contract: full" and lines.pop(0) == "# kernel: decode"
     assert len(lines) == 16
     cells = lines[0].split("\t")
-    assert cells[0] == "hopper_decode_d1 group=1"
+    assert cells[0] == "hopper_decode_d1 read_terms=1"
     assert (
         "cc=900:900" in cells
         and "d_v=2:64" in cells
@@ -348,7 +348,7 @@ def test_ranges_and_sets_expand_without_crossing(tree):
     _write(_decode(tree, "parts", "call.json"), data)
     contexts = registry.contexts("decode", tree)
     assert len(contexts) == 16 and contexts[0].facts["d_v"] == (65, 128)
-    assert contexts[0].id == "hopper_decode_d1 group=1"
+    assert contexts[0].id == "hopper_decode_d1 read_terms=1"
 
 
 def test_a_part_lacking_a_schema_fact_is_refused_by_name(tree):
@@ -454,7 +454,7 @@ OWED_PART = {"name": "call_past", "doc": "a test's owed value widths", "facts": 
     "d_v": {"value": {"lo": 129, "hi": 256}, "declared_by": "a test"},
     "decay": {"value": 0, "declared_by": "a test"},
     "tokens": {"value": {"lo": 1, "hi": 2147483647}, "declared_by": "a test"},
-    "batch_heads": {"value": {"lo": 1, "hi": 536870911}, "declared_by": "a test"},
+    "batch_terms": {"value": {"lo": 1, "hi": 536870911}, "declared_by": "a test"},
     "stateful": {"value": {"lo": 0, "hi": 1}, "declared_by": "a test"},
 }}
 

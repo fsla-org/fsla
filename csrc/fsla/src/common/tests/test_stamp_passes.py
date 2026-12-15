@@ -10,7 +10,7 @@ No device: the composed prefill (`fsla.ops.prefill.prefill`) runs on CPU operand
 ask the library's own host half (`stamp_rows::reach`, `hold`, `play`, `done`, compiled into `tests/stamp_passes_probe`) what
 each issues on its stream, and every torch operation the call dispatches is recorded beside them.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes.
 """
 from __future__ import annotations
 
@@ -105,7 +105,8 @@ def probe():
 def _launch() -> PrefillLaunch:
     """A prefill launch's operands on the CPU: a layer's producer over random tokens, 64 value channels."""
     torch.manual_seed(0)
-    routing = fsla.Routing(topology=(16, 16), write=(fsla.softmax(),) * 2, read=((fsla.softmax(),) * 2,))
+    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+                           read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=64)
     routes, values, masks, density = layer._produce(torch.randn(1, 64, 32))
     operands = PrefillOperands(routes=routes, values=values, masks=masks, density=density, decay=None, state_in=None,

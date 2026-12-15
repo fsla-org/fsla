@@ -5,7 +5,7 @@ read.
 
 A central layer cell (`fsla_devtools.cells.layer`, kind `layer` of the one form) states its input -- hidden states and
 values drawn from a seed -- and how the layer is built to read it, in FSLA's own terms: the routing (the topology, a
-write activation a level, a read tuple a read head) and the logit gain the routing projection is scaled by. `routing`
+write activation a level, a read tuple a read term) and the logit gain the routing projection is scaled by. `routing`
 turns the cell's entries into an `fsla.Routing`; `build` makes the fixture.
 
 **A LAYER ON A CELL IS DETERMINISTIC.** The layer's parameters are seeded from the cell's own seed immediately before
@@ -20,15 +20,15 @@ def routing(cell, *, bias: bool = False):
     layer with one)."""
     from fsla_devtools.cells.form import entry
 
-    from fsla import Routing, entmax, softmax, tied
+    from fsla import Routing, RoutingTerm, entmax, softmax, tied
 
     def activation(word):
         op, alpha = entry(word)
         return {"softmax": softmax, "tied": tied}[op]() if alpha is None else entmax(alpha)
 
     r = cell.routing
-    return Routing(topology=r.topology, write=tuple(map(activation, r.write)),
-                   read=tuple(tuple(map(activation, head)) for head in r.read), bias=bias)
+    return Routing(topology=r.topology, write=RoutingTerm(tuple(map(activation, r.write))),
+                   read=tuple(RoutingTerm(tuple(map(activation, levels))) for levels in r.read), bias=bias)
 
 
 class Fixture(dict):

@@ -527,7 +527,7 @@ bool writer_turns() {
         for (int window = 0; window < 17; ++window)
           for (int tile = first; tile < 32; tile += stride)
             for (int head = 0; head < heads; ++head) {
-              if (key.window != window || key.tile != tile || key.head != head) return false;
+              if (key.window != window || key.tile != tile || key.g != head) return false;
               const bool end = key.advance(heads, stride, 32, first);
               if (end != (tile + stride >= 32 && head + 1 == heads)) return false;
             }
@@ -611,7 +611,7 @@ bool image() {
 
 bool allocation_matches(const fsla::plan::CarryLayout& layout, int capacity, int w, int r, int suppliers) {
   const auto result = layout.partition(capacity, w, r, suppliers);
-  const int width[] = {layout.writer_bytes(w), layout.writer_bytes(w), layout.reader_bytes(r)};
+  const int width[] = {layout.writer_bytes(w), layout.writer_bytes(w), layout.read_bytes(r)};
   int left = capacity - layout.fixed_bytes();
   int batch = 4;
   while (batch && 2 * (batch * suppliers * width[0] + 4 * width[2]) > left) batch /= 2;
@@ -631,7 +631,7 @@ bool allocation_matches(const fsla::plan::CarryLayout& layout, int capacity, int
     left -= width[take];
   }
   return result.writer_units[0] == units[0] && result.writer_units[1] == units[1]
-         && result.reader_units == units[2] && result.remaining_bytes == left;
+         && result.read_units == units[2] && result.remaining_bytes == left;
 }
 
 template <int Depth, int Share>
@@ -646,8 +646,8 @@ bool payload() {
           if (!allocation_matches(S::kLayout, cap, w, r, suppliers)) return false;
         if (!allocation_matches(S::kLayout, S::kCapacity, w, r, suppliers)) return false;
         const auto rings = S::kLayout.partition(S::kCapacity, w, r, suppliers);
-        if (rings.writer_batch < 16 || rings.reader_units < 8) return false;
-        const int units[] = {rings.writer_units[0], rings.writer_units[1], rings.reader_units};
+        if (rings.writer_batch < 16 || rings.read_units < 8) return false;
+        const int units[] = {rings.writer_units[0], rings.writer_units[1], rings.read_units};
         std::vector<std::pair<int, int>> regions;
         regions.emplace_back(S::ones(rings), S::kValueBytes);
         for (int i = 0; i < 3; ++i) {

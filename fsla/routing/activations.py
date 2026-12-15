@@ -32,9 +32,7 @@ with a ROW, and the row is the only place the properties live.
 prefill (head, level)s get a mask), the solve's support words (`fsla.routing.projection.RouterLayout`) |
 | `nonnegative` | is every output entry `>= 0`? | `fsla.routing.types.Topology`, which refuses a level-side whose activation is
 not: v1's routing is nonnegative and its readout normalized (docs/specs/interface/routing.md) |
-
-A column is kept only while something reads it. Whether a map's output sums to 1 is not
-a column: no level is required to (docs/specs/interface/operands.md), so nothing asks.
+| `simplex` | does the activation always sum to one? | The default for a term's gain, after resolving tied levels |
 
 The op is agnostic to activations: it eats tensors and masks and cannot tell what produced them, so no
 activation reaches it and none is refused by it. What a producer supports is the producer's own registry
@@ -68,6 +66,7 @@ class ActivationProperties:
 
     exact_zeros: bool
     nonnegative: bool
+    simplex: bool
 
 
 #: `(family, parameter)`. The parameter is `None` for a family with no parameter,
@@ -84,10 +83,10 @@ ActivationTag = tuple[str, float | None]
 #:   an exact entmax and not an epsilon-floored approximation (sparsity comes from entmax,
 #:   not from a floor).
 ACTIVATION_REGISTRY: dict[ActivationTag, ActivationProperties] = {
-    ("softmax", None): ActivationProperties(exact_zeros=False, nonnegative=True),
-    ("entmax", 1.5): ActivationProperties(exact_zeros=True, nonnegative=True),
-    ("entmax", 2.0): ActivationProperties(exact_zeros=True, nonnegative=True),
-    ("opaque", None): ActivationProperties(exact_zeros=True, nonnegative=True),
+    ("softmax", None): ActivationProperties(exact_zeros=False, nonnegative=True, simplex=True),
+    ("entmax", 1.5): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=True),
+    ("entmax", 2.0): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=True),
+    ("opaque", None): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=False),
 }
 
 #: THE ROW FOR A CELL WE DID NOT SOLVE. A caller with its own levels builds the bundle

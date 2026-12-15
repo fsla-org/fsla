@@ -7,13 +7,13 @@ and the state at exit where the cell binds one.
 A cell's call is its bundle (`measure.subjects.bundle_of`), and its state the bench's: a cell that binds a state
 (``fresh``: a zeroed plane; ``carried``: its drawn entry, `measure.cells.decode.seed`) runs the stateful call, read at
 entry and stored at exit, and a cell that binds none (``none``) the stateless call, which has no state slot. The kernel's
-``num`` and ``den`` leave each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it
+``num`` and ``den`` leave each token's term factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it
 (`tests.oracle.cells.in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
 `materialize()`), and each slot's rule reads the cell `tests.oracle.cells.carry_rule_cells` derives: a share of the
 slot's operand magnitude (docs/specs/kernels/carry.md#oracle-rule). A call that is not whole 64-token row tiles is
 outside the kernel's contract, refused at its entry by name; the layer pads (docs/specs/interface/two-contracts.md).
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` read heads, ``H_w`` write heads, ``C`` value channels.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` read terms, ``H_w`` write heads, ``C`` value channels.
 """
 from __future__ import annotations
 

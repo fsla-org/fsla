@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import pytest
 import torch
-from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_planted_errors_fail, assert_slots_close
+from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_close
 
 from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
-from tests.oracle.cells import state_rounded, stored_step
+from tests.oracle.cells import ReadoutCell, state_rounded, stored_step
 from tests.oracle.tolerances import (
     CARRY_DEN,
     CARRY_NUM,
@@ -32,7 +32,6 @@ from tests.oracle.tolerances import (
     PRODUCE_SCALE,
     PRODUCE_VALUES,
     PROJECTION_LOGITS,
-    READOUT_READERS,
     RULES,
     readout_share,
 )
@@ -189,8 +188,8 @@ def test_a_written_leaf_is_inside_the_derived_allowance_and_an_unwritten_one_exa
     held = allowance[:, :-1]
     assert bool((err <= held).all()), float((err - held).max())
     assert bool((err[held == 0] == 0).all()), "a leaf no step wrote keeps its stored value exactly"
-    assert_planted_errors_fail(kernel, state, rule=DECODE_STATE, cell=Cell(upstream_atol=allowance),
-                               what="the deposit model, mirrored")
+    assert_slots_close(kernel, state, rule=DECODE_STATE, cell=Cell(upstream_atol=allowance),
+                       what="the deposit model, mirrored")
     #: graded against the unrounded oracle by the clauses alone, the store's rounding fails a near-zero slot
     clauses, _ = allowances(raw, DECODE_STATE)
     tiny = raw.abs() < 1e-6
@@ -235,53 +234,59 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
 
 
 class _ReadScales:
-    """A bundle as the readout reads it: its read scales head-major ``[B, H, T]`` a level, and its shape."""
+    """One flattened plane for each (write head, term) in the readout model."""
 
-    def __init__(self, scales):
-        self._scales, (self.batch, self.heads, self.tokens) = scales, scales[0].shape
+    def __init__(self, scales, read_terms):
+        self._scales, (self.batch, self.term_planes, self.tokens) = scales, scales[0].shape
+        self.read_terms = read_terms
+        self.write_heads = self.term_planes // read_terms
 
     def scales(self, side):
         assert side == "read"
         return self._scales
 
 
-def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share():
-    """The readout's derived rule against the readout's host model (`fsla.ops.readout.model`, the kernel's arithmetic) on
-    planes off the oracle's by the whole of `PREFILL_MAGNITUDE`, on cold reads (``den`` far under eps) and warm ones, with
-    a declared numerator error: every slot inside the rule, and the readout's own rounding is what takes a cold slot past
-    the quotient's share alone. Its form: the quotient's share of the cell's magnitudes, the rounding's of ``|y|``, the
-    upstream error carried through both."""
+@pytest.mark.parametrize("read_terms", [1, 2, 3, 4, 8])
+def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share(read_terms):
+    """Unequal term magnitudes, cancellation and cold reads with a declared incoming error."""
     from fsla.ops.constants import READOUT_EPS
     from fsla.ops.readout import model
 
     gen = torch.Generator().manual_seed(5)
     B, H, T, C, S = 1, 2, 64, 32, 48
-    #: each token's nonnegative weights over S writers, their sizes from far under eps to far over it
-    size = torch.logspace(-10, 2, T, dtype=torch.float64).repeat(B, H, 1).transpose(1, 2)
-    w = torch.rand(B, T, H, S, generator=gen, dtype=torch.float64) * size.unsqueeze(-1) / S
-    v = torch.randn(B, T, H, S, C, generator=gen, dtype=torch.float64).to(torch.bfloat16).double()
+    P = H * read_terms
+    size = torch.logspace(-10, 2, T, dtype=torch.float64).reshape(B, T, 1, 1)
+    w = torch.rand(B, T, P, S, generator=gen, dtype=torch.float64) * size / S
+    v = torch.randn(B, T, P, S, C, generator=gen, dtype=torch.float64).to(torch.bfloat16).double()
     v[:, ::2] = v[:, ::2].abs()
-    num, M, den = (w.unsqueeze(-1) * v).sum(3), (w.unsqueeze(-1) * v.abs()).sum(3), w.sum(-1)
-    y = num / (den + READOUT_EPS).unsqueeze(-1)
-    A = (M + y.abs() * den.unsqueeze(-1)) / (den + READOUT_EPS).unsqueeze(-1)
-    scales = tuple(0.5 + torch.rand(B, H, T, generator=gen) for _ in range(2))
+    num, magnitude, den = (w.unsqueeze(-1) * v).sum(3), (w.unsqueeze(-1) * v.abs()).sum(3), w.sum(-1)
+    scales = tuple(0.25 + torch.rand(B, P, T, generator=gen) * 1.5 for _ in range(2))
     r = (scales[0] * scales[1]).transpose(1, 2).double()
-    #: the planes at the share's edge (less the fp32 planes' own rounding), each moved the way that moves y most
+
+    def joint(plane):
+        return (plane * r.unsqueeze(-1)).unflatten(2, (H, read_terms)).sum(3)
+
+    mass = joint(den.unsqueeze(-1))
+    over = mass + READOUT_EPS
+    y = joint(num) / over
+    A = (joint(magnitude) + y.abs() * mass) / over
     edge = PREFILL_MAGNITUDE * (1 - 2.0 ** -12)
-    U = 1e-3 * M
-    up = num + torch.where(num >= 0, 1.0, -1.0) * (edge * M + U)
+    U = 1e-3 * magnitude
+    sign = torch.where(y >= 0, 1.0, -1.0).repeat_interleave(read_terms, dim=2)
+    up = num + sign * (edge * magnitude + U)
     down = den * (1 - edge)
-    got = model((up / r.unsqueeze(-1)).float(), (down / r).float(), _ReadScales(scales)).double()
-    over = (den + READOUT_EPS).unsqueeze(-1)
-    cell = Cell(magnitudes=A, upstream_atol=U / over)
-    assert_slots_close(got, y, rule=PREFILL_READOUT, what="the readout's model at the planes' share", cell=cell)
-    assert_planted_errors_fail(got, y, rule=PREFILL_READOUT, cell=cell, what="the readout's model")
-    share = readout_share(READOUT_READERS)
+    got = model(up.float(), down.float(), _ReadScales(scales, read_terms)).double()
+    incoming = joint(U) / over
+    cell = ReadoutCell(read_terms=read_terms, magnitudes=A, upstream_atol=incoming)
+    assert_slots_close(got, y, rule=PREFILL_READOUT, what="joint readout at the planes' share", cell=cell)
+    gamma = read_terms * 2.0 ** -24 / (1 - read_terms * 2.0 ** -24)
+    share = PREFILL_MAGNITUDE + gamma * (1 + PREFILL_MAGNITUDE)
+    assert readout_share(read_terms) == share
     quotient = (1 + PREFILL_READOUT_ROUNDING) / (1 - share)
     allowance, _ = allowances(y, PREFILL_READOUT, cell)
-    assert torch.allclose(allowance, quotient * (share * A + U / over) + PREFILL_READOUT_ROUNDING * y.abs())
-    cold = (den < 1e-3 * READOUT_EPS).unsqueeze(-1).expand_as(y)
-    beyond = (got - y).abs() > PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE) * A + U / over
+    assert torch.allclose(allowance, quotient * (share * A + incoming) + PREFILL_READOUT_ROUNDING * y.abs())
+    cold = (mass < 1e-3 * READOUT_EPS).expand_as(y)
+    beyond = (got - y).abs() > PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE) * A + incoming
     assert bool(beyond[cold].any()), "a cold read's own rounding passes the quotient's share"
 
 

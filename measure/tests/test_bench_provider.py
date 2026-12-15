@@ -162,13 +162,14 @@ def test_a_layer_fixture_builds_only_the_parts_an_arm_reads_so_the_solve_never_r
 
 def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
     """The cell states its routing in FSLA's own terms; the layer is built with exactly that declaration."""
-    from fsla import Routing, entmax, softmax
+    from fsla import Routing, RoutingTerm, entmax, softmax
     from measure.cells.layer import routing
 
     assert routing(by_name("layer-alt-entmax1.5-64x64-T2048-s0")) == Routing(
-        topology=(64, 64), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
+        topology=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
+        read=(RoutingTerm((softmax(), entmax(1.5))),))
     assert routing(by_name("layer-dense-softmax-256-T128-h2-dec8-fp32-s10")) == Routing(
-        topology=(256,), write=(softmax(),), read=((softmax(),),))
+        topology=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
 
 
 @pytest.mark.parametrize("arm", ["carry", "carry_op"])

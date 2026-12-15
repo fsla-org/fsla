@@ -1,8 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE MASKS ARE DATA (ruled 2026-11-22): the prefill's layout as its kernels read it, the producer's output in it, its
-refusals and the walk rule's reading of the declaration. No device: the producer's composition is the host's. The oracle's
-own reading of the masks, ``r * m``, is `tests/oracle/test_oracle_masks.py`.
+"""A missing mask means dense. For each present mask a zero bit guarantees a zero digit.
+The tests check the producer's output, the prefill layout and the declaration's mask choices.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` heads, ``w`` a level's width, ``r`` a coefficient row, ``m`` its bit.
 """
@@ -12,7 +11,7 @@ import pytest
 import torch
 
 from fsla.ops.produce import produce_decode, produce_prefill
-from fsla.routing.masks import PREFILL, Masks, head_rows, pack_tokens, unpack_tokens
+from fsla.routing.masks import PREFILL, Masks, mask_digits, pack_tokens, unpack_tokens
 from fsla.routing.types import Topology, entmax, mask_rows, softmax, tied
 from tests.conftest import build_layer
 
@@ -64,11 +63,23 @@ def test_the_prefill_producer_returns_its_masks_in_the_prefill_layout():
     assert masks.consumer == PREFILL
     masks.check(routes)
     assert masks.tensors() == ()
-    for row in range(masks.G + 1):
+    for row in range(masks.read_terms + 1):
         for level in range(routes.topology.D):
-            rows = head_rows(routes, row, level)
+            rows = mask_digits(routes, row, level)
             bits = masks.live(routes, row, level)
             assert bool((bits >= (rows != 0)).all()), "a mask covers every nonzero row digit"
+
+
+def test_the_producer_covers_each_nonzero_digit_in_sparse_and_tied_levels():
+    torch.manual_seed(137)
+    layer, x = _layer_and_x(70, routing=[(entmax(1.5), tied()), (entmax(2.0), entmax(1.5))])
+    routes, _, masks, _ = layer._produce(x)
+    for row in range(routes.read_terms + 1):
+        for level in range(routes.topology.D):
+            live = masks.live(routes, row, level)
+            digits = mask_digits(routes, row, level)
+            assert live.any() and (~live).any()
+            assert torch.equal(live, digits != 0)
 
 
 def test_the_producers_read_their_geometry_off_the_arguments_and_refuse_by_name():
@@ -77,7 +88,7 @@ def test_the_producers_read_their_geometry_off_the_arguments_and_refuse_by_name(
     layer, x = _layer_and_x(4)
     weights = layer._weights(x)
     routes, values, *_ = produce_prefill(x, layer.routing, weights)
-    assert (routes.heads, values.shape[-1]) == (2, 32)
+    assert (routes.term_planes, values.shape[-1]) == (2, 32)
     with pytest.raises(ValueError, match=r"x must be \[B, T, hidden\] with hidden = route_W's 32"):
         produce_prefill(x[..., :16], layer.routing, weights)
     with pytest.raises(ValueError, match=r"v_W must be \[H \* d_v, hidden\]"):
@@ -105,13 +116,13 @@ def test_masks_are_validated_for_shape_and_dtype_and_never_for_values():
 
 def test_the_walk_rule_reads_the_declaration_alone():
     """The producer-owned rule chooses from the DECLARATION: the (head, level)s that can make exact zeros, which the prefill's
-    masks are made for, in the density's rows (each read head's, then the write side's); no operand is read, and the
+    masks are made for, in the density's rows (each read term's, then the write side's); no operand is read, and the
     declaration is hashable (the rule's cache key)."""
     layer, _x = _layer_and_x(1)
     assert mask_rows(layer.topology) == ((False, False), (False, False))
     topology = Topology(widths=(256, 256), write=(softmax(), softmax()), read=((softmax(), softmax()),))
     assert mask_rows(topology) == ((False, False), (False, False))
     assert hash(topology) == hash(topology)
-    #: each read head its own entries, a tied one the write side's activation
+    #: each read term its own entries, a tied one the write side's activation
     grouped = Topology(widths=(16, 16), write=(entmax(1.5), softmax()), read=((softmax(), softmax()), (tied(), entmax(2.0))))
     assert mask_rows(grouped) == ((False, False), (True, True), (True, False))

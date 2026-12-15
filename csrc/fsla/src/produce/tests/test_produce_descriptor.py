@@ -8,7 +8,7 @@ backward profile), refusing operands of another form. No device: the Python buil
 --kernel produce|produce_backward`) on a call by hand -- the registry holds no descriptor of either profile, so it refuses
 every call -- and the planner's refusals read off its source. The producer's kernel is not built.
 
-Symbols: ``G`` read heads a write head, ``H_w`` write heads, ``d_v`` value channels.
+Symbols: ``G`` read terms per write head, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ ENV = (ROOT / "csrc" / "fsla" / "src" / "common" / "plan" / "environment.cu").re
 
 
 def _facts(widths=(16, 64), **override) -> dict[str, int]:
-    base = dict(widths=tuple(widths), group=2, write_heads=4, hidden=256, d_v=64, tokens=1024, batch_heads=16,
+    base = dict(widths=tuple(widths), read_terms=2, write_heads=4, hidden=256, d_v=64, tokens=1024, batch_terms=16,
                 write=[0, 1], read=[0, 1, -1, 2])
     base.update(override)
     return produce.producer_call_facts(**base)
@@ -45,7 +45,7 @@ def _plan(profile: str, facts: dict[str, int]):
 def test_the_call_facts_state_the_logical_widths_the_depth_and_the_solves():
     facts = _facts((1, 13, 256))
     assert [facts[f"width_{k}"] for k in (1, 2, 3, 4)] == [1, 13, 256, 0]
-    assert facts["levels"] == 3 and facts["group"] == 2 and facts["write_heads"] == 4 and facts["batch_heads"] == 16
+    assert facts["levels"] == 3 and facts["read_terms"] == 2 and facts["write_heads"] == 4 and facts["batch_terms"] == 16
     assert (facts["solve_softmax"], facts["solve_entmax_15"], facts["solve_entmax_2"], facts["copy_tied"]) == (1, 1, 1, 1)
     plain = _facts(write=[0, 0], read=[0, 0, 0, 0])
     assert (plain["solve_softmax"], plain["solve_entmax_15"], plain["solve_entmax_2"], plain["copy_tied"]) == (1, 0, 0, 0)
@@ -56,7 +56,7 @@ def test_the_call_facts_state_the_logical_widths_the_depth_and_the_solves():
     ({"widths": (0, 16)}, "level 1 is 0 wide: a level's logical width is 1 to 256"),
     ({"widths": ()}, "the producer takes 1 to 4 levels, got 0"),
     ({"widths": (16,) * 5}, "the producer takes 1 to 4 levels, got 5"),
-    ({"group": 17}, "the producer takes 1 to 16 read heads a write head, got 17"),
+    ({"read_terms": 17}, "the producer takes 1 to 16 read terms per write head, got 17"),
     ({"hidden": 12}, "hidden width is a multiple of 8"),
     ({"d_v": 3}, "the producer's value channels are even and at most 256, got 3"),
     ({"d_v": 258}, "the producer's value channels are even and at most 256, got 258"),

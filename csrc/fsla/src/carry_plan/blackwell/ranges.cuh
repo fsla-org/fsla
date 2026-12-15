@@ -121,7 +121,7 @@ __device__ __forceinline__ void write_ranges(const Arguments& args, int plane, s
   const int slot = args.slots[plane];
   const int row = slot / plan::kCarryMaxLevels;
   const int level = slot % plan::kCarryMaxLevels;
-  const auto& traversal = row == args.group ? args.record->fold : args.record->read;
+  const auto& traversal = row == args.read_terms ? args.record->fold : args.record->read;
   const int extent = ops::warp_uniform(traversal.extent[level]);
   const auto& mask = args.masks[row][level];
   const auto words = mask.count;

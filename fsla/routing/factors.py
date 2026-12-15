@@ -37,9 +37,9 @@ class RouteFactors:
     """The feature-mapped routing sides in THE INTERNAL FORMAT: q and k as scaled blocks, one a level-side.
 
     ``read``/``write``: one :class:`~fsla.routing.quant.ScaledBlock` in the ``ROWS`` form a level, its rows TILE-MAJOR
-    over ``H`` query heads read and ``H_w`` write heads (each read by ``H / H_w`` consecutive query heads), each
+    over ``H`` term planes read and ``H_w`` write heads (each read by ``H / H_w`` consecutive term planes), each
     row UNIT-MAX -- u8 with its largest digit at 255, at every level, a zero a zero -- and its scale the row's max, fp32
-    head-major ``[B, H, T]`` (``H_w`` on the write side). An all-zero row is a dead token at that level. Whatever magnitude a
+    plane-major ``[B, H, T]`` (``H_w`` on the write side). An all-zero row is a dead token at that level. Whatever magnitude a
     level carries, a producer's gain included, is in its scale; no level need sum to 1 (docs/specs/interface/operands.md). A
     side's shared scale is the product of its levels'. A block's ``source`` is the producer's floating level, held ONLY when it
     requires a gradient -- the straight-through gradient's anchor for :meth:`dequantized` -- so an inference bundle holds the
@@ -83,7 +83,7 @@ class RouteFactors:
                 if block.width != widths[level]:
                     raise ValueError(f"RouteFactors.{side}[{level}] is {block.width} wide but the aligned topology's "
                                      f"level {level} is {widths[level]} (the logical {self.topology.widths[level]})")
-                shape = (block.batch, block.tokens, block.heads)
+                shape = (block.batch, block.tokens, block.planes)
                 if prefix is None:
                     prefix = shape
                 elif shape != prefix:
@@ -97,14 +97,9 @@ class RouteFactors:
 
         (b, t, h), (bw, tw, hw) = prefixes["read"], prefixes["write"]
         if (b, t) != (bw, tw) or hw < 1 or h % hw:
-            raise ValueError(f"the write side's [B, T, H_w]={prefixes['write']} must share the read side's B and T "
-                             f"and its H_w divide H ({prefixes['read']}): each write head is read by H / H_w "
-                             "consecutive query heads (docs/specs/interface/bundle.md)")
-        if h // hw != self.topology.G:
-            raise ValueError(
-                f"the bundle's H / H_w = {h // hw} read heads a write head are the topology's G = {self.topology.G} "
-                "read tuples (docs/specs/interface/routing.md)"
-            )
+            raise ValueError(f"write and read must share B and T and H_w must divide the term planes, got {prefixes}")
+        if h // hw != self.topology.read_terms:
+            raise ValueError(f"expected {self.topology.read_terms} read terms per head, got {h // hw}")
 
     @classmethod
     def from_levels(cls, topology: Topology, read, write) -> RouteFactors:
@@ -138,19 +133,19 @@ class RouteFactors:
         return self.read[0].tokens
 
     @property
-    def heads(self) -> int:
-        """The query heads ``H``: the read side's."""
-        return self.read[0].heads
+    def term_planes(self) -> int:
+        """Flattened (write head, term) extent on the read side."""
+        return self.read[0].planes
 
     @property
     def write_heads(self) -> int:
         """The write heads ``H_w``: the write side's, the values' and the state's."""
-        return self.write[0].heads
+        return self.write[0].planes
 
     @property
-    def group(self) -> int:
-        """The query heads reading each write head, ``H / H_w`` (1 for an ungrouped layer)."""
-        return self.heads // self.write_heads
+    def read_terms(self) -> int:
+        """Number of terms in each read."""
+        return self.topology.read_terms
 
     @property
     def device(self) -> torch.device:
@@ -168,7 +163,7 @@ class RouteFactors:
         return self.side(side)[level].rows()[..., :self.topology.widths[level]]
 
     def scales(self, side: str) -> tuple[torch.Tensor, ...]:
-        """``side``'s scales, fp32 ``[B, H, T]`` a level, head-major."""
+        """``side``'s scales, fp32 ``[B, H, T]`` a level, plane-major."""
         return tuple(block.scale for block in self.side(side))
 
     @property

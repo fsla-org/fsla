@@ -34,16 +34,15 @@ def validate_inputs(
     topology: Topology,
     decay: DecayConfig,
 ) -> tuple[int, int, int, int, int]:
-    """Shapes and domains. Returns `(B, T, H, H_w, d_v)`: `H` the query heads (the read side's), `H_w` the write
+    """Shapes and domains. Returns `(B, T, H, H_w, d_v)`: `H` the flat term count H_w times G, `H_w` the write
     heads (the write side's, the values' and the decay's), `H_w` dividing `H`."""
     if v.ndim != 4:
         raise ValueError(f"v must have shape [B,T,H_w,d_v], got {tuple(v.shape)}")
     B, T, H_w, d_v = v.shape
     read_levels = tuple(read_levels)
     H = read_levels[0].shape[2] if read_levels and isinstance(read_levels[0], torch.Tensor) else H_w
-    if H % H_w:
-        raise ValueError(f"the write heads H_w={H_w} must divide the query heads H={H}: each write head is read "
-                         "by H / H_w consecutive query heads")
+    if H_w < 1 or H_w > H or H % H_w:
+        raise ValueError(f"the write heads H_w={H_w} must divide the term planes H={H}")
     widths = topology.widths
     for name, levels, heads in (("read_levels", read_levels, H), ("write_levels", write_levels, H_w)):
         levels = tuple(levels)

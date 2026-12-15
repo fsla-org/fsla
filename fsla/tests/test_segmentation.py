@@ -163,8 +163,8 @@ def _routing(sparse: tuple[str | None, str | None] = ("write", "read"), widths: 
     def side(duty, name):
         return fsla.entmax(1.5) if duty == name else fsla.softmax()
 
-    return fsla.Routing(topology=tuple(widths), write=tuple(side(duty, "write") for duty in sparse),
-                        read=(tuple(side(duty, "read") for duty in sparse),), **kwargs)
+    return fsla.Routing(topology=tuple(widths), write=fsla.RoutingTerm(tuple(side(duty, "write") for duty in sparse)),
+                        read=(fsla.RoutingTerm(tuple(side(duty, "read") for duty in sparse)),), **kwargs)
 
 
 def _block_tensors(routes, values):
@@ -189,7 +189,7 @@ def test_a_handle_is_told_the_calls_context():
     x = torch.randn(3, 8, 64)
     assert layer._segment_plan(x) == SegmentPlan.whole(8, 3, 2)
     (context,) = told
-    assert (context.batch, context.write_heads, context.query_heads, context.device) == (3, 2, layer.query_heads, x.device)
+    assert (context.batch, context.write_heads, context.read_terms, context.device) == (3, 2, layer.read_terms, x.device)
     assert context.value_width == layer.op_d_v and context.widths == tuple(layer.routing.topology.padded_widths)
     assert len(context.masked) == 2
 
@@ -199,16 +199,18 @@ def test_a_handle_is_told_the_calls_context():
 _HOST_WIDTHS = (16, 32)
 
 
-def _host_layer(heads: int = 4) -> fsla.FSLA:
+def _host_layer(heads: int = 4, read_terms: int = 1) -> fsla.FSLA:
     torch.manual_seed(0)
-    return fsla.FSLA(_routing(widths=_HOST_WIDTHS), hidden_size=32, num_heads=heads, d_v=64).eval()
+    routing = _routing(widths=_HOST_WIDTHS)
+    routing = fsla.Routing(topology=_HOST_WIDTHS, write=routing.write, read=routing.read * read_terms)
+    return fsla.FSLA(routing, hidden_size=32, num_heads=heads, d_v=64).eval()
 
 
 class _Weighted:
     """A layer as the reference producer reads it, with the weights of a head block."""
 
     def __init__(self, layer, weights):
-        self.routing, self.group, self._w = layer.routing, layer.group, weights
+        self.routing, self.read_terms, self._w = layer.routing, layer.read_terms, weights
 
     def _weights(self, x):
         return self._w
@@ -220,10 +222,11 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
     reference producer, in fp64; the raw values to the GEMM's rounding)."""
     from tests.conftest import reference_produce
 
-    for group in (1, 2):
-        routing = _routing(("write", "read"), (16, 32), bias=True) if group == 1 else fsla.Routing(
-            topology=(16, 32), write=(fsla.entmax(1.5), fsla.softmax()),
-            read=((fsla.softmax(), fsla.entmax(1.5)), (fsla.tied(), fsla.softmax())), bias=True)
+    for read_terms in (1, 2):
+        routing = fsla.Routing(
+            topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),
+                  fsla.RoutingTerm((fsla.tied(), fsla.softmax())))[:read_terms], bias=True)
         layer = fsla.FSLA(routing, hidden_size=32, num_heads=4, d_v=64).double().eval()
         with torch.no_grad():
             layer.route_bias.normal_()
@@ -236,7 +239,9 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
                           HeadBlock(batch=(1, 3), heads=(0, 4))):
                 b, h = slice(*block.batch), slice(*block.heads)
                 part = reference_produce(_Weighted(layer, layer._block_weights(weights, block)), x[b])
-                for (mine, axis, per), (theirs, _, _) in zip(_leaves(part, group), _leaves(whole, group), strict=True):
+                for (mine, axis, per), (theirs, _, _) in zip(
+                    _leaves(part, read_terms), _leaves(whole, read_terms), strict=True
+                ):
                     assert (mine is None) == (theirs is None)
                     if mine is not None:
                         #: the raw values are the block's own GEMM, fp64 to its rounding; every other leaf exactly
@@ -245,14 +250,14 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
                             mine, theirs[b].narrow(axis, h.start * per, (h.stop - h.start) * per), rtol=close, atol=close)
 
 
-def _leaves(bundle, group: int) -> list[tuple[torch.Tensor | None, int, int]]:
-    """Every tensor of a ``(routes, values, masks)`` bundle with its head axis and its heads a write head (``group`` on
-    the read side, the query heads'): the rows tile-major ``[B, H, ...]``, the scales ``[B, H, T]`` (head-major), the values
+def _leaves(bundle, read_terms: int) -> list[tuple[torch.Tensor | None, int, int]]:
+    """Every tensor of a ``(routes, values, masks)`` bundle with its head axis and its heads a write head (``read_terms`` on
+    the read side, the term planes'): the rows tile-major ``[B, H, ...]``, the scales ``[B, H, T]`` (plane-major), the values
     ``[B, T, H_w, d_v]`` and the masks ``[B, H_w, words, width]`` (one a (head, level))."""
     routes, values, masks = bundle
     D = routes.topology.D
     tokens = _block_tensors(routes, values)
-    per = [group] * D + [1] * D + [group] * D + [1] * D + [1]
+    per = [read_terms] * D + [1] * D + [read_terms] * D + [1] * D + [1]
     axes = [1] * 2 * D + [1] * 2 * D + [2]
     return ([(t, a, p) for t, a, p in zip(tokens, axes, per, strict=True)]
             + [(m, 1, 1) for head in masks.read for m in head] + [(m, 1, 1) for m in masks.write])
@@ -263,8 +268,8 @@ def _stand_in(calls: list):
     readout, and for a state checks it through the seam and adds one to every byte of the plane it runs on."""
 
     def prefill(routes, values, masks, density, *, state=None, decay=None):
-        calls.append((routes.batch, routes.heads, routes.tokens))
-        y = values.float()
+        calls.append((routes.batch, routes.write_heads, routes.tokens))
+        y = values.bfloat16()
         if state is None:
             return y, None
         plane = state._entry(routes, d_v=values.shape[-1])
@@ -283,12 +288,13 @@ _HOST_PLANS = [
 
 
 @pytest.mark.parametrize("length,tokens,most,batch,window", _HOST_PLANS)
+@pytest.mark.parametrize("read_terms", [1, 3])
 def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_output(
-    monkeypatch, length, tokens, most, batch, window
+    monkeypatch, length, tokens, most, batch, window, read_terms
 ):
     calls: list = []
     monkeypatch.setattr("fsla.layer.prefill", _stand_in(calls))
-    layer = _host_layer()
+    layer = _host_layer(read_terms=read_terms)
     x = torch.randn(batch, length, 32)
     with torch.no_grad():
         whole, _ = layer._prefill(x, None, None)
@@ -330,8 +336,8 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     assert bool((state._plane == (5 if carrying else 0) + plan.steps).all())
 
 
-def _step(tokens, limit, *, heads=6, group=3, widths=(16, 128), masks=(1, 2), channels=40):
-    values = (tokens, W, limit, heads * group, heads, channels, *masks, *widths)
+def _step(tokens, limit, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2), channels=40):
+    values = (tokens, W, limit, heads * read_terms, heads, channels, *masks, *widths)
     run = subprocess.run([str(TOOL), "--step", ",".join(map(str, values))],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
@@ -339,15 +345,15 @@ def _step(tokens, limit, *, heads=6, group=3, widths=(16, 128), masks=(1, 2), ch
 
 
 @pytest.mark.parametrize("tokens", [1, 31, 32, 33, 63, 64, 65, W - 1, W, W + 1])
-@pytest.mark.parametrize("group", [1, 3, 8])
-def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, group):
-    step = _step(tokens, 1, group=group)
-    unmasked = _step(tokens, 1, group=group, masks=(0, 0))
-    masks = 6 * (16 * group + 128) * ((tokens + 31) // 32) * 4
+@pytest.mark.parametrize("read_terms", [1, 3, 8])
+def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, read_terms):
+    step = _step(tokens, 1, read_terms=read_terms)
+    unmasked = _step(tokens, 1, read_terms=read_terms, masks=(0, 0))
+    masks = 6 * (16 * read_terms + 128) * ((tokens + 31) // 32) * 4
     assert step["workspace"] == unmasked["workspace"] + masks
     assert unmasked["workspace"] == 256
     rows = (tokens + 63) // 64 * 64
-    inputs = 6 * ((group + 1) * (rows * 144 + tokens * 2 * 4) + tokens * 40 * 2)
+    inputs = 6 * ((read_terms + 1) * (rows * 144 + tokens * 2 * 4) + tokens * 40 * 2)
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 
 
@@ -377,7 +383,7 @@ def test_step_refuses_a_size_that_would_wrap_its_byte_count():
     assert run.returncode == 1 and "int64 bytes" in run.stderr
 
 
-def test_memory_handle_forwards_the_budget_and_entire_query_groups(monkeypatch):
+def test_memory_handle_forwards_the_budget_and_all_read_terms(monkeypatch):
     from fsla.segmentation import SegmentContext, step_bytes
 
     class Planner:
@@ -393,7 +399,7 @@ def test_memory_handle_forwards_the_budget_and_entire_query_groups(monkeypatch):
 
     monkeypatch.setattr("fsla.ops._ext.extension", Planner)
     monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
-    context = SegmentContext((16, 128), (1, 2), 2, 3, 9, 40, torch.device("cuda:1"))
+    context = SegmentContext((16, 128), (1, 2), 2, 3, 3, 40, torch.device("cuda:1"))
     assert fsla.max_memory(1234567)(context) == SegmentPolicy(max_tokens=W, max_heads=3)
     assert step_bytes(context, 33) == (111, 222)
 

@@ -95,7 +95,6 @@ filegroup(
     srcs = [
         "naive.py",
         "//fsla/routing:core",
-        "//fsla/routing:masks",
         ":_oracle_contract",
         ":constants",
         ":init",

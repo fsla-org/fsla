@@ -97,7 +97,7 @@ struct Supply {
 
   //: @region compaction
   __device__ void append(Ticket ticket, Digits digits, unsigned mask, bool last) {
-    const int base = ticket.head * Window + list.lane * 32;
+    const int base = ticket.g * Window + list.lane * 32;
 #pragma unroll 1
     do {
 #pragma unroll 1
@@ -109,7 +109,7 @@ struct Supply {
         if (round.take) mask &= mask - 1;
         count = round.count;
       }
-      if (ops::lane_all(count == batch || (ticket.head + 1 == list.heads && count != 0)))
+      if (ops::lane_all(count == batch || (ticket.g + 1 == list.read_terms && count != 0)))
         submit(ticket, digits);
     } while (ops::lane_any(mask != 0));
     if (ops::lane_all(last)) {
@@ -129,7 +129,7 @@ struct Supply {
 #pragma unroll 1
     do {
       auto next = ticket;
-      const bool last = next.advance(list.heads, stride, list.tiles, first, run);
+      const bool last = next.advance(list.read_terms, stride, list.tiles, first, run);
       const auto mask = held.intersect();
       const auto digits = held.digits;
       held = list.load(next);
@@ -144,9 +144,9 @@ struct Supply {
     const auto box = Box<Depth>::at(args.grid, *args.record, block);
     const auto& rings = args.record->rings;
     const auto planes = S::stream(rings, args.record->fold.lines, args.record->read.lines, stream);
-    const int units = Read ? rings.reader_units : rings.writer_units[stream];
+    const int units = Read ? rings.read_units : rings.writer_units[stream];
     const unsigned tiles = static_cast<unsigned>(args.tokens) / 64;
-    const unsigned base = box.head * tiles * (Read ? args.group : 1);
+    const unsigned base = box.head * tiles * (Read ? args.read_terms : 1);
     Supply supply{L::open(args, box, lane),
                   slots + stream * plan::CarryLayout::kHeaders,
                   planes,

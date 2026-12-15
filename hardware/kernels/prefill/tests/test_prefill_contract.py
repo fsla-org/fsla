@@ -24,7 +24,7 @@ def test_a_prefill_with_a_decay_is_outside_the_contract():
             d_v=values.shape[-1],
             decay=True,
             tokens=routes.tokens,
-            batch_heads=routes.batch * routes.heads,
+            batch_terms=routes.batch * routes.term_planes,
             stateful=False,
             device=routes.device,
         )

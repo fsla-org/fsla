@@ -11,25 +11,35 @@ applies-to:
 1. Each level-side is ONE SCALED BLOCK (`fsla.ScaledBlock(data, scale, form, width, source=None)`): its rows unit-max u8 --
    the row's largest digit 255, every level dense or sparse, a zero an exact zero with no floor -- and the row's maximum its
    fp32 scale. A side's shared scale is the product of its levels' scales, stored factored: each written by the job that
-   quantizes its level and multiplied by the reader as it loads them. The factory refuses an entry its form does not hold
+   quantizes its level and multiplied by the consumer as it loads them. The factory refuses an entry its form does not hold
    (negative or non-finite) with one host read a call.
 2. <a id="values"></a>THE VALUES ARE RAW BF16, `v_proj`'s output as it is: no scale a token and no normalization. The values are no block.
-3. The op is defined on the blocks' products alone, the same for every consumer and the oracle. <a id="simplex"></a>FSLA IS NORMALIZED
-   ATTENTION ONLY: every activation declares, beside whether it makes exact zeros, whether it is a SIMPLEX, and the read
-   side refuses one that is not, so a read row's true values sum to one and a readout is a weighted average of state
-   entries. No write level need sum to 1, and the format says nothing about it.
-4. A producer's own quantities -- a learned gain, an activation landing on the simplex -- are folded into the blocks by
-   the producer, each scale formed inside the job that holds its row, invisible to every kernel and the oracle; the write
-   gain rides write level 0's scale. A caller's own levels reach the format through the factory, quantized against their
-   max and nothing else.
-5. A consumer that needs a scale-free quantity (the decay's shares) computes it from the rows itself. <a id="reader-factor"></a>THE
-   READER FACTOR `r`, a reading token's read scales' product, is left out of every kernel's `num` and `den` (a read row
-   is expanded in its digits' unit alone) and applied once, by the readout: `y = num / (den + eps / r)`
-   (`fsla.ops.readout.readout`, the prefill's last launch), the reference's readout exactly. A token that reads nothing (`r = 0`) reads zero.
+3. <a id="simplex"></a>Each activation on either side must be nonnegative. Neither side has to sum to one.
+   FSLA normalizes once per write head, dividing by the joint mass plus epsilon. The registry's `simplex`
+   property describes an activation and only determines the default for a learned gain.
+4. The producer folds each enabled gain into the first level's scale of its own read term or the write side.
+   Tied levels share the solve and digits. Their scales include their respective gains independently.
+   Consumers and the fp64 recurrence receive weighted operands without any gain argument. A caller supplying
+   levels directly includes the desired magnitudes in those levels before quantization.
+5. A consumer that needs a scale-free quantity (the decay's shares) computes it from the rows itself. <a id="term-factor"></a>THE
+   TERM FACTOR r_g is the product of one token's read scales for term g. Carry and intra expand read digits
+   in units of 1/255 and keep separate `num` and `den` for each term. The prefill's last launch
+   (`fsla.ops.readout.readout`) and decode's finish apply each factor once, to both sums.
+
+       y = (sum_g r_g num_g) / (sum_g r_g den_g + eps)
+
+   The sums cover all G terms of one head's read. A zero factor contributes zero. When all G factors are
+   zero the output is zero. No step divides by a term factor.
 
 ## Why
 
-Blake (2026-12-02), on the reader factor: "leave it out of the math for now i guess, in the future if we add non normalized we might need to change, but for now
+Blake (2026-12-15): "I do agree we need to generalize, since per term magnitudes now correctly matter, and I don't think we actually care about the simplex anymore".
+
+Blake (2026-12-15): "I agree gain belongs to term".
+
+Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
+
+Blake (2026-12-02), on the term factor: "leave it out of the math for now i guess, in the future if we add non normalized we might need to change, but for now
 finre".
 
 Blake (2026-11-07): "why cant it just take in keys with their shared scale and per-slot coefficients, queries with

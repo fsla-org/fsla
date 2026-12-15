@@ -1,8 +1,9 @@
-"""THE ROUTING PROJECTION: the packed router layout of a topology at a group, and the one GEMM that projects it.
+"""THE ROUTING PROJECTION: the packed router layout of a topology, and the one GEMM that projects it.
 
 ``route_W`` is ``[H_w, columns, hidden]`` (a linear's own layout, hidden contiguous), one slice a WRITE head: its write levels'
-columns first, in level order, then each of its ``G`` read heads' untied levels' columns (head 0's levels in order, then head
-1's, ...), then the gain's span. A tied read entry has no columns: that head's level is the write side's rows. Every column is
+columns first, in level order, then each of its ``G`` read terms' untied levels' columns (term 0's levels in order, then term
+1's, ...), then enabled gain columns in write and read-term order.
+A tied read entry has no columns: that term's level is the write side's rows. Every column is
 consumed, so the projection is ONE GEMM over the whole parameter and a side's logits are column spans of its output, never a
 gather.
 """
@@ -28,18 +29,30 @@ def _offsets(widths) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class RouterLayout:
-    """The packed layout of ``topology``, read by its ``G`` read heads a write head: the projection's columns, a side's
+    """The packed layout of ``topology``, read by its ``G`` read terms per write head: the projection's columns, a side's
     level offsets in its solve plane, and the solve's support-word columns. Every number is derived from it."""
 
     topology: Topology
+    gain_terms: tuple[int, ...] = ()
 
     @property
-    def group(self) -> int:
-        return self.topology.G
+    def gain_columns(self) -> int:
+        """The trailing projection width. Term zero is write, term g + 1 is read g."""
+        return len(self.gain_terms)
+
+    @cached_property
+    def gain_offsets(self) -> tuple[int | None, ...]:
+        """Relative columns of the write gain and each read gain. Disabled gains have no column."""
+        columns = {term: offset for offset, term in enumerate(self.gain_terms)}
+        return tuple(columns.get(i) for i in range(1 + self.read_terms))
 
     @property
-    def heads(self) -> tuple[tuple, ...]:
-        """The read heads' tuples."""
+    def read_terms(self) -> int:
+        return self.topology.read_terms
+
+    @property
+    def terms(self) -> tuple[tuple, ...]:
+        """The read terms' tuples."""
         return self.topology.read
 
     @property
@@ -58,16 +71,16 @@ class RouterLayout:
 
     @property
     def side_width(self) -> int:
-        """Columns of one side's packed levels: the write region's, and a read head's solve plane."""
+        """Columns of one side's packed levels: the write region's, and a read term's solve plane."""
         return self.level_offsets[-1]
 
     @cached_property
     def _read_starts(self) -> dict[tuple[int, int], int]:
         starts, column = {}, self.side_width
-        for head, entries in enumerate(self.heads):
+        for g, entries in enumerate(self.terms):
             for level, entry in enumerate(entries):
                 if type(entry) is not Tied:
-                    starts[(head, level)] = column
+                    starts[(g, level)] = column
                     column += self.widths[level]
         return starts
 
@@ -80,14 +93,14 @@ class RouterLayout:
         """The column span of write level ``level`` in ``route_W`` and in the projection's output."""
         return slice(self.level_offsets[level], self.level_offsets[level + 1])
 
-    def read_columns(self, head: int, level: int) -> slice | None:
-        """The column span of read head ``head``'s level ``level``, ``None`` where the entry is tied."""
-        start = self._read_starts.get((head, level))
+    def read_columns(self, g: int, level: int) -> slice | None:
+        """The column span of read term ``g``'s level ``level``, ``None`` where the entry is tied."""
+        start = self._read_starts.get((g, level))
         return None if start is None else slice(start, start + self.widths[level])
 
-    def tied_heads(self, level: int) -> tuple[int, ...]:
-        """The read heads whose entry on ``level`` is tied: their rows there are the write side's."""
-        return tuple(head for head, entries in enumerate(self.heads) if type(entries[level]) is Tied)
+    def tied_terms(self, level: int) -> tuple[int, ...]:
+        """The read terms whose entry on ``level`` is tied: their rows there are the write side's."""
+        return tuple(g for g, entries in enumerate(self.terms) if type(entries[level]) is Tied)
 
     @cached_property
     def write_support_offsets(self) -> tuple[int, ...]:
@@ -97,10 +110,10 @@ class RouterLayout:
 
     @cached_property
     def read_support_offsets(self) -> tuple[int, ...]:
-        """Each level's first column in the read solves' support words -- one plane over every read head, each head's
-        rows its streams -- or -1 where no read head's untied entry makes exact zeros."""
+        """Each level's first column in the read solves' support words -- one plane over every read term, each head's
+        rows its streams -- or -1 where no read term's untied entry makes exact zeros."""
         return self._support(lambda level: any(
-            type(entries[level]) is not Tied and entries[level].can_zero for entries in self.heads))
+            type(entries[level]) is not Tied and entries[level].can_zero for entries in self.terms))
 
     def _support(self, has) -> tuple[int, ...]:
         offsets, column = [], 0
@@ -126,7 +139,6 @@ def router_logits(
     route_bias: torch.Tensor | None = None,
     projection_dtype: torch.dtype,
     token_major: bool = False,
-    gain_columns: int = 0,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """``(logits, gain_logits)``: the routing columns of ``h @ route_W`` in ``projection_dtype``, biased by
     ``route_bias [H_w, packed_router_width]`` where given, and the gain's columns unbiased: ONE BIAS A COLUMN, the gain's
@@ -145,8 +157,7 @@ def router_logits(
     """
     if type(layout) is not RouterLayout:
         raise TypeError(f"layout must be a RouterLayout, got {type(layout).__name__}")
-    if type(gain_columns) is not int or gain_columns < 0:
-        raise ValueError(f"gain_columns must be a nonnegative exact int, got {gain_columns!r}")
+    gain_columns = layout.gain_columns
     if not isinstance(route_W, torch.Tensor) or route_W.ndim != 3:
         raise ValueError(f"route_W must be [H_w, columns, hidden_size], got {getattr(route_W, 'shape', route_W)!r}")
     routed = layout.packed_router_width

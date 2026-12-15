@@ -6,13 +6,13 @@ own dequantized operands), slot by slot under the intra's rules -- the numerator
 units.
 
 The intra reads no state, so a cell's entry state changes nothing it computes. The kernel's ``num`` and ``den`` leave
-each token's reader factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it (`tests.oracle.cells.in_truth`)
+each token's term factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it (`tests.oracle.cells.in_truth`)
 before it is compared. The numerator's rule reads the same term on the values' magnitudes, the denominator's its own
 (`tests/oracle/tolerances.py`: INTRA_NUM, INTRA_DEN). The intra's contract is depth 1 to 4, every level a power of two
 from 16 to 256 digits and a value width of whole 8-channel pieces up to 128 (`fsla.ops.intra.reads`); a cell of another
 form is refused by the op's entry by name.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` read heads, ``C`` value channels.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` read terms, ``C`` value channels.
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     """One intra launch into zeroed fp32 planes of the call's shape at the values' width: ``num`` and ``den`` in the
     recurrence's units."""
     routes, values = call.routes, call.values
-    B, T, H = routes.batch, routes.tokens, routes.heads
+    B, T, H = routes.batch, routes.tokens, routes.term_planes
     num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
     intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))

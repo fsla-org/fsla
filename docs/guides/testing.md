@@ -55,9 +55,13 @@ Three promises a caller can rely on:
 * **The address map is the oracle's own**, derived from the widths rather than imported from `Topology`, so a wrong
   stride convention cannot agree with itself in every gate the repository has.
 
-**Grouped queries are the ungrouped layer with each write head's side repeated** for its query heads (`docs/specs/interface/op.md`
-[grouped queries](../specs/interface/bundle.md)): THE IDENTITY GATE, `tests/oracle/test_oracle_grouped.py`, holds the oracle
-to it per slot and fails on the other head assignment; a grouped kernel's gate is the oracle at its own heads.
+**Check the read with G terms before division.** The [G terms](../specs/interface/bundle.md#read-terms) use one
+write state. For the identity gate in `tests/oracle/test_oracle_grouped.py`, use the sum of the G fully scaled
+read products against that state. Compare with summing G unnormalized numerators and masses and adding eps once
+to the joint mass. Repeating the write side still gives the state identity. Combining independently normalized
+outputs loses the masses. Include unequal masses, unequal term scales, a zero term, an all-zero read,
+and a wrong head assignment that changes the answer. Check G = 1 and one output per write head
+(`docs/specs/interface/op.md`). A change to the oracle requires the [dual run](../rules/testing/oracle.md).
 
 **An op's gate proves the math; the layer's measures quality** (Blake, 2026-09-26: "the layer oracle should measure
 the end-to-end numerical quality, but each op oracle should just measure that we're actually implementing the math
@@ -77,8 +81,7 @@ running the production gradient in fp64 against the fp64 oracle, where it collap
 the family budget `BF16_RTOL` on its result over the rule's own absolute floor, and the reference
 evaluates the operator's closed form (softmax and alpha-entmax with `s = p^(2 - alpha)` on the support, published) in
 fp64 at the kernel's own stored outputs, widened. `tests/integration/test_stored_vjp.py` holds each form to the fp64 oracle's
-autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas), and the
-gradient gate's teeth. The error against the oracle's gradient at the unrounded
+autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas). The error against the oracle's gradient at the unrounded
 values is reported by each gate, never gated. The kind's margins are to be recorded by the device run.
 
 **A derivation feeding kernel arithmetic is checked symbolically before its gates are trusted**: exact rationals on
@@ -142,7 +145,7 @@ carry's pair (`csrc/fsla/src/carry/tests/oracle_pair.py`) runs the stateful call
 //csrc/fsla/src/carry:all --build_tests_only --test_tag_filters=oracle` runs its arms (the package's `:all` holds its
 timing session too, which `--build_tests_only` leaves out).
 
-**A kernel's oracle test covers the corners of every active descriptor's range, derived and never listed** (a kernel's own test adds the owed descriptors that do not wait on it, `corner_cells("<op>", "<kernel>")`; the op's cells are the active ones alone). The op's corners' derivation (`tests/oracle/<op>_corners.py`) reads each of the op's descriptors through `hardware.registry` and makes a real call of the op at the corners of its ranged facts, so a descriptor added to the registry brings its cells with no edit. The rule ([kernels/testing](../rules/kernels/testing.md)) holds every kernel's oracle test to it, `//:ratchet_coverage` refusing an oracle pointer whose module does not import `corner_cells` and call it for the op. A descriptor's cells are its middle cell and each fact alone at each corner against the others' middle -- the level widths all narrowest, all widest and one mixed order, the read heads a write head at 1 and at 8 (the launch's most), the value width at the descriptor's least and most, the tokens at 1, one window, one past it and 65,536, the storage-innermost level first and last, the masked level-sides at none, every one and a mixed form -- and the all-least and all-most cells; the full cross is thousands a descriptor, so a fact is cornered alone, 13 to 18 cells a descriptor. A hand cell stays only where it is no corner (the design cell, a read side whose heads differ on a level). A corner the launch refuses, or answers differently from the host's search, is a strict xfail named in the file's `OWED` with the exception and the text it fails with: it is reported xfailed, and a corner that passes, or fails another way, is a failure. The ranges' far ends (2^31 - 1 tokens, 2^29 - 1 batch-heads) are no cell: they hold more than a device's memory, and the cell takes the largest the op's contract takes with its masks resident.
+**A kernel's oracle test covers the corners of every active descriptor's range, derived and never listed** (a kernel's own test adds the owed descriptors that do not wait on it, `corner_cells("<op>", "<kernel>")`; the op's cells are the active ones alone). The op's corners' derivation (`tests/oracle/<op>_corners.py`) reads each of the op's descriptors through `hardware.registry` and makes a real call of the op at the corners of its ranged facts, so a descriptor added to the registry brings its cells with no edit. The rule ([kernels/testing](../rules/kernels/testing.md)) holds every kernel's oracle test to it, `//:ratchet_coverage` refusing an oracle pointer whose module does not import `corner_cells` and call it for the op. A descriptor's cells are its middle cell and each fact alone at each corner against the others' middle -- the level widths all narrowest, all widest and one mixed order, the number of read terms at 1 and at 8 (the launch's most), the value width at the descriptor's least and most, the tokens at 1, one window, one past it and 65,536, the storage-innermost level first and last, the masked level-sides at none, every one and a mixed form -- and the all-least and all-most cells; the full cross is thousands a descriptor, so a fact is cornered alone, 13 to 18 cells a descriptor. A hand cell stays only where it is no corner (the design cell, a read whose terms differ on a level). A corner the launch refuses, or answers differently from the host's search, is a strict xfail named in the file's `OWED` with the exception and the text it fails with: it is reported xfailed, and a corner that passes, or fails another way, is a failure. The ranges' far ends (2^31 - 1 tokens, 2^29 - 1 batch-heads) are no cell: they hold more than a device's memory, and the cell takes the largest the op's contract takes with its masks resident.
 
 Decode is its own family (its oracle family test went with the lattice and returns with the walk): the prefill-to-decode hand-off, a 32-step horizon with
 checkpoints ALONG it (a per-step check cannot see cross-call compounding), and frozen density declarations proven
@@ -163,9 +166,8 @@ performance-only under drifting realized routing.
    denominator is accumulated write mass, so `|y|` at the cold start exceeds the rest of the sequence by orders of
    magnitude, and a single normalizer set by that token was measured BIT-IDENTICAL between two arms it was supposed to
    separate.
-2. **A rule that cannot fail is the same defect as a tolerance that cannot fail**, so each gate plants errors on the
-   kernel's own output that must fail (`fsla_devtools.compare.assert_planted_errors_fail`), and
-   `tests/integration/test_oracle_rule.py` holds the comparison itself. `tests/oracle/tolerances.py` records the measured margins.
+2. **`tests/integration/test_oracle_rule.py` holds the comparison itself**, each rule's value against its derivation, and
+   `tests/oracle/tolerances.py` records the measured margins.
 3. **A kernel whose arithmetic is declared is graded against a reference that mirrors it** (the decode
    state's declared store, rounded once a leaf-channel at its group's quantum: `tests.oracle.cells.stored_step`,
    which derives each write's allowance, two quanta and the fp32 deposit's rounding, and adds nothing to a leaf no

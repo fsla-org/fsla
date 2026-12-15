@@ -1,13 +1,13 @@
 ---
 id: interface/density
-spec: The prefill takes a uint8 density a (head, level) beside the masks, byte b meaning (b + 1) / 256 of the level's digits live and 255 the dense flag; it chooses a layout among exact forms and changes no result.
+spec: The prefill takes a uint8 density per level for the write and each read term, byte b meaning (b + 1) / 256 of the level's digits live and 255 the dense flag; it chooses a layout among exact forms and changes no result.
 applies-to:
   - "fsla/routing/masks.py"
   - "fsla/ops/prefill.py"
 ---
 ## What
 
-One `torch.uint8` tensor `[1 + G, D]` on the rows' device: <a id="rows"></a>rows `0 .. G-1` read head `g`, row `G` the write side. A byte `b`
+One `torch.uint8` tensor `[1 + G, D]` on the rows' device: <a id="rows"></a>row g for each term 0 ≤ g < G of the read with G terms, row `G` for the write. A byte `b`
 is `(b + 1) / 256` of the level's digits live, <a id="logical-width"></a>counted over its ALIGNED width (Blake 2026-12-03, the amendment of
 "Any level width": the digits past the logical width are never live; [two topologies](../state/format.md#two-topologies)); every byte is valid, so the call checks type, shape, dtype and device and
 nothing about values. A level-side with no mask (absent, dense) is dense over its LOGICAL width: its byte is the logical over the aligned width

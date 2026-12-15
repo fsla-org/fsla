@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// One word of each level per lane. Compaction keeps reader IDs across heads of one tile.
+// One word of each level per lane. Compaction keeps read IDs across terms of one tile.
 // See docs/guides/blackwell/carry.md.
 #pragma once
 
@@ -11,12 +11,12 @@
 namespace fsla::carry::blackwell {
 
 struct Ticket {
-  int window, tile, head;
+  int window, tile, g;
 
-  __host__ __device__ constexpr bool advance(int heads, int stride, int tiles, int first,
+  __host__ __device__ constexpr bool advance(int read_terms, int stride, int tiles, int first,
                                              int run = 1) {
-    if (++head < heads) return false;
-    head = 0;
+    if (++g < read_terms) return false;
+    g = 0;
     ++tile;
     if ((tile & (run - 1)) == 0) tile += (stride - 1) * run;
     if (tile < tiles) return false;
@@ -57,7 +57,7 @@ struct Listing {
   const Arguments& args;
   Box<Depth> box;
   Digits extent_bits, low, high;
-  int span, tiles, heads;
+  int span, tiles, read_terms;
   unsigned words;
   int lane;
   unsigned long long mask_base[Depth];
@@ -85,12 +85,12 @@ struct Listing {
                    origin(lane + ops::kBallotLanes),
                    span,
                    (1 << args.grid.volume) >> bits(span),
-                   Read ? args.group : 1,
+                   Read ? args.read_terms : 1,
                    static_cast<unsigned>(args.tokens) / 32,
                    lane,
                    {}};
-    static_assert(plan::kCarryMaxGroup <= ops::kBallotLanes);
-    const auto& routes = Read ? args.read[lane < args.group ? lane : 0] : args.write;
+    static_assert(plan::kMaxReadTerms <= ops::kBallotLanes);
+    const auto& routes = Read ? args.read[lane < args.read_terms ? lane : 0] : args.write;
     static_for<Depth>([&](auto i) {
       const auto* base = plane(routes, i, digit(packed, i));
       result.mask_base[i] = reinterpret_cast<unsigned long long>(base);
@@ -112,7 +112,7 @@ struct Listing {
     result.live = static_cast<unsigned>(row) < words;
     static_for<Depth>([&](auto i) {
       const auto shift = digit(extent_bits, i);
-      const auto base = Read ? ops::lane_broadcast(mask_base[i], ticket.head) : mask_base[i];
+      const auto base = Read ? ops::lane_broadcast(mask_base[i], ticket.g) : mask_base[i];
       const auto stride = args.tile_bytes[i] >> (4 + shift);
       const auto column = (digit(at, i) >> shift) * 4;
       const auto start = base + column;

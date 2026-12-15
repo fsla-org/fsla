@@ -12,7 +12,7 @@ runs from a zero state and stores none.
 
 The Blackwell entry binds the planning launch and its dependent carry to the same masks and workspace.
 
-Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``d_v`` value channels.
+Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ __all__ = ["carry"]
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
           workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's reader factor
+    """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's term factor
     ``r`` (:func:`fsla.ops.readout.readout` applies it), from ``state_in`` or a zero state. ``routes`` is the
-    bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales head-major), ``values``
+    bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major), ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
     a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
@@ -43,7 +43,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
 
 def output_planes(routes, values):
     """Allocate the two additive outputs in the caller's layout."""
-    shape = routes.batch, routes.tokens, routes.heads
+    shape = routes.batch, routes.tokens, routes.term_planes
     num = torch.zeros((*shape, values.shape[-1]), device=values.device, dtype=torch.float32)
     den = torch.zeros(shape, device=values.device, dtype=torch.float32)
     return num, den
@@ -59,10 +59,10 @@ def bind_carry(routes, values, masks, density, descriptor, num, den, state_in, s
     widths = routes.aligned_topology.widths
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
         raise ValueError("carry requires one mask entry per level and head")
-    if routes.group != masks.G:
-        raise ValueError("carry mask group disagrees with the read and write heads")
+    if routes.read_terms != masks.read_terms:
+        raise ValueError("carry mask read_terms disagrees with routing")
     planes, slots, masked = present_masks(masks)
-    heads = routes.batch * routes.heads, routes.batch * routes.write_heads
+    heads = routes.batch * routes.term_planes, routes.batch * routes.write_heads
     if plan_descriptor is not None:
         workspace = plan_carry(masks, density, widths, heads, routes.tokens, int(values.shape[-1]),
                                plan_descriptor, workspace=workspace)

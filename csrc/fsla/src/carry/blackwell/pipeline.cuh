@@ -107,7 +107,7 @@ struct Pipeline {
 #pragma unroll 1
     for (int w = 0; w < windows;) {
       auto stage = stages.at(bank.index());
-      w += expand<true>(producer, slot(kReader, head), head, edges.read, stage, bank.index());
+      w += expand<true>(producer, slot(kRead, head), head, edges.read, stage, bank.index());
       stages.save(bank.index(), stage);
       bank.advance();
       head.advance();
@@ -147,7 +147,7 @@ struct Pipeline {
                               && (read.k != 0 || bank.available(output.released));
         if (can_read) {
           ops::after_tensor_handoff();
-          if (read.k == 0) read.open(slot(kReader, head));
+          if (read.k == 0) read.open(slot(kRead, head));
           if (read.units) tensor.read(read, read_stage.index() * kBurst, bank.index());
           ops::commit_tensor(ops::smem_addr(&r.released));
           read_stage.advance();
@@ -186,7 +186,7 @@ struct Pipeline {
     for (int w = 0; w < windows;) {
       auto& output = edges.output[bank.index()];
       bank.wait(output.ready);
-      w += ops::lane_all(consumer.extract(bank, output, slot(kReader, head)));
+      w += ops::lane_all(consumer.extract(bank, output, slot(kRead, head)));
       bank.advance();
       head.advance();
     }

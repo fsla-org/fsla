@@ -174,12 +174,12 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   for (std::size_t l = 0; l < 4; ++l)
     same_fact(stated[l], l < call.widths.size() ? call.widths[l] : 0,
               "level " + std::to_string(l + 1) + "'s width");
-  same_fact(R::group(d), call.group, "group");
+  same_fact(R::read_terms(d), call.read_terms, "read_terms");
   same_fact(R::write_heads(d), call.write_heads, "write heads");
   same_fact(R::hidden(d), call.hidden, "hidden width");
   same_fact(R::d_v(d), call.d_v, "d_v");
   same_fact(R::tokens(d), call.tokens, "tokens");
-  same_fact(R::batch_heads(d), call.batch_heads, "batch heads");
+  same_fact(R::batch_terms(d), call.batch_terms, "batch terms");
   same_fact(R::solve_softmax(d), call.solves[0], "softmax solve");
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
@@ -188,11 +188,11 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
 }
 
 CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
-                         int64_t readers, int64_t writers) {
-  const auto shape = carry_shape(widths, masked, readers, writers);
+                         int64_t batch_terms, int64_t writers) {
+  const auto shape = carry_shape(widths, masked, batch_terms, writers);
   STD_TORCH_CHECK(shape.levels,
                   "carry_plan takes one to four aligned widths (powers of two from 16 to 256), "
-                  "two level masks and one to eight readers per write head");
+                  "two level masks and one to eight read terms per head");
   return shape;
 }
 
@@ -202,11 +202,11 @@ void check_tokens(int64_t tokens) {
 }
 
 StepShape checked_step(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
-                       int64_t readers, int64_t writers, int64_t channels) {
+                       int64_t batch_terms, int64_t writers, int64_t channels) {
   constexpr int max_channels = 2 * CarryLayout::kWide;
   STD_TORCH_CHECK(channels > 0 && channels <= max_channels && channels % 8 == 0,
                   "step value width must be a multiple of 8 from 8 to 128, got ", channels);
-  return {checked_shape(widths, masked, readers, writers), writers, channels};
+  return {checked_shape(widths, masked, batch_terms, writers), writers, channels};
 }
 
 }  // namespace
@@ -218,31 +218,31 @@ int64_t fsla_prefill_window(int64_t device) {
 }
 
 int64_t carry_plan_bytes(int64_t device, std::vector<int64_t> widths, std::vector<int64_t> masked,
-                         int64_t readers, int64_t writers, int64_t tokens) {
+                         int64_t batch_terms, int64_t writers, int64_t tokens) {
   fsla_prefill_window(device);
   check_tokens(tokens);
-  const auto bytes = checked_shape(widths, masked, readers, writers).workspace(writers, tokens);
+  const auto bytes = checked_shape(widths, masked, batch_terms, writers).workspace(writers, tokens);
   STD_TORCH_CHECK(bytes, "carry_plan workspace exceeds int64 bytes");
   return bytes;
 }
 
 std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths,
-                                     std::vector<int64_t> masked, int64_t readers, int64_t writers,
-                                     int64_t channels, int64_t tokens) {
+                                     std::vector<int64_t> masked, int64_t batch_terms,
+                                     int64_t writers, int64_t channels, int64_t tokens) {
   fsla_prefill_window(device);
   check_tokens(tokens);
-  const auto step = checked_step(widths, masked, readers, writers, channels);
+  const auto step = checked_step(widths, masked, batch_terms, writers, channels);
   const auto bytes = step.bytes(writers, tokens);
   STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
   return {bytes.workspace, bytes.inputs};
 }
 
 std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,
-                                      std::vector<int64_t> masked, int64_t readers, int64_t writers,
-                                      int64_t channels, int64_t limit) {
+                                      std::vector<int64_t> masked, int64_t batch_terms,
+                                      int64_t writers, int64_t channels, int64_t limit) {
   STD_TORCH_CHECK(limit > 0, "max_memory requires a positive byte limit");
   const int window = static_cast<int>(fsla_prefill_window(device));
-  const auto step = checked_step(widths, masked, readers, writers, channels);
+  const auto step = checked_step(widths, masked, batch_terms, writers, channels);
   const auto policy = step.policy(limit, window);
   if (!policy.tokens) {
     const auto minimum = step.bytes(1, window);

@@ -21,7 +21,7 @@ struct CarrySlot {
 
 struct CarryRings {
   int writer_units[2];
-  int reader_units;
+  int read_units;
   int writer_batch;
   int remaining_bytes;
 };
@@ -35,7 +35,7 @@ struct CarryLayout {
   static constexpr int kHeaders = 16;
   static constexpr int kHeaderBytes = sizeof(CarrySlot);
   static constexpr int kControlBytes = 8 * 128;
-  //: FIXED by the two writer streams and the reader stream
+  //: FIXED by the two writer streams and the read stream
   static constexpr int kStreams = 3;
   static constexpr int kMaxDigitLines = 256 / kUnit;
   //: FIXED by the prefill descriptor schema
@@ -47,7 +47,7 @@ struct CarryLayout {
   //: FIXED by the state format group
   static constexpr int kNarrow = 32;
   static constexpr int kStateChannels = 512 * kWide;
-  //: FIXED by the 64-row reader bank
+  //: FIXED by the 64-row read bank
   static constexpr int kMaxUnits = 64 / kUnit;
   //: FIXED by the overlapping producer and consumer stages
   static constexpr int kMinDepth = 2;
@@ -78,19 +78,19 @@ struct CarryLayout {
            + leaves() * static_cast<int>(sizeof(std::uint16_t));
   }
 
-  FSLA_CARRY_LAYOUT_FN constexpr int reader_bytes(int lines) const {
+  FSLA_CARRY_LAYOUT_FN constexpr int read_bytes(int lines) const {
     return kUnit * (lines * kUnit + static_cast<int>(sizeof(std::uint32_t)));
   }
 
   FSLA_CARRY_LAYOUT_FN constexpr int writer_bytes(int lines) const {
     const int scale_words = levels <= 2 ? levels : kMaxLevels;
-    return reader_bytes(lines) + kUnit * (share * 2 + scale_words * 4);
+    return read_bytes(lines) + kUnit * (share * 2 + scale_words * 4);
   }
 
   //: The longest line list has one full 256-digit axis, and one line on each other axis.
   FSLA_CARRY_LAYOUT_FN constexpr int minimum_bytes() const {
     const int lines = kMaxDigitLines + levels - 1;
-    return fixed_bytes() + kMinDepth * (2 * writer_bytes(lines) + kMaxUnits * reader_bytes(lines));
+    return fixed_bytes() + kMinDepth * (2 * writer_bytes(lines) + kMaxUnits * read_bytes(lines));
   }
 
   struct Quotient {
@@ -99,12 +99,12 @@ struct CarryLayout {
     }
   };
 
-  //: Equal-coverage order repeats one unit per writer, then enough reader units to catch up.
+  //: Equal-coverage order repeats one unit per writer, then enough read units to catch up.
   template <class Fit = Quotient>
   FSLA_CARRY_LAYOUT_FN constexpr CarryRings partition(int capacity, int write_lines, int read_lines,
                                                       int writers, Fit fit = {}) const {
     const int w = writer_bytes(write_lines);
-    const int r = reader_bytes(read_lines);
+    const int r = read_bytes(read_lines);
     const int room = capacity - fixed_bytes();
     const int available = room - kMinDepth * kMaxUnits * r;
     const int cost = kMinDepth * writers * w;
@@ -124,14 +124,14 @@ struct CarryLayout {
     left -= first * w;
     const int more = fit(left, r);
     const int free = kHeaders * kMaxUnits - full * step;
-    const int readers = more < free ? more : free;
-    left -= readers * r;
+    const int read_units_added = more < free ? more : free;
+    left -= read_units_added * r;
     const int extra = first + fit(left, w);
     const int limit = (cap - full) * writers;
     const int used = extra < limit ? extra : limit;
     const int second = writers == 2 ? used >> 1 : 0;
     return {{full + used - second, writers == 2 ? full + second : 0},
-            full * step + readers,
+            full * step + read_units_added,
             batch * kUnit,
             left - (used - first) * w};
   }
@@ -149,7 +149,7 @@ constexpr bool minimum_fits() {
       const auto fit = layout.partition(minimum, lines, lines, 2);
       if (fit.writer_batch != L::kUnit || fit.remaining_bytes != 0
           || fit.writer_units[0] != L::kMinDepth || fit.writer_units[1] != L::kMinDepth
-          || fit.reader_units != L::kMaxUnits * L::kMinDepth)
+          || fit.read_units != L::kMaxUnits * L::kMinDepth)
         return false;
       if (layout.partition(minimum - 1, lines, lines, 2).writer_batch != 0) return false;
     }
@@ -164,12 +164,12 @@ constexpr bool balanced() {
   const L layout{2, L::kWide};
   constexpr int remainder = L::kUnit * sizeof(std::uint32_t);
   const int capacity =
-      layout.fixed_bytes() + 46 * layout.writer_bytes(2) + 25 * layout.reader_bytes(3) + remainder;
+      layout.fixed_bytes() + 46 * layout.writer_bytes(2) + 25 * layout.read_bytes(3) + remainder;
   const auto both = layout.partition(capacity, 2, 3, 2);
   const auto one = layout.partition(capacity, 2, 3, 1);
-  return both.writer_units[0] == 23 && both.writer_units[1] == 23 && both.reader_units == 25
+  return both.writer_units[0] == 23 && both.writer_units[1] == 23 && both.read_units == 25
          && both.remaining_bytes == remainder && one.writer_units[1] == 0
-         && one.writer_units[0] > both.writer_units[0] && one.reader_units > both.reader_units;
+         && one.writer_units[0] > both.writer_units[0] && one.read_units > both.read_units;
 }
 
 static_assert(balanced());

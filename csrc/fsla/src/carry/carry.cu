@@ -97,13 +97,13 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   STD_TORCH_CHECK(call.stateful == (state_in || state_out),
                   "carry state presence disagrees with the descriptor");
   const auto dims = values.sizes();
-  STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[2] > 0 && call.readers % dims[0] == 0,
+  STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[2] > 0 && call.batch_terms % dims[0] == 0,
                   "carry values need [batch, tokens, write heads, d_v]");
-  const auto batch = dims[0], heads = dims[2], readers = call.readers / batch;
+  const auto batch = dims[0], heads = dims[2], term_planes = call.batch_terms / batch;
   const I64 writers = batch * heads;
-  STD_TORCH_CHECK(
-      readers % heads == 0 && readers / heads >= 1 && readers / heads <= plan::kCarryMaxGroup,
-      "carry needs one to eight readers per writer");
+  STD_TORCH_CHECK(term_planes % heads == 0 && term_planes / heads >= 1
+                      && term_planes / heads <= plan::kMaxReadTerms,
+                  "carry needs one to eight read terms per head");
   operand(values, device, Dtype::BFloat16, {batch, call.tokens, heads, call.channels},
           "carry values");
   const auto rows = writers * call.tokens;
@@ -123,7 +123,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.batch.heads = static_cast<unsigned>(heads);
   args.tokens = call.tokens;
   args.channels = call.channels;
-  args.group = static_cast<int>(readers / heads);
+  args.read_terms = static_cast<int>(term_planes / heads);
   args.values = static_cast<const __nv_bfloat16*>(values.const_data_ptr());
   if (state_in) args.state_in = state_in->const_data_ptr<std::uint8_t>();
   if (state_out) args.state_out = state_out->mutable_data_ptr<std::uint8_t>();
@@ -142,7 +142,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   for (int i = 0; i < levels; ++i) {
     const int blocks = call.widths[i] / kDigits;
     args.tile_bytes[i] = call.widths[i] * kRowTokens;
-    operand(read[i], device, Dtype::Byte, {batch, readers, tiles, blocks, kRowTokens, kDigits},
+    operand(read[i], device, Dtype::Byte, {batch, term_planes, tiles, blocks, kRowTokens, kDigits},
             "carry read");
     operand(write[i], device, Dtype::Byte, {batch, heads, tiles, blocks, kRowTokens, kDigits},
             "carry write");
@@ -159,10 +159,10 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   const auto plan_args =
       carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths);
   args.record = plan_args.record;
-  for (int g = 0; g < args.group; ++g) bind_routes(args.read[g], plan_args.masks[g], levels);
-  bind_routes(args.write, plan_args.masks[args.group], levels);
-  operand(num, device, Dtype::Float, {batch, call.tokens, readers, call.channels}, "carry num");
-  operand(den, device, Dtype::Float, {batch, call.tokens, readers}, "carry den");
+  for (int g = 0; g < args.read_terms; ++g) bind_routes(args.read[g], plan_args.masks[g], levels);
+  bind_routes(args.write, plan_args.masks[args.read_terms], levels);
+  operand(num, device, Dtype::Float, {batch, call.tokens, term_planes, call.channels}, "carry num");
+  operand(den, device, Dtype::Float, {batch, call.tokens, term_planes}, "carry den");
   check(num, 4);
   check(den, 4);
   args.num = num.mutable_data_ptr<float>();

@@ -18,7 +18,7 @@ def _traversal(record, offset, depth):
 
 def check_plan(packed, masks, widths, dv, tokens, writers):
     """Compare the published ranges with pairwise ORs of the original mask words."""
-    depth, group = len(widths), masks.G
+    depth, read_terms = len(widths), masks.read_terms
     record = bytes(packed[:256].tolist())
     box = struct.unpack_from("<4H", record)[:depth]
     fold, f_order = _traversal(record, 8, depth)
@@ -28,8 +28,8 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
         assert min(b, f, r) > 0 and w % b == 0 and b % f == 0 and b % r == 0
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    first, second, readers, batch, remaining = struct.unpack_from("<5i", record, 40)
-    assert batch in (16, 32, 64) and first * 16 >= 2 * batch and readers >= 8 and remaining >= 0
+    first, second, read_units, batch, remaining = struct.unpack_from("<5i", record, 40)
+    assert batch in (16, 32, 64) and first * 16 >= 2 * batch and read_units >= 8 and remaining >= 0
     assert second == 0 if fold == box else second * 16 >= 2 * batch
     bases = struct.unpack_from("<36I", record, 60)
     output = packed[256:].view(torch.int32)
@@ -38,7 +38,7 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
                for level, plane in enumerate(side) if plane is not None)
     for row, level, plane in present:
         slot = 4 * row + level
-        extent = (read if row < group else fold)[level]
+        extent = (read if row < read_terms else fold)[level]
         assert bases[slot] == offset
         start = offset * writers * ((tokens + 31) // 32)
         if extent > 1:

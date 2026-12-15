@@ -102,7 +102,7 @@ def test_a_registry_row_added_at_runtime_is_immediately_constructible():
     exists everywhere. If this needed a second edit somewhere, the registry would not
     be the single source of truth."""
     tag = ("entmax", 1.75)
-    ACTIVATION_REGISTRY[tag] = ActivationProperties(exact_zeros=True, nonnegative=True)
+    ACTIVATION_REGISTRY[tag] = ActivationProperties(exact_zeros=True, nonnegative=True, simplex=True)
     try:
         activation = EntmaxActivation(1.75)
         assert activation.properties.exact_zeros
@@ -127,12 +127,12 @@ def test_the_public_constructors_take_no_property_metadata():
 # --- rules read columns, never names -----------------------------------------
 
 def _topology(read, write, *, width=4):
-    """One level: ``write`` its write activation, ``read`` its one read head's entry (an activation or ``tied()``)."""
+    """One level: ``write`` its write activation, ``read`` its one read term's entry (an activation or ``tied()``)."""
     return Topology(widths=(width,), write=(write,), read=((read,),))
 
 
 def test_per_level_and_per_side_configuration_is_addressable_as_a_grid():
-    """Per-level AND per-side configuration -- and per read head -- is what makes level-split pure
+    """Per-level AND per-side configuration -- and per read term -- is what makes level-split pure
     CONFIGURATION (M-3) rather than a code path."""
     topology = Topology(widths=(4, 4), write=(entmax(1.5), softmax()),
                         read=((softmax(), entmax(2.0)), (tied(), softmax())))
@@ -153,7 +153,7 @@ def test_an_activation_with_a_row_is_configurable_without_widening_an_isinstance
     """Admission to the topology is a registry lookup, so a variant with a row is usable at once, on either side and
     under a tied read. A duck-typed activation stands in for a future family the shipped classes cannot express -- if
     this needed a second edit in `types.py`, the registry would not be the single source of truth it claims to be."""
-    ACTIVATION_REGISTRY[("future_family", None)] = ActivationProperties(exact_zeros=False, nonnegative=True)
+    ACTIVATION_REGISTRY[("future_family", None)] = ActivationProperties(exact_zeros=False, nonnegative=True, simplex=False)
     try:
         topology = _topology(_Future(), _Future())
         assert topology.read_activation(0, 0).tag == ("future_family", None)
@@ -176,10 +176,12 @@ def test_mass_decay_accepts_every_ratified_activation():
 def test_two_exact_zero_sides_of_a_level_are_two_solves_untied_and_one_solve_tied():
     """Stated against the `exact_zeros` column: an untied read that makes zeros over a write that does is its own solve
     with its own support words and its own columns of the projection; a tied one has neither."""
-    untied = fsla.Routing(topology=(4,), write=(entmax(1.5),), read=((entmax(1.5),),)).layout()
+    untied = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
+                          read=(fsla.RoutingTerm((entmax(1.5),)),)).layout()
     assert (untied.write_support_offsets, untied.read_support_offsets) == ((0,), (0,))
     assert untied.read_columns(0, 0) == slice(4, 8) and untied.packed_router_width == 8
-    shared = fsla.Routing(topology=(4,), write=(entmax(1.5),), read=((tied(),),)).layout()
+    shared = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
+                          read=(fsla.RoutingTerm((tied(),)),)).layout()
     assert (shared.write_support_offsets, shared.read_support_offsets) == ((0,), (-1,))
     assert shared.read_columns(0, 0) is None and shared.packed_router_width == 4
 

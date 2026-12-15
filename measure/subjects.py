@@ -16,7 +16,7 @@ with the state the sequence enters with, which is what the carry family's oracle
 `measure.cells`. ``kind="layer"`` is a layer cell (`fsla_devtools.cells.layer`): an input and the routing and logit gain
 its layer is built with (`measure.cells.layer`), from which the amplitudes are PRODUCED -- the only way to price the
 producer's own solve or the layer's decoded token. ``kind="decode"`` is a decode cell (`fsla_devtools.cells.decode`): one
-step's routing drawn at a stated density on its write heads and read heads, its values and the state it steps from
+step's routing drawn at a stated density on its write heads and read terms, its values and the state it steps from
 (`measure.cells.decode`), which is what the decode step's timing entries run on.
 
 **EVERYTHING OUTSIDE THE LAUNCH IS BUILT ONCE, HERE.** The bundle and its descriptor:
@@ -191,7 +191,7 @@ def carry_plan(fx) -> Launch:
 
     spec = fx["cell"]
     routes, values, masks, density = bundle_of(spec, realize(spec))
-    heads = [routes.batch * routes.heads, routes.batch * routes.write_heads]
+    heads = [routes.batch * routes.term_planes, routes.batch * routes.write_heads]
     widths = [int(w) for w in routes.aligned_topology.widths]
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)), serving="carry_plan")
@@ -213,7 +213,7 @@ def intra(fx) -> Launch:
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)))
     values = values.contiguous()
-    B, T, H = routes.batch, routes.tokens, routes.heads
+    B, T, H = routes.batch, routes.tokens, routes.term_planes
     num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
 

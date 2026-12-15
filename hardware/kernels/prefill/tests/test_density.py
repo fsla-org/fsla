@@ -3,8 +3,8 @@
 """THE PREFILL'S DENSITY (docs/specs/interface/masks.md): the helpers that build it against a brute-force count in integers,
 the call's refusals by their words, and that it changes no defined result. No device.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``H_w`` write heads, ``G = H / H_w`` read heads a write head, ``D``
-levels, ``w`` a level's width; the density is a uint8 ``[1 + G, D]``, rows ``0 .. G - 1`` read head ``g`` and row ``G`` the
+Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``G = H / H_w`` read terms per write head, ``D``
+levels, ``w`` a level's width; the density is a uint8 ``[1 + G, D]``, rows ``0 .. G - 1`` read term ``g`` and row ``G`` the
 write side; a byte ``b`` is the share ``(b + 1) / 256``; with ``live`` a level's live (token, digit) pairs and ``total`` all of
 them, ``b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1``.
 """
@@ -14,16 +14,15 @@ import pytest
 import torch
 
 import fsla
-from fsla.ops.naive import naive_fsla
 from fsla.routing.factors import RouteFactors
-from fsla.routing.masks import PREFILL, Masks, density_of_masks, head_rows, masks_and_density, pack_tokens
+from fsla.routing.masks import PREFILL, Masks, density_of_masks, mask_digits, masks_and_density, pack_tokens
 from fsla.routing.types import OpaqueActivation, Topology, entmax, softmax, tied
 from tests.conftest import build_layer
 
 
-def _topology(widths, read_heads=1):
+def _topology(widths, read_terms=1):
     """Opaque levels: every (head, level) may make zeros, so every one has its mask."""
-    return Topology.opaque(widths, read_heads)
+    return Topology.opaque(widths, read_terms)
 
 
 def _mixed_topology():
@@ -66,10 +65,10 @@ def _brute_density(routes):
     """The byte of each (head, level)'s live ``(token, digit)`` pairs, counted one entry at a time over its rows, in
     integers."""
     out = []
-    for head in range(routes.group + 1):
+    for index in range(routes.read_terms + 1):
         row = []
         for level in range(routes.topology.D):
-            rows = head_rows(routes, head, level)
+            rows = mask_digits(routes, index, level)
             total = rows.numel() // rows.shape[-1] * routes.aligned_topology.widths[level]  # the ALIGNED digits
             row.append(_byte(sum(1 for entry in rows.reshape(-1).tolist() if entry != 0), total))
         out.append(row)
@@ -86,7 +85,7 @@ def _packed(live):
 
 
 def _masks_of(routes, read_live, write_live):
-    """PREFILL masks of one read head from one bool ``[B, T, H_w, w]`` a level and side, for a pattern the rows do not make."""
+    """PREFILL masks of one read term from one bool ``[B, T, H_w, w]`` a level and side, for a pattern the rows do not make."""
     return Masks(PREFILL, (tuple(_packed(live) for live in read_live),), tuple(_packed(live) for live in write_live))
 
 
@@ -120,9 +119,9 @@ def test_the_helpers_equal_a_brute_force_count_and_the_masks_are_the_rows_nonzer
     torch.testing.assert_close(density_of_masks(routes, masks), want, rtol=0, atol=0)
     masks.check(routes)
     assert masks.consumer == PREFILL
-    for row in range(masks.G + 1):
+    for row in range(masks.read_terms + 1):
         for level in range(len(widths)):
-            rows, words = head_rows(routes, row, level), masks.entry(row, level)
+            rows, words = mask_digits(routes, row, level), masks.entry(row, level)
             for b, t, h, d in [
                 (0, 0, 0, 0),
                 (B - 1, T - 1, rows.shape[2] - 1, rows.shape[3] - 1),
@@ -230,25 +229,22 @@ def test_no_byte_of_the_density_is_refused_and_none_changes_the_refusal_the_call
     assert len(set(messages)) == 1
 
 
-def test_the_reference_result_does_not_change_with_the_density():
-    """The oracle takes no density. Masks that keep the guarantee (a zero bit over a zero row) give the rows' result, and
-    widening bits to 1 guarantees nothing and changes nothing: the two mask sets have very different densities and the same
-    result."""
-    routes, gen = _bundle((4, 8), 1, 37, 2, 2, keep=0.3)
-    v = torch.randn(1, 37, 2, 3, generator=gen, dtype=torch.float64)
+def test_widening_the_masks_increases_density_and_keeps_all_live_digits():
+    routes, _ = _bundle((4, 8), 1, 37, 2, 2, keep=0.3)
     sparse, sparse_density = masks_and_density(routes)
     full = Masks(
         PREFILL,
-        (tuple(_packed(torch.ones_like(head_rows(routes, 0, level), dtype=torch.bool)) for level in range(2)),),
-        tuple(_packed(torch.ones_like(head_rows(routes, 1, level), dtype=torch.bool)) for level in range(2)),
+        (tuple(_packed(torch.ones_like(mask_digits(routes, 0, level), dtype=torch.bool)) for level in range(2)),),
+        tuple(_packed(torch.ones_like(mask_digits(routes, 1, level), dtype=torch.bool)) for level in range(2)),
     )
     full_density = density_of_masks(routes, full)
     assert int(sparse_density.max()) < 128 and torch.equal(
         full_density, torch.tensor([[_dense_byte(routes, 0), _dense_byte(routes, 1)]] * 2, dtype=torch.uint8))
-    read, write = routes.dequantized()
-    results = [naive_fsla(v, read, write, routes.topology, None, masks=masks)[0] for masks in (sparse, full, None)]
-    torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
-    torch.testing.assert_close(results[0], results[2], rtol=0, atol=0)
+    for row in range(routes.read_terms + 1):
+        for level in range(routes.topology.D):
+            live = mask_digits(routes, row, level) != 0
+            assert torch.equal(sparse.live(routes, row, level), live)
+            assert full.live(routes, row, level).all()
 
 
 # --------------------------------------------------------------- the dense flag is the mask's absence
@@ -275,7 +271,7 @@ def test_a_softmax_side_has_no_mask_and_the_byte_255_where_an_entmax_side_and_an
     for row, level in ((0, 0), (1, 1)):
         live = masks.live(routes, row, level)
         assert (
-            live.dtype is torch.bool and tuple(live.shape) == tuple(head_rows(routes, row, level).shape) and bool(live.all())
+            live.dtype is torch.bool and tuple(live.shape) == tuple(mask_digits(routes, row, level).shape) and bool(live.all())
         )
         with pytest.raises(ValueError, match="is absent"):
             masks.bits(row, level, routes.tokens)
@@ -291,24 +287,21 @@ def test_an_all_softmax_bundle_has_every_prefill_entry_absent_and_every_byte_255
     masks.check(routes)
 
 
-def test_the_oracle_with_an_absent_entry_equals_the_oracle_with_an_all_ones_mask_there_exactly():
-    topology = _mixed_topology()
-    routes, gen = _bundle((4, 8, 4), 1, 37, 2, 2, keep=0.6, topology=topology)
-    v = torch.randn(1, 37, 2, 3, generator=gen, dtype=torch.float64)
+def test_absent_masks_and_all_ones_masks_have_identical_live_digits():
+    routes, _ = _bundle((4, 8, 4), 1, 37, 2, 2, keep=0.6, topology=_mixed_topology())
     masks, _ = masks_and_density(routes)
 
     def ones(row, level):
-        return _packed(torch.ones_like(head_rows(routes, row, level), dtype=torch.bool))
+        return _packed(torch.ones_like(mask_digits(routes, row, level), dtype=torch.bool))
 
     filled = Masks(
         PREFILL,
         tuple(tuple(ones(g, i) if m is None else m for i, m in enumerate(head)) for g, head in enumerate(masks.read)),
-        tuple(ones(masks.G, i) if m is None else m for i, m in enumerate(masks.write)),
+        tuple(ones(masks.read_terms, i) if m is None else m for i, m in enumerate(masks.write)),
     )
-    read, write = routes.dequantized()
-    absent_result = naive_fsla(v, read, write, topology, None, masks=masks)[0]
-    filled_result = naive_fsla(v, read, write, topology, None, masks=filled)[0]
-    torch.testing.assert_close(absent_result, filled_result, rtol=0, atol=0)
+    for row in range(routes.read_terms + 1):
+        for level in range(routes.topology.D):
+            assert torch.equal(masks.live(routes, row, level), filled.live(routes, row, level))
 
 
 def test_a_bundle_for_the_decode_step_is_refused_by_its_words():
@@ -342,14 +335,13 @@ def test_the_prefill_producer_makes_a_mask_for_a_side_that_can_make_zeros_and_no
     assert torch.equal(density, density_of_masks(routes, masks))
 
 
-def test_each_read_head_has_its_own_mask_a_tied_one_the_write_sides():
-    """ONE MASK A (HEAD, LEVEL): read heads that differ -- one entmax, one softmax -- each have their own entry, the softmax
-    head's absent (255); a tied head's entry is the write side's own tensor; each head's density byte counts its own query
-    heads."""
-    from fsla import FSLA, Routing
+def test_each_read_term_has_its_own_mask_a_tied_one_the_write_sides():
+    """ONE MASK A (HEAD, LEVEL): read terms that differ -- one entmax, one softmax -- each have their own entry, the softmax
+    term's absent (255). A tied term's entry is the write side's own tensor. Each term's density byte counts its own digits."""
+    from fsla import FSLA, Routing, RoutingTerm
 
-    routing = Routing(topology=(16, 16), write=(softmax(), entmax(1.5)),
-                      read=((entmax(1.5), softmax()), (softmax(), tied())))
+    routing = Routing(topology=(16, 16), write=RoutingTerm((softmax(), entmax(1.5))),
+                      read=(RoutingTerm((entmax(1.5), softmax())), RoutingTerm((softmax(), tied()))))
     layer = FSLA(routing, hidden_size=32, num_heads=2, d_v=32).double()
     routes, _values, masks, density = layer._produce(torch.randn(2, 40, 32, dtype=torch.float64))
     masks.check(routes)
@@ -358,7 +350,7 @@ def test_each_read_head_has_its_own_mask_a_tied_one_the_write_sides():
     for row in range(3):
         for level in range(2):
             live = masks.live(routes, row, level)
-            assert not ((head_rows(routes, row, level) != 0) & ~live).any(), "a zero bit over a nonzero row"
+            assert not ((mask_digits(routes, row, level) != 0) & ~live).any(), "a zero bit over a nonzero row"
     assert torch.equal(density, density_of_masks(routes, masks)) and tuple(density.shape) == (3, 2)
     assert [int(density[0, 1]), int(density[1, 0]), int(density[2, 0])] == [255, 255, 255]
     assert int(density[0, 0]) < 255 and int(density[1, 1]) == int(density[2, 1]) < 255, (

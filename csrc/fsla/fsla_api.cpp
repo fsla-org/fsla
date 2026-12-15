@@ -48,7 +48,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "int[] descriptor, bool planned) -> ()");
   m.def(
       "carry_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, int[] widths, "
-      "int readers, int writers, int tokens, int channels, int[] descriptor) -> ()");
+      "int read_terms, int writers, int tokens, int channels, int[] descriptor) -> ()");
 
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
@@ -58,11 +58,11 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
   m.def("fsla_prefill_window(int device) -> int");
   m.def(
-      "carry_plan_bytes(int device, int[] widths, int[] masked, int readers, int writers, int tokens) -> int");
+      "carry_plan_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int tokens) -> int");
   m.def(
-      "fsla_step_bytes(int device, int[] widths, int[] masked, int readers, int writers, int channels, int tokens) -> int[]");
+      "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int tokens) -> int[]");
   m.def(
-      "fsla_step_policy(int device, int[] widths, int[] masked, int readers, int writers, int channels, int limit) -> int[]");
+      "fsla_step_policy(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int limit) -> int[]");
   m.def(
       "fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, "
       "int window) -> int[]");

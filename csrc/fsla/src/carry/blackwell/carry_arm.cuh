@@ -17,7 +17,7 @@
 
 namespace fsla::carry::blackwell {
 
-//: FIXED by the supply, fold, reader and drain groups in the family spec.
+//: FIXED by the supply, fold, read and drain groups in the family spec.
 inline constexpr int kThreads = 4 * kGroupWarps * ops::kBallotLanes;
 inline constexpr int kIssuer = kGroupWarps - 1;
 inline constexpr int kStampCap = 2 * 2 + 2;
@@ -64,7 +64,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
         pipeline.issue(Issue<Bt, Levels, Share>::open(args, edges.tensor_base));
     } else {
       //: @region supply
-      if (warp >= kReader) {
+      if (warp >= kRead) {
         Supply<Bt, Levels, Share, Window, true>::produce(args, blockIdx.x, slots, warp, windows,
                                                          writers, lane);
       } else if (ops::lane_all(warp < writers)) {

@@ -87,12 +87,12 @@ class _ProductionLevelsFn(torch.autograd.Function):
     a second incoming gradient, and returning one tensor twice from a single
     ``autograd.Function`` would alias two graph outputs.
 
-    THE READ SIDE IS ``G`` HEADS A WRITE HEAD. The read plane is ``[B * H_w * G, T, ·]``, query head ``w * G + g``'s
-    rows at stream ``(b * H_w + w) * G + g`` -- the public ``[B, T, H, ·]`` as a permute -- and each solve of head ``g``
-    writes the strided view of its rows (:func:`_head`), whose streams are the logits' ``b * H_w + w``. A level's write
-    solve writes the first tied head's rows as its second output; a further tied head's rows are copied from the write
-    side's. The backward hands the write solve its two cotangents, the tied head's and the write side's; a level several
-    read heads tie has more than two, and its gradient is refused at the call (:func:`production_routing_levels`).
+    THE READ SIDE IS ``G`` TERMS PER WRITE HEAD. The read plane is ``[B * H_w * G, T, ·]``, term plane ``w * G + g``'s
+    rows at stream ``(b * H_w + w) * G + g`` -- the public ``[B, T, H, ·]`` as a permute -- and each solve of term ``g``
+    writes the strided view of its rows (:func:`_term`), whose streams are the logits' ``b * H_w + w``. A level's write
+    solve writes the first tied term's rows as its second output; a further tied term's rows are copied from the write
+    side's. The backward hands the write solve its two cotangents, the tied term's and the write side's; a level several
+    read terms tie has more than two, and its gradient is refused at the call (:func:`production_routing_levels`).
     """
 
     @staticmethod
@@ -103,7 +103,7 @@ class _ProductionLevelsFn(torch.autograd.Function):
     @staticmethod
     def backward(ctx, *grads):
         layout = ctx.layout
-        D, G = layout.D, layout.group
+        D, read_terms = layout.D, layout.read_terms
         saved = ctx.saved_tensors
         read_levels, write_levels = saved[:D], saved[D:2 * D]
         write_support, read_support = saved[2 * D], saved[2 * D + 1]
@@ -130,28 +130,28 @@ class _ProductionLevelsFn(torch.autograd.Function):
             d_write = (torch.zeros_like(write_output) if d_write is None else d_write).contiguous()
             write_words = words_of(write_support, layout.write_support_offsets[index], width)
             write_target = d_logits[..., layout.write_columns(index)]
-            tied = layout.tied_heads(index)
+            tied = layout.tied_terms(index)
             if tied:
-                #: the tied solve's form: the ONE tied head's rows and gradient first, the write side's second (a level
-                #: several heads tie is refused before the forward)
+                #: the tied solve's form: the ONE tied term's rows and gradient first, the write side's second (a level
+                #: several terms tie is refused before the forward)
                 first = tied[0]
-                backward_into(layout.topology.write[index], _head(read_output, G, first), _head(d_read, G, first),
+                backward_into(layout.topology.write[index], _term(read_output, read_terms, first),
+                              _term(d_read, read_terms, first),
                               d_write, write_words, write_target)
             else:
                 backward_into(layout.topology.write[index], write_output, d_write, None, write_words, write_target)
             read_words = words_of(read_support, layout.read_support_offsets[index], width)
-            for g, entries in enumerate(layout.heads):
+            for g, entries in enumerate(layout.terms):
                 columns = layout.read_columns(g, index)
                 if columns is not None:
-                    backward_into(entries[index], _head(read_output, G, g), _head(d_read, G, g), None,
-                                  None if read_words is None else _head(read_words, G, g), d_logits[..., columns])
+                    backward_into(entries[index], _term(read_output, read_terms, g), _term(d_read, read_terms, g), None,
+                                  None if read_words is None else _term(read_words, read_terms, g), d_logits[..., columns])
         return d_logits, None
 
 
-def _head(plane: torch.Tensor, group: int, head: int) -> torch.Tensor:
-    """Read head ``head``'s rows of a ``[S * group, ...]`` read-side plane as ``[S, ...]``, a strided view: stream ``s``
-    of the logits is rows ``s * group + head``. At ``group`` 1 it is the plane itself, as a view."""
-    return plane.view(plane.shape[0] // group, group, *plane.shape[1:])[:, head]
+def _term(plane: torch.Tensor, read_terms: int, g: int) -> torch.Tensor:
+    """View term g of each write head in a flattened plane."""
+    return plane.unflatten(0, (-1, read_terms))[:, g]
 
 
 # ---------------------------------------------------------------------------
@@ -225,19 +225,19 @@ def _torch_routing_factor_levels(
     reads, writes = [], []
     for index in range(layout.D):
         write_factor = _torch_activation(logits[..., layout.write_columns(index)], layout.topology.write[index])
-        heads = []
-        for g, entries in enumerate(layout.heads):
+        terms = []
+        for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)
-            heads.append(write_factor if columns is None else _torch_activation(logits[..., columns], entries[index]))
-        reads.append(_interleaved(heads))
+            terms.append(write_factor if columns is None else _torch_activation(logits[..., columns], entries[index]))
+        reads.append(_interleaved(terms))
         writes.append(write_factor)
     return tuple(reads), tuple(writes)
 
 
-def _interleaved(heads: list[torch.Tensor]) -> torch.Tensor:
-    """``G`` read heads' ``[S, T, w]`` as the read side's ``[S * G, T, w]``, head ``g`` at rows ``s * G + g``; one head
+def _interleaved(terms: list[torch.Tensor]) -> torch.Tensor:
+    """``G`` read terms' ``[S, T, w]`` as the read side's ``[S * G, T, w]``, term ``g`` at rows ``s * G + g``; one term
     is itself."""
-    return heads[0] if len(heads) == 1 else torch.stack(heads, dim=1).flatten(0, 1)
+    return terms[0] if len(terms) == 1 else torch.stack(terms, dim=1).flatten(0, 1)
 
 
 def production_routing_levels(
@@ -247,13 +247,13 @@ def production_routing_levels(
     """Exact per-level ``(read, write)`` routing factors on the production solve, and the solve's support words.
 
     THE SUPPORT WORDS ARE ROUTED OUT as the kernels write them, ``(write, read)``: int32 ``[B * H_w, ceil(T / 32), ·]``
-    on the write side and ``[B * H, ceil(T / 32), ·]`` on the read side (``H = H_w * G`` the query heads), stream
+    on the write side and ``[B * H, ceil(T / 32), ·]`` on the read side (``H = H_w * G`` the term planes), stream
     ``b * H + h`` (so ``[B, H, ...]`` is a free view), bit ``t % 32`` of word ``t // 32`` at a digit's column = token
     ``t`` live at that digit, a level's columns at ``layout.write_support_offsets`` and ``layout.read_support_offsets``.
     ``None`` on the torch lowering, which writes no words.
 
-    Returns one tensor per level-side: ``[B * H_w, T, width_l]`` write and ``[B * H, T, width_l]`` read, query head
-    ``w * G + g`` read head ``g`` of write head ``w`` -- the shape the producer hands ``naive_fsla`` and the consumer.
+    Returns one tensor per level-side: ``[B * H_w, T, width_l]`` write and ``[B * H, T, width_l]`` read, term plane
+    ``w * G + g`` read term ``g`` of write head ``w`` -- the shape the producer hands ``naive_fsla`` and the consumer.
     A tied read entry's rows are its write level's. Lowered to the sorted closed form in torch
     (CPU and fp64); CUDA bf16 logits are refused by name, since the standalone solve kernel is deleted and the fused
     producer is the one forward on CUDA.
@@ -282,11 +282,11 @@ def production_routing_levels(
             f"(the torch lowering the oracle-equivalence gate runs), got {logits.dtype}")
     if logits.is_cuda and logits.dtype is torch.bfloat16:
         if logits.requires_grad and torch.is_grad_enabled():
-            several = [level for level in range(layout.D) if len(layout.tied_heads(level)) > 1]
+            several = [level for level in range(layout.D) if len(layout.tied_terms(level)) > 1]
             if several:
                 raise NotImplementedError(
                     f"the solve's backward adds two cotangents a level, and level(s) {several} are tied by several "
-                    "read heads, whose gradients are each one more: the gradient of such a level is not built "
+                    "read terms, whose gradients are each one more: the gradient of such a level is not built "
                     "The forward, without a gradient, is.")
         #: THE STANDALONE CUDA SOLVE IS DELETED: the Function's forward refuses by name (the fused producer is the forward)
         outputs = _ProductionLevelsFn.apply(logits, layout)

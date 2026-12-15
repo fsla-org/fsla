@@ -28,8 +28,8 @@ void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int
               cudaStream_t stream);
 
 void run(Tensor workspace, Tensor density, std::vector<Tensor> masks,
-         std::vector<std::int64_t> slots, std::vector<std::int64_t> widths, std::int64_t readers,
-         std::int64_t writers, std::int64_t tokens, std::int64_t channels,
+         std::vector<std::int64_t> slots, std::vector<std::int64_t> widths,
+         std::int64_t batch_terms, std::int64_t writers, std::int64_t tokens, std::int64_t channels,
          std::vector<std::int64_t> descriptor);
 
 std::vector<std::vector<std::int64_t>> arms();

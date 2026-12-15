@@ -62,8 +62,8 @@
      "lo": 2
     }
    },
-   "group": {
-    "declared_by": "the owner, 2026-11-27 (decode decision 3): the group axis is compiled, G in {1, 2, 4, 8}, matching the carry's",
+   "read_terms": {
+    "declared_by": "the owner, 2026-11-27 (decode decision 3): the read_terms axis is compiled, G in {1, 2, 4, 8}, matching the carry's",
     "value": [
      1,
      2,

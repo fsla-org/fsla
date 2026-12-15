@@ -64,7 +64,7 @@ class State:
 
 @pytest.fixture
 def fixture(monkeypatch):
-    routes = SimpleNamespace(batch=B, heads=HEADS, write_heads=WRITE_HEADS, device=torch.device("cpu"))
+    routes = SimpleNamespace(batch=B, term_planes=HEADS, write_heads=WRITE_HEADS, device=torch.device("cpu"))
     values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
     calls: dict[str, list] = {"scratch": [], "step": [], "layer": []}
     monkeypatch.setattr(produce, "produce_decode", bound(produce.produce_decode, lambda *a, **k: (routes, values)))
@@ -132,7 +132,7 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
         launch.reset()
         assert bytes_equal(held._plane, seeded)
     (routes, *_) = calls["step"]
-    assert (routes.batch, routes.heads, routes.write_heads) == (1, 2, 1)
+    assert (routes.batch, routes.term_planes, routes.write_heads) == (1, 2, 1)
 
 
 def test_a_carried_decode_cells_state_is_its_entry():

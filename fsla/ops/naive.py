@@ -35,7 +35,6 @@ import torch
 
 from fsla.ops._oracle_contract import initial_cache, validate_inputs, validate_levels
 from fsla.ops.constants import READOUT_EPS
-from fsla.routing.masks import Masks
 from fsla.routing.types import DecayConfig, Topology
 
 
@@ -104,16 +103,6 @@ def _leaf_product(
     return leaves
 
 
-def _masked_read(level: torch.Tensor, masks: Masks, index: int, T: int, H_w: int) -> torch.Tensor:
-    """A read level ``[B, T, H, width]`` times each read head's bits on it (query head ``w * G + g`` read head ``g``'s), an
-    absent head's entry multiplying nothing."""
-    B, _, H, W = level.shape
-    heads = level.reshape(B, T, H_w, H // H_w, W)
-    bits = [heads[:, :, :, g] if masks.entry(g, index) is None
-            else heads[:, :, :, g] * masks.bits(g, index, T)[..., :W].to(torch.float64) for g in range(H // H_w)]
-    return torch.stack(bits, dim=3).reshape(B, T, H, W)
-
-
 def naive_fsla(
     v: torch.Tensor,
     read_levels: tuple[torch.Tensor, ...],
@@ -121,7 +110,6 @@ def naive_fsla(
     topology: Topology,
     decay: DecayConfig,
     *,
-    masks: Masks | None = None,
     eps: float = READOUT_EPS,
     initial_state: torch.Tensor | None = None,
     output_final_state: bool = False,
@@ -130,16 +118,15 @@ def naive_fsla(
 
     There is no ``q``, no ``k``, and no feature map anywhere in this function.
     Inputs are per-level per-side routing weights, nonnegative and finite, one
-    tensor per level: read ``[B,T,H,width_l]``, write ``[B,T,H_w,width_l]``. The op is
+    tensor per level: read ``[B,T,H_w G,width_l]``, write ``[B,T,H_w,width_l]``. The op is
     defined on their products alone (docs/specs/interface/operands.md): a leaf's read is
-    ``R = prod_l q_l``, its deposit ``W = prod_l k_l``, and no level need sum to 1 --
+    ``R = sum_g prod_l q_{g,l}``, its deposit ``W = prod_l k_l``, and no level need sum to 1 --
     a producer's own gain or simplex is folded into the levels it hands over. Then a
     ``Topology`` and a ``DecayConfig`` (``None`` or ``LeafMassDecay``).
 
-    GROUPED QUERIES: ``H`` query heads read ``H_w`` write heads, ``H_w`` dividing
-    ``H``; query head ``h`` reads write head ``h // (H / H_w)``. The values, the
-    decay and the state are the write heads'; the read levels and ``y``
-    are the query heads'. ``H_w = H`` is the ungrouped layer.
+    Each read has G terms, flattened in the levels as w * G + g. Sum the
+    fully scaled products before contracting with the state. The values,
+    decay, state and normalized result each have H_w heads.
 
     ``write_levels`` feeds the deposit ``W`` and trains normally, AND is what the
     ``LeafMassDecay`` clock reads: each leaf's SHARE of the token's write,
@@ -148,16 +135,11 @@ def naive_fsla(
     carry; a level that writes nothing (its row sums to 0) has share 0 and leaves the
     clock still.
 
-    THE MASKS ARE DATA (ruled 2026-11-22): ``masks`` is the bit a (head, level), digit and token
-    (:class:`~fsla.routing.masks.Masks`), and the oracle computes with ``r * m`` -- every level times its
-    bits, in fp64, before anything else reads it (the leaf products, the decay clock's shares). A digit under a zero
-    bit contributes nothing and its coefficient's gradient is exactly zero; the masks are saved by the backward and
-    carry no gradient. ``None`` is every bit set, and so is an ABSENT entry of the prefill's masks (a dense level-side: it
-    multiplies nothing). For masks that keep the caller's guarantee (a zero bit over a zero row, as the library's helpers build
-    them) ``r * m`` is the rows alone. The prefill's density is no argument of the oracle: it changes no defined result. The
-    oracle takes NO plan: a plan changes at most rounding, and the oracle is the result the data fixes.
+    The oracle reads the rows alone. The number of terms is the ratio of the read
+    and write plane counts. Masks and density guide the prefill schedule and have
+    no role in the recurrence or its gradients (docs/specs/interface/masks.md).
 
-    Returns ``(y, final_state)`` with ``y: [B,T,H,d_v]`` and, if
+    Returns ``(y, final_state)`` with ``y: [B,T,H_w,d_v]`` and, if
     ``output_final_state``, ``final_state: [B,H_w,N,d_v+1]`` (the last column
     carries the mass state the ratio readout divides by).
 
@@ -187,11 +169,6 @@ def naive_fsla(
     v64 = v.to(torch.float64)
     read64 = tuple(level.to(torch.float64) for level in read_levels)
     write64 = tuple(level.to(torch.float64) for level in write_levels)
-    if masks is not None:
-        read64 = tuple(_masked_read(level, masks, index, T, H_w) for index, level in enumerate(read64))
-        write64 = tuple(level if masks.entry(masks.G, index) is None else
-                        level * masks.bits(masks.G, index, T)[..., :level.shape[-1]].to(torch.float64)
-                        for index, level in enumerate(write64))
     validate_levels("read_levels", read64)
     validate_levels("write_levels", write64)
 
@@ -200,8 +177,9 @@ def naive_fsla(
     deposit_value = torch.cat(
         (v64, torch.ones((B, T, H_w, 1), device=v.device, dtype=torch.float64)), dim=-1)
 
-    #: The read and write weights, materialized per leaf: `[B,T,H,N]` and `[B,T,H_w,N]`.
-    R = _leaf_product(read64, strides, N)
+    #: The read and write weights, materialized per leaf: `[B,T,H_w,N]` and `[B,T,H_w,N]`.
+    read_terms = H // H_w
+    R = _leaf_product(read64, strides, N).reshape(B, T, H_w, read_terms, N).sum(dim=3)
     W = _leaf_product(write64, strides, N)
 
     #: The gate. `keep[t,s] = (1 - rate[s]) ** c[t,s]` -- a DIAGONAL gate, which is
@@ -223,18 +201,16 @@ def naive_fsla(
     state = initial_cache(
         initial_state, B=B, H=H_w, N=N, d_v=d_v, device=v.device
     )
-    group = H // H_w
 
     outputs = []
     for t in range(T):
         # S[t,s,:] = keep[t,s] * S[t-1,s,:] + W[t,s] * v[t,:]
         state = keep[:, t, ..., None] * state + W[:, t, ..., None] * deposit_value[:, t, :, None, :]
-        # o[t,:] = sum_s R[t,s] * S[t,s,:], inclusive read-after-write; each query head its write head's S
-        readout = torch.einsum("bwgn,bwnv->bwgv", R[:, t].reshape(B, H_w, group, N), state).reshape(B, H, d_v + 1)
+        readout = torch.einsum("bwn,bwnv->bwv", R[:, t], state)
         outputs.append(readout[..., :d_v] / (readout[..., d_v:] + eps))
 
     y = (torch.stack(outputs, dim=1) if outputs
-         else v64.new_zeros((B, 0, H, d_v)))
+         else v64.new_zeros((B, 0, H_w, d_v)))
     return y, (state if output_final_state else None)
 
 

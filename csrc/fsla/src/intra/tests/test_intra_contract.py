@@ -23,7 +23,7 @@ def _run(spec, fill: float):
     from tests.descriptors import call_descriptor
 
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
-    B, T, H = routes.batch, routes.tokens, routes.heads
+    B, T, H = routes.batch, routes.tokens, routes.term_planes
     num = torch.full((B, T, H, values.shape[-1]), fill, dtype=torch.float32, device=values.device)
     den = torch.full((B, T, H), fill, dtype=torch.float32, device=values.device)
     intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))

@@ -34,7 +34,7 @@ __all__ = ["DecodeScratch", "arms", "fold_levels", "guard_no_grad", "step"]
 
 
 def arms() -> tuple[tuple[int, int, int], ...]:
-    """The decode arms THIS BINARY carries, as ``(d_v, D, group)`` rows: none, its kernel is not built."""
+    """The decode arms THIS BINARY carries, as ``(d_v, D, read_terms)`` rows: none, its kernel is not built."""
     return ()
 
 
@@ -47,7 +47,7 @@ class DecodeScratch:
     in a CUDA graph (docs/specs/kernels/decode.md).
     """
 
-    #: `[B H, DV + 1]` fp32, a query head's readout sums, added into once by every CTA visit that walks its write head
+    #: `[B H, DV + 1]` fp32, a term plane's readout sums, added into once by every CTA visit that walks its write head
     #: when the head has several visits (a head of one writes its outputs from its CTA's own sums).
     yacc: torch.Tensor
     #: `[3 B H_w + 2]` int32, THE WORK QUEUE: per write head the takes of its positions, the visits done and the last
@@ -56,11 +56,11 @@ class DecodeScratch:
     queue: torch.Tensor
 
     @staticmethod
-    def build(batch: int, heads: int, write_heads: int, cols: int, device) -> DecodeScratch:
+    def build(batch: int, term_planes: int, write_heads: int, cols: int, device) -> DecodeScratch:
         bh_w = batch * write_heads
         queue = torch.zeros(3 * bh_w + 2, dtype=torch.int32, device=device)
         queue[2 * bh_w:3 * bh_w] = -1
-        return DecodeScratch(yacc=torch.zeros(batch * heads, cols, dtype=torch.float32, device=device), queue=queue)
+        return DecodeScratch(yacc=torch.zeros(batch * term_planes, cols, dtype=torch.float32, device=device), queue=queue)
 
 
 def _fold(t: torch.Tensor) -> torch.Tensor:
@@ -93,6 +93,6 @@ def guard_no_grad(operands) -> None:
 def step(  #: reserved: ``ctas`` is a gate's forced CTA count (None: the launch's own grid), ``eps`` the readout's constant
     launch: DecodeLaunch, *, ctas: int | None = None, eps: float = READOUT_EPS
 ) -> torch.Tensor:
-    """THE STEP, in ONE launch, in place on ``launch.operands.state_plane``: ``y`` bf16 ``[B, 1, H, d_v]`` over the query
+    """THE STEP, in ONE launch, in place on ``launch.operands.state_plane``: ``y`` bf16 ``[B, 1, H_w, d_v]`` over the write
     heads (docs/specs/kernels/decode.md)."""
     not_built("decode")

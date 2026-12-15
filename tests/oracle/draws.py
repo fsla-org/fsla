@@ -25,9 +25,7 @@ def _simplex(shape, p_nonzero, generator, device):
     if p_nonzero < 1.0:
         keep = torch.rand(shape, device=device, dtype=torch.float64, generator=generator) < p_nonzero
         x = x * keep
-    # A token with an empty support at some level would have no route at all; the
-    # producer cannot emit that (every activation is a simplex), so the fixture
-    # repairs it rather than testing an unreachable input.
+    # This fixture draws simplex rows. An empty support would leave its normalization undefined.
     x = torch.where(x.sum(-1, keepdim=True) == 0, torch.ones_like(x), x)
     result = x / x.sum(-1, keepdim=True)
     if p_nonzero < 1.0:

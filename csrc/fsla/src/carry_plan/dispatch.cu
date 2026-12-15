@@ -34,8 +34,8 @@ void check_masks(const std::vector<Tensor>& masks, const std::vector<I64>& slots
                   "carry_plan needs one slot for each present mask");
   for (std::size_t i = 0; i < slots.size(); ++i) {
     const auto slot = slots[i];
-    STD_TORCH_CHECK(slot >= 0 && slot < (args.group + 1) * kLevels,
-                    "carry_plan mask slot outside the query group: ", slot);
+    STD_TORCH_CHECK(slot >= 0 && slot < (args.read_terms + 1) * kLevels,
+                    "carry_plan mask slot outside the mask rows: ", slot);
     const int row = static_cast<int>(slot / kLevels);
     const int level = static_cast<int>(slot % kLevels);
     auto& plane = args.masks[row][level];
@@ -56,7 +56,7 @@ void check_masks(const std::vector<Tensor>& masks, const std::vector<I64>& slots
     plane.count = mask.numel();
     args.largest_plane_words = std::max(args.largest_plane_words, mask.numel());
     args.slots[args.planes++] = static_cast<int>(slot);
-    masked[row == args.group] |= 1 << level;
+    masked[row == args.read_terms] |= 1 << level;
   }
 }
 
@@ -72,7 +72,7 @@ void disjoint(const Tensor& storage, const Tensor& operand) {
 }  // namespace
 
 void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vector<I64> slots,
-         std::vector<I64> widths, I64 readers, I64 writers, I64 tokens, I64 channels,
+         std::vector<I64> widths, I64 batch_terms, I64 writers, I64 tokens, I64 channels,
          std::vector<I64> descriptor) {
   check_arch_table();
   STD_TORCH_CHECK(density.is_cuda(), "carry_plan density must be CUDA");
@@ -85,8 +85,9 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
   const auto& arm = call.arm;
   STD_TORCH_CHECK(arm.levels && static_cast<int>(widths.size()) == arm.levels,
                   "carry_plan needs the descriptor's levels and a stored_level permutation");
-  STD_TORCH_CHECK(tokens == call.tokens && channels == call.channels && readers == call.readers,
-                  "carry_plan tokens, d_v and read batch-heads must match the descriptor");
+  STD_TORCH_CHECK(
+      tokens == call.tokens && channels == call.channels && batch_terms == call.batch_terms,
+      "carry_plan tokens, d_v and batch terms must match the descriptor");
   const auto args = prepare(call, device, writers, workspace, density, masks, slots, widths);
   dispatch(call, args, card.sms, current_stream(device));
 }
@@ -97,13 +98,13 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
                              const std::vector<I64>& widths) {
   const auto arm = call.arm;
   const I64 tokens = call.tokens;
-  const I64 readers = call.readers;
+  const I64 batch_terms = call.batch_terms;
   blackwell::Arguments args{};
   args.channels = call.channels;
-  STD_TORCH_CHECK(writers > 0 && readers % writers == 0 && readers / writers >= 1
-                      && readers / writers <= plan::kCarryMaxGroup,
-                  "carry_plan needs one to eight readers per writer");
-  args.group = static_cast<int>(readers / writers);
+  STD_TORCH_CHECK(writers > 0 && batch_terms % writers == 0 && batch_terms / writers >= 1
+                      && batch_terms / writers <= plan::kMaxReadTerms,
+                  "carry_plan needs one to eight read terms per head");
+  args.read_terms = static_cast<int>(batch_terms / writers);
   for (int i = 0; i < arm.levels; ++i) {
     STD_TORCH_CHECK(widths[i] == call.widths[i], "carry_plan aligned width at level ", i,
                     " must match the descriptor, expected ", call.widths[i]);
@@ -112,12 +113,13 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   }
   check_operand(density, Dtype::Byte, device, "carry_plan density");
   const auto dims = density.sizes();
-  STD_TORCH_CHECK(dims.size() == 2 && dims[0] == args.group + 1 && dims[1] == arm.levels,
-                  "carry_plan density needs [1 + group, levels], got ", shape(dims));
+  STD_TORCH_CHECK(dims.size() == 2 && dims[0] == args.read_terms + 1 && dims[1] == arm.levels,
+                  "carry_plan density needs [1 + read_terms, levels], got ", shape(dims));
   args.density = density.const_data_ptr<std::uint8_t>();
   std::array<int, 2> masked{};
   check_masks(masks, slots, call, writers, device, args, masked);
-  const auto bound = plan::carry_shape(widths, masked, readers, writers).workspace(writers, tokens);
+  const auto bound =
+      plan::carry_shape(widths, masked, batch_terms, writers).workspace(writers, tokens);
   check_operand(workspace, Dtype::Byte, device, "carry_plan workspace");
   STD_TORCH_CHECK(bound && workspace.sizes().size() == 1 && workspace.numel() >= bound,
                   "carry_plan workspace needs ", bound, " bytes");

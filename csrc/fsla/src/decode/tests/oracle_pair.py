@@ -8,10 +8,10 @@ A cell's call is `measure.cells.decode.steps`: each step's bundle and values ove
 order where it states one) and the dense state it steps from, its carried entry seeded in. The reference starts from what
 the state holds before the first step (`materialize()`), and each step's oracle state goes through the declared store
 (`tests.oracle.cells.stored_step`), each leaf a step writes allowed the store's derived rounding and an unwritten one
-the clauses alone, summed over the chain. Its slots: ``y``, every step's readout over the query heads, and ``state``, the
+the clauses alone, summed over the chain. Its slots: ``y``, every step's readout over the write heads, and ``state``, the
 state after the last step, its cell's ``upstream_atol`` that derived allowance.
 
-Symbols: ``B`` sequences, ``T`` steps, ``H`` query heads, ``d_v`` value channels.
+Symbols: ``B`` sequences, ``T`` steps, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def prepare(cell, params) -> Call:
 
 
 def subject(call: Call) -> dict[str, torch.Tensor]:
-    """Each step in turn, advancing the state in place: ``y`` ``[B, T, H, d_v]`` (each step's), the state after the last."""
+    """Each step in turn, advancing the state in place: ``y`` ``[B, T, H_w, d_v]`` (each step's), the state after the last."""
     ys = []
     for routes, values in call.steps:
         y, out = fsla.decode_step(routes, values, call.state)

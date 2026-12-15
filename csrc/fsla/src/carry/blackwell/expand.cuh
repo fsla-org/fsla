@@ -73,9 +73,9 @@ struct Expand {
     const auto map = Fragment<Depth>::make(box, side, Read ? box.read : box.fold);
     const auto& plan = *args.record;
     const auto source = [&](int id) {
-      const int index = Read ? kReader : id;
+      const int index = Read ? kRead : id;
       const auto p = S::stream(plan.rings, plan.fold.lines, plan.read.lines, index);
-      const unsigned size = Read ? plan.rings.reader_units : plan.rings.writer_units[id];
+      const unsigned size = Read ? plan.rings.read_units : plan.rings.writer_units[id];
       return OperandStream{size, static_cast<unsigned>(p.routes), static_cast<unsigned>(p.scales)};
     };
     return {map,       rank,      lane,     {base + (rank << 21) + (Read ? T::kRead : T::kFold)},

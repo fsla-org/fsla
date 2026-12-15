@@ -23,8 +23,8 @@ are 1,024 and 512 leaves respectively. The volume V is the lesser of capacity an
 needs s × N/V carry CTAs, independently of the box shape. The [window](../window.md) is common to the prefill arms.
 
 Reserve a fixed record and aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
-before alignment, is ceil(T/32) times the sum of aligned widths over present head-level masks. If only the union
-of the read heads' presence bits is available when sizing, charge every reader for each present read level.
+before alignment, is ceil(T/32) times the sum of aligned widths over present write and per-term masks. If only the union
+of the read terms' presence bits is available when sizing, charge every term for each present read level.
 Use checked arithmetic for the full allocation, launch dimensions and strides. The bound covers extent one and
 does not rely on a density estimate.
 
@@ -32,7 +32,7 @@ does not rely on a density estimate.
 
 The [layer](../../interface/segments.md#op-unaware) chooses head blocks and token cuts. Each op invocation plans
 only the supplied block and stretch. A token cut uses the same W as the launch matcher. A head block retains
-every reader of each selected write head. The memory policy and workspace allocator share the worst-case layout
+every term of each selected write head. The memory policy and workspace allocator share the worst-case layout
 calculation, including record alignment, masks and a partial last word. Count projected inputs separately.
 The layer can compute the bound before projecting any rows, even when later segments choose different tiles.
 Per-CTA shared memory and TMEM do not contribute to the layer's global workspace.
@@ -40,15 +40,15 @@ Per-CTA shared memory and TMEM do not contribute to the layer's global workspace
 ### One cooperative launch
 
 Each CTA has four warps and signals the dependent launch at entry. One warp in CTA zero selects geometry, with lanes evaluating
-levels and heads. It publishes the record to the cooperative grid before range writers consume it. All CTAs,
+levels for the write and each read term. It publishes the record to the cooperative grid before range writers consume it. All CTAs,
 including CTA zero, share the word work in disjoint ranges. Size the grid within cooperative residency. All CTAs
 participate in the publication edge, including those with no word to write. The carry may prepare independent
 storage early but waits for the planning grid before consuming the workspace.
 
 A writer ORs the [mask](../../interface/masks.md) words for the digits in one aligned level range. For extent one
 the original word already has that meaning. An absent mask imposes no restriction. Carry intersects the level
-words of the same head and token group, keeps only tokens inside the window, and lists each eligible token once
-per tile. A zero bit proves absence. A one permits work. The planner never materializes a Cartesian table of lists.
+words within each term or write for the same token group, keeps only tokens inside the window, and lists each eligible token once
+per tile and term or write. A zero bit proves absence. A one permits work. The planner never materializes a Cartesian table of lists.
 
 ### Selection
 
@@ -58,14 +58,14 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
 
 1. **Estimate visits.** For a masked level with [density byte](../../interface/density.md) b, set p = (b+1)/256.
    For an extent e start at q(1) = p and double by q(2e) = q(e)(2−q(e)). Use q = 1 for unmasked levels.
-   For each head the predicted visits per token across the topology are the product over levels of
-   (aligned width / extent) × q(extent). Sum visits over read heads after computing each head separately.
+   For the write and each read term the predicted visits per token across the topology are the product over levels of
+   (aligned width / extent) × q(extent). Sum visits over read terms after computing each term separately.
    This is an independence estimate. Only masks authorize skipping.
 2. **Choose the box.** Seed a 16-digit batch line on the densest level of each side, sharing the line if the axes
-   coincide. For a shared read order rank by mean hit probability over the read heads. Resolve ties by storage
+   coincide. For a shared read order rank by mean hit probability over the read terms. Resolve ties by storage
    order, innermost first. Two distinct lines need 256 leaves, which fit whenever there are two levels.
    Until volume V is reached, consider each legal doubling. On each side estimate the drop in visits enabled
-   by that extent. Weight writer visits by 2d and reader visits by 4(d+1), counting the denominator once.
+   by that extent. Weight writer visits by 2d and term visits by 4(d+1), counting the denominator once.
    Add both benefits. Only credit a reduction in visits the side's preferred tile actually uses. Take the
    largest benefit, breaking ties in storage order. Each extent divides its aligned width.
 3. **Choose execution tiles.** Within the box each side starts with its batch line and grows by powers of two
@@ -75,7 +75,7 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    compare bytes gathered or reduced plus BF16 operands generated across slices. This is a reuse heuristic.
    Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
 4. **Divide storage.** Reserve the image, ones, metadata and other fixed tenants first. Size each active stream
-   for two maximum batches before increasing depth. Retain 64 readers. Choose the largest fold batch among
+   for two maximum batches before increasing depth. Retain 64 (token, term) pairs. Choose the largest fold batch among
    64, 32 and 16 writers that fits both fold streams and readout. Distribute remaining 16-row units by least
    coverage in maximum batches, breaking ties by stream index. Stop at the header and storage limits.
    All admissible geometries must fit the arm's minimum layout before the arm can serve a descriptor.
@@ -87,7 +87,7 @@ reservation. A long list continues through successive batches, including when ev
 ### Irreducible work
 
 The [timing cells](../carry/blackwell.md#irreducible-work) use opaque routing with masks on both sides.
-For depth D and G readers the planner reads (G + 1)D density bytes. For T tokens, each head presents ceil(T/32) 32-bit words per
+For depth D and G terms the planner reads (G + 1)D density bytes. For T tokens, the write and each term present ceil(T/32) 32-bit words per
 digit. The table gives that input footprint if every supplied mask is consumed once. An absent mask or an
 aliased extent-one word needs no copy. No tensor contraction or floating-point reduction is required.
 
@@ -103,7 +103,7 @@ aliased extent-one word needs no copy. No tensor contraction or floating-point r
 | 18771, 16 × 128 × 32, T = 65536 | 6 | 720,896 | 2,883,584 |
 | 41239, T = 65536 | 8 | 262,144 | 1,048,576 |
 
-For a materialized level of width B and selected extent e, the output is ceil(T/32) × B/e words per head.
+For a materialized level of width B and selected extent e, the output is ceil(T/32) × B/e words per write or term.
 Each word reduces e input words with e−1 binary ORs. The output volume, record size and alignment are costs
 of the chosen layout. No per-leaf table is part of the required work.
 

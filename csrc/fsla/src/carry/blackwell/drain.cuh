@@ -30,7 +30,7 @@ struct Drain {
     const auto head = block >> (args.grid.slice_bits + args.grid.total - args.grid.volume);
     const auto slice = block & ((1u << args.grid.slice_bits) - 1);
     const auto& plan = *args.record;
-    const auto stream = S::stream(plan.rings, plan.fold.lines, plan.read.lines, kReader);
+    const auto stream = S::stream(plan.rings, plan.fold.lines, plan.read.lines, kRead);
     return {args,
             {tensor + (rank << 21) + T::kOutput},
             S::payload(stream.tokens),
@@ -38,18 +38,18 @@ struct Drain {
             rank,
             lane,
             slice * Share,
-            static_cast<unsigned>(args.group) * args.channels,
+            static_cast<unsigned>(args.read_terms) * args.channels,
             args.num + slice * Share + 2 * (lane % 4)};
   }
 
   __device__ Output address(unsigned window, unsigned entry, bool live) const {
     const unsigned token = window * Window + entry % Window;
-    const unsigned reader = entry / Window;
+    const unsigned g = entry / Window;
     const unsigned writer = first + token * args.batch.heads;
-    const unsigned within = reader * args.channels;
+    const unsigned within = g * args.channels;
     const auto offset = static_cast<std::uint64_t>(writer) * stride + within;
     const auto row =
-        static_cast<std::uint64_t>(writer) * static_cast<unsigned>(args.group) + reader;
+        static_cast<std::uint64_t>(writer) * static_cast<unsigned>(args.read_terms) + g;
     return {num + offset, args.den + row, live};
   }
 

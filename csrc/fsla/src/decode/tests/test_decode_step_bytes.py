@@ -107,13 +107,14 @@ def _positions(routes, state, d_v):
     order = fmt.order
     D = len(order)
     read, write = routes.read_rows, routes.write_rows
-    G = routes.heads // routes.write_heads
+    read_terms = routes.read_terms
     out = []
     for bh in range(routes.batch * routes.write_heads):
         b, hw = divmod(bh, routes.write_heads)
         w = [set(torch.nonzero(write[l][b, 0, hw]).flatten().tolist()) for l in order]
-        #: the read union over the write head's G query heads (the ruled first form)
-        u = [set(torch.nonzero(read[l][b, 0, hw * G:(hw + 1) * G].amax(0)).flatten().tolist()) for l in order]
+        #: the read union over the write head's G term planes (the ruled first form)
+        terms = slice(hw * read_terms, (hw + 1) * read_terms)
+        u = [set(torch.nonzero(read[l][b, 0, terms].amax(0)).flatten().tolist()) for l in order]
         total = 0
         for t in range(D + 1):
             units, whole = 1, True

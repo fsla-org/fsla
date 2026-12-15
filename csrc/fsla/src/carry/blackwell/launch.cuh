@@ -21,14 +21,14 @@ struct Routes {
 
 struct Arguments {
   const plan::CarryPlan* record;
-  Routes write, read[plan::kCarryMaxGroup];
+  Routes write, read[plan::kMaxReadTerms];
   const float* scales[plan::kCarryMaxLevels];
   const __nv_bfloat16* values;
   const std::uint8_t* state_in;
   std::uint8_t* state_out;
   float* num;
   float* den;
-  int tokens, channels, group, heads;
+  int tokens, channels, read_terms, heads;
   BatchStride batch;
   float unit;
   Grid grid;

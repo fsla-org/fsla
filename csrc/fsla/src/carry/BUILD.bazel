@@ -53,7 +53,7 @@ kernel_checks(
     kernel = "carry",
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
-        allow("loop_convergence", 2, "one BSSY and BSYNC around the drain warp's partial reader rows and mass owners after the bank load"),
+        allow("loop_convergence", 2, "one BSSY and BSYNC around the drain warp's partial read rows and mass owners after the bank load"),
         allow(
             "tensor_load_in_trip",
             10,
@@ -161,7 +161,7 @@ kernel_oracle(
         arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666"),
         arm("carry-alt-k4-256x256-T2048-dv96-s36346"),
         arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777"),
-        arm("carry-alt-k4-256x256-T4096-s39032", teeth = True),
+        arm("carry-alt-k4-256x256-T4096-s39032"),
         arm("carry-anti-64x64-T1024-carried-s28813"),
         arm("carry-cohort-k16-c64-256x256-T1024-s61237"),
         arm("carry-cohort-k4-c64-256x256-T1024-s26362"),

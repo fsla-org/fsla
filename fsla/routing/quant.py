@@ -8,7 +8,7 @@ whether an entry may be negative, and quantizing into it and dequantizing out of
 ``ROWS`` (u8, the row max at 255, a zero a zero -- every routing level, dense or sparse); the values are raw bf16 and no
 block (docs/specs/interface/operands.md). A routing form is nonnegative, because the den, the liveness words and the decay's
 shares need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE TILE-MAJOR
-(docs/specs/interface/bundle.md): u8 ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]``, a (sequence, head)'s 64-token tiles
+(docs/specs/interface/bundle.md): u8 ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]``, a (sequence, plane)'s 64-token tiles
 one after another, each tile its 16-digit blocks, each block its tokens' 16 bytes, the padding exact zeros.
 ``straight_through`` hands a consumer the DEQUANTIZED values with an identity gradient, which is how the format trains
 (docs/specs/interface/bundle.md).
@@ -94,7 +94,7 @@ class Form:
 
     def dequantize(self, data: torch.Tensor, scale: torch.Tensor, width: int) -> torch.Tensor:
         """The block's values, fp32 ``[B, T, H, width]``: each stored entry over ``top`` times its row's scale
-        (head-major ``[B, H, T]``)."""
+        (plane-major ``[B, H, T]``)."""
         rows = token_major(data, scale.shape[-1], width)
         return rows.float() / self.top * scale.transpose(1, 2).unsqueeze(-1)
 
@@ -128,7 +128,7 @@ def _described(t) -> str:
 class ScaledBlock:
     """ONE SCALED BLOCK: a routing level-side's ``width``-digit rows, ``data`` u8 TILE-MAJOR
     ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]`` and contiguous (docs/specs/interface/bundle.md), ``scale`` fp32
-    ``[B, H, T]`` each row's max HEAD-MAJOR (a (sequence, head)'s scales one contiguous run, the producer's form), and
+    ``[B, H, T]`` each row's max PLANE-MAJOR (a (sequence, plane)'s scales one contiguous run, the producer's form), and
     ``source`` the floating original ``[B, T, H, width]``, held ONLY when it requires a gradient (the straight-through
     anchor of :meth:`dequantized`), ``None`` otherwise. ``__post_init__`` checks the structure -- dtype, shapes, one
     device, contiguity -- and never a value: :meth:`quantize` is what refuses an entry the form does not hold."""
@@ -146,7 +146,7 @@ class ScaledBlock:
             raise ValueError(f"ScaledBlock.width is the rows' digits, an int of at least 1, got {self.width!r}")
         if (not isinstance(self.scale, torch.Tensor) or self.scale.dtype is not torch.float32
                 or self.scale.ndim != 3):
-            raise ValueError(f"ScaledBlock.scale is the rows' maxima head-major, fp32 [B, H, T], got {_described(self.scale)}")
+            raise ValueError(f"ScaledBlock.scale is the rows' maxima, fp32 [B, P, T], got {_described(self.scale)}")
         B, H, T = self.scale.shape
         want = tile_shape(B, H, T, self.width)
         data = self.data
@@ -193,7 +193,7 @@ class ScaledBlock:
         return self.scale.shape[2]
 
     @property
-    def heads(self) -> int:
+    def planes(self) -> int:
         return self.data.shape[1]
 
     @property

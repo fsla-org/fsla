@@ -5,7 +5,7 @@ takes them.
 
 A central decode cell (`fsla_devtools.cells.decode`, kind `decode` of the one form) states one step's input, or a chain
 of steps a token each: each level-side's live digits as a count (`dense`, `k<n>`, or `zero`), the write heads and the
-read heads a write head (``G``, every head by one read tuple or by a cycle of them), the value width, the state's
+read terms per write head (``G``, every head by one read tuple or by a cycle of them), the value width, the state's
 declared level order where it states one, and the state the step steps from (`fresh`, the empty state; `carried`, a
 drawn one). `topology` declares the cell's routing in fsla's terms -- a `dense` entry the dense activation (`softmax`,
 which makes no exact zeros), a `k<n>` or `zero` entry an opaque one (which may) -- so the state's level order is the one
@@ -16,24 +16,24 @@ from __future__ import annotations
 
 
 def topology(cell):
-    """The cell's routing as a `fsla.routing.types.Topology`, read head ``g`` by the cell's read tuple ``g mod n`` (one
+    """The cell's routing as a `fsla.routing.types.Topology`, read term ``g`` by the cell's read tuple ``g mod n`` (one
     tuple every head reads by, or a cycle of them). A cell that states no order declares each entry by its density: a
     `dense` entry `softmax`, a `k<n>` or `zero` entry opaque. A cell that DECLARES its level order (``order``, the levels
     outermost first) declares the activations that give it: the state orders its levels by how many parties -- the write
-    side, then each read head -- read them dense, the fewest outermost and ties in the declared order
+    side, then each read term -- read them dense, the fewest outermost and ties in the declared order
     (`fsla._state.level_order`), so each level is declared dense by as many parties as its place needs."""
     from fsla_devtools.cells.form import entry
 
     from fsla.routing.types import OpaqueActivation, Topology, softmax
 
     r = cell.routing
-    heads = [r.read[g % len(r.read)] for g in range(cell.group)]
+    terms = [r.read[g % len(r.read)] for g in range(cell.group)]
     if not cell.order:
         def activation(word):
             return softmax() if entry(word)[0] == "dense" else OpaqueActivation()
 
         return Topology(widths=r.topology, write=tuple(map(activation, r.write)),
-                        read=tuple(tuple(map(activation, head)) for head in heads))
+                        read=tuple(tuple(map(activation, term)) for term in terms))
     dense = dict.fromkeys(range(r.D), 0)
     for before, level in zip(cell.order, cell.order[1:]):
         dense[level] = dense[before] + (1 if level < before else 0)

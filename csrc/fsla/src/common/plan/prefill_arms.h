@@ -68,7 +68,7 @@ constexpr CarryArm carry_arm(const prefill::Facts& d) { return carry_reach(d).on
 
 struct CarryCall {
   CarryArm arm;
-  int channels, tokens, readers, total_bits;
+  int channels, tokens, batch_terms, total_bits;
   bool stateful;
   int widths[CarryLayout::kMaxLevels], order[CarryLayout::kMaxLevels];
 
@@ -94,7 +94,7 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
   CarryCall call{arm,
                  static_cast<int>(R::d_v(d).lo),
                  static_cast<int>(R::tokens(d).lo),
-                 static_cast<int>(R::batch_heads(d).lo),
+                 static_cast<int>(R::batch_terms(d).lo),
                  0,
                  R::stateful(d).lo != 0,
                  {},

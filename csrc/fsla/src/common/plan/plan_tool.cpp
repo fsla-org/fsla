@@ -119,7 +119,7 @@ void print_step(const std::string& text) {
   if (v.size() < 9 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[1] > INT32_MAX || v[2] < 1
       || v[5] < 1 || v[5] > 128 || v[5] % 8)
     refuse(
-        "--step takes tokens,window,limit,readers,writers,channels,read_mask,write_mask,widths...");
+        "--step takes tokens,window,limit,batch_terms,writers,channels,read_mask,write_mask,widths...");
   const std::vector<std::int64_t> widths(v.begin() + 8, v.end()),
       masks(v.begin() + 6, v.begin() + 8);
   const auto carry = fsla::plan::carry_shape(widths, masks, v[3], v[4]);

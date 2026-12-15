@@ -64,7 +64,7 @@ inline constexpr int kSteps = 8;
 inline constexpr int kBanks = 2;
 //: FIXED by the four 32-lane stripes of a full TMEM slab.
 inline constexpr int kGroupWarps = 4;
-inline constexpr int kReader = plan::CarryLayout::kStreams - 1;
+inline constexpr int kRead = plan::CarryLayout::kStreams - 1;
 
 //: FIXED by the pair of adjacent K steps issued together under one completion.
 inline constexpr int kBurst = 2;
@@ -117,7 +117,7 @@ __device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, in
     ops::mbar_init(ops::smem_addr(&slot.header_ready), 1);
     ops::mbar_init(ops::smem_addr(&slot.routing_ready), ops::kBallotLanes);
     ops::mbar_init(ops::smem_addr(&slot.values_ready), ops::kBallotLanes);
-    const int consumers = thread >= kReader * plan::CarryLayout::kHeaders ? kGroupWarps : 1;
+    const int consumers = thread >= kRead * plan::CarryLayout::kHeaders ? kGroupWarps : 1;
     ops::mbar_init(ops::smem_addr(&slot.released), consumers);
   }
   const int i = thread - kSlots;

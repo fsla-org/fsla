@@ -10,8 +10,8 @@
 
 namespace fsla::plan {
 
-//: FIXED by the grouped query contract
-inline constexpr int kCarryMaxGroup = 8;
+//: FIXED by the read term limit
+inline constexpr int kMaxReadTerms = 8;
 inline constexpr int kCarryMaxLevels = CarryLayout::kMaxLevels;
 
 struct CarryTraversal {
@@ -26,11 +26,11 @@ struct alignas(128) CarryPlan {
   std::uint16_t box[kCarryMaxLevels];
   CarryTraversal fold, read;
   CarryRings rings;
-  std::uint32_t range_base[kCarryMaxGroup + 1][kCarryMaxLevels];
+  std::uint32_t range_base[kMaxReadTerms + 1][kCarryMaxLevels];
 };
 
 struct CarryShape {
-  std::int64_t levels, digits, masked_digits, group;
+  std::int64_t levels, digits, masked_digits, read_terms;
 
   constexpr std::int64_t mask_bytes(std::int64_t tokens) const {
     return masked_digits * ((tokens + 31) / 32) * sizeof(std::uint32_t);
@@ -46,22 +46,22 @@ struct CarryShape {
 
 //: The shape at the public boundary, before any byte products. An empty result refuses the call.
 template <class Widths, class Masks>
-constexpr CarryShape carry_shape(const Widths& widths, const Masks& masked, std::int64_t readers,
-                                 std::int64_t writers) {
+constexpr CarryShape carry_shape(const Widths& widths, const Masks& masked,
+                                 std::int64_t batch_terms, std::int64_t writers) {
   if (!widths.size() || widths.size() > kCarryMaxLevels || masked.size() != 2 || writers < 1
-      || readers < writers || readers % writers || readers / writers > kCarryMaxGroup)
+      || batch_terms < writers || batch_terms % writers || batch_terms / writers > kMaxReadTerms)
     return {};
   const auto levels = static_cast<std::int64_t>(widths.size());
   for (auto bits : masked)
     if (bits < 0 || bits >= (1 << levels)) return {};
-  CarryShape out{levels, 0, 0, readers / writers};
+  CarryShape out{levels, 0, 0, batch_terms / writers};
   for (int i = 0; i < levels; ++i) {
     const auto width = widths[i];
     if (width < CarryLayout::kUnit || width > CarryLayout::kMaxDigitLines * CarryLayout::kUnit
         || (width & (width - 1)))
       return {};
     out.digits += width;
-    if (masked[0] & (1 << i)) out.masked_digits += out.group * width;
+    if (masked[0] & (1 << i)) out.masked_digits += out.read_terms * width;
     if (masked[1] & (1 << i)) out.masked_digits += width;
   }
   return out;

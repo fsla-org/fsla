@@ -54,7 +54,7 @@ refused by name, and the fp64 oracle stands.
 
 Two levels. **The layer** declares its levels and does everything. **The op** takes what a producer made: factors,
 values and the prefill's masks, and the state. Masks are the prefill's data: decode takes none (it ballots the digits
-it loads), and the prefill takes its mask as the caller's guarantee that a row is zero where its bit is 0, beside its own `density` input (a uint8 `[1 + G, D]`, a row a read head and the write side's, a byte `b` the share `(b + 1) / 256` of a level's digits live, 255 every digit),
+it loads), and the prefill takes its mask as the caller's guarantee that a row is zero where its bit is 0, beside its own `density` input (a uint8 `[1 + G, D]`, one row per read term plus the write, a byte `b` the share `(b + 1) / 256` of a level's digits live, 255 every digit),
 which the library's helpers build
 ([`docs/specs/interface/masks.md`](docs/specs/interface/masks.md)). A call builds its descriptor from the call's
 facts and the device's; the descriptor, never a runtime configuration, picks the arm. The op is agnostic to activations: no activation
@@ -62,16 +62,18 @@ reaches it. The producer implements a set of them and a layer's configuration se
 envelope is refused by name rather than routed to a slower path: there is no fallback.
 
 The routing is declared once: the topology (the level widths), one flat nonnegative activation a write level, and the
-read side's activations, one tuple a read head (`(row,) * G` where `G` heads read alike), an entry `fsla.tied()` where a
-read head uses the write side's routing on that level. The first-class configuration is the alternating scheme: at
+read side's activations, one tuple per term. A `fsla.tied()` entry uses the write routing on that level.
+Each head has one read. Its G terms contribute their scaled numerators and masses to a single ratio, so the
+output projection takes one value vector per head. The first-class configuration is the alternating scheme: at
 each level one side is entmax and the other softmax, alternating by level.
 
 ```python
 import fsla
 
 # two levels of 256 digits: N = 65,536 features; level 0 sparse on the write side, level 1 on the read side
-routing = fsla.Routing(topology=(256, 256), write=(fsla.entmax(1.5), fsla.softmax()),
-                       read=((fsla.softmax(), fsla.entmax(1.5)),))
+routing = fsla.Routing(topology=(256, 256),
+                       write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+                       read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),))
 layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64, layer_idx=0).cuda().eval()
 
 cont = fsla.LayerContinuation(state=layer.new_state(batch=B, device="cuda"))

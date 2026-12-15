@@ -25,7 +25,7 @@ def test_round_trip_of_planner_probabilities():
     assert run.returncode == 0, run.stderr
 
 
-def test_query_groups_and_offset_mask_storage_reach_the_launch(monkeypatch):
+def test_read_terms_and_offset_mask_storage_reach_the_launch(monkeypatch):
     misaligned = torch.arange(33, dtype=torch.int32)[1:].reshape(1, 1, 1, 32)
     regular = torch.zeros(1, 1, 1, 16, dtype=torch.int32)
     masks = Masks(PREFILL, ((regular, None), (None, misaligned)), (regular, None))
@@ -49,19 +49,19 @@ def test_query_groups_and_offset_mask_storage_reach_the_launch(monkeypatch):
     launch()
     launch()
     assert retained[1] is retained[2] and all(workspace is out for workspace in seen)
-    with pytest.raises(ValueError, match="group"):
+    with pytest.raises(ValueError, match="read_terms"):
         plan_carry(masks, density, (16, 32), (3, 1), 1, 72, None)
     with pytest.raises(ValueError, match="level"):
         plan_carry(masks, density, (16,), (2, 1), 1, 72, None)
 
 
-def _call(widths, dv, tokens, readers, order):
+def _call(widths, dv, tokens, batch_terms, order):
     facts = {f"width_bits_{i + 1}": w.bit_length() - 1 for i, w in enumerate(widths)}
     facts.update({f"stored_level_{i + 1}": v + 1 for i, v in enumerate(order)})
     for i in range(len(widths), 4):
         facts[f"width_bits_{i + 1}"] = facts[f"stored_level_{i + 1}"] = 0
     return descriptor(kernel="prefill", device="cuda", serving="carry_plan", levels=len(widths),
-                      d_v=dv, tokens=tokens, batch_heads=readers, stateful=0, stamp=0, decay=0, **facts)
+                      d_v=dv, tokens=tokens, batch_terms=batch_terms, stateful=0, stamp=0, decay=0, **facts)
 
 
 def _packed(width, tokens, heads, seed):
@@ -75,11 +75,11 @@ def _packed(width, tokens, heads, seed):
 
 
 def _check(widths, dv, tokens, density, absent=(), order=None, writers=1):
-    depth, group = len(widths), len(density) - 1
+    depth, read_terms = len(widths), len(density) - 1
     order = tuple(range(depth)) if order is None else order
-    heads = (writers * group, writers)
+    heads = (writers * read_terms, writers)
     rows = [tuple(None if (r, i) in absent else _packed(w, tokens, writers, r * depth + i)
-                  for i, w in enumerate(widths)) for r in range(group + 1)]
+                  for i, w in enumerate(widths)) for r in range(read_terms + 1)]
     masks = Masks(PREFILL, tuple(rows[:-1]), rows[-1])
     d = torch.tensor(density, dtype=torch.uint8, device="cuda")
     call = _call(widths, dv, tokens, heads[0], order)

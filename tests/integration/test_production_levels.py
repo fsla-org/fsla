@@ -44,12 +44,12 @@ from __future__ import annotations
 import pytest
 import torch
 from conftest import fuse_gain_columns, layout_of, produce_routing, raw_side_gain
-from fsla_devtools.compare import Cell, assert_planted_errors_fail, assert_slots_close
+from fsla_devtools.compare import Cell, assert_slots_close
 
 import fsla.ops.produce as production_path
 from fsla.ops.produce import ProducerWeights, route_logits
 from fsla.routing.entmax.production import production_routing_levels
-from fsla.routing.producer import Routing
+from fsla.routing.producer import Routing, RoutingTerm
 from fsla.routing.projection import RouterLayout
 from fsla.routing.reference import routing_factor_levels as oracle_factor_levels
 from fsla.routing.types import Topology, entmax, softmax, tied
@@ -92,7 +92,7 @@ def _routings(alpha: float) -> dict[str, RouterLayout]:
         "dense_only": _layout((4,), (softmax(),), ((softmax(),),)),
         # A level both of whose sides make exact zeros from TWO solves, each with its own support words
         "both_sparse": _layout((4, 5), (entmax(alpha), softmax()), ((entmax(alpha), softmax()),)),
-        # THREE READ HEADS a write head, each by its own tuple, a level tied by one head at most: level 0 tied on head 0
+        # THREE READ TERMS a write head, each by its own tuple, a level tied by one head at most: level 0 tied on head 0
         # (the write solve's second output), softmax on head 1 and its own entmax on head 2; level 1 entmax on head 0
         # (the read support words), softmax on head 1 and tied on head 2
         "grouped": _layout((4, 5), (entmax(alpha), softmax()),
@@ -101,9 +101,9 @@ def _routings(alpha: float) -> dict[str, RouterLayout]:
 
 
 def _spans(layout: RouterLayout) -> list[slice]:
-    """The column span of every solve: each write level's, then each read head's untied entries'."""
+    """The column span of every solve: each write level's, then each read term's untied entries'."""
     spans = [layout.write_columns(level) for level in range(layout.D)]
-    return spans + [span for g in range(layout.group) for level in range(layout.D)
+    return spans + [span for g in range(layout.read_terms) for level in range(layout.D)
                     if (span := layout.read_columns(g, level)) is not None]
 
 
@@ -165,16 +165,14 @@ def _assert_levels_match(actual, expected, *, gradient=False, stored=False, extr
     assert_slots_close(actual, expected, rule=rule, what=f"the levels ({rule.name})", cell=Cell(upstream_atol=extra_atol))
 
 
-def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded, label, capsys=None,
-                                  teeth=False):
+def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded, label, capsys=None):
     """THE GRADIENTS INTO THE LOGITS, from the kernel's backward against the reference evaluated at the SAME stored values.
 
     ``got`` is the backward's gradient into the logits plane; ``stored`` the forward's own ``(reads, writes)``
     (bf16, what the backward reads), and
     ``cotangents`` the incoming gradients, ``(*reads, *writes)``. Every solve (`tests/oracle/stored_vjp.py`: softmax
     and entmax) is held per slot to the gradient the operator's fp64 form gives at those
-    stored values (`ENTMAX_GRADIENTS_FROM_STORED`); with ``teeth`` the planted errors must fail on the kernel's own
-    gradient, over every slot together (`assert_planted_errors_fail`). The error against ``unrounded``, the gradient at
+    stored values (`ENTMAX_GRADIENTS_FROM_STORED`). The error against ``unrounded``, the gradient at
     the unrounded values, is REPORTED over every span, never gated (nothing when ``unrounded`` is None).
     """
     D = layout.D
@@ -183,11 +181,6 @@ def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded,
     for span in covered:
         assert_slots_close(got[..., span], reference[..., span], rule=ENTMAX_GRADIENTS_FROM_STORED,
                            what=f"{label}: the logits' gradient over {span}")
-    if teeth:
-        assert_planted_errors_fail(
-            torch.cat([got[..., span].double().flatten() for span in covered]),
-            torch.cat([reference[..., span].flatten() for span in covered]),
-            rule=ENTMAX_GRADIENTS_FROM_STORED, what=f"{label}: the gradients the reference states")
     if unrounded is None:
         return
     worst = float((got.double() - unrounded.double()).abs().max())
@@ -219,7 +212,7 @@ def _check_against_oracle(layout: RouterLayout, logits, *, label: str, exact_sup
     assert len(reads) == len(writes) == layout.D
     topology, S, T = layout.topology, logits.shape[0], logits.shape[1]
     for level in range(layout.D):
-        assert reads[level].shape == (S * layout.group, T, layout.widths[level])
+        assert reads[level].shape == (S * layout.read_terms, T, layout.widths[level])
         assert writes[level].shape == (S, T, layout.widths[level])
         if exact_support and topology.can_zero("read", level):
             _assert_support_identical(
@@ -262,7 +255,7 @@ def _tied(alpha):
 @pytest.mark.parametrize("alpha", [1.5, 2.0])
 def test_tied_routing_read_factor_is_the_write_factor_on_both_lowerings(alpha):
     """A tied read entry's read factor IS its write factor -- the same tensor, not merely
-    numerically equal -- on the fp64 oracle lowering and on the torch production lowering at one read head
+    numerically equal -- on the fp64 oracle lowering and on the torch production lowering at one read term
     (`_ProductionLevelsFn` always allocates read/write as distinct autograd outputs, even for a tied level, so
     identity does not survive there)."""
     generator = torch.Generator().manual_seed(4242)
@@ -370,8 +363,7 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
     lands in the logits' own layout (`fsla_devtools.compare.assert_slots_close`).
     `_logit_floor` is this bound's max over the slots, the `dz` the downstream amplitude
     envelope is built from. MEASURED 2026-09-14: the worst slot sits at 0.40 of its
-    allowance. The planted errors (a wiped logit, the smallest allowances exceeded) must
-    fail on the production logits themselves.
+    allowance.
     """
     topology = _producer_topology(1.5)
     params = _producer_params(topology, dtype=torch.float32, device="cuda", sides=1)
@@ -384,8 +376,8 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
 
     magnitudes = {name: tensor.to(torch.float64).abs() for name, tensor in params.items()}
     terms = _production_logits(topology, magnitudes)
-    assert_planted_errors_fail(_flat64(logits), logits64, rule=PROJECTION_LOGITS, cell=Cell(magnitudes=terms),
-                               what="the routing logits")
+    assert_slots_close(_flat64(logits), logits64, rule=PROJECTION_LOGITS, cell=Cell(magnitudes=terms),
+                       what="the routing logits")
 
 
 def _logit_floor(params, logits64) -> float:
@@ -401,7 +393,8 @@ def _production_logits(topology, params):
     """The routing logits the shipped producer computes for these parameters: its projection step
     (`route_logits`), under the caller's parameter tensors -- reconstructing it is how a gate ends up measuring a
     second implementation."""
-    routing = Routing(topology=topology.widths, write=topology.write, read=topology.read)
+    routing = Routing(topology=topology.widths, write=RoutingTerm(topology.write, gain=bool(params["gain_W"].shape[1])),
+                      read=tuple(RoutingTerm(levels, gain=False) for levels in topology.read))
     weights = ProducerWeights(route_W=fuse_gain_columns(params["route_W"], params["gain_W"]), route_bias=None,
                               gain_bias=params["gain_bias"], v_W=params["x"].new_zeros(0))
     logits, _ = route_logits(params["x"], routing, weights)

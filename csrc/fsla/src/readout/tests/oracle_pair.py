@@ -4,11 +4,11 @@
 bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- the kernel's arithmetic operation for
 operation, each fp32 operation rounded once, ``y`` rounded once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
 allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (one level's read
-scale zero, a zero reader factor): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
+scale zero, a zero term factor): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
 definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
 pair.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` query heads, ``DV`` the stored value width.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes, ``DV`` the stored value width.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class Call:
 def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 planes of the call's shape on its device, the den nonnegative, its first tokens cold (zero)."""
     generator = torch.Generator(device=routes.device).manual_seed(seed)
-    B, T, H = routes.batch, routes.tokens, routes.heads
+    B, T, H = routes.batch, routes.tokens, routes.term_planes
     num = torch.randn(B, T, H, DV, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     den[:, : min(T, 3)] = 0.0
@@ -63,7 +63,7 @@ def prepare(cell, params) -> Call:
 def subject(call: Call) -> dict[str, torch.Tensor]:
     """One readout launch into a ``y`` of NaNs: ``y`` and the last token's ``y`` (``unread``), on the host."""
     routes = call.routes
-    y = torch.full((routes.batch, routes.tokens, routes.heads, call.num.shape[-1]), float("nan"), dtype=torch.bfloat16,
+    y = torch.full((routes.batch, routes.tokens, routes.write_heads, call.num.shape[-1]), float("nan"), dtype=torch.bfloat16,
                    device=routes.device)
     readout_ops.readout(call.num, call.den, routes, y, call_descriptor(routes, call.values, serving="readout"))
     torch.cuda.synchronize()
@@ -74,7 +74,8 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
 def _on_cpu(routes):
     """What the model reads of the bundle, on the host: its extents and its read scales."""
     scales = tuple(scale.cpu() for scale in routes.scales("read"))
-    return types.SimpleNamespace(batch=routes.batch, heads=routes.heads, tokens=routes.tokens,
+    return types.SimpleNamespace(batch=routes.batch, term_planes=routes.term_planes, tokens=routes.tokens,
+                                 write_heads=routes.write_heads, read_terms=routes.read_terms,
                                  scales=lambda side: scales)
 
 

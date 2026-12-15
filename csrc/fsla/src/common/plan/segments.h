@@ -56,11 +56,11 @@ struct StepShape {
   CarryShape carry;
   std::int64_t heads, channels;
 
-  //: Per write head, including the entire query group. Only routing data rounds up to 64 rows.
+  //: Per write head, including all read terms. Only routing data rounds up to 64 rows.
   constexpr StepBytes bytes(std::int64_t count, std::int64_t tokens) const {
     const auto workspace = carry.workspace(count, tokens);
     const auto rows = (tokens + 63) / 64 * 64;
-    const auto routes = (carry.group + 1) * (rows * carry.digits + tokens * carry.levels * 4);
+    const auto routes = (carry.read_terms + 1) * (rows * carry.digits + tokens * carry.levels * 4);
     const auto per_head = routes + carry.mask_bytes(tokens) + tokens * channels * 2;
     if (!workspace || count > (std::numeric_limits<std::int64_t>::max() - workspace) / per_head)
       return {};

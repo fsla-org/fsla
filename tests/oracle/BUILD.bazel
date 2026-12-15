@@ -60,11 +60,11 @@ DATA = {
     ],
     "test_oracle_masks": [
         "//fsla/ops:_ext",
+        "//fsla/ops:constants",
         "//fsla/ops:naive",
         "//fsla/ops:produce",
         "//fsla/routing:core",
         "//fsla/routing:decay",
-        "//fsla/routing:masks",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
         "//fsla/routing:side_gain",
