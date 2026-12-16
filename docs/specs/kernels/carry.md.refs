@@ -4,8 +4,8 @@
 {"pinned_at": "80d47d431a70", "reviewed": true, "sha256": "", "target": "docs/specs/interface/operands.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
-{"pinned_at": "e744ba846387", "reviewed": true, "sha256": "6974b9e2eb140dc4", "target": "docs/specs/kernels/intra.md#readout"}
-{"pinned_at": "15b45a656829", "reviewed": true, "sha256": "981d20a08a8e0180", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "6970053089aa", "reviewed": true, "sha256": "0e9d3448e3ff2a0c", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "6970053089aa", "reviewed": true, "sha256": "8ad70323d30f6ec3", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "fsla/ops/carry.py"}

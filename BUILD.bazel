@@ -509,6 +509,7 @@ repo_checks(
         "pyproject.toml": "the root's configuration",
         "requirements.*": "the root's configuration",
         "sgconfig.yml": "the root's configuration",
+        "CITATION.cff": "the citation metadata, read by GitHub and Zenodo",
         "LICENSE": "the licenses",
         "NOTICE": "the licenses",
         "**/LICENSE*": "the licenses",

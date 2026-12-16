@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+type: software
+title: "FSLA: Factored Sparse Linear Attention kernels"
+authors:
+  - family-names: Bottum
+    given-names: Blake
+    affiliation: "Independent Researcher"
+    orcid: "https://orcid.org/0009-0000-7426-9270"
+license: Apache-2.0
+repository-code: "https://github.com/fsla-org/fsla"
+preferred-citation:
+  type: article
+  title: "Factored Sparse Linear Attention: Trading Addressability for State Size"
+  authors:
+    - family-names: Bottum
+      given-names: Blake
+      affiliation: "Independent Researcher"
+      orcid: "https://orcid.org/0009-0000-7426-9270"
+  doi: "10.5281/zenodo.25274449"
+  url: "https://zenodo.org/records/25274450"
+  year: 2026

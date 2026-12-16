@@ -250,7 +250,7 @@ def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": arm})
-    call, _instrument = stopwatch(timed.launch)
+    replay, _instrument = stopwatch(timed.launch)
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
 
@@ -259,11 +259,11 @@ def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     torch.cuda.empty_cache()
     times = []
     for _ in range(100):
-        times.append(call())
+        times.append(replay())
         if timed.reset is not None:
             timed.reset()
     torch.cuda.synchronize()
-    for host_ms, gpu_ms, ran, _ops in times:
-        assert 0 < gpu_ms <= host_ms
-        assert len(ran) == 1 and kernel in ran[0][0]
-        assert -1.0 <= ran[0][1] < ran[0][2] <= host_ms * 1000.0 + 1e-6
+    assert all(gpu_ms > 0 for gpu_ms, _clock, _after_s in times)
+    span_ms, ran = replay.traced()
+    assert len(ran) == 1 and kernel in ran[0][0]
+    assert -1.0 <= ran[0][1] < ran[0][2] <= span_ms * 1000.0 + 1e-6

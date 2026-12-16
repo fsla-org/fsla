@@ -236,8 +236,8 @@ CARRY_NUM = Rule("carry num", clauses=(), derive=_derive_carry)
 CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry)
 CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 
-#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, the kernel's arithmetic operation for operation, each fp32
-#: operation rounded once): every slot EQUAL, an allowance of zero.
+#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, each fp32 operation
+#: rounded once): every slot EQUAL, an allowance of zero.
 READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
 
 #: EVERY RULE, for the test that holds each to declaring its clauses and their measurement.

@@ -202,7 +202,7 @@ def _kernel_carried(subject: str, spec) -> bool:
 
 def _build(name: str, spec, stamp_level: int):
     """The subject `name` on the cell `spec`, handed to devtools' timing system as a launch, which times it with its stopwatch
-    (`fsla_devtools.timing.stopwatch`: each call's host time, its GPU time and its kernels' windows)."""
+    (`fsla_devtools.timing.stopwatch`: each call a CUDA graph replay, its GPU time, and a traced replay's kernel windows)."""
     import torch
     from fsla_devtools.timing import Timed
 

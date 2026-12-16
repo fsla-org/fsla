@@ -61,26 +61,16 @@ Each row includes both inter and intra contributions. The kernel applies the ter
     D = sum_g r_g den_g
     y = N / (D + eps)
 
-One zero term leaves every other contribution intact. When all factors vanish the numerator is zero and
-the divisor is eps. G = 1 uses the same arithmetic. The kernel writes [one bf16 output](../interface/op.md#bf16-output)
+The arithmetic is fp32, `y` rounded once to bf16. One zero term leaves every other contribution intact. When all factors
+vanish the numerator is zero and the divisor is eps. G = 1 uses the same arithmetic. The kernel writes [one bf16 output](../interface/op.md#bf16-output)
 per write head. No intermediate normalized term vectors are formed.
 
-- A CTA owns one write head's tile of 64 tokens. The grid steps write heads innermost within each token tile.
-  The CTA's 256 threads step the tile, each thread handling eight channels of a token per step. It loads two
-  16-byte lines of `num` per term and stores one 16-byte line of `y` for the head. The value width is the caller's `d_v`, a multiple
-  of 8 ([true d_v](../interface/two-contracts.md#true-d-v)). G is a runtime count. An ARM is the levels the prefill's descriptors
-  reach for the readout, 1 to 4 (`csrc/fsla/src/readout/arms.bzl`, one unit an arm), the term factor's product unrolled.
-- The readout multiplies each term's scales in level order. It multiplies the term's numerator and mass
-  by that product and sums each plane in increasing g order. It adds eps once to D, takes the fp32
-  reciprocal approximation and refines it with one Newton step. It multiplies N by the refined reciprocal
-  and stores the result in bf16. The readout's oracle pair (`csrc/fsla/src/readout/tests/oracle_pair.py`)
-  requires bit equality with the host model `fsla.ops.readout.model`.
-- LAUNCHED PLAINLY, in the stream's order: the intra waits on no grid, so its grid's end does not mark the carry's, and
-  the planes are whole only once both are done.
-- Its logical payload per token and write head at depth L is 4 G (d_v + 1 + L) bytes in for the planes
-  and scales, and 2 d_v bytes out. Its HBM floor is summed with the planning launch's and the classed launch's of the
-  carry and the intra into the call's. A per-tile last-finisher division
-  in the intra replaces it only if it shows as a real share of the call.
+The readout's operands are the two fp32 planes, `num` and `den`, and the call's read scales, one product a term; its output is
+the caller's bf16 `y`. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)),
+and G is a run-time count. The planes are whole only once the carry and the intra are both done, which the stream's order
+gives: the intra waits on no grid, so its grid's end does not mark the carry's. Its oracle is `fsla.ops.readout.model`, the
+definition above on the host (`csrc/fsla/src/readout/tests/oracle_pair.py`); the composed prefill is graded against the fp64
+recurrence ([tolerances](#tolerances)).
 
 ## Why
 
