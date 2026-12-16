@@ -34,8 +34,8 @@ selectable alone. `:time` is the iterative run and the canonical time: ONE devto
 bazel/measurements.bzl: `device_session(..., members = ..., split_store = True)`) whose members are the kernel's timing entries
 on its cells (`//measure:<arm>_<cell>`), interleaved in one device action on a card to itself at its own clock, which the
 session records -- one box start, one staging, one process for every cell; Modal or a box runs it, whichever the router places
-it on. devtools' one stopwatch gives every call its host time, its GPU time (its kernels' own device time, from activity
-tracing) and its breakdown (each kernel's window in the call's host window, and where the device waited on the host). `bazel
+it on. devtools' one stopwatch gives every call its GPU time (the span of one CUDA graph replay of it) and, where the session
+traces, its breakdown (each kernel's window in a traced replay's span, and where the device idled). `bazel
 build --gpu_work :time` measures and prints them for every cell, its rounds' spread, the clock and the box, storing nothing, so a tree
 with uncommitted changes is measured; `:time.<cell>` is the cell's own record of that one session (a CPU slice of its sample,
 printed as the session is); `bazel build --gpu_work :time.store` stores the session once, at the label `:time` has always had, its
@@ -97,8 +97,7 @@ counters): where a platform serves the sessions' needs, the test builds them (ca
 nothing) and judges the time.
 Where none is served -- the gate, `bazel test --config=gate //...`, serves no GPU platform (`--@fsla_devtools//platforms:served=`)
 -- the sessions are incompatible and so is the test, which the gate reports SKIPPED, never failed. No store is read: a stored
-sample is the record of a run, which may be of older sources. A session that traced nothing (`trace = []`) holds no GPU time and
-is refused by name.
+sample is the record of a run, which may be of older sources.
 
 ## <a id="the-obligation"></a>The obligation
 

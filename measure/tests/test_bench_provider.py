@@ -176,8 +176,8 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
 @pytest.mark.cuda
 def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch):
     """A KERNEL'S `:time` (csrc/fsla/src/carry_plan/BUILD.bazel): the planning launch's entry on its cell under devtools'
-    stopwatch, called as a session calls it, a hundred times: each a host time, a GPU time no longer than it, and the one
-    kernel's window inside the host window."""
+    stopwatch, called as a session calls it, a hundred times: each a replay's GPU time, and a traced replay holds the one
+    kernel's window inside its span."""
     import torch
     from fsla_devtools.cells import build, central
 
@@ -187,16 +187,16 @@ def test_the_planning_launchs_entry_times_its_launch_call_after_call(monkeypatch
     timed = provider.timed(build(central().cell("carry-alt-k4-256x256-T65536-s6276")), {"arm": "carry_plan"})
     from fsla_devtools.timing.stopwatch import stopwatch
 
-    call, _instrument = stopwatch(timed.launch)
+    replay, _instrument = stopwatch(timed.launch)
     # as the session's worker does after a member's set-up: the build's own blocks released to the device
     import gc
 
     gc.collect()
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    times = [call() for _ in range(100)]
+    times = [replay() for _ in range(100)]
     torch.cuda.synchronize()
-    for host_ms, gpu_ms, ran, _ops in times:
-        assert 0 < gpu_ms <= host_ms
-        assert [name for name, _s, _e in ran] == [ran[0][0]] and "carry_plan_kernel" in ran[0][0]
-        assert -1.0 <= ran[0][1] < ran[0][2] <= host_ms * 1000.0 + 1e-6
+    assert all(gpu_ms > 0 for gpu_ms, _clock, _after_s in times)
+    span_ms, ran = replay.traced()
+    assert [name for name, _s, _e in ran] == [ran[0][0]] and "carry_plan_kernel" in ran[0][0]
+    assert -1.0 <= ran[0][1] < ran[0][2] <= span_ms * 1000.0 + 1e-6

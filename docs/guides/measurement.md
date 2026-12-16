@@ -194,15 +194,13 @@ number labelled projected.
 
 There is one, it is named, and its name travels with every number.
 
-**The stopwatch is devtools', `cuda_events+activity+l2_flush`.** Every timed call runs against a flushed L2 under CUDA activity
-tracing, between two CUDA events, and gives its host time (the events' span, the host's dispatch inside it), its GPU time
-(the union of its kernels' device spans) and its breakdown (`measure/provider.py`; `fsla_devtools.timing.stopwatch`,
-specified in fsla-devtools' docs/specs/measurement/timing.md). On a kernel of a few hundredths of a millisecond the
-host's dispatch can be most of the host time, and at scale it is a rounding error.
+**The stopwatch is devtools', `cuda_graph_replay+l2_flush`.** Every timed call is one replay of the entry's launch captured into a
+CUDA graph, against a flushed L2, between two CUDA events: its one time is their span, its GPU time, the device's time from the
+replay's start to its end with the host's dispatch none of it (done once, at capture). A session that states `trace` adds each
+member's per-kernel breakdown from separate traced replays (`measure/provider.py`; `fsla_devtools.timing.stopwatch`,
+specified in fsla-devtools' docs/specs/measurement/timing.md).
 
-Every timed entry names its stopwatch (`Timed.instrument`; fsla's arms time with
-devtools' one), a session
-refuses entries that name two, and its record names the one it used. ONE BARE-TIMING PATH (Blake, 2026-11-29): a
+Every timed entry is timed by devtools' one stopwatch, which no entry replaces, and a session's record names it. ONE BARE-TIMING PATH (Blake, 2026-11-29): a
 launch's time is a session's sample and nothing else's -- a stamped run reads only a kernel's own clocks (a warp's
 cycles, a span, a `%globaltimer` mark), attribution as warpline's stamps are; a stamped or profiled run is
 judged beside its plain twin, never as a time of its own. A duration under `ncu` (a profiled run's,
