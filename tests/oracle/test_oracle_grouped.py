@@ -36,7 +36,8 @@ def _draw(widths, H, H_w, decayed, seed):
 def _run(widths, read, write, v, g_write, state, dials):
     decay = None if dials is None else LeafMassDecay(dials=dials)
     return naive_fsla(
-        v, read, with_gain(write, g_write), _topology(widths), decay, initial_state=state, output_final_state=True
+        v, read, with_gain(write, g_write), _topology(widths, read[0].shape[2] // v.shape[2]), decay,
+        initial_state=state, output_final_state=True
     )
 
 
@@ -104,3 +105,10 @@ def test_opposite_terms_cancel_but_their_magnitudes_add(monkeypatch, window):
     expected = (1 + PREFILL_READOUT_ROUNDING) * 2 * error / ((1 - error) * (2 + READOUT_EPS))
     assert allowance.shape == y.shape
     assert allowance[0, 1, 0, 0].item() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("declared", [1, 3])
+def test_the_topologys_read_terms_must_be_the_planes_ratio(declared):
+    read, write, v, g_write, state, _ = _draw((4, 4), 4, 2, False, seed=6)
+    with pytest.raises(ValueError, match=f"read_terms={declared}"):
+        naive_fsla(v, read, with_gain(write, g_write), _topology((4, 4), declared), None, initial_state=state)

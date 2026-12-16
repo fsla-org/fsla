@@ -19,17 +19,16 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   test outside a `tests/` folder or whose name is no round trip, a
   `first_run` that is not a test tier (a tag of `tests/tier.bzl`'s `TIERS`, whose tests' Bazel timeout is the kill timeout of
   docs/rules/testing/first-run.md);
-- an `oracle` pointer of a kernel of an op (`OP_OF`) whose test does not take its cells from the corners' derivation
-  (docs/rules/kernels/testing.md: `corner_cells("<op>")` of `tests/oracle/prefill_corners`, imported and called by the
-  named test module), not a hand list;
+- a package whose `kernel_oracle` arms are carry cells that leave a draw of fsla-devtools' `CORNERS` out
+  (docs/rules/kernels/testing.md): the oracle's arms are central cells, so the corners are cells of its arms;
 - an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
   with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
   that the declaration does not point at.
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
 owing (no sanitizer, no stored run), and each owed line is a reviewed line
-of the declaration. So is each family of the source whose kernel is not built (no `kernel_obligations`): it owes its oracle
-test over the corners, named in the backlog until its kernel lands declared.
+of the declaration. So is each family of the source whose kernel is not built (no `kernel_obligations`)
+and declares no `kernel_oracle`: it owes its oracle arms, named in the backlog until its kernel lands declared.
 
 Usage:
 
@@ -46,6 +45,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import kernels  # noqa: E402 -- path insert must precede this import
+from fsla_devtools import cells  # noqa: E402
+from fsla_devtools.cells import carry  # noqa: E402
 
 #: THE KERNELS' DECLARATIONS: `kernel_obligations` calls in the BUILD files of the kernels' source packages, and the macro
 #: whose
@@ -160,19 +161,38 @@ def _selects_a_stamp_level(call: ast.Call) -> bool:
     return isinstance(where, ast.Dict) and any(getattr(key, "value", None) == STAMP_FIELD for key in where.keys)
 
 
-#: THE OP A FAMILY'S ORACLE TEST CORNERS (docs/rules/kernels/testing.md): the registry kernel whose active descriptors' corner
-#: cells (`tests/oracle/prefill_corners.py`'s `corner_cells`) its kernel-vs-oracle test calls the op at; a family not
-#: named is its own op
-CORNERS_MODULE = "prefill_corners"
-OP_OF = {"carry_plan": "prefill", "carry": "prefill", "intra": "prefill", "readout": "prefill"}
+#: THE ORACLE'S CORNERS (docs/rules/kernels/testing.md): a kernel's oracle arms are central cells (`kernel_oracle`, a BUILD
+#: file's call), and a kernel whose arms are carry cells draws every corner of fsla-devtools' `CORNERS` in some arm
+KERNEL_ORACLE = "kernel_oracle"
 
 
-def takes_corners(node: str, op: str) -> bool:
-    """The test module of `node` imports `corner_cells` from the corners' derivation and calls it for `op`."""
-    target = ROOT / node.partition("::")[0]
-    text = target.read_text() if target.is_file() else ""
-    return (re.search(rf"^from (?:[\w.]+\.)?{CORNERS_MODULE} import [^\n]*\bcorner_cells\b", text, re.M) is not None
-            and re.search(rf"\bcorner_cells\(\s*[\"']{re.escape(op)}[\"']", text) is not None)
+def oracle_arms(build: Path) -> list[tuple[int, list[str]]]:
+    """The `kernel_oracle` calls of a BUILD file, each as its line and the cell names of its `arm` calls, read by AST."""
+    return [(node.lineno, [call.args[0].value for call in ast.walk(node)
+                           if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "arm" and call.args
+                           and isinstance(call.args[0], ast.Constant)])
+            for node in ast.walk(ast.parse(build.read_text()))
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == KERNEL_ORACLE]
+
+
+def missing_corners(arms: list[str]) -> list[str]:
+    """The corner draws no carry cell among the `arms` (central cell names) draws; none when no arm is a carry cell."""
+    central = cells.central().cells
+    carried = [cells.build(central[arm]) for arm in arms if arm in central]
+    carried = [cell for cell in carried if cell.kind == "carry"]
+    return [] if not carried else [draw for draw in carry.CORNERS if draw not in {cell.draw for cell in carried}]
+
+
+def corner_findings() -> list[str]:
+    """Each package whose `kernel_oracle` arms are carry cells that leave a corner draw out."""
+    out = []
+    for build in sorted((ROOT / SOURCES).glob("*/BUILD.bazel")):
+        for line, arms in oracle_arms(build):
+            if missing := missing_corners(arms):
+                out.append(f"{build.relative_to(ROOT)}:{line}: `{build.parent.name}`'s oracle arms draw none of the corners "
+                           f"{missing} (fsla_devtools' `CORNERS`, docs/rules/kernels/testing.md): an arm of each corner "
+                           "draw is a cell of the oracle, owed with its reason where the kernel does not serve it")
+    return out
 
 
 def line_of(text: str, kernel: str) -> int:
@@ -194,17 +214,12 @@ def findings() -> list[str]:
         for obligation in wanted:
             out += _check(name, obligation, entry.get(obligation), at, source[name].family)
         out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation" for extra in sorted(set(entry) - set(wanted))]
-        oracle, family = entry.get("oracle"), source[name].family
-        if isinstance(oracle, str) and family != "common" and not takes_corners(oracle, OP_OF.get(family, family)):
-            out.append(f"{at}: `{name}`'s oracle test {oracle!r} does not take its cells from the corners' derivation "
-                       f"(`corner_cells(\"{OP_OF.get(family, family)}\")` of tests/oracle/{CORNERS_MODULE}, "
-                       "docs/rules/kernels/testing.md): a corner it does not serve is an owed mark, never a hand list")
     pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
     stamped = stamped_families()
     out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose declarations declare its stamped arm's stamps "
             f"(`{CLOCK_RULE}`), that its `{CALL}` does not point at `{STAMPED_ARMS}`"
             for name, k in sorted(source.items()) if k.family in stamped and name not in pointed]
-    return out
+    return out + corner_findings()
 
 
 def tiers() -> list[str]:
@@ -344,9 +359,9 @@ def owed() -> list[str]:
     lines = [f"{name}: {obligation} -- {value['owed']}" for name, (entry, _) in sorted(declared.items())
              for obligation, value in sorted(entry.items()) if isinstance(value, dict) and "owed" in value]
     families = {k.family for k in kernels.kernels()}
-    lines += [f"{kernel} (family, kernel not built): oracle -- no test calls the op at the corners of its active "
-              f"descriptors (`corner_cells(\"{OP_OF.get(kernel, kernel)}\")`)" for kernel in unbuilt_kernels()
-              if kernel not in families]
+    lines += [f"{kernel} (family, kernel not built): oracle -- no `{KERNEL_ORACLE}` declares its oracle arms"
+              for kernel in unbuilt_kernels()
+              if kernel not in families and not oracle_arms(ROOT / SOURCES / kernel / "BUILD.bazel")]
     return lines
 
 

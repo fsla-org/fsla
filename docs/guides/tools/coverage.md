@@ -13,7 +13,7 @@ refusal of the call), and, per OBLIGATION, how it is met:
 
 | obligation | met by |
 |---|---|
-| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- over the corners of every active descriptor of its op (a kernel's own test adds the owed descriptors that do not wait on it): the test module imports `corner_cells` from the op's corners' derivation (`tests/oracle/<op>_corners.py`) and calls it for the op (`corner_cells("prefill")`), the cells derived from the registry and never a hand list ([the rule](../../rules/kernels/testing.md)) |
+| `oracle` | a test grading the kernel against a reference per slot -- an fp64 oracle, or a bit-exact model of a discrete function (the liveness pass) -- through the kernel's `kernel_oracle`, whose carry arms draw every corner of fsla-devtools' `CORNERS` ([the rule](../../rules/kernels/testing.md)) |
 | `sanitizer` | the kernel's `:sanitize` next to it, `//csrc/fsla/src/<kernel>:sanitize`: a `kernel_sanitize` of its source package that states the tests to sanitize (`tests = [...]`, run by fsla-devtools' `device_sanitize`) |
 | `phases` | a phase ledger the kernel books, and the test or tool that reads it |
 | `manifest` | the kernel's CHECK, its package's `:check` (`//csrc/fsla/src/<package>:check`, a `kernel_checks` call in the same `BUILD.bazel`: [`docs/guides/ptxas-signatures.md`](../ptxas-signatures.md): the kernel a presence of its declarations, so a kernel its units do not carry fails it) |
@@ -46,7 +46,7 @@ kernel the source no longer defines, a pointer that resolves to nothing -- a del
 a `:sanitize` its package does not declare, a kernel's measurements that are not declared --, an `owed` entry of a
 `NEVER_OWED` obligation, a `stamps` pointer whose kernel's family declares no stamped arm's clock reads, and a kernel of a family that
 does which the declaration does not point at the tree's own library. `//:ratchet_coverage` gates them, so a new kernel fails the gate until it is declared and a
-pointer that breaks fails it. A pointer of an `oracle` obligation to a test that does not take its cells from the corners' derivation is a finding, for a kernel of an op (`OP_OF` in the lint: the prefill's four families, decode, the producer). A family of the source whose kernel is not built has no declaration; it is a backlog line of its own (printed by the inventory, `bazel run //tools/lint:coverage`) until its kernel lands declared.
+pointer that breaks fails it. A package whose `kernel_oracle` arms are carry cells that leave a draw of fsla-devtools' `CORNERS` out is a finding (the oracle's corners are cells of its arms, [the rule](../../rules/kernels/testing.md)). A family of the source whose kernel is not built has no declaration; it is a backlog line of its own (printed by the inventory, `bazel run //tools/lint:coverage`) until its kernel lands declared.
 
 OWED entries are the backlog: printed with their reasons and counted, never findings,
 because a new kernel necessarily lands owing (no sanitizer yet) and each owed line is a

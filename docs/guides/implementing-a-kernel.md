@@ -86,9 +86,8 @@ count and reason ([`rules/kernels/linting.md`](../rules/kernels/linting.md)); th
 ## 7. The oracle, the cells and the tests
 
 The kernel's oracle arms are its `kernel_oracle` in `csrc/fsla/src/<kernel>/BUILD.bazel`: each arm owed today, failing by the
-refusal, and live once the kernel serves its cell ([`guides/testing.md`](testing.md#oracle-arms)). Its oracle test calls the op at
-the corners of every active descriptor (`corner_cells("<op>")` of `tests/oracle/<op>_corners.py`,
-[`rules/kernels/testing.md`](../rules/kernels/testing.md)); its unit tests are in its directory's `tests/`
+refusal, and live once the kernel serves its cell ([`guides/testing.md`](testing.md#oracle-arms)). Its oracle arms
+include a cell of every corner draw ([`rules/kernels/testing.md`](../rules/kernels/testing.md)); its unit tests are in its directory's `tests/`
 ([`rules/testing/tiers.md`](../rules/testing/tiers.md)), its first device run under a kill timeout
 ([`rules/testing/first-run.md`](../rules/testing/first-run.md)), its sanitizer rows its `kernel_sanitize`
 ([`rules/testing/sanitizer.md`](../rules/testing/sanitizer.md)).
