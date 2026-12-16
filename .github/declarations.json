@@ -10,6 +10,7 @@
   ".gitignore",
   "bazel",
   "BUILD.bazel",
+  "CITATION.cff",
   "LICENSE",
   "MODULE.bazel",
   "MODULE.bazel.lock",
