@@ -188,13 +188,14 @@ INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 #: (1 + delta)` of their magnitudes, `delta = PREFILL_MAGNITUDE` each term's planes' share. Their quotient is off the
 #: oracle's `y` by at most `delta_G / (1 - delta_G)` of `A`, and the readout's last operations move that quotient `q` by at
 #: most `PREFILL_READOUT_ROUNDING` of `|q|`: eps in fp32 and `+ eps` (each under `2^-24` of the joint mass plus eps), the
-#: division (a reciprocal refined by one Newton step, within `2 2^-24`, and the product with the numerator), `5 2^-24` with
+#: division (the model's correctly rounded reciprocal and its product with the numerator, each within `2^-24`), `4 2^-24` with
 #: the second order under `2^-21`, then `y`'s bf16 rounding (`U_BF16`): `2^-8 + 2^-21`. As `|q| <= |y| + delta_G / (1 -
 #: delta_G) A`, a slot is off by at most `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G) A + PREFILL_READOUT_ROUNDING
 #: |y|`. The last term is the slot's own `|y|`, which `A` bounds by `(den + eps) / (2 den + eps)` of itself: half of `A` on
 #: a warm read (`den >> eps`), all of it on a COLD read (`den <~ eps`), so a slot is held at most `0.017888 A` warm and
-#: `0.019842 A` cold at `G = 1` (`0.017892 A` and `0.019846 A` at `G = 64`). The per-head readout's form (`w = r / (den r +
-#: eps)`, `y = num w`, `fsla.ops.readout.model`) is the `G = 1` case, operation for operation. A numerator error a call's entry
+#: `0.019842 A` cold at `G = 1` (`0.017892 A` and `0.019846 A` at `G = 64`). `fsla.ops.readout.model` computes it in this
+#: order: each term's `r_g num_g` and `r_g den_g` in fp32, the sums in increasing `g`, `+ eps` once, the reciprocal of the
+#: sum and `num` times it, `y` rounded once to bf16; `G = 1` is one term. A numerator error a call's entry
 #: declares (the cell's ``upstream_atol``, `U / (den + eps)`) passes through the same quotient and rounding, `(1 +
 #: PREFILL_READOUT_ROUNDING) / (1 - delta_G)` of it. Every sum and quotient is in fp32's normal
 #: range. The state the call hands back is the fold's sums alone, one bf16 rounding (the expansion) and the fold's fp32 sums:
@@ -261,8 +262,8 @@ CARRY_NUM = Rule("carry num", clauses=(), derive=_derive_carry)
 CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry)
 CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 
-#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, the kernel's arithmetic operation for operation, each fp32
-#: operation rounded once): every slot EQUAL, an allowance of zero.
+#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, each fp32 operation
+#: rounded once): every slot EQUAL, an allowance of zero.
 READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
 
 #: EVERY RULE, for the test that holds each to declaring its clauses and their measurement.

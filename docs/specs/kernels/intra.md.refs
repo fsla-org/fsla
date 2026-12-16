@@ -5,7 +5,8 @@
 {"pinned_at": "e744ba846387", "reviewed": true, "sha256": "6617b773911f3848", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "936739b517b03747", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "e744ba846387", "reviewed": true, "sha256": "43bbe82862ab91dc", "target": "docs/specs/kernels/carry.md#oracle-rule"}
-{"pinned_at": "e744ba846387", "reviewed": true, "sha256": "6974b9e2eb140dc4", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "1f06e81edfa1", "reviewed": true, "sha256": "0e9d3448e3ff2a0c", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "1f06e81edfa1", "reviewed": true, "sha256": "793359dcda1676be", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "4ff4606614bd2994", "target": "fsla/ops/intra.py::intra"}
 {"pinned_at": "07629f523c26", "reviewed": true, "sha256": "", "target": "fsla/ops/prefill.py"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "fsla/ops/readout.py"}

@@ -1,8 +1,8 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE READOUT'S PAIR (`fsla_devtools.compare.pair`): the kernel (`fsla.ops.readout.readout`) on a central carry cell's
-bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- the kernel's arithmetic operation for
-operation, each fp32 operation rounded once, ``y`` rounded once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
+bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- each fp32 operation rounded once, ``y`` rounded
+once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
 allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (one level's read
 scale zero, a zero term factor): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
 definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
