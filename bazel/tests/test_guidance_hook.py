@@ -107,6 +107,7 @@ def test_a_rule_whose_entry_has_no_triggers_names_no_source_text_for_it_and_is_n
         "unused_variable",
         "variable_unset",
         "wgmma_arrive_injected",
+        "scoreboard_shared",
         "expansion_float_division",
         "expansion_float_reciprocal",
         "expansion_float_sqrt",

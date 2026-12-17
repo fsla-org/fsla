@@ -1,6 +1,6 @@
 ---
 id: kernels/process
-rule: A kernel's first pass implements Blake's approved design and these rules, never a design pick of its own and never a form known to be slow; then it is hill-climbed with warpline to its floor.
+rule: A kernel's first pass implements Blake's approved design and these rules, never a design pick of its own and never a form known to be slow; then it is hill-climbed with warpline to its floor. A kernel's roles are first written as complete instruction-level programs, replayed on the CPU, lowered and compared against what the compiler emits, and reviewed, before the kernel is timed.
 applies-to:
   - "csrc/fsla/src/**"
 enforced-by: review: whether a choice is the design's is read against the kernel's spec
@@ -49,3 +49,28 @@ if its wrong the whole thing is going to be wrong".
 
 Blake (2026-12-12): "the DAG thing is more about hwo to think about kernels, the carry spec is its design in our overall view
 of how to make them properly".
+
+## The complete program first
+
+After the DAG and before any timing, each role of the kernel is written as a COMPLETE PROGRAM at the instruction
+level: every preparation step, loop transfer, partial tile, hand-off, address and wait, with its registers assigned.
+It is the kernel as it should execute, and it is held to the facts first: replayed on the CPU over real cells and
+synthetic edge cases until it matches the oracle's arithmetic at every step. It is then lowered to PTX and compiled,
+and the compiled listing is compared with it instruction by instruction; where they differ, the source or the
+lowering changes, not the target. The kernel's static check passes on the compiled code, a whole-CTA schedule of
+the programs states who waits on whom, and outside reviews of the programs and the compiled code run until a round
+finds little. Only then is the kernel timed on a card ([complete programs](../../guides/complete-programs.md)).
+
+### Good
+
+The carry's roles each have a complete program; the compiled listing differs from it by named, fixed causes
+(64-bit address formation, a value not provably warp-uniform, a guarded reduction ptxas lowers to a branch), each
+removed before the kernel is timed.
+
+### Bad
+
+A role written directly in CUDA, timed, and tuned against the card's clock, its compiled code never compared with
+an instruction-level target.
+
+Blake (2026-12-17): "the process of writing actual sass first and then compile with the loop is also generic but more
+involved"; on the draft of this section: "seems fine".
