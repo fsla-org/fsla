@@ -9,7 +9,7 @@ enforced-by: review: the source a number cites
 ---
 ## Good
 
-A step's floor from warpline's tensor fact; a component's measured cycles from its kernel's stored stamped run.
+A step's floor from warpline's tensor fact; a component's measured cycles from its kernel's stored run (its time, its counters or, where it has one, its stamped run).
 
 ## Bad
 

@@ -103,8 +103,8 @@ def test_an_owed_obligation_is_backlog_and_not_a_finding(monkeypatch):
     assert any("phases" in line for line in coverage.owed())
 
 
-def test_the_check_and_the_stamps_are_never_owed(monkeypatch, tmp_path):
-    """A kernel lands with its `:check` and its stamps: an `owed` entry of either is a finding, an exemption is not; its
+def test_the_check_is_never_owed(monkeypatch, tmp_path):
+    """A kernel lands with its `:check`: an `owed` entry of it is a finding, an exemption is not; its
     manifest is its own package's `:check`, a package that declares `kernel_checks`."""
     for obligation in coverage.NEVER_OWED:
         assert coverage._check("k", obligation, {"owed": "later"}, "at") != []
@@ -117,17 +117,16 @@ def test_the_check_and_the_stamps_are_never_owed(monkeypatch, tmp_path):
     assert coverage._check("k", "manifest", "//:static_manifest", "at") != []
 
 
-def test_a_kernels_stamps_are_its_familys_stamped_arms_declarations(monkeypatch):
+def test_the_stamped_run_is_optional_and_a_declared_one_is_a_pointer(monkeypatch):
+    assert "stamps" not in coverage.obligations() and coverage.optional_obligations() == ("stamps",)
+    assert not any("stamps" in f for f in coverage.findings())
+    assert coverage._check("k", "stamps", {"owed": "later"}, "at") != []
+    assert coverage._check("k", "stamps", {"exempt": "none"}, "at") != []
     monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("decode",))
     assert coverage._check("decode_step_kernel", "stamps", "//:library", "at", "decode") == []
     assert coverage._check("csrc_stamp_kernel", "stamps", "//:library", "at", "common") != []
     assert coverage._check("decode_step_kernel", "stamps", "//:library_distributed", "at", "decode") != []
-    #: a kernel of a family that declares a stamped arm is refused when the declaration does not point at the tree's own
-    #: library, and so is a pointer at it from a kernel whose family declares none
-    monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ("common",))
-    found = coverage.findings()
-    assert any("`csrc_stamp_kernel` is a kernel of common, whose declarations declare its stamped arm's stamps" in f
-               for f in found)
+    #: a pointer at the tree's own library from a kernel whose family declares no stamped arm is refused
     monkeypatch.setattr(coverage, "stamped_families", lambda sources=None: ())
     _declared(monkeypatch, "csrc_stamp_kernel", stamps="//:library")
     assert any("`csrc_stamp_kernel`'s stamps point at the tree's own library" in f for f in coverage.findings())
@@ -146,13 +145,6 @@ def test_the_stamped_families_are_those_whose_checks_allow_the_clocks_reads_on_a
         (tmp_path / family).mkdir()
         (tmp_path / family / "BUILD.bazel").write_text(text)
     assert coverage.stamped_families(tmp_path) == ("stamped",)
-
-
-def test_the_stamped_families_kernels_are_the_declarations_stamped_kernels():
-    declared = coverage.declarations()
-    pointed = {name for name, (entry, _) in declared.items() if entry["stamps"] == coverage.STAMPED_ARMS}
-    stamped = coverage.stamped_families()
-    assert pointed == {k.name for k in kernels.kernels() if k.family in stamped}
 
 
 def test_a_time_pointer_is_a_kernels_time_and_a_stored_pointer_its_records_label(monkeypatch, tmp_path):

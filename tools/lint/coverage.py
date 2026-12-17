@@ -21,9 +21,9 @@ reason), which this lint reads from the BUILD file by AST. The FINDINGS (the rat
   docs/rules/testing/first-run.md);
 - a package whose `kernel_oracle` arms are carry cells that leave a draw of fsla-devtools' `CORNERS` out
   (docs/rules/kernels/testing.md): the oracle's arms are central cells, so the corners are cells of its arms;
-- an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest and the stamps, which a kernel lands
-  with), a `stamps` pointer to a kernel whose family declares no stamped arm's clock reads, and one it does
-  that the declaration does not point at.
+- an `owed` entry of an obligation that admits none (`NEVER_OWED`: the static manifest, which a kernel lands with), and
+  a `stamps` declaration that is no pointer or points at a kernel whose family declares no stamped arm's clock reads (the
+  stamped run is optional, `OPTIONAL`: a kernel that has one may point at it, and none is required).
 
 OWED entries are the backlog, printed with their reasons and counted, never findings: a new kernel necessarily lands
 owing (no sanitizer, no stored run), and each owed line is a reviewed line
@@ -56,12 +56,24 @@ MACROS = ROOT / "bazel" / "measurements.bzl"
 CALL = "kernel_obligations"
 
 
-def obligations(path: Path = MACROS) -> tuple[str, ...]:
-    """The obligations a kernel meets: the parameters of `kernel_obligations` after the kernel's name, read by AST."""
+def _call_signature(path: Path) -> ast.arguments:
     for node in ast.parse(path.read_text()).body:
         if isinstance(node, ast.FunctionDef) and node.name == CALL:
-            return tuple(a.arg for a in node.args.args[1:])
+            return node.args
     raise SystemExit(f"coverage: {path.relative_to(ROOT)} defines no `{CALL}`")
+
+
+def obligations(path: Path = MACROS) -> tuple[str, ...]:
+    """The obligations a kernel meets: the parameters of `kernel_obligations` after the kernel's name that have no default,
+    read by AST."""
+    args = _call_signature(path)
+    return tuple(a.arg for a in args.args[1:len(args.args) - len(args.defaults)])
+
+
+def optional_obligations(path: Path = MACROS) -> tuple[str, ...]:
+    """The obligations a kernel MAY declare: the parameters of `kernel_obligations` that have a default (the stamped run)."""
+    args = _call_signature(path)
+    return tuple(a.arg for a in args.args[len(args.args) - len(args.defaults):])
 
 
 def declarations() -> dict[str, tuple[dict, str]]:
@@ -88,7 +100,7 @@ def test_node_exists(node: str) -> bool:
 
 #: THE OBLIGATIONS A KERNEL LANDS WITH: no `owed` entry, a pointer or an exemption with its reason (warpline's setup, Blake
 #: 2026-11-29: "each kernel, not just lab kernels, should have warpline setup")
-NEVER_OWED = ("manifest", "stamps")
+NEVER_OWED = ("manifest",)
 #: THE KERNEL'S CHECK and THE TREE'S OWN LIBRARY (BUILD.bazel), the pointers of `manifest` and `stamps`: a kernel's
 #: compiled code is judged by its package's `:check` (`kernel_checks`, bazel/checks.bzl), and its stamped arm -- its arm
 #: at a stamp level above none, which an internal descriptor reaches (docs/specs/measurement/stamps.md) -- is linked by
@@ -213,12 +225,11 @@ def findings() -> list[str]:
             continue
         for obligation in wanted:
             out += _check(name, obligation, entry.get(obligation), at, source[name].family)
-        out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation" for extra in sorted(set(entry) - set(wanted))]
-    pointed = {name for name, (entry, _) in declared.items() if entry.get("stamps") == STAMPED_ARMS}
-    stamped = stamped_families()
-    out += [f"{k.where()}: `{name}` is a kernel of {k.family}, whose declarations declare its stamped arm's stamps "
-            f"(`{CLOCK_RULE}`), that its `{CALL}` does not point at `{STAMPED_ARMS}`"
-            for name, k in sorted(source.items()) if k.family in stamped and name not in pointed]
+        for obligation in optional_obligations():
+            if obligation in entry:
+                out += _check(name, obligation, entry[obligation], at, source[name].family)
+        out += [f"{at}: `{name}` declares `{extra}`, which is not an obligation"
+                for extra in sorted(set(entry) - set(wanted) - set(optional_obligations()))]
     return out + corner_findings()
 
 
@@ -273,6 +284,9 @@ def _check(name: str, obligation: str, value, at: str, family: str = "") -> list
     resolves."""
     if value is None:
         return [f"{at}: `{name}` declares nothing for `{obligation}`"]
+    if obligation == "stamps" and isinstance(value, dict):
+        return [f"{at}: `{name}` declares its stamped run as {value!r}: it is optional, so a kernel without one "
+                f"leaves `stamps` out and one with it points at `{STAMPED_ARMS}`"]
     if isinstance(value, dict) and "owed" in value:
         why = stale_owed(name, obligation, family)
         if why:

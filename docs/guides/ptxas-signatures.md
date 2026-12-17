@@ -35,6 +35,7 @@ builds and `diff`; whether two builds hold the same code is their manifests' `co
 | global memory other than a staging copy in a loop of steps | `step_global` |
 | static instructions a step over a declared ceiling | `step_density` |
 | the toolkit's notices (a spill, a serialized step, ...) | the notice ledger's rows (`register_spill`, `mma_serialized`, ...) |
+| a 64-bit address formed in parts, a waterfall on a barrier reduction's result, uniform moves, a zero-fill with a computed size, a scoreboard shared by independent loads | the lowering figures (`address_unfused`, `uniform_waterfall`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`) |
 
 and the rules over loops and loads (`load_in_trip`, `load_behind_load`, `loop_convergence`, `loop_held`) and over steps
 (`step_work`, `step_port`, `step_rolled`, `step_serialized`, `accumulator_moved`, `wait_all_with_work`, `store_reload`,
@@ -76,6 +77,39 @@ unpredicated register copies (`MOV`, `IMAD.MOV`) and an unconditional back-edge.
 is not the fall-through; the copies are carried values it did not coalesce, moved on the back path only, and the shape
 costs one issued branch a trip. Other work between the exit and the back-edge, a predicated copy, a branch back into the
 loop or a conditional back-edge still counts.
+
+## Lowering figures
+
+Five rules count what ptxas emits for a PTX form it cannot lower better. Each is a figure: a count a region (the innermost
+loop that holds the sites, or the code outside every loop) with a note naming the cause and the fix, refused only above a bound
+a declaration states, never undeclared. A guarded `red.global` that ptxas branches around is counted by `branch_around_access`
+in the same way.
+
+- `address_unfused`: a 64-bit address formed in parts (`IMAD.WIDE` into a carry add, `LEA` with `LEA.HI.X`). `mad.wide.u32` is
+  not fused with its addend, and a pointer packed from two 32-bit halves at its use is no register pair. Keep each 64-bit
+  quantity in one `.reg .b64` and form an address as `mul.wide.u32` then `add.s64`: one `IMAD.WIDE.U32` with the base as its
+  addend.
+- `uniform_waterfall`: a loop closed by `BRA.U.ANY` (its `R2UR` takes one distinct value of a per-thread register at a time),
+  or a convergence region whose branch is taken on a barrier reduction's result or a register several definitions reach. The
+  reduction's result is the same for every thread but ptxas does not take it as uniform, and one PTX register reused for a
+  per-lane value and a uniform one has mixed definitions. Pass the result through `vote.sync.any.pred` before a branch or a
+  loop-carried value reads it, and give each value its own PTX register.
+- `uniform_moves`: the `UMOV`s an innermost loop executes a trip, from many uniform tuples live at once (descriptor pairs and
+  disable-mask quads held across a burst of `tcgen05.mma`) or a predicated command whose operand pair is rebuilt under its own
+  predicate. Hold fewer values and form a descriptor at its use, keep a mask quad the loop reads unchanged in one opaque vector
+  (`ld.shared.v4.b32`), and issue a burst's commands under one guard where their predicates allow.
+- `copy_zero_fill`: an `LDGSTS` with a per-thread source size and the size's arithmetic under the copy's guard. Under a guard
+  the size register keeps its old value where the guard is false, so it is no select of two constants. Select the size
+  unguarded (`selp.u32 n, 16, 0, p`) and guard the copy alone.
+- `scoreboard_shared`: a reader in a loop that waits on a scoreboard barrier for loads it does not read, issued after its own.
+  ptxas has six barriers and gives two load groups one when more are in flight. Order the loads and their readers so the waits
+  split, or carry the prefetch on `cp.async` or a tensor-map copy that an mbarrier tracks, which takes no warp scoreboard.
+- `branch_around_access`: a guarded `red.global` is branched around (`BSSY`, a forward `BRA`, `REDG`, `BSYNC`). Make the
+  reduction unguarded: a dead lane's address aliased to a row the warp already adds to and its value an exact zero, with the data
+  checked that the zero add changes nothing.
+
+A figure does not say whether its site is hot, whether a value is uniform by design, whether a zero-filled copy's size is truly
+partial, or what a scoreboard wait costs; the profile prices those, and a figure becomes a refusal once its cost is priced.
 
 ## Declarations, beside the kernels
 

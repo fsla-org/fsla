@@ -1,8 +1,8 @@
 # Building a kernel with warpline
 
 <a id="in-the-kernel"></a>A kernel's component is built in the kernel, in the form it will live in, and the kernel reports what it measures itself.
-The loop is the same for every kernel: STAMP it, CHECK it statically, COUNT it from its SASS, and read its DEVICE RUNS against
-its floor, then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
+The loop is the same for every kernel: CHECK it statically, COUNT it from its SASS, and read its DEVICE RUNS against
+its floor (and STAMP it, optionally, when a question needs real wait durations on the card), then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
 the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its implementation
 spec's irreducible work and the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.md) and
 [`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
@@ -17,7 +17,9 @@ kernel's instruction stream ([floors](floors.md)): what its launch executed at t
 run is from its own instructions, not how little a form could execute; the irreducible work its implementation spec states
 says that.
 
-## 1. Stamp, at a stamp level
+## 1. Stamp, at a stamp level (optional)
+
+A stamped run is optional, never required of a kernel ([`rules/kernels/measurement.md`](../rules/kernels/measurement.md)): a kernel is measured by its time, its counters and warpline's floor of its own instruction stream, and takes a stamp level when a question needs real wait durations on the card. warpline maintains the stamps either way.
 
 A kernel takes its STAMP LEVEL as a template argument, a field of its arm key ([`stamps.md`](../specs/measurement/stamps.md)):
 warpline's stamps are compiled into its arms above none and to nothing in its arm at none, one source. The level is the
