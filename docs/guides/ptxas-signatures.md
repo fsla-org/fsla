@@ -35,7 +35,7 @@ builds and `diff`; whether two builds hold the same code is their manifests' `co
 | global memory other than a staging copy in a loop of steps | `step_global` |
 | static instructions a step over a declared ceiling | `step_density` |
 | the toolkit's notices (a spill, a serialized step, ...) | the notice ledger's rows (`register_spill`, `mma_serialized`, ...) |
-| a 64-bit address formed in parts, a waterfall on a barrier reduction's result, uniform moves, a zero-fill with a computed size, a scoreboard shared by independent loads | the lowering figures (`address_unfused`, `uniform_waterfall`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`) |
+| a 64-bit address formed in parts, a waterfall on a barrier reduction's result, uniform moves, a zero-fill with a computed size, a scoreboard shared by independent loads, a load rewriting an outstanding load's register, a test formed at its branch, a tensor-memory load waiting for an earlier group | the lowering figures (`address_unfused`, `uniform_waterfall`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`, `tmem_load_waits`) |
 
 and the rules over loops and loads (`load_in_trip`, `load_behind_load`, `loop_convergence`, `loop_held`) and over steps
 (`step_work`, `step_port`, `step_rolled`, `step_serialized`, `accumulator_moved`, `wait_all_with_work`, `store_reload`,
@@ -80,7 +80,7 @@ loop or a conditional back-edge still counts.
 
 ## Lowering figures
 
-Five rules count what ptxas emits for a PTX form it cannot lower better. Each is a figure: a count a region (the innermost
+Eight rules count what ptxas emits for a PTX form it cannot lower better. Each is a figure: a count a region (the innermost
 loop that holds the sites, or the code outside every loop) with a note naming the cause and the fix, refused only above a bound
 a declaration states, never undeclared. A guarded `red.global` that ptxas branches around is counted by `branch_around_access`
 in the same way.
@@ -101,9 +101,31 @@ in the same way.
 - `copy_zero_fill`: an `LDGSTS` with a per-thread source size and the size's arithmetic under the copy's guard. Under a guard
   the size register keeps its old value where the guard is false, so it is no select of two constants. Select the size
   unguarded (`selp.u32 n, 16, 0, p`) and guard the copy alone.
-- `scoreboard_shared`: a reader in a loop that waits on a scoreboard barrier for loads it does not read, issued after its own.
-  ptxas has six barriers and gives two load groups one when more are in flight. Order the loads and their readers so the waits
-  split, or carry the prefetch on `cp.async` or a tensor-map copy that an mbarrier tracks, which takes no warp scoreboard.
+- `scoreboard_shared`: a reader in a loop that waits on a scoreboard barrier for loads it does not read, issued after its own, or
+  the first wait of a trip draining the loads of the trip before (the loop's head drain). ptxas assigns the barriers by the loop
+  body's block structure. In a loop of one basic block it gives two load groups two barriers and lets one stay in flight across
+  the back edge; once the body has internal control flow (a branch around a reader, an mbarrier's try-wait spin loop) it puts
+  every load read in another block on one barrier and drains it at the loop's head, and register names, load order and the
+  number in flight do not split it. With more groups in flight than it keeps apart, it gives two groups one barrier in a single
+  block too. Carry the prefetch on `cp.async` (its copy group's wait, `cp.async.wait_group N`, lowers to `DEPBAR.LE SB0`, the one
+  partial wait) or a tensor-map copy that an mbarrier tracks, which takes no warp scoreboard; else make the loop body one basic
+  block, or form a bank's first reader before the next bank's loads are issued.
+- `load_write_after_write`: a load whose destination is the destination of an earlier load still in flight, so it waits on that
+  load's scoreboard barrier before it issues. The usual cause is a load predicated off on the path that leaves a loop
+  (`@!%last ld.global`, on the exit trip, with no reader after it) into a register a load after the loop writes again: the
+  assembler cannot know the predicated load issued nothing. Give each load its own PTX register, one no load in flight writes,
+  and branch out before a load that only a trip which reads it needs, so it is issued on that trip alone.
+- `test_branch_stall`: a conditional branch in a loop whose test is formed by the instruction just before it, which stalls the
+  test's full latency (nine cycles for a uniform test, thirteen for a per-lane test or a vote) with nothing else to issue. A predicate register reused
+  for several tests also keeps the assembler from making a later test uniform. Form each test a block early, among earlier work,
+  in a predicate register of its own (`setp.ne.u32 %p0, ..; setp.eq.u32 %p1, ..;` before the first branch), so each branch issues
+  on a value already made (a stall of one or two cycles). A barrier probe's vote has no earlier value: probe earlier, or pair the probe with an
+  earlier one.
+- `tmem_load_waits`: a `tcgen05.ld` that waits for an earlier `tcgen05.ld` group, the `tcgen05.wait::ld` between two groups one
+  wait could serve. The wait is no instruction: the assembler marks a group's last load with a scoreboard barrier and hangs the
+  wait on the next group's first load, even where it renames that group's registers. Issue the groups one wait serves together,
+  each into registers of its own, then one `tcgen05.wait::ld.sync.aligned` before their first reader; never wait between groups
+  to reuse their registers.
 - `branch_around_access`: a guarded `red.global` is branched around (`BSSY`, a forward `BRA`, `REDG`, `BSYNC`). Make the
   reduction unguarded: a dead lane's address aliased to a row the warp already adds to and its value an exact zero, with the data
   checked that the zero add changes nothing.

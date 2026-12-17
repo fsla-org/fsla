@@ -35,6 +35,8 @@ SAMPLES = {
     "mma_serialized": "asm volatile(\"setmaxnreg.inc.sync.aligned.u32 232;\");",
     "wait_injected": "wg_commit();",
     "shared_wavefronts_excess": "__shared__ float tile[64][65];",
+    "load_write_after_write": "asm volatile(\"@!%last ld.global.v4.u32 {%0,%1,%2,%3}, [%4];\" : : );",
+    "tmem_load_waits": "asm volatile(\"tcgen05.wait::ld.sync.aligned;\");",
 }
 
 
@@ -108,6 +110,7 @@ def test_a_rule_whose_entry_has_no_triggers_names_no_source_text_for_it_and_is_n
         "variable_unset",
         "wgmma_arrive_injected",
         "scoreboard_shared",
+        "test_branch_stall",
         "expansion_float_division",
         "expansion_float_reciprocal",
         "expansion_float_sqrt",
