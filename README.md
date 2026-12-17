@@ -33,7 +33,7 @@ is stays one fp64 oracle (`fsla.naive_fsla`) that every implementation is held t
 | Arms come from the descriptors through each family's matcher; adding an arm is adding a descriptor, and a descriptor no arm covers fails the build | [`docs/specs/interface/descriptors.md`](docs/specs/interface/descriptors.md) | `arms_gen`, which evaluates each matcher over the contract |
 | One arm is one translation unit, generated from the arm list | [`docs/rules/build/one-arm-per-unit.md`](docs/rules/build/one-arm-per-unit.md) | `//csrc/fsla:ast_grep` and `//:lint_standards` |
 | A call outside the contract, or one a kernel does not serve, is refused by name before any launch | [`docs/specs/interface/descriptors.md`](docs/specs/interface/descriptors.md), [`docs/rules/interface/seam-refuses.md`](docs/rules/interface/seam-refuses.md) | the call's descriptor, built and checked before the launch; the refusal is `fsla.ops._ext.KernelNotBuilt` |
-| Every kernel holds every obligation (oracle test, sanitizer, stamped run, `:check`, floor, timing entry) or says why not | [`docs/rules/kernels/checklist.md`](docs/rules/kernels/checklist.md) | `//:ratchet_coverage`, reading each kernel's `kernel_obligations` |
+| Every kernel holds every obligation (oracle test, sanitizer, `:check`, floor, timing entry) or says why not | [`docs/rules/kernels/checklist.md`](docs/rules/kernels/checklist.md) | `//:ratchet_coverage`, reading each kernel's `kernel_obligations` |
 
 **Adding a family** changes only the new family's files and the declarations that name it; no other family's files move
 ([`docs/specs/kernels/families.md`](docs/specs/kernels/families.md#adding-a-family),
@@ -180,7 +180,7 @@ starts from [the rules](docs/rules/kernels/process.md) and warpline's hardware f
 | Repository | What lives there |
 |---|---|
 | [`fsla-devtools`](https://github.com/fsla-org/fsla-devtools) | the tools every FSLA repository shares: the build system front door, the central cells, the timing system |
-| [`warpline`](https://github.com/fsla-org/warpline) | the SASS checker, the stamped run's recorder and readers, the stamp header the library's stamped variant includes, and the hardware facts |
+| [`warpline`](https://github.com/fsla-org/warpline) | the SASS checker, the stamped run's recorder and readers (an optional run), the stamp header the library's stamped variant includes, and the hardware facts |
 | [`fsla-bench`](https://github.com/fsla-org/fsla-bench) | the benchmarks and the measurement suite |
 | [`fsla-results`](https://github.com/fsla-org/fsla-results) | the measurement records every reported number is read from |
 | [`chromatic-recall`](https://github.com/Blakexx/chromatic-recall) | recall tasks whose difficulty is a certified number (the chromatic number of the contract's conflict graph); the research harness for what a state of a given size can recall |

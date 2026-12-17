@@ -18,7 +18,7 @@ warp).
 The kernel is composed from STUB components before any is implemented: each stub has the real signature, the real
 shared-memory tenants and edges, and does the cheapest thing that keeps the composition correct in shape (a zero fold, a
 pass-through head), so the final form and its phase structure compile before the first real component lands. Components
-are then implemented one at a time into the skeleton, each read in the kernel's stamped run against its floor before the
+are then implemented one at a time into the skeleton, each read against its floor in its region of the kernel's instruction stream (its stamped run too, where the kernel has one) before the
 next begins; a cross-phase lever (an overlap, a reorder around a barrier, a parallel form) is taken only after every
 phase it composes is at its floor, sparse and dense.
 

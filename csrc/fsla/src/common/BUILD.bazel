@@ -56,7 +56,6 @@ kernel_obligations(
     sanitizer = {"exempt": "one thread writes one constant"},
     phases = {"exempt": "a freshness stamp, not a workload"},
     manifest = "//csrc/fsla/src/common:check",
-    stamps = {"exempt": "a freshness or footprint stamp: one thread writes one constant, no time to mark"},
     time = {"exempt": "a constant-size stamp read: one tiny launch, no stream to bound"},
     stored = {"exempt": "a constant-size stamp read: one tiny launch, no stream to bound"},
     floor = {"exempt": "a constant-size stamp read: one tiny launch, no stream to bound"},

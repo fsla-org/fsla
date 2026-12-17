@@ -12,7 +12,7 @@ A stub has the real signature, shared-memory tenants and edges and does the chea
 
 ## Good
 
-The skeleton compiles with every real signature, tenant and edge; one component lands, at its floor in the stamped run, then the next.
+The skeleton compiles with every real signature, tenant and edge; one component lands, at its floor in its region of the instruction stream, then the next.
 
 ## Bad
 
