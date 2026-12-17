@@ -23,7 +23,7 @@ through their reductions into the planes.
 | CTA warps | Owned work |
 | --- | --- |
 | 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. |
-| 8–11 | Four drain warps, one a lane quarter, stage a finished read block's sums and reduce them into the planes. |
+| 8–11 | Four drain warps, one a lane quarter, load a finished read block's sums and reduce them into the planes. |
 | 12 | One issuing lane orders every tensor step of the CTA and commits each group. |
 | 13–15 | Three supply lanes copy the read block's coefficients, each write tile's coefficients and its values into shared memory. |
 
@@ -40,18 +40,19 @@ terms, and within a term the levels two at a time.
    commits the two as one group. A level's steps all accumulate into its tile. Different levels never share a tile: a
    pair's weight is the product of its levels' scores.
 3. **Merge.** The scale warps load the group's two score tiles into registers as soon as its commit lands, which frees the
-   tiles for the next group. They multiply the two levels' scores as an exact 64-bit integer and convert the product to
-   FP32 once. At depth three or four the two groups' products multiply in FP32, the first carried in registers. They then
+   tiles for the next group. They convert each level's score to FP32, which is exact, and multiply the two. At depth
+   three or four the two groups' products multiply in FP32, the first carried in registers. They then
    multiply by the write token's prepared factor and the read token's prepared product for the term, and clear every entry
    whose write token is later than its read token.
 4. **Sum the terms.** The G terms' scaled weights of a tile pair add in FP32 in registers. The sum rounds once to BF16 and
    is stored to tensor memory.
 5. **Contract.** The issuer steps the weights against the write tile's values and a tile of ones, into the read block's
    accumulator. All terms and all write tiles of the read block add into that one accumulator.
-6. **Drain.** After the read block's last tile pair the drain warps move its sums a lane quarter at a time to a staging
-   tile in shared memory and issue bulk reductions into the planes, which are head-major, so a read block's rows are one
-   contiguous range. The CTA's other read block accumulates into the second buffer meanwhile, so the first drain is
-   hidden behind it. The last drain is the CTA's tail, and the scale warps, idle by then, join it.
+6. **Drain.** After the read block's last tile pair the drain warps load its sums a lane quarter at a time to registers
+   and reduce them into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's
+   row and a read block's masses are each contiguous. The CTA's other read block accumulates into the second buffer
+   meanwhile, so the first drain is hidden behind it. The last drain is the CTA's tail, and the scale warps, idle by
+   then, join it.
 
 ### Tensor steps
 
@@ -75,7 +76,7 @@ same score tiles.
 - Issuer to scale warps: a Gram group's commit. The scale warps release the score tiles once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator buffer after
-  its last load and the staging tile after its reduction completes.
+  its last load.
 
 Gram groups run a tile pair ahead of the value steps: the issuer never waits on the scale warps for work it just issued,
 and the scale warps' work for one tile pair overlaps the next pair's Grams and the previous pair's value steps.
@@ -92,7 +93,7 @@ One allocation of 512 columns, 128 lanes, at every arm.
 
 ### Shared memory
 
-The values' two stages, the ones tile, the zeroed block, the staging tile and the barriers are fixed tiles of the arm. The
+The values' two stages, the ones tile, the zeroed block and the barriers are fixed tiles of the arm. The
 coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's coefficients for a
 group of terms, then the write stages. The launch function sizes it from the call:
 
@@ -110,9 +111,9 @@ A single term always fits at step 2, so every call of the contract fits. No path
 - Tensor memory of 128 lanes and 512 columns, its loads and stores a warp's lane quarter.
 - tcgen05 single-CTA steps: integer u8 with s32 sums at K = 32 from two shared operands, and BF16 with FP32 sums at K = 16
   from an operand in tensor memory; commit groups arriving on barriers.
-- Bulk copies from global to shared memory, tensor-map tile copies with a 128-byte swizzle, and the bulk reduction from
-  shared to global memory with an FP32 add.
-- A 32-by-32 to 64-bit integer multiply and a 64-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
+- Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
+- Four-wide FP32 reductions from registers into global memory.
+- A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
 - Per-warpgroup register reallocation, transaction barriers and programmatic dependent launch.
 
 A card whose integer tensor rate is cut replaces the staging, the Gram and the conversion alone
@@ -158,16 +159,15 @@ Blake (2026-12-17): "read and write coefficnets I meant both go into smem direct
 Blake (2026-12-17): "int mma is int tcgen05 that accumaultes into tmem, unless there is some complexity there".
 
 Blake (2026-12-17): "Then I think you need to apply the scales. Then you execute tcgen05 against shared value plane of that toke
-tile, accumaulting into shared double buffered tmem accumaultor. When token tile is done you drain into smem and issue bulk
-reduction."
+tile, accumaulting into shared double buffered tmem accumaultor."
 
 Blake (2026-12-17), on the planes: "Should we just flip it so it's batch head token channel"; "Codex is fine to switch layout
 for y".
 
 Blake (2026-12-17): "We know integer is 2x. On b300 though it's much slower."
 
-Blake (2026-12-17), on two levels multiplied as a 64-bit integer and converted once: "Anyway sounds fine"; on amending the
-contract's wording for it: "7 ok".
+Blake (2026-12-17), on each level's score converted to FP32 on its own and the drain by four-wide reductions from
+registers: "12 ok".
 
 Blake (2026-12-17), on four CTAs a window, each a read block k and its mirror: "3 ok"; on the depth, the widths and G at run
 time: "6 ok".
