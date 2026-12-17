@@ -80,8 +80,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   } else {
     ops::registers_up<160>();
     if (warp == kIssuer) {
-      Issue<Bt, Levels, Share>::open(args, edges.tensor_base)
-          .run(edges, slots, windows, writers, lane == 0);
+      Issue<Bt, Levels, Share>::open(args, edges.tensor_base, lane)
+          .run(edges, slots, windows, writers, ops::elect_issuer());
     } else {
       //: @region readout
       const unsigned worker = warp < kGroupWarps ? warp : warp - (2 * kGroupWarps + 1);

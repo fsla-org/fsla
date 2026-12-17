@@ -157,7 +157,7 @@ the groups acquiring them. The four groups use 128 × (160 + 80 + 112 + 160) = 6
 | 0–3 and 13–15 | 160 | One mask ahead, two strips of token and coefficient data, up to 36 FP32 outputs, image fragments |
 | 4–7 | 80 | Two mask words per level for the next group, residual words, list sizes and value addresses |
 | 8–11 | 112 | Two fold packets, coordinate table, phase and header cursors. Publication reuses the registers for up to five octets |
-| 12 | 160 | Two value descriptor bases, four stripe tags, A and header phases. Shares a grant with three readers |
+| 12 | 160 | Two value descriptor bases, four row masks, four stripe tags, A and header phases. Shares a grant with three readers |
 
 The upper bound for one reader's two K16 panels is four matrix words, four scalar bytes per
 non-matrix level in separate registers, two token indices and two factors per strip, plus control.
@@ -233,9 +233,15 @@ Multiplication by 2^127 gives byte / 64 exactly. The final packed product rounds
 factor fits whenever the largest coefficient does, since a nonzero row reaches byte 255.
 Store one or two K16 stripes in TMEM. For M128, two consecutive packets populate one stage,
 so acquire on the first and signal on the second. For M64 each packet owns a separate stage.
-Even empty ranks advance the phase. One lane of the issuer submits each enabled MMA after both
-the A and B barriers. Commit completion separately for the A stage, the final use of the header
-and the final state update of the window.
+Even empty ranks advance the phase.
+
+The issuer warp elects one lane for the whole call. At entry, lanes 0–15 each form one word of
+the four row masks and broadcast them to the warp. The issuer uses the producers' stream order
+and header phases. Its independent A counter needs only the stage index and generation parity,
+so unsigned wrap preserves both. Each tile's first rank supplies the count, with the other ranks'
+counts masked to zero. After the A and B barriers the elected lane issues the first K16 step
+for a nonempty list and the second for more than 16 tokens. Commit completion separately for
+the A stage, the final use of the header and the final state update of the window.
 
 ### Register readout
 

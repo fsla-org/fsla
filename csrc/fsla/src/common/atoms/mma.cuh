@@ -34,15 +34,19 @@ struct TensorInstruction {
   }
 };
 
+//: Only the elected lane issues a step, and only if the list reaches its first K position.
+template <unsigned Offset>
 __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, MatrixDescriptor b,
                                            TensorInstruction instruction, uint4 disable, bool add,
-                                           bool enable = true) {
+                                           bool issuer, unsigned count) {
   asm volatile(
-      "{ .reg .pred p, active; setp.ne.u32 p, %8, 0; setp.ne.u32 active, %9, 0; "
+      "{ .reg .pred p, selected, active; setp.ne.u32 p, %8, 0; setp.ne.u32 selected, %9, 0; "
+      "setp.gt.and.u32 active, %10, %11, selected; "
       "@active tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, {%4,%5,%6,%7}, p; }"
       :
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
-        "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(enable))
+        "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(issuer)), "r"(count),
+        "n"(Offset)
       : "memory");
 }
 

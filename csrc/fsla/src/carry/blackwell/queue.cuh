@@ -41,6 +41,8 @@ struct Destination {
 
 //: A 64-aligned destination leaves six low bits for the slot and stream.
 struct Stripe {
+  //: FIXED by bits 16–21 of the packed stripe tag, holding counts from zero through 32.
+  static constexpr unsigned kCountMask = 63u;
   unsigned row, start, count;
   bool last, more;
   unsigned stream;
@@ -50,8 +52,13 @@ struct Stripe {
            | (static_cast<unsigned>(last) << 31);
   }
 
-  __host__ __device__ static constexpr Stripe unpack(unsigned word) {
-    return {word & 960,     word & 15, (word >> 16) & 63, bool(word >> 31), bool(word & (1u << 30)),
+  __host__ __device__ static constexpr Stripe unpack(unsigned word,
+                                                     unsigned count_mask = kCountMask) {
+    return {word & 960,
+            word & 15,
+            (word >> 16) & count_mask,
+            bool(word >> 31),
+            bool(word & (1u << 30)),
             (word >> 4) & 1};
   }
 };

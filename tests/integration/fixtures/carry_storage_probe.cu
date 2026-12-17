@@ -200,40 +200,39 @@ bool operand_descriptors() {
   return true;
 }
 
-unsigned mask_word(uint4 mask, unsigned rank) {
-  const unsigned words[]{mask.x, mask.y, mask.z, mask.w};
-  return words[rank];
-}
-
 bool tensor_steps() {
-  bw::InputCursor head{128, 128 + 2 * sizeof(fsla::plan::CarrySlot), 0};
-  bw::OperandCursor operand{};
   for (unsigned i = 0; i < 4096; ++i) {
-    if (head.address != 128 + (i % 2) * sizeof(fsla::plan::CarrySlot)
-        || head.phase != (i / 2) % 2)
+    const unsigned sequence = i - 2048u;
+    const bw::Header head{sequence};
+    const bw::FoldStage operand{sequence};
+    if (head.index() != static_cast<int>(i % 2) || head.phase() != (i / 2) % 2) return false;
+    if (bw::Tensor<64>::operand(operand.index() * bw::kBurst) != static_cast<int>((i % 4) * 16)
+        || operand.phase() != (i / 4) % 2)
       return false;
-    if (operand.column() != (i % 4) * 16 || operand.phase != (i / 4) % 2) return false;
-    head.advance();
-    operand.advance();
   }
   if (!operand_descriptors<32>() || !operand_descriptors<64>()) return false;
   for (unsigned first = 0; first < 4; ++first)
     for (unsigned units = 1; units <= 4 - first; ++units) {
-      const auto mask = bw::StripeMask::ranks(first, units);
       for (unsigned rank = 0; rank < 4; ++rank) {
         const bool off = rank < first || rank >= first + units;
-        if (mask_word(mask, rank) != (off ? ~0u : 0u)) return false;
+        if (bw::StripeMask::word(first, units, rank) != (off ? ~0u : 0u)) return false;
       }
     }
   for (unsigned span = 16; span <= 1024; span *= 2) {
+    for (unsigned stripe = 0; stripe < 64; stripe += 16) {
+      for (unsigned count = 0; count <= 32; ++count) {
+        const bw::Stripe tag{960, 15, count, true, true, 1};
+        const auto part = bw::StripeMask::leader(tag.pack(), stripe, span);
+        if (part.count != (stripe % span ? 0u : count) || part.start != tag.start) return false;
+      }
+    }
     for (unsigned row = 0; row < 1024; row += span) {
-      const auto d = bw::StripeMask::ranks(row / 16 % 4, span / 16);
       const unsigned m = span >= 128 ? 128 : 64;
       for (unsigned r = 0; r < m; ++r) {
         const unsigned first = row / m * m;
         const auto lane = bw::Tensor<64>::lane((first + r) % 128);
         const bool disabled = first + r < row || first + r >= row + span;
-        if (mask_word(d, lane / 32) != (disabled ? ~0u : 0u)) return false;
+        if (bw::StripeMask::word(row / 16 % 4, span / 16, lane / 32) != (disabled ? ~0u : 0u)) return false;
       }
     }
   }
