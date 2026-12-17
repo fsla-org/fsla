@@ -181,7 +181,8 @@ Blake (2026-12-17), on the sixteen warps and their roles: "1 ok".
 
 Blake (2026-12-17), on fitting shared memory: "we are able to gracefully scale down the digits per tile chunk while still
 compiting whole tiles via tensor step accumulation right"; on the order (all terms resident, smaller write stages, then term
-groups): "Fitting is fine".
+groups): "Fitting is fine"; "it's fine to keep read resident to use smem fully. You are just applying our scaling rules. When we
+have resources we use them, when we don't we scale down and use others, here being traffic".
 
 Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided loads".
 
