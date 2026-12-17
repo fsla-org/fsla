@@ -417,7 +417,6 @@ cpu_test(
     name = "test_sass_gate",
     data = [
         "//:pyproject.toml",
-        "//bazel:checker_guidance.json",
         "//bazel:arm_emit.py",
         "//bazel:kernel_declarations.py",
         "//tests:conftest.py",

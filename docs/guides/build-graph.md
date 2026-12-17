@@ -214,7 +214,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   arms (`<FAMILY>_KERNEL` in its `arms.bzl`, the arm's demangled name with `@field@` for its template arguments: `arm_family`
   generates each arm's exact pattern for each built arm and architecture) or `allow(..., kernel = ...)` over a hand unit's kernel,
   and `bound(...)` on a figure. The kernel's check writes them, with each arm and each kernel its sources define as a presence,
-  fsla's notes and strict on, as its declarations file (`bazel/kernel_declarations.py`, `check.txt.declarations.json`), which its
+  strict on, as its declarations file (`bazel/kernel_declarations.py`, `check.txt.declarations.json`), which its
   comparison reads with its units' ptxas reports and the checker's notice ledger: [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md).
 - THE LIBRARY'S SASS AS TEXT: `bazel build //:listing --output_groups=+sass` (warpline's `warpline_listing`: `listing.sass`, and the
   line listing `listing.lines`).

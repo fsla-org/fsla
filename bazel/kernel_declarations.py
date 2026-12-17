@@ -12,11 +12,10 @@ makes the one judgment:
   carry exactly its declared arms;
 - each kernel the sources define as a presence (`at_least: 1`, `tools/kernels.py`): a check that cannot see a kernel
   has not checked it;
-- fsla's guidance a rule as the notes (`bazel/checker_guidance.json`), printed after a refusal's fix;
 - `strict`: an allowance a count no function it names has is refused, so the declarations say only what is so.
 
     kernel_declarations.py --archs 90a [--rows R --family F --kernel PATTERN --spellings JSON]
-        [--allow JSON]... [--bound JSON]... [--source FILE]... --rules bazel/checker_guidance.json --out FILE
+        [--allow JSON]... [--bound JSON]... [--source FILE]... --out FILE
 
 Docs: docs/guides/ptxas-signatures.md.
 """
@@ -56,10 +55,10 @@ def arms_of(family: dict, archs: list[str]) -> list[dict]:
             for arch in archs for i, row in enumerate(family["rows"])]
 
 
-def declarations(stated: list[dict], arms: list[dict], sources: list[tuple[str, str]], rules: dict, archs: list[str]) -> dict:
+def declarations(stated: list[dict], arms: list[dict], sources: list[tuple[str, str]], archs: list[str]) -> dict:
     """The kernel's declarations file: each stated entry (an allowance or a bound) over the hand kernel it names, or
     over the arms (`arms_of`) on the architecture it attaches to whose fields `where` selects; each arm and each source
-    kernel (`(name, where)`) a presence; the notes; strict. A stated entry comes first, so it is the one that applies."""
+    kernel (`(name, where)`) a presence; strict. A stated entry comes first, so it is the one that applies."""
     entries = [_check(d, d["kernel"]) for d in stated
                if d.get("kernel") and (d["arch"] is None or d["arch"].removeprefix("sm_") in archs)]
     for arm in arms:
@@ -76,8 +75,7 @@ def declarations(stated: list[dict], arms: list[dict], sources: list[tuple[str, 
                  "reason": f"{where}: `{name}`, a kernel the source defines: a check that cannot see a kernel has not "
                            "checked it"}
                 for name, where in sources]
-    notes = {rule: entry["guidance"] for rule, entry in rules["checker"].items()}
-    return {"declarations": entries + present, "notes": notes, "strict": True}
+    return {"declarations": entries + present, "strict": True}
 
 
 def main() -> int:
@@ -90,8 +88,6 @@ def main() -> int:
     ap.add_argument("--allow", action="append", default=[], help="an allowance (`allow`), JSON")
     ap.add_argument("--bound", action="append", default=[], help="a bound (`bound`), JSON")
     ap.add_argument("--source", action="append", default=[], type=Path, help="a source of the kernel's")
-    ap.add_argument("--rules", type=Path, required=True,
-                    help="bazel/checker_guidance.json: its entries' guidance are the notes")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     archs = [x for x in a.archs.split(",") if x]
@@ -102,7 +98,7 @@ def main() -> int:
                        archs)
     sources = [(name, f"{path}:{line}") for path in a.source if path.suffix in (".cu", ".cuh")
                for name, line, _ in kernels.parse(path.read_text())]
-    out = declarations([json.loads(d) for d in a.allow + a.bound], arms, sources, json.loads(a.rules.read_text()), archs)
+    out = declarations([json.loads(d) for d in a.allow + a.bound], arms, sources, archs)
     a.out.write_text(json.dumps(out, indent=1) + "\n")
     return 0
 

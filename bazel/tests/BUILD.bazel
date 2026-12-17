@@ -55,16 +55,6 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_guidance_hook",
-    data = [
-        "//:pyproject.toml",
-        "//bazel:checker_guidance.json",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
     name = "test_verdicts",
     data = [
         "//:pyproject.toml",
