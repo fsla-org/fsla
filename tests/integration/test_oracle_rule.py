@@ -263,7 +263,9 @@ def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_s
     sign = torch.where(y >= 0, 1.0, -1.0).repeat_interleave(read_terms, dim=2)
     up = num + sign * (edge * magnitude + U)
     down = den * (1 - edge)
-    got = model(joint(up).float(), joint(down.unsqueeze(-1)).squeeze(-1).float()).double()
+    numerator = joint(up).float().transpose(1, 2).contiguous()
+    denominator = joint(down.unsqueeze(-1)).squeeze(-1).float().transpose(1, 2).contiguous()
+    got = model(numerator, denominator).double()
     incoming = joint(U) / over
     cell = ReadoutCell(read_terms=read_terms, magnitudes=A, upstream_atol=incoming)
     assert_slots_close(got, y, rule=PREFILL_READOUT, what="joint readout at the planes' share", cell=cell)

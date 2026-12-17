@@ -41,7 +41,7 @@ struct Drain {
   static constexpr int C = Share / 8;
   float* numerator;
   float* denominator;
-  unsigned pitch, heads;
+  unsigned pitch;
   const L& list;
   Fragment<Depth> map;
   unsigned lane, channel, first, shift;
@@ -152,9 +152,9 @@ struct Drain {
   }
 
   __device__ Output address(unsigned token, float scale, bool live) const {
-    const auto index = first + token * heads;
-    auto* num = numerator + std::uint64_t{index} * pitch;
-    return {num, denominator + index, live ? scale : 0.0f};
+    const auto row = first + token;
+    auto* num = numerator + std::uint64_t{row} * pitch;
+    return {num, denominator + row, live ? scale : 0.0f};
   }
 
   template <unsigned Row, int Octet = 0>
@@ -287,21 +287,18 @@ struct Drain {
     const auto list = L::open(args, box, pipe.lane);
     const auto map = Fragment<Depth>::open(args, args.read[0], args.record->read, box, box.read,
                                            args.read_terms);
-    const auto first = args.batch.first(box.head, args.tokens);
+    const unsigned first = box.head * unsigned(args.tokens);
     const auto shift = digit(box.read, args.record->fold.order[0]);
     const float unit = __uint_as_float(__float_as_uint(args.unit) + (133u << 23));
-    const auto* scales =
-        args.read_factor
-        + std::uint64_t{box.head * unsigned(args.tokens)} * unsigned(args.read_terms);
+    const auto* scales = static_cast<const float*>(
+        ops::gather_wide_here(args.read_factor, first, unsigned(args.read_terms) * sizeof(float)));
     const auto base =
         ops::smem_addr(S::Tiles::template get<Image>()) + S::image(pipe.lane & 15, 0, 0) * 16;
     const auto channel = box.slice * Share;
     auto* num = ops::pin_address(args.num + channel + 2 * (pipe.lane & 3));
-    auto* den = args.den;
     const unsigned channels = ops::warp_uniform(args.channels);
-    const unsigned heads = ops::warp_uniform(args.batch.heads);
-    Drain{num,     den,   channels, heads, list, map,   static_cast<unsigned>(pipe.lane),
-          channel, first, shift,    base,  unit, scales}
+    Drain{num,     args.den, channels, list, map,  static_cast<unsigned>(pipe.lane),
+          channel, first,    shift,    base, unit, scales}
         .run(pipe, worker);
   }
 };

@@ -15,15 +15,14 @@ pytestmark = [
 ]
 
 
-def _bundle(logical, d_v):
-    """A call of one batch and one head over levels of the ``logical`` widths, 64 tokens: its bundle (each level written
-    at its aligned width), its values of ``d_v`` channels, its masks and its density."""
+def _bundle(logical, d_v, *, shape=(1, 64, 1)):
+    """A bundle of the given batch, token and write-head counts with aligned routing levels."""
     import fsla
     from fsla.routing.factors import RouteFactors
     from fsla.routing.types import Topology
 
     gen = torch.Generator(device="cuda").manual_seed(0)
-    B, T, H = 1, 64, 1
+    B, T, H = shape
 
     def levels():
         return [torch.rand(B, T, H, w, device="cuda", generator=gen).softmax(-1) for w in logical]
@@ -39,7 +38,25 @@ def _launch(routes, values, masks, density):
     from fsla.ops.carry import carry
     from tests.descriptors import call_descriptor
 
-    carry(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
+    return carry(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
+
+
+def test_each_write_head_owns_consecutive_token_rows():
+    """Each batch and head writes a distinct channel. The first window has no prior writes."""
+    from fsla.ops.window import window_of
+
+    window = window_of()
+    batch, heads, channels = 2, 3, 40
+    routes, values, masks, density = _bundle((16, 16), channels, shape=(batch, 2 * window, heads))
+    markers = torch.eye(batch * heads, channels, device=values.device, dtype=values.dtype)
+    markers = markers.reshape(batch, heads, channels)
+    values.copy_(markers[:, None])
+    num, den = _launch(routes, values, masks, density)
+    assert num.shape == (batch, heads, 2 * window, channels) and num.is_contiguous()
+    assert den.shape == (batch, heads, 2 * window) and den.is_contiguous()
+    assert not num[:, :, :window].count_nonzero() and not den[:, :, :window].count_nonzero()
+    assert (den[:, :, window:] > 0).all()
+    assert torch.equal(num[:, :, window:] > 0, markers.bool().unsqueeze(2).expand(-1, -1, window, -1))
 
 
 def test_a_bundle_of_unpadded_logical_widths_runs_at_its_aligned_widths():

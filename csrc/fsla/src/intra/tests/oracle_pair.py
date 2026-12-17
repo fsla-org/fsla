@@ -56,11 +56,11 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     recurrence's units."""
     routes, values = call.routes, call.values
     B, T, H = routes.batch, routes.tokens, routes.write_heads
-    num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
-    den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
+    num = torch.zeros((B, H, T, values.shape[-1]), dtype=torch.float32, device=values.device)
+    den = torch.zeros((B, H, T), dtype=torch.float32, device=values.device)
     intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))
     torch.cuda.synchronize()
-    return {"num": num.double(), "den": den.double()}
+    return {"num": num.transpose(1, 2).double(), "den": den.transpose(1, 2).double()}
 
 
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:

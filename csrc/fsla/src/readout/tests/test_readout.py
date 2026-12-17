@@ -30,17 +30,18 @@ def _routes(depth: int, read_terms: int = 1):
 def _planes(seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 joint planes, the den nonnegative and some of it zero (a cold read)."""
     generator = torch.Generator().manual_seed(seed)
-    num = torch.randn(B, T, H, DV, generator=generator)
-    den = torch.rand(B, T, H, generator=generator) * 4.0
-    den[:, :8] = 0.0
+    num = torch.randn(B, H, T, DV, generator=generator)
+    den = torch.rand(B, H, T, generator=generator) * 4.0
+    den[:, :, :8] = 0.0
     return num, den
 
 
 def test_the_host_model_is_the_readouts_definition_within_its_bf16_rounding():
     num, den = _planes()
     y = model(num, den)
-    want = num.double() / (den.double() + READOUT_EPS).unsqueeze(-1)
+    want = (num.double() / (den.double() + READOUT_EPS).unsqueeze(-1)).transpose(1, 2)
     assert y.dtype is torch.bfloat16 and tuple(y.shape) == (B, T, H, DV)
+    assert y.is_contiguous()
     err = (y.double() - want).abs()
     assert bool((err <= OUTPUT_ROUNDING * want.abs()).all()), float((err / want.abs().clamp_min(1e-30)).max())
 
@@ -55,7 +56,8 @@ def test_products_are_per_write_head_and_per_term(depth):
             expected = expected * scale
         assert product.is_contiguous() and torch.equal(product, expected)
     num, den = output_planes(routes, torch.empty(B, T, H, DV))
-    assert num.shape == (B, T, H, DV) and den.shape == (B, T, H)
+    assert num.shape == (B, H, T, DV) and den.shape == (B, H, T)
+    assert num.is_contiguous() and den.is_contiguous()
 
 
 def test_terms_are_scaled_before_one_division_per_head():
@@ -70,7 +72,7 @@ def test_terms_are_scaled_before_one_division_per_head():
     weights = reader.transpose(1, 2)
     joint_num = (num * weights.unsqueeze(-1)).unflatten(2, (H, 3)).sum(3)
     joint_den = (den * weights).unflatten(2, (H, 3)).sum(3)
-    y = model(joint_num, joint_den)
+    y = model(joint_num.transpose(1, 2).contiguous(), joint_den.transpose(1, 2).contiguous())
     assert tuple(y.shape) == (B, T, H, DV)
     assert torch.count_nonzero(y[:, 0]) == 0
     expected = torch.tensor([0.5 / (2.5 + READOUT_EPS), 1.5 / (2.5 + READOUT_EPS)], dtype=torch.bfloat16)

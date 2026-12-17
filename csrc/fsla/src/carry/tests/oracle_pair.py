@@ -5,7 +5,7 @@ of the same call, slot by slot under the carry's rules -- the numerator and the 
 and the state at exit where the cell binds one.
 
 Fresh cells store state without loading it. Carried cells load and store the page format. Stateless
-cells touch neither. Compare the joint planes directly with the fp64 sum of the dequantized terms.
+cells touch neither. View the head-major joint planes in the fp64 recurrence's token order.
 The reference starts from what the entry's planes hold (their
 `materialize()`), and each slot's rule reads the cell `tests.oracle.cells.carry_rule_cells` derives: a share of the
 slot's operand magnitude (docs/specs/kernels/carry.md#oracle-rule). A call that is not whole 64-token row tiles is
@@ -79,7 +79,7 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
                                state_in=entry._plane if call.carried else None,
                                state_out=None if exit_ is None else exit_._plane)
     torch.cuda.synchronize()
-    out = {"num": num.double(), "den": den.double()}
+    out = {"num": num.transpose(1, 2).double(), "den": den.transpose(1, 2).double()}
     if exit_ is not None:
         out["state"] = exit_.materialize().double()
     return out

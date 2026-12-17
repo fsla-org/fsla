@@ -41,7 +41,8 @@ from 0 to 255 and is exact in bf16. A packed bf16 multiply rounds each byte time
 Both channel shares append a group of eight mass columns to the fold value step, so the same coefficients feed
 values and mass. The first mass column is live. The entry and exit state use the operands' units.
 Each read stripe multiplies its fp32 numerator and mass by the term product once, before addition.
-Carry and intra share one pair of fp32 planes per write head, `[B, T, H_w, d_v]` and `[B, T, H_w]`.
+Carry and intra add into the same contiguous head-major fp32 planes, numerator `[B, H_w, T, d_v]`
+and mass `[B, H_w, T]`. Values stay token-major.
 [Readout](intra.md#readout) normalizes once. The error model assumes that products, scaled
 partials and intermediate sums remain in range, including before cancellation.
 

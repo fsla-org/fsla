@@ -25,7 +25,8 @@ materialized. It reads no state. Its ruled form:
   alone (its oracle and its perf row) is launched without `dependent`.
 - <a id="whole-width"></a>THE WHOLE VALUE WIDTH IN ONE CTA: up to 128 channels as one or two 64-channel slices, never carved across CTAs, so the
   level products are computed once; the value step's N is the call's channels rounded up to the granule of 8.
-- <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. Each token and write head has one numerator and one mass.
+- <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. The contiguous numerator is `[B, H_w, T, d_v]`
+  and the mass is `[B, H_w, T]`. Each token and write head has one numerator and one mass.
   Both kernels weight partials before reduction. Intra adds at most one contribution per term and output slot.
 - The intra loads the write rows once for the G products. Tied levels are materialized copies.
 - THE LEVELS TILE-MAJOR, THE VALUES TOKEN-MAJOR, the values raw bf16, the den a ones column beside the values in the value
@@ -65,8 +66,8 @@ The arithmetic is fp32, `y` rounded once to bf16. One zero term leaves every oth
 vanish the numerator is zero and the divisor is eps. G = 1 uses the same arithmetic. The kernel writes [one bf16 output](../interface/op.md#bf16-output)
 per write head. No intermediate normalized term vectors are formed.
 
-The readout's operands are the two fp32 planes, `num` and `den`. Its output is
-the caller's bf16 `y`. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
+Readout loads `num[b, w, t, :]` and `den[b, w, t]` and writes the normalized row to the caller's
+bf16 `y[b, t, w, :]` in the same launch. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
 The planes are whole only once the carry and the intra are both done, which the stream's order
 gives: the intra waits on no grid, so its grid's end does not mark the carry's. Its oracle is `fsla.ops.readout.model`, the
 definition above on the host (`csrc/fsla/src/readout/tests/oracle_pair.py`); the composed prefill is graded against the fp64

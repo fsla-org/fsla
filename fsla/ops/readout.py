@@ -15,13 +15,14 @@ __all__ = ["arms", "model", "readout"]
 
 
 def readout(num: torch.Tensor, den: torch.Tensor, y: torch.Tensor, descriptor) -> None:
-    """Write bf16 [B, T, H_w, d_v] from the joint fp32 numerator and mass."""
+    """Write bf16 [B, T, H_w, d_v] from fp32 [B, H_w, T, d_v] and [B, H_w, T]."""
     not_built("readout")
 
 
 def model(num: torch.Tensor, den: torch.Tensor) -> torch.Tensor:
-    """One fp32 reciprocal and multiply followed by the single bf16 store."""
-    return (num * (den + READOUT_EPS).reciprocal().unsqueeze(-1)).to(torch.bfloat16)
+    """Normalize head-major rows in fp32 and round once into token-major bf16."""
+    rows = num * (den + READOUT_EPS).reciprocal().unsqueeze(-1)
+    return rows.transpose(1, 2).to(dtype=torch.bfloat16, memory_format=torch.contiguous_format)
 
 
 def arms() -> list[list[int]]:

@@ -1,4 +1,4 @@
 {"python": "3.11"}
-{"pinned_at": "a0c08397246d", "reviewed": true, "sha256": "6e1595b7be518bca", "target": "docs/specs/kernels/carry.md#expansion-form"}
-{"pinned_at": "a0c08397246d", "reviewed": true, "sha256": "28cd6ab3b585ebf9", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "94fdd999ed0a", "reviewed": true, "sha256": "ed8d568e74a52fae", "target": "docs/specs/kernels/carry.md#expansion-form"}
+{"pinned_at": "94fdd999ed0a", "reviewed": true, "sha256": "a18e50777ddac39d", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/state/page.md"}

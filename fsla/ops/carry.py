@@ -28,7 +28,7 @@ __all__ = ["carry"]
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
           workspace=None, *, products=None) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(num, den)``: fp32 ``[B, T, H_w, d_v]`` and ``[B, T, H_w]``, the weighted sums across terms
+    """``(num, den)``: fp32 ``[B, H_w, T, d_v]`` and ``[B, H_w, T]``, the weighted sums across terms
     from ``state_in`` or a zero state. ``products`` lets prefill share the prepared factors with intra.
     ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major), ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
@@ -58,8 +58,8 @@ def scale_products(routes, *, out=None):
 
 
 def output_planes(routes, values):
-    """Allocate the two additive outputs in the caller's layout."""
-    shape = routes.batch, routes.tokens, routes.write_heads
+    """Allocate the joint numerator and mass with consecutive tokens per write head."""
+    shape = routes.batch, routes.write_heads, routes.tokens
     num = torch.zeros((*shape, values.shape[-1]), device=values.device, dtype=torch.float32)
     den = torch.zeros(shape, device=values.device, dtype=torch.float32)
     return num, den

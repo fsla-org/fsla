@@ -44,7 +44,7 @@ def _bundle(d_v: int):
 
 class _Kernels:
     """The launch's stand-in: records the bundle each call hands its kernels and the descriptor's value width, and hands
-    back the readout (`fsla.ops.readout.model`) of planes ``num`` ``[B, T, H, d_v]`` and ``den`` ``[B, T, H]`` at the width
+    back the readout (`fsla.ops.readout.model`) of planes ``num`` ``[B, H_w, T, d_v]`` and ``den`` ``[B, H_w, T]`` at the width
     the kernels were handed."""
 
     def __init__(self, monkeypatch, d_v: int):
@@ -62,12 +62,12 @@ class _Kernels:
         from fsla.ops.readout import model
 
         self.handed.append(bundle)
-        return model(*self.planes(bundle), bundle.operands.routes)
+        return model(*self.planes(bundle))
 
     def planes(self, bundle):
         heads, width = bundle.operands.routes.write_heads, bundle.operands.values.shape[-1]
-        num = torch.arange(B * T * heads * width, dtype=torch.float32).reshape(B, T, heads, width) + 1.0
-        return num, torch.ones(B, T, heads)
+        num = torch.arange(B * T * heads * width, dtype=torch.float32).reshape(B, heads, T, width) + 1.0
+        return num, torch.ones(B, heads, T)
 
 
 @pytest.mark.parametrize("d_v", WIDTHS)
@@ -103,7 +103,7 @@ def test_the_kernels_are_handed_the_callers_values_and_write_the_callers_readout
         assert bundle.operands.state_in is bundle.operands.state_out is state._entry(routes, d_v=d_v)
     num, den = kernels.planes(bundle)
     assert tuple(y.shape) == (B, T, routes.write_heads, d_v) and y.is_contiguous()
-    assert torch.equal(y, model(num, den, routes))
+    assert torch.equal(y, model(num, den))
 
 
 @pytest.mark.parametrize("d_v", OFF_PIECE)

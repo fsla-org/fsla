@@ -36,7 +36,7 @@ can use less. For total aligned width B, depth D and actual value width d, the r
 
 Also charge 4T bytes per writer for the prepared writer product and 4TG for the read products
 when D exceeds one. A one-level read aliases its contiguous scale. The factor arrays and digit
-planes are head-major. The two zeroed sums are token-major and have a single row per write head.
+planes are head-major. The two zeroed sums are also head-major with consecutive token rows.
 
 Only the routing rows use whole 64-token tiles. The layer chooses whole windows for cuts. The allocator sizes
 the actual last stretch, including its partial word. No per-CTA memory is charged to this global budget.
@@ -272,6 +272,8 @@ across unrelated lists.
 
 Keep the image address for each lane across windows. Add the strip's line and skew once, then
 advance to the adjacent panel by the pitch and the skew change for row bit four.
+For flattened write head h, start the mass at h × T and the numerator at h × T × d_v.
+The token index is local to the head. Only the input value gather strides over heads.
 Multiply each row's adjacent FP32 pairs by the common term product with independent rounding. Issue paired FP32 adds to
 the joint numerator and scalar adds to the joint mass on slice zero. The scalar and paired adds preserve FP32 subnormals. The unused mass columns are
 zero, so their lanes add zero. Absent rows have zero scale and valid addresses. Omit the upper

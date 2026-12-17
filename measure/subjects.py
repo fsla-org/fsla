@@ -210,7 +210,7 @@ def intra(fx) -> Launch:
     added into zeroed planes, made once and zeroed by each call as the carry's op makes its own, the values and the planes
     at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import scale_products
+    from fsla.ops.carry import output_planes, scale_products
     from fsla.ops.intra import intra as intra_op
     from measure.cells import realize
 
@@ -219,9 +219,7 @@ def intra(fx) -> Launch:
                                         stamp=stamp_level(fx)))
     values = values.contiguous()
     products = scale_products(routes)
-    B, T, H = routes.batch, routes.tokens, routes.write_heads
-    num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
-    den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
+    num, den = output_planes(routes, values)
 
     def run():
         num.zero_()

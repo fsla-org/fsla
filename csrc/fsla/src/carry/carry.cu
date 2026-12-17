@@ -164,8 +164,8 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.record = plan_args.record;
   for (int g = 0; g < args.read_terms; ++g) bind_routes(args.read[g], plan_args.masks[g], levels);
   bind_routes(args.write, plan_args.masks[args.read_terms], levels);
-  operand(num, device, Dtype::Float, {batch, call.tokens, heads, call.channels}, "carry num");
-  operand(den, device, Dtype::Float, {batch, call.tokens, heads}, "carry den");
+  operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "carry num");
+  operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "carry den");
   check(num, 4);
   check(den, 4);
   args.num = num.mutable_data_ptr<float>();

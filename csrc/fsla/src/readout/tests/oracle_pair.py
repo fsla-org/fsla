@@ -43,7 +43,7 @@ def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     num = torch.randn(B, T, H, DV, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     den[:, : min(T, 3)] = 0.0
-    return num, den
+    return num.transpose(1, 2).contiguous(), den.transpose(1, 2).contiguous()
 
 
 def prepare(cell, params) -> Call:
@@ -52,8 +52,8 @@ def prepare(cell, params) -> Call:
         raise ValueError(f"{cell.name}: the readout's arms take no parameters, got {sorted(params)}")
     routes, values, _masks, _density = bundle_of(cell, realize(cell))
     num, den = planes(routes, stored_width(int(values.shape[-1])))
-    num[:, -1] = 0.0
-    den[:, -1] = 0.0
+    num[:, :, -1] = 0.0
+    den[:, :, -1] = 0.0
     return Call(routes=routes, values=values, num=num, den=den)
 
 

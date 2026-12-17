@@ -24,8 +24,8 @@ def _run(spec, fill: float):
 
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     B, T, H = routes.batch, routes.tokens, routes.write_heads
-    num = torch.full((B, T, H, values.shape[-1]), fill, dtype=torch.float32, device=values.device)
-    den = torch.full((B, T, H), fill, dtype=torch.float32, device=values.device)
+    num = torch.full((B, H, T, values.shape[-1]), fill, dtype=torch.float32, device=values.device)
+    den = torch.full((B, H, T), fill, dtype=torch.float32, device=values.device)
     intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))
     torch.cuda.synchronize()
     return num, den
