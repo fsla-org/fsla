@@ -1,0 +1,4 @@
+{"python": "3.11"}
+{"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/intra.md"}
+{"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/window.md"}
+{"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "1cd10e204fe27c3a", "target": "docs/specs/precision/formats.md#cut-int8"}

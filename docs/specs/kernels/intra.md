@@ -11,7 +11,8 @@ applies-to:
 
 The causal term inside a window over the bundle: per tile pair each level's Gram accumulates exactly over its u8 digits
 (<a id="exact-grams"></a>integer u8 MMAs on Hopper and B200 at the full INT8 rate; the form chosen per card where the primitive is defined), the
-levels multiply in fp32, and the value product follows in bf16 against fp32 sums. The `[W x W]` matrix is never
+levels' exact scores multiply two at a time as exact integers where an implementation's Grams are integer, each product
+converted once to fp32, and the products multiply in fp32, and the value product follows in bf16 against fp32 sums. The `[W x W]` matrix is never
 materialized. It reads no state. Its ruled form:
 
 - <a id="own-kernel"></a>ITS OWN KERNEL, AFTER THE PRODUCER, LAUNCHED DEPENDENT ON THE CARRY ON ONE STREAM (programmatic dependent
