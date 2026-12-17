@@ -1,79 +1,87 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// The issuing thread retains one partial contraction on either side (docs/guides/blackwell/carry.md).
+// One issuer orders all updates of the persistent state (docs/guides/blackwell/carry.md).
 #pragma once
+
+#include <cstddef>
 
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/queue.cuh"
 #include "carry/blackwell/storage.cuh"
 #include "common/atoms/math.cuh"
+#include "common/atoms/memory.cuh"
 #include "common/atoms/mma.cuh"
 
 namespace fsla::carry::blackwell {
 
-//: Each mask register covers one 16-row stripe. Pack its disable flag into one byte.
+//: Each mask word disables one complete 16-row stripe.
 struct StripeMask {
-  //: Frame admission ensures 1 <= units and first + units <= kGroupWarps.
-  __host__ __device__ static constexpr unsigned disabled(unsigned first, unsigned units) {
-    const unsigned enabled = ~0u >> (8 * (kGroupWarps - units));
-    return ~(enabled << (8 * first));
+  __host__ __device__ static constexpr uint4 ranks(unsigned start, unsigned count) {
+    const auto word = [&](unsigned i) { return start <= i && i < start + count ? 0u : ~0u; };
+    return {word(0), word(1), word(2), word(3)};
+  }
+};
+
+//: A byte cursor and its phase advance together. Header and A reuse are independent.
+template <class Element, unsigned Count>
+struct IssueCursor {
+  ops::SmemAddr address;
+  ops::SmemAddr limit;
+  unsigned phase;
+
+  __device__ static IssueCursor open(Element* begin) {
+    const auto address = ops::smem_addr(begin);
+    return {address, address + static_cast<unsigned>(Count * sizeof(Element)), 0};
   }
 
-  __host__ __device__ static constexpr unsigned fold(unsigned row, unsigned span) {
-    constexpr unsigned kRows = plan::CarryLayout::kUnit;
-    return disabled(row / kRows % kGroupWarps,
-                    span >= kGroupWarps * kRows ? kGroupWarps : span / kRows);
+  __host__ __device__ constexpr void advance() {
+    address += sizeof(Element);
+    const bool wrap = address == limit;
+    if (wrap) address -= Count * sizeof(Element);
+    phase ^= wrap;
+  }
+};
+
+using InputCursor = IssueCursor<plan::CarrySlot, plan::CarryLayout::kHeaders>;
+
+struct WriterInput {
+  InputCursor input;
+  ops::MatrixDescriptor value;
+};
+
+struct OperandCursor {
+  unsigned offset, phase;
+
+  __host__ __device__ constexpr void advance() {
+    offset += sizeof(Exchange);
+    if (offset == sizeof(Exchange) * kFoldStages) {
+      offset = 0;
+      phase ^= 1;
+    }
   }
 
-  __device__ static uint4 expand(unsigned bytes) {
-    return {ops::prmt(bytes, 0, 0x0000), ops::prmt(bytes, 0, 0x1111), ops::prmt(bytes, 0, 0x2222),
-            ops::prmt(bytes, 0, 0x3333)};
+  __host__ __device__ constexpr unsigned column() const {
+    static_assert(sizeof(Exchange) == kBurst * 8);
+    return offset;
   }
 };
 
 struct FoldBurst {
-  unsigned first, units, commands, steps, k, block;
-  bool last;
+  uint4 tags;
+  unsigned block;
 
-  __host__ __device__ void open(const plan::CarrySlot& slot) {
-    first = slot.origin & 255;
-    const auto extent = FrameExtent::unpack(slot.origin);
-    steps = extent.steps;
-    last = extent.last;
-    units = slot.units;
-    commands = slot.commands;
+  __device__ void open(InputCursor input) {
+    tags = ops::load_shared_v4(input.address + offsetof(plan::CarrySlot, stripe));
   }
 
   __host__ __device__ constexpr bool advance(unsigned slabs) {
-    k += kBurst;
-    if (k < steps) return false;
-    k = 0;
     if (++block < slabs) return false;
     block = 0;
     return true;
   }
 };
 
-struct ReadBurst {
-  unsigned commands, units, k;
-  bool last;
-
-  __host__ __device__ void open(const plan::CarrySlot& slot) {
-    commands = slot.commands;
-    units = slot.units;
-    last = FrameExtent::unpack(slot.origin).last;
-  }
-
-  __host__ __device__ constexpr bool advance(unsigned runs) {
-    k += kBurst;
-    if (units && k < runs) return false;
-    k = 0;
-    return true;
-  }
-};
-
-//: FIXED by the 128 tensor lanes. The two halves occupy alternating 16-lane stripes.
-inline constexpr unsigned kHalfOffset = 16u << 16;
+//: FIXED by the 128 tensor lanes of a full state slab.
 inline constexpr unsigned kM = kGroupWarps * ops::kBallotLanes;
 
 template <class Bt, int Depth, int Share>
@@ -82,34 +90,21 @@ struct Issue {
   using S = Storage<Bt, Depth, Share>;
   ops::TensorAddress base;
   ops::MatrixDescriptor writer[2];
-  unsigned image, low, high;
-  unsigned span, slabs, runs, skew_shift, skew_mask;
+  unsigned span, slabs;
   ops::TensorInstruction instruction;
 
   __device__ static Issue open(const Arguments& args, unsigned tensor) {
     const auto& plan = *args.record;
-    unsigned fold = 1, read = 1;
-    const auto axis = plan.fold.order[0];
-    static_for<Depth>([&](auto i) {
-      fold *= plan.fold.extent[i];
-      read *= plan.read.extent[i];
-    });
-    const auto box = Box<Depth>::at(args.grid, plan, blockIdx.x);
+    unsigned fold = 1;
+    static_for<Depth>([&](auto i) { fold *= plan.fold.extent[i]; });
     const unsigned values = (S::payload(0) & 0x3ffffu) >> 4;
-    const unsigned published = (ops::smem_addr(S::Tiles::template get<Image>()) & 0x3ffffu) >> 4;
     const unsigned ones = values + S::ones(plan.rings) / 16;
     const unsigned second = values + plan.rings.writer_units[0] * (S::kValueBytes / 16);
     return {{tensor},
             {ops::MatrixDescriptor::mn<Share * 2>(values, ones - values, Share),
              ops::MatrixDescriptor::mn<Share * 2>(second, ones - second, Share)},
-            published,
-            static_cast<unsigned>(plan.rings.writer_units[0]),
-            static_cast<unsigned>(plan.rings.writer_units[1]),
             fold,
             max(1u, fold / kM),
-            read / 16,
-            digit(box.read, axis),
-            box.skew_mask,
             ops::TensorInstruction::bf16<T::kN>(fold >= kM ? kM : kM / 2)};
   }
 
@@ -120,66 +115,75 @@ struct Issue {
   }
 
   __host__ __device__ static constexpr ops::MatrixDescriptor value(ops::MatrixDescriptor start,
-                                                                   unsigned unit, unsigned size) {
+                                                                   unsigned unit) {
     constexpr unsigned kStep = (S::kValueBytes / 16) * (1u - (1u << 16));
-    if (unit >= size) unit -= size;
     return shift(start, unit * kStep);
   }
 
   //: @region fold_step
-  __device__ void fold(const FoldBurst& job, unsigned step, int stream) const {
-    const unsigned row = Command::next(job.commands).row;
+  __device__ void fold(const FoldBurst& job, unsigned column, ops::MatrixDescriptor start,
+                       bool issuer) const {
+    const auto tags = job.tags;
+    const unsigned row = Stripe::unpack(tags.x).row;
     const unsigned half = (row & 64) << 14;
-    const auto a = base + half + T::kFold + T::operand(step);
+    const auto a = base + half + T::kFold + column;
     const auto d = base + half + ((row >> 7) + job.block) * T::kN;
-    const unsigned size = stream ? high : low;
-    const auto start = stream ? writer[1] : writer[0];
-    unsigned commands = job.commands, offset = 0;
+    const unsigned words[] = {tags.x, tags.y, tags.z, tags.w};
+    static_for<kGroupWarps>([&](auto rank) {
+      const auto part = Stripe::unpack(words[rank]);
+      constexpr unsigned first = 16 * decltype(rank)::value;
+      const auto mask = StripeMask::ranks(rank, span / S::kUnit);
+      const auto descriptor = value(start, part.start);
+      const bool leader = issuer && !(first & (span - 1));
+      ops::tensor_mma(d, a, descriptor, instruction, mask, true, leader && part.count);
+      ops::tensor_mma(d, a + T::operand(1), value(descriptor, 1), instruction, mask, true,
+                      leader && part.count > 16);
+    });
+  }
+
+  //: @region issue
+  __device__ void run(Handoffs& edges, plan::CarrySlot* slots, int windows, int writers,
+                      bool issuer) const {
+    const auto front = InputCursor::open(slots);
+    WriterInput active{front, writer[0]};
+    WriterInput other{InputCursor::open(slots + plan::CarryLayout::kHeaders), writer[1]};
+    const auto ring = ops::smem_addr(edges.fold);
+    OperandCursor stage{};
 #pragma unroll 1
-    do {
-      const auto part = Command::next(commands);
-      const auto mask = StripeMask::expand(StripeMask::fold(part.row, span));
-      const unsigned unit = job.first + offset + job.k;
-      if (job.k < part.units) {
-        ops::tensor_mma(d, a, value(start, unit, size), instruction, mask, true);
-        if (job.k + 1 < part.units)
-          ops::tensor_mma(d, a + T::operand(1), value(start, unit + 1, size), instruction, mask,
-                          true);
-      }
-      offset += part.units;
-      commands >>= 8;
-    } while (offset < job.units);
-  }
-
-  __host__ __device__ ops::MatrixDescriptor published(unsigned row) const {
-    const unsigned skew = (row >> skew_shift) & skew_mask;
-    const auto line = image + (row >> 4) * (2 * T::kN + 8) + skew;
-    return ops::MatrixDescriptor::mn<0>(line, T::kN + 1, 8);
-  }
-
-  //: A paired first row is a multiple of 32. The second sets bit four without a carry.
-  __host__ __device__ ops::MatrixDescriptor next_image(ops::MatrixDescriptor first) const {
-    return shift(first, 2 * T::kN + 8 + ((16u >> skew_shift) & skew_mask));
-  }
-
-  //: @region read_step
-  __device__ void read(const ReadBurst& job, unsigned step, int bank) const {
-    const auto half = base + bank * kHalfOffset;
-    const auto a = half + T::kRead + T::operand(step);
-    const auto d = half + T::kOutput;
-    constexpr auto kRead = ops::TensorInstruction::bf16<T::kN>(kM / 2);
-    unsigned commands = job.commands, offset = 0;
+    for (int window = 0; window < windows; ++window) {
+      ops::mbar_wait_suspended(ops::smem_addr(&edges.image.ready), window & 1);
+      int left = writers;
 #pragma unroll 1
-    do {
-      const auto part = Command::next(commands);
-      const auto mask = StripeMask::expand(StripeMask::disabled(offset, part.units));
-      const unsigned row = part.row + job.k * 16;
-      const auto first = published(row);
-      ops::tensor_mma(d, a, first, kRead, mask, job.k != 0);
-      if (runs > 1) ops::tensor_mma(d, a + T::operand(1), next_image(first), kRead, mask, true);
-      offset += part.units;
-      commands >>= 8;
-    } while (offset < job.units);
+      do {
+        ops::mbar_wait_suspended(active.input.address + offsetof(plan::CarrySlot, header_ready),
+                                 active.input.phase);
+        FoldBurst update{};
+        update.open(active.input);
+        ops::warp_sync();
+        ops::mbar_wait_suspended(active.input.address + offsetof(plan::CarrySlot, values_ready),
+                                 active.input.phase);
+#pragma unroll 1
+        do {
+          const auto operand = ring + stage.offset;
+          ops::mbar_wait_suspended(operand, stage.phase);
+          ops::after_tensor_handoff();
+          fold(update, stage.column(), active.value, issuer);
+          ops::commit_tensor(operand + offsetof(Exchange, released), issuer);
+          stage.advance();
+        } while (ops::lane_all(!update.advance(slabs)));
+        ops::commit_tensor(active.input.address + offsetof(plan::CarrySlot, released), issuer);
+        const auto tag = Stripe::unpack(update.tags.x);
+        const bool change = !tag.more && left == 2;
+        left -= tag.last;
+        active.input.advance();
+        if (change || (!left && active.input.limit != front.limit)) {
+          const auto saved = active;
+          active = other;
+          other = saved;
+        }
+      } while (ops::lane_all(left != 0));
+      ops::commit_tensor(ops::smem_addr(&edges.image.released), issuer);
+    }
   }
 };
 

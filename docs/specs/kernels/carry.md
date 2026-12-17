@@ -9,7 +9,8 @@ applies-to:
 
 A window at a time, global to every CTA: THE READOUT of the state as of the window's start by the window's terms into
 `num` and `den`, then THE FOLD of the window's writes into the state. A CTA owns a BOX of one batch and write
-head's leaves for the whole call. All G terms use the same state image. Increasing G introduces
+head's leaves for the whole call. Without entry state it starts at zero and loads nothing. Without exit state it stores nothing.
+All G terms use the same state image. Increasing G introduces
 no leaf groups and no additional folds. Each side has its own loop order over the levels, by its own densities.
 The fold uses write densities and the readout uses read densities. The
 carry is an op of its own ([op](../interface/op.md)): its operands, its outputs and its refusals are its op module's
@@ -32,15 +33,17 @@ is too heavy to store), a window at a time, its regions, waits and arrivals. The
 implementation's stamps header's.
 
 <a id="expansion-form"></a>THE EXPANSION uses one form at every depth D. The host rounds the [digits' unit](../interface/operands.md)
-`255^-D` once to fp32. For each token the kernel multiplies it by the writer's D scales on fold and by the D−1 bytes
+`255^-D` once to fp32. Before launch, multiply this unit by each writer scale in level order in fp32. Separately form
+the product of the D read scales for each term. Fold starts with the writer product and readout
+with the unscaled unit. The kernel multiplies each by the D−1 bytes
 outside the batch level on either side, in fp32. It rounds that factor to bf16. Each batch byte is an integer
 from 0 to 255 and is exact in bf16. A packed bf16 multiply rounds each byte times its factor to bf16.
-Both channel shares append eight columns of ones to the fold value step, so the same coefficients feed
+Both channel shares append a group of eight mass columns to the fold value step, so the same coefficients feed
 values and mass. The first mass column is live. The entry and exit state use the operands' units.
-Read coefficients omit the read scales. Carry and intra share fp32 planes indexed by term
-h = w G + g, with shapes `[B, T, H_w G, d_v]` for `num` and `[B, T, H_w G]` for `den`. A reduction preserves
-the term index even when several terms address the same leaf. [Readout](intra.md#readout)
-weights both planes per term and forms one ratio per write head.
+Each read stripe multiplies its fp32 numerator and mass by the term product once, before addition.
+Carry and intra share one pair of fp32 planes per write head, `[B, T, H_w, d_v]` and `[B, T, H_w]`.
+[Readout](intra.md#readout) normalizes once. The error model assumes that products, scaled
+partials and intermediate sums remain in range, including before cancellation.
 
 <a id="oracle-rule"></a>THE ORACLE'S RULE compares each slot to the fp64 inter term on the bundle's own
 dequantized operands. Its operand magnitude is the same sum on absolute values and absolute entry
@@ -50,7 +53,7 @@ state, since the weights are nonnegative. This also bounds partial sums when sig
 following bounds for D ≤ 4, T ≤ 2^18 tokens and N ≤ 2^16 leaves. Write u = 2^-24 and b = 2^-8.
 
 - A writer has one fp32 rounding for the unit, D for the scales and D−1 for other digits. The term
-  has one for the unit, D−1 for digits and D−1 for the scale product restored by the comparison.
+  has one for the unit, D−1 for digits and D−1 for the precomputed read scale product.
   Reference dequantization divides each byte by 255 and multiplies by the scale in fp32. The bound charges up to
   eight roundings in the reference denominator. The two bf16 roundings give factors
   `W = (1+b)^2 (1+u)^8 / (1-u)^8` and `R = (1+b)^2 (1+u)^7 / (1-u)^8`.
@@ -61,19 +64,15 @@ following bounds for D ≤ 4, T ≤ 2^18 tokens and N ≤ 2^16 leaves. Write u =
   each window and maximum batch is a multiple of 16. Both mass and channels therefore have factor
   `S = W (1+2u)^(2^18/16)`. The exit rule `CARRY_STATE` uses S−1, about 0.0097991, plus the store
   allowance of two oracle s24 quanta for channels. Mass stays fp32.
-- Publication rounds once to bf16. Each output accumulates at most N/16 read steps and at most
-  N/16 fp32 adds, one per contributing tile. Both `CARRY_NUM` and `CARRY_DEN` use
-  `S (1+b) R ((1+2u)(1+u))^(2^16/16) - 1`, about 0.0224284. The products retain cross terms.
-  This bound applies per term, with the scale product restored in the comparison. The composed
-  prefill charges the final joint sum separately and returns the same exit state.
-  At the range limits the fold and read sums alone contribute
-  `(1+2u)^(2^18/16) ((1+2u)(1+u))^(2^16/16) - 1`, about 0.0026892 including cross terms.
-  For G read terms, E is the larger of the intra and carry magnitude bounds.
-  One multiplication and up to G−1 additions per term give `gamma = G u / (1 - G u)`.
-  The joint sums have error at most `E + gamma (1 + E)` times their respective operand magnitudes.
-  The [joint readout](intra.md#tolerances) divides once and charges its own rounding.
+- Publication rounds once to bf16. A partial sees at most L = 2^16/16 read steps and one
+  multiply by the term product. At most G L partials land in a joint row. Adding the first to
+  zero is exact. At the cell's G, `CARRY_NUM` and `CARRY_DEN` thus allow
+  `S (1+b) R (1+2u)^L (1+u)^(G L) - 1` of the joint operand magnitude. G = 1 gives about
+  0.0224284. The [composed comparison](intra.md#tolerances) includes intra contributions.
 
 ## Why
+
+Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
 

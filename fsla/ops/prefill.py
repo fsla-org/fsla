@@ -22,8 +22,8 @@ The planes and the workspace are zeroed and ``y`` made before the first launch. 
 level above none) runs the launches' host halves twice (:func:`fsla.ops._ext.call_passes`): every launch's stamp rows
 are bound before the first launch, so nothing sits between them there either.
 
-Carry and intra omit the per-term scale product (:func:`fsla.ops.readout.term_factor`). The finish
-weights each term's numerator and mass, adds all terms and normalizes once per write head.
+Carry and intra share scale products prepared once before planning. Both add weighted partials
+to the same planes. The finish normalizes once per write head.
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -32,12 +32,12 @@ from __future__ import annotations
 import torch
 
 from fsla.ops._ext import call_passes
-from fsla.ops.carry import carry
+from fsla.ops.carry import carry, scale_products
 from fsla.ops.carry_plan import plan_workspace, present_masks
 from fsla.ops.intra import intra
-from fsla.ops.readout import readout, term_factor
+from fsla.ops.readout import readout
 
-__all__ = ["MAX_VALUE_WIDTH", "VALUE_PIECE", "op_value_width", "prefill", "term_factor"]
+__all__ = ["MAX_VALUE_WIDTH", "VALUE_PIECE", "op_value_width", "prefill"]
 
 #: THE OP'S VALUE-WIDTH LAW (docs/specs/interface/two-contracts.md#unaligned-edge): ``d_v`` a whole number of its kernels'
 #: 8-channel pieces (a value line's 16 bytes at stride ``d_v``), up to 128; any other is refused by name
@@ -59,11 +59,12 @@ def prefill(launch) -> torch.Tensor:
     routes = ops.routes
     y = torch.empty((routes.batch, routes.tokens, routes.write_heads, ops.values.shape[-1]), dtype=torch.bfloat16,
                     device=ops.values.device)
+    products = scale_products(routes)
     for _ in call_passes(launch.descriptor):
         num, den = carry(routes, ops.values, ops.masks, ops.density, launch.descriptor, state_in=ops.state_in,
-                         state_out=ops.state_out, workspace=launch.workspace.buffer)
-        intra(routes, ops.values, num, den, launch.descriptor, dependent=True)
-        readout(num, den, routes, y, launch.descriptor)
+                         state_out=ops.state_out, workspace=launch.workspace.buffer, products=products)
+        intra(routes, ops.values, num, den, launch.descriptor, dependent=True, products=products)
+        readout(num, den, y, launch.descriptor)
     return y
 
 

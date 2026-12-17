@@ -11,15 +11,17 @@
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/pipeline.cuh"
 #include "carry/blackwell/storage.cuh"
+#include "common/atoms/registers.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
 #include "common/stamp_rows.cuh"
 
 namespace fsla::carry::blackwell {
 
-//: FIXED by the supply, fold, read and drain groups in the family spec.
-inline constexpr int kThreads = 4 * kGroupWarps * ops::kBallotLanes;
-inline constexpr int kIssuer = kGroupWarps - 1;
+//: FIXED by the mixed, fold and read groups in the family spec.
+inline constexpr int kThreads = (2 * kGroupWarps + kReaders + 1) * ops::kBallotLanes;
+//: FIXED by the first warp of the mixed group owning tensor issue.
+inline constexpr int kIssuer = 3 * kGroupWarps;
 inline constexpr int kStampCap = 2 * 2 + 2;
 
 template <int kCc, int Levels, int Share, int Window, int Stamp>
@@ -47,9 +49,12 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   init_handoffs(edges, slots, thread);
   ops::async_fence();
   ops::dependency_wait();
-  if (thread < S::kValueBytes / 4) {
+  static_assert(S::kValueBytes <= kThreads * sizeof(std::uint64_t));
+  if (thread < S::kValueBytes / 8) {
     const auto ones = S::payload(S::ones(args.record->rings));
-    ops::store_shared_u32(ones + 4 * thread, 0x3f803f80u);
+    const unsigned line = thread >> 1;
+    const bool mass = (thread & 1) == 0 && ((line ^ (line >> 3)) & (Share / 8 - 1)) == 0;
+    ops::store_shared_u64(ones + 8 * thread, mass ? 0x3f80u : 0u, 0u);
     ops::async_fence();
   }
   const int writers = 1 + (args.record->rings.writer_units[1] != 0);
@@ -58,35 +63,30 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));
 
   const Pipeline pipeline{edges, slots, windows, writers, lane};
-  if (warp < kGroupWarps) {
-    if (warp == kIssuer) {
-      if (ops::elect_issuer())
-        pipeline.issue(Issue<Bt, Levels, Share>::open(args, edges.tensor_base));
-    } else {
-      //: @region supply
-      if (warp >= kRead) {
-        Supply<Bt, Levels, Share, Window, true>::produce(args, blockIdx.x, slots, warp, windows,
-                                                         writers, lane);
-      } else if (ops::lane_all(warp < writers)) {
-        Supply<Bt, Levels, Share, Window, false>::produce(args, blockIdx.x, slots, warp, windows,
-                                                          writers, lane);
-      }
-    }
-  } else if (warp < 2 * kGroupWarps) {
+  if (warp >= 2 * kGroupWarps && warp < kIssuer) {
+    ops::registers_down<112>();
+    const auto rank = warp - 2 * kGroupWarps;
     using Publisher = State<Bt, Levels, Share>;
-    const auto state =
-        Publisher::open(args, blockIdx.x, edges.tensor_base, warp - kGroupWarps, lane);
-    using Producer = Expand<Bt, Levels, Share, false>;
-    pipeline.fold(state,
-                  Producer::open(args, state.box, warp - kGroupWarps, lane, edges.tensor_base));
-  } else if (warp < 3 * kGroupWarps) {
-    const auto box = Box<Levels>::at(args.grid, *args.record, blockIdx.x);
-    using Producer = Expand<Bt, Levels, Share, true>;
-    pipeline.read(Producer::open(args, box, warp - 2 * kGroupWarps, lane, edges.tensor_base));
+    const auto state = Publisher::open(args, blockIdx.x, edges.tensor_base, rank, lane);
+    using Producer = Expand<Bt, Levels, Share>;
+    pipeline.fold(state, Producer::open(args, state.box, rank, lane, edges.tensor_base), Window);
+  } else if (warp >= kGroupWarps && warp < 2 * kGroupWarps) {
+    //: @region supply
+    ops::registers_down<80>();
+    const unsigned stream = (warp - kGroupWarps) / 2;
+    if (ops::lane_all(stream < writers))
+      Supply<Bt, Levels, Share, Window>::produce(args, blockIdx.x, slots, stream, windows, writers,
+                                                 lane, warp & 1);
   } else {
-    using Consumer = Drain<Bt, Levels, Share, Window>;
-    pipeline.drain(
-        Consumer::open(args, blockIdx.x, edges.tensor_base, warp - 3 * kGroupWarps, lane));
+    ops::registers_up<160>();
+    if (warp == kIssuer) {
+      Issue<Bt, Levels, Share>::open(args, edges.tensor_base)
+          .run(edges, slots, windows, writers, lane == 0);
+    } else {
+      //: @region readout
+      const unsigned worker = warp < kGroupWarps ? warp : warp - (2 * kGroupWarps + 1);
+      Drain<Bt, Levels, Share, Window>::read(args, blockIdx.x, pipeline, worker);
+    }
   }
 
   //: @region exit

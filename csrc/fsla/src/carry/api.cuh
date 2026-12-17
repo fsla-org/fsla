@@ -23,7 +23,7 @@ struct Arguments;
 
 void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<Tensor> masks,
          std::vector<std::int64_t> slots, std::vector<Tensor> read, std::vector<Tensor> write,
-         std::vector<Tensor> scales, Tensor values, std::optional<Tensor> state_in,
+         Tensor write_factor, Tensor read_factor, Tensor values, std::optional<Tensor> state_in,
          std::optional<Tensor> state_out, std::vector<std::int64_t> descriptor, bool planned);
 
 std::vector<std::vector<std::int64_t>> arms();

@@ -22,7 +22,6 @@ from tests.oracle.tolerances import (
     CARRY_STATE,
     DECODE_STATE,
     DECODE_Y,
-    PREFILL_MAGNITUDE,
     PREFILL_READOUT,
     PREFILL_READOUT_ROUNDING,
     PRODUCE_DIGIT,
@@ -33,6 +32,7 @@ from tests.oracle.tolerances import (
     PRODUCE_VALUES,
     PROJECTION_LOGITS,
     RULES,
+    carry_share,
     readout_share,
 )
 
@@ -73,7 +73,7 @@ def test_the_cells_upstream_atol_moves_every_clause_and_a_rule_can_derive_a_clau
     assert float(allowance) == pytest.approx(2.0 ** -8 * (2 * 0.5 + 1.0))
     #: the carry's classes: a share of the cell's operand magnitude, the exit state's with the store's rounding beside it
     for rule in (CARRY_NUM, CARRY_DEN):
-        allowance, _ = allowances(reference, rule, Cell(magnitudes=magnitudes))
+        allowance, _ = allowances(reference, rule, ReadoutCell(read_terms=1, magnitudes=magnitudes))
         assert float(allowance) == pytest.approx(0.02242841483683 * 0.5, abs=1e-12)
     allowance, _ = allowances(reference, CARRY_STATE, Cell(magnitudes=magnitudes, upstream_atol=0.25))
     assert float(allowance) == pytest.approx(0.00979905881285 * 0.5 + 0.25, abs=1e-12)
@@ -233,19 +233,6 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
             assert_slots_close(levels + wrong, levels, rule=PRODUCE_LO_LEVELS, what="past it, or a zero not exact")
 
 
-class _ReadScales:
-    """One flattened plane for each (write head, term) in the readout model."""
-
-    def __init__(self, scales, read_terms):
-        self._scales, (self.batch, self.term_planes, self.tokens) = scales, scales[0].shape
-        self.read_terms = read_terms
-        self.write_heads = self.term_planes // read_terms
-
-    def scales(self, side):
-        assert side == "read"
-        return self._scales
-
-
 @pytest.mark.parametrize("read_terms", [1, 2, 3, 4, 8])
 def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share(read_terms):
     """Unequal term magnitudes, cancellation and cold reads with a declared incoming error."""
@@ -270,23 +257,22 @@ def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_s
     over = mass + READOUT_EPS
     y = joint(num) / over
     A = (joint(magnitude) + y.abs() * mass) / over
-    edge = PREFILL_MAGNITUDE * (1 - 2.0 ** -12)
+    share = readout_share(read_terms)
+    edge = share * (1 - 2.0 ** -12)
     U = 1e-3 * magnitude
     sign = torch.where(y >= 0, 1.0, -1.0).repeat_interleave(read_terms, dim=2)
     up = num + sign * (edge * magnitude + U)
     down = den * (1 - edge)
-    got = model(up.float(), down.float(), _ReadScales(scales, read_terms)).double()
+    got = model(joint(up).float(), joint(down.unsqueeze(-1)).squeeze(-1).float()).double()
     incoming = joint(U) / over
     cell = ReadoutCell(read_terms=read_terms, magnitudes=A, upstream_atol=incoming)
     assert_slots_close(got, y, rule=PREFILL_READOUT, what="joint readout at the planes' share", cell=cell)
-    gamma = read_terms * 2.0 ** -24 / (1 - read_terms * 2.0 ** -24)
-    share = PREFILL_MAGNITUDE + gamma * (1 + PREFILL_MAGNITUDE)
-    assert readout_share(read_terms) == share
+    assert 1 + share == pytest.approx((1 + carry_share(read_terms)) * (1 + 2.0 ** -24) ** read_terms, abs=1e-14)
     quotient = (1 + PREFILL_READOUT_ROUNDING) / (1 - share)
     allowance, _ = allowances(y, PREFILL_READOUT, cell)
     assert torch.allclose(allowance, quotient * (share * A + incoming) + PREFILL_READOUT_ROUNDING * y.abs())
     cold = (mass < 1e-3 * READOUT_EPS).expand_as(y)
-    beyond = (got - y).abs() > PREFILL_MAGNITUDE / (1 - PREFILL_MAGNITUDE) * A + incoming
+    beyond = (got - y).abs() > share / (1 - share) * A + incoming
     assert bool(beyond[cold].any()), "a cold read's own rounding passes the quotient's share"
 
 
@@ -301,3 +287,44 @@ def test_the_quantizations_rule_holds_a_level_within_its_rows_share_and_a_zero_e
                   torch.tensor([[1e-9, 0.0, 0.0, 0.0]])):
         with pytest.raises(AssertionError):
             assert_slots_close(levels + wrong, levels, rule=PRODUCE_LEVELS, what="past it, or a zero not exact")
+
+
+@pytest.mark.parametrize("read_terms", [1, 2, 3, 4, 8])
+def test_joint_planes_match_weighting_the_decomposed_terms(read_terms):
+    """Read scales can be applied to each partial before summation, including a carried entry."""
+    from types import SimpleNamespace
+
+    from fsla.ops.carry import scale_products
+    from tests.oracle import reference
+    from tests.oracle.cells import sum_terms
+
+    generator = torch.Generator().manual_seed(234)
+    batch, tokens, heads, channels = 2, 9, 2, 8
+    planes = heads * read_terms
+    widths = (2, 4)
+    scales = tuple(torch.randint(0, 9, (batch, planes, tokens), generator=generator).float() / 4 for _ in widths)
+    scales[0][:, :, 0] = 0
+    one = torch.ones(batch, heads, tokens)
+    routes = SimpleNamespace(write_heads=heads, read_terms=read_terms,
+                             scales=lambda side: scales if side == "read" else (one, one))
+    _, reader = scale_products(routes)
+    read = tuple(torch.randint(0, 5, (batch, tokens, planes, n), generator=generator).double() for n in widths)
+    write = tuple(torch.randint(0, 5, (batch, tokens, heads, n), generator=generator).double() for n in widths)
+    scaled = tuple(r * s.transpose(1, 2).unsqueeze(-1) for r, s in zip(read, scales, strict=True))
+    values = torch.randn(batch, tokens, heads, channels, generator=generator).bfloat16().double()
+    entry = torch.randint(0, 9, (batch, heads, 8, channels + 1), generator=generator).double()
+
+    def parts(levels):
+        num, den, state = reference.inter_reference(levels, write, values, widths, 4, state_in=entry)
+        local_num, local_den = reference.intra_reference(levels, write, values, widths, 4)
+        return (num, den, local_num, local_den), state
+
+    raw, before = parts(read)
+    weighted, after = parts(scaled)
+    assert torch.equal(before, after)
+    for partial, expected in zip(raw, weighted, strict=True):
+        r = reader.transpose(1, 2)
+        actual = partial * (r if partial.ndim == 3 else r.unsqueeze(-1))
+        joint = sum(actual[:, :, i::read_terms] for i in range(read_terms))
+        assert torch.equal(joint, sum_terms(routes, expected))
+        assert not joint[:, 0].count_nonzero()

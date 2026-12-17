@@ -5,9 +5,8 @@ against the fp64 within-window term of the same call (`tests/oracle/reference.py
 own dequantized operands), slot by slot under the intra's rules -- the numerator and the denominator in the recurrence's
 units.
 
-The intra reads no state, so a cell's entry state changes nothing it computes. The kernel's ``num`` and ``den`` leave
-each token's term factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it (`tests.oracle.cells.in_truth`)
-before it is compared. The numerator's rule reads the same term on the values' magnitudes, the denominator's its own
+The intra reads no state, so a cell's entry state changes nothing it computes. The joint planes include all term weights.
+The numerator's rule reads the same term on the values' magnitudes, the denominator's its own
 (`tests/oracle/tolerances.py`: INTRA_NUM, INTRA_DEN). The intra's contract is depth 1 to 4, every level a power of two
 from 16 to 256 digits and a value width of whole 8-channel pieces up to 128 (`fsla.ops.intra.reads`); a cell of another
 form is refused by the op's entry by name.
@@ -29,7 +28,7 @@ from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference as oracle
-from tests.oracle.cells import in_truth
+from tests.oracle.cells import sum_terms
 from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM
 
 #: the text the op's entry refuses a form outside the intra's contract by
@@ -56,12 +55,12 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     """One intra launch into zeroed fp32 planes of the call's shape at the values' width: ``num`` and ``den`` in the
     recurrence's units."""
     routes, values = call.routes, call.values
-    B, T, H = routes.batch, routes.tokens, routes.term_planes
+    B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
     intra_ops.intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))
     torch.cuda.synchronize()
-    return {"num": in_truth(num, routes), "den": in_truth(den, routes)}
+    return {"num": num.double(), "den": den.double()}
 
 
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
@@ -73,7 +72,9 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     widths = routes.topology.widths
     num, den = oracle.intra_reference(read, write, values.double(), widths, window_of())
     magnitude, _ = oracle.intra_reference(read, write, values.double().abs(), widths, window_of())
-    return {"num": num, "den": den}, {"num": Cell(magnitudes=magnitude), "den": Cell(magnitudes=den)}
+    mass = sum_terms(routes, den)
+    return ({"num": sum_terms(routes, num), "den": mass},
+            {"num": Cell(magnitudes=sum_terms(routes, magnitude)), "den": Cell(magnitudes=mass)})
 
 
 def serves(cell) -> str | None:

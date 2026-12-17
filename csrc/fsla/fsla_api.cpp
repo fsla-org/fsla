@@ -44,7 +44,8 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "carry(Tensor(c!) num, Tensor(d!) den, Tensor(a!) workspace, Tensor density, Tensor[] masks, "
       "int[] slots, Tensor[] read, "
-      "Tensor[] write, Tensor[] scales, Tensor values, Tensor(b)? state_in, Tensor(b!)? state_out, "
+      "Tensor[] write, Tensor write_factor, Tensor read_factor, Tensor values, "
+      "Tensor(b)? state_in, Tensor(b!)? state_out, "
       "int[] descriptor, bool planned) -> ()");
   m.def(
       "carry_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, int[] widths, "

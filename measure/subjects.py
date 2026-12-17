@@ -135,7 +135,7 @@ def carry_op(fx) -> Launch:
 def _carry(fx, *, kernel: bool) -> Launch:
     import fsla
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import bind_carry, output_planes
+    from fsla.ops.carry import bind_carry, output_planes, scale_products
     from measure.cells import realize
     from measure.cells.decode import seed
 
@@ -150,7 +150,8 @@ def _carry(fx, *, kernel: bool) -> Launch:
         if drawn.entry is not None:
             seed(state, drawn.entry.to(values.device))
         plane = state._plane
-        entry = plane.clone()
+        if drawn.entry is not None:
+            entry = plane.clone()
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
                                         stamp=stamp_level(fx)), serving="carry")
 
@@ -159,7 +160,9 @@ def _carry(fx, *, kernel: bool) -> Launch:
         plan = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                             state=state), serving="carry_plan")
     num, den = output_planes(routes, values)
-    launch = bind_carry(routes, values, masks, density, call, num, den, plane, plane, plan_descriptor=plan)
+    products = scale_products(routes)
+    launch = bind_carry(routes, values, masks, density, call, num, den, plane if entry is not None else None,
+                        plane, plan_descriptor=plan, products=products)
 
     def clear():
         num.zero_()
@@ -167,13 +170,14 @@ def _carry(fx, *, kernel: bool) -> Launch:
 
     def run():
         if not kernel:
+            scale_products(routes, out=products)
             clear()
         launch()
 
     def reset():
         if kernel:
             clear()
-        if plane is not None:
+        if entry is not None:
             plane.copy_(entry)
 
     run()
@@ -206,6 +210,7 @@ def intra(fx) -> Launch:
     added into zeroed planes, made once and zeroed by each call as the carry's op makes its own, the values and the planes
     at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops.carry import scale_products
     from fsla.ops.intra import intra as intra_op
     from measure.cells import realize
 
@@ -213,14 +218,15 @@ def intra(fx) -> Launch:
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)))
     values = values.contiguous()
-    B, T, H = routes.batch, routes.tokens, routes.term_planes
+    products = scale_products(routes)
+    B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((B, T, H, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, T, H), dtype=torch.float32, device=values.device)
 
     def run():
         num.zero_()
         den.zero_()
-        intra_op(routes, values, num, den, call)
+        intra_op(routes, values, num, den, call, products=products)
         return num, den
 
     run()

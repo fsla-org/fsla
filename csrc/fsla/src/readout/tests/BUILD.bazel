@@ -58,6 +58,7 @@ cpu_test(
     name = "test_readout",
     data = [
         "//fsla/ops:_ext",
+        "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:readout",

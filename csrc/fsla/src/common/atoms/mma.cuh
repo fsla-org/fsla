@@ -35,21 +35,33 @@ struct TensorInstruction {
 };
 
 __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, MatrixDescriptor b,
-                                           TensorInstruction instruction, uint4 disable, bool add) {
+                                           TensorInstruction instruction, uint4 disable, bool add,
+                                           bool enable = true) {
   asm volatile(
-      "{ .reg .pred p; setp.ne.u32 p, %8, 0; "
-      "tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, {%4,%5,%6,%7}, p; }"
+      "{ .reg .pred p, active; setp.ne.u32 p, %8, 0; setp.ne.u32 active, %9, 0; "
+      "@active tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, {%4,%5,%6,%7}, p; }"
       :
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
-        "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add))
+        "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(enable))
       : "memory");
 }
 
-__device__ __forceinline__ void commit_tensor(SmemAddr completion) {
-  asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];"
-               :
-               : "r"(completion)
-               : "memory");
+__device__ __forceinline__ void commit_tensor(SmemAddr completion, bool issuer) {
+  asm volatile(
+      "{ .reg .pred active; setp.ne.u32 active, %1, 0; "
+      "@active tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0]; }"
+      :
+      : "r"(completion), "r"(int(issuer))
+      : "memory");
+}
+
+//: The two packed words for each row are adjacent in expansion order.
+//: mma.sync takes both rows of the lower K half before the upper K half.
+__device__ __forceinline__ void register_mma(float* d, uint4 a, uint2 b) {
+  asm("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a.x), "r"(a.z), "r"(a.y), "r"(a.w), "r"(b.x), "r"(b.y));
 }
 
 }  // namespace fsla::ops

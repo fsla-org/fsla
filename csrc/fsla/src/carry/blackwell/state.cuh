@@ -121,7 +121,7 @@ struct State {
   }
 
   __device__ void place(unsigned row) const {
-    const auto image = box.image_row(row);
+    const auto image = S::permute(box.image_row(row));
     Tiles::template get<Publication>()[row] = S::image(image, 0, row & box.skew_mask);
   }
 
@@ -194,17 +194,23 @@ struct State {
 #pragma unroll 1
     for (unsigned slab = 0; slab < volume; slab += 128) {
       const unsigned row = slab + first;
-      auto held = ops::read_tensor_octet(address);
-      const int start = offsets[row];
-      static_for<T::kN / 8>([&](auto i) {
+      const auto group = [&](auto begin, auto count) {
+        ops::TensorOctet batch[count];
+        static_for<count>(
+            [&](auto i) { batch[i] = ops::read_tensor_octet(address + (begin + i) * 8); });
+        const auto target = offsets[row];
         ops::tensor_reads_done();
-        const auto current = held;
-        if constexpr (i + 1 < T::kN / 8) held = ops::read_tensor_octet(address + (i + 1) * 8);
-        const auto& x = current.values;
-        const auto packed = make_uint4(ops::pack_bf16x2(x[0], x[1]), ops::pack_bf16x2(x[2], x[3]),
-                                       ops::pack_bf16x2(x[4], x[5]), ops::pack_bf16x2(x[6], x[7]));
-        if (row < volume) image[start + 8 * i] = packed;
-      });
+        static_for<count>([&](auto i) {
+          const auto& x = batch[i].values;
+          const auto packed =
+              make_uint4(ops::pack_bf16x2(x[0], x[1]), ops::pack_bf16x2(x[2], x[3]),
+                         ops::pack_bf16x2(x[4], x[5]), ops::pack_bf16x2(x[6], x[7]));
+          if (row < volume) image[target + 8 * (begin + i)] = packed;
+        });
+      };
+      group(std::integral_constant<int, 0>{}, std::integral_constant<int, 5>{});
+      if constexpr (Share == plan::CarryLayout::kWide)
+        group(std::integral_constant<int, 5>{}, std::integral_constant<int, 4>{});
       address = address + T::kN;
     }
     ops::async_fence();

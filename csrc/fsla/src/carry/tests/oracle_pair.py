@@ -4,11 +4,9 @@
 of the same call, slot by slot under the carry's rules -- the numerator and the denominator in the recurrence's units,
 and the state at exit where the cell binds one.
 
-A cell's call is its bundle (`measure.subjects.bundle_of`), and its state the bench's: a cell that binds a state
-(``fresh``: a zeroed plane; ``carried``: its drawn entry, `measure.cells.decode.seed`) runs the stateful call, read at
-entry and stored at exit, and a cell that binds none (``none``) the stateless call, which has no state slot. The kernel's
-``num`` and ``den`` leave each token's term factor ``r`` out (`fsla.ops.prefill`), so each is multiplied by it
-(`tests.oracle.cells.in_truth`) before it is compared. The reference starts from what the entry's planes hold (their
+Fresh cells store state without loading it. Carried cells load and store the page format. Stateless
+cells touch neither. Compare the joint planes directly with the fp64 sum of the dequantized terms.
+The reference starts from what the entry's planes hold (their
 `materialize()`), and each slot's rule reads the cell `tests.oracle.cells.carry_rule_cells` derives: a share of the
 slot's operand magnitude (docs/specs/kernels/carry.md#oracle-rule). A call that is not whole 64-token row tiles is
 outside the kernel's contract, refused at its entry by name; the layer pads (docs/specs/interface/two-contracts.md).
@@ -32,7 +30,7 @@ from measure.cells.decode import seed
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
 from tests.oracle import reference as oracle
-from tests.oracle.cells import carry_rule_cells, in_truth
+from tests.oracle.cells import carry_rule_cells, sum_terms
 from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
 #: the carry's row tile: a call of another length is refused at the kernel's entry by this text
@@ -50,6 +48,7 @@ class Call:
     masks: Any
     density: torch.Tensor
     entry: Any
+    carried: bool
 
 
 def prepare(cell, params) -> Call:
@@ -66,7 +65,8 @@ def prepare(cell, params) -> Call:
                                  d_v=values.shape[-1], device=values.device)
         if drawn.entry is not None:
             seed(entry, drawn.entry.to(values.device))
-    return Call(routes=routes, values=values, masks=masks, density=density, entry=entry)
+    return Call(routes=routes, values=values, masks=masks, density=density, entry=entry,
+                carried=drawn.entry is not None)
 
 
 def subject(call: Call) -> dict[str, torch.Tensor]:
@@ -76,10 +76,10 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     exit_ = None if entry is None else entry.clone()
     num, den = carry_ops.carry(routes, values, call.masks, call.density,
                                call_descriptor(routes, values, entry, serving="carry"),
-                               state_in=None if entry is None else entry._plane,
+                               state_in=entry._plane if call.carried else None,
                                state_out=None if exit_ is None else exit_._plane)
     torch.cuda.synchronize()
-    out = {"num": in_truth(num, routes), "den": in_truth(den, routes)}
+    out = {"num": num.double(), "den": den.double()}
     if exit_ is not None:
         out["state"] = exit_.materialize().double()
     return out
@@ -94,7 +94,7 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     num, den, exit_ = oracle.inter_reference(tuple(x.double() for x in read), tuple(x.double() for x in write),
                                              values.double(), routes.topology.widths, window_of(), state_in=state)
     num_cell, den_cell, state_cell = carry_rule_cells(routes, values, exit_, state)
-    want, cells = {"num": num, "den": den}, {"num": num_cell, "den": den_cell}
+    want, cells = {"num": sum_terms(routes, num), "den": sum_terms(routes, den)}, {"num": num_cell, "den": den_cell}
     if entry is not None:
         want["state"], cells["state"] = exit_, state_cell
     return want, cells

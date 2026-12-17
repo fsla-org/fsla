@@ -49,15 +49,18 @@ __device__ __forceinline__ void mbar_wait_suspended(SmemAddr a, uint32_t parity)
       : "memory");
 }
 
-//: the same, asked once
-__device__ __forceinline__ bool mbar_test(SmemAddr a, uint32_t parity) {
+//: Test one live generation. A disabled test returns the chosen result without touching the barrier.
+__device__ __forceinline__ bool mbar_test(SmemAddr a, uint32_t parity, bool active = true,
+                                          bool skipped = false) {
   uint32_t ok;
   asm volatile(
-      "{\n.reg .pred p;\n"
-      "mbarrier.test_wait.parity.shared.b64 p, [%1], %2;\n"
+      "{\n.reg .pred p, enabled;\n"
+      "setp.ne.u32 enabled, %3, 0;\n"
+      "setp.ne.u32 p, %4, 0;\n"
+      "@enabled mbarrier.test_wait.parity.shared.b64 p, [%1], %2;\n"
       "selp.u32 %0, 1, 0, p;\n}\n"
       : "=r"(ok)
-      : "r"(a), "r"(parity)
+      : "r"(a), "r"(parity), "r"(int(active)), "r"(int(skipped))
       : "memory");
   return ok != 0u;
 }
@@ -123,6 +126,18 @@ __device__ __forceinline__ void mbar_expect_bytes(SmemAddr a, ByteCount bytes) {
       "{\n.reg .b64 st;\nmbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" ::"r"(a),
       "r"(bytes.value)
       : "memory");
+}
+
+//: Two warps meet and agree on a further batch before publishing their counts.
+__device__ __forceinline__ bool pair_pending(int id, bool more) {
+  unsigned result;
+  asm volatile(
+      "{ .reg .pred p, q; setp.ne.b32 p, %2, 0; "
+      "bar.red.or.pred q, %1, 64, p; selp.u32 %0, 1, 0, q; }"
+      : "=r"(result)
+      : "r"(id), "r"(static_cast<unsigned>(more))
+      : "memory");
+  return result != 0;
 }
 
 }  // namespace ops

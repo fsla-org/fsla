@@ -27,30 +27,46 @@ __all__ = ["carry"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
-          workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(num, den)``: fp32 ``[B, T, H, d_v]`` and ``[B, T, H]``, the inter term's sums over each token's term factor
-    ``r`` (:func:`fsla.ops.readout.readout` applies it), from ``state_in`` or a zero state. ``routes`` is the
-    bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major), ``values``
+          workspace=None, *, products=None) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(num, den)``: fp32 ``[B, T, H_w, d_v]`` and ``[B, T, H_w]``, the weighted sums across terms
+    from ``state_in`` or a zero state. ``products`` lets prefill share the prepared factors with intra.
+    ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major), ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
     a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
     num, den = output_planes(routes, values)
-    launch = bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out, workspace)
+    launch = bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out, workspace,
+                        products=products)
     launch()
     return num, den
 
 
+def scale_products(routes, *, out=None):
+    """Prepare contiguous fp32 [batch, plane, token] factors in level order for both contractions."""
+    write, read = routes.scales("write"), routes.scales("read")
+    unit = 255.0 ** -len(write)
+    writer = torch.mul(write[0], unit, out=None if out is None else out[0])
+    for scale in write[1:]:
+        writer.mul_(scale)
+    reader = read[0]
+    if len(read) > 1:
+        reader = torch.mul(reader, read[1], out=None if out is None else out[1])
+        for scale in read[2:]:
+            reader.mul_(scale)
+    return writer.contiguous(), reader.contiguous()
+
+
 def output_planes(routes, values):
     """Allocate the two additive outputs in the caller's layout."""
-    shape = routes.batch, routes.tokens, routes.term_planes
+    shape = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((*shape, values.shape[-1]), device=values.device, dtype=torch.float32)
     den = torch.zeros(shape, device=values.device, dtype=torch.float32)
     return num, den
 
 
 def bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out,
-               workspace=None, *, plan_descriptor=None):
+               workspace=None, *, plan_descriptor=None, products=None):
     """Bind stable operands. A separate planner descriptor requests an isolated carry measurement.
 
     The ordinary call runs both launches in one extension call. A kernel measurement prepares its
@@ -70,9 +86,9 @@ def bind_carry(routes, values, masks, density, descriptor, num, den, state_in, s
         workspace = plan_workspace(widths, masked, heads, routes.tokens, values.device)
     read = [block.data for block in routes.read]
     write = [block.data for block in routes.write]
-    scales = list(routes.scales("write"))
-    launch = partial(extension().carry, num, den, workspace, density, planes, slots, read, write, scales,
-                     values, state_in, state_out, list(descriptor.words), plan_descriptor is not None)
+    writer, reader = scale_products(routes) if products is None else products
+    launch = partial(extension().carry, num, den, workspace, density, planes, slots, read, write,
+                     writer, reader, values, state_in, state_out, list(descriptor.words), plan_descriptor is not None)
     if plan_descriptor is not None:
         return launch
 

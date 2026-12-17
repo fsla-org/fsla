@@ -173,8 +173,11 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
 
 
 @pytest.mark.parametrize("arm", ["carry", "carry_op"])
-def test_carry_timing_boundaries(monkeypatch, arm):
-    """The isolated entry plans once. The op clears outputs on each call. Both restore in-place state."""
+@pytest.mark.parametrize("mode", ["none", "fresh", "carried"])
+def test_carry_timing_boundaries(monkeypatch, arm, mode):
+    """The isolated entry plans once. The op clears outputs on each call. Only a carried call restores its input."""
+    from dataclasses import replace
+
     import torch
 
     import fsla
@@ -184,6 +187,10 @@ def test_carry_timing_boundaries(monkeypatch, arm):
 
     spec = by_name("carry-alt-k4-16x16-T1024-s59245")
     draw = cells.realize(spec, device="cpu")
+    spec = replace(spec, state=mode)
+    draw = SimpleNamespace(read=draw.read, write=draw.write, gain=draw.gain, v=draw.v,
+                           entry=torch.ones(1) if mode == "carried" else None)
+    monkeypatch.setattr("measure.cells.decode.seed", lambda s, x: s._plane.fill_(1))
     monkeypatch.setattr(cells, "realize", lambda _spec: draw)
     descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
     monkeypatch.setattr("fsla.engine.prefill_call.descriptor_of", lambda *_a, **_kw: descriptor)
@@ -202,8 +209,11 @@ def test_carry_timing_boundaries(monkeypatch, arm):
         buffers.append((num, den))
         num.fill_(1)
         den.fill_(2)
-        if _args[-4] is not None:
-            assert _args[-4] is _args[-3] is state and not state.any()
+        assert _args[-4] is (state if mode == "carried" else None)
+        assert _args[-3] is (None if mode == "none" else state)
+        if mode == "carried":
+            assert (state == 1).all()
+        if mode != "none":
             state.fill_(3)
 
     monkeypatch.setattr(carry_ops, "extension", lambda: SimpleNamespace(carry=execute))
@@ -213,7 +223,7 @@ def test_carry_timing_boundaries(monkeypatch, arm):
     for _ in range(2):
         launch.call()
         launch.reset()
-        assert not state.any()
+        assert (state == {"none": 0, "fresh": 3, "carried": 1}[mode]).all()
     assert calls == (["prepare", "carry", "carry", "carry"] if arm == "carry" else ["both"] * 3)
     assert all(num is buffers[0][0] and den is buffers[0][1] for num, den in buffers)
     assert bool(buffers[0][0].any()) == (arm == "carry_op")

@@ -16,7 +16,7 @@ applies-to:
 | the fold | bf16 factor times exact byte, rounded to bf16 as in [carry](../kernels/carry.md#expansion-form), raw bf16 values | fp32 |
 | the carry read | bf16 state image and bf16 coefficient without read scales | fp32 |
 | the intra | a window's pair products of rows exact (an integer u8 MMA, or a bf16 MMA on digits widened exactly at staging); the pair's weight bf16; the values bf16 | fp32, or the integer MMA's exact sum |
-| the output planes | one numerator and mass per token and term, without read scales | fp32 inside a CTA and across CTAs |
+| the output planes | one joint numerator and mass per token and write head, including read scales | fp32 inside a CTA and across CTAs |
 | decode | the bundle's token, the stored state | each written element updated in fp32, rounded to its group's unit |
 | the joint read | each term's scale product times its numerator and mass | fp32 across the G terms of a write head |
 | the output | one quotient per write head with eps added once to the joint mass, written in bf16 | fp32 through the division |
@@ -32,6 +32,8 @@ intra's Gram step only. Each component has one form across densities and cards u
 everywhere. The family's error class is the bf16 output store's own, accepted on every card.
 
 ## Why
+
+Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "Joint only" and "per head for simplicity, knowing we may be able to optimize later".
 

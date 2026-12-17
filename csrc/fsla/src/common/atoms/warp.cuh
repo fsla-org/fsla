@@ -189,5 +189,7 @@ __device__ __forceinline__ int lane_max(int x) { return __reduce_max_sync(0xFFFF
 //: A VALUE EVERY LANE HOLDS ALIKE, MADE THE WARP'S: uniform to the compiler and held -- see docs/guides/registers.md
 __device__ __forceinline__ int warp_uniform(int x) { return lane_max(x); }
 
+__device__ __forceinline__ unsigned reverse_bits(unsigned mask) { return __brev(mask); }
+
 }  // namespace ops
 }  // namespace fsla

@@ -1,12 +1,13 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""Host checks of the readout arithmetic on per-term planes, including the single bf16 store."""
+"""Host checks of the readout arithmetic on joint planes, including the single bf16 store."""
 from __future__ import annotations
 
 import pytest
 import torch
 
 import fsla
+from fsla.ops.carry import output_planes, scale_products
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.readout import model
 
@@ -27,7 +28,7 @@ def _routes(depth: int, read_terms: int = 1):
 
 
 def _planes(seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(num, den)``: fp32 planes over the term factor, the den nonnegative and some of it zero (a cold read)."""
+    """``(num, den)``: fp32 joint planes, the den nonnegative and some of it zero (a cold read)."""
     generator = torch.Generator().manual_seed(seed)
     num = torch.randn(B, T, H, DV, generator=generator)
     den = torch.rand(B, T, H, generator=generator) * 4.0
@@ -35,33 +36,26 @@ def _planes(seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     return num, den
 
 
-def _definition(num: torch.Tensor, den: torch.Tensor, routes) -> torch.Tensor:
-    """``y = num / (den + eps / r)`` in fp64, ``r`` the read scales' product."""
-    r = torch.ones(B, H, T, dtype=torch.float64)
-    for scale in routes.scales("read"):
-        r = r * scale.double()
-    r = r.transpose(1, 2)
-    return num.double() / (den.double() + READOUT_EPS / r).unsqueeze(-1)
-
-
-@pytest.mark.parametrize("depth", [1, 2, 3, 4])
-def test_the_host_model_is_the_readouts_definition_within_its_bf16_rounding(depth):
-    routes = _routes(depth)
-    num, den = _planes(depth)
-    y = model(num, den, routes)
-    want = _definition(num, den, routes)
+def test_the_host_model_is_the_readouts_definition_within_its_bf16_rounding():
+    num, den = _planes()
+    y = model(num, den)
+    want = num.double() / (den.double() + READOUT_EPS).unsqueeze(-1)
     assert y.dtype is torch.bfloat16 and tuple(y.shape) == (B, T, H, DV)
     err = (y.double() - want).abs()
     assert bool((err <= OUTPUT_ROUNDING * want.abs()).all()), float((err / want.abs().clamp_min(1e-30)).max())
 
 
-def test_a_token_that_reads_nothing_reads_zero():
-    """A term factor of zero (a level's read scale zero) reads exactly zero, whatever its planes hold."""
-    routes = _routes(2)
-    num, den = _planes()
-    routes.scales("read")[1][:, :, 5] = 0.0
-    y = model(num, den, routes)
-    assert bool((y[:, 5] == 0).all()) and bool((y[:, 6] != 0).any())
+@pytest.mark.parametrize("depth", [1, 2, 3, 4])
+def test_products_are_per_write_head_and_per_term(depth):
+    routes = _routes(depth, read_terms=3)
+    writer, reader = scale_products(routes)
+    for side, product, unit in (("write", writer, 255.0 ** -depth), ("read", reader, 1.0)):
+        expected = torch.tensor(unit)
+        for scale in routes.scales(side):
+            expected = expected * scale
+        assert product.is_contiguous() and torch.equal(product, expected)
+    num, den = output_planes(routes, torch.empty(B, T, H, DV))
+    assert num.shape == (B, T, H, DV) and den.shape == (B, T, H)
 
 
 def test_terms_are_scaled_before_one_division_per_head():
@@ -72,7 +66,11 @@ def test_terms_are_scaled_before_one_division_per_head():
     second[:, :, 0] = 0
     num = torch.tensor([2., -2., 100., 4., 8., -1.]).view(1, 1, -1, 1).expand(B, T, -1, DV)
     den = torch.tensor([1., 8., 9., 1., 2., 4.]).view(1, 1, -1).expand(B, T, -1)
-    y = model(num, den, routes)
+    _, reader = scale_products(routes)
+    weights = reader.transpose(1, 2)
+    joint_num = (num * weights.unsqueeze(-1)).unflatten(2, (H, 3)).sum(3)
+    joint_den = (den * weights).unflatten(2, (H, 3)).sum(3)
+    y = model(joint_num, joint_den)
     assert tuple(y.shape) == (B, T, H, DV)
     assert torch.count_nonzero(y[:, 0]) == 0
     expected = torch.tensor([0.5 / (2.5 + READOUT_EPS), 1.5 / (2.5 + READOUT_EPS)], dtype=torch.bfloat16)

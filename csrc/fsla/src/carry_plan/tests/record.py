@@ -29,7 +29,7 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
     first, second, read_units, batch, remaining = struct.unpack_from("<5i", record, 40)
-    assert batch in (16, 32, 64) and first * 16 >= 2 * batch and read_units >= 8 and remaining >= 0
+    assert batch in (16, 32, 64, 128) and first * 16 == 2 * batch and read_units == 14 and remaining >= 0
     assert second == 0 if fold == box else second * 16 >= 2 * batch
     bases = struct.unpack_from("<36I", record, 60)
     output = packed[256:].view(torch.int32)

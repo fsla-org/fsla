@@ -25,27 +25,28 @@ materialized. It reads no state. Its ruled form:
   alone (its oracle and its perf row) is launched without `dependent`.
 - <a id="whole-width"></a>THE WHOLE VALUE WIDTH IN ONE CTA: up to 128 channels as one or two 64-channel slices, never carved across CTAs, so the
   level products are computed once; the value step's N is the call's channels rounded up to the granule of 8.
-- <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. Each token and term has one numerator and one mass.
-  Both kernels omit the term factor and add only to the row for that term.
+- <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. Each token and write head has one numerator and one mass.
+  Both kernels weight partials before reduction. Intra adds at most one contribution per term and output slot.
 - The intra loads the write rows once for the G products. Tied levels are materialized copies.
 - THE LEVELS TILE-MAJOR, THE VALUES TOKEN-MAJOR, the values raw bf16, the den a ones column beside the values in the value
   product.
 - A CONSTANT COST IS LAWFUL, and the masks are a suggestion: the intra reads no mask and no density for its sums.
 
 <a id="contract"></a>THE KERNEL'S CONTRACT (`fsla.ops.intra.intra`): it adds into planes its caller holds (the
-carry's, or zeroed ones), from the bundle's tile-major rows, the write side's head-major scales and the raw values. It takes depth 1 to 4,
+carry's, or zeroed ones), from the bundle's tile-major rows, the prepared writer and read products and the raw values. It takes depth 1 to 4,
 every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-channel pieces up to 128 -- its values read
 and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
-([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums leave
-each term's factor (its read scales' product) out, as the carry's do: the readout applies it ([readout](#readout)). An ARM
+([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include
+each term's read scale product once, before the shared addition. An ARM
 is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), and the window (`csrc/fsla/src/intra/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the depth, the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
-E is the larger of the intra and [carry](carry.md#oracle-rule) magnitude bounds for the disjoint sums.
-For the cell’s own G terms, the products and fp32 additions contribute `gamma = G u / (1 - G u)` with u = 2^-24.
-Both joint sums have magnitude error bounded by `delta_G = E + gamma (1 + E)`.
+Let P be the [carry](carry.md#oracle-rule) partial factor `S (1+b) R (1+2u)^L (1+u)`, with L = 4096.
+The intra partial has factor at most 1 + 2^-7. At most G(L+1) contributions reach one slot in
+any order. The first addition into zero is exact. Thus for each cell the relative magnitude
+allowance is `delta_G = max(P, 1 + 2^-7) (1+u)^(G(L+1)-1) - 1`.
 The readout divides once by joint mass plus epsilon. With `A = (M + |y| den) / (den + eps)`,
 M the sum on absolute operands and den the joint mass, the quotient contributes at most
 `delta_G / (1 - delta_G) A`. Finish rounding contributes `beta = 2^-8 + 2^-21` of the computed quotient.
@@ -54,25 +55,26 @@ An incoming numerator allowance U adds `(1+beta) U / ((1-delta_G)(den + eps))`.
 `PREFILL_STATE` uses the carry exit bound including two s24 quanta.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,
-`csrc/fsla/src/readout/`). For token t and write head w, the kernel reads all G rows h = w G + g of the completed planes.
-Each row includes both inter and intra contributions. The kernel applies the term factor r_g once to their sum.
+`csrc/fsla/src/readout/`). For token t and write head w, the kernel reads one joint row.
+Each row already includes both inter and intra contributions from all G terms.
 
-    N = sum_g r_g num_g
-    D = sum_g r_g den_g
-    y = N / (D + eps)
+    inv = reciprocal(den + eps)
+    y = num * inv
 
 The arithmetic is fp32, `y` rounded once to bf16. One zero term leaves every other contribution intact. When all factors
 vanish the numerator is zero and the divisor is eps. G = 1 uses the same arithmetic. The kernel writes [one bf16 output](../interface/op.md#bf16-output)
 per write head. No intermediate normalized term vectors are formed.
 
-The readout's operands are the two fp32 planes, `num` and `den`, and the call's read scales, one product a term; its output is
-the caller's bf16 `y`. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)),
-and G is a run-time count. The planes are whole only once the carry and the intra are both done, which the stream's order
+The readout's operands are the two fp32 planes, `num` and `den`. Its output is
+the caller's bf16 `y`. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
+The planes are whole only once the carry and the intra are both done, which the stream's order
 gives: the intra waits on no grid, so its grid's end does not mark the carry's. Its oracle is `fsla.ops.readout.model`, the
 definition above on the host (`csrc/fsla/src/readout/tests/oracle_pair.py`); the composed prefill is graded against the fp64
 recurrence ([tolerances](#tolerances)).
 
 ## Why
+
+Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "Per-cell read_terms".
 

@@ -27,13 +27,13 @@ def test_a_value_width_off_the_step_is_refused_by_name():
     spec = carry_cells(tier="oracle")[0]
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     generator = torch.Generator(device=routes.device).manual_seed(0)
-    B, T, H = routes.batch, routes.tokens, routes.term_planes
+    B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.randn(B, T, H, 12, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     y = torch.empty(B, T, routes.write_heads, num.shape[-1], dtype=torch.bfloat16, device=routes.device)
     #: a kernel that is not built refuses first, by its own name: the marker's owed case, never this test's width one
     try:
-        readout_ops.readout(num, den, routes, y, call_descriptor(routes, values, serving="readout"))
+        readout_ops.readout(num, den, y, call_descriptor(routes, values, serving="readout"))
     except KernelNotBuilt:
         raise
     except RuntimeError as refusal:

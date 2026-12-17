@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "carry/blackwell/address.cuh"
+#include "carry/blackwell/drain.cuh"
 #include "carry/blackwell/expand.cuh"
 #include "carry/blackwell/issue.cuh"
 #include "carry/blackwell/list.cuh"
@@ -23,8 +24,11 @@ struct Shape {
   struct {
     int levels;
   } arm;
+
   int widths[4], order[4], rows, parts;
+
   int volume() const { return rows; }
+
   int slices() const { return parts; }
 };
 
@@ -65,10 +69,11 @@ bool placement(Shape shape, fsla::plan::CarryPlan plan) {
                 i = plan.read.order[j];
                 image = image * plan.box[i] + inner[i];
               }
-              if (box.in_head(grid, row) != leaf % leaves || box.image_row(row) != static_cast<unsigned>(image))
+              if (box.in_head(grid, row) != leaf % leaves
+                  || box.image_row(row) != static_cast<unsigned>(image))
                 return false;
               if (box.local(row, box.fold) != box.local(image, box.read)) return false;
-              int line = S::image(image, 0, row & box.skew_mask);
+              int line = S::image(S::permute(image), 0, row & box.skew_mask);
               if (line < 0 || line + Share >= S::kLayout.image_bytes() / 16) return false;
               banks |= 1u << (line % 8);
               if (row % 8 == 7) {
@@ -94,6 +99,47 @@ bool addressing(Shape shape, int first, int second) {
   return placement<Depth, Share>(shape, plan);
 }
 
+bool mask_groups(const bw::Box<4>& box, const fsla::plan::CarryTraversal& side, unsigned span) {
+  using L = bw::Listing<4, 1024, false>;
+  fsla::plan::CarryPlan plan{};
+  plan.fold = side;
+  bw::Arguments args{};
+  args.tokens = 1088;
+  args.record = &plan;
+  args.grid.volume = 10;
+  unsigned present = 0;
+  for (int i = 0; i < 4; ++i) {
+    if (i == 1) continue;
+    args.write.masks[i] = args.write.ranges[i] = &present;
+  }
+  const unsigned tiles = 1024 / span;
+  for (unsigned lists : {1u, 2u, 4u}) {
+    if (lists > tiles) continue;
+    for (unsigned tile = 0; tile < tiles; tile += lists) {
+      const auto list = L::open(args, box, tile % 32);
+      for (unsigned member = 0; member < 2; ++member) {
+        L::Schedule<2> schedule;
+        schedule.prepare(list, lists, member);
+        const auto start = tile < 32 ? list.low : list.high;
+        for (unsigned j = 0; j < 2; ++j) {
+          const auto rank = member + 2 * j;
+          const auto at = box.origin | box.local((tile + rank) * span, box.fold);
+          if (rank < lists && (start | schedule.offset[j]) != at) return false;
+          for (int i = 0; i < 4; ++i) {
+            const auto words = i != 1 && rank < lists ? 34u : 0u;
+            if (schedule.limit[i][j] != words) return false;
+            const auto width = side.extent[i];
+            if (rank < lists
+                && bw::digit(start, i) / width + schedule.column[i][j] != bw::digit(at, i) / width)
+              return false;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
 bool fragments() {
   fsla::plan::CarryTraversal side{};
   for (int i = 0; i < 4; ++i) side.order[i] = i;
@@ -116,20 +162,14 @@ bool fragments() {
           side.extent[side.order[j]] = n;
           left /= n;
         }
-        const auto map = bw::Fragment<4>::make(box, side, box.fold);
-        if (map.span != span) return false;
+        if (!mask_groups(box, side, span)) return false;
         for (unsigned row = 0; row < 1024; row += 16) {
           unsigned r = row;
           for (int j = 0; j < 4; ++j) {
-            const int i = side.order[j];
-            unsigned before = 0;
-            for (int k = 0; k < i; ++k) before += (side.extent[k] + 15) / 16;
+            const auto i = side.order[j];
+            const bw::Axis axis{nullptr, 0, static_cast<unsigned>(i), bw::digit(box.fold,i), bw::digit(box.mask,i)};
             const unsigned d = 256 - sizes[j] + r % sizes[j];
-            const auto line = before + d % side.extent[i] / 16;
-            const auto expected = line * 256 + d % 16;
-            if (map.axis[j].offset(row) != expected) return false;
-            if (j == 0 && map.axis[0].base + (row & map.axis[0].mask) * 16 != expected)
-              return false;
+            if ((bw::digit(box.origin,i) | axis.coordinate(row)) != d) return false;
             r /= sizes[j];
           }
         }
@@ -154,50 +194,54 @@ bool operand_descriptors() {
       for (unsigned unit = 0; unit < size * 2; ++unit) {
         const auto line = start + (unit % size) * step;
         const auto expected = B::mn<Share * 2>(line, ones - line, Share);
-        if (I::value(base, unit, size).value != expected.value) return false;
-      }
-    }
-  I issue{};
-  issue.image = 320;
-  for (unsigned shift = 0; shift <= 10; ++shift)
-    for (unsigned mask : {0u, 7u}) {
-      issue.skew_mask = mask;
-      issue.skew_shift = shift;
-      for (unsigned row = 0; row < 32768 / Share; row += 32) {
-        const auto a = issue.published(row);
-        if (issue.next_image(a).value != issue.published(row + 16).value) return false;
+        if (I::value(base, unit % size).value != expected.value) return false;
       }
     }
   return true;
 }
 
+unsigned mask_word(uint4 mask, unsigned rank) {
+  const unsigned words[]{mask.x, mask.y, mask.z, mask.w};
+  return words[rank];
+}
+
 bool tensor_steps() {
+  bw::InputCursor head{128, 128 + 2 * sizeof(fsla::plan::CarrySlot), 0};
+  bw::OperandCursor operand{};
+  for (unsigned i = 0; i < 4096; ++i) {
+    if (head.address != 128 + (i % 2) * sizeof(fsla::plan::CarrySlot)
+        || head.phase != (i / 2) % 2)
+      return false;
+    if (operand.column() != (i % 4) * 16 || operand.phase != (i / 4) % 2) return false;
+    head.advance();
+    operand.advance();
+  }
   if (!operand_descriptors<32>() || !operand_descriptors<64>()) return false;
   for (unsigned first = 0; first < 4; ++first)
     for (unsigned units = 1; units <= 4 - first; ++units) {
-      const auto mask = bw::StripeMask::disabled(first, units);
+      const auto mask = bw::StripeMask::ranks(first, units);
       for (unsigned rank = 0; rank < 4; ++rank) {
         const bool off = rank < first || rank >= first + units;
-        if (bw::digit(mask, rank) != (off ? 255u : 0u)) return false;
+        if (mask_word(mask, rank) != (off ? ~0u : 0u)) return false;
       }
     }
   for (unsigned span = 16; span <= 1024; span *= 2) {
     for (unsigned row = 0; row < 1024; row += span) {
-      const auto d = bw::StripeMask::fold(row, span);
+      const auto d = bw::StripeMask::ranks(row / 16 % 4, span / 16);
       const unsigned m = span >= 128 ? 128 : 64;
       for (unsigned r = 0; r < m; ++r) {
         const unsigned first = row / m * m;
         const auto lane = bw::Tensor<64>::lane((first + r) % 128);
         const bool disabled = first + r < row || first + r >= row + span;
-        if (bw::digit(d, lane / 32) != (disabled ? 255u : 0u)) return false;
+        if (mask_word(d, lane / 32) != (disabled ? ~0u : 0u)) return false;
       }
     }
   }
   using B = fsla::ops::MatrixDescriptor;
   constexpr auto read = B::mn<0>(123, 73, 8).value;
   constexpr auto fold = B::mn<128>(6400, 512, 64).value;
-  return (read >> 32) == 0x4008 && (read & 0xffffffffu) == 0x49007b
-         && (fold >> 32) == 0x40004040 && (fold & 0xffffffffu) == 0x2001900;
+  return (read >> 32) == 0x4008 && (read & 0xffffffffu) == 0x49007b && (fold >> 32) == 0x40004040
+         && (fold & 0xffffffffu) == 0x2001900;
 }
 
 bool fold_turns() {
@@ -205,102 +249,19 @@ bool fold_turns() {
   unsigned n = 0;
   for (unsigned span = 16; span <= 1024; span *= 2) {
     const unsigned slabs = std::max(1u, span / 128);
-    for (unsigned count = 0; count <= 64; ++count) {
-      bw::FoldBurst job{};
-      job.steps = (count + 15) / 16;
-      unsigned k = 0, block = 0;
-      for (;;) {
+    bw::FoldBurst job{};
+    for (unsigned frame = 0; frame < 128; ++frame) {
+      for (unsigned block = 0; block < slabs; ++block) {
         if (stage.index() != static_cast<int>(n % bw::kFoldStages)
             || stage.phase() != n / bw::kFoldStages % 2 || stage.first() != (n < bw::kFoldStages))
           return false;
-        if (job.k != k || job.block != block) return false;
+        if (job.block != block || job.advance(slabs) != (block + 1 == slabs)) return false;
         stage.advance();
         ++n;
-        if (!count) break;
-        k += std::min(2u, job.steps - k);
-        if (k == job.steps) {
-          k = 0;
-          ++block;
-        }
-        if (job.advance(slabs) != (block == slabs)) return false;
-        if (block == slabs) break;
       }
-      if (job.k || job.block) return false;
     }
   }
   return true;
-}
-
-//: Each bit of a command's enable mask must reach the same logical slot as the rank's decode.
-template <bool Read>
-bool frames(unsigned span, unsigned capacity, unsigned cursor, unsigned code) {
-  bw::Frame<Read> frame[4]{};
-  unsigned expected[4]{}, counts[4]{}, used = 0, length = 0, max_steps = 0;
-  for (unsigned j = 0; j < 4; ++j, code /= 5) {
-    const unsigned width = code % 5;
-    if (!width) continue;
-    const unsigned row = Read ? (63 - j * 13) * 16 : 1024 - std::max(64u, span) + j * span;
-    if (row >= 1024) break;
-    const unsigned count = 16 * width - (j + cursor) % 16;
-    const bool fits = Read ? used + width <= 4 : row < 1024 && used + width <= capacity / 2;
-    if (frame[0].accepts(row, width, capacity) != fits) return false;
-    if (!fits) break;
-    for (unsigned rank = 0; rank < 4; ++rank)
-      frame[rank].append(row, span, (cursor + used) % capacity, count, capacity, rank);
-    if (!Read && frame[0].accepts(row, width, capacity)) return false;
-    expected[length] = row;
-    counts[length++] = count;
-    used += width;
-    max_steps = std::max(max_steps, width);
-  }
-
-  for (bool last : {false, true}) {
-    if (!used && !last) continue;
-    const auto extent = bw::FrameExtent{max_steps, last}.pack();
-    fsla::plan::CarrySlot slot{};
-    slot.origin = cursor | extent;
-    slot.units = used;
-    slot.commands = frame[0].commands;
-    bw::FoldBurst fold{};
-    bw::ReadBurst read{};
-    fold.open(slot);
-    read.open(slot);
-    if (fold.last != last || read.last != last || fold.first != cursor || fold.steps != max_steps)
-      return false;
-    for (unsigned rank = 0; rank < 4; ++rank) {
-      const auto word = frame[rank].stripe | extent;
-      const auto decoded = bw::FrameExtent::unpack(word);
-      if (decoded.last != last || decoded.steps != max_steps) return false;
-      if (bw::Stripe::unpack(word).pack() != frame[rank].stripe) return false;
-    }
-  }
-
-  unsigned offset = 0, row_mask = 0;
-  if (frame[0].steps != max_steps || frame[0].units != used || frame[0].length != length)
-    return false;
-  auto commands = frame[0].commands;
-  for (unsigned i = 0; i < length; ++i, commands >>= 8) {
-    const auto cmd = bw::Command::next(commands);
-    if (cmd.row != expected[i] || cmd.units != (counts[i] + 15) / 16) return false;
-    const auto first = Read ? offset * 16 : cmd.row % 64;
-    const auto rows = Read ? cmd.units * 16 : span;
-    const auto bits = Read ? bw::StripeMask::disabled(offset, cmd.units) : bw::StripeMask::fold(cmd.row, span);
-    for (unsigned rank = 0; rank < 4; ++rank) {
-      const bool off = rank * 16 < first || rank * 16 >= first + rows;
-      if (bw::digit(bits, rank) != (off ? 255u : 0u)) return false;
-      if (off) continue;
-      if (row_mask & (1u << rank)) return false;
-      row_mask |= 1u << rank;
-      const auto stripe = bw::Stripe::unpack(frame[rank].stripe);
-      const unsigned count = Read ? std::min(16u, counts[i] - (rank - offset) * 16) : counts[i];
-      const unsigned unit = (cursor + (Read ? rank : offset)) % capacity;
-      if (stripe.row != cmd.row || stripe.count != count || stripe.start != unit) return false;
-    }
-    offset += cmd.units;
-  }
-  for (unsigned rank = 0; rank < 4; ++rank)
-    if (!(row_mask & (1u << rank)) && frame[rank].stripe) return false;
-  return offset == used;
 }
 
 //: Replay votes with a carried prefix. Every eligible rank belongs to one bank and one lane.
@@ -336,75 +297,110 @@ bool compaction() {
 }
 
 bool packed_slots() {
-  for (unsigned size : {8u, 13u, 23u, 32u, 64u})
-    for (unsigned start = 0; start < size; ++start)
-      for (unsigned pattern = 0; pattern < 625; ++pattern) {
-        if (!frames<true>(16, size, start, pattern)) return false;
-        for (unsigned span = 16; span <= 1024; span *= 2)
-          if (!frames<false>(span, size, start, pattern)) return false;
-      }
-  for (unsigned span = 16; span <= 1024; span *= 2)
-    for (unsigned row = 0; row < 1024; row += span)
-      for (unsigned size = 1; size <= 4; ++size) {
-        const auto value = bw::Command::next(bw::Command{row, size}.pack());
-        if (value.row != row || value.units != size) return false;
-      }
-  return true;
-}
-
-bool ticket_runs() {
-  for (int tiles = 1; tiles <= 64; tiles *= 2)
-    for (int writers = 1; writers <= std::min(tiles, 2); ++writers)
-      for (int run = 1; run <= std::min(tiles / writers, 4); run *= 2) {
-        unsigned seen[64]{};
-        for (int stream = 0; stream < writers; ++stream) {
-          bw::Ticket t{0, stream * run, 0};
-          for (int i = 0; i < tiles / writers; ++i) {
-            if (t.tile < 0 || t.tile >= tiles || t.tile / run % writers != stream) return false;
-            ++seen[t.tile];
-            const bool end = t.advance(1, writers, tiles, stream * run, run);
-            if (end != (i + 1 == tiles / writers)) return false;
-          }
-          if (t.window != 1 || t.tile != stream * run) return false;
+  for (unsigned row = 0; row < 1024; row += 64)
+    for (unsigned unit = 0; unit < 16; ++unit)
+      for (unsigned count = 0; count <= 32; ++count)
+        for (unsigned flags = 0; flags < 8; ++flags) {
+          const bw::Stripe tag{row, unit, count, bool(flags & 1), bool(flags & 2), flags >> 2};
+          const auto x = bw::Stripe::unpack(tag.pack());
+          if (x.row != row || x.start != unit || x.count != count || x.last != tag.last
+              || x.more != tag.more || x.stream != tag.stream)
+            return false;
         }
-        if (std::count(seen, seen + tiles, 1u) != tiles) return false;
+  return true;
+}
+
+//: Replay complete runs with unequal list lengths and empty destinations. Independent
+//: producer sequences must match the expansion and issuer cursor even across header wrap.
+bool ticket_runs() {
+  for (unsigned capacity : {2u, 4u, 6u, 9u, 16u, 23u, 64u})
+    for (unsigned tiles = 1; tiles <= 64; tiles *= 2)
+      for (unsigned run = 1; run <= std::min(tiles, 4u); run *= 2) {
+        const unsigned writers = tiles == run ? 1 : 2;
+        const auto group = bw::Destination::make(run, capacity);
+        const unsigned chunk = 16 * group.units;
+        bw::Queue queues[2] = {bw::Queue::make(group.width()),
+                               bw::Queue::make(group.width())};
+        bw::Writers consumer{};
+        for (unsigned w = 0; w < 8; ++w) {
+          consumer.begin(writers);
+          unsigned seen[64]{};
+          for (unsigned first = 0; first < tiles; first += run) {
+            const unsigned stream = first / run % writers;
+            auto& queue = queues[stream];
+            for (unsigned start = 0; start < run; start += group.lists) {
+              unsigned left[4]{};
+              for (unsigned j = 0; j < group.lists; ++j) {
+                const unsigned tile = first + start + j;
+                if (++seen[tile] != 1) return false;
+                left[j] = w == 0 ? 0 : (tile * 173 + w * 129) % 1025;
+              }
+              bool residual;
+              do {
+                if (consumer.stream != static_cast<int>(stream)
+                    || consumer.turn().sequence != queue.producer.sequence)
+                  return false;
+                residual = false;
+                for (unsigned j = 0; j < group.lists; ++j) {
+                  const unsigned count = std::min(left[j], chunk);
+                  const unsigned at = queue.cursor + j * group.units;
+                  if (at + (count + 15) / 16 > capacity) return false;
+                  left[j] -= count;
+                  residual |= left[j] != 0;
+                }
+                const bool more = residual || start + group.lists < run;
+                const bool last = !more && first + writers * run >= tiles;
+                consumer.advance(last, more);
+                queue.advance();
+              } while (residual);
+            }
+          }
+          if (consumer.pending || std::count(seen, seen + tiles, 1u) != tiles) return false;
+        }
       }
   return true;
 }
 
-bool bank_turns() {
-  bw::ReadStages stages{};
-  bw::Bank bank{};
-  unsigned used[2]{};
-  bw::ReadBurst job{};
-  for (unsigned i = 0; i < 4096; ++i) {
-    const int b = bank.index();
-    auto stage = stages.at(b);
-    const unsigned runs = i % 11 == 0 ? 0 : 1u << ((i * 3) % 7);
-    const bool last = !runs || i % 3 == 0;
-    fsla::plan::CarrySlot slot{};
-    slot.units = runs ? 1 : 0;
-    slot.origin = bw::FrameExtent{slot.units, last}.pack();
-    job.open(slot);
-    unsigned issued = 0;
-    do {
-      if (job.k != issued || job.last != last) return false;
-      const unsigned n = used[b]++;
-      if (stage.index() != static_cast<int>(n % bw::kReadStages)
-          || stage.phase() != (n / bw::kReadStages) % 2 || stage.first() != (n < bw::kReadStages))
-        return false;
-      if (runs) issued += runs == 1 ? 1 : bw::kBurst;
-      stage.advance();
-      if (job.advance(runs ? runs : 64) != (issued == runs)) return false;
-    } while (issued < runs);
-    if (issued != runs || job.k) return false;
-    stages.save(b, stage);
-    bank.advance();
+//: Each token word belongs to exactly one worker for every legal job count.
+bool read_stripes() {
+  for (unsigned jobs = 1; jobs <= 64 * 8; ++jobs) {
+    std::vector<unsigned> owners(jobs);
+    for (unsigned worker = 0; worker < bw::kReaders; ++worker) {
+      const auto assignment = bw::ReadJobs::assign(worker, jobs);
+      for (unsigned i = assignment.first; i < jobs; i += bw::kReaders) {
+        for (unsigned lane = 0; lane < 32; ++lane) {
+          if (!assignment.owns(lane)) continue;
+          if (owners[i] & (1u << lane)) return false;
+          owners[i] |= 1u << lane;
+        }
+      }
+    }
+    for (auto mask : owners)
+      if (mask != ~0u) return false;
   }
   return true;
 }
 
-//: Write compact indices, load a vector per row group, and decode the tensor descriptor independently.
+//: Four consecutive bytes of A map to two separated pairs of the image's K rows.
+bool read_fragments() {
+  for (unsigned tokens : {64u, 1088u, 262144u, 0x7fffffc0u})
+    for (unsigned term = 0; term < 8; ++term)
+      for (unsigned width = 16; width <= 256; width *= 2) {
+        const bw::Axis axis{nullptr, width * 64, 0, 0, width - 1};
+        for (unsigned t : {0u, 63u, tokens - 1}) {
+          const auto tile = (std::uint64_t{term} * tokens + t) / 64;
+          const auto expected = tile * width * 64 + (width - 16) * 64 + t % 64 * 16;
+          if (axis.offset(t, width - 1, term * (tokens / 64)) != expected) return false;
+        }
+      }
+  using S = bw::Storage<Build, 1, 64>;
+  for (unsigned row = 0; row < 1024; row += 16)
+    for (unsigned rank = 0; rank < 4; ++rank)
+      for (unsigned i = 0; i < 4; ++i)
+        if (S::permute(row + 4 * rank + i) != row + 2 * rank + i % 2 + 8 * (i / 2)) return false;
+  return true;
+}
+
 template <int Share>
 bool value_lines() {
   using V = bw::ValueLayout<Share>;
@@ -417,7 +413,7 @@ bool value_lines() {
       const unsigned units = (count + 15) / 16;
       for (unsigned t = 0; t < units * 16; ++t) {
         const unsigned unit = (start + t / 16) % capacity;
-        const unsigned pos = V::index(t % 16);
+        const unsigned pos = t % 16;
         if (pos >= 16 || ids[unit * 16 + pos]) return false;
         ids[unit * 16 + pos] = t < count ? 17 + t * 3 : ~0u;
       }
@@ -427,8 +423,6 @@ bool value_lines() {
             const auto unit = (start + u) % capacity;
             unsigned seen[per_unit]{};
             for (unsigned lane = 0; lane < 32; ++lane) {
-              const unsigned first = V::first(lane);
-              if (first % V::kCopies || first + V::kCopies > 16) return false;
               const unsigned column = V::column(slice, lane);
               const auto limit = V::limit(column, channels);
               if ((0x7ffffffeu < limit) != (column < channels)) return false;
@@ -439,7 +433,7 @@ bool value_lines() {
                 const unsigned octet = (pos % lines) ^ ((row * Share * 2 / 128) % lines);
                 if (column != slice * Share + octet * 8) return false;
                 const unsigned t = u * 16 + row;
-                const auto id = ids[unit * 16 + first + i];
+                const auto id = ids[unit * 16 + lane / lines + V::kRows * i];
                 if (id != (t < count ? 17 + t * 3 : ~0u)) return false;
                 if ((id < limit) != (t < count && column + 8 <= channels)) return false;
               }
@@ -459,7 +453,8 @@ bool value_rows() {
     const bw::BatchStride stride{heads, ~0u / heads};
     for (unsigned head : {0u, heads - 1, heads, 2 * heads + 1, 536870910u}) {
       for (unsigned tokens : {1u, 23u, 1025u, 65536u}) {
-        const auto row = static_cast<unsigned long long>(head / heads) * tokens * heads + head % heads;
+        const auto row =
+            static_cast<unsigned long long>(head / heads) * tokens * heads + head % heads;
         if (row <= 0x7fffffffu && stride.first(head, tokens) != row) return false;
       }
     }
@@ -468,37 +463,27 @@ bool value_rows() {
 }
 
 bool queue_reuse() {
-  for (int size = 4; size <= 64; ++size) {
-    bw::Queue q{{}, {}, 0, 0, size};
-    std::vector<int> headers(16, -1), payload(size, -1);
-    int oldest = 0, cursor = 0;
-    for (int i = 0; i < 4096; ++i) {
-      const int count = i % 23 < 17 && i % 127 < 20 ? 0 : (i * 17 + i / 19) % 65;
-      while (!q.fits(bw::Queue::units(count))) {
-        if (oldest >= i || q.oldest.index() != oldest % 16) return false;
-        const int previous = headers[oldest % 16];
-        if (previous < 0) return false;
-        headers[oldest % 16] = -1;
-        for (int pos = 0; pos < previous; pos += 16) {
-          if (payload[cursor] != oldest) return false;
-          payload[cursor] = -1;
-          cursor = (cursor + 1) % size;
+  for (unsigned size = 2; size <= 64; ++size)
+    for (unsigned run : {1u, 2u, 4u}) {
+      const auto group = bw::Destination::make(run, size);
+      if (!group.lists || run % group.lists || group.width() * 2 > size) return false;
+      for (unsigned width : {group.width(), 4u}) {
+        if (2 * width > size) continue;
+        auto q = bw::Queue::make(width);
+        const unsigned depth = std::min(2u, size / width);
+        std::vector<int> owners(size, -1);
+        for (unsigned i = 0; i < 4096; ++i) {
+          if (q.producer.index() != static_cast<int>(i % 2) || q.producer.phase() != i / 2 % 2
+              || q.producer.first() != (i < depth) || q.cursor != (i % depth) * width)
+            return false;
+          for (unsigned u = q.cursor; u < q.cursor + width; ++u) {
+            if (owners[u] != (i < depth ? -1 : static_cast<int>(i - depth))) return false;
+            owners[u] = i;
+          }
+          q.advance();
         }
-        q.retire(bw::Queue::units(previous));
-        ++oldest;
       }
-      if (headers[i % 16] != -1 || q.producer.index() != i % 16) return false;
-      headers[i % 16] = count;
-      for (int pos = 0; pos < count; pos += 16) {
-        auto& owner = payload[(q.cursor + pos / 16) % size];
-        if (owner != -1) return false;
-        owner = i;
-      }
-      q.post(bw::Queue::units(count), size);
-      if (q.outstanding != i + 1 - oldest || q.free != std::count(payload.begin(), payload.end(), -1))
-        return false;
     }
-  }
   return true;
 }
 
@@ -512,26 +497,17 @@ bool writer_turns() {
       const int headers = left[0] + left[1];
       for (int i = 0; i < headers; ++i) {
         int stream = streams.stream;
-        if (!streams.pending || left[stream] <= 0 || streams.turn().index() != (posted[stream] % 16))
+        if (!streams.pending || left[stream] <= 0
+            || streams.turn().index() != (posted[stream] % fsla::plan::CarryLayout::kHeaders))
           return false;
         ++posted[stream];
-        streams.advance(--left[stream] == 0);
+        const bool more = left[stream] > 1 && left[stream] % 5 != 0;
+        streams.advance(--left[stream] == 0, more);
+        if (more && streams.stream != stream) return false;
       }
       if (streams.pending || left[0] || left[1]) return false;
     }
   }
-  for (int heads : {1, 2, 3, 4, 8})
-    for (int stride : {1, 2})
-      for (int first = 0; first < stride; ++first) {
-        bw::Ticket key{0, first, 0};
-        for (int window = 0; window < 17; ++window)
-          for (int tile = first; tile < 32; tile += stride)
-            for (int head = 0; head < heads; ++head) {
-              if (key.window != window || key.tile != tile || key.g != head) return false;
-              const bool end = key.advance(heads, stride, 32, first);
-              if (end != (tile + stride >= 32 && head + 1 == heads)) return false;
-            }
-      }
   return true;
 }
 
@@ -543,7 +519,8 @@ bool generations() {
         || producer.first() != (i < Size))
       return false;
     if (i >= Size) {
-      if (producer.index() != consumer.index() || producer.phase() == consumer.phase()) return false;
+      if (producer.index() != consumer.index() || producer.phase() == consumer.phase())
+        return false;
       consumer.advance();
     }
     producer.advance();
@@ -565,14 +542,10 @@ bool tensor() {
   };
   for (int row = 0; row < T::kSlabs * 128; ++row)
     if (!store(T::lane(row), T::state(row), T::kN, row)) return false;
-  for (int b = 0; b < 2; ++b)
-    for (int row = 0; row < 64; ++row)
-      if (!store(T::bank(b, row), T::kOutput, T::kN, b)) return false;
   for (int lane = 0; lane < 128; ++lane) {
     if (T::lane(T::row(lane / 32, lane % 32)) != lane) return false;
-    for (int step = 0; step < 8; ++step)
-      for (int base : {T::kFold, T::kRead})
-        if (!store(lane, base + T::operand(step), 8, step)) return false;
+    for (int step = 0; step < bw::kSteps; ++step)
+      if (!store(lane, T::kFold + T::operand(step), 8, step)) return false;
     for (int slab = 0; slab < T::kSlabs; ++slab) {
       const int row = slab * 128 + lane / 32 * 16 + (lane / 16 % 2) * 64 + lane % 16;
       if (cells.at(slab * T::kN * 128 + lane) != row) return false;
@@ -584,6 +557,19 @@ bool tensor() {
 template <int Share>
 bool image() {
   using S = bw::Storage<Build, 1, Share>;
+  for (unsigned shift = 0; shift <= 10; ++shift)
+    for (unsigned mask : {0u, 7u})
+      for (unsigned row = 0; row < S::kLayout.leaves(); row += 32) {
+        const unsigned a = S::image(row, 0, (row >> shift) & mask);
+        const unsigned b = S::image(row + 16, 0, ((row + 16) >> shift) & mask);
+        if (a + S::image_step(shift, mask) != b) return false;
+      }
+  for (unsigned width = 16; width <= 256; width += 16)
+    for (unsigned block = 0; block < width / 16; ++block)
+      for (unsigned id = 0; id < 1024; ++id) {
+        const auto offset = (id / 64) * width * 64 + block * 1024 + (id % 64) * 16;
+        if (S::writer_line(id, width * 64, block) * 16 != offset) return false;
+      }
   for (int skew = 0; skew < 8; ++skew) {
     std::vector<int> lines(S::kLayout.image_bytes() / 16, -1);
     for (int row = 0; row < S::kLayout.leaves(); ++row) {
@@ -598,7 +584,7 @@ bool image() {
         int banks = 0;
         const int base = first / 16 * (2 * S::kN + 8) + skew + (first / 8 % 2) * (S::kN + 1);
         for (int r = 0; r < 8; ++r) {
-          const int index = base + col + r;
+          const int index = base + col + ((r + 3 * (first / 8 % 2)) & 7);
           if (lines.at(index) != (first + r) * S::kN + col) return false;
           banks |= 1 << (index % 8);
         }
@@ -609,66 +595,31 @@ bool image() {
   return true;
 }
 
-bool allocation_matches(const fsla::plan::CarryLayout& layout, int capacity, int w, int r, int suppliers) {
-  const auto result = layout.partition(capacity, w, r, suppliers);
-  const int width[] = {layout.writer_bytes(w), layout.writer_bytes(w), layout.read_bytes(r)};
-  int left = capacity - layout.fixed_bytes();
-  int batch = 4;
-  while (batch && 2 * (batch * suppliers * width[0] + 4 * width[2]) > left) batch /= 2;
-  if (result.writer_batch != batch * 16) return false;
-  if (!batch) return true;
-  const int size[] = {batch, suppliers == 2 ? batch : 0, 4};
-  int units[] = {batch * 2, size[1] * 2, 8};
-  for (int i = 0; i < 3; ++i) left -= width[i] * units[i];
-  while (true) {
-    int take = -1;
-    for (int i = 0; i < 3; ++i) {
-      if (units[i] == 16 * size[i] || left < width[i]) continue;
-      if (take < 0 || units[i] * size[take] < units[take] * size[i]) take = i;
-    }
-    if (take < 0) break;
-    ++units[take];
-    left -= width[take];
-  }
-  return result.writer_units[0] == units[0] && result.writer_units[1] == units[1]
-         && result.read_units == units[2] && result.remaining_bytes == left;
-}
-
 template <int Depth, int Share>
 bool payload() {
   using S = bw::Storage<Build, Depth, Share>;
   using Tiles = typename S::Tiles;
   if (Tiles::template offset<bw::Payload>() != S::kLayout.image_bytes()) return false;
-  for (int w = Depth; w <= Depth + 15; ++w)
-    for (int r = Depth; r <= Depth + 15; ++r)
-      for (int suppliers : {1, 2}) {
-        for (int cap = S::kLayout.fixed_bytes(); cap <= S::kCapacity; cap += 509)
-          if (!allocation_matches(S::kLayout, cap, w, r, suppliers)) return false;
-        if (!allocation_matches(S::kLayout, S::kCapacity, w, r, suppliers)) return false;
-        const auto rings = S::kLayout.partition(S::kCapacity, w, r, suppliers);
-        if (rings.writer_batch < 16 || rings.read_units < 8) return false;
-        const int units[] = {rings.writer_units[0], rings.writer_units[1], rings.read_units};
-        std::vector<std::pair<int, int>> regions;
-        regions.emplace_back(S::ones(rings), S::kValueBytes);
-        for (int i = 0; i < 3; ++i) {
-          if (!units[i]) continue;
-          const auto a = S::stream(rings, w, r, i);
-          const int rows = 16 * units[i];
-          regions.emplace_back(a.tokens, rows * 4);
-          regions.emplace_back(a.routes, rows * (i == 2 ? r : w) * 16);
-          if (i == 2) continue;
-          if (a.values % (Share * 16) || rows < 2 * rings.writer_batch) return false;
-          regions.emplace_back(a.values, rows * Share * 2);
-          regions.emplace_back(a.scales, rows * (Depth <= 2 ? Depth : 4) * 4);
-        }
-        std::sort(regions.begin(), regions.end());
-        int end = 0;
-        for (const auto& [start, bytes] : regions) {
-          if (start != end || start % 16) return false;
-          end += bytes;
-        }
-        if (end + rings.remaining_bytes != Tiles::template kCount<bw::Payload>) return false;
+  if (Tiles::template kCount<bw::ReaderIds> != bw::kReaders * 32) return false;
+  if (Tiles::template kCount<bw::WriterIds> != 2 * 2 * 8 * 16) return false;
+  if (Tiles::template kCount<bw::Packets> * 16 != 4 * 2 * 32 * (16 + Depth * 4)) return false;
+  for (int writers : {1,2}) {
+    for (int cap = S::kLayout.fixed_bytes(); cap <= S::kCapacity; ++cap) {
+      const auto rings = S::kLayout.partition(cap, writers);
+      const int room = cap - S::kLayout.fixed_bytes();
+      const int step = writers * 2 * S::kValueBytes;
+      if (room < step) {
+        if (rings.writer_batch != 0) return false;
+        continue;
       }
+      int units = 1;
+      while (units < 8 && step * units * 2 <= room) units *= 2;
+      if (rings.writer_batch != 16 * units || rings.writer_units[0] != 2 * units
+          || rings.writer_units[1] != (writers - 1) * 2 * units || rings.read_units != 14
+          || S::ones(rings) != units * step || rings.remaining_bytes != room - units * step)
+        return false;
+    }
+  }
   return true;
 }
 
@@ -682,18 +633,21 @@ bool check() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
-    if (!compaction() || !packed_slots() || !ticket_runs() || !fragments() || !fold_turns() || !bank_turns() || !tensor_steps()) return 8;
+    if (!compaction() || !packed_slots() || !ticket_runs() || !read_stripes() || !fragments()
+        || !fold_turns() || !read_fragments() || !tensor_steps())
+      return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)
                    && addressing<3, 32>({{3}, {16, 64, 128}, {0, 1, 2}, 1024, 1}, 0, 1)
                    && addressing<4, 64>({{4}, {256, 256, 256, 256}, {0, 1, 2, 3}, 512, 2}, 0, 1)
-               ? 0 : 5;
+               ? 0
+               : 5;
   }
   if (argc == 2 && std::string_view(argv[1]) == "--queues")
     return value_rows() && queue_reuse() && writer_turns() ? 0 : 7;
   if (argc != 1) return 6;
-  if (!generations<1>() || !generations<bw::kBanks>() || !generations<bw::kSteps>()
-      || !generations<bw::kSteps * bw::kBanks>() || !generations<fsla::plan::CarryLayout::kHeaders>())
+  if (!generations<1>() || !generations<bw::kSteps>() || !generations<bw::kFoldStages>()
+      || !generations<fsla::plan::CarryLayout::kHeaders>())
     return 4;
   if (!value_lines<32>() || !value_lines<64>()) return 9;
   if (!check<32>()) return 1;

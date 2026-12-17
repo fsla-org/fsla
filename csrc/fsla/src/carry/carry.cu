@@ -79,7 +79,7 @@ void bind_routes(blackwell::Routes& routes, const carry_plan::blackwell::Mask* m
 
 void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<Tensor> masks,
          std::vector<I64> slots, std::vector<Tensor> read, std::vector<Tensor> write,
-         std::vector<Tensor> scales, Tensor values, std::optional<Tensor> state_in,
+         Tensor write_factor, Tensor read_factor, Tensor values, std::optional<Tensor> state_in,
          std::optional<Tensor> state_out, std::vector<I64> descriptor, bool planned) {
   check_arch_table();
   STD_TORCH_CHECK(values.is_cuda(), "carry values must be CUDA");
@@ -89,9 +89,8 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "carry");
   const auto call = plan::carry_call(facts);
   const int levels = call.arm.levels;
-  STD_TORCH_CHECK(
-      levels && read.size() == levels && write.size() == levels && scales.size() == levels,
-      "carry needs read and write digits and write scales for each level");
+  STD_TORCH_CHECK(levels && read.size() == levels && write.size() == levels,
+                  "carry needs read and write digits for each level");
   STD_TORCH_CHECK(call.tokens > 0 && call.tokens % kRowTokens == 0,
                   "carry takes whole 64-token row tiles");
   STD_TORCH_CHECK(call.stateful == (state_in || state_out),
@@ -131,6 +130,13 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
     disjoint(workspace, input, bytes);
     if (state_out) disjoint(*state_out, input, bytes);
   };
+  operand(write_factor, device, Dtype::Float, {batch, heads, call.tokens}, "carry writer factor");
+  operand(read_factor, device, Dtype::Float, {batch, term_planes, call.tokens},
+          "carry term factor");
+  check(write_factor, 4);
+  check(read_factor, 4);
+  args.write_factor = write_factor.const_data_ptr<float>();
+  args.read_factor = read_factor.const_data_ptr<float>();
   check(values, 2);
   if (state_in) disjoint(workspace, *state_in, 1);
   if (state_out) {
@@ -146,13 +152,10 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
             "carry read");
     operand(write[i], device, Dtype::Byte, {batch, heads, tiles, blocks, kRowTokens, kDigits},
             "carry write");
-    operand(scales[i], device, Dtype::Float, {batch, heads, call.tokens}, "carry write scale");
     check(read[i], 1);
     check(write[i], 1);
-    check(scales[i], 4);
     args.read[0].digits[i] = read[i].const_data_ptr<std::uint8_t>();
     args.write.digits[i] = write[i].const_data_ptr<std::uint8_t>();
-    args.scales[i] = scales[i].const_data_ptr<float>();
   }
 
   const std::vector<I64> widths(call.widths, call.widths + levels);
@@ -161,8 +164,8 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.record = plan_args.record;
   for (int g = 0; g < args.read_terms; ++g) bind_routes(args.read[g], plan_args.masks[g], levels);
   bind_routes(args.write, plan_args.masks[args.read_terms], levels);
-  operand(num, device, Dtype::Float, {batch, call.tokens, term_planes, call.channels}, "carry num");
-  operand(den, device, Dtype::Float, {batch, call.tokens, term_planes}, "carry den");
+  operand(num, device, Dtype::Float, {batch, call.tokens, heads, call.channels}, "carry num");
+  operand(den, device, Dtype::Float, {batch, call.tokens, heads}, "carry den");
   check(num, 4);
   check(den, 4);
   args.num = num.mutable_data_ptr<float>();

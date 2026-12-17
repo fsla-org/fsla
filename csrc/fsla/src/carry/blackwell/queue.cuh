@@ -1,115 +1,58 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Independently advancing headers and variable-length payloads (docs/guides/blackwell/carry.md).
+// One fixed reservation per destination chunk (docs/guides/blackwell/carry.md).
 #pragma once
 
 #include "carry/blackwell/handoff.cuh"
 
 namespace fsla::carry::blackwell {
 
+//: Each header owns one whole generation of the value and ID storage.
 struct Queue {
-  Header producer, oldest;
-  int outstanding, cursor, free;
+  Header producer;
+  unsigned cursor, width;
 
-  __host__ __device__ static constexpr int units(int count) {
-    constexpr int kUnit = plan::CarryLayout::kUnit;
-    return (static_cast<unsigned>(count) + kUnit - 1) / kUnit;
+  __host__ __device__ static constexpr Queue make(unsigned width) { return {{}, 0, width}; }
+
+  __device__ void reserve(plan::CarrySlot* slots) const {
+    producer.acquire(slots[producer.index()].released);
   }
 
-  __host__ __device__ constexpr bool fits(int needed) const {
-    return outstanding < plan::CarryLayout::kHeaders && needed <= free;
-  }
-
-  __host__ __device__ constexpr void retire(int released) {
-    free += released;
-    --outstanding;
-    oldest.advance();
-  }
-
-  __host__ __device__ constexpr void post(int used, int capacity) {
-    cursor += used;
-    if (cursor >= capacity) cursor -= capacity;
-    free -= used;
-    ++outstanding;
+  __host__ __device__ constexpr void advance() {
     producer.advance();
-  }
-
-  __device__ void reserve(plan::CarrySlot* slots, int needed) {
-#pragma unroll 1
-    while (ops::lane_any(!fits(needed))) {
-      auto& front = slots[oldest.index()];
-      oldest.wait(front.released);
-      retire(ops::warp_uniform(front.units));
-    }
+    cursor = producer.index() * width;
   }
 };
 
-//: The issuer and all ranks see the same extent, even ranks without a stripe.
-struct FrameExtent {
-  unsigned steps;
-  bool last;
+//: At least two whole reservations per owner. Shrink K before splitting a destination.
+struct Destination {
+  //: FIXED by the smallest fold MMA destination.
+  static constexpr unsigned kRows = 64;
+  unsigned lists, units;
 
-  __host__ __device__ constexpr unsigned pack() const {
-    return (steps << 24) | (static_cast<unsigned>(last) << 31);
+  __host__ __device__ static constexpr Destination make(unsigned run, unsigned capacity) {
+    const unsigned groups = capacity >= 8 ? 4 : (capacity >= 4 ? 2 : 1);
+    const unsigned lists = run < groups ? run : groups;
+    return {lists, capacity >= 4 * lists ? 2u : 1u};
   }
 
-  __host__ __device__ static constexpr FrameExtent unpack(unsigned word) {
-    return {(word >> 24) & 127, (word >> 31) != 0};
-  }
+  __host__ __device__ constexpr unsigned width() const { return lists * units; }
 };
 
-//: One word for the rank that expands this stripe and, for a reader, drains it.
+//: A 64-aligned destination leaves six low bits for the slot and stream.
 struct Stripe {
   unsigned row, start, count;
+  bool last, more;
+  unsigned stream;
 
   __host__ __device__ constexpr unsigned pack() const {
-    return row | (start << 10) | (count << 16);
+    return row | start | (stream << 4) | (count << 16) | (static_cast<unsigned>(more) << 30)
+           | (static_cast<unsigned>(last) << 31);
   }
 
   __host__ __device__ static constexpr Stripe unpack(unsigned word) {
-    return {word & 1023, (word >> 10) & 63, (word >> 16) & 255};
-  }
-};
-
-//: Commands in FIFO order. A byte holds a 16-leaf line and a width of one to four payload units.
-struct Command {
-  unsigned row, units;
-
-  __host__ __device__ constexpr unsigned pack() const { return (row >> 2) | (units - 1); }
-
-  __host__ __device__ static constexpr Command next(unsigned commands) {
-    return {(commands & 252u) << 2, (commands & 3u) + 1};
-  }
-};
-
-//: A reservation has one descriptor per contributing tile and one word per physical rank.
-template <bool Read>
-struct Frame {
-  unsigned units, steps, commands, length, stripe, previous;
-
-  __host__ __device__ constexpr bool accepts(unsigned row, unsigned size, unsigned capacity) const {
-    if constexpr (Read) return units + size <= kGroupWarps;
-    return !units
-           || (row > previous && (row >> 6) == (previous >> 6) && units + size <= capacity / 2);
-  }
-
-  __host__ __device__ constexpr void append(unsigned row, unsigned span, unsigned start,
-                                            unsigned count, unsigned capacity, unsigned rank) {
-    const unsigned size = Queue::units(count);
-    const unsigned first = Read ? units : (row & 63) >> 4;
-    const unsigned width = Read ? size : span >> 4;
-    const unsigned offset = rank - first;
-    if (offset < width) {
-      unsigned unit = Read ? start + offset : start;
-      if (unit >= capacity) unit -= capacity;
-      const unsigned left = Read ? count - 16 * offset : count;
-      stripe = Stripe{row, unit, Read && left > 16 ? 16 : left}.pack();
-    }
-    commands |= Command{row, size}.pack() << (8 * length);
-    ++length;
-    units += size;
-    if (size > steps) steps = size;
-    previous = row;
+    return {word & 960,     word & 15, (word >> 16) & 63, bool(word >> 31), bool(word & (1u << 30)),
+            (word >> 4) & 1};
   }
 };
 
@@ -124,12 +67,12 @@ struct Writers {
 
   __host__ __device__ constexpr Header turn() const { return stream ? b : a; }
 
-  __host__ __device__ constexpr void advance(bool last) {
+  __host__ __device__ constexpr void advance(bool last, bool more) {
     if (stream)
       b.advance();
     else
       a.advance();
-    if (pending == 2) stream ^= 1;
+    if (!more && pending == 2) stream ^= 1;
     pending -= last;
   }
 };

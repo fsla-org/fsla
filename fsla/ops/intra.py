@@ -9,8 +9,7 @@ refuses by name each form the kernel does not build (:func:`reads` states the la
 two from 16 to 256 digits, a value width ``d_v`` a multiple of 8 up to 128 -- read and added at stride ``d_v``, its tile
 the stored width (``d_v`` to its 32-channel group) inside the CTA, a ``d_v`` off 8 not built,
 docs/specs/interface/two-contracts.md) and launches the arm the intra's matcher picks from the call's descriptor. It reads
-no mask, no density and no state. Its sums leave each term's factor ``r`` out, as the carry's do
-(:func:`fsla.ops.readout.readout` applies it).
+no mask, no density and no state. It consumes the same precomputed writer and read factors as carry.
 
 THE KERNEL IS NOT BUILT: :func:`intra` refuses every call by name (:class:`fsla.ops._ext.KernelNotBuilt`), and :func:`arms`
 names none.
@@ -35,9 +34,9 @@ __all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH"
 
 
 def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
-          dependent: bool = False) -> None:
-    """ADD the within-window pairs into ``num`` fp32 ``[B, T, H, d_v]`` and ``den`` fp32 ``[B, T, H]``, over each
-    token's term factor. ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows
+          dependent: bool = False, products=None) -> None:
+    """ADD the within-window pairs into ``num`` fp32 ``[B, T, H_w, d_v]`` and ``den`` fp32 ``[B, T, H_w]``,
+    weighting each term before addition. ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows
     tile-major, its scales plane-major), ``values`` v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``descriptor``
     the call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the intra's matcher picks. ``dependent``
     launches it dependent on the stream's last launch, the prefill's carry (:func:`fsla.ops.prefill.prefill`): it starts

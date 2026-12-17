@@ -1,6 +1,6 @@
 ---
 id: kernels/carry/blackwell
-spec: One Blackwell CTA owns a box for the call, publishes one immutable window image and pipelines fold and readout through independent tensor memory operands.
+spec: One Blackwell CTA owns a box for the call, publishes one immutable window image and uses tcgen05 for fold and register MMA for readout.
 applies-to:
   - "fsla/ops/carry.py"
   - "csrc/fsla/src/carry/blackwell/**"
@@ -19,27 +19,25 @@ use the [stored width and level order](../../state/format.md#stored-width), incl
 
 | CTA warps | Owned work |
 | --- | --- |
-| 0–1 | List disjoint writer tiles. Stage routing lines, write scales and gathered values once per batch. |
-| 2 | List (token, term) pairs for one write head. Stage their routing lines and preserve output addresses. |
-| 3 | One issuing thread schedules ready tensor bursts and commits completion to the owning stages. |
-| 4–7 | Load and store persistent state at call boundaries, publish its BF16 image and expand fold operands. |
-| 8–11 | Expand read operands in the order of the image's leaf runs. |
-| 12–15 | Extract completed output banks, then add FP32 channels and mass to the shared output planes. |
+| 0–3, 13–15 | Seven independent readers list token batches, fetch routing and term scales, contract against the image and reduce from registers to joint planes. |
+| 4–7 | Two writer pairs enumerate disjoint destinations and supply token indices and gathered values. |
+| 8–11 | Load persistent state only with an entry, store only with an exit, publish its BF16 image and fetch and expand fold operands. |
+| 12 | One issuing thread orders fold steps by destination and commits completion. |
 
-The four aligned groups have separate register budgets. Only the issuing thread launches tensor operations. A producer
-warp stages a 16 by 16 fragment by a collective TMEM store. Expansion, publication and extraction assign the same
-quarter of the TMEM lanes to the same warp rank within their groups. The [schedule](../../../guides/blackwell/carry.md)
+The four fold producers stage disjoint 16-row fragments of a common TMEM operand. One issuer orders all
+updates to the same state rows. Readout streams the BF16 image from shared memory and keeps a full
+16-row result across the channel share in registers. The [schedule](../../../guides/blackwell/carry.md)
 gives the fragments, register lifetimes and memory map.
 
 ### Window boundaries
 
-For window w the image holds the state after window w−1, or the entry state for the first window. Publication waits
+For window w the image holds the state after window w−1, or the entry state for the first window (zero on a fresh call). Publication waits
 for the previous fold to finish and for the last read MMA to release the previous image. The whole image becomes
 visible before the first readout step or state mutation of w. Fold and readout then proceed independently.
 
-Supply and expansion may run ahead across windows. A fold producer must be able to return to publication without
+Supply may run ahead across windows. A fold producer must be able to return to publication without
 waiting for space or input from a later window. Empty streams signal their end explicitly. The image is reusable
-after its last MMA, even if the result still occupies an output bank. State exit waits for the final fold. All
+after the fold completion and all seven readout releases. State exit waits for the final fold. All
 outstanding consumers finish before the CTA releases its storage.
 
 Across [segment boundaries](../../interface/segments.md#plan-once) only the page-format state persists. A CTA
@@ -50,76 +48,79 @@ additional state-store rounding at each cut belongs in the segmented comparison.
 
 ### Batches and lifetimes
 
-Each supply stream has a single writer. Each logical batch keeps its own tile, consecutive 16-token units
-in the circular payload, valid count and tensor operands. A header can publish up to four such batches
-together within one window. They share readiness and release, with a separate row mask for each contraction.
-A zero-length control record consumes no payload. A logical slot never joins different tiles or windows.
-
-For fold assign consecutive tiles in one 64-row destination to the same writer where the box allows it.
-Combine disjoint row stripes of that destination. For readout pack whole batches in order into the four
-16-row stripes of a result bank. A batch keeps its own image rows and initializes only its own output rows.
-An empty stripe produces no output. Publish only batches whose combined reservation fits the stream.
-
-Fold routing and values signal readiness separately. A producer can expand before the value gather lands. The issuer
-requires both the staged A fragment and B. A fold batch remains reserved until the last use of its values by every
-M block and the last use of its metadata. Terms need no gathered values. Their indices survive until the final
-address calculation. Reclaim only a completed prefix of the stream. The TMEM input rings and output banks have
-independent completion and reuse edges.
+Each writer pair lists up to four adjacent tiles in one aligned 64-row destination. A header
+publishes their individual counts, shared destination and reserved value and index slots.
+Both warps participate even with empty lists. A producer can fetch routing and the precomputed writer
+factor once the indices are visible. The issuer also waits for gathered values and the staged A
+fragment. A slot stays reserved until the last use by every M block. Each A stage has its own release.
+Readers own independent (tile, term) jobs and private lists. With fewer jobs than readers,
+split each job into disjoint ranges of mask words. Each reader releases the image after its last use.
 
 ### Tensor steps
 
 Both sides use single-CTA BF16 tensor steps with FP32 accumulators, K = 16 and N equal to the internal channel share
 plus eight. The factor is rounded to BF16, then multiplied by exact digit bytes in packed BF16 pairs. The same
-rounded coefficients feed all value and mass columns. Write scales belong to the factors. Read scales remain
-deferred to [final readout](../intra.md#readout).
+rounded coefficients feed all value and mass columns. Write scales belong to the factors. Each reader applies the prepared term
+product to its fp32 partials before adding to the joint output for that token and write head.
+Neither the box nor the state is replicated across terms.
 
-| Side | M | K | B in shared memory | D in TMEM |
+| Side | M | K | B in shared memory | FP32 destination |
 | --- | --- | --- | --- | --- |
-| Fold | Leaves | Writers | Gathered values and a shared tile of ones | Persistent state |
-| Readout | Terms | Leaves | Immutable BF16 image, mass beside channels | One of two output banks |
+| Fold | Leaves | Writers | Gathered values and a shared tile of ones | Persistent state in TMEM |
+| Readout | Token and term pairs | Leaves | Immutable BF16 image, mass beside channels | Warp registers |
 
 For fold use M = 64 through 64 leaves and disable updates to unrelated state rows. Use M = 128 per complete 128-leaf
 slab of a larger tile with a common writer list. All steps into the same destination retain its shape and address.
-For readout fill up to 64 (token, term) rows, accumulate all K runs into the same bank and drain once. Suppress padded output
-rows. Unused K positions contribute zero on both sides. All active entries inside a listed tile execute densely.
+Readout contracts up to 16 (token, term) pairs per warp, in K16 steps over the tile. The accumulator
+starts at zero for each stripe. The warp adds its live rows once after the last K step. Unused K positions
+contribute zero on both sides. All active entries inside a listed tile execute densely.
 
-Select a ready burst, alternating preference when both streams are ready. Maintain progress on partially accumulated
-banks and preserve destination order. A release signals completion of all uses it covers. An exhausted stream cannot
-block another. A bank remains reserved until its TMEM reads finish. The FP32 reductions can continue from registers.
+A single fold issuer waits for the shared operand and the gathered values. The stage becomes reusable
+after the last tensor access to that operand. The writer payload becomes reusable after the last slab.
+Readout progresses independently after publication. An exhausted stream cannot block another.
 
 ### Irreducible work
 
-Each cell has one write head and 64 channels. Unless marked, it has one term and starts with fresh state.
+Each cell has one write head and 64 channels. Unless marked, it has one term per read and starts with fresh state.
 The depth-four cells read a carried state. The four-term cell shares one fold across terms.
 The labels below give the routing, aligned widths, token count T and seed. A byte count charges each array once in
 each required direction. These are logical HBM payloads before cache effects and repeated CTA visits.
 
-| Cell | Carry bytes | Writer / read leaves per token | Fold FLOPs | Read FLOPs | FP32 output scalars |
+| Cell | Carry bytes | Write / read term leaves per token | Fold FLOPs | Read FLOPs | FP32 plane scalars |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Alternating k4, 256 × 256, 65536, 6276 | 119,275,520 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
-| Alternating k2, 16 × 16 × 16 × 16, 2048, 41239, carried | 27,303,936 | 1024 / 1024 | 272,629,760 | 272,629,760 | 133,120 |
-| Alternating k4, 256 × 256, 65536, 53743, four terms | 271,056,896 | 1024 / 1024 per term | 8,724,152,320 | 34,896,609,280 | 17,039,360 |
-| Dense, 256 × 256, 65536, 36208 | 119,275,520 | 65536 / 65536 | 558,345,748,480 | 558,345,748,480 | 4,259,840 |
-| Alternating k4, 16 × 16, 1024, 59245 | 573,440 | 64 / 64 | 8,519,680 | 8,519,680 | 66,560 |
-| Alternating k4, 16 × 16 × 16, 256, 18771 | 1,765,376 | 256 / 1024 | 8,519,680 | 34,078,720 | 16,640 |
-| Alternating k4, 16 × 16 × 16, 65536, 18771 | 34,144,256 | 256 / 1024 | 2,181,038,080 | 8,724,152,320 | 4,259,840 |
-| Alternating k4, 16 × 128 × 32, 65536, 18771 | 75,497,472 | 2048 / 2048 | 17,448,304,640 | 17,448,304,640 | 4,259,840 |
-| Alternating k2, 16 × 16 × 16 × 16, 65536, 41239, carried | 61,079,552 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
+| Alternating k4, 256 × 256, 65536, 6276 | 106,168,320 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 2048, 41239, carried | 27,287,552 | 1024 / 1024 | 272,629,760 | 272,629,760 | 133,120 |
+| Alternating k4, 256 × 256, 65536, 53743, four terms | 207,618,048 | 1024 / 1024 per term | 8,724,152,320 | 34,896,609,280 | 4,259,840 |
+| Dense, 256 × 256, 65536, 36208 | 106,168,320 | 65536 / 65536 | 558,345,748,480 | 558,345,748,480 | 4,259,840 |
+| Alternating k4, 16 × 16, 1024, 59245 | 522,240 | 64 / 64 | 8,519,680 | 8,519,680 | 66,560 |
+| Alternating k4, 16 × 16 × 16, 256, 18771 | 945,152 | 256 / 1024 | 8,519,680 | 34,078,720 | 16,640 |
+| Alternating k4, 16 × 16 × 16, 65536, 18771 | 33,062,912 | 256 / 1024 | 2,181,038,080 | 8,724,152,320 | 4,259,840 |
+| Alternating k4, 16 × 128 × 32, 65536, 18771 | 62,128,128 | 2048 / 2048 | 17,448,304,640 | 17,448,304,640 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 65536, 41239, carried | 60,555,264 | 1024 / 1024 | 8,724,152,320 | 8,724,152,320 | 4,259,840 |
 
-- At depth D and widths B, each token has G + 1 sets of digit bytes for G terms, D writer scales, 64 BF16
-  values and 65 FP32 outputs per term. Charge T × ((G + 1) ΣB + 4D + 128 + 260G) plus two passes over
-  N/16 state pages of 3,200 bytes for N leaves.
+- Each token reads G + 1 sets of digits, G + 1 fp32 factors and 64 BF16 values and writes 65 joint fp32
+  outputs. Charge `T × ((G + 1)(ΣB + 4) + 128 + 260)` plus one pass over N/16 state pages of 3,200 bytes
+  per bound direction. Fresh with exit takes one pass, carried with exit two, stateless none.
+  Preparing scale products is outside the isolated carry launch.
   The planning launch accounts for the masks separately. Repeated reduction traffic and workspace reads depend on
   the selected tiling.
 - Multiply the declared support widths on each side, taking k for sparse levels and the whole width for dense. Each resulting
   leaf contributes 65 multiply-adds per token, two FLOPs each. These are the contraction sizes at declared support.
   Quantized zeros can reduce useful work. The read column includes the entry-state contraction. For a known zero
   entry, its first min(W,T) rows contribute zero, including the entire read term when T fits one window.
-- Per token, each term reduces its listed leaves into 65 FP32 outputs. Fold reduces writers into 65 FP32 fields per leaf.
+- Per token, all terms reduce their listed leaves into 65 FP32 outputs. Fold reduces writers into 65 FP32 fields per leaf.
   Only one mass column is semantically needed. The other seven, physical M and K padding and repeated global adds
   are execution costs. No particular number of atomic instructions is mandated by the recurrence.
 
 ## Why
+
+Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
+
+Blake (2026-12-15) requested the smaller CTA. "Ok let's try the 12 warp CTA, but first work backwards from the ideal SASS and figure out how we actually use those extra registers to pipeline supply and readout and get the instruction count down"
+
+Blake (2026-12-15) chose the two engines. "Major simplification: fold always goes through tcgen05, readout always uses registers"
+
+Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
 
 Blake (2026-12-13): "on Blackwell we should decouple warps from mmas. They were only coupled on hopper due to registers."
 

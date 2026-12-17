@@ -123,9 +123,9 @@ A comparison between this library and another is therefore a LAYER comparison: F
 own layer against attention's, because FSLA's number includes the state its capacity buys.
 
 What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the planning launch alone,
-`carry`, one carry launch with a prepared plan and zeroed output planes,
+`carry`, one carry launch with prepared factors, a prepared plan and zeroed output planes,
 `produce`, the producer's one launch at a layer cell: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level
-(`carry_op`, which clears preallocated outputs and runs both dependent launches, `prefill`, `layer_op`,
+(`carry_op`, which refreshes the scale products, clears preallocated outputs and runs both dependent launches, `prefill`, `layer_op`,
 and `decode_step`, the engine's decode step on a decode cell) and the LAYER level (`layer_prefill`; `layer_decode`, a decoded
 token's producer and step, the output projection outside it as it is outside attention's: the entry fsla-bench's decode
 comparison pairs with FlashAttention's decode of one token over its cache). A prefill call is refused by name until its kernels are built,

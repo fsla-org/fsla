@@ -353,7 +353,7 @@ def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, re
     assert step["workspace"] == unmasked["workspace"] + masks
     assert unmasked["workspace"] == 256
     rows = (tokens + 63) // 64 * 64
-    inputs = 6 * ((read_terms + 1) * (rows * 144 + tokens * 2 * 4) + tokens * 40 * 2)
+    inputs = 6 * ((read_terms + 1) * (rows * 144 + tokens * 3 * 4) + tokens * 40 * 2)
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 
 

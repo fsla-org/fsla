@@ -122,10 +122,10 @@ def prefill_magnitudes(routes, values, entry=None):
     state_in = None if entry is None else entry.double().abs()
     inter_num, inter_den, _ = reference.inter_reference(read, write, v, widths, window, state_in=state_in)
     intra_num, intra_den = reference.intra_reference(read, write, v, widths, window)
-    return _sum_terms(routes, inter_num + intra_num), _sum_terms(routes, inter_den + intra_den)
+    return sum_terms(routes, inter_num + intra_num), sum_terms(routes, inter_den + intra_den)
 
 
-def _sum_terms(routes, plane):
+def sum_terms(routes, plane):
     """Fully scaled fp64 plane, flattened in write-head then term order."""
     return plane.unflatten(2, (routes.write_heads, routes.read_terms)).sum(dim=3)
 
@@ -160,7 +160,8 @@ def carry_rule_cells(routes, values, state_ref, entry=None):
     state_in = None if entry is None else entry.double().abs()
     num, den, state = reference.inter_reference(read, write, values.double().abs(), routes.topology.widths, window_of(),
                                                 state_in=state_in)
-    return (Cell(magnitudes=num), Cell(magnitudes=den),
+    return (ReadoutCell(read_terms=routes.read_terms, magnitudes=sum_terms(routes, num)),
+            ReadoutCell(read_terms=routes.read_terms, magnitudes=sum_terms(routes, den)),
             Cell(magnitudes=state, upstream_atol=2.0 * state_quantum(state_rounded(state_ref))))
 
 
@@ -182,17 +183,7 @@ def entry_rounding(routes, state_ref):
     B, T, H_w = routes.batch, routes.tokens, routes.write_heads
     zero = torch.zeros(B, T, H_w, quanta.shape[-1] - 1, dtype=torch.float64, device=quanta.device)
     num, _den, _ = reference.inter_reference(read, write, zero, routes.topology.widths, window_of(), state_in=quanta)
-    return _sum_terms(routes, num)
-
-
-def in_truth(x: torch.Tensor, routes) -> torch.Tensor:
-    """A kernel's ``num`` ``[B, T, H, C]`` or ``den`` ``[B, T, H]`` in the recurrence's units, fp64: times each token's
-    term factor, which the carry's and the intra's sums leave out (`fsla.ops.prefill`)."""
-    from fsla.ops.prefill import term_factor
-
-    B, T, H = routes.batch, routes.tokens, routes.term_planes
-    r = term_factor(routes).double().reshape(B, H, T).transpose(1, 2)
-    return x.double() * (r if x.dim() == 3 else r.unsqueeze(-1))
+    return sum_terms(routes, num)
 
 
 def relative(actual, reference):

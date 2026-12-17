@@ -110,14 +110,6 @@ struct Reuse {
     return writer * fmaxf(0.0f, prev.fold.visits - next.fold.visits)
            + read * fmaxf(0.0f, prev.read.visits - next.read.visits);
   }
-
-  __device__ __forceinline__ plan::CarryRings rings(plan::CarryLayout layout, int capacity,
-                                                    int fold, int read, int writers,
-                                                    int lane) const {
-    static_assert(plan::CarryLayout::kMaxUnits * plan::CarryLayout::kHeaders
-                  <= 2 * ops::kBallotLanes);
-    return layout.partition(capacity, fold, read, writers, ops::WarpQuotient{lane});
-  }
 };
 
 __device__ __forceinline__ int cheapest(float score, int base) {
@@ -211,8 +203,8 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
 
   const int f = line_count<Depth>(best.fold.tile);
   const int t = line_count<Depth>(best.read.tile);
-  const auto rings = policy.rings(layout, Bt::kTraits.caps.smem_per_cta_optin, f, t,
-                                  best.fold.tile == box ? 1 : 2, lane);
+  const auto rings =
+      layout.partition(Bt::kTraits.caps.smem_per_cta_optin, best.fold.tile == box ? 1 : 2);
 
   auto& out = *args.record;
   if (writer) {

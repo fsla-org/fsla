@@ -11,7 +11,7 @@ applies-to:
 1. Each level-side is ONE SCALED BLOCK (`fsla.ScaledBlock(data, scale, form, width, source=None)`): its rows unit-max u8 --
    the row's largest digit 255, every level dense or sparse, a zero an exact zero with no floor -- and the row's maximum its
    fp32 scale. A side's shared scale is the product of its levels' scales, stored factored: each written by the job that
-   quantizes its level and multiplied by the consumer as it loads them. The factory refuses an entry its form does not hold
+   quantizes its level and multiplied in level order before prefill contractions. The factory refuses an entry its form does not hold
    (negative or non-finite) with one host read a call.
 2. <a id="values"></a>THE VALUES ARE RAW BF16, `v_proj`'s output as it is: no scale a token and no normalization. The values are no block.
 3. <a id="simplex"></a>Each activation on either side must be nonnegative. Neither side has to sum to one.
@@ -22,9 +22,10 @@ applies-to:
    Consumers and the fp64 recurrence receive weighted operands without any gain argument. A caller supplying
    levels directly includes the desired magnitudes in those levels before quantization.
 5. A consumer that needs a scale-free quantity (the decay's shares) computes it from the rows itself. <a id="term-factor"></a>THE
-   TERM FACTOR r_g is the product of one token's read scales for term g. Carry and intra expand read digits
-   in units of 1/255 and keep separate `num` and `den` for each term. The prefill's last launch
-   (`fsla.ops.readout.readout`) and decode's finish apply each factor once, to both sums.
+   TERM FACTOR r_g is the product of one token's read scales for term g. Prefill forms r_g once per token and term
+   and a writer factor once per token and head (including the digits' unit). Carry and intra apply r_g once to
+   both partials before adding to the same fp32 planes for that head. The last launch divides once.
+   Decode applies the factor in its finish. In terms of the unweighted contributions,
 
        y = (sum_g r_g num_g) / (sum_g r_g den_g + eps)
 
@@ -32,6 +33,8 @@ applies-to:
    zero the output is zero. No step divides by a term factor.
 
 ## Why
+
+Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "I do agree we need to generalize, since per term magnitudes now correctly matter, and I don't think we actually care about the simplex anymore".
 

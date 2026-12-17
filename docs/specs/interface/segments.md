@@ -23,7 +23,7 @@ call's descriptor, which reads the card's window:
   plane, updated in place;
 - <a id="below-window"></a>a token maximum below one window is refused where the sequence must be split, and a sequence shorter than a
   window is one step with nothing padded; <a id="memory-handle"></a>`max_memory` bounds the workspace at its
-  worst case and the step's projected inputs, functions of the call's shape alone, tokens first, then write heads, and
+  worst case and the step's projected inputs including the prepared scale products, functions of the call's shape alone, tokens first, then write heads, and
   refuses, naming the bytes, where no segmentation serves it.
 
 ## Why

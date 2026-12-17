@@ -61,7 +61,10 @@ struct StepShape {
     const auto workspace = carry.workspace(count, tokens);
     const auto rows = (tokens + 63) / 64 * 64;
     const auto routes = (carry.read_terms + 1) * (rows * carry.digits + tokens * carry.levels * 4);
-    const auto per_head = routes + carry.mask_bytes(tokens) + tokens * channels * 2;
+    //: A single read level aliases its scale. Only products need additional storage.
+    const auto products = 1 + carry.read_terms * (carry.levels > 1);
+    const auto factors = tokens * 4 * products;
+    const auto per_head = routes + factors + carry.mask_bytes(tokens) + tokens * channels * 2;
     if (!workspace || count > (std::numeric_limits<std::int64_t>::max() - workspace) / per_head)
       return {};
     return {workspace, count * per_head};

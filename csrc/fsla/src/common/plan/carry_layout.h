@@ -13,10 +13,9 @@
 
 namespace fsla::plan {
 
-struct CarrySlot {
-  std::uint64_t routing_ready, values_ready, released, header_ready;
-  std::uint32_t window, units, origin, commands;
+struct alignas(16) CarrySlot {
   std::uint32_t stripe[4];
+  std::uint64_t values_ready, released, header_ready;
 };
 
 struct CarryRings {
@@ -27,16 +26,17 @@ struct CarryRings {
 };
 
 //: One shared-memory allocation for every legal execution tile of the arm. The device chooses
-//: the actual number of routing lines and units inside the payload region.
+//: how many gathered value groups fit per destination.
 struct CarryLayout {
   //: FIXED by the 16-wide reduction step and the token group in a routing line
   static constexpr int kUnit = 16;
   //: FIXED by the header ring in the Blackwell carry layout (docs/guides/blackwell/carry.md)
-  static constexpr int kHeaders = 16;
+  static constexpr int kHeaders = 2;
   static constexpr int kHeaderBytes = sizeof(CarrySlot);
-  static constexpr int kControlBytes = 8 * 128;
-  //: FIXED by the two writer streams and the read stream
-  static constexpr int kStreams = 3;
+  //: FIXED by the aligned control block containing the image and four fold exchanges.
+  static constexpr int kControlBytes = 128;
+  //: FIXED by the two paired writer streams
+  static constexpr int kStreams = 2;
   static constexpr int kMaxDigitLines = 256 / kUnit;
   //: FIXED by the prefill descriptor schema
   static constexpr int kMaxLevels = 4;
@@ -47,8 +47,12 @@ struct CarryLayout {
   //: FIXED by the state format group
   static constexpr int kNarrow = 32;
   static constexpr int kStateChannels = 512 * kWide;
-  //: FIXED by the 64-row read bank
-  static constexpr int kMaxUnits = 64 / kUnit;
+  //: FIXED by four lists of two token strips, seven private readers and four fold warps.
+  static constexpr int kMaxUnits = 8;
+  //: FIXED by two warpgroups sharing a single issuer warp.
+  static constexpr int kReaders = 7;
+  //: FIXED by four 32-lane owners of the 128-row state slab.
+  static constexpr int kFoldWarps = 4;
   //: FIXED by the overlapping producer and consumer stages
   static constexpr int kMinDepth = 2;
 
@@ -73,67 +77,29 @@ struct CarryLayout {
 
   FSLA_CARRY_LAYOUT_FN constexpr int ones_bytes() const { return kUnit * share * 2; }
 
+  FSLA_CARRY_LAYOUT_FN constexpr int packet_bytes() const {
+    return kFoldWarps * kMinDepth * 32 * (kUnit + levels * 4);
+  }
+
   FSLA_CARRY_LAYOUT_FN constexpr int fixed_bytes() const {
     return image_bytes() + ones_bytes() + kControlBytes + kStreams * kHeaders * kHeaderBytes
-           + leaves() * static_cast<int>(sizeof(std::uint16_t));
+           + leaves() * static_cast<int>(sizeof(std::uint16_t)) + packet_bytes()
+           + (kStreams * kHeaders * kMaxUnits + kReaders * 2) * kUnit * 4;
   }
 
-  FSLA_CARRY_LAYOUT_FN constexpr int read_bytes(int lines) const {
-    return kUnit * (lines * kUnit + static_cast<int>(sizeof(std::uint32_t)));
-  }
-
-  FSLA_CARRY_LAYOUT_FN constexpr int writer_bytes(int lines) const {
-    const int scale_words = levels <= 2 ? levels : kMaxLevels;
-    return read_bytes(lines) + kUnit * (share * 2 + scale_words * 4);
-  }
-
-  //: The longest line list has one full 256-digit axis, and one line on each other axis.
   FSLA_CARRY_LAYOUT_FN constexpr int minimum_bytes() const {
-    const int lines = kMaxDigitLines + levels - 1;
-    return fixed_bytes() + kMinDepth * (2 * writer_bytes(lines) + kMaxUnits * read_bytes(lines));
+    return fixed_bytes() + kHeaders * kStreams * ones_bytes();
   }
 
-  struct Quotient {
-    FSLA_CARRY_LAYOUT_FN constexpr int operator()(int numerator, int denominator) const {
-      return numerator / denominator;
-    }
-  };
-
-  //: Equal-coverage order repeats one unit per writer, then enough read units to catch up.
-  template <class Fit = Quotient>
-  FSLA_CARRY_LAYOUT_FN constexpr CarryRings partition(int capacity, int write_lines, int read_lines,
-                                                      int writers, Fit fit = {}) const {
-    const int w = writer_bytes(write_lines);
-    const int r = read_bytes(read_lines);
+  //: Keep both generations. Fit as many whole writer strips as the pair can consume.
+  FSLA_CARRY_LAYOUT_FN constexpr CarryRings partition(int capacity, int writers) const {
     const int room = capacity - fixed_bytes();
-    const int available = room - kMinDepth * kMaxUnits * r;
-    const int cost = kMinDepth * writers * w;
-    if (available < cost) return {};
-    const int shift = (available >= 2 * cost) + (available >= kMaxUnits * cost);
-    const int batch = 1 << shift;
-    const int step = kMaxUnits >> shift;
-    const int cap = kHeaders * batch;
-    const int round = writers * w + step * r;
-    const int full = fit(room, round);
-    if (full >= cap)
-      return {
-          {cap, writers == 2 ? cap : 0}, kHeaders * kMaxUnits, batch * kUnit, room - cap * round};
-
-    int left = room - full * round;
-    const int first = (left >= w) + (writers == 2 && left >= 2 * w);
-    left -= first * w;
-    const int more = fit(left, r);
-    const int free = kHeaders * kMaxUnits - full * step;
-    const int read_units_added = more < free ? more : free;
-    left -= read_units_added * r;
-    const int extra = first + fit(left, w);
-    const int limit = (cap - full) * writers;
-    const int used = extra < limit ? extra : limit;
-    const int second = writers == 2 ? used >> 1 : 0;
-    return {{full + used - second, writers == 2 ? full + second : 0},
-            full * step + read_units_added,
-            batch * kUnit,
-            left - (used - first) * w};
+    const int cost = writers * kHeaders * ones_bytes();
+    if (room < cost) return {};
+    const int power = (room >= 2 * cost) + (room >= 4 * cost) + (room >= 8 * cost);
+    const int units = kHeaders << power;
+    return {
+        {units, writers == 2 ? units : 0}, kReaders * 2, kUnit << power, room - (cost << power)};
   }
 };
 
@@ -142,37 +108,20 @@ namespace carry_layout_proof {
 constexpr bool minimum_fits() {
   using L = CarryLayout;
   for (int d = 1; d <= L::kMaxLevels; ++d) {
-    const int lines = L::kMaxDigitLines + d - 1;
     for (int share = L::kNarrow; share <= L::kWide; share *= 2) {
       const L layout{d, share};
       const int minimum = layout.minimum_bytes();
-      const auto fit = layout.partition(minimum, lines, lines, 2);
+      const auto fit = layout.partition(minimum, 2);
       if (fit.writer_batch != L::kUnit || fit.remaining_bytes != 0
-          || fit.writer_units[0] != L::kMinDepth || fit.writer_units[1] != L::kMinDepth
-          || fit.read_units != L::kMaxUnits * L::kMinDepth)
+          || fit.writer_units[0] != L::kMinDepth || fit.writer_units[1] != L::kMinDepth)
         return false;
-      if (layout.partition(minimum - 1, lines, lines, 2).writer_batch != 0) return false;
+      if (layout.partition(minimum - 1, 2).writer_batch != 0) return false;
     }
   }
   return true;
 }
 
 static_assert(minimum_fits());
-
-constexpr bool balanced() {
-  using L = CarryLayout;
-  const L layout{2, L::kWide};
-  constexpr int remainder = L::kUnit * sizeof(std::uint32_t);
-  const int capacity =
-      layout.fixed_bytes() + 46 * layout.writer_bytes(2) + 25 * layout.read_bytes(3) + remainder;
-  const auto both = layout.partition(capacity, 2, 3, 2);
-  const auto one = layout.partition(capacity, 2, 3, 1);
-  return both.writer_units[0] == 23 && both.writer_units[1] == 23 && both.read_units == 25
-         && both.remaining_bytes == remainder && one.writer_units[1] == 0
-         && one.writer_units[0] > both.writer_units[0] && one.read_units > both.read_units;
-}
-
-static_assert(balanced());
 
 }  // namespace carry_layout_proof
 }  // namespace fsla::plan

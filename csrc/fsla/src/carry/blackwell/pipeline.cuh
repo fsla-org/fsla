@@ -23,173 +23,78 @@ struct Pipeline {
     return slots[stream * plan::CarryLayout::kHeaders + turn.index()];
   }
 
-  //: A burst stays inside one slab and one batch. A marker still consumes one generation.
-  template <bool Read, class Producer, int Depth>
-  __device__ bool expand(const Producer& producer, plan::CarrySlot& record, Header head,
-                         Exchange* ring, Turn<Depth>& stage, int side) const {
-    head.wait(record.header_ready);
-    const auto input = producer.load(record, side);
-    const unsigned span = producer.map.span;
-    const unsigned blocks = Read ? 1 : max(1u, span >> 7);
-    const unsigned steps = Read ? span >> 4 : input.extent.steps;
-    const unsigned live = (input.count + 15u) >> 4;
-    const unsigned group = Read ? side * Depth : 0;
-    head.wait(record.routing_ready);
-
-    unsigned block = 0, k = 0;
-#pragma unroll 1
-    do {
-      const auto index = group + stage.index();
-      auto& operand = ring[index];
-      stage.acquire(operand.released);
-      if (ops::lane_all(Read ? input.count != 0 : k < live)) {
-        ops::after_tensor_handoff();
-        const unsigned step = stage.index() * kBurst;
-        const bool pair = ops::lane_all(Read ? steps > 1 : k + 1 < live);
-        if constexpr (Read) {
-          producer.fill(input, input.tile + 16 * k, 0, side, step, pair);
-        } else {
-          const auto row = (input.tile & ~63u) + block * kM;
-          producer.fill(input, row, k, (row >> 6) & 1, step, pair);
-          if (ops::lane_all(span >= kM)) producer.fill(input, row + 64, k, 1, step, pair);
-        }
-        ops::tensor_writes_done();
-        ops::before_tensor_handoff();
-      }
-      ops::warp_sync();
-      if (lane == 0) ops::mbar_arrive(ops::smem_addr(&operand.ready));
-      stage.advance();
-      k += kBurst;
-      if (!Read && k >= steps) {
-        ++block;
-        k = 0;
-      }
-    } while (ops::lane_any(input.extent.steps && (Read ? k < steps : block < blocks)));
-    return ops::lane_all(input.extent.last);
+  __device__ void signal(Signal& edge) const {
+    ops::warp_sync();
+    if (lane == 0) ops::mbar_arrive(ops::smem_addr(&edge));
   }
 
-  //: @region publication
+  //: Commit even the empty group at the tail so the previous bank always waits to depth one.
   template <class Publisher, class Producer>
-  __device__ void fold(const Publisher& state, const Producer& producer) const {
+  __device__ void fold(const Publisher& state, const Producer& producer, unsigned window) const {
     producer.initialize();
     state.enter();
     Turn<1> image{};
     FoldStage stage{};
     Writers sources{};
+    const unsigned span = producer.map.span;
 #pragma unroll 1
     for (int w = 0; w < windows; ++w) {
+      //: @region publication
       image.acquire(edges.image.released);
       state.publish();
-      ops::warp_sync();
-      if (lane == 0) ops::mbar_arrive(ops::smem_addr(&edges.image.ready));
+      signal(edges.image.ready);
       image.advance();
-      //: @region fold
       sources.begin(writers);
+      typename Producer::Packet held{};
+      bool prior = false;
+      unsigned offset = 0, token = 0;
+      Stripe tag{};
+      //: @region fold
+      const auto advance = [&](auto bank) {
+        constexpr int next = decltype(bank)::value;
+        constexpr int current = 1 - next;
+        const bool fresh = offset == 0;
+        const bool fetch = !fresh || sources.pending != 0;
+        typename Producer::Packet ahead{};
+        if (ops::lane_all(fetch)) {
+          if (ops::lane_all(fresh)) {
+            const auto head = sources.turn();
+            auto& record = slot(sources.stream, head);
+            head.wait(record.header_ready);
+            tag = Stripe::unpack(record.stripe[producer.rank]);
+            const auto ids = Producer::S::ids(tag.stream, tag.start);
+            token = w * window + ops::load_shared_u32_if(ids + lane * 4, lane < tag.count);
+            sources.advance(tag.last, tag.more);
+          }
+          ahead = producer.template fetch<next>(tag.row + offset, tag.count, token);
+          offset = (offset + 64) & (span - 1);
+        }
+        ops::stage_commit();
+        if (ops::lane_all(prior)) {
+          ops::stage_wait<1>();
+          ops::warp_sync();
+          auto& operand = edges.fold[stage.index()];
+          if (current == 0 || span < kM) stage.acquire(operand.released);
+          if (ops::lane_any(held.count != 0)) {
+            ops::after_tensor_handoff();
+            producer.template fill<current>(held, stage.index() * kBurst);
+          }
+          if (current == 1 || span < kM) {
+            signal(operand.ready);
+            stage.advance();
+          }
+        }
+        prior = fetch;
+        held = ahead;
+        return fetch;
+      };
 #pragma unroll 1
-      do {
-        const auto head = sources.turn();
-        auto& record = slot(sources.stream, head);
-        const bool last = expand<false>(producer, record, head, edges.fold, stage, sources.stream);
-        sources.advance(last);
-      } while (ops::lane_any(sources.pending != 0));
+      while (advance(std::integral_constant<int, 0>{})
+             && advance(std::integral_constant<int, 1>{})) {
+      }
     }
     image.acquire(edges.image.released);
     state.exit();
-  }
-
-  //: @region readout
-  template <class Producer>
-  __device__ void read(const Producer& producer) const {
-    producer.initialize();
-    Header head{};
-    ReadStages stages{};
-    Bank bank{};
-#pragma unroll 1
-    for (int w = 0; w < windows;) {
-      auto stage = stages.at(bank.index());
-      w += expand<true>(producer, slot(kRead, head), head, edges.read, stage, bank.index());
-      stages.save(bank.index(), stage);
-      bank.advance();
-      head.advance();
-    }
-  }
-
-  //: @region issue
-  template <class Scheduler>
-  __device__ void issue(const Scheduler& tensor) const {
-    Turn<1> image{};
-    Header head{};
-    Writers sources{};
-    FoldStage fold_stage{};
-    ReadStages stages{};
-    FoldBurst fold{};
-    ReadBurst read{};
-    Bank bank{};
-    bool prefer_read = false;
-
-#pragma unroll 1
-    for (int w = 0; w < windows; ++w) {
-      image.wait(edges.image.ready);
-      sources.begin(writers);
-      bool pending = true;
-#pragma unroll 1
-      while (sources.pending || pending) {
-        auto& f = edges.fold[fold_stage.index()];
-        auto read_stage = stages.at(bank.index());
-        auto& r = edges.read[bank.index() * kReadStages + read_stage.index()];
-        auto& output = edges.output[bank.index()];
-        const auto writer = sources.turn();
-        auto& input = slot(sources.stream, writer);
-        const bool begin = fold.k == 0 && fold.block == 0;
-        const bool can_fold = sources.pending && fold_stage.ready(f.ready)
-                              && (!begin || writer.ready(input.values_ready));
-        const bool can_read = pending && (prefer_read || !can_fold) && read_stage.ready(r.ready)
-                              && (read.k != 0 || bank.available(output.released));
-        if (can_read) {
-          ops::after_tensor_handoff();
-          if (read.k == 0) read.open(slot(kRead, head));
-          if (read.units) tensor.read(read, read_stage.index() * kBurst, bank.index());
-          ops::commit_tensor(ops::smem_addr(&r.released));
-          read_stage.advance();
-          stages.save(bank.index(), read_stage);
-          if (read.advance(tensor.runs)) {
-            pending = !read.last;
-            head.advance();
-            ops::commit_tensor(ops::smem_addr(&output.ready));
-            bank.advance();
-          }
-          prefer_read = false;
-        } else if (can_fold) {
-          ops::after_tensor_handoff();
-          if (begin) fold.open(input);
-          if (fold.units) tensor.fold(fold, fold_stage.index() * kBurst, sources.stream);
-          ops::commit_tensor(ops::smem_addr(&f.released));
-          fold_stage.advance();
-          if (!fold.units || fold.advance(tensor.slabs)) {
-            sources.advance(fold.last);
-            ops::commit_tensor(ops::smem_addr(&input.released));
-          }
-          prefer_read = true;
-        }
-      }
-      ops::commit_tensor(ops::smem_addr(&edges.image.released));
-      image.advance();
-    }
-  }
-
-  //: @region extraction
-  template <class Consumer>
-  __device__ void drain(const Consumer& consumer) const {
-    Header head{};
-    Bank bank{};
-#pragma unroll 1
-    for (int w = 0; w < windows;) {
-      auto& output = edges.output[bank.index()];
-      bank.wait(output.ready);
-      w += ops::lane_all(consumer.extract(bank, output, slot(kRead, head)));
-      bank.advance();
-      head.advance();
-    }
   }
 };
 

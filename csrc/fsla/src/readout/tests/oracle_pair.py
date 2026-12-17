@@ -3,16 +3,14 @@
 """THE READOUT'S PAIR (`fsla_devtools.compare.pair`): the kernel (`fsla.ops.readout.readout`) on a central carry cell's
 bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- each fp32 operation rounded once, ``y`` rounded
 once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
-allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (one level's read
-scale zero, a zero term factor): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
+allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (zero joint numerator and mass): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
 definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
 pair.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes, ``DV`` the stored value width.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` write heads, ``DV`` the stored value width.
 """
 from __future__ import annotations
 
-import types
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +28,7 @@ from tests.oracle.tolerances import READOUT_MODEL
 
 @dataclass(frozen=True)
 class Call:
-    """A cell's call, drawn once: its bundle (its last token's read scale zeroed), its values and the planes read."""
+    """A cell's call, drawn once: its bundle, its values and the planes read."""
 
     routes: Any
     values: torch.Tensor
@@ -41,7 +39,7 @@ class Call:
 def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 planes of the call's shape on its device, the den nonnegative, its first tokens cold (zero)."""
     generator = torch.Generator(device=routes.device).manual_seed(seed)
-    B, T, H = routes.batch, routes.tokens, routes.term_planes
+    B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.randn(B, T, H, DV, generator=generator, device=routes.device)
     den = torch.rand(B, T, H, generator=generator, device=routes.device) * 8.0
     den[:, : min(T, 3)] = 0.0
@@ -49,14 +47,13 @@ def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def prepare(cell, params) -> Call:
-    """The cell's bundle, the planes at its stored width, and its last token made to read nothing (one level's read
-    scale zero). The readout's arms take no parameters."""
+    """The cell's bundle, the planes at its stored width, and its last token made to read nothing. The readout's arms take no parameters."""
     if params:
         raise ValueError(f"{cell.name}: the readout's arms take no parameters, got {sorted(params)}")
     routes, values, _masks, _density = bundle_of(cell, realize(cell))
     num, den = planes(routes, stored_width(int(values.shape[-1])))
-    #: a token that reads nothing: one level's read scale zero
-    routes.scales("read")[-1][:, :, -1] = 0.0
+    num[:, -1] = 0.0
+    den[:, -1] = 0.0
     return Call(routes=routes, values=values, num=num, den=den)
 
 
@@ -65,23 +62,15 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     routes = call.routes
     y = torch.full((routes.batch, routes.tokens, routes.write_heads, call.num.shape[-1]), float("nan"), dtype=torch.bfloat16,
                    device=routes.device)
-    readout_ops.readout(call.num, call.den, routes, y, call_descriptor(routes, call.values, serving="readout"))
+    readout_ops.readout(call.num, call.den, y, call_descriptor(routes, call.values, serving="readout"))
     torch.cuda.synchronize()
     y = y.cpu()
     return {"y": y, "unread": y[:, -1]}
 
 
-def _on_cpu(routes):
-    """What the model reads of the bundle, on the host: its extents and its read scales."""
-    scales = tuple(scale.cpu() for scale in routes.scales("read"))
-    return types.SimpleNamespace(batch=routes.batch, term_planes=routes.term_planes, tokens=routes.tokens,
-                                 write_heads=routes.write_heads, read_terms=routes.read_terms,
-                                 scales=lambda side: scales)
-
-
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
-    """The host model's ``y`` on the same planes and read scales, and the unread token's zero."""
-    want = readout_ops.model(call.num.cpu(), call.den.cpu(), _on_cpu(call.routes))
+    """The host model's ``y`` on the same joint planes, and the unread token's zero."""
+    want = readout_ops.model(call.num.cpu(), call.den.cpu())
     return {"y": want, "unread": torch.zeros_like(want[:, -1])}, {}
 
 

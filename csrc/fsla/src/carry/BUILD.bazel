@@ -53,23 +53,25 @@ kernel_checks(
     kernel = "carry",
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
-        allow("loop_convergence", 2, "one BSSY and BSYNC around the drain warp's partial read rows and mass owners after the bank load"),
+    ] + [
+        allow(
+            "step_global",
+            levels * 2,
+            "A wide read stripe fetches one K16 ahead. Each lane loads one matrix word and one scalar per other level for each of its two tokens. The trip consumes the prior panel.",
+            where = {"levels": [levels]},
+        ) for levels in range(1, 5)
+    ] + [
         allow(
             "tensor_load_in_trip",
             10,
-            "One slab publishes five TMEM octets with a rolling prefetch. State export reads mass and one four-octet group before encoding it.",
+            "One slab publishes five TMEM octets in parallel. State export reads mass and one four-octet group before encoding it.",
             where = {"share": [32]},
         ),
         allow(
             "tensor_load_in_trip",
             18,
-            "One slab publishes nine TMEM octets with a rolling prefetch. State export reads mass and two four-octet groups for independent encoding.",
+            "One slab publishes nine TMEM octets in groups of five and four. State export reads mass and two four-octet groups for independent encoding.",
             where = {"share": [64]},
-        ),
-        allow(
-            "branch_around_access",
-            3,
-            "The two partial channel tails guard the last pair to stay inside the row. One scalar mass add belongs only to the first slice and the live row owner.",
         ),
         allow("clock_read", 6, "two launch marks and two phase stamps per warp", where = {"stamp": [1]}),
     ],

@@ -22,7 +22,8 @@ struct Routes {
 struct Arguments {
   const plan::CarryPlan* record;
   Routes write, read[plan::kMaxReadTerms];
-  const float* scales[plan::kCarryMaxLevels];
+  const float* write_factor;
+  const float* read_factor;
   const __nv_bfloat16* values;
   const std::uint8_t* state_in;
   std::uint8_t* state_out;

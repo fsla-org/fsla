@@ -1,9 +1,8 @@
 # Blackwell carry layout and scheduling
 
-Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a single CTA's three input streams. The
+Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a CTA's writer streams. The
 [carry](../../specs/kernels/carry/blackwell.md) owns state across all windows. Distinguish a logical tile, a supply
-batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Only the ordered stream of
-headers crosses these boundaries. No scheduler needs to reconstruct a token list.
+batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Writer pairs publish ordered headers. Each reader builds and consumes its own list.
 
 ## Measurement boundaries
 
@@ -13,8 +12,8 @@ in-place state between samples. The names below are relative to `//csrc/fsla/src
 | Target | Measured work | Untimed preparation |
 | --- | --- | --- |
 | `carry_plan:time` | One planning launch | Allocate the plan and ranges |
-| `carry:time` | One carry launch | Build the plan once and clear both outputs between samples |
-| `carry:time_op` | Clear both outputs, then issue the planner and dependent carry on one stream | Allocate all three buffers |
+| `carry:time` | One carry launch | Prepare factors and the plan once and clear outputs between samples |
+| `carry:time_op` | Refresh factors, clear both outputs, then issue the planner and dependent carry on one stream | Allocate the plan, factor buffers and outputs |
 
 The two kernels each have their own `:inspect`, `:check`, `:lint` and `:sanitize`. Inspect the same
 isolated launch that the kernel timing entry measures. Its instruction counts apply to that launch alone.
@@ -25,15 +24,19 @@ before either one runs. The carry oracle exercises the public call, including pl
 
 The [segment policy](../../specs/interface/segments.md#memory-handle) and allocator use the same worst-case
 layout in `common/plan/carry_plan.h`. The first 256 bytes hold the box, traversals, ring allocation and range
-bases for up to eight read terms and one writer at four levels. Each base counts digits from the end of the record.
+bases for up to eight terms and one writer at four levels. Each base counts digits from the end of the record.
 Multiply it by the number of write batch-heads, ceil(T/32) and four to get a byte offset. Each reserved level
 holds its full aligned width in digits, so its start is a multiple of 64 bytes even for one token.
 
-For each write batch-head and its G read terms, charge M masked digits, counting the union of read levels G times.
+For each write batch-head and its G terms, charge M masked digits, counting the union of read levels G times.
 Reserve 4M × ceil(T/32) bytes after the record. Count the same number again for the projected masks. A tied mask
 can use less. For total aligned width B, depth D and actual value width d, the remaining projected bytes are
 
     (G + 1) × (64 × ceil(T/64) × B + 4TD) + 2Td
+
+Also charge 4T bytes per writer for the prepared writer product and 4TG for the read products
+when D exceeds one. A one-level read aliases its contiguous scale. The factor arrays and digit
+planes are head-major. The two zeroed sums are token-major and have a single row per write head.
 
 Only the routing rows use whole 64-token tiles. The layer chooses whole windows for cuts. The allocator sizes
 the actual last stretch, including its partial word. No per-CTA memory is charged to this global budget.
@@ -45,11 +48,11 @@ residency for the compiled kernel and the actual card. At least one CTA particip
 with no masks. Every CTA signals its dependent grid immediately. CTA zero assigns its first warp the decision.
 The other warps can prepare independent work but must all reach the same cooperative publication barrier.
 
-The deciding warp loads density bytes across heads and levels before the first probability update. Keep
-one probability and visit count per owned head and level, two competing scores and the selected extent.
+The deciding warp loads density bytes across the write, terms and levels before the first probability update. Keep
+one probability and visit count per assigned density entry, two competing scores and the selected extent.
 Doubling an extent consumes the previous probability. Schedule different levels or read terms independently.
 A candidate needs one multiply and one subtraction for q(2e) from q(e), a product over levels for visits and
-a weighted sum across heads. Only the winning geometry and its traversals, range bases and ring bounds leave
+a weighted sum over the write and terms. Only the winning geometry and its traversals, range bases and ring bounds leave
 the warp. The inputs and one result occupy separate global regions.
 
 After publication all four warps write disjoint ranges, including the deciding warp. A range owns one output
@@ -68,26 +71,24 @@ A ballot on equality chooses the first lane, so an equal score retains the small
 then chooses the largest nonnegative benefit, with the first matching group breaking ties. Evaluate the
 seed once and repeat at most six growth rounds. Keep the winning visits as the next round's baseline.
 
-Transpose the density data once. The 32 lanes own the eight read terms by four levels, with the first four
+Transpose the density data once. The 32 lanes own the eight terms by four levels, with the first four
 lanes also staging writer data. Issue the density loads before building the traversal keys. For each
-head and level store q at each of the nine powers of two in a named shared tile. Use a nine-word row
+density entry store q at each of the nine powers of two in a named shared tile. Use a nine-word row
 stride. Concurrent row writes at one power visit distinct banks. When scoring, each instruction reads
 one row, so equal addresses broadcast and different powers occupy distinct banks. The warp rendezvous
 precedes any read of another lane's data. This costs at most 1,296 bytes a CTA.
 
 Pack log extents as bytes. Each side needs one PRMT to visit levels in density order, one subtraction
-and clamp per level to spend the prefix, and one PRMT to restore declared order. For each head issue D
+and clamp per level to spend the prefix, and one PRMT to restore declared order. For the write and each term issue D
 independent shared loads per candidate, then D−1 multiplies. Cancel the common product of aligned widths
 from all scores. Keep the reciprocal prefix volume exact by a power-of-two scale. Budget two packed
 permutations per side, three packed shapes, the running scores and visits, and up to two sets of four
-probabilities during head accumulation. Inspect the register peak of this warp against the residency
+probabilities while summing term costs. Inspect the register peak of this warp against the residency
 of the entire planner. A higher peak affects all 128 threads even though one warp selects.
 
-Ring assignment in equal-depth order repeats one writer unit per active writer and 64 divided by the
-maximum fold batch in read units. Skip complete rounds using an integer affordability vote across
-the warp. Try remaining writer units in stream order, then read units, then any smaller writer units
-that still fit. Cap each stream at its header capacity. Compare the result with single-unit assignment
-for both writer counts, including partial rounds where the cheaper stream can advance alone.
+Size each writer stream in two generations. Compare the capacity remaining after fixed tenants
+with the cost of two, four and eight strips per generation for all active writers together.
+The number of satisfied comparisons is the log2 strip count. No division or per-window choice is needed.
 
 ### Instruction targets for range writing
 
@@ -128,10 +129,8 @@ columns, 128 lanes of four bytes each. The ranges are half open.
 | Tenant | S = 64 | S = 32 | Last use |
 | --- | --- | --- | --- |
 | FP32 state | [0,288) | [0,320) | Exit reads |
-| Two FP32 result banks | [288,360) | [320,360) | Completed extraction |
-| Fold BF16 A | [360,424) | [360,424) | Consuming MMA completed |
-| Read BF16 A | [424,488) | [424,488) | Consuming MMA completed |
-| Unassigned | [488,512) | [488,512) | None |
+| Fold BF16 A | [288,352) | [320,384) | Consuming MMA completed |
+| Unassigned | [352,512) | [384,512) | None |
 
 Pack the state in fold tile order with its batch digit varying fastest. State row i has slab floor(i/128), warp
 rank floor(i/16) mod 4, half floor(i/64) mod 2 and row i mod 16. Its TMEM lane is 32 × rank + 16 × half + row.
@@ -139,303 +138,119 @@ Its first column is slab × N. This interleaves the two 64-row halves in a full 
 the same order. Select the same half for both A and D at M = 64. A 16- or 32-leaf tile enables only the corresponding
 D lanes in that half. Do not change accumulator shape or address inside a dependent chain.
 
-Each read bank takes one half of the same N columns. An operand with K = 16 occupies eight columns of packed BF16 values
-in its half. The two 64-column input rings each hold eight steps per half, or eight full 128-row steps for fold.
-A stage holds two consecutive steps of K = 16. Fold has one sequence of four stages covering both
-halves. Each read bank has its own sequence of four stages. The producer initializes its entire A range
-once, then reserves a whole stage before overwriting live stripes. A stage never straddles a slab,
-header or window. An empty stream takes one generation without storing any fragments.
+Fold has four shared A stages. Each holds two consecutive K16 steps of eight columns each, covering
+both halves. Initialize the whole ring once. A stage stays within one slab and header. Every producer
+advances its turn and signals readiness, even on an empty stripe. The issuer skips a step if the
+writer list has run out. Stripes in a stage can have different B descriptors. Each command enables
+only the destination rows of its own tile. All four producers complete their stores before the first
+command. One commit releases the stage after its last command.
 
-A stripe belongs to one logical batch for the life of the header. Different stripes may have different
-B descriptors. Only the D rows of the current command are enabled. For fold skip commands that have
-exhausted their writer list. For readout each command initializes only its assigned rows on its first
-K step and accumulates the remaining K steps. A mask protects D writes. All four ranks must finish
-writing A before the first command uses it, and the stage remains reserved until the last command
-completes. A single commit covers those uses. A bank is ready for extraction only after the last K
-step of every command.
-
-### One warp fragment
-
-For warp lane t, the four words of a 16 × 256-bit TMEM store hold two pairs for row floor(t/4) and two for
-that row plus eight. Each row's four BF16 elements start at K position 4 × (t mod 4). This is the register
-order in PTX figure 189. For fold, transpose the 16 writer lines with a 16 × 16 byte matrix load. For readout,
-load two 8 × 8 matrices of 16-bit elements, pairing adjacent routing bytes. Check the source addresses and
-both registers with distinct byte labels before using either mapping. A convenient constant tile cannot expose
-a row swap.
-
-Preload the next routing and factor fragments independently. Convert the current bytes exactly, form packed
-BF16 factors once per distinct token and combination of other digits, then scale both halves. Retain unscaled
-words while another combination reuses them. For each complete warp fragment budget one matrix load, two
-32-bit routing result registers, four BF16-pair multiplies and one four-register TMEM store. The conversion
-and factor instructions are additional. Never expand on the supply path.
-
-## Shared memory
-
-Use the arm's opt-in capacity. Place the fixed allocations first, then the runtime ring region. Start the value
-arrays and the constant ones tile on their swizzle period. Each unit spans two periods. Arrange all value arrays
-together, then routing planes, scales and indices, so a change in one unit's scale width cannot misalign the
-next value array. Derive the fit from the same layout function used for addressing.
-
-### Image
-
-One run holds 16 leaves in read tile order, with the read batch digit varying fastest. Use units of 16 bytes.
-For row k in a run, channel octet j and run number r, the line is
-
-    r × (2N + 8) + skew + floor(k / 8) × (N + 1) + 8j + (k mod 8)
-
-The last octet holds mass. The unswizzled MN-major B descriptor has a stride offset of eight lines
-between channel octets and a leading offset of N+1 lines to the second group of eight rows. Set skew to zero if both batch levels coincide.
-Otherwise the fold batch digit is constant within each read run. Use its low three bits for skew so that
-each group of eight rows published by a fold warp visits eight distinct 16-byte bank groups. The last line
-is at most 2N + 7 within the run. A per-leaf table of 16-bit line offsets maps fold order to the first octet.
-The full image occupies 76 KiB at S = 64 and 88 KiB at S = 32.
-
-For each block of 16 rows and eight columns, pipeline the next TMEM load before packing the current result.
-Budget one 512-byte collective load, two pair conversions per thread and one 256-byte matrix store per block.
-There are 288 such blocks at full share 64 and 320 at full share 32. Only the first mass column is live.
-Keep entry and exit conversions separate from this loop. Use the state page accessor, never load a neighbor's
-tail concurrently with a write to it, and assign disjoint exponent bytes to different channel slices.
-
-### Gathered values
-
-For a share S, a value row contains L = S/8 lines of 16 bytes each. The warp copies 32 lines
-per strip, covering R = 32/L rows. One unit holds 16 rows and needs C = 16/R strips. Store the
-global row number for position t at word (t mod R) × C + floor(t/R) of the unit's token plane.
-Fill unused positions with all bits set. Every live row number fits in 31 bits.
-
-Each group of L lanes loads its C consecutive indices in one vector. For lane l and strip i, read
-eight channels at slice × S + 8 × (l mod L) from the indexed row using the caller's full channel
-stride. The valid row limit is 2³¹ for a live channel octet and zero otherwise. A failed unsigned
-comparison zero-fills the full 16-byte destination line, including channel tails and missing rows.
-
-For logical line x = l + 32i, write line x XOR (floor(x/8) mod L). This is the MN-major B swizzle
-with 16-byte atomicity, 128 bytes wide for S = 64 and 64 bytes wide for S = 32. Each warp strip
-covers four disjoint groups of eight lines. The stride to the second eight rows is S lines.
-The relative leading displacement reaches the common tile of ones after the value arrays.
-
-Check both swizzle periods, every partial unit and the first unit after ring wrap. Decode
-destinations with the descriptor's row and octet formula independently of the copy order.
-
-### Ring sizing
-
-The following budget uses 16 headers per stream, 64 bytes per header including its generation barriers, 1 KiB
-for CTA-wide controls, and two bytes per state leaf for publication offsets. The header budget is 3 KiB.
-Use 32-bit list entries for the read term and window-relative index, with the same width for writer indices.
-Reserve a separate region per stream for each payload kind. A unit always contains 16 positions.
-
-For tile extents e, let L be the sum of ceil(e/16) across levels. This counts every aligned 16-byte digit
-line touched by one token. At depths through four, a maximum extent of 256 and volume at most 1,024 give
-L ≤ 19. The scale stride a is 4, 8, 16 or 16 bytes at depths one through four respectively. Unit sizes in bytes:
-
-    fold     16 × (2S + 16L_fold + a + 4)
-    read     16 × (16L_read + 4)
-
-Count the 16 × S ones tile once outside the rings. At a 227 KiB opt-in budget the residual payload capacity
-is 144 KiB at S = 64 and 132 KiB at S = 32. The following arithmetic assumes both fold streams active.
-The maximum fold batch is selected before assigning extra units.
-
-| Share, depth, fold/read lines | Fold / read unit bytes | Max writers | Units in fold 0 / fold 1 / read | Residual bytes |
-| --- | --- | ---: | --- | ---: |
-| 64, 2, 2 / 3 | 2752 / 832 | 64 | 23 / 23 / 25 | 64 |
-| 64, 4, 19 / 19 | 7232 / 4928 | 32 | 6 / 6 / 12 | 1536 |
-| 32, 4, 19 / 19 | 6208 / 4928 | 32 | 6 / 6 / 12 | 1536 |
-
-These numbers are allocation estimates. Charge all alignment, barriers, tags and scratch in the actual layout
-before using its residual space. Verify two full batches fit each active stream. No maximum list population
-enters the proof. The consumer loops over batches for any longer list.
-
-## Ownership and progress
-
-A supplier owns the next unit, free count and oldest and next header sequences. Use sequence-derived barrier
-phases independently of the payload cursor. Before staging a batch, reclaim the oldest release until
-both a header and enough units for its entire prefix are free. Round each list separately to 16 rows.
-Read the total unit count before overwriting a header. A batch can wrap,
-but no unit wraps. An empty window advances its control generation and all associated release obligations.
-No completion may require a future reservation by the producer it unblocks.
-
-| Storage | Issuer and publication | Last use and permission to refill |
-| --- | --- | --- |
-| Fold input | Supply signals routing and value readiness independently | Final MMA consuming B, after routing and header reads |
-| Read input | Supply signals listed IDs and routing | All expansion and last output-address reads complete |
-| A fragments | All store lanes complete stores, fence and signal ready | Issuer commits last consumer to its release barrier |
-| State | Fold updates finish before publication | Publishers finish old reads before another update |
-| Image | Publishers order shared stores before signaling the MMA consumer | Completion of last read MMA |
-| Output bank | Issuer initializes on first K, commits final K | Drainers finish TMEM loads before reuse |
-
-For a store-to-MMA handoff use the TMEM store wait and before-thread-sync fence on the writing threads,
-synchronize, then use the after-thread-sync fence on the issuing side. For an MMA-to-load handoff commit to
-the barrier, wait for the matching phase, fence after synchronization and wait for the resulting TMEM loads
-before using their registers. Order shared-memory producers and asynchronous readers across proxies as required.
-One thread's commit includes its earlier tracked operations in that CTA group. Separate barrier addresses
-do not isolate the streams' histories. Place the commit at the last use and continue issuing other ready bursts.
-
-At a boundary, publication takes priority over speculative fold expansion. Finish a partially accumulated bank
-without requiring another free bank. A blocked value gather cannot prevent a ready read burst. Readout can
-drain across publication after releasing the image. Before teardown retire every outstanding generation,
-including the final batch of each stream. Use the same protocol for an empty stream and a partial last window.
 
 ## Register and issue budgets
 
-At 512 threads the 65,536-register file permits 128 registers per thread on average. Start with an equal ceiling
-for each aligned group. Measure the maximum simultaneous live set per phase, including compiler temporaries.
-If redistributing, all four warps of a group execute the same register change. Keep independent fragments in
-flight across the load-to-use distance. A wait at the point of issue defeats that overlap.
+Each warpgroup makes a uniform register request. All 512 threads meet before the requests and at
+exit. Do not put a CTA barrier inside a role. The two groups returning registers run independently of
+the groups acquiring them. The four groups use 128 × (160 + 80 + 112 + 160) = 65,536 registers.
 
-| Group | Values live together | Initial instruction and register accounting |
-| --- | --- | --- |
-| Supply and issuer | List prefix, value row indices, slot cursors or the two stream descriptors and phases | One vector of indices and four or two 16-byte copies per lane per unit. Budget each routing plane separately. One MMA per physical step and one completion commit per release point. |
-| Fold | Two fragments or a publication stripe | Two loaded byte words and four expanded words per fragment, plus factors. Publishing two stripes holds eight FP32 words and up to four packed words per thread. Budget state encoding as a separate peak. |
-| Read | Two fragments, reusable byte vectors and factors | Four pair multiplies per thread per active 16 × 16 fragment. Each 64 × 16 operand takes one MMA even when fewer than four fragments are live. |
-| Drain | Output addresses and two extraction stripes | Four FP32 words per thread per 16 × 8 stripe. The full 64-channel group contributes 32 pair adds per live read term and one scalar mass add on slice zero. |
+| Physical warps | Registers per thread | Live across the inner loop |
+| --- | ---: | --- |
+| 0–3 and 13–15 | 160 | One mask ahead, two strips of token and coefficient data, up to 36 FP32 outputs, image fragments |
+| 4–7 | 80 | Two mask words per level for the next group, residual words, list sizes and value addresses |
+| 8–11 | 112 | Two fold packets, coordinate table, phase and header cursors. Publication reuses the registers for up to five octets |
+| 12 | 160 | Two value descriptor bases, four stripe tags, A and header phases. Shares a grant with three readers |
 
-Check the generated code by region. Compare actual register and instruction counts with these component counts,
-including address formation, conversion, barriers, predicates and inactive lanes. Measure time waiting on inputs,
-free A, free D and the previous image separately. A full input ring with no free D diagnoses a different
-dependency from an empty input ring with an idle issuer.
+The upper bound for one reader's two K16 panels is four matrix words, four scalar bytes per
+non-matrix level in separate registers, two token indices and two factors per strip, plus control.
+Compare the emitted live ranges with the grant at each depth. A wide stripe adds a prefetched
+continuation panel and uses the same weight and contraction operations.
+
+## Shared memory
+
+The image and the remaining value payload form the dynamic reservation. Separate named objects hold
+128 control bytes, four aligned 48-byte headers, one two-byte publication offset per leaf, 2,048 bytes
+of writer indices, 896 bytes of private reader indices and eight fold packets of 32 × (16 + 4D) bytes.
+The payload starts on the value swizzle boundary. Each gathered strip or mass tile takes 16 × 2S bytes.
+The two streams are adjacent. The mass tile follows the active value strips. Only column zero holds ones.
+A missing value channel or a writer beyond the end of a list copies zeros.
+
+### Image
+
+Convert from box fold order to read order by projecting each digit. For each 16-row run, map
+logical K = 4j + i to physical K = 2j + (i mod 2) + 8 floor(i/2). A reader lane can then use
+four adjacent digit bytes directly with the two K pairs in its MMA fragment. No register exchange
+is needed. In units of 16-byte lines, for physical row k within run r, half h = floor(k/8),
+channel octet j and N = S + 8, the location is
+
+    r (2N + 8) + skew + h (N + 1) + ((k + 3h) mod 8) + 8j
+
+The skew is zero for matching primary axes. Otherwise it is the low three bits of the fold
+coordinate, constant over the read run. Apply the upper-half rotation on both stores and loads.
+Every group of eight publishing lanes uses eight bank groups. The image takes 76 KiB at S = 64
+and 88 KiB at S = 32. Derive the target once at state entry. Publish 32 rows per warp using
+five parallel TMEM loads, then four more for S = 64. Each octet needs four packed conversions
+and one 16-byte store. Only live rows publish.
+
+## Ownership and progress
 
 ### Window handoffs and instruction targets
 
-The issuer warp owns the tensor allocation. All its lanes allocate and relinquish the permit before the
-entry rendezvous. One lane selects bursts. All its lanes deallocate after the exit rendezvous. Budget one
-allocation, one permit release, one deallocation and two CTA rendezvous per block. Issue the dependent launch
-signal at entry. Initialize all header and control barriers before waiting for the planner.
-Use the CTA index to identify the channel slice, state box and write head. The number of boxes
-and slices comes from the launch envelope, independent of their per-level extents.
-
-Use monotonically advancing sequences for headers, A stages and output banks. For capacity C the index is
-sequence modulo C and the wait parity is bit log2(C) of the sequence. The consumer waits for this generation
-on the ready barrier. On reuse the producer waits for the previous generation on the release barrier. The
-first turn has no previous user. Keep each sequence in one register. Never derive a bank generation from a
-window number. The number of batches can vary between windows.
-
-A supplier signals the header once after a warp rendezvous. Each lane signals routing on copy
-completion and, for a writer, signals values separately after its value copies. An empty header
-uses ordinary arrivals with the same counts. The issuer releases a writer header. Each extraction
-warp contributes one release for a read termer.
-Each participating expansion warp posts one arrival for the entire burst, including ranks without live rows.
-For M = 64, a live rank stores one or two fragments, waits for the stores together and fences once. For M = 128
-the same wait covers both halves. Disabled fold destinations and read stripes outside the listed count
-need no A store. Every active stripe still consumes zero-filled K tails. The issuer checks the pending streams at a burst
-boundary, skips a busy output bank and retains the other stream's progress. Target one readiness check
-per pending A stage, one values check per fold header and one bank check per read termer on reuse.
-Budget three stage cursors, two header cursors for fold, the read termer cursor, one output cursor,
-one stream preference and the pending bits. The last consumer releases the A stage. Release a writer
-header with the last value access and a read termer after extraction. A drain warp signals once per
-bank, four arrivals before reuse. Publication has four arrivals and one release per window. The release
-covers the last fold and last image use and is independent of the output reductions.
-
-### Addressing and state handoff
-
-Use the least significant block bit for the slice when a head spans two slices. The following bits
-select the box in fold order, then the write batch-head. For each level split its digit into the low
-bits selected inside the box and the high bits from the box number. The plan grows each execution
-tile by a prefix of that side's traversal, so the low bits of a row in traversal order are the leaf
-within the tile. Permute the local digits from fold order to read order for the image. Insert the
-full digits in the persistent plane in stored order. The flat leaf within one head fits 32 unsigned
-bits. Widen before adding the head or multiplying by page bytes.
-
-Map a publisher warp to its 32 TMEM lanes. In a 128-row slab, lane t of warp rank r owns fold row
-16r + (t mod 16) + 64 floor(t/16). Eight consecutive lanes therefore write eight distinct image
-bank groups. Precompute each live fold row's first image line once in the publication table. The
-publication loop needs one table entry per lane and slab, reused for all channel octets. Each octet
-across a warp takes one 32-row TMEM load, four packed conversions per lane and one 16-byte shared
-store per lane. The 32-row transfer combines the two 16-row blocks above. Keep two octets live. Start
-the next load before packing the previous octet. A tail slab has zeroed inactive TMEM rows, and only
-the live lanes publish. Fence all the stores to the async proxy before signaling the issuer.
-
-At the call boundaries each 32-channel group uses four independent 16-byte hi and 8-byte lo accesses
-per leaf and one exponent byte. Issue all four pairs before decoding or packing. Budget 24 packed
-words, up to 32 FP32 values and the row addresses per lane. The exponent reduction is local to that
-lane. The mass is one FP32 word per leaf on slice zero. Access only the owned tail fields even for
-in-place updates. A null plane skips the corresponding boundary uniformly across the CTA. Keep the
-window loop independent of those decisions.
+A fresh call initializes the persistent TMEM rows to zero. Only a bound entry reads the stored pages.
+The fold warps publish after the previous issuer commit and all seven image releases. The issuer
+waits for all four publishers before the first mutation. Readers can gather ahead, then wait before
+the first image access. Each reader releases once after the last image use, including an empty window.
+The same release protects the last fold before exit. Only a bound exit writes pages. Slice zero
+owns mass. The other slices still receive the same rounded coefficients.
 
 ### Sparse supply
 
-Distribute runs of consecutive tiles to alternating writers. Each run covers one 64-row fold
-destination or one larger tile. Limit the run to the number of tiles per active writer in small
-boxes. The read supplier walks every tile in order. A ticket identifies a window, a tile and a head.
-Preserve a partial read list across heads of the same tile. Each batch keeps its own tile and rounds
-up to a whole number of 16-token units. Mark the last frame of each stream in each window. Only an empty
-stream issues a zero-count header. It participates in the same generation protocol and occupies no units.
+Each writer pair visits its own destination runs in order. Within a run, assign list j to member
+j mod 2. A lane represents 32 adjacent tokens. Form the intersection of the plan's digit or range
+words across levels, treating an absent mask as all ones and out-of-window lanes as zero.
+Reverse each residual word once. A ballot, two population counts, a highest-bit search and a
+predicated shared store enumerate a round. Only lanes that stored an ID remove their bit.
+Fetch the next destination's mask before draining the current one.
 
-Each lane reads one token word per present level. Select the input mask at extent one or the planner's
-reduced mask at a larger extent, striding by width divided by extent. Select the plane bases once at
-entry. Read lane h holds the bases for head h and broadcasts them for that head's tickets.
-AND the held words while issuing the next ticket. The call contains whole 64-token rows.
-Mask off excess words in the final window.
-Bind each level's 64-row byte stride at launch. At entry distribute the at most 64 packed tile
-origins across lanes, two per lane. Broadcast one origin per ticket and hold it for staging.
+The pair waits for its two-generation slot, writes linear window-local IDs and uses one named
+barrier reduction to agree on remaining tokens. Every member writes its own rank tags and arrives on
+the header. Bits 0–3 select the local strip, bit 4 the stream, bits 6–9 the 64-aligned destination,
+bits 16–21 the count and bits 30 and 31 continuation and end. Empty ranks publish zero counts.
+Both warps issue 16-byte asynchronous copies for their lists and arrive on the value barrier.
+A header can cover four 16-leaf lists, two 32-leaf lists or one larger list, subject to the reserved
+capacity. With less space, shrink lists from 32 to 16 tokens and then split the destination.
 
-The control tile gives each supplier 64 consecutive 32-bit indices. In each round ballot the
-nonempty words. A contributing lane takes its lowest bit and stores the token ID at the current
-count plus the popcount of voting lanes below it. Keep the bit for the next round if its rank
-falls outside the batch. Each store covers at most 32 consecutive ranks, hence distinct banks
-and one wavefront. Read back in strips of 32 consecutive words, also one wavefront per strip.
-Synchronize the warp before reading and before reusing the indices. Within a head the order
-is by round then lane. A full ballot may span two batches.
+### Fold and issue
 
-### Shared handoffs
+The four producers and issuer follow the same two cursors. Stay on the stream until the whole
+destination is complete. Alternate only while both streams are active. Preserve phases across windows.
+A producer reads one rank tag and one ID per lane. Use the 64-row coordinate to broadcast a digit
+offset from the lane table. Gather one 16-byte line, one aligned four-byte word per other level
+and the writer factor. Commit a group before waiting to depth one on the other bank. Commit an
+empty group at the tail. Synchronize the warp before consuming other lanes' copies.
 
-A frame consists of the logical batches published by one header. Admit a writer batch if it starts
-strictly after the previous batch in the same 64-row destination and the combined payload fits half
-the stream. Repeated tiles and tiles at least 64 rows wide get independent frames. For readout admit
-the next whole batch if its padded rows fit in the remaining stripes of the bank. Close the frame at
-the first non-fitting batch or the end of the window. Every first batch fits by the two-batch ring
-guarantee. A producer reclaiming space waits only on older published frames. It never needs a release
-from its own open frame. The four fold ranks and the issuer alternate streams in the same order,
-dropping a stream after its end record until the next window.
+Load the transposed byte matrix and the scalar factors. Pair each rounded BF16 factor with its
+neighbor and scale by 64 after rounding. Permuting bytes into BF16 bit patterns gives byte × 2^-133.
+Multiplication by 2^127 gives byte / 64 exactly. The final packed product rounds once. The scaled
+factor fits whenever the largest coefficient does, since a nonzero row reaches byte 255.
+Store one or two K16 stripes in TMEM. For M128, two consecutive packets populate one stage,
+so acquire on the first and signal on the second. For M64 each packet owns a separate stage.
+Even empty ranks advance the phase. One lane of the issuer submits each enabled MMA after both
+the A and B barriers. Commit completion separately for the A stage, the final use of the header
+and the final state update of the window.
 
-The first 32 bytes of a header are barriers. The next four words hold the window, total payload units,
-origin and commands. Origin stores the circular starting unit in the low byte. Its high byte holds the
-longest member's unit count in bits 24–30 and the end-of-window flag in bit 31. Each command byte holds
-the tile's 16-leaf line in six high bits and the unit count minus one in two low bits.
-Cumulative unit count terminates the command stream, so byte zero is a valid command.
-The last four words describe the ranks. The low ten bits give the tile row, the
-next six the starting unit and the third byte the live count. Copy the high byte of the origin to
-every rank, including inactive ones. Each rank loads only its own word. A final frame with payload
-completes every K step and slab before the issuer advances to the next window.
-An unused stripe has zero count. The read token plane holds window-relative indices and reader
-numbers. The writer token plane holds global value row numbers until the supply warp loads them.
+### Register readout
 
-For the issuer, budget one readiness decision per pair, one command per distinct B operand and
-one release after the final command. Each live rank holds two routing fragments and their factors.
-The supply warp holds one stripe word per lane and the packed command word. The issuer retains
-the command words and K positions across scheduler visits. Only the bank header and its stripe
-map survive to extraction.
+Assign (term, tile) jobs cyclically. Permute tile visits by XOR with a box-dependent tile offset,
+using the same coordinate for the masks and the image. If there are fewer jobs than readers,
+divide each job's mask words into disjoint ranges. Assign logical reader zero to physical
+warp three so that the first extra job lands away from the issuer's partition. Swap the two
+job ranks after assigning private storage. In a partial window, excess lanes alias the final
+in-bounds mask word and clear their result before compaction. A reader owns 32 indices and keeps the next
+16-token strip in flight while consuming the previous one. The read unit scaled by 2^133 absorbs
+the byte permutation's exponent. The remaining digit products stay normal for nonzero prefixes
+at every supported depth. Keep two K16 panels for the start of the tile. On longer tiles fetch
+the next K16 before consuming the current one. Never contract across unrelated lists.
 
-Pack one disable byte per physical stripe, then replicate each byte into its own mask register.
-Fold selects the stripe from the tile row and fills all four stripes for spans of 64 or more.
-Readout selects consecutive stripes from its running offset and the command's unit count.
-
-Precompute a value descriptor per writer stream. After wrapping the unit index, add
-`unit × 2S × (1 − 65536)` modulo 2³² to its low word. Advancing one unit moves the start
-forward by 2S lines and shortens the distance to the ones tile by the same amount. Both fields
-stay within shared memory. For paired reads the first row is a multiple of 32, so adding 16 sets
-one bit without a carry. Advance the image descriptor by `2N + 8 + skew(16)` lines for that pair.
-
-### Staging a listed batch
-
-Use one unit per 16 list positions. Each writer token contributes D scale words. Stage the scales
-in planes of 16 entries each and copy the routing digits. Synchronize the supplier warp after storing
-the row indices. At publication post routing completion before issuing the value copies so expansion
-can begin while values are in flight. Copy all reserved writer units in order from the frame's ring
-cursor, wrapping between units. Each copy completion arrival covers the lane's preceding asynchronous
-copies, so a later frame can also depend on older outstanding transfers.
-
-For every supplied routing line, lane t copies the aligned 16-byte digit run for token t. Store the
-lines plane-major within a unit. Each axis contributes one run through extent 16,
-then one per 16 digits. Count the aligned runs of each axis independently. A partial final unit explicitly clears its
-unused coefficients. Each lane contributes a completion to the routing barrier after its final
-asynchronous copy. Synchronize token stores before the leader publishes the header. Keep the header
-and payload reserved until the last consumer of this generation.
-
-### Output extraction
-
-Each drain warp takes 16 rows of one bank. Its lanes own two pairs of channels per octet, on reader
-rows t/4 and t/4+8 of the stripe. Load the value stripe and mass stripe before waiting on either.
-Retain the compacted token IDs and the output addresses in registers. Release both the bank and the
-read termer before issuing the reductions. For a full slice, issue one straight run of pair reductions
-per reader. A partial slice stops at its last live octet. Only the first lane of each group of four adds
-mass on slice zero. Inactive readers contribute no memory requests. One convergence point after the
-last contribution rejoins the partial rows and mass owners before the next bank.
+Multiply the two rows of each register fragment by their term products. Issue paired FP32 adds to
+the joint numerator and scalar adds to the joint mass on slice zero. The unused mass columns are
+zero, so their lanes add zero. Absent rows have zero scale and valid addresses. Omit the upper
+eight rows together when possible. Stop at the last live octet of a partial channel slice.

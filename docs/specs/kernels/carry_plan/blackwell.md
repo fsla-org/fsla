@@ -74,10 +74,11 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    respective predicted visits. Minimize F × (2d + 2sL) for fold and R × (4(d+1) + 2sL) for readout. These
    compare bytes gathered or reduced plus BF16 operands generated across slices. This is a reuse heuristic.
    Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
-4. **Divide storage.** Reserve the image, ones, metadata and other fixed tenants first. Size each active stream
-   for two maximum batches before increasing depth. Retain 64 (token, term) pairs. Choose the largest fold batch among
-   64, 32 and 16 writers that fits both fold streams and readout. Distribute remaining 16-row units by least
-   coverage in maximum batches, breaking ties by stream index. Stop at the header and storage limits.
+4. **Divide storage.** Reserve the image, mass tile, metadata, private reader lists, writer lists and
+   the fold packet pairs first. Use one writer stream for a single fold tile, two otherwise.
+   Retain two generations per stream. Choose the largest power of two from one to eight 16-token
+   value strips per generation that fits every active stream. Each generation can cover up to four
+   separate lists. Each list has at most two strips. Split a destination if its lists cannot all fit.
    All admissible geometries must fit the arm's minimum layout before the arm can serve a descriptor.
 
 Publish the box extents, both tile shapes and traversals, range locations and ring configuration. Every offset is

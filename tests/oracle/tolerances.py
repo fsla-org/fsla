@@ -148,14 +148,11 @@ PRODUCE_LEVELS = Rule(
 #: The gain plane, the exact softplus of the gain's logit, within 1e-3 over a 1e-6 floor.
 PRODUCE_GAIN = Rule("produce gain", clauses=(Clause(atol=1e-6, rtol=1e-3),))
 
-#: THE INTRA'S PLANES (its oracle pair, csrc/fsla/src/intra/tests/oracle_pair.py), each against the fp64 within-window term on
-#: the bundle's own dequantized operands, DERIVED, not measured: a pair's weight is its levels' exact integer products
-#: multiplied in fp32 with the writer's factor (at most seven fp32 roundings at four levels, under 2^-21 of it), rounded once
-#: to bf16 (`U_BF16` of it), times a raw bf16 value exactly, summed in fp32 over at most a window's 1,024 writers (under 2^-14
-#: of the sum of the terms' sizes); every term is a nonnegative weight times a value, so a slot is off by at most `(2^-8 +
-#: 2^-14 + 2^-21)` of its operand magnitude `sum_s P(t, s) |v(s)|` (the cell's ``magnitudes``, the same term on the values'
-#: magnitudes; the den's are its own sums), held at `2^-7` of it. The device run's margins (`--oracle-margins`, read with
-#: `fsla_devtools.compare.frontier_rtols`) are owed and tighten it.
+#: An intra term has exact level Grams, at most 16 fp32 roundings for the units, scales,
+#: level products and read multiplier, and one bf16 weight rounding. Against the dequantized
+#: operands charge at most 16 reference roundings. Even charging one ulp per writer, with
+#: u=2^-24, (1+2^-8) ((1+u)/(1-u))^16 (1+2u)^1024 (1+u)^7 - 1 < 2^-7 for eight terms.
+#: The composed rule below separately bounds interleaved carry and intra contributions.
 INTRA_MAGNITUDE = 2.0 ** -7
 
 
@@ -169,7 +166,7 @@ INTRA_NUM = Rule("intra num", clauses=(), derive=_derive_intra)
 INTRA_DEN = Rule("intra den", clauses=(), derive=_derive_intra)
 
 #: docs/specs/kernels/carry.md#oracle-rule. Each factor and its product with the batch digit round to
-#: bf16. At depth four the fold has eight fp32 roundings, the read has seven including its deferred scales,
+#: bf16. At depth four the fold has eight fp32 roundings, the read has seven including its precomputed scales,
 #: and each reference product contains four fp32 dequantizations of two operations each. Keep cross terms.
 _CARRY_U = 2.0 ** -24
 _CARRY_PAIR = (1 + U_BF16) ** 2 / (1 - _CARRY_U) ** 8
@@ -178,22 +175,23 @@ _CARRY_READ = _CARRY_PAIR * (1 + _CARRY_U) ** 7
 #: One truncation per 16 writers through 2^18 tokens. The s24 store is charged separately by the cell.
 _CARRY_STATE = _CARRY_WRITE * (1 + 2 * _CARRY_U) ** (2 ** 18 // 16)
 CARRY_STATE_MAGNITUDE = _CARRY_STATE - 1
-#: One bf16 publication, one truncation and at most one fp32 output addition per 16 of 2^16 leaves.
-_CARRY_STEP = (1 + 2 * _CARRY_U) * (1 + _CARRY_U)
-CARRY_MAGNITUDE = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * _CARRY_STEP ** (2 ** 16 // 16) - 1
-
-#: Each term carries the larger of the two disjoint magnitude bounds. The scale product is
-#: already charged in each. Two denominator roundings (eps conversion and addition), two
-#: numerator roundings (reciprocal and product) and the bf16 store follow the joint sum.
-PREFILL_MAGNITUDE = max(INTRA_MAGNITUDE, CARRY_MAGNITUDE)
+#: A path crosses one published image and at most one K16 step per 16 leaves.
+_CARRY_TILES = 2 ** 16 // 16
+_CARRY_PARTIAL = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * (1 + 2 * _CARRY_U) ** _CARRY_TILES
 PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
 PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
 
 
+def carry_share(read_terms: int) -> float:
+    """One scale multiply, then at most G*N/16 contributions. The first add into zero is exact."""
+    return _CARRY_PARTIAL * (1 + _CARRY_U) ** (read_terms * _CARRY_TILES) - 1
+
+
 def readout_share(read_terms: int) -> float:
-    """One product and at most G-1 additions per term, charged on the sum of absolute magnitudes."""
-    gamma = read_terms * _CARRY_U / (1.0 - read_terms * _CARRY_U)
-    return PREFILL_MAGNITUDE + gamma * (1.0 + PREFILL_MAGNITUDE)
+    """At most one additional intra contribution per term can interleave with the carry reductions."""
+    additions = read_terms * (_CARRY_TILES + 1) - 1
+    partial = max(1 + INTRA_MAGNITUDE, _CARRY_PARTIAL * (1 + _CARRY_U))
+    return partial * (1 + _CARRY_U) ** additions - 1
 
 
 def _derive_prefill_readout(reference, cell):
@@ -221,9 +219,9 @@ PREFILL_STATE = Rule("prefill state", clauses=(), derive=_derive_prefill_state)
 
 
 def _derive_carry(reference, cell):
-    """The carry's ``num`` and ``den`` class: `CARRY_MAGNITUDE` of each slot's operand magnitude, the cell's ``magnitudes``."""
+    """The carry's ``num`` and ``den`` class: `carry_share(cell.read_terms)` of each slot's operand magnitude, the cell's ``magnitudes``."""
     assert cell.magnitudes is not None, "the carry's rule reads the operand magnitudes from its cell"
-    return (Clause(atol=CARRY_MAGNITUDE * cell.magnitudes.double()),)
+    return (Clause(atol=carry_share(cell.read_terms) * cell.magnitudes.double()),)
 
 
 def _derive_carry_state(reference, cell):
