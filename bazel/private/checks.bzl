@@ -21,12 +21,12 @@ def _kernel_check_impl(ctx):
                 fail("%s: `where` selects on %r, which is not a field of %s's key %s" % (ctx.label, field, family.family, family.key))
 
     #: THE DECLARATIONS, written from the arguments: every arm's exact pattern present once, every kernel the sources define present, each
-    #: allowance and bound over the arms it selects, fsla's notes, strict
+    #: allowance and bound over the arms it selects, strict
     declared = ctx.actions.declare_file(ctx.label.name + ".declarations.json")
     args = ctx.actions.args()
     args.add(ctx.file._script)
     args.add("--archs", ",".join(archs))
-    inputs = [ctx.file._script, ctx.file._emit, ctx.file._rules] + ctx.files._kernels + ctx.files.sources
+    inputs = [ctx.file._script, ctx.file._emit] + ctx.files._kernels + ctx.files.sources
     if family:
         args.add("--rows", family.rows)
         args.add("--family", family.family)
@@ -36,7 +36,6 @@ def _kernel_check_impl(ctx):
     args.add_all(ctx.attr.allow, before_each = "--allow")
     args.add_all(ctx.attr.bounds, before_each = "--bound")
     args.add_all(ctx.files.sources, before_each = "--source")
-    args.add("--rules", ctx.file._rules)
     args.add("--out", declared)
     ctx.actions.run(
         executable = ctx.file._python,
@@ -85,7 +84,6 @@ kernel_check = rule(
         "_script": attr.label(default = "//bazel:kernel_declarations.py", allow_single_file = True),
         "_emit": attr.label(default = "//bazel:arm_emit.py", allow_single_file = True),
         "_kernels": attr.label(default = "//tools:kernels.py", allow_single_file = True),
-        "_rules": attr.label(default = "//bazel:checker_guidance.json", allow_single_file = True),
         "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),
     },
     doc = "A kernel's compiled-code check: its declarations from its arguments, warpline's manifest of its own units for each built " +

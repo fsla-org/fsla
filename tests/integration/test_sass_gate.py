@@ -33,7 +33,6 @@ import kernels  # noqa: E402
 #: (`sass_gate_probe_listing`: each instruction under its source line and the lines it was inlined at)
 PROBE = ROOT / "tests" / "_objs" / "sass_gate_probe" / "sass_gate_probe.pic.o"
 LISTING = ROOT / "tests" / "sass_gate_probe_listing.lines"
-RULES = json.loads((ROOT / "bazel" / "checker_guidance.json").read_text())
 #: warpline's package, the pinned module's in the tier's runfiles (the tier's `@warpline//:checker`)
 WARPLINE = Path(os.environ["TEST_SRCDIR"]) / "warpline+"
 #: what a declaration of a PERMIT allows: the signature a probe means to keep, whatever its count (no bound)
@@ -67,10 +66,10 @@ def arm(arch, family, i, pattern, row=()):
 
 def written(cubin, *stated, arms=(), source=()):
     """The probe architecture's declarations file as a kernel's `:check` writes it: the stated entries, the arms (`(family,
-    arm, pattern)`), the source kernels (none: a library of probes), fsla's notes, strict."""
+    arm, pattern)`), the source kernels (none: a library of probes), strict."""
     _, arch = cubin
     return kernel_declarations.declarations(list(stated), [arm(arch, f, i, k) for f, i, k in arms],
-                                            [(k.name, k.where()) for k in source], RULES, [arch.removeprefix("sm_")])
+                                            [(k.name, k.where()) for k in source], [arch.removeprefix("sm_")])
 
 
 def check(cubin, tmp_path, doc, notices=""):
@@ -111,8 +110,6 @@ def test_the_gate_passes_the_clean_kernel_and_refuses_local_memory(cubin, tmp_pa
     assert counts(manifest, "local_probe")["stack_memory"] > 0
     assert {r for k, r in refused(text) if k == "local_probe"} == {"stack_memory"}
     assert "local_probe(float *, const int *): stack_memory: 2048 found, 0 declared (undeclared)" in text and "fix:" in text
-    #: fsla's note on the rule, bazel/checker_guidance.json, printed after the checker's fix
-    assert f"  note: {RULES['checker']['stack_memory']['guidance']}" in text
 
 
 def test_the_step_lints_refuse_the_conversion_unit_and_global_memory_in_an_mma_loop(cubin, tmp_path):
@@ -205,12 +202,12 @@ def test_a_declaration_the_sass_does_not_show_is_refused_and_so_is_an_arm_or_a_k
 def test_the_declarations_file_holds_the_stated_over_their_arms_then_the_presences():
     """The writer's order is the judgment's: the first declaration of a rule that names a kernel applies, so the stated come
     first -- a hand kernel's, then each arm's that its architecture and `where` select (another architecture's is not this
-    one's); the notes are the rules table's guidance and strict is on."""
+    one's); strict is on."""
     stated = [declare("^k\\(", "stack_memory", 8, "stated"),
               {**declare(None, "stack_memory", 16, "the family's"), "where": {"levels": [3]}},
               {**declare(None, "stack_memory", 32, "another card's"), "arch": "sm_86"}]
     arms = [arm("sm_90a", "f", 3, "^void k<3>\\(", row=[3]), arm("sm_90a", "f", 2, "^void k<2>\\(", row=[2])]
-    doc = kernel_declarations.declarations(stated, arms, [("k", "csrc/fsla/src/f/k.cu:7")], RULES, ["90a"])
+    doc = kernel_declarations.declarations(stated, arms, [("k", "csrc/fsla/src/f/k.cu:7")], ["90a"])
     assert [d.get("reason")[:6] for d in doc["declarations"][:2]] == ["stated", "the fa"]
     assert doc["declarations"][1]["kernel"] == "^void k<3>\\("
     assert doc["declarations"][2] == {
@@ -224,15 +221,15 @@ def test_the_declarations_file_holds_the_stated_over_their_arms_then_the_presenc
         and doc["declarations"][4]["at_least"] == 1
         and len(doc["declarations"]) == 5
     )
-    assert doc["strict"] is True and doc["notes"] == {rule: e["guidance"] for rule, e in RULES["checker"].items()}
-    assert len(kernel_declarations.declarations(stated, [], [], RULES, ["90a"])["declarations"]) == 1  # probes owe no kernel
+    assert doc["strict"] is True and "notes" not in doc
+    assert len(kernel_declarations.declarations(stated, [], [], ["90a"])["declarations"]) == 1  # probes owe no kernel
 
 
 def test_a_bound_is_a_bound_over_each_arm_it_selects():
     """A `bound` of `kernel_checks` is warpline's bound, over the arms its `where` selects."""
     stated = [{"figure": "kernel/registers", "comparison": "at_most", "value": 128, "reason": "the budget", "where": {},
                "arch": None, "kernel": None}]
-    doc = kernel_declarations.declarations(stated, [arm("sm_90a", "f", 0, "^void k<1>\\(", row=[1])], [], RULES, ["90a"])
+    doc = kernel_declarations.declarations(stated, [arm("sm_90a", "f", 0, "^void k<1>\\(", row=[1])], [], ["90a"])
     assert doc["declarations"][0] == {"kernel": "^void k<1>\\(", "check": "bound", "figure": "kernel/registers",
                                       "at_most": 128, "reason": "the budget"}
 

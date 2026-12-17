@@ -13,12 +13,12 @@ counted under the notice ledger's rules), then its COMPARISON with the declarati
 (`//csrc/fsla/src/<kernel>:check`, warpline's `warpline_compare_test`, [`build-graph.md`](build-graph.md#gates)). `bazel test
 //csrc/fsla/src/<kernel>/...` runs it with the kernel's `:lint`. The library builds whatever the checker finds, so a kernel is
 measured while a rule is red; a refusal fails the test, and so the gate (`bazel test --config=gate //...`) and a landing,
-printing it: the kernel, the rule, the count found and declared, the declaration's reason or `undeclared`, the sites, the fix
-and fsla's note (`bazel/checker_guidance.json`). THE SUMMARY is printed pass or fail: `:check.txt`'s action (warpline's
+printing it: the kernel, the rule, the count found and declared, the declaration's reason or `undeclared`, the sites and the fix
+(the finding's own: each of warpline's rules carries its cause and its fix). THE SUMMARY is printed pass or fail: `:check.txt`'s action (warpline's
 `compare --summary`) prints a line an arm -- its registers, its stack bytes, each rule it has a finding of or an allowance names
 as its count of what is allowed, each bound -- whenever it runs, and the file stays to read when the build is cached; the test's
 log opens with the same lines. The rules, their counts and the one judgment (`warpline.declare.compare`) are warpline's; fsla's
-are the declarations, the notice ledger and the notes. The library's own static manifest (`warpline-manifest/1`: every
+are the declarations and the notice ledger. The library's own static manifest (`warpline-manifest/1`: every
 kernel's instructions, registers, stack, shared bytes, barriers, steps and loops, every rule's count and sites) is
 `//:static_manifest` (the tree's own library's: every arm, a kernel's stamped arm among them), its figures, judged by nothing,
 data a store keeps beside a run. The library's checks test closed-world rule 2: `cuobjdump --list-ptx` lists no PTX image. The
@@ -133,6 +133,23 @@ in the same way.
 A figure does not say whether its site is hot, whether a value is uniform by design, whether a zero-filled copy's size is truly
 partial, or what a scoreboard wait costs; the profile prices those, and a figure becomes a refusal once its cost is priced.
 
+## What fsla's code gives a finding's fix
+
+A finding's fix names the form; these are the forms fsla's own code holds for it.
+
+- `store_unfenced`: fence the shared stores with `publish_fence()` (`csrc/fsla/src/common/atoms/barrier.cuh`) before the arrival
+  that hands them to a step's warp.
+- `convergence_call`, `loop_convergence`: put a role's index and a loop's bound through `uniform_warp()`
+  (`csrc/fsla/src/common/atoms/warp.cuh`); a large body dispatches through `uniform_switch`.
+- `clock_uniform`: a lap that must be a thread's count its own is read with `cycles_after(mark)` after a zero the toolkit cannot
+  know is one, formed from the thread's index (`csrc/fsla/src/common/atoms/clock.cuh`).
+- `step_conversion`: an fp32-to-integer conversion is one FFMA adding 1.5 x 2^23; exp and root go outside the steps through
+  `exp2_approx` and `sqrt_approx` (`csrc/fsla/src/common/atoms/math.cuh`).
+- `step_global`: a step's operands are staged ahead by `stage_tile` or `stage_run` (`csrc/fsla/src/common/atoms/copy.cuh`), and a
+  reduction to global memory is a drain outside the steps.
+- `load_in_trip`: issue the load a stage ahead of its use with the ring at fixed registers, `static_for` unrolling it, never
+  rotating by copies in a rolled loop ([ilp](ilp.md)).
+
 ## Declarations, beside the kernels
 
 A kernel states what it keeps in its `kernel_checks`, the arguments of the check: `allow(rule, count, why, where = {field:
@@ -146,5 +163,5 @@ The kernel's check writes its declarations file from them (`bazel/kernel_declara
 (the first that names a kernel applies); each arm as a presence (exactly one: the kernel's units carry exactly its declared
 arms); each kernel the kernel's sources define (`tools/kernels.py`) as a presence (at least one: a check that cannot see a
 kernel has not checked it); `strict` (an allowance of a count no function it names has is refused, so the declarations say
-only what is so); and the notes. An allowance may tighten as well as allow. The tree's probes (`tests/integration/test_sass_gate.py`)
+only what is so). An allowance may tighten as well as allow. The tree's probes (`tests/integration/test_sass_gate.py`)
 are checked with the same writer, stating the cost each measures.
