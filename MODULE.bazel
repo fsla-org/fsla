@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "a35d6a155043f92b3188a9809c68ff8c1e497bbe",
+    commit = "fb7e2e2131c5d33fb693f289e35e91bb8ca76c26",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -24,7 +24,7 @@ git_override(
 bazel_dep(name = "warpline", version = "0.1.0")
 git_override(
     module_name = "warpline",
-    commit = "d47ae3a42be859289797757f8f8c80cd45fc0818",
+    commit = "46775ee137ab22ba8dbdf90d039505a04c745557",
     remote = "https://github.com/fsla-org/warpline.git",
 )
 
@@ -71,9 +71,9 @@ environment.cuda_toolkit(
 #: reads (the rates, a kernel's stored runs) is the file at this pin, fixed content by the archive's digest
 environment.data(
     name = "fsla_data",
-    commit = "6d559b976f9ac8c488aedbfd42bdd2fed506b384",
+    commit = "2e1e8464aeaed01808ca8458b927cc35c9d7f839",
     remote = "https://github.com/fsla-org/fsla-results",
-    sha256 = "2a17614762a7d32c87ec25663e421871a516c351489e230a812652da7863a431",
+    sha256 = "72ba0b73fdb837b1ba0e46518a23fa5991aa2958ace1a97bfde34891c6d94d53",
 )
 #: every central cell's description as a target (`@fsla_cells//:<cell>`), which a timing entry takes (docs/guides/measurement.md)
 environment.cells(
