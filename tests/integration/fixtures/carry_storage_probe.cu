@@ -200,6 +200,24 @@ bool operand_descriptors() {
   return true;
 }
 
+bool handoff_counts() {
+  bw::Handoffs edges{};
+  fsla::plan::CarrySlot slots[4]{};
+  bool unique = true;
+  for (int thread = 0; thread < 512; ++thread) {
+    bw::for_each_handoff(edges, slots, thread, [&](bw::Signal& signal, int arrivals) {
+      if (signal) unique = false;
+      signal = arrivals;
+    });
+  }
+  if (!unique || edges.image.ready != 4 || edges.image.released != 7 + 1) return false;
+  for (const auto& stage : edges.fold)
+    if (stage.ready != 4 || stage.released != 1) return false;
+  for (const auto& slot : slots)
+    if (slot.header_ready != 2 || slot.values_ready != 64 || slot.released != 1) return false;
+  return true;
+}
+
 bool tensor_steps() {
   for (unsigned i = 0; i < 4096; ++i) {
     const unsigned sequence = i - 2048u;
@@ -365,7 +383,7 @@ bool read_stripes() {
   for (unsigned jobs = 1; jobs <= 64 * 8; ++jobs) {
     std::vector<unsigned> owners(jobs);
     for (unsigned worker = 0; worker < bw::kReaders; ++worker) {
-      const auto assignment = bw::ReadJobs::assign(worker, jobs);
+      const auto assignment = bw::ReadJobs::assign(worker, jobs, 0);
       for (unsigned i = assignment.first; i < jobs; i += bw::kReaders) {
         for (unsigned lane = 0; lane < 32; ++lane) {
           if (!assignment.owns(lane)) continue;
@@ -392,6 +410,20 @@ bool read_fragments() {
           if (axis.offset(t, width - 1, term * (tokens / 64)) != expected) return false;
         }
       }
+  //: A K16 advance inside an aligned pair changes just the digit covering row bit four.
+  for (unsigned shift = 0; shift <= 10; ++shift)
+    for (unsigned width = 1; width <= 256; width *= 2) {
+      if ((shift == 0 && width < 16) || (shift > 0 && shift < 4)) continue;
+      const bw::Axis axis{nullptr, 256 * 64, 0, shift, width - 1};
+      for (unsigned row = 0; row < 1024; row += 32) {
+        const unsigned field = (256 - width) | axis.coordinate(row);
+        const unsigned next = (256 - width) | axis.coordinate(row + 16);
+        const auto a = axis.offset(63, field, 0) + (field & 15);
+        const auto b = axis.offset(63, next, 0) + (next & 15);
+        const auto increment = axis.coordinate(16) ? (shift == 0 ? 1024u : 1u) : 0u;
+        if (a + increment != b) return false;
+      }
+    }
   using S = bw::Storage<Build, 1, 64>;
   for (unsigned row = 0; row < 1024; row += 16)
     for (unsigned rank = 0; rank < 4; ++rank)
@@ -562,6 +594,12 @@ bool image() {
         const unsigned a = S::image(row, 0, (row >> shift) & mask);
         const unsigned b = S::image(row + 16, 0, ((row + 16) >> shift) & mask);
         if (a + S::image_step(shift, mask) != b) return false;
+        for (unsigned lane = 0; lane < 16; ++lane)
+          for (unsigned k : {0u, 16u}) {
+            const unsigned skew = ((row + k) >> shift) & mask;
+            const auto line = S::image_line(row + k, skew) + S::image(lane, 0, 0);
+            if (line != static_cast<unsigned>(S::image(row + k + lane, 0, skew))) return false;
+          }
       }
   for (unsigned width = 16; width <= 256; width += 16)
     for (unsigned block = 0; block < width / 16; ++block)
@@ -602,6 +640,24 @@ bool payload() {
   if (Tiles::template kCount<bw::ReaderIds> != bw::kReaders * 32) return false;
   if (Tiles::template kCount<bw::WriterIds> != 2 * 2 * 8 * 16) return false;
   if (Tiles::template kCount<bw::Packets> * 16 != 4 * 2 * 32 * (16 + Depth * 4)) return false;
+  //: The descriptor has zero base offset. Check every possible starting residue, both
+  //: streams and the shared ones strip at every supported ring depth.
+  constexpr unsigned period = 8 * Share * 2;
+  for (unsigned start = 0; start < period; start += Tiles::kAlign) {
+    const auto base = start + S::payload_skip(start);
+    if (base < start || base % period || base - start > S::kLayout.payload_slack()) return false;
+    for (int streams : {1, 2}) {
+      for (int units = 1; units <= 8; units *= 2) {
+        const int used = 2 * streams * units * S::kValueBytes;
+        const auto rings = S::kLayout.partition(S::kLayout.fixed_bytes() + used, streams);
+        if (S::ones(rings) != used) return false;
+        for (int unit = 0; unit <= rings.writer_units[0] + rings.writer_units[1]; ++unit) {
+          const unsigned strip = base + unit * S::kValueBytes;
+          if (strip % period || strip + S::kValueBytes > start + Tiles::template kCount<bw::Payload>) return false;
+        }
+      }
+    }
+  }
   for (int writers : {1,2}) {
     for (int cap = S::kLayout.fixed_bytes(); cap <= S::kCapacity; ++cap) {
       const auto rings = S::kLayout.partition(cap, writers);
@@ -633,7 +689,7 @@ bool check() {
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--orders") {
     if (!compaction() || !packed_slots() || !ticket_runs() || !read_stripes() || !fragments()
-        || !fold_turns() || !read_fragments() || !tensor_steps())
+        || !handoff_counts() || !fold_turns() || !read_fragments() || !tensor_steps())
       return 8;
     return addressing<1, 32>({{1}, {16}, {0}, 16, 1}, 0, -1)
                    && addressing<2, 64>({{2}, {256, 256}, {0, 1}, 512, 2}, 0, 1)

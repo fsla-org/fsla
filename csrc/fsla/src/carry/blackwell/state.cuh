@@ -102,6 +102,7 @@ struct State {
                                int lane) {
     const auto box = Box<Depth>::at(args.grid, *args.record, block);
     constexpr auto kGroup = state_page::kChannelGroup;
+    static_assert(kGroup == plan::CarryLayout::kNarrow);
     const auto padded = (static_cast<unsigned>(args.channels) + kGroup - 1) & ~(kGroup - 1);
     const state_page::Geometry layout{Share == kGroup ? kGroup : padded};
     const auto head = static_cast<std::uint64_t>(box.head) * layout.atom();

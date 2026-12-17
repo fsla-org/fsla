@@ -14,6 +14,9 @@
 namespace fsla::carry::blackwell {
 
 struct Axis {
+  //: FIXED by the routing layout of 64 tokens per 16-digit block.
+  static constexpr unsigned kBlockBytes = 64 * plan::CarryLayout::kUnit;
+
   const std::uint8_t* data;
   unsigned pitch, level, shift, mask;
 
@@ -21,10 +24,13 @@ struct Axis {
     return (row >> shift) & mask;
   }
 
+  __host__ __device__ static constexpr unsigned within(unsigned token, unsigned field) {
+    return (field >> 4) * kBlockBytes + (token & 63) * 16;
+  }
+
   __host__ __device__ constexpr std::uint64_t offset(unsigned token, unsigned field,
                                                      unsigned first_tile) const {
-    return std::uint64_t{first_tile + (token >> 6)} * pitch + (field >> 4) * 1024
-           + (token & 63) * 16;
+    return std::uint64_t{first_tile + (token >> 6)} * pitch + within(token, field);
   }
 
   __device__ const std::uint8_t* line(unsigned token, unsigned field,

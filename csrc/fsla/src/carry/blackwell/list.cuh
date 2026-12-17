@@ -107,13 +107,20 @@ struct Listing {
   template <int Count>
   struct Schedule {
     Digits offset[Count];
-    unsigned column[Depth][Count], limit[Depth][Count];
+    unsigned column[Depth][Count], limit[Depth][Count], stride[Depth];
 
     struct Group {
       MaskWords<Depth> entry[Count];
     };
 
     __host__ __device__ void prepare(const Listing& list, unsigned lists, unsigned member = 0) {
+      static_for<Depth>([&](auto i) {
+        const auto pitch = list.args.tile_bytes[i] >> (4 + digit(list.extent_bits, i));
+        if constexpr (Read)
+          stride[i] = ops::warp_uniform(pitch);
+        else
+          stride[i] = pitch;
+      });
       static_for<Count>([&](auto j) {
         const unsigned index = Read ? j : member + 2 * j;
         const auto delta = list.box.local(index * list.span, Read ? list.box.read : list.box.fold);
@@ -121,7 +128,7 @@ struct Listing {
         static_for<Depth>([&](auto i) {
           const auto field = digit(delta, i);
           column[i][j] = field >> digit(list.extent_bits, i);
-          limit[i][j] = index < lists && list.mask_base[i] ? list.words : 0;
+          if constexpr (!Read) limit[i][j] = index < lists && list.mask_base[i] ? list.words : 0;
         });
       });
     }
@@ -138,14 +145,12 @@ struct Listing {
         const auto shift = digit(list.extent_bits, i);
         const auto plane =
             Read ? ops::lane_broadcast(list.mask_base[i], ticket.g) : list.mask_base[i];
-        const auto stride = list.args.tile_bytes[i] >> (4 + shift);
-        const auto base = plane + std::uint64_t{index} * stride;
+        const auto base = plane + std::uint64_t{index} * stride[i];
         const auto first = digit(at, i) >> shift;
         static_for<Count>([&](auto j) {
           const auto address = base + std::uint64_t{first + column[i][j]} * 4;
           const auto* p = reinterpret_cast<const unsigned*>(address);
-          const unsigned end = Read ? ops::lane_broadcast(limit[i][j], ticket.g) : limit[i][j];
-          const bool present = Read ? ops::lane_all(end != 0) : row < end;
+          const bool present = Read ? plane != 0 : row < limit[i][j];
           group.entry[j].word[i] = ops::load_global_u32_if(p, present, ~0u);
         });
       });

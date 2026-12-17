@@ -169,7 +169,10 @@ continuation panel and uses the same weight and contraction operations.
 The image and the remaining value payload form the dynamic reservation. Separate named objects hold
 128 control bytes, four aligned 48-byte headers, one two-byte publication offset per leaf, 2,048 bytes
 of writer indices, 896 bytes of private reader indices and eight fold packets of 32 × (16 + 4D) bytes.
-The payload starts on the value swizzle boundary. Each gathered strip or mass tile takes 16 × 2S bytes.
+Round the start of the payload up to the full eight-row swizzle period, 512 bytes at S = 32
+or 1,024 at S = 64. The shared tiles begin on 16-byte boundaries. Charge the planner the largest
+possible gap, 496 or 1,008 bytes, before sizing either stream. The tensor descriptor uses base
+offset zero. Each gathered strip or mass tile takes 16 × 2S bytes, exactly two periods.
 The two streams are adjacent. The mass tile follows the active value strips. Only column zero holds ones.
 A missing value channel or a writer beyond the end of a list copies zeros.
 
@@ -198,7 +201,9 @@ A fresh call initializes the persistent TMEM rows to zero. Only a bound entry re
 The fold warps publish after the previous issuer commit and all seven image releases. The issuer
 waits for all four publishers before the first mutation. Readers can gather ahead, then wait before
 the first image access. Each reader releases once after the last image use, including an empty window.
-The same release protects the last fold before exit. Only a bound exit writes pages. Slice zero
+The release barrier counts all eight arrivals, seven readers plus the issuer commit. Each A
+stage counts just one release from the issuer. Suspended waits vote on the barrier result so
+the entire warp retries or continues together. The same image release protects the last fold before exit. Only a bound exit writes pages. Slice zero
 owns mass. The other slices still receive the same rounded coefficients.
 
 ### Sparse supply
@@ -247,16 +252,27 @@ the A stage, the final use of the header and the final state update of the windo
 
 Assign (term, tile) jobs cyclically. Permute tile visits by XOR with a box-dependent tile offset,
 using the same coordinate for the masks and the image. If there are fewer jobs than readers,
-divide each job's mask words into disjoint ranges. Assign logical reader zero to physical
+divide each job's mask words into disjoint ranges. Two warp quotients give the reader's range
+number and the number of ranges in that job. Assign logical reader zero to physical
 warp three so that the first extra job lands away from the issuer's partition. Swap the two
 job ranks after assigning private storage. In a partial window, excess lanes alias the final
 in-bounds mask word and clear their result before compaction. A reader owns 32 indices and keeps the next
 16-token strip in flight while consuming the previous one. The read unit scaled by 2^133 absorbs
 the byte permutation's exponent. The remaining digit products stay normal for nonzero prefixes
-at every supported depth. Keep two K16 panels for the start of the tile. On longer tiles fetch
-the next K16 before consuming the current one. Never contract across unrelated lists.
+at every supported depth.
 
-Multiply the two rows of each register fragment by their term products. Issue paired FP32 adds to
-the joint numerator and scalar adds to the joint mass on slice zero. The unused mass columns are
+For the first K16 panel, add the displacement within a 64-token routing tile to the digit base.
+Use a widening multiply for the tile index times the level pitch. On a tile of at least 32 leaves,
+the second K16 changes only row bit four. If the innermost level owns that bit, load the next
+matrix block 1,024 bytes ahead and reuse the rounded factors. Otherwise load the adjacent byte
+of the one scalar level that owns the bit, reuse the matrix bytes and recompute the factors
+in level order. Select the reused operands at contraction so the fetch can overlap the prior
+strip. On longer tiles fetch the next K16 before consuming the current one. Never contract
+across unrelated lists.
+
+Keep the image address for each lane across windows. Add the strip's line and skew once, then
+advance to the adjacent panel by the pitch and the skew change for row bit four.
+Multiply each row's adjacent FP32 pairs by the common term product with independent rounding. Issue paired FP32 adds to
+the joint numerator and scalar adds to the joint mass on slice zero. The scalar and paired adds preserve FP32 subnormals. The unused mass columns are
 zero, so their lanes add zero. Absent rows have zero scale and valid addresses. Omit the upper
 eight rows together when possible. Stop at the last live octet of a partial channel slice.

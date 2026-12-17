@@ -51,11 +51,6 @@ struct Turn {
 
 struct Exchange {
   Signal ready, released;
-
-  __device__ void init(int producers, int consumers) {
-    ops::mbar_init(ops::smem_addr(&ready), producers);
-    ops::mbar_init(ops::smem_addr(&released), 1);
-  }
 };
 
 //: FIXED by the 64 tensor columns for the fold ring with eight columns per 16-element reduction step.
@@ -86,17 +81,33 @@ static_assert(sizeof(ControlBlock) == plan::CarryLayout::kControlBytes);
 using Header = Turn<plan::CarryLayout::kHeaders>;
 using FoldStage = Turn<kFoldStages>;
 
-__device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, int thread) {
+//: Each header counts two writers. The issuer returns a stage alone, but returns
+//: the image together with every reader, even in a window with no live lists.
+template <class Init>
+__host__ __device__ inline void for_each_handoff(Handoffs& edges, plan::CarrySlot* slots,
+                                                 int thread, Init init) {
   constexpr int kSlots = plan::CarryLayout::kStreams * plan::CarryLayout::kHeaders;
   if (thread < kSlots) {
     auto& slot = slots[thread];
-    ops::mbar_init(ops::smem_addr(&slot.header_ready), 2);
-    ops::mbar_init(ops::smem_addr(&slot.values_ready), 2 * ops::kBallotLanes);
-    ops::mbar_init(ops::smem_addr(&slot.released), 1);
+    init(slot.header_ready, 2);
+    init(slot.values_ready, 2 * ops::kBallotLanes);
+    init(slot.released, 1);
   }
   const int i = thread - kSlots;
-  if (i >= 0 && i < kFoldStages) edges.fold[i].init(kGroupWarps, 1);
-  if (i == 0) edges.image.init(kGroupWarps, kReaders + 1);
+  if (i >= 0 && i < kFoldStages) {
+    init(edges.fold[i].ready, kGroupWarps);
+    init(edges.fold[i].released, 1);
+  }
+  if (i == 0) {
+    init(edges.image.ready, kGroupWarps);
+    init(edges.image.released, kReaders + 1);
+  }
+}
+
+__device__ inline void init_handoffs(Handoffs& edges, plan::CarrySlot* slots, int thread) {
+  for_each_handoff(edges, slots, thread, [](Signal& signal, int arrivals) {
+    ops::mbar_init(ops::smem_addr(&signal), arrivals);
+  });
 }
 
 }  // namespace fsla::carry::blackwell

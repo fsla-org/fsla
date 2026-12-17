@@ -81,10 +81,20 @@ struct CarryLayout {
     return kFoldWarps * kMinDepth * 32 * (kUnit + levels * 4);
   }
 
+  //: A BF16 value row times eight rows is one complete swizzle period.
+  FSLA_CARRY_LAYOUT_FN constexpr int swizzle_bytes() const { return share * 2 * 8; }
+
+  //: FIXED by the 16-byte start alignment of every named shared tile.
+  static constexpr unsigned kTileAlignment = 16;
+
+  FSLA_CARRY_LAYOUT_FN constexpr int payload_slack() const {
+    return swizzle_bytes() - kTileAlignment;
+  }
+
   FSLA_CARRY_LAYOUT_FN constexpr int fixed_bytes() const {
-    return image_bytes() + ones_bytes() + kControlBytes + kStreams * kHeaders * kHeaderBytes
-           + leaves() * static_cast<int>(sizeof(std::uint16_t)) + packet_bytes()
-           + (kStreams * kHeaders * kMaxUnits + kReaders * 2) * kUnit * 4;
+    return image_bytes() + payload_slack() + ones_bytes() + kControlBytes
+           + kStreams * kHeaders * kHeaderBytes + leaves() * static_cast<int>(sizeof(std::uint16_t))
+           + packet_bytes() + (kStreams * kHeaders * kMaxUnits + kReaders * 2) * kUnit * 4;
   }
 
   FSLA_CARRY_LAYOUT_FN constexpr int minimum_bytes() const {

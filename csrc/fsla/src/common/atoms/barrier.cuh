@@ -38,13 +38,14 @@ __device__ __forceinline__ void mbar_wait(SmemAddr a, uint32_t parity) {
       : "memory");
 }
 
-//: THE SAME WAIT, SUSPENDING -- see docs/guides/atoms.md
+//: The full warp waits for the same phase and leaves the retry loop together.
 __device__ __forceinline__ void mbar_wait_suspended(SmemAddr a, uint32_t parity) {
   asm volatile(
       "{\n.reg .pred p;\n"
       "MBAR_TRY_%=:\n"
       "mbarrier.try_wait.parity.shared.b64 p, [%0], %1;\n"
-      "@!p bra MBAR_TRY_%=;\n}\n" ::"r"(a),
+      "vote.sync.all.pred p, p, 0xffffffff;\n"
+      "@!p bra.uni MBAR_TRY_%=;\n}\n" ::"r"(a),
       "r"(parity)
       : "memory");
 }

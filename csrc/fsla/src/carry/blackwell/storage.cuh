@@ -91,15 +91,22 @@ struct Storage {
 
   static constexpr int kCapacity = Tiles::kBudget;
   static_assert(Tiles::kOwnBytes + Tiles::kBytes == kCapacity);
-  static_assert(Tiles::template kCount<Payload> == kCapacity - kLayout.fixed_bytes() + kValueBytes);
+  static_assert(Tiles::kAlign == Layout::kTileAlignment);
+  static_assert(kValueBytes % kLayout.swizzle_bytes() == 0);
+  static_assert(Tiles::template kCount<Payload> - kLayout.payload_slack()
+                == kCapacity - kLayout.fixed_bytes() + kValueBytes);
   static_assert(kCapacity >= kLayout.minimum_bytes());
 
   __host__ __device__ static constexpr unsigned permute(unsigned row) {
     return (row & ~15u) | ((row & 2) << 2) | ((row & 12) >> 1) | (row & 1);
   }
 
+  __host__ __device__ static constexpr unsigned image_line(unsigned row, unsigned skew) {
+    return row / kUnit * (2 * kN + 8) + skew;
+  }
+
   __host__ __device__ static constexpr int image(int row, int octet, int skew) {
-    return row / kUnit * (2 * kN + 8) + skew + ((row >> 3) & 1) * (kN + 1) + 8 * octet
+    return image_line(row, skew) + ((row >> 3) & 1) * (kN + 1) + 8 * octet
            + ((row + 3 * ((row >> 3) & 1)) & 7);
   }
 
@@ -125,10 +132,19 @@ struct Storage {
            + (stream * Layout::kHeaders * Layout::kMaxUnits + unit) * kUnit * 4;
   }
 
+  //: The descriptor's swizzle base offset is zero. Both streams and the ones block
+  //: follow the same aligned origin in whole value strips.
+  __host__ __device__ static constexpr unsigned payload_skip(unsigned base) {
+    constexpr unsigned alignment = kLayout.swizzle_bytes();
+    return (0u - base) & (alignment - 1);
+  }
+
   // RUN-TIME TILE Payload: TENANTS gathered values and mass column;
   // DECIDED BY writer count and strip capacity; NOT COMPILE TIME BECAUSE density chooses the tiles.
   __device__ static ops::SmemAddr payload(int offset) {
-    return ops::smem_addr(Tiles::template get<Payload>()) + offset;
+    auto* data = Tiles::template get<Payload>();
+    const auto skip = payload_skip(ops::smem_addr(data));
+    return ops::smem_addr(data + skip + offset);
   }
 };
 

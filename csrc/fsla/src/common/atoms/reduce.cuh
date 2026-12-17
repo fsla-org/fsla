@@ -22,7 +22,7 @@ __device__ __forceinline__ uint32_t atom_shared_add_u32(SmemAddr a, uint32_t v) 
 
 //: AN fp32 GLOBAL REDUCTION, fire-and-forget, its address global -- see docs/guides/atoms.md
 __device__ __forceinline__ void red_global_add_f32(float* p, float v) {
-  asm volatile("red.global.add.f32 [%0], %1;\n" ::"l"(__cvta_generic_to_global(p)), "f"(v)
+  asm volatile("red.global.add.noftz.f32 [%0], %1;\n" ::"l"(__cvta_generic_to_global(p)), "f"(v)
                : "memory");
 }
 
@@ -37,8 +37,8 @@ __device__ __forceinline__ void red_global_add_f32_if(float* p, float v, bool li
 
 //: TWO ADJACENT fp32 GLOBAL REDUCTIONS IN ONE -- see docs/guides/atoms.md
 __device__ __forceinline__ void red_global_add_v2_f32(float* p, float x, float y) {
-  asm volatile("red.global.add.v2.f32 [%0], {%1, %2};\n" ::"l"(__cvta_generic_to_global(p)), "f"(x),
-               "f"(y)
+  asm volatile("red.global.add.noftz.v2.f32 [%0], {%1, %2};\n" ::"l"(__cvta_generic_to_global(p)),
+               "f"(x), "f"(y)
                : "memory");
 }
 

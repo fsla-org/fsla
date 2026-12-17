@@ -115,6 +115,16 @@ __device__ __forceinline__ uint32_t pack_byte4(uint32_t v0, uint32_t v1, uint32_
   return prmt(prmt(v0, v1, pair_sel), prmt(v2, v3, pair_sel), 0x5410u);
 }
 
+//: Multiply a register pair by a common FP32 factor with independent rounding.
+__device__ __forceinline__ float2 scale_f32x2(float x, float y, float factor) {
+  float2 result;
+  asm("{ .reg .b64 a, b, c; mov.b64 a, {%2, %3}; mov.b64 b, {%4, %4}; "
+      "mul.rn.f32x2 c, a, b; mov.b64 {%0, %1}, c; }"
+      : "=f"(result.x), "=f"(result.y)
+      : "f"(x), "f"(y), "f"(factor));
+  return result;
+}
+
 __device__ __forceinline__ uint32_t pack_bf16x2(float lo, float hi) {
   static_assert(arch::kCaps.bf16_cvt_packed,
                 "UNSUPPORTED ARCHITECTURE: without a packed fp32->bf16x2 convert "

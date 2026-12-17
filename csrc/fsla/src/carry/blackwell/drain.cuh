@@ -6,6 +6,7 @@
 #include "carry/blackwell/expand.cuh"
 #include "carry/blackwell/list.cuh"
 #include "common/atoms/address.cuh"
+#include "common/atoms/math.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/reduce.cuh"
 
@@ -20,14 +21,11 @@ struct Output {
 struct ReadJobs {
   unsigned first, part, parts;
 
-  __host__ __device__ static constexpr ReadJobs assign(unsigned reader, unsigned jobs) {
-    unsigned first = reader, part = 0, parts = 1;
-    for (unsigned i = 1; i < kReaders; ++i) {
-      const bool advance = first >= jobs;
-      first -= advance ? jobs : 0;
-      part += advance;
-    }
-    for (unsigned i = 1; i < kReaders; ++i) parts += first + i * jobs < kReaders;
+  __host__ __device__ static ReadJobs assign(unsigned reader, unsigned jobs, int lane) {
+    const ops::WarpQuotient divide{lane};
+    const unsigned part = divide(reader, jobs);
+    const unsigned first = reader - part * jobs;
+    const unsigned parts = 1 + divide(kReaders - 1 - first, jobs);
     return {first, part, parts};
   }
 
@@ -41,10 +39,13 @@ struct Drain {
   using S = Storage<Bt, Depth, Share>;
   using L = Listing<Depth, Window, true>;
   static constexpr int C = Share / 8;
-  const Arguments& args;
+  float* numerator;
+  float* denominator;
+  unsigned pitch, heads;
   const L& list;
   Fragment<Depth> map;
   unsigned lane, channel, first, shift;
+  ops::SmemAddr image_base;
   float unit;
   const float* scales;
 
@@ -68,18 +69,34 @@ struct Drain {
     ops::TensorStripe<1> mass;
   };
 
-  __device__ Panel panel(const Packet& p, unsigned k) const {
+  //: For a 32-aligned tile the second K16 toggles only bit four of the row.
+  //: This changes the matrix line or one scalar digit, never both.
+  __device__ Panel panel(const Packet& p, unsigned k, Panel* high = nullptr) const {
     Panel a{};
+    const unsigned row = p.row + k;
     const auto& matrix = map.axis[0];
-    const auto field = digit(list.box.origin, matrix.level) | matrix.coordinate(p.row + k);
+    const auto field = digit(list.box.origin, matrix.level) | matrix.coordinate(row);
     const auto quad = (lane & 3) * 4;
-    a.bytes = {*reinterpret_cast<const unsigned*>(matrix.line(p.x, field, p.first_tile) + quad),
-               *reinterpret_cast<const unsigned*>(matrix.line(p.y, field, p.first_tile) + quad)};
+    const auto line = [&](const Axis& axis, unsigned token, unsigned digit, unsigned byte) {
+      const unsigned within = Axis::within(token, digit) + byte;
+      const auto tile = p.first_tile + (token >> 6);
+      const auto* base = static_cast<const std::uint8_t*>(ops::gather_ptr(axis.data, within));
+      return base + std::uint64_t{tile} * axis.pitch;
+    };
+    const auto* x = line(matrix, p.x, field, quad);
+    const auto* y = line(matrix, p.y, field, quad);
+    a.bytes = {*reinterpret_cast<const unsigned*>(x), *reinterpret_cast<const unsigned*>(y)};
+    if (high && map.span > S::kUnit && matrix.coordinate(S::kUnit)) {
+      high->bytes = {*reinterpret_cast<const unsigned*>(x + Axis::kBlockBytes),
+                     *reinterpret_cast<const unsigned*>(y + Axis::kBlockBytes)};
+    }
     static_for<Depth - 1>([&](auto i) {
       const auto& axis = map.axis[i + 1];
-      const auto d = digit(list.box.origin, axis.level) | axis.coordinate(p.row + k);
-      a.scalar[i] = {axis.line(p.x, d, p.first_tile)[d & 15],
-                     axis.line(p.y, d, p.first_tile)[d & 15]};
+      const auto d = digit(list.box.origin, axis.level) | axis.coordinate(row);
+      const auto* u = line(axis, p.x, d, d & 15);
+      const auto* v = line(axis, p.y, d, d & 15);
+      a.scalar[i] = {*u, *v};
+      if (high && map.span > S::kUnit && axis.coordinate(S::kUnit)) high->scalar[i] = {u[1], v[1]};
     });
     return a;
   }
@@ -89,36 +106,41 @@ struct Drain {
     const unsigned q = lane / 4;
     const unsigned origin = ticket.window * Window;
     Packet p{};
-    p.first_tile = ticket.g * (unsigned(args.tokens) >> 6);
+    p.first_tile = ticket.g * (list.words >> 1);
     p.row = (ticket.tile * list.span) ^ list.stagger;
     p.count = count;
     p.x = origin + ops::load_shared_u32_if(ids + q * 4, q < count);
     p.y = origin + ops::load_shared_u32_if(ids + q * 4 + 32, q + 8 < count);
-    p.low = panel(p, 0);
+    p.low = panel(p, 0, &p.high);
     const auto* term = scales + std::uint64_t{p.first_tile} * 64;
     p.sx = term[p.x];
     p.sy = term[p.y];
-    if (ops::lane_all(map.span > 16)) p.high = panel(p, 16);
     return p;
   }
 
-  __device__ uint4 weights(const Panel& a) const {
+  __device__ uint2 factors(const Panel& a) const {
     float x = unit, y = unit;
     static_for<Depth - 1>([&](auto i) {
       x *= byte_value(a.scalar[i].x);
       y *= byte_value(a.scalar[i].y);
     });
-    const auto lo = ops::pack_bf16x2(x, x), hi = ops::pack_bf16x2(y, y);
-    const auto m = ops::byte_pairs(a.bytes.x);
-    const auto n = ops::byte_pairs(a.bytes.y);
+    return {ops::pack_bf16x2(x, x), ops::pack_bf16x2(y, y)};
+  }
+
+  __device__ static uint4 expand(uint2 bytes, uint2 scale) {
+    const auto lo = scale.x, hi = scale.y;
+    const auto m = ops::byte_pairs(bytes.x);
+    const auto n = ops::byte_pairs(bytes.y);
     return {ops::mul_bf16x2(m.x, lo), ops::mul_bf16x2(m.y, lo), ops::mul_bf16x2(n.x, hi),
             ops::mul_bf16x2(n.y, hi)};
   }
 
-  __device__ Right image(unsigned row) const {
-    const auto skew = (row >> shift) & list.box.skew_mask;
-    const auto line = S::image(row + (lane & 15), 0, skew);
-    const auto base = ops::smem_addr(S::Tiles::template get<Image>()) + line * 16;
+  __device__ unsigned line(unsigned row) const {
+    return S::image_line(row, (row >> shift) & list.box.skew_mask);
+  }
+
+  __device__ Right image(unsigned position) const {
+    const auto base = image_base + position * 16;
     Right b;
     static_for<C + 1>([&](auto i) { b.b[i] = ops::load_matrix_x2_transposed(base + i * 128); });
     return b;
@@ -130,10 +152,9 @@ struct Drain {
   }
 
   __device__ Output address(unsigned token, float scale, bool live) const {
-    const auto index = first + token * args.batch.heads;
-    auto* base = args.num + channel + 2 * (lane & 3);
-    auto* num = base + std::uint64_t{index} * unsigned(args.channels);
-    return {num, args.den + index, live ? scale : 0.0f};
+    const auto index = first + token * heads;
+    auto* num = numerator + std::uint64_t{index} * pitch;
+    return {num, denominator + index, live ? scale : 0.0f};
   }
 
   template <unsigned Row, int Octet = 0>
@@ -143,13 +164,14 @@ struct Drain {
     if (Octet == 0 && channels >= Share) {
       static_for<kCount>([&](auto j) {
         constexpr int kOffset = (Octet + decltype(j)::value) * 4 + Row * 2;
-        ops::red_global_add_v2_f32(row.num + 8 * (Octet + j), stripe.data[kOffset] * row.scale,
-                                   stripe.data[kOffset + 1] * row.scale);
+        const auto pair =
+            ops::scale_f32x2(stripe.data[kOffset], stripe.data[kOffset + 1], row.scale);
+        ops::red_global_add_v2_f32(row.num + 8 * (Octet + j), pair.x, pair.y);
       });
     } else {
       constexpr int kOffset = Octet * 4 + Row * 2;
-      ops::red_global_add_v2_f32(row.num + 8 * Octet, stripe.data[kOffset] * row.scale,
-                                 stripe.data[kOffset + 1] * row.scale);
+      const auto pair = ops::scale_f32x2(stripe.data[kOffset], stripe.data[kOffset + 1], row.scale);
+      ops::red_global_add_v2_f32(row.num + 8 * Octet, pair.x, pair.y);
       if constexpr (kCount > 2) {
         if (channels > 8 * (Octet + 1)) add_channels<Row, Octet + 1>(row, stripe, channels);
       }
@@ -160,29 +182,44 @@ struct Drain {
   template <class Pipe>
   __device__ void consume(const Packet& p, bool last, const Pipe& pipe) const {
     Result out{};
-    const auto b = image(p.row);
+    const auto start = line(p.row);
+    const auto b = image(start);
     const auto x = address(p.x, p.sx, lane / 4 < p.count);
     const auto y = address(p.y, p.sy, lane / 4 + 8 < p.count);
     Panel tail{};
     if (ops::lane_all(map.span > 32)) tail = panel(p, 32);
-    contract(out, weights(p.low), b);
-    if (ops::lane_all(map.span > 16)) contract(out, weights(p.high), image(p.row + 16));
+    const auto scale = factors(p.low);
+    contract(out, expand(p.low.bytes, scale), b);
+    if (ops::lane_all(map.span > S::kUnit)) {
+      const auto next = image(start + S::image_step(shift, list.box.skew_mask));
+      uint4 high;
+      if (ops::lane_all(map.axis[0].coordinate(S::kUnit))) {
+        high = expand(p.high.bytes, scale);
+      } else {
+        Panel changed = p.low;
+        static_for<Depth - 1>([&](auto i) {
+          if (map.axis[i + 1].coordinate(S::kUnit)) changed.scalar[i] = p.high.scalar[i];
+        });
+        high = expand(p.low.bytes, factors(changed));
+      }
+      contract(out, high, next);
+    }
     if (ops::lane_all(map.span > 32)) {
       unsigned k = 32;
 #pragma unroll 1
       while (ops::lane_any(k + 16 < map.span)) {
-        const auto a = weights(tail);
+        const auto a = expand(tail.bytes, factors(tail));
         tail = panel(p, k + 16);
-        contract(out, a, image(p.row + k));
+        contract(out, a, image(line(p.row + k)));
         k += 16;
       }
-      contract(out, weights(tail), image(p.row + k));
+      contract(out, expand(tail.bytes, factors(tail)), image(line(p.row + k)));
     }
     if (last) pipe.signal(pipe.edges.image.released);
     //: @region reductions
-    const unsigned channels = ops::warp_uniform(args.channels - channel);
-    add_channels<0>(x, out.data, channels);
-    if (p.count > 8) add_channels<1>(y, out.data, channels);
+    const unsigned available = pitch - channel;
+    add_channels<0>(x, out.data, available);
+    if (p.count > 8) add_channels<1>(y, out.data, available);
     if (!channel) {
       ops::red_global_add_f32(x.den, out.mass.data[0] * x.scale);
       if (p.count > 8) ops::red_global_add_f32(y.den, out.mass.data[2] * y.scale);
@@ -196,7 +233,7 @@ struct Drain {
     typename L::template Schedule<1> schedule;
     schedule.prepare(list, 1);
     const unsigned jobs = list.tiles * list.read_terms;
-    const auto part = ReadJobs::assign(worker == 0 ? 3 : (worker == 3 ? 0 : worker), jobs);
+    const auto part = ReadJobs::assign(worker == 0 ? 3 : (worker == 3 ? 0 : worker), jobs, lane);
     const unsigned select = part.owns(lane) ? ~0u : 0u;
     const auto ticket = [&](int w, unsigned job) {
       return Ticket{w, int(job & (list.tiles - 1)), int(job >> bits(list.tiles))};
@@ -227,9 +264,9 @@ struct Drain {
             continue;
         }
         const bool last = offset >= n;
-        Packet next{};
+        Packet next;
         if (!last) next = fetch(ids + offset * 4, n - offset, here);
-        if (ops::lane_all(have))
+        if (have)
           consume(current, last, pipe);
         else {
           Turn<1>{static_cast<unsigned>(w)}.wait(pipe.edges.image.ready);
@@ -256,8 +293,15 @@ struct Drain {
     const auto* scales =
         args.read_factor
         + std::uint64_t{box.head * unsigned(args.tokens)} * unsigned(args.read_terms);
-    Drain{args,  list, map,   static_cast<unsigned>(pipe.lane), box.slice * Share, first,
-          shift, unit, scales}
+    const auto base =
+        ops::smem_addr(S::Tiles::template get<Image>()) + S::image(pipe.lane & 15, 0, 0) * 16;
+    const auto channel = box.slice * Share;
+    auto* num = ops::pin_address(args.num + channel + 2 * (pipe.lane & 3));
+    auto* den = args.den;
+    const unsigned channels = ops::warp_uniform(args.channels);
+    const unsigned heads = ops::warp_uniform(args.batch.heads);
+    Drain{num,     den,   channels, heads, list, map,   static_cast<unsigned>(pipe.lane),
+          channel, first, shift,    base,  unit, scales}
         .run(pipe, worker);
   }
 };
