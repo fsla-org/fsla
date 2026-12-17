@@ -35,7 +35,7 @@ builds and `diff`; whether two builds hold the same code is their manifests' `co
 | global memory other than a staging copy in a loop of steps | `step_global` |
 | static instructions a step over a declared ceiling | `step_density` |
 | the toolkit's notices (a spill, a serialized step, ...) | the notice ledger's rows (`register_spill`, `mma_serialized`, ...) |
-| a 64-bit address formed in parts, a waterfall on a barrier reduction's result, uniform moves, a zero-fill with a computed size, a scoreboard shared by independent loads, a load rewriting an outstanding load's register, a test formed at its branch, a tensor-memory load waiting for an earlier group | the lowering figures (`address_unfused`, `uniform_waterfall`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`, `tmem_load_waits`) |
+| a 64-bit address formed in parts, a waterfall on a barrier reduction's result, uniform moves, a zero-fill with a computed size, a scoreboard shared by independent loads, a load rewriting an outstanding load's register, a test formed at its branch, a tensor-memory load waiting for an earlier group, an election loop round a tensor command, a value copied round a loop's back edge, a zero no path reads, a pair scaled by two multiplies, a copy's predicate rebuilt from its size, a flushing reduction | the lowering figures (`address_unfused`, `uniform_waterfall`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`, `tmem_load_waits`, `tensor_election_in_loop`, `back_edge_transfers`, `zero_in_loop`, `paired_scale`, `copy_predicate_rebuilt`, `reduction_ftz`) |
 
 and the rules over loops and loads (`load_in_trip`, `load_behind_load`, `loop_convergence`, `loop_held`) and over steps
 (`step_work`, `step_port`, `step_rolled`, `step_serialized`, `accumulator_moved`, `wait_all_with_work`, `store_reload`,
@@ -80,7 +80,7 @@ loop or a conditional back-edge still counts.
 
 ## Lowering figures
 
-Eight rules count what ptxas emits for a PTX form it cannot lower better. Each is a figure: a count a region (the innermost
+Fourteen rules count what ptxas emits for a PTX form it cannot lower better. Each is a figure: a count a region (the innermost
 loop that holds the sites, or the code outside every loop) with a note naming the cause and the fix, refused only above a bound
 a declaration states, never undeclared. A guarded `red.global` that ptxas branches around is counted by `branch_around_access`
 in the same way.
@@ -88,7 +88,8 @@ in the same way.
 - `address_unfused`: a 64-bit address formed in parts (`IMAD.WIDE` into a carry add, `LEA` with `LEA.HI.X`). `mad.wide.u32` is
   not fused with its addend, and a pointer packed from two 32-bit halves at its use is no register pair. Keep each 64-bit
   quantity in one `.reg .b64` and form an address as `mul.wide.u32` then `add.s64`: one `IMAD.WIDE.U32` with the base as its
-  addend.
+  addend. A wide product shifted onto a base (`base + row * stride` on a `T*` with a 64-bit index: `shl.b64` after the multiply)
+  is the same figure, `LEA` with `LEA.HI.X` over the product's pair; multiply by the stride in bytes, made once before the loop.
 - `uniform_waterfall`: a loop closed by `BRA.U.ANY` (its `R2UR` takes one distinct value of a per-thread register at a time),
   or a convergence region whose branch is taken on a barrier reduction's result or a register several definitions reach. The
   reduction's result is the same for every thread but ptxas does not take it as uniform, and one PTX register reused for a
@@ -126,9 +127,29 @@ in the same way.
   wait on the next group's first load, even where it renames that group's registers. Issue the groups one wait serves together,
   each into registers of its own, then one `tcgen05.wait::ld.sync.aligned` before their first reader; never wait between groups
   to reuse their registers.
+- `tensor_election_in_loop`: an `ELECT` loop (`ELECT`, the command, `PLOP3`, `BRA.U.ANY` back) round a tensor command (`UTCHMMA`,
+  `UTCBAR`) issued under a per-thread predicate such as `threadIdx.x % 32 == 0`, which the assembler cannot prove one lane holds:
+  it elects one lane, issues, retires it and goes round again, a serial path for each command. Elect once at the role's entry
+  (`elect.sync` into a predicate the role keeps) and issue each command under it and its own test.
+- `back_edge_transfers`: a run of four or more register moves ending at a loop's back edge, a value carried from one trip to the
+  next in the registers the next trip reads (`current = next`). Use two banks and unroll the loop by two, each half fetching into
+  the bank the other half reads.
+- `zero_in_loop`: a zero (`CS2R Rd, SRZ`, a move of zero) that no feasible path reads before writing it, from a value cleared
+  before the branch that fills it (`T next{}; if (!last) next = fetch();`) and read past a second test of the same condition.
+  Leave the value unset where every path that reads it writes it first, or put the fetch and its use under one test.
+- `paired_scale`: a two-word float reduction whose words two scalar `FMUL`s by one factor made, where one `FMUL2` serves. Scale the
+  pair by one `mul.rn.f32x2` with the factor twice in a `b64`.
+- `copy_predicate_rebuilt`: an `LDGSTS` predicate rebuilt by `ISETP.NE` from a source size selected twice into a register
+  (`SEL`), read by nothing else. Pass the copy's predicate as its ignore-source operand and combine the tests where it is made.
+- `reduction_ftz`: a float reduction or atomic into memory with `.FTZ` (`red.add.f32` flushes subnormals unless it says
+  `.noftz`). Write `red.global.add.noftz.v2.f32`.
 - `branch_around_access`: a guarded `red.global` is branched around (`BSSY`, a forward `BRA`, `REDG`, `BSYNC`). Make the
   reduction unguarded: a dead lane's address aliased to a row the warp already adds to and its value an exact zero, with the data
   checked that the zero add changes nothing.
+
+A kernel's mbarriers are figures of the manifest as well: each barrier initialized at a constant shared address carries its
+count, its initializations and its arrival sites (`SYNCS.ARRIVE`, `UTCBAR`, `ARRIVES.LDGSTSBAR`), so a kernel declares its
+arrivals a phase as a bound and a barrier initialized with another count is refused.
 
 A figure does not say whether its site is hot, whether a value is uniform by design, whether a zero-filled copy's size is truly
 partial, or what a scoreboard wait costs; the profile prices those, and a figure becomes a refusal once its cost is priced.
