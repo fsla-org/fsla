@@ -27,3 +27,14 @@ blowup, in the kernels' order of precedence; decode's ring cap is such a depth.
 Blake (2026-12-02): "ring size need not be fixed, it is based on what is needed to hide latency, and what resources are
 available, this is the case of all pipelining in kernels"; "free to tune, as with all pipelining, its supposed to scale
 by card anyway, based on avilable resources".
+
+## The whole kernel
+
+Hiding latency is a property of the whole kernel, never of one part of it. Every result a warp waits on is hidden by
+work in flight: a stage, and equally a shared load, a shuffle, a global load, a barrier's answer and a reduction's hold
+on its source registers, in every role and inside a role's own pass after its hand-off. The latency to hide is the one
+the result has with every role of the kernel running, read from the kernel's own counters at the instruction that
+waits; a latency measured alone, a component's or the card's, is its lower bound.
+
+Blake (2026-12-17): "we need to adjust our guidacne to say that latency hiding is across a whole kernel not just one
+part of it".
