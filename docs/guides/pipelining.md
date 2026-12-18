@@ -25,6 +25,11 @@ structure that puts it there.
   warp a scheduler) interleaves independent work into it -- the next entry, the next item's loads.
 - Work moved across a rendezvous is priced on the critical path first: reordering around a barrier cannot shorten
   warps that all do the same work.
+- Latency is hidden across the whole kernel, never one part of it. The timeline covers every result the warp waits on
+  -- a shared load, a shuffle, a global load, a barrier's answer, a reduction's hold on its sources -- inside a role's
+  own pass as much as at a stage, and the distance each needs is its latency with every role's traffic running, which
+  the kernel's counters show at each waiting instruction. The card's latency of an operation run alone is a lower
+  bound: a distance that hides it can still leave the warp blocked in the composed kernel.
 
 A kernel's `:inspect` shows this from its counters and, where it has one, its stamped runs: a measured phase that leaves the floor's binding stream idle is time
 the design must explain, a serial phase with its reason or named as a miss ([floors](floors.md#a-kernels-measurements)).
