@@ -25,6 +25,11 @@ struct IntraFit {
   }
 };
 
+//: The bytes of shared memory the two rings may take: its own type, never a bare count.
+struct RingBytes {
+  std::int64_t value;
+};
+
 //: The arm's stored width decides both memories; the call's widths and terms decide the fit.
 struct IntraLayout {
   int channels;
@@ -99,7 +104,7 @@ struct IntraLayout {
 
   //: The split into groups that moves the fewest bytes a tile pair, the larger group on a tie.
   FSLA_INTRA_LAYOUT_FN constexpr IntraFit fit(const int* widths, int levels, int terms,
-                                              std::int64_t bytes) const {
+                                              RingBytes ring) const {
     int digits = 0, slices = 0, widest = 0;
     for (int l = 0; l < levels; ++l) {
       digits += widths[l];
@@ -123,7 +128,7 @@ struct IntraLayout {
     const bool alone = out.in_hand == 1;
     out.pair_stages = alone ? (levels + 1) / 2 : 1;
     out.stage_bytes = kWriteTile * (alone ? widest : digits);
-    const std::int64_t held = bytes / (out.pair_stages * out.stage_bytes + values_stage());
+    const std::int64_t held = ring.value / (out.pair_stages * out.stage_bytes + values_stage());
     out.depth = static_cast<int>(held < kMaxDepth ? held : kMaxDepth);
     return out;
   }
@@ -146,10 +151,9 @@ inline constexpr Call kCalls[] = {
 };
 
 constexpr bool holds() {
-  const std::int64_t bytes =
-      std::int64_t{IntraLayout::kSliceBytes} * 28 + IntraLayout::kSliceBytes / 16;
+  const RingBytes ring{std::int64_t{IntraLayout::kSliceBytes} * 28 + IntraLayout::kSliceBytes / 16};
   for (const auto& call : kCalls)
-    if (!(IntraLayout{call.channels}.fit(call.widths, call.levels, call.terms, bytes) == call.fit))
+    if (!(IntraLayout{call.channels}.fit(call.widths, call.levels, call.terms, ring) == call.fit))
       return false;
   return true;
 }

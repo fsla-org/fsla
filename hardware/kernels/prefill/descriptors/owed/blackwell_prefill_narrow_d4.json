@@ -1,7 +1,6 @@
 {
   "name": "blackwell_prefill_narrow_d4",
   "owed": [
-    "intra",
     "readout"
   ],
   "gpus": "B200",

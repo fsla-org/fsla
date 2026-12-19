@@ -51,10 +51,10 @@ def test_an_empty_decode_contract_refuses_the_device_by_name():
     assert run.returncode == 1 and "FSLA's decode contract" in run.stderr, run.stderr
 
 
-@pytest.mark.parametrize("serving", ["", "intra", "readout"])
+@pytest.mark.parametrize("serving", ["", "readout"])
 def test_the_whole_prefill_and_its_unavailable_kernels_are_owed(serving):
     run = _plan("prefill", "d_v=64,levels=2,decay=0", serving)
-    assert run.returncode == 1 and "intra, readout" in run.stderr, run.stderr
+    assert run.returncode == 1 and "serve it yet: readout" in run.stderr, run.stderr
 
 
 @pytest.mark.parametrize("levels", range(1, 5))

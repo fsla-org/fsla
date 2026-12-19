@@ -1,7 +1,6 @@
 {
   "name": "blackwell_prefill_wide_d1",
   "owed": [
-    "intra",
     "readout"
   ],
   "gpus": "B200",

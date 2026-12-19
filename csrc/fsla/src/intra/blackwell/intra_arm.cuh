@@ -84,7 +84,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   using S = Storage<Bt, Channels>;
   using Tiles = typename S::Tiles;
   Arguments call = args;
-  call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, S::kRingBytes);
+  call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, {S::kRingBytes});
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Window, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Tiles::kBytes));
