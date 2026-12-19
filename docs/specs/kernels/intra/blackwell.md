@@ -123,8 +123,8 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 
 The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
 pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
-once, at entry. The zeroed block and the barriers are fixed tiles of the arm. The rings share one run-time tile, since the
-widths, the depth and G are run time. No read coefficient is held in shared memory. The launch function decides from the call:
+once, at entry. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths, the depth
+and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory. The launch function decides from the call:
 
 1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
    group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one

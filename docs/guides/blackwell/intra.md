@@ -41,12 +41,11 @@ slots, the slots are the last two slices' columns.
 | Tile | Holds | Written |
 | --- | --- | --- |
 | Controls | Every barrier below and the tensor memory base | At entry |
-| Zeros | One 16-digit block of a write tile, 1,024 bytes of zero | At entry |
-| Stages | The two rings: a tile pair's write stages and its values stage, the ring depth of each | By the supply lanes' copies; the ones at entry |
+| Stages | The two rings: a tile pair's write stages and its values stage, the ring depth of each; then, at the tile's end, one 16-digit block of zeros | By the supply lanes' copies; the ones and the zeros at entry |
 
 The stages tile is the one run-time tile. A write stage holds a write tile's levels as the bundle stores them: 16-digit
 blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart, and
-a 16-digit level's step takes the zeros tile as its second half. A values stage holds the write tile's 64 token lines of
+a 16-digit level's step takes the zeroed block as its second half, which is why it lies past every write stage. A values stage holds the write tile's 64 token lines of
 each 64-channel slice, 128 bytes a line under the 128-byte swizzle, then 64 lines of BF16 ones, then its 64 write factors.
 A value step reads its columns in blocks of 64, each one slice's distance past the last, so its mass columns are the ones
 one slice past its last slice of values.
@@ -150,6 +149,8 @@ Each component's line is stated here before its code: who executes it, how often
 | Component | Executes | A trip |
 | --- | --- | --- |
 | Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
+| Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | One wait for the score tile's release, then eight step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit for the level |
+| Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights, the values stage and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
 | Supply, values lane | One elected lane of warp 14, once a tile pair | One wait, one arrival stating the bytes, one tensor-map copy a 64-channel slice (8,192 bytes, zeros past the value width) and one bulk copy of the tile's 256 bytes of write factors |
 
 The values' tensor map views the caller's values as value width by write heads by batch times tokens, in boxes of 64

@@ -43,8 +43,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread);
   const unsigned line = thread * S::kLineBytes;
-  if (thread < Layout::kWriteTile)
-    ops::store_shared_vec16(ops::smem_addr(Tiles::template get<Zeros>()) + line, uint4{});
+  if (thread < Layout::kWriteTile) ops::store_shared_vec16(S::zeros() + line, uint4{});
 #pragma unroll 1
   for (int stage = 0; stage < args.fit.depth; ++stage)
     ops::store_shared_vec16(S::values(stage) + S::kLayout.ones() + line,
@@ -64,7 +63,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     take_registers<kIssueRegisters<Channels>>();
     if (warp == kIssuer) {
       //: @region issue
-      Issue{edges, args, ops::elect_issuer()}.run(walk);
+      Issue<S, Channels>{edges, args, ops::elect_issuer()}.run(walk);
     } else if (warp == kIssuer + 1) {
       //: @region supply
       Supply<S>{edges, args, walk, ops::elect_issuer()}.write();

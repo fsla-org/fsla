@@ -43,6 +43,10 @@ struct IntraLayout {
   static constexpr int kSliceColumns = kSliceDigits / static_cast<int>(sizeof(std::uint32_t));
   //: FIXED by the smallest BF16 N increment of the value step
   static constexpr int kMass = 8;
+  //: FIXED by the BF16 step's K: the write tokens a value step contracts
+  static constexpr int kStepTokens = 16;
+  static constexpr int kValueSteps = kWriteTile / kStepTokens;
+  static constexpr int kStepColumns = kStepTokens / 2;
   //: FIXED by the SM100 single-CTA tensor memory allocation
   static constexpr int kColumns = 512;
   //: FIXED by the family spec: a pair of levels in flight
@@ -65,6 +69,7 @@ struct IntraLayout {
   static constexpr int kMaxLevels = 4;
   //: FIXED by the prefill descriptor schema: a level's digits
   static constexpr int kMaxWidth = 256;
+  static constexpr int kMaxSteps = kMaxWidth / kSliceDigits;
 
   FSLA_INTRA_LAYOUT_FN constexpr int score(int tile) const { return tile * kWriteTile; }
 

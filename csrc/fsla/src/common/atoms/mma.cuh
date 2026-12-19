@@ -32,6 +32,13 @@ struct TensorInstruction {
     return {(1u << 4) | (1u << 7) | (1u << 10) | (1u << 16) | ((N >> 3) << 17)
             | ((rows >> 4) << 24)};
   }
+
+  //: Unsigned bytes with signed 32-bit sums, B K-major.
+  template <int N>
+  __host__ __device__ static constexpr TensorInstruction u8(unsigned rows) {
+    static_assert(N % 8 == 0);
+    return {(2u << 4) | ((N >> 3) << 17) | ((rows >> 4) << 24)};
+  }
 };
 
 //: Only the elected lane issues a step, and only if the list reaches its first K position.
@@ -47,6 +54,20 @@ __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, Mat
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
         "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(issuer)), "r"(count),
         "n"(Offset)
+      : "memory");
+}
+
+//: The integer step, K 32: only the elected lane issues it, and only where `active`.
+__device__ __forceinline__ void tensor_gram(TensorAddress d, TensorAddress a, MatrixDescriptor b,
+                                            TensorInstruction instruction, bool add, bool issuer,
+                                            bool active) {
+  asm volatile(
+      "{ .reg .pred p, selected, live; setp.ne.u32 p, %4, 0; setp.ne.u32 selected, %5, 0; "
+      "setp.ne.and.u32 live, %6, 0, selected; "
+      "@live tcgen05.mma.cta_group::1.kind::i8 [%0], [%1], %2, %3, p; }"
+      :
+      : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(int(add)),
+        "r"(int(issuer)), "r"(int(active))
       : "memory");
 }
 
