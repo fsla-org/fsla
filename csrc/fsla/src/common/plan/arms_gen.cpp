@@ -341,8 +341,9 @@ int with_family(const std::string& family, Run run) {
   using namespace fsla::plan;
   if (family == family::Carry::name) return run(family::Carry{});
   if (family == family::CarryPlan::name) return run(family::CarryPlan{});
+  if (family == family::Intra::name) return run(family::Intra{});
   if (family == family::Produce::name) return run(family::Produce{});
-  refuse("no matcher '" + family + "': expected carry, carry_plan or produce");
+  refuse("no matcher '" + family + "': expected carry, carry_plan, intra or produce");
 }
 
 }  // namespace

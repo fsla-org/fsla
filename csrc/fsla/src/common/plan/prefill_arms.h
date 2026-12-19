@@ -111,4 +111,36 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
   return call;
 }
 
+//: THE INTRA'S ARM (docs/specs/kernels/intra/blackwell.md): the stored value width, a value's 32-channel groups, the
+//: prefill's window and the stamp level
+struct IntraArm {
+  int channels, window, stamp;
+
+  constexpr bool operator==(const IntraArm&) const = default;
+
+  constexpr bool operator<(const IntraArm& b) const {
+    return std::tie(channels, window, stamp) < std::tie(b.channels, b.window, b.stamp);
+  }
+};
+
+inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
+using IntraReach = Reach<IntraArm, 4>;
+
+//: The intra carries no stamps: a stamped call runs its unstamped arm.
+constexpr IntraReach intra_reach(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  IntraReach out;
+  const auto hole = [&] { out.hole(); };
+  ladder(R::d_v(d), 1, kIntraWidths, 4, hole, [&](std::size_t index) {
+    const int window = prefill_window(d);
+    if (!window) return hole();
+    fork(
+        in(R::stamp(d), 0, kStampLevels - 1), [&] { out.arm({kIntraWidths[index], window, 0}); },
+        hole);
+  });
+  return out;
+}
+
+constexpr IntraArm intra_arm(const prefill::Facts& d) { return intra_reach(d).one(); }
+
 }  // namespace fsla::plan

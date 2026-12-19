@@ -1,0 +1,34 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// The intra's operands and its launch (docs/specs/kernels/intra/blackwell.md).
+#pragma once
+
+#include <cuda_bf16.h>
+#include <cuda_runtime.h>
+
+#include <cstdint>
+
+#include "plan/carry_plan.h"
+
+namespace fsla::intra::blackwell {
+
+//: A side's rows a level: tile-major u8, a 16-digit block 64 token lines of 16 bytes.
+struct Rows {
+  const std::uint8_t* digits[plan::kCarryMaxLevels];
+};
+
+struct Arguments {
+  Rows write, read[plan::kMaxReadTerms];
+  const float* write_factor;
+  const float* read_factor;
+  const __nv_bfloat16* values;
+  float* num;
+  float* den;
+  int tokens, channels, read_terms, heads, levels;
+  int widths[plan::kCarryMaxLevels];
+};
+
+template <int Channels, int Window, int Stamp>
+cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream);
+
+}  // namespace fsla::intra::blackwell

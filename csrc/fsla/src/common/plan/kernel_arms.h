@@ -33,6 +33,11 @@ struct CarryPlan {
   using Kernels = std::tuple<prefill::Kernel>;
 };
 
+struct Intra {
+  static constexpr std::string_view name = "intra";
+  using Kernels = std::tuple<prefill::Kernel>;
+};
+
 struct Produce {
   static constexpr std::string_view name = "produce";
   using Kernels = std::tuple<produce::Kernel, produce_backward::Kernel>;
@@ -82,6 +87,34 @@ struct ArmFamily<family::Carry> : CarryMatcher {};
 
 template <>
 struct ArmFamily<family::CarryPlan> : CarryMatcher {};
+
+//: THE INTRA: its arm is the stored value width at the prefill's window
+template <>
+struct ArmFamily<family::Intra> {
+  using Arm = IntraArm;
+  using Reach = IntraReach;
+  using Facts = prefill::Facts;
+  using Read = prefill::Reader;
+
+  static constexpr std::array<const char*, 3> fields = {"channels", "window", "stamp"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_arms.h";
+
+  static constexpr std::array<int, 3> key(const Arm& a) { return {a.channels, a.window, a.stamp}; }
+
+  static constexpr Reach reach(const Facts& d) { return intra_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return intra_arm(d); }
+
+  static std::string read(const Facts& d) {
+    return "d_v=" + spell_interval(Read::d_v(d)) + " stamp=" + spell_interval(Read::stamp(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    const int group = kIntraWidths[0];
+    const int channels = static_cast<int>((Read::d_v(d).lo + group - 1) / group) * group;
+    return arm(d) == IntraArm{channels, prefill_window(d), 0};
+  }
+};
 
 //: THE PRODUCER: its forward profile's descriptors and its backward profile's, each a `Facts` of its own
 template <>

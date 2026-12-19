@@ -20,6 +20,7 @@
 #include "common/build_stamp.cuh"
 #include "common/select.cuh"
 #include "common/torch_seam.cuh"
+#include "intra/api.cuh"
 #include "src/common/plan/plan_api.cuh"
 
 using fsla::check_arch_table;
@@ -54,6 +55,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
   m.def("fsla_carry_plan_arms() -> int[][]");
+  m.def("fsla_intra_arms() -> int[][]");
   m.def("fsla_call_facts(str kernel) -> str");
   m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
   m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
@@ -75,6 +77,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
+  m.impl("fsla_intra_arms", TORCH_BOX(&fsla::intra::arms));
   m.impl("fsla_call_facts", TORCH_BOX(&fsla::plan::fsla_call_facts));
   m.impl("fsla_descriptor", TORCH_BOX(&fsla::plan::fsla_descriptor));
   m.impl("fsla_owed_kernels", TORCH_BOX(&fsla::plan::fsla_owed_kernels));
