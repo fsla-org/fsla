@@ -24,7 +24,9 @@ write stage a pair of levels, so a depth-four call takes two and its write ring 
 
 ## Tensor memory
 
-A lane is a read token of the read block in hand. Columns are 32-bit.
+A lane is a read token of the read block in hand. Columns are 32-bit. A scale or drain warp loads and stores its own
+lane quarter: its addresses carry the quarter's first lane, 32 times the warp's place among four, in their upper half
+(`own_column`). The issuer's steps address lane 0 and span all 128.
 
 | Tenant | First column | Columns | A lane's words |
 | --- | ---: | ---: | --- |
@@ -61,8 +63,8 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | --- | --- | --- | --- | --- |
 | A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
 | A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The stage full, on the copies' bytes |
-| A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores, and a group's first batch during the group before | The slices stored |
-| A swapped slice | Drain warps | Its slot's release | Its loads a tile pair ahead; one slot filled while the other is stepped | The slot stored |
+| A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores, from the group's first tile pair | The slices stored |
+| A swapped slice | Drain warps | Its slot's release | Its loads issued at its tile pair's tick, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
 | A level's Gram steps | Issuer | Its write stage full, its score tile released, its slices stored | A tile pair ahead of the value group | The level's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
 | A level's score load | Scale warps | The level's commit | In flight while the level before it is converted and multiplied | The score tile's release, once the load has landed |
 | Merge, sum and round | Scale warps | The values stage full, for the write factors | None: register arithmetic | Nothing |
@@ -101,11 +103,16 @@ accumulator. A block's row is loaded only after the next block's first tile pair
 issuer steps that pair's Grams before the block's last value steps, so a drain warp that waited for the hand-over first
 would hold them.
 
-A held row and the slice code are never live together, since both would not fit a drain thread's registers. Where the later
-block brings no slice after its first tile pair (no swapped slice and one group), the first block's row is reduced one
-four-wide reduction a tick, so no run of reductions forms. Otherwise it is reduced at once, before the later block's
-slices. The CTA's last row is reduced at once. A reduction is unguarded: a lane past the window's tokens, or a channel
-group past the value width, adds zeros inside a live row.
+A row and the slice loop's state are never live together, since both would not fit a drain thread's registers: the walk
+runs as two passes, through the later block's first tile pair and after it, and the first block's row is loaded between
+them. Where the later block brings no slice after its first tile pair (no swapped slice and one group), that row is
+reduced one four-wide reduction a tick, so no run of reductions forms, and the second pass serves only ticks. Otherwise
+it is reduced at once, before the later block's other slices. The CTA's last row is reduced at once.
+
+A reduction's address is its channel group's fixed place in the row. A row reduced at once is one straight block of
+reductions, its length the call's value width: one case of a uniform switch over the four widths a stored width serves,
+so a channel group past the value width is never added. A lane past the window's tokens is not guarded: it adds zeros
+inside a live row. A reduction's address formed from a run-time select, 32 of them beside a 128-word row, does not fit.
 
 The order of every wait and arrival is replayed outside the kernel under random interleavings, each tenant's contents
 tagged, before a role's body changes it.
@@ -123,7 +130,7 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 
 | Barrier | Completes on | Waited on by |
 | --- | --- | --- |
-| A write stage full, a ring's depth of them | The lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
+| A write stage full, one a stage of the ring: its depth times the stages a tile pair takes | The lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
 | A write stage released | The commit after the last Gram step that reads it | Supply lane, warp 13 |
 | A values stage full | The lane's arrival and its copies' bytes | The issuer, before the value steps; the scale warps, before the write factors |
 | A values stage released | The value group's commit | Supply lane, warp 14 |

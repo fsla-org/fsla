@@ -62,6 +62,7 @@ struct Issue {
     const ops::TensorAddress scores = column(Layout{Channels}.score(level & 1u));
     const unsigned leading = width > Layout::kBlockDigits ? S::kBlock : S::zeros() - rows;
     Turn{level >> 1}.acquire(released(edges, tile));
+    ops::after_tensor_handoff();
 
 #pragma unroll
     for (int step = 0; step < kMost; ++step)

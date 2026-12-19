@@ -62,7 +62,8 @@ tile pair the group's terms, and within a term the levels two at a time.
    accumulator. Every group and every write tile of the read block adds into that one accumulator.
 6. **Drain.** After the read block's last tile pair of its last group the drain warps, one a lane quarter, load its sums to registers,
    which frees the accumulator for the CTA's other read block: the registers are the second buffer. They then reduce
-   the sums into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's row
+   the sums into the planes four FP32 words an instruction a thread, the channel groups the call's value width holds
+   and no other. The planes are head-major, so a read token's row
    and a read block's masses are each contiguous. Where the later block brings no slice after its first tile pair, one
    group and no swapped slice, the first block's reductions are spaced across the later block's tile pairs, one a warp
    a tile pair, never issued as one run: a run of reductions fills the memory queue and holds the instructions behind
@@ -76,7 +77,7 @@ Both steps are single-CTA with M = 128, one lane a read token.
 | Step | Operands | N | K | A | B | Destination |
 | --- | --- | --- | --- | --- | --- | --- |
 | Gram | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
-| Value | BF16, FP32 sums | The call's channels plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones behind them in shared memory | The read block's accumulator |
+| Value | BF16, FP32 sums | The arm's stored width plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones behind them in shared memory | The read block's accumulator |
 
 The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
 level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected

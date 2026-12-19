@@ -60,7 +60,8 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   } else if (warp < kIssuer) {
     //: @region drain
     take_registers<kDrainRegisters<Channels>>();
-    Drain<S, Channels>{edges, args, walk, warp % kLaneQuarters, lane, first}.run();
+    const int row = warp % kLaneQuarters * ops::kBallotLanes + lane;
+    Drain<S, Channels>{edges, args, walk, static_cast<unsigned>(row), first}.run();
   } else {
     take_registers<kIssueRegisters<Channels>>();
     if (warp == kIssuer) {

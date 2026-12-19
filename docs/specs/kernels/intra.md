@@ -39,7 +39,7 @@ every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-
 and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
 ([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include
 each term's read scale product once, before the shared addition. An ARM
-is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), and the window (`csrc/fsla/src/intra/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
+is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the depth, the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,

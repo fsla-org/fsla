@@ -17,6 +17,10 @@ namespace fsla::intra::blackwell {
 template <class S, int Channels>
 struct Drain {
   static constexpr int kGroups = Channels / 4;
+  //: FIXED by the contract: the value width is whole 8-channel pieces, two reductions each
+  static constexpr int kPieceGroups = 2;
+  //: the value widths one stored width serves: its last 32 channels hold one to four pieces
+  static constexpr int kWidths = ops::kBallotLanes / (4 * kPieceGroups);
   static constexpr int kLoads = Channels / ops::kBallotLanes;
   //: the batch being stored and the batch loaded behind it take half the row's registers
   static constexpr int kBatch = Channels / (4 * Layout::kSliceColumns);
@@ -24,7 +28,8 @@ struct Drain {
   Handoffs& edges;
   const Arguments& args;
   const Walk& walk;
-  int quarter, lane;
+  //: the thread's lane of tensor memory, which is its read token's place in the block
+  unsigned lane;
   bool lead;
 
   //: A read block's row of sums, where it goes and whether its token is one of the window's.
@@ -74,12 +79,12 @@ struct Drain {
   using Batch = Slots<kBatch>;
 
   __device__ __forceinline__ ops::TensorAddress column(int index) const {
-    return ops::TensorAddress{edges.tensor_base} + static_cast<unsigned>(index);
+    return own_column(edges.tensor_base, lane, static_cast<unsigned>(index));
   }
 
   //: A read token's place in its block and on the call's axis; past the window's tokens it reads a tile back.
   __device__ __forceinline__ int token(int read) const {
-    return read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
+    return read * Layout::kReadBlock + static_cast<int>(lane);
   }
 
   __device__ __forceinline__ int row(int read) const {
@@ -201,6 +206,7 @@ struct Drain {
       const unsigned slot = Handoffs::kSwap + (swap & 1u);
       const int place = Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
       Turn{swap >> 1}.acquire(released(drain.edges, slot));
+      ops::after_tensor_handoff();
       ops::write_tensor_words(drain.column(Layout{Channels}.slice(place)), words);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
@@ -217,7 +223,10 @@ struct Drain {
     Turn{at.index >> 1}.wait(ready(edges, tick));
     arrive(released(edges, tick), lead);
 
-    if (at.first_of_group) Turn{group}.acquire(released(edges, Handoffs::kSlices));
+    if (at.first_of_group) {
+      Turn{group}.acquire(released(edges, Handoffs::kSlices));
+      ops::after_tensor_handoff();
+    }
     bool told = !at.first_of_group;
     feed(at, at.first_of_group ? 0 : resident, at.in_hand * fit.term_slices,
          Place{*this, resident, told, swap});
@@ -245,66 +254,76 @@ struct Drain {
     for (int i = 0; i < kLoads; ++i)
       part[i] = ops::read_tensor_words(column(base + i * ops::kBallotLanes));
     ops::tensor_reads_done();
+    ops::before_tensor_handoff();
     arrive(released(edges, Handoffs::kAccumulator), lead);
-    //: a lane past the window's tokens and a channel past the value width hold zeros: their adds change nothing
+    //: a lane past the window's tokens holds zeros: its adds change nothing
 #pragma unroll
     for (int i = 0; i < kLoads; ++i) {
       static_for<ops::kBallotLanes>([&](auto index) {
         constexpr int j = decltype(index)::value;
-        const bool on = held.live && i * ops::kBallotLanes + j < args.channels;
-        held.sums[i * ops::kBallotLanes + j] = on ? __uint_as_float(part[i].values[j]) : 0.f;
+        held.sums[i * ops::kBallotLanes + j] = held.live ? __uint_as_float(part[i].values[j]) : 0.f;
       });
     }
   }
 
-  //: One four-wide reduction, unguarded: a channel group past the value width adds its zeros to the row's first.
+  //: One four-wide reduction at its group's fixed place in the row.
   template <int Group>
   __device__ __forceinline__ void reduce(const Row& held) const {
-    ops::red_global_add_v4_f32(held.out + (4 * Group < args.channels ? 4 * Group : 0),
-                               held.sums[4 * Group], held.sums[4 * Group + 1],
+    ops::red_global_add_v4_f32(held.out + 4 * Group, held.sums[4 * Group], held.sums[4 * Group + 1],
                                held.sums[4 * Group + 2], held.sums[4 * Group + 3]);
   }
 
+  //: The reductions the call's value width holds: a channel group past it is never added.
+  __device__ __forceinline__ int live_groups() const { return args.channels >> 2; }
+
+  //: A row's reductions as one straight block, its length picked by the pieces the stored width's last 32 lack.
   __device__ __forceinline__ void flush(const Row& held) const {
-    static_for<kGroups>([&](auto index) { reduce<decltype(index)::value>(held); });
+    uniform_switch<kWidths>((kGroups - live_groups()) >> 1, [&](auto lacking) {
+      constexpr int kLive = kGroups - kPieceGroups * decltype(lacking)::value;
+      static_for<kLive>([&](auto index) { reduce<decltype(index)::value>(held); });
+    });
   }
 
-  //: A held row and the slice code are never live together: the first block's row is reduced a tick a tile pair
-  //: where the later block brings no slice after its first tile pair, and at once otherwise.
+  //: A row and the slice loop's state are never live together: the first block's row is loaded between two passes
+  //: of the walk, reduced a tick a tile pair where the later block brings no further slice, and at once otherwise.
   __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
     const unsigned turn = fit.groups * walk.tiles[0];
     const unsigned blocks = walk.blocks();
     const bool quiet = fit.swapped == 0 && fit.groups == 1;
     unsigned group = 0, swap = 0;
+    //: through the later block's first tile pair: its slices are brought before the first block's row is loaded
     walk.each(fit, args.read_terms, [&](const Visit& at) {
-      if (quiet && at.index > turn) return;
-      serve(at, group, swap);
-      if (!quiet && at.first_of_block && at.block) {
-        Row first;
-        accumulator(0, walk.sooner, first);
-        flush(first);
-      }
+      if (at.index <= turn) serve(at, group, swap);
     });
     if (blocks == 0) return;
 
+    if (!quiet && blocks > 1) {
+      Row first;
+      accumulator(0, walk.sooner, first);
+      flush(first);
+      walk.each(fit, args.read_terms, [&](const Visit& at) {
+        if (at.index > turn) serve(at, group, swap);
+      });
+    }
     if (quiet && blocks > 1) {
       Row first;
       accumulator(0, walk.sooner, first);
       //: the later block's other tile pairs, a tick each: nothing but the row and the count is held
       const unsigned visits = walk.visits(fit);
+      const int live = live_groups();
       int next = 0;
 #pragma unroll 1
       for (unsigned index = turn + 1; index < visits; ++index, ++next) {
         const unsigned tick = Handoffs::kPace + (index & 1u);
         Turn{index >> 1}.wait(ready(edges, tick));
-        if (next < kGroups)
+        if (next < live)
           uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
         arrive(released(edges, tick), lead);
       }
       //: a later block of fewer tile pairs than the row has reductions leaves some: issued here, one a trip
 #pragma unroll 1
-      for (; next < kGroups; ++next)
+      for (; next < live; ++next)
         uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
     }
     Row last;

@@ -9,6 +9,7 @@
 
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/registers.cuh"
+#include "common/atoms/tensor.cuh"
 #include "common/atoms/warp.cuh"
 #include "plan/intra_layout.h"
 
@@ -39,12 +40,22 @@ template <int Channels>
 inline constexpr int kIssueRegisters =
     kWarps / kLaneQuarters * kEntryRegisters - 2 * kScaleRegisters - kDrainRegisters<Channels>;
 
-//: One count a warpgroup, first in its role's branch.
+//: FIXED by the tensor-memory address: the lane in its upper half, the column in its lower
+inline constexpr int kLaneBits = 16;
+
+//: The tensor-memory address of `column` in the lane quarter that holds `lane`: a warp's own.
+__device__ __forceinline__ ops::TensorAddress own_column(std::uint32_t base, unsigned lane,
+                                                         unsigned column) {
+  const unsigned quarter = lane & ~static_cast<unsigned>(ops::kBallotLanes - 1);
+  return ops::TensorAddress{base + (quarter << kLaneBits)} + column;
+}
+
+//: One count a warpgroup, first in its role's branch; the entry's own count trades nothing.
 template <int Count>
 __device__ __forceinline__ void take_registers() {
   if constexpr (Count > kEntryRegisters)
     ops::registers_up<Count>();
-  else
+  else if constexpr (Count < kEntryRegisters)
     ops::registers_down<Count>();
 }
 

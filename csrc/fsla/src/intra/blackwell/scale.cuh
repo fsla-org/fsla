@@ -30,8 +30,10 @@ struct Scale {
     const unsigned column = Layout{Channels}.score(level & 1u) + half * kHalf;
     Turn{level >> 1}.wait(ready(edges, tile));
     ops::after_tensor_handoff();
-    const auto words = ops::read_tensor_words(ops::TensorAddress{edges.tensor_base} + column);
+    const auto words = ops::read_tensor_words(
+        own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column));
     ops::tensor_reads_done();
+    ops::before_tensor_handoff();
     arrive(released(edges, tile), lead);
     ++level;
     return words;
@@ -80,6 +82,7 @@ struct Scale {
         ops::store_shared_vec16(last + line * Layout::kLineBytes + chunk * S::kLineBytes,
                                 uint4{kOne, kOne, kOne, kOne});
       ops::async_fence();
+      ops::warp_sync();
     }
   }
 
@@ -140,7 +143,10 @@ struct Scale {
       const unsigned set = Handoffs::kWeights + (at.index & 1u);
       const unsigned column = Layout{Channels}.weights(at.index & 1u) + half * kHalf / 2;
       Turn{at.index >> 1}.acquire(released(edges, set));
-      ops::write_tensor_words(ops::TensorAddress{edges.tensor_base} + column, packed);
+      ops::after_tensor_handoff();
+      ops::write_tensor_words(
+          own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column),
+          packed);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
       arrive(ready(edges, set), lead);
