@@ -20,7 +20,7 @@ struct Arguments;
 
 std::vector<std::vector<std::int64_t>> arms();
 
-void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t blocks,
+void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t heads,
               cudaStream_t stream);
 
 }  // namespace fsla::intra

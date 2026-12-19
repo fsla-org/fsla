@@ -10,8 +10,12 @@
 #include "common/atoms/copy.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
+#include "intra/blackwell/drain.cuh"
+#include "intra/blackwell/issue.cuh"
 #include "intra/blackwell/launch.cuh"
+#include "intra/blackwell/scale.cuh"
 #include "intra/blackwell/storage.cuh"
+#include "intra/blackwell/supply.cuh"
 #include "plan/prefill_arms.h"
 
 namespace fsla::intra::blackwell {
@@ -33,6 +37,8 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   //: @region entry
   const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
+  const bool first = thread % ops::kBallotLanes == 0;
+  const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y);
   auto& edges = *Tiles::template get<Controls>();
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread);
@@ -49,12 +55,23 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   if (warp < kScaleWarps) {
     //: @region scale
     take_registers<kScaleRegisters>();
+    Scale{edges, args, first}.run(walk);
   } else if (warp < kIssuer) {
     //: @region drain
     take_registers<kDrainRegisters<Channels>>();
+    Drain{edges, args, first}.run(walk);
   } else {
-    //: @region issue
     take_registers<kIssueRegisters<Channels>>();
+    const int stages = walk.visits(args.fit) * args.fit.pair_stages;
+    if (warp == kIssuer) {
+      //: @region issue
+      Issue{edges, args, ops::elect_issuer()}.run(walk);
+    } else if (warp == kIssuer + 1) {
+      //: @region supply
+      Supply{edges, first}.run(0, args.fit.depth * args.fit.pair_stages, stages);
+    } else if (warp == kIssuer + kSupplyLanes) {
+      Supply{edges, first}.run(Handoffs::kValues, args.fit.depth, walk.visits(args.fit));
+    }
   }
 
   //: @region exit
@@ -63,7 +80,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
 }
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, std::int64_t heads, cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
   using Tiles = typename Storage<Bt, Channels>::Tiles;
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Window, Stamp>;
@@ -74,7 +91,9 @@ cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stre
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
   attribute.val.programmaticStreamSerializationAllowed = 1;
   cudaLaunchConfig_t config{};
-  config.gridDim = dim3(static_cast<unsigned>(blocks));
+  //: a CTA a pair of read blocks, a window and a batch and write head
+  config.gridDim = dim3(Window / (2 * Layout::kReadBlock), 1 + (args.tokens - 1) / Window,
+                        static_cast<unsigned>(heads));
   config.blockDim = dim3(kThreads);
   config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;

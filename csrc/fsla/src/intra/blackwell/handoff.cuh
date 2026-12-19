@@ -88,11 +88,11 @@ struct Turn {
 
   __host__ __device__ constexpr unsigned phase() const { return uses & 1u; }
 
-  __device__ void wait(Signal& ready) const {
+  __device__ __forceinline__ void wait(Signal& ready) const {
     ops::mbar_wait_suspended(ops::smem_addr(&ready), phase());
   }
 
-  __device__ void acquire(Signal& released) const {
+  __device__ __forceinline__ void acquire(Signal& released) const {
     if (uses) ops::mbar_wait_suspended(ops::smem_addr(&released), phase() ^ 1u);
   }
 };

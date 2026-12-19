@@ -91,6 +91,12 @@ At a group's start: load a batch of slices from global memory, 16 bytes a lane a
 once the last store has landed. During the group, with swapped slices: for each tile pair and slot, wait for the slot's
 release, store the slice whose loads were issued a tile pair before, arrive, and issue the next. Between those, a few of
 the previous read block's reductions. At a read block's end: load the thread's row, wait once, release the accumulator.
+A block's row is loaded only after the next block's first tile pair has its slices, stored and swapped: the issuer steps
+that pair's Grams before the block's last value steps, so a drain warp that waited for the hand-over first would hold them.
+The scale warps wait for the hand-over of the CTA's last block and share its drain.
+
+The order of every wait and arrival is replayed outside the kernel under random interleavings, each tenant's contents
+tagged, before a role's body changes it.
 
 ### A supply lane's order
 

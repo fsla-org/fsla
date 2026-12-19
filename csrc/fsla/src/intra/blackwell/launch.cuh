@@ -31,6 +31,6 @@ struct Arguments {
 };
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, std::int64_t heads, cudaStream_t stream);
 
 }  // namespace fsla::intra::blackwell

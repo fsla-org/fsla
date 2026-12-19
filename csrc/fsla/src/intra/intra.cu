@@ -14,11 +14,11 @@ FSLA_DEFINE_ARM_SET(IntraArmSet, INTRA);
 
 std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 
-void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t blocks,
+void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t heads,
               cudaStream_t stream) {
   arm_switch<IntraArmSet>({arm.channels, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(args, blocks, stream);
+    blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(args, heads, stream);
   });
 }
 
