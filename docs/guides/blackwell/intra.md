@@ -63,7 +63,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | --- | --- | --- | --- | --- |
 | A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
 | A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The stage full, on the copies' bytes |
-| A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores, from the group's first tile pair | The slices stored |
+| A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores; a group's first batch, and the later read block's, is loaded at the last tile pair of the group before and held in registers across the tick | The slices stored |
 | A swapped slice | Drain warps | Its slot's release | Its loads issued at its tile pair's tick, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
 | A level's Gram steps | Issuer | Its write stage full, its score tile released, its slices stored | A tile pair ahead of the value group | The level's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
 | A level's score load | Scale warps | The level's commit | In flight while the level before it is converted and multiplied | The score tile's release, once the load has landed |
@@ -95,7 +95,11 @@ read block's own two write tiles alone, round to BF16 pairs, wait for the weight
 
 Slices go through registers in two alternating batches: a trip stores one batch and loads it again, then the other, so a
 batch's global loads, 16 bytes a lane a digit block, are read a trip after they are issued. A group's resident slices are
-brought at its first tile pair; its swapped slices at every tile pair, each stored once its slot is released.
+brought at its first tile pair; its swapped slices at every tile pair, each stored once its slot is released. The
+first batch of a group, or of the later read block, is loaded a tile pair early: after a group's last tile pair has its
+slices, the thread loads the next group's first batch and holds it across the tick, so the first stores wait on no
+global load. The pass of the walk that ends at the later block's first tile pair brings nothing there, since the first
+block's row is loaded next.
 
 Every tile pair the issuer arrives on a tick and the drain warps acknowledge it. At a read block's end a drain thread
 loads and reduces its token's mass, which frees those registers, then loads its row, waits once and releases the

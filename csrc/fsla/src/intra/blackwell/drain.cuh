@@ -158,18 +158,38 @@ struct Drain {
     }
   }
 
+  //: No slice in any slot, every word defined.
+  template <int N>
+  __device__ __forceinline__ void clear(Slots<N>& batch) const {
+    if constexpr (N > 0) {
+      batch.head = Slot{-1, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+      clear(batch.tail);
+    }
+  }
+
+  //: The first batch of the group a tile pair hands over to, loaded while that pair still computes.
+  __device__ __forceinline__ void bring(Batch& held, const Following& to) const {
+    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + to.term;
+    const Levels all = levels();
+    Cursor first{0, 0, 0, 0, all.width0};
+    load(held, first, all, to.in_hand, to.in_hand * args.fit.term_slices, plane, row(to.read));
+  }
+
   //: The group's slices from `from` to `past`: a trip loads a batch and stores the batch the trip before loaded.
+  //: `held` is the group's first batch where the tile pair before brought it, and is left empty.
   template <class Place>
-  __device__ __forceinline__ void feed(const Visit& at, int from, int past, Place place) const {
+  __device__ __forceinline__ void feed(const Visit& at, int from, int past, Batch& held,
+                                       Place place) const {
+    const bool brought = held.head.slice >= 0;
     if (from >= past) return;
     const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + at.term;
     const int line = row(at.read);
     const Levels all = levels();
+    const int start = brought ? (kBatch < past ? kBatch : past) : from;
     Cursor next{0, 0, 0, 0, all.width0};
 #pragma unroll 1
-    while (next.slice < from && next.term < at.in_hand) advance(next, all);
-    Batch held;
-    load(held, next, all, at.in_hand, past, plane, line);
+    while (next.slice < start && next.term < at.in_hand) advance(next, all);
+    if (!brought) load(held, next, all, at.in_hand, past, plane, line);
 #pragma unroll 1
     while (held.head.slice >= 0) {
       Batch fresh;
@@ -216,7 +236,9 @@ struct Drain {
   };
 
   //: A visit's tick, then its slices: the group's resident ones at its first tile pair, the swapped ones at each.
-  __device__ __forceinline__ void serve(const Visit& at, unsigned& group, unsigned& swap) const {
+  //: A group's last tile pair then brings the next group's first batch, unless the walk's pass ends there.
+  __device__ __forceinline__ void serve(const Visit& at, unsigned& group, unsigned& swap,
+                                        Batch& held, bool ends) const {
     const auto& fit = args.fit;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
     const unsigned tick = Handoffs::kPace + (at.index & 1u);
@@ -228,10 +250,12 @@ struct Drain {
       ops::after_tensor_handoff();
     }
     bool told = !at.first_of_group;
-    feed(at, at.first_of_group ? 0 : resident, at.in_hand * fit.term_slices,
+    feed(at, at.first_of_group ? 0 : resident, at.in_hand * fit.term_slices, held,
          Place{*this, resident, told, swap});
     if (!told) announce();
     group += at.first_of_group;
+    const Following to = walk.following(fit, args.read_terms, at);
+    if (to.any && !ends) bring(held, to);
   }
 
   //: The mass is loaded and reduced first, which frees its registers; then the row, and the accumulator.
@@ -293,17 +317,23 @@ struct Drain {
     const bool quiet = fit.swapped == 0 && fit.groups == 1;
     unsigned group = 0, swap = 0;
     //: through the later block's first tile pair: its slices are brought before the first block's row is loaded
-    walk.each(fit, args.read_terms, [&](const Visit& at) {
-      if (at.index <= turn) serve(at, group, swap);
-    });
+    {
+      Batch held;
+      clear(held);
+      walk.each(fit, args.read_terms, [&](const Visit& at) {
+        if (at.index <= turn) serve(at, group, swap, held, at.index == turn);
+      });
+    }
     if (blocks == 0) return;
 
     if (!quiet && blocks > 1) {
       Row first;
       accumulator(0, walk.sooner, first);
       flush(first);
+      Batch held;
+      clear(held);
       walk.each(fit, args.read_terms, [&](const Visit& at) {
-        if (at.index > turn) serve(at, group, swap);
+        if (at.index > turn) serve(at, group, swap, held, false);
       });
     }
     if (quiet && blocks > 1) {

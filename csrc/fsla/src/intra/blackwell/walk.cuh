@@ -17,6 +17,12 @@ struct Visit {
   bool first_of_group, last_of_group, first_of_block, last_of_block;
 };
 
+//: The group a tile pair hands over to: where its slices are read and its terms, or none.
+struct Following {
+  bool any;
+  int read, term, in_hand;
+};
+
 //: A stage's place in a ring whose depth is the call's.
 struct Ring {
   unsigned index, lap;
@@ -67,6 +73,18 @@ struct Walk {
             ops::warp_uniform(tile),
             ops::warp_uniform(head),
             ops::warp_uniform(batch)};
+  }
+
+  //: After a group's last tile pair comes its block's next group, or the later block's first group.
+  __device__ __forceinline__ Following following(const plan::IntraFit& fit, int terms,
+                                                 const Visit& at) const {
+    const int past = at.term + fit.in_hand;
+    const bool more = past < terms;
+    const bool across = !more && at.block == 0 && tiles[1] > 0;
+    const int term = more ? past : 0;
+    const int left = terms - term;
+    return {at.last_of_group && (more || across), more ? at.read : later, term,
+            left < fit.in_hand ? left : fit.in_hand};
   }
 
   template <class Body>

@@ -24,7 +24,7 @@ materialized. It reads no state. Its ruled form:
   serially (the intra after the carry): the overlap is built and free, so what it buys is not measured. The intra launched
   alone (its oracle and its perf row) is launched without `dependent`.
 - <a id="whole-width"></a>THE WHOLE VALUE WIDTH IN ONE CTA: up to 128 channels as one or two 64-channel slices, never carved across CTAs, so the
-  level products are computed once; the value step's N is the call's channels rounded up to the granule of 8.
+  level products are computed once; the value step's N is the arm's stored width plus eight mass columns.
 - <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. The contiguous numerator is `[B, H_w, T, d_v]`
   and the mass is `[B, H_w, T]`. Each token and write head has one numerator and one mass.
   Both kernels weight partials before reduction. Intra adds at most one contribution per term and output slot.
@@ -78,6 +78,9 @@ recurrence ([tolerances](#tolerances)).
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "Per-cell read_terms".
+
+Blake (2026-12-19), on the value step's N as the arm's stored width plus eight mass columns, this page changed where
+following the value width at run time buys no cell that is timed: "in fine to change docs if it buys things"; "2 ok".
 
 Blake (2026-12-15): "Yes, one vector per write head" and "per head for simplicity, knowing we may be able to optimize later".
 
