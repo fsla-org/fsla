@@ -19,7 +19,7 @@ them to the kernel as launch arguments. The kernel's layout and the launch read 
 | Live blocks | Two, or one for a sequence's odd last block |
 | A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
-| Held rows | A tile's gain columns and then its rows in order while their widths sum to at most the threads' room: 192 words, 176 where the head has more than eight gains. The value columns are never held |
+| Held rows | A tile's gain columns, then each of its rows in order where the threads' room still takes it: 192 words, 176 where the head has more than eight gains. The value columns are never held |
 | A share | The held rows over the tile's stages but the last, rounded up |
 | Head groups | As many heads as their weights fit half the card's L2, and at least one |
 
