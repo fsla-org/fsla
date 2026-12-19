@@ -86,6 +86,7 @@ filegroup(
     srcs = [
         "intra.py",
         ":_ext",
+        ":carry",
         ":init",
     ],
 )
