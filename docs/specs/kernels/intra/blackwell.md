@@ -50,11 +50,11 @@ terms, and within a term the levels two at a time.
    is stored to tensor memory.
 5. **Contract.** The issuer steps the weights against the write tile's values and a tile of ones, into the read block's
    accumulator. All terms and all write tiles of the read block add into that one accumulator.
-6. **Drain.** After the read block's last tile pair the drain warps load its sums a lane quarter at a time to registers
-   and reduce them into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's
-   row and a read block's masses are each contiguous. The CTA's other read block accumulates into the second buffer
-   meanwhile, so the first drain is hidden behind it. The last drain is the CTA's tail, and the scale warps, idle by
-   then, join it.
+6. **Drain.** After the read block's last tile pair the drain warps, one a lane quarter, load its sums to registers,
+   which frees the accumulator for the CTA's other read block: the registers are the second buffer. They then reduce
+   the sums into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's row
+   and a read block's masses are each contiguous. The CTA's other read block computes meanwhile, so the first drain is
+   hidden behind it. The last drain is the CTA's tail, and the scale warps, idle by then, join it.
 
 ### Tensor steps
 
@@ -78,8 +78,8 @@ same score tiles.
   level's shared memory after its copy completes.
 - Issuer to scale warps: a Gram group's commit. The scale warps release the score tiles once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
-- Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator buffer after
-  its last load.
+- Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
+  last load, and the next read block's first value group waits for that release.
 
 Gram groups run a tile pair ahead of the value steps: the issuer never waits on the scale warps for work it just issued,
 and the scale warps' work for one tile pair overlaps the next pair's Grams and the previous pair's value steps.
@@ -92,7 +92,7 @@ One allocation of 512 columns, 128 lanes, at every arm.
 | --- | ---: | --- |
 | Two score tiles | 128 | The scale warps' load |
 | Two weight sets | 64 | The consuming value group's commit |
-| Two accumulator buffers | 2 × (the arm's stored width + 8), at most 272 | The drain's load |
+| One accumulator | The arm's stored width + 8, at most 136 | The drain's load |
 | The read block's levels that fit | The columns left, 8 a 32-digit step | The read block's last Gram group |
 
 ### Shared memory
@@ -166,7 +166,7 @@ Blake (2026-12-17): "read and write coefficnets I meant both go into smem direct
 Blake (2026-12-17): "int mma is int tcgen05 that accumaultes into tmem, unless there is some complexity there".
 
 Blake (2026-12-17): "Then I think you need to apply the scales. Then you execute tcgen05 against shared value plane of that toke
-tile, accumaulting into shared double buffered tmem accumaultor."
+tile".
 
 Blake (2026-12-17), on the planes: "Should we just flip it so it's batch head token channel"; "Codex is fine to switch layout
 for y".
@@ -195,5 +195,9 @@ Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided lo
 
 Blake (2026-12-18), on the read block's coefficients in tensor memory: "i think for simplicity its ok to start with SMEM ->
 TMEM"; on moving the levels that fit and leaving the rest in shared memory: "i approve 1".
+
+Blake (2026-12-18), on one accumulator: "is it basically instead of double buffering tmem, which is expensive, we double
+buffer registers, whcih are less needed, and have the accumualtor only wait for us to move the data into regiseters"; on
+taking it: "yes".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
