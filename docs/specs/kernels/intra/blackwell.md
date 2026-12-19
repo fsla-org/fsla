@@ -75,7 +75,7 @@ Both steps are single-CTA with M = 128, one lane a read token.
 | Step | Operands | N | K | A | B | Destination |
 | --- | --- | --- | --- | --- | --- | --- |
 | Gram | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
-| Value | BF16, FP32 sums | The call's channels plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones tile in shared memory | The read block's accumulator |
+| Value | BF16, FP32 sums | The call's channels plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones behind them in shared memory | The read block's accumulator |
 
 The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
 level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected
@@ -121,18 +121,18 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 
 ### Shared memory
 
-The write stages and the values' stages are two rings of one depth, which the launch function derives from the card: as
-many stages as hide a copy's latency behind the tile pairs in flight. The ones tile, the zeroed block and the barriers
-are fixed tiles of the arm. The write stages share one run-time tile, since the widths, the depth and G are run time. No
-read coefficient is held in shared memory. The launch function decides from the call:
+The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
+pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
+once, at entry. The zeroed block and the barriers are fixed tiles of the arm. The rings share one run-time tile, since the
+widths, the depth and G are run time. No read coefficient is held in shared memory. The launch function decides from the call:
 
 1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
    group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one
    value group a tile pair; a slice that does not stay costs its bytes a tile pair.
 2. Of the splits into groups, the launch function takes the one that moves the fewest bytes a tile pair.
 3. A write stage holds every level the terms in hand read of the tile, so the tile is copied once for them: a pair of
-   levels with one term in hand, which takes its pairs in turn, and all the levels with several. The rings are at the
-   card's depth, and shallower, down to two stages, where the stages do not fit at that depth.
+   levels with one term in hand, which takes its pairs in turn, and all the levels with several. The rings hold the most
+   tile pairs that fit, and at least two.
 
 Every call of the contract fits, and its cost grows a slice or a group at a time. No path depends on a density or a mask.
 
@@ -225,7 +225,9 @@ slices that still do not fit brought again a tile pair: "yes"; on a group carryi
 fewer bytes than another group, and on bringing them again from global memory over holding them in registers: "ok, re-fetch
 seems to make sense".
 
-Blake (2026-12-19), on the rings' depth a parameter the launch derives from the card, not a fixed two: "ok".
+Blake (2026-12-19), on the rings' depth: "why is tha tneeded vs just taking as deep as space allows, balcned across rings";
+on the rings as deep as shared memory allows, the same number of tile pairs ahead in both, and on the ones behind every
+values stage at every arm: "ok".
 
 Blake (2026-12-18), on one accumulator: "is it basically instead of double buffering tmem, which is expensive, we double
 buffer registers, whcih are less needed, and have the accumualtor only wait for us to move the data into regiseters"; on

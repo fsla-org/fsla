@@ -17,10 +17,10 @@ kernel as launch arguments. The kernel's layout and the launch read the same fun
 | Slices through the swap slots | None where a group's slices fit the room, otherwise what it needs past the room less two |
 | Bytes a tile pair, for a group size | Groups × (the write tile's coefficients + its values and factors + 4,096 a swapped slice) |
 | A write stage | 64 bytes a digit of the levels it holds: every level with several terms in hand, a pair of levels with one |
-| Ring depth | The card's depth, and shallower, down to two, while the two rings do not fit shared memory |
+| Ring depth | The most tile pairs whose write stages and values stages fit shared memory, up to the eight the barriers are declared for |
 
 A group runs every write tile of the read block before the next group starts. With one term in hand a tile pair takes one
-write stage a pair of levels, so a depth-four call takes two.
+write stage a pair of levels, so a depth-four call takes two and its write ring holds twice the stages of its values ring.
 
 ## Tensor memory
 
@@ -42,13 +42,14 @@ slots, the slots are the last two slices' columns.
 | --- | --- | --- |
 | Controls | Every barrier below and the tensor memory base | At entry |
 | Zeros | One 16-digit block of a write tile, 1,024 bytes of zero | At entry |
-| Ones | The mass columns' BF16 ones for a value step | At entry |
-| Stages | The two rings: the ring depth times a write stage and a values stage | By the supply lanes' copies |
+| Stages | The two rings: a tile pair's write stages and its values stage, the ring depth of each | By the supply lanes' copies; the ones at entry |
 
 The stages tile is the one run-time tile. A write stage holds a write tile's levels as the bundle stores them: 16-digit
 blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart, and
 a 16-digit level's step takes the zeros tile as its second half. A values stage holds the write tile's 64 token lines of
-each 64-channel slice, 128 bytes a line under the 128-byte swizzle, and its 64 write factors.
+each 64-channel slice, 128 bytes a line under the 128-byte swizzle, then 64 lines of BF16 ones, then its 64 write factors.
+A value step reads its columns in blocks of 64, each one slice's distance past the last, so its mass columns are the ones
+one slice past its last slice of values.
 
 ## The stage graph
 
