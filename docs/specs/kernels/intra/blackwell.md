@@ -97,19 +97,22 @@ One allocation of 512 columns, 128 lanes, at every arm.
 
 ### Shared memory
 
-The values' two stages, the ones tile, the zeroed block and the barriers are fixed tiles of the arm. The
-coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's levels that tensor
+The write stages and the values' stages are two rings of one depth, which the launch function derives from the card: as
+many stages as hide a copy's latency behind the tile pairs in flight. The ones tile, the zeroed block and the barriers
+are fixed tiles of the arm. The coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's levels that tensor
 memory does not hold, for a group of terms, one level's landing area, then the write stages. The launch function decides
 from the call which levels tensor memory holds and sizes the tile:
 
 1. All G terms' read levels left in shared memory stay resident. A write stage holds every level the terms in hand read
    of the tile, so the tile is copied once for them: a pair of levels with one term in hand, which takes its pairs in
-   turn, and all the levels with several. Two stages are in flight.
+   turn, and all the levels with several. The rings are at the card's depth.
 2. Where that does not fit, the terms are taken in groups that fit. Each group visits the read block's write tiles
    again and contracts its own summed weights, so the cost grows by the copies and one value group a tile pair a term
    group.
 
-A single term always fits, so every call of the contract fits. No path depends on a density or a mask.
+3. Where a single term does not fit at the card's depth, its rings are shallower, down to two stages.
+
+A single term always fits at two stages, so every call of the contract fits. No path depends on a density or a mask.
 
 ### Architecture features
 
@@ -196,6 +199,8 @@ Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided lo
 
 Blake (2026-12-18), on the read block's coefficients in tensor memory: "i think for simplicity its ok to start with SMEM ->
 TMEM"; on moving the levels that fit and leaving the rest in shared memory: "i approve 1".
+
+Blake (2026-12-19), on the rings' depth a parameter the launch derives from the card, not a fixed two: "ok".
 
 Blake (2026-12-18), on one accumulator: "is it basically instead of double buffering tmem, which is expensive, we double
 buffer registers, whcih are less needed, and have the accumualtor only wait for us to move the data into regiseters"; on
