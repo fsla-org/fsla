@@ -97,8 +97,8 @@ device_test(
 )
 
 device_test(
-    name = "test_intra_skeleton_device",
-    file = "test_intra_skeleton",
+    name = "test_intra_first_run_device",
+    file = "test_intra_first_run",
     data = [
         "//:library",
         "//fsla/engine:decode_step",
@@ -133,6 +133,8 @@ device_test(
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests:descriptors.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
     ],

@@ -9,10 +9,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-pytestmark = [
-    pytest.mark.cuda,
-    pytest.mark.requires_kernel("intra"),
-]
+pytestmark = [pytest.mark.cuda]
 
 
 def _run(spec, fill: float):

@@ -3,41 +3,313 @@
 // A drain warp: the read slices in, a read block's sums out (docs/guides/blackwell/intra.md#a-drain-warps-order).
 #pragma once
 
+#include "common/atoms/copy.cuh"
+#include "common/atoms/reduce.cuh"
+#include "common/atoms/tensor.cuh"
+#include "common/static_for.cuh"
+#include "common/structure_switch.cuh"
+#include "intra/blackwell/storage.cuh"
 #include "intra/blackwell/walk.cuh"
 
 namespace fsla::intra::blackwell {
 
+//: A warp holds its lane quarter's 32 read tokens: a lane brings its token's digits and reduces its token's row.
+template <class S, int Channels>
 struct Drain {
+  static constexpr int kGroups = Channels / 4;
+  static constexpr int kLoads = Channels / ops::kBallotLanes;
+  //: the batch being stored and the batch loaded behind it take half the row's registers
+  static constexpr int kBatch = Channels / (4 * Layout::kSliceColumns);
+
   Handoffs& edges;
   const Arguments& args;
+  const Walk& walk;
+  int quarter, lane;
   bool lead;
 
-  __device__ __forceinline__ void accumulator(unsigned block) const {
-    Turn{block}.wait(ready(edges, Handoffs::kAccumulator));
-    arrive(released(edges, Handoffs::kAccumulator), lead);
+  //: A read block's row of sums, where it goes and whether its token is one of the window's.
+  struct Row {
+    float sums[Channels];
+    float* out;
+    bool live;
+  };
+
+  //: A place in a group's slices, in the issuer's order, with its level's width.
+  struct Cursor {
+    int term, level, step, slice, width;
+  };
+
+  //: Every level's read rows and width, read once: a slice's address never waits on an argument's load.
+  struct Levels {
+    const std::uint8_t *rows0, *rows1, *rows2, *rows3;
+    int width0, width1, width2, width3;
+
+    __device__ __forceinline__ const std::uint8_t* rows(int level) const {
+      return level == 0 ? rows0 : (level == 1 ? rows1 : (level == 2 ? rows2 : rows3));
+    }
+
+    __device__ __forceinline__ int width(int level) const {
+      return level == 0 ? width0 : (level == 1 ? width1 : (level == 2 ? width2 : width3));
+    }
+  };
+
+  //: A slice in registers: its place in the group, none below zero, whether its level has a second digit block,
+  //: and the two blocks' words as loaded.
+  struct Slot {
+    int slice;
+    bool wide;
+    std::uint32_t w0, w1, w2, w3, w4, w5, w6, w7;
+  };
+
+  //: A batch of slots with no array among them, so each word is a register.
+  template <int N, class = void>
+  struct Slots {
+    Slot head;
+    Slots<N - 1> tail;
+  };
+
+  template <class Void>
+  struct Slots<0, Void> {};
+
+  using Batch = Slots<kBatch>;
+
+  __device__ __forceinline__ ops::TensorAddress column(int index) const {
+    return ops::TensorAddress{edges.tensor_base} + static_cast<unsigned>(index);
   }
 
-  //: A block's sums are loaded only after the next block's first tile pair has its slices.
-  __device__ __forceinline__ void run(const Walk& walk) const {
+  //: A read token's place in its block and on the call's axis; past the window's tokens it reads a tile back.
+  __device__ __forceinline__ int token(int read) const {
+    return read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
+  }
+
+  __device__ __forceinline__ int row(int read) const {
+    const int at = token(read);
+    return walk.token + (at < walk.held ? at : at - Layout::kWriteTile);
+  }
+
+  //: A level the call lacks repeats its last: selected, never indexed at run time.
+  __device__ __forceinline__ Levels levels() const {
+    const int last = args.levels - 1;
+    return {args.read[0],
+            args.read[last < 1 ? last : 1],
+            args.read[last < 2 ? last : 2],
+            args.read[last],
+            args.widths[0],
+            args.widths[last < 1 ? last : 1],
+            args.widths[last < 2 ? last : 2],
+            args.widths[last]};
+  }
+
+  __device__ __forceinline__ void advance(Cursor& at, const Levels& all) const {
+    ++at.slice;
+    if (++at.step < level_steps(at.width)) return;
+    at.step = 0;
+    if (++at.level == args.levels) {
+      at.level = 0;
+      ++at.term;
+    }
+    at.width = all.width(at.level);
+  }
+
+  //: A slice's two digit blocks of the lane's token, a 16-digit level's second half zero.
+  __device__ __forceinline__ void lines(Slot& slot, const Cursor& at, const Levels& all,
+                                        unsigned plane, int line) const {
+    const bool wide = at.width > Layout::kBlockDigits;
+    const unsigned blocks = at.width / Layout::kBlockDigits;
+    const unsigned tile =
+        (plane + at.term) * (args.tokens / Layout::kWriteTile) + line / Layout::kWriteTile;
+    const unsigned block = tile * blocks + 2 * at.step;
+    const std::uint8_t* const first = all.rows(at.level) + std::uint64_t{block} * S::kBlock
+                                      + line % Layout::kWriteTile * S::kLineBytes;
+    const uint4 low = ops::load_vec16(first);
+    const uint4 high = ops::load_vec16(wide ? first + S::kBlock : first);
+    //: the second block's words are cleared at the store: a batch's loads are issued with no use between them
+    slot.wide = wide;
+    slot.w0 = low.x, slot.w1 = low.y, slot.w2 = low.z, slot.w3 = low.w;
+    slot.w4 = high.x, slot.w5 = high.y, slot.w6 = high.z, slot.w7 = high.w;
+  }
+
+  template <int N>
+  __device__ __forceinline__ void load(Slots<N>& batch, Cursor& at, const Levels& all, int terms,
+                                       int past, unsigned plane, int line) const {
+    if constexpr (N > 0) {
+      //: past the last slice a slot is empty and zero: every word is defined on every path, or it leaves registers
+      if (at.term < terms && at.slice < past) {
+        lines(batch.head, at, all, plane, line);
+        batch.head.slice = at.slice;
+        advance(at, all);
+      } else {
+        batch.head = Slot{-1, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+      }
+      load(batch.tail, at, all, terms, past, plane, line);
+    }
+  }
+
+  template <int N, class Place>
+  __device__ __forceinline__ void store(const Slots<N>& batch, Place& place) const {
+    if constexpr (N > 0) {
+      if (batch.head.slice >= 0) place(batch.head);
+      store(batch.tail, place);
+    }
+  }
+
+  //: The group's slices from `from` to `past`: a trip loads a batch and stores the batch the trip before loaded.
+  template <class Place>
+  __device__ __forceinline__ void feed(const Visit& at, int from, int past, Place place) const {
+    if (from >= past) return;
+    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + at.term;
+    const int line = row(at.read);
+    const Levels all = levels();
+    Cursor next{0, 0, 0, 0, all.width0};
+#pragma unroll 1
+    while (next.slice < from && next.term < at.in_hand) advance(next, all);
+    Batch held;
+    load(held, next, all, at.in_hand, past, plane, line);
+#pragma unroll 1
+    while (held.head.slice >= 0) {
+      Batch fresh;
+      load(fresh, next, all, at.in_hand, past, plane, line);
+      store(held, place);
+      held = fresh;
+    }
+  }
+
+  __device__ __forceinline__ void announce() const {
+    ops::tensor_writes_done();
+    ops::before_tensor_handoff();
+    arrive(ready(edges, Handoffs::kSlices), lead);
+  }
+
+  //: Where a loaded slice goes. Force-inlined at every store: a call would pass the slot through memory.
+  struct Place {
+    const Drain& drain;
+    int resident;
+    bool& told;
+    unsigned& swap;
+
+    __device__ __forceinline__ void operator()(const Slot& in) const {
+      const ops::TensorWords8 words{{in.w0, in.w1, in.w2, in.w3, in.wide ? in.w4 : 0u,
+                                     in.wide ? in.w5 : 0u, in.wide ? in.w6 : 0u,
+                                     in.wide ? in.w7 : 0u}};
+      if (in.slice < resident) {
+        ops::write_tensor_words(drain.column(Layout{Channels}.slice(in.slice)), words);
+        return;
+      }
+      //: the issuer starts the group's Grams on its resident slices, and they free the slots
+      if (!told) drain.announce();
+      told = true;
+      const unsigned slot = Handoffs::kSwap + (swap & 1u);
+      const int place = Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
+      Turn{swap >> 1}.acquire(released(drain.edges, slot));
+      ops::write_tensor_words(drain.column(Layout{Channels}.slice(place)), words);
+      ops::tensor_writes_done();
+      ops::before_tensor_handoff();
+      arrive(ready(drain.edges, slot), drain.lead);
+      ++swap;
+    }
+  };
+
+  //: A visit's tick, then its slices: the group's resident ones at its first tile pair, the swapped ones at each.
+  __device__ __forceinline__ void serve(const Visit& at, unsigned& group, unsigned& swap) const {
     const auto& fit = args.fit;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
+    const unsigned tick = Handoffs::kPace + (at.index & 1u);
+    Turn{at.index >> 1}.wait(ready(edges, tick));
+    arrive(released(edges, tick), lead);
+
+    if (at.first_of_group) Turn{group}.acquire(released(edges, Handoffs::kSlices));
+    bool told = !at.first_of_group;
+    feed(at, at.first_of_group ? 0 : resident, at.in_hand * fit.term_slices,
+         Place{*this, resident, told, swap});
+    if (!told) announce();
+    group += at.first_of_group;
+  }
+
+  //: The mass is loaded and reduced first, which frees its registers; then the row, and the accumulator.
+  __device__ __forceinline__ void accumulator(unsigned block, int read, Row& held) const {
+    const int base = Layout{Channels}.accumulator();
+    const int plane = walk.batch * args.heads + walk.head;
+    const int at = plane * args.tokens + row(read);
+    held.live = token(read) < walk.held;
+    held.out =
+        args.num + std::uint64_t{static_cast<unsigned>(at)} * static_cast<unsigned>(args.channels);
+    Turn{block}.wait(ready(edges, Handoffs::kAccumulator));
+    ops::after_tensor_handoff();
+    const auto mass = ops::read_tensor_octet(column(base + Channels));
+    ops::tensor_reads_done();
+    ops::red_global_add_f32(args.den + at, held.live ? mass.values[0] : 0.f);
+
+    //: every load of the row is issued, then one wait, then the accumulator is given back
+    ops::TensorWords32 part[kLoads];
+#pragma unroll
+    for (int i = 0; i < kLoads; ++i)
+      part[i] = ops::read_tensor_words(column(base + i * ops::kBallotLanes));
+    ops::tensor_reads_done();
+    arrive(released(edges, Handoffs::kAccumulator), lead);
+    //: a lane past the window's tokens and a channel past the value width hold zeros: their adds change nothing
+#pragma unroll
+    for (int i = 0; i < kLoads; ++i) {
+      static_for<ops::kBallotLanes>([&](auto index) {
+        constexpr int j = decltype(index)::value;
+        const bool on = held.live && i * ops::kBallotLanes + j < args.channels;
+        held.sums[i * ops::kBallotLanes + j] = on ? __uint_as_float(part[i].values[j]) : 0.f;
+      });
+    }
+  }
+
+  //: One four-wide reduction, unguarded: a channel group past the value width adds its zeros to the row's first.
+  template <int Group>
+  __device__ __forceinline__ void reduce(const Row& held) const {
+    ops::red_global_add_v4_f32(held.out + (4 * Group < args.channels ? 4 * Group : 0),
+                               held.sums[4 * Group], held.sums[4 * Group + 1],
+                               held.sums[4 * Group + 2], held.sums[4 * Group + 3]);
+  }
+
+  __device__ __forceinline__ void flush(const Row& held) const {
+    static_for<kGroups>([&](auto index) { reduce<decltype(index)::value>(held); });
+  }
+
+  //: A held row and the slice code are never live together: the first block's row is reduced a tick a tile pair
+  //: where the later block brings no slice after its first tile pair, and at once otherwise.
+  __device__ __forceinline__ void run() const {
+    const auto& fit = args.fit;
+    const unsigned turn = fit.groups * walk.tiles[0];
+    const unsigned blocks = walk.blocks();
+    const bool quiet = fit.swapped == 0 && fit.groups == 1;
     unsigned group = 0, swap = 0;
     walk.each(fit, args.read_terms, [&](const Visit& at) {
-      if (at.first_of_group) {
-        Turn{group}.acquire(released(edges, Handoffs::kSlices));
-        arrive(ready(edges, Handoffs::kSlices), lead);
-        ++group;
+      if (quiet && at.index > turn) return;
+      serve(at, group, swap);
+      if (!quiet && at.first_of_block && at.block) {
+        Row first;
+        accumulator(0, walk.sooner, first);
+        flush(first);
       }
-#pragma unroll 1
-      for (int slice = resident; slice < at.in_hand * fit.term_slices; ++slice, ++swap) {
-        const unsigned slot = Handoffs::kSwap + (swap & 1u);
-        Turn{swap >> 1}.acquire(released(edges, slot));
-        arrive(ready(edges, slot), lead);
-      }
-      if (at.first_of_block && at.block) accumulator(at.block - 1);
     });
-    const unsigned blocks = walk.blocks();
-    if (blocks) accumulator(blocks - 1);
+    if (blocks == 0) return;
+
+    if (quiet && blocks > 1) {
+      Row first;
+      accumulator(0, walk.sooner, first);
+      //: the later block's other tile pairs, a tick each: nothing but the row and the count is held
+      const unsigned visits = walk.visits(fit);
+      int next = 0;
+#pragma unroll 1
+      for (unsigned index = turn + 1; index < visits; ++index, ++next) {
+        const unsigned tick = Handoffs::kPace + (index & 1u);
+        Turn{index >> 1}.wait(ready(edges, tick));
+        if (next < kGroups)
+          uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
+        arrive(released(edges, tick), lead);
+      }
+      //: a later block of fewer tile pairs than the row has reductions leaves some: issued here, one a trip
+#pragma unroll 1
+      for (; next < kGroups; ++next)
+        uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
+    }
+    Row last;
+    accumulator(blocks - 1, blocks > 1 ? walk.later : walk.sooner, last);
+    flush(last);
   }
 };
 

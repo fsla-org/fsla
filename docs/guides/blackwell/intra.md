@@ -66,7 +66,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | The weights' store | Scale warps | The weight set's release | None | The weights stored |
 | A tile pair's value steps | Issuer | The weights stored, the values stage full; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
 | The accumulator's load | Drain warps | The read block's last value commit | Every load of a thread's row, then one wait | The accumulator's release |
-| The reductions | Drain warps | Nothing | Paced: a few a tile pair of the next read block; the CTA's last block in one run, the scale warps sharing it | Nothing |
+| The reductions | Drain warps | The tile pair's tick | One four-wide reduction a warp a tick of the later read block; the CTA's last block at once | The tick acknowledged |
 
 ### The issuer's order
 
@@ -78,21 +78,31 @@ between the two weight sets.
 
 ### A scale warp's order
 
-Two warps share a lane quarter, each with 32 of the score tile's 64 columns. For each term in hand and each level: wait
-for the level's commit, issue the load of its 32 words a thread, convert and multiply the level before it while that load is
-in flight, wait for the load and release the score tile. After a term's last level: multiply by the thread's read factor
-for the term and add into the terms' sum. After the last term in hand: multiply by the write factors, clear the entries
-past the diagonal, round to BF16 pairs, wait for the weight set's release, store and arrive.
+Two warps share a lane quarter, each with 32 of the score tile's 64 columns. For each term in hand the thread's read
+factor is loaded from global memory first, so the term's commits cover its latency. For each level: wait for the level's
+commit, load its 32 words a thread, wait for the load and release the score tile, then convert and multiply while the next
+level's steps run. The first two levels multiply into the term's weight, the last two into a second product that then
+multiplies the first. After a term's last level the weight times the read factor is added into the terms' sum. After the
+last term in hand: load the 32 write factors from the values stage, multiply, clear the entries past the diagonal on the
+read block's own two write tiles alone, round to BF16 pairs, wait for the weight set's release, store and arrive.
 
 ### A drain warp's order
 
-At a group's start: load a batch of slices from global memory, 16 bytes a lane a block, store the batch before it, and arrive
-once the last store has landed. During the group, with swapped slices: for each tile pair and slot, wait for the slot's
-release, store the slice whose loads were issued a tile pair before, arrive, and issue the next. Between those, a few of
-the previous read block's reductions. At a read block's end: load the thread's row, wait once, release the accumulator.
-A block's row is loaded only after the next block's first tile pair has its slices, stored and swapped: the issuer steps
-that pair's Grams before the block's last value steps, so a drain warp that waited for the hand-over first would hold them.
-The scale warps wait for the hand-over of the CTA's last block and share its drain.
+Slices go through registers in two alternating batches: a trip stores one batch and loads it again, then the other, so a
+batch's global loads, 16 bytes a lane a digit block, are read a trip after they are issued. A group's resident slices are
+brought at its first tile pair; its swapped slices at every tile pair, each stored once its slot is released.
+
+Every tile pair the issuer arrives on a tick and the drain warps acknowledge it. At a read block's end a drain thread
+loads and reduces its token's mass, which frees those registers, then loads its row, waits once and releases the
+accumulator. A block's row is loaded only after the next block's first tile pair has its slices, stored and swapped: the
+issuer steps that pair's Grams before the block's last value steps, so a drain warp that waited for the hand-over first
+would hold them.
+
+A held row and the slice code are never live together, since both would not fit a drain thread's registers. Where the later
+block brings no slice after its first tile pair (no swapped slice and one group), the first block's row is reduced one
+four-wide reduction a tick, so no run of reductions forms. Otherwise it is reduced at once, before the later block's
+slices. The CTA's last row is reduced at once. A reduction is unguarded: a lane past the window's tokens, or a channel
+group past the value width, adds zeros inside a live row.
 
 The order of every wait and arrival is replayed outside the kernel under random interleavings, each tenant's contents
 tagged, before a role's body changes it.
@@ -123,6 +133,8 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 | A swap slot stored, released, two | As the slices', a tile pair at a time | As the slices' |
 | The accumulator handed over | The commit after a read block's last value step | The drain warps |
 | The accumulator released | Four arrivals, a drain warp each after its loads have landed | The issuer, before the next read block's first value step |
+| A tick, two | The issuer's arrival, a tile pair | The drain warps |
+| A tick acknowledged | Four arrivals, a drain warp each | The issuer, before the tick two tile pairs on |
 
 A tile pair's commits are one a level a term in hand, one a write stage and two a value group; a slot adds one a tile pair,
 a group one and a read block one.
@@ -133,14 +145,18 @@ The [spec](../../specs/kernels/intra/blackwell.md#registers) fixes each warpgrou
 
 | Role | Phase | Live registers a thread |
 | --- | --- | --- |
-| Scale | A level's load in flight | 32 loading, 32 products, 32 carried at depth three and four, 32 sums, the factors of the terms in hand |
+| Scale | A level's load in flight | 32 loading, 32 of the term's weight, 32 of its second pair's product at depth three and four, 32 sums, the term's read factor |
 | Scale | Rounding and store | 32 sums becoming 16 packed words |
-| Drain | Bringing slices | Eight words a slice in flight, a batch of slices as the count allows |
-| Drain | Draining | The row: stored width + 8 |
+| Drain | Bringing slices | Two batches of slices, nine words a slice: one a 32 channels of the stored width in each batch |
+| Drain | Draining | The mass's eight words, reduced before the row is loaded; then the row, the stored width |
 | Issuer | Every phase | The step's two descriptors and addresses; its facts of the call packed |
 | Supply | Every phase | A copy's source and destination |
 
 The write factors are read from shared memory where they are multiplied, four at a time, and are not held.
+
+Three things the compiled arms showed. A value defined on only some paths leaves the registers for local memory, so an
+empty slot of a batch is zeroed. A held row and the slice code together do not fit a drain thread, so they are never
+live together. The drain's count is the least at which no arm keeps a stack frame.
 
 ## Components
 
@@ -151,6 +167,10 @@ Each component's line is stated here before its code: who executes it, how often
 | Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
 | Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | One wait for the score tile's release, then eight step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit for the level |
 | Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights, the values stage and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
+| Scale, a level | Eight warps, once a level a term a tile pair | One wait, one fence, one load of 32 words, one wait for it, one arrival; 32 conversions and, past a pair's first level, 32 multiplies |
+| Scale, a tile pair | Eight warps, once a tile pair a group | A global load a term; 32 multiply-adds a term; eight 16-byte shared loads of the write factors and 32 multiplies; 32 selects on the two diagonal tile pairs; 16 packs; one store of 16 words, its wait, a fence, an arrival |
+| Drain, slices | Four warps, once a group, and once a tile pair for swapped slices | Two 16-byte global loads and one store of eight words a slice a thread |
+| Drain, a read block | Four warps, once a read block | One load of eight words and a reduction for the mass; a load of 32 words a 32 channels; one four-wide reduction a four channels of the value width |
 | Supply, values lane | One elected lane of warp 14, once a tile pair | One wait, one arrival stating the bytes, one tensor-map copy a 64-channel slice (8,192 bytes, zeros past the value width) and one bulk copy of the tile's 256 bytes of write factors |
 
 The values' tensor map views the caller's values as value width by write heads by batch times tokens, in boxes of 64

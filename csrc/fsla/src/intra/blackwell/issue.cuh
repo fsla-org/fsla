@@ -94,6 +94,10 @@ struct Issue {
     Ring write{}, values{};
     Visit before{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
+      //: the drain warps' tick, a tile pair
+      const unsigned tick = Handoffs::kPace + (at.index & 1u);
+      Turn{at.index >> 1}.acquire(released(edges, tick));
+      arrive(ready(edges, tick), lead);
       if (at.first_of_group) {
         Turn{group}.wait(ready(edges, Handoffs::kSlices));
         ops::after_tensor_handoff();

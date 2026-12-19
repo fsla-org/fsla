@@ -11,8 +11,7 @@ the stored width (``d_v`` to its 32-channel group) inside the CTA, a ``d_v`` off
 docs/specs/interface/two-contracts.md) and launches the arm the intra's matcher picks from the call's descriptor. It reads
 no mask, no density and no state. It consumes the same precomputed writer and read factors as carry.
 
-THE KERNEL COMPUTES NOTHING YET: :func:`intra` refuses every call by name (:class:`fsla.ops._ext.KernelNotBuilt`), and
-:func:`arms` names none. :func:`bind_intra` binds the launch of the arm as it stands, its roles' hand-offs alone.
+Its Blackwell implementation is docs/specs/kernels/intra/blackwell.md. :func:`arms` names the arms this binary carries.
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -22,7 +21,7 @@ from functools import partial
 
 import torch
 
-from fsla.ops._ext import extension, not_built
+from fsla.ops._ext import call_passes, extension
 from fsla.ops.carry import scale_products
 
 #: THE KERNEL'S SHAPE LAW (docs/specs/kernels/intra.md#contract): the levels, a level's widths, the value width's granule
@@ -34,7 +33,7 @@ VALUE_GRANULE = 8
 MAX_VALUE_WIDTH = 128
 
 __all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH", "VALUE_GRANULE", "arms", "bind_intra",
-           "intra", "reads"]
+           "intra", "reads", "window"]
 
 
 def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
@@ -46,7 +45,9 @@ def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, de
     launches it dependent on the stream's last launch, the prefill's carry (:func:`fsla.ops.prefill.prefill`): it starts
     once every
     carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it."""
-    not_built("intra")
+    launch = bind_intra(routes, values, num, den, descriptor, dependent=dependent, products=products)
+    for _ in call_passes(descriptor):
+        launch()
 
 
 def bind_intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
@@ -68,5 +69,10 @@ def reads(widths, d_v: int) -> bool:
 
 
 def arms() -> list[list[int]]:
-    """The arms this binary carries, the family's rows ``(channels, window)``: none, its kernel is not built."""
-    return []
+    """The arms this binary carries, the family's rows ``(channels, window, stamp)``."""
+    return [list(row) for row in extension().fsla_intra_arms()]
+
+
+def window() -> int:
+    """The window, in tokens, this binary's intra arms are compiled for."""
+    return arms()[0][1]

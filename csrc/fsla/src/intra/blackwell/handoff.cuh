@@ -31,7 +31,7 @@ inline constexpr int kEntryRegisters = 128;
 //: FIXED by the family spec's registers: a scale thread's
 inline constexpr int kScaleRegisters = 160;
 //: FIXED by the family spec's registers: a drain thread's past its row's stored channels
-inline constexpr int kDrainSpare = 16;
+inline constexpr int kDrainSpare = 32;
 
 template <int Channels>
 inline constexpr int kDrainRegisters = Channels + kDrainSpare;
@@ -63,20 +63,21 @@ struct Handoffs {
   static constexpr int kSwap = kWeights + Layout::kWeightSets;
   static constexpr int kSlices = kSwap + Layout::kSwapSlots;
   static constexpr int kAccumulator = kSlices + 1;
-  static constexpr int kCount = kAccumulator + 1;
+  static constexpr int kPace = kAccumulator + 1;
+  static constexpr int kCount = kPace + Layout::kWeightSets;
 
   Exchange edge[kCount];
   std::uint32_t tensor_base;
 
-  //: The arrivals that complete an exchange's two barriers: a commit or a copy lane is one, a role one a warp.
+  //: The arrivals that complete an exchange's two barriers: a commit, a copy lane or a tick is one, a role one a warp.
   __host__ __device__ static constexpr int ready_arrivals(int index) {
-    return index >= kWeights && index < kAccumulator ? (index < kSwap ? kScaleWarps : kDrainWarps)
-                                                     : 1;
+    if (index >= kWeights && index < kSwap) return kScaleWarps;
+    return index >= kSwap && index < kAccumulator ? kDrainWarps : 1;
   }
 
   __host__ __device__ static constexpr int released_arrivals(int index) {
-    return index >= kScore && index < kWeights ? kScaleWarps
-                                               : (index == kAccumulator ? kDrainWarps : 1);
+    if (index >= kScore && index < kWeights) return kScaleWarps;
+    return index >= kAccumulator ? kDrainWarps : 1;
   }
 };
 

@@ -4,6 +4,7 @@
 #include "intra/api.cuh"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "common/arch_runtime.cuh"
@@ -78,6 +79,8 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   args.read_terms = static_cast<int>(term_planes / heads);
   args.heads = static_cast<int>(heads);
   args.levels = levels;
+  //: the read digits' unit, rounded once; the writer factor carries the write digits'
+  args.unit = static_cast<float>(std::pow(Layout::kDigitMost, -levels));
   operand(values, device, Dtype::BFloat16, {batch, call.tokens, heads, call.channels},
           "intra values");
   operand(write_factor, device, Dtype::Float, {batch, heads, call.tokens}, "intra writer factor");

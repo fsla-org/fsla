@@ -3,37 +3,130 @@
 // A scale warp: the levels' scores in, a tile pair's weights out (docs/guides/blackwell/intra.md#a-scale-warps-order).
 #pragma once
 
+#include "common/atoms/copy.cuh"
+#include "common/atoms/math.cuh"
+#include "common/atoms/tensor.cuh"
+#include "intra/blackwell/storage.cuh"
 #include "intra/blackwell/walk.cuh"
 
 namespace fsla::intra::blackwell {
 
+//: A warp holds its lane quarter's 32 read tokens against one half of the write tile's 64 tokens.
+template <class S, int Channels>
 struct Scale {
+  static constexpr int kHalf = Layout::kWriteTile / 2;
+  static constexpr int kQuads = kHalf / 4;
+  static constexpr int kPairs = kHalf / 2;
+
   Handoffs& edges;
   const Arguments& args;
+  const Walk& walk;
+  int quarter, half, lane;
   bool lead;
 
-  __device__ __forceinline__ void run(const Walk& walk) const {
+  //: A level's scores once its commit lands, its tile released as soon as the registers hold them.
+  __device__ __forceinline__ ops::TensorWords32 scores(unsigned& level) const {
+    const unsigned tile = Handoffs::kScore + (level & 1u);
+    const unsigned column = Layout{Channels}.score(level & 1u) + half * kHalf;
+    Turn{level >> 1}.wait(ready(edges, tile));
+    ops::after_tensor_handoff();
+    const auto words = ops::read_tensor_words(ops::TensorAddress{edges.tensor_base} + column);
+    ops::tensor_reads_done();
+    arrive(released(edges, tile), lead);
+    ++level;
+    return words;
+  }
+
+  //: The pair's two levels multiply; at depth three and four the second pair's product multiplies the first's.
+  __device__ __forceinline__ void term(float (&weight)[kHalf], unsigned& level) const {
+    float other[kHalf];
+    const auto first = scores(level);
+#pragma unroll
+    for (int i = 0; i < kHalf; ++i)
+      weight[i] = static_cast<float>(static_cast<int>(first.values[i]));
+    if (args.levels > 1) {
+      const auto second = scores(level);
+#pragma unroll
+      for (int i = 0; i < kHalf; ++i)
+        weight[i] *= static_cast<float>(static_cast<int>(second.values[i]));
+    }
+    if (args.levels > 2) {
+      const auto third = scores(level);
+#pragma unroll
+      for (int i = 0; i < kHalf; ++i)
+        other[i] = static_cast<float>(static_cast<int>(third.values[i]));
+      if (args.levels > 3) {
+        const auto fourth = scores(level);
+#pragma unroll
+        for (int i = 0; i < kHalf; ++i)
+          other[i] *= static_cast<float>(static_cast<int>(fourth.values[i]));
+      }
+#pragma unroll
+      for (int i = 0; i < kHalf; ++i) weight[i] *= other[i];
+    }
+  }
+
+  __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
+    const int plane = (walk.batch * args.heads + walk.head) * args.read_terms;
     unsigned level = 0;
     Ring values{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
+      //: a read token past the window's tokens takes its tile's row a tile back: loaded, never reduced
+      const int token = at.read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
+      const int row = walk.token + (token < walk.held ? token : token - Layout::kWriteTile);
+      float sum[kHalf];
 #pragma unroll 1
-      for (int n = 0; n < at.in_hand * args.levels; ++n, ++level) {
-        const unsigned tile = Handoffs::kScore + (level & 1u);
-        Turn{level >> 1}.wait(ready(edges, tile));
-        arrive(released(edges, tile), lead);
+      for (int n = 0; n < at.in_hand; ++n) {
+        //: issued ahead of the term's commits, used after its last level
+        const float factor =
+            args.read_factor[(plane + at.term + n) * args.tokens + row] * args.unit;
+        float weight[kHalf];
+        term(weight, level);
+        if (n == 0) {
+#pragma unroll
+          for (int i = 0; i < kHalf; ++i) sum[i] = weight[i] * factor;
+        } else {
+#pragma unroll
+          for (int i = 0; i < kHalf; ++i) sum[i] += weight[i] * factor;
+        }
       }
+
       //: the write factors ride the values stage
       Turn{values.lap}.wait(ready(edges, Handoffs::kValues + values.index));
+      const ops::SmemAddr factors =
+          S::values(values.index) + Layout{Channels}.factors() + half * kHalf * sizeof(float);
       values.advance(fit.depth);
+      uint4 write[kQuads];
+#pragma unroll
+      for (int i = 0; i < kQuads; ++i)
+        write[i] = ops::load_shared_vec16(factors + i * sizeof(uint4));
+#pragma unroll
+      for (int i = 0; i < kQuads; ++i) {
+        sum[4 * i] *= __uint_as_float(write[i].x);
+        sum[4 * i + 1] *= __uint_as_float(write[i].y);
+        sum[4 * i + 2] *= __uint_as_float(write[i].z);
+        sum[4 * i + 3] *= __uint_as_float(write[i].w);
+      }
+      //: only the read block's own two write tiles hold a write token later than a read token
+      if (at.tile >= 2 * at.read) {
+        const int reach = token - (at.tile * Layout::kWriteTile + half * kHalf);
+#pragma unroll
+        for (int i = 0; i < kHalf; ++i) sum[i] = i <= reach ? sum[i] : 0.f;
+      }
+      ops::TensorWords16 packed;
+#pragma unroll
+      for (int i = 0; i < kPairs; ++i)
+        packed.values[i] = ops::pack_bf16x2(sum[2 * i], sum[2 * i + 1]);
 
       const unsigned set = Handoffs::kWeights + (at.index & 1u);
+      const unsigned column = Layout{Channels}.weights(at.index & 1u) + half * kHalf / 2;
       Turn{at.index >> 1}.acquire(released(edges, set));
+      ops::write_tensor_words(ops::TensorAddress{edges.tensor_base} + column, packed);
+      ops::tensor_writes_done();
+      ops::before_tensor_handoff();
       arrive(ready(edges, set), lead);
     });
-    //: the CTA's last read block is drained by the scale warps too
-    const unsigned blocks = walk.blocks();
-    if (blocks) Turn{blocks - 1}.wait(ready(edges, Handoffs::kAccumulator));
   }
 };
 

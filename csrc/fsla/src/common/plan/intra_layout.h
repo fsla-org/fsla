@@ -13,8 +13,7 @@
 
 namespace fsla::plan {
 
-//: A term's read slices, the terms in hand a group, the groups, a group's slices through the swap slots,
-//: a write stage's bytes, the write stages a tile pair and the tile pairs each ring holds.
+//: What the launch decides of a call (docs/guides/blackwell/intra.md#launch-decisions).
 struct IntraFit {
   int term_slices, in_hand, groups, swapped, stage_bytes, pair_stages, depth;
 
@@ -30,13 +29,14 @@ struct RingBytes {
   std::int64_t value;
 };
 
-//: The arm's stored width decides both memories; the call's widths and terms decide the fit.
 struct IntraLayout {
   int channels;
 
   //: FIXED by the bundle: a routing tile's tokens
   static constexpr int kWriteTile = 64;
   static constexpr int kReadBlock = 2 * kWriteTile;
+  //: FIXED by the bundle: a row's largest digit, the digits' unit its inverse
+  static constexpr double kDigitMost = 255.0;
   //: FIXED by the bundle: a digit block
   static constexpr int kBlockDigits = 16;
   static constexpr int kSliceDigits = 2 * kBlockDigits;
@@ -102,7 +102,6 @@ struct IntraLayout {
     return ones() + kWriteTile * static_cast<int>(sizeof(float));
   }
 
-  //: No call's tile pair takes more of the rings than every level at its widest and a values stage.
   FSLA_INTRA_LAYOUT_FN constexpr int pair_bound() const {
     return kWriteTile * kMaxLevels * kMaxWidth + values_stage();
   }

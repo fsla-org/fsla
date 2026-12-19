@@ -60,6 +60,56 @@ __device__ __forceinline__ void write_tensor_octet(TensorAddress address, const 
                : "memory");
 }
 
+//: A warp's 32 lanes each read or write adjacent 32-bit columns of their own row: 8, 16 or 32 of them.
+struct TensorWords8 {
+  std::uint32_t values[8];
+};
+
+struct TensorWords16 {
+  std::uint32_t values[16];
+};
+
+struct TensorWords32 {
+  std::uint32_t values[32];
+};
+
+__device__ __forceinline__ void write_tensor_words(TensorAddress address, const TensorWords8& x) {
+  asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 [%0], {%1,%2,%3,%4,%5,%6,%7,%8};"
+               :
+               : "r"(address.value), "r"(x.values[0]), "r"(x.values[1]), "r"(x.values[2]),
+                 "r"(x.values[3]), "r"(x.values[4]), "r"(x.values[5]), "r"(x.values[6]),
+                 "r"(x.values[7])
+               : "memory");
+}
+
+__device__ __forceinline__ void write_tensor_words(TensorAddress address, const TensorWords16& x) {
+  asm volatile(
+      "tcgen05.st.sync.aligned.32x32b.x16.b32 [%0], "
+      "{%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16};"
+      :
+      : "r"(address.value), "r"(x.values[0]), "r"(x.values[1]), "r"(x.values[2]), "r"(x.values[3]),
+        "r"(x.values[4]), "r"(x.values[5]), "r"(x.values[6]), "r"(x.values[7]), "r"(x.values[8]),
+        "r"(x.values[9]), "r"(x.values[10]), "r"(x.values[11]), "r"(x.values[12]),
+        "r"(x.values[13]), "r"(x.values[14]), "r"(x.values[15])
+      : "memory");
+}
+
+__device__ __forceinline__ TensorWords32 read_tensor_words(TensorAddress address) {
+  TensorWords32 result;
+  auto& x = result.values;
+  asm volatile(
+      "tcgen05.ld.sync.aligned.32x32b.x32.b32 "
+      "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31}, [%32];"
+      : "=r"(x[0]), "=r"(x[1]), "=r"(x[2]), "=r"(x[3]), "=r"(x[4]), "=r"(x[5]), "=r"(x[6]),
+        "=r"(x[7]), "=r"(x[8]), "=r"(x[9]), "=r"(x[10]), "=r"(x[11]), "=r"(x[12]), "=r"(x[13]),
+        "=r"(x[14]), "=r"(x[15]), "=r"(x[16]), "=r"(x[17]), "=r"(x[18]), "=r"(x[19]), "=r"(x[20]),
+        "=r"(x[21]), "=r"(x[22]), "=r"(x[23]), "=r"(x[24]), "=r"(x[25]), "=r"(x[26]), "=r"(x[27]),
+        "=r"(x[28]), "=r"(x[29]), "=r"(x[30]), "=r"(x[31])
+      : "r"(address.value)
+      : "memory");
+  return result;
+}
+
 //: A 16-row stripe with eight words per row, two words in each of two rows per lane.
 __device__ __forceinline__ void write_tensor_stripe(TensorAddress address, uint4 data) {
   asm volatile("tcgen05.st.sync.aligned.16x256b.x1.b32 [%0], {%1,%2,%3,%4};"

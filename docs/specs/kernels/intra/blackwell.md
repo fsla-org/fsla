@@ -113,11 +113,11 @@ The CTA enters at 128 registers a thread and moves them between its warpgroups, 
 | CTA warps | Registers a thread |
 | --- | --- |
 | 0–7 | 160 |
-| 8–11 | The arm's stored width + 16: 48, 80, 112 or 144 |
-| 12–15 | What is left of the CTA's: 144, 112, 80 or 48 |
+| 8–11 | The arm's stored width + 32: 64, 96, 128 or 160 |
+| 12–15 | What is left of the CTA's: 128, 96, 64 or 32 |
 
 A scale thread holds a level's 32 scores in flight, the pair's 32 products, the first pair's 32 carried and the terms'
-32 sums. A drain thread holds its read token's row of sums, the stored width + 8.
+32 sums. A drain thread holds its read token's row of sums, the stored width, or two batches of slices.
 
 ### Shared memory
 

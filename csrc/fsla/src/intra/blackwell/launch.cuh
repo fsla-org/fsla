@@ -15,7 +15,7 @@ namespace fsla::intra::blackwell {
 //: FIXED by the driver's tensor map: its boundary, half its bytes
 inline constexpr int kMapAlign = 64;
 
-//: A level's rows are tile-major u8; a read plane is a head's term. The launch fills `fit`.
+//: A level's rows are tile-major u8; a read plane is a head's term; `unit` the read digits'. The launch fills `fit`.
 struct Arguments {
   alignas(kMapAlign) std::uint8_t values_map[2 * kMapAlign];
   const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
@@ -26,6 +26,7 @@ struct Arguments {
   float* num;
   float* den;
   int tokens, channels, read_terms, heads, levels;
+  float unit;
   int widths[plan::IntraLayout::kMaxLevels];
   plan::IntraFit fit;
 };

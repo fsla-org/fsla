@@ -13,7 +13,7 @@ namespace fsla::intra::blackwell {
 //: One tile pair of one group: its place in the CTA's order and which edges of a group and a read block it is.
 struct Visit {
   unsigned index, block;
-  int tile, in_hand;
+  int read, tile, term, in_hand;
   bool first_of_group, last_of_group, first_of_block, last_of_block;
 };
 
@@ -26,10 +26,11 @@ struct Ring {
   }
 };
 
-//: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token; the
-//: window's first token and tile on the call's token axis; the CTA's write head and its batch.
+//: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token; the two
+//: blocks' numbers and the window's tokens; its first token and tile on the call's axis; the write head and batch.
 struct Walk {
   int tiles[2];
+  int sooner, later, held;
   int token, tile, head, batch;
 
   __host__ __device__ constexpr int blocks() const { return (tiles[0] > 0) + (tiles[1] > 0); }
@@ -45,13 +46,27 @@ struct Walk {
     const int left = tokens - window * Window;
     const int held = left < Window ? left : Window;
     const int tiles = (held + Layout::kWriteTile - 1) / Layout::kWriteTile;
-    Walk out{{}, window * Window, window * (Window / Layout::kWriteTile), head, batch};
     const int block[2] = {pair, Window / Layout::kReadBlock - 1 - pair};
+    Walk out{
+        {},   block[0], block[1], held, window * Window, window * (Window / Layout::kWriteTile),
+        head, batch};
     for (int b = 0; b < 2; ++b) {
       const int reach = 2 * block[b] + 2;
       out.tiles[b] = block[b] * Layout::kReadBlock < held ? (reach < tiles ? reach : tiles) : 0;
     }
     return out;
+  }
+
+  //: Every lane holds these alike: made the warp's, so no thread register carries them.
+  __device__ __forceinline__ Walk uniform() const {
+    return {{ops::warp_uniform(tiles[0]), ops::warp_uniform(tiles[1])},
+            ops::warp_uniform(sooner),
+            ops::warp_uniform(later),
+            ops::warp_uniform(held),
+            ops::warp_uniform(token),
+            ops::warp_uniform(tile),
+            ops::warp_uniform(head),
+            ops::warp_uniform(batch)};
   }
 
   template <class Body>
@@ -61,6 +76,7 @@ struct Walk {
     for (unsigned block = 0; block < 2; ++block) {
       //: a select, never a run-time index into the pair
       const int count = block ? tiles[1] : tiles[0];
+      const int read = block ? later : sooner;
 #pragma unroll 1
       for (int group = 0; group < fit.groups; ++group) {
         const int left = terms - group * fit.in_hand;
@@ -69,7 +85,8 @@ struct Walk {
 #pragma unroll 1
         for (int tile = 0; tile < count; ++tile, ++index) {
           const bool head = tile == 0, tail = tile == count - 1;
-          body(Visit{index, block, tile, in_hand, head, tail, first && head, last && tail});
+          body(Visit{index, block, read, tile, group * fit.in_hand, in_hand, head, tail,
+                     first && head, last && tail});
         }
       }
     }

@@ -37,8 +37,9 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   //: @region entry
   const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
-  const bool first = thread % ops::kBallotLanes == 0;
-  const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y, blockIdx.z);
+  const int lane = thread % ops::kBallotLanes;
+  const bool first = lane == 0;
+  const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y, blockIdx.z).uniform();
   auto& edges = *Tiles::template get<Controls>();
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread);
@@ -54,11 +55,12 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   if (warp < kScaleWarps) {
     //: @region scale
     take_registers<kScaleRegisters>();
-    Scale{edges, args, first}.run(walk);
+    Scale<S, Channels>{edges, args, walk, warp % kLaneQuarters, warp / kLaneQuarters, lane, first}
+        .run();
   } else if (warp < kIssuer) {
     //: @region drain
     take_registers<kDrainRegisters<Channels>>();
-    Drain{edges, args, first}.run(walk);
+    Drain<S, Channels>{edges, args, walk, warp % kLaneQuarters, lane, first}.run();
   } else {
     take_registers<kIssueRegisters<Channels>>();
     if (warp == kIssuer) {
