@@ -32,15 +32,16 @@ through their reductions into the planes.
 ### The nest
 
 A CTA runs its read blocks in turn, the one with fewer tile pairs first. Within a read block it takes the head's terms in
-groups whose read slices fit tensor memory, all G where they do. For a group it visits the write tiles in order, within a
+groups, all G where their read slices fit tensor memory. For a group it visits the write tiles in order, within a
 tile pair the group's terms, and within a term the levels two at a time.
 
 1. **Stage.** Every Gram step takes its read side from tensor memory, and tensor memory holds the read slices of the terms
    in hand. The drain warps bring them there through registers: each thread loads its own token's lines from the bundle
    and its warp stores them, so no read coefficient crosses shared memory or the copy engine. A group's slices are
    brought once and stay for its whole pass over the write tiles; the next group's, or the next read block's, follow
-   once the last Gram that reads the old ones has committed. Where one term's own slices exceed the columns, those that
-   fit stay and the rest are brought again for each tile pair, ahead of the steps that read them. Each write tile's
+   once the last Gram that reads the old ones has committed. Where the slices of the terms in hand exceed the columns,
+   those that fit stay and the rest pass through two swap slots, each brought again for every tile pair ahead of the
+   steps that read it: one slot is stepped while the other is filled. Each write tile's
    coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
    two 64-channel slices. Nothing is widened or transposed.
 2. **Score.** For a term and a pair of levels the issuer issues each level's Gram into that level's own score tile and
@@ -109,11 +110,10 @@ many stages as hide a copy's latency behind the tile pairs in flight. The ones t
 are fixed tiles of the arm. The write stages share one run-time tile, since the widths, the depth and G are run time. No
 read coefficient is held in shared memory. The launch function decides from the call:
 
-1. The terms in hand: all G where their read slices fit tensor memory, else groups that fit. Each group visits the read
-   block's write tiles again and contracts its own summed weights, so a group costs the write tile's copies and one
-   value group a tile pair.
-2. Where one term's own slices exceed tensor memory, the slices that fit stay and the others are brought again for each
-   tile pair: the cost is those slices' bytes a tile pair.
+1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
+   group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one
+   value group a tile pair; a slice that does not stay costs its bytes a tile pair.
+2. Of the splits into groups, the launch function takes the one that moves the fewest bytes a tile pair.
 3. A write stage holds every level the terms in hand read of the tile, so the tile is copied once for them: a pair of
    levels with one term in hand, which takes its pairs in turn, and all the levels with several. The rings are at the
    card's depth, and shallower, down to two stages, where the stages do not fit at that depth.
@@ -205,7 +205,9 @@ Blake (2026-12-19), on refusing a routing too wide for tensor memory: "we should
 degrade as one form"; on the read side: "there is no point copying more data than we need right. if each tensor step operates
 on a level term at a time, why is the "queue" / pipeline not just the tensir-step sized compoentns of each level term,
 ordering in a way that achives TMEM locality"; on read slices always in tensor memory, the terms grouped to fit and the
-slices that still do not fit brought again a tile pair: "yes".
+slices that still do not fit brought again a tile pair: "yes"; on a group carrying a few such slices where that moves
+fewer bytes than another group, and on bringing them again from global memory over holding them in registers: "ok, re-fetch
+seems to make sense".
 
 Blake (2026-12-19), on the rings' depth a parameter the launch derives from the card, not a fixed two: "ok".
 
