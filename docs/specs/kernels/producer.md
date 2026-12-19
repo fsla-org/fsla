@@ -31,7 +31,7 @@ floor, its compiled solve's instruction stream at the card's issue rate. <a id="
 the producer's grid underfills the card, and that is accepted; a split of its reduction is opened only by a decode
 measurement showing the producer binding the step.
 
-<a id="the-solve"></a>THE SOLVE'S PASS CAP IS ITS PRECISION DIAL (16 today): a row the cap ends keeps its last bound, a valid bound near tau but not exact, with no refusal.
+<a id="the-solve"></a>THE SOLVE'S PASS CAP IS ITS PRECISION DIAL, a count its implementation fixes: a row the cap ends keeps its last bound, a valid bound near tau but not exact, with no refusal.
 
 <a id="quantization-rule"></a>THE QUANTIZATION IS HELD AT ITS OWN SEAM. Every kernel's rule compares on the dequantized
 rows, so the rows against the floating levels are the producer's pair's (`csrc/fsla/src/produce/tests/oracle_pair.py`):
@@ -49,3 +49,6 @@ consumers' measured access.
 
 Blake (2026-11-28): "i dont really care about the method as long as its fast and relatively precise"; (2026-11-27) the decode
 producer's underfilled grid, accepted; (2026-12-02) "valid bound near τ, but not exact" is fine, "that can be our precision dial, and today its just 16".
+
+Blake (2026-12-19), on the cap as each implementation's own count where the oracle's tolerance holds, a fixed count of
+sweeps on Blackwell: "ok to fix".

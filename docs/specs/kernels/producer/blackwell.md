@@ -1,0 +1,199 @@
+---
+id: kernels/producer/blackwell
+spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread.
+applies-to:
+  - "fsla/ops/produce.py"
+---
+## What
+
+The [producer contract](../producer.md) fixes the launch, its outputs and its tolerances. On `sm_100a` a CTA occupies one
+SM. A TOKEN BLOCK is 128 consecutive tokens of one sequence, two routing tiles; a lane of tensor memory is one of its
+tokens. A ROW is one level of the write or of one read term for one token: its logits, at most 256. A COLUMN TILE is a
+run of one write head's projection columns, whole rows, at most 256 wide. A GROUP is one column tile for a CTA's token
+blocks, an accumulator a block. A STAGE is 64 of the hidden width: a group's slice of each block's hidden states and of
+the tile's weights.
+
+### Ownership
+
+A CTA owns one sequence, one write head and up to two consecutive token blocks, for every column of that head: its
+levels' rows, its gains and its values. Its blocks share each weight stage. A sequence's odd last block is a CTA with one
+live block, the same body: it arrives on the absent block's hand-offs and issues none of its steps. A block's lanes past
+the call's tokens store zeros where their routing tile is the call's and nothing elsewhere. No CTA waits on another. CTAs
+join only through the density's counters.
+
+The launch orders the CTAs so that those running together read operands the L2 holds: the heads are taken in groups whose
+weights fit the card's L2, and within a group the CTAs of one pair of token blocks are consecutive.
+
+### Roles
+
+| CTA warps | Owned work | Why warps of its own |
+| --- | --- | --- |
+| 0–7 | Eight solver warps, two a lane quarter, take a group's sums out of tensor memory and turn each token's rows into digits, scales and mask words. The stores, the values and the density's counts ride in their chain. | A hardware constraint: a warp reaches only its own lane quarter of tensor memory, and a group's sums for a lane exceed one thread's registers. |
+| 8 | One issuing lane orders every tensor step of the CTA and commits each stage. | A hardware constraint: one thread issues the tensor steps, back to back only where its warp issues nothing else. |
+| 9 | One supply lane copies each stage's hidden-state slices and its weight slice into shared memory. | An independent chain: copies from global memory, a stage's release following no other role's waits. |
+| 10–11 | No role. | |
+
+### The nest
+
+A CTA runs its head's column tiles in turn. For a tile it walks the hidden width a stage at a time, and within a stage
+its live blocks.
+
+1. **Stage.** The supply lane copies each stage's slice of each live block's hidden states and the tile's slice of the
+   weights, by tensor-map tile copies, as the caller holds them: nothing is widened or transposed, and the copy fills
+   zeros past the hidden width. A tile's weight slice comes from the routing weights, the value weights or both. The
+   biases of a tile's columns are the weight slice of one further step, taken against a block of ones written at entry.
+2. **Project.** The issuer steps each live block's hidden-state slice against the stage's weight slice into that
+   block's accumulator, and commits the stage. A tile's first step overwrites its accumulator and the rest accumulate.
+3. **Hand over.** After a tile's last commit the solver warps load each accumulator's rows into registers, which frees
+   its columns: the registers are the second buffer. An accumulator is released once its own rows are held, and the next
+   tile's first step into it waits for that release alone. A tile's rows are held in order as far as the threads' room
+   goes. A row past that room, or wider than a thread holds, stays in tensor memory and is swept from there, and its
+   accumulator is released after its last sweep.
+4. **Solve.** Each thread solves its tokens' rows alone: a lane is a token, so no value crosses lanes. A row's logits
+   past its logical width are absent from the solve. A softmax row takes its max, an exponential a logit and their
+   sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold, a fixed count its activation
+   sets, four for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
+   not settle keeps its last bound. The row's largest value is its scale.
+5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
+   a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
+   by the term's gain, the softplus of its gain column's sum with its bias; the gain columns ride in the head's first
+   tile and a thread holds its tokens' gains for the head's other tiles. A [tied](../../interface/routing.md#tied-copies)
+   level's digits are the write level's, stored again in the term's plane with the term's own scale. A level whose
+   activation can make exact zeros also gets its [mask](../../interface/masks.md#mask-bit): one ballot a digit column
+   across the warp's 32 tokens is the mask word. The arm with the [lo plane](../../precision/lo-plane.md) stores each
+   digit's signed residual beside it and the gains it applied.
+6. **Values.** The value columns are the head's last columns and take no solve. Their sums round once to BF16 and are
+   stored from registers, token-major.
+7. **Density.** A CTA's live counts a term and level accumulate in registers and are added to the launch's counters by
+   integer reductions, a few a tile, never issued as one run. The last CTA to arrive on the join counter writes the
+   [density](../../interface/density.md#rows) bytes. A level [without a mask](../../interface/masks.md#no-mask-dense)
+   takes its byte from the declaration.
+
+### The tensor step
+
+The step is single-CTA with M = 128, one lane a token.
+
+| Step | Operands | N | K | A | B | Destination |
+| --- | --- | --- | --- | --- | --- | --- |
+| Projection | BF16, FP32 sums | The tile's columns, a multiple of 8 up to 256 | 16 of hidden a step, four steps a stage | A block's hidden states in shared memory | The tile's weights in shared memory | The block's accumulator |
+
+Both operands are K-major as the caller holds them, a stage's line 128 bytes under the 128-byte swizzle. One lane is
+elected for the call and issues every step. A commit group is one stage's steps for the live blocks.
+
+### Hand-offs
+
+- Supply to issuer: a stage full, its hidden-state slices and its weight slice landed. A stage is reusable after the
+  commit of its steps.
+- Issuer to solver warps: a tile's last commit, which hands over its accumulators.
+- Solver warps to issuer: an accumulator's release, once its rows are held or swept.
+- Issuer to solver warps: each stage's commit paces the stores and the reductions the solvers still owe, a share a
+  stage.
+
+The issuer never waits on the solvers while a step can be issued: a tile's steps into a released accumulator run while
+the other accumulator's rows are still being taken. The supply runs ahead across a tile's end.
+
+### Tensor memory
+
+One allocation of 512 columns, 128 lanes.
+
+| Tenant | Columns | Last use |
+| --- | ---: | --- |
+| A block's accumulator, two | The tile's columns each, at most 256 | The solvers' load of its held rows, or the last sweep of a row left in place |
+
+### Registers
+
+The CTA enters at 168 registers a thread and moves them between its warpgroups, one count a warpgroup.
+
+| CTA warps | Registers a thread |
+| --- | --- |
+| 0–7 | 232 |
+| 8–11 | 32 |
+
+A solver thread holds up to 192 words of its lane's handed-over rows, beside its working values and its tokens' gains.
+Two threads share a lane, so they hold 192 columns of each of two blocks.
+
+### Shared memory
+
+The controls, the barriers and the tensor memory base, are a fixed tile, and so is the block of ones. The stages are one
+run-time tile, since the hidden width, the widths, the depth and G are run time: a stage is 16 KiB a live block of hidden
+states and 128 bytes a column of weights. The launch function decides from the call:
+
+1. The tiles: the fewest runs of whole rows no wider than 256 columns, as even as the rows allow, the gains in the first
+   and the values in the last. Of the cuts this moves the fewest operand bytes a multiply-add: a block's hidden-state
+   stage is read once a tile and a weight stage once a group.
+2. The ring: the most stages that fit shared memory, the same number ahead for the hidden states and the weights, and at
+   least two.
+3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2.
+
+Every call of the contract fits: a stage's bytes do not depend on the hidden width, and a call's cost grows a tile and a
+stage at a time. No path depends on a density, a mask or a row's values.
+
+### Architecture features
+
+- Tensor memory of 128 lanes and 512 columns, its loads a warp's lane quarter.
+- tcgen05 single-CTA BF16 steps with FP32 sums at K = 16, both operands in shared memory; commit groups arriving on
+  barriers.
+- Tensor-map tile copies from global to shared memory with a 128-byte swizzle.
+- The warp ballot, the base-2 exponential and logarithm, and FP32 to BF16 rounding.
+- Integer reductions from registers into global memory, and a returning integer add for the join.
+- Per-warpgroup register reallocation and transaction barriers.
+
+### Irreducible work
+
+Each cell has 16 write heads, 64 value channels, 65,536 tokens of one sequence and untied read terms, every term with
+its gain. The labels give the routing's widths, the read terms, the hidden width and the seed.
+
+| Cell | Columns a head | Bytes read | Bytes written | Projection FLOPs | Rows solved | Logits solved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 × 256, four terms, hidden 1,024, 7301 | 2,629 | 220,364,800 | 3,028,287,498 | 5,645,734,510,592 | 10,485,760 | 2,684,354,560 |
+| 256 × 256, four terms, hidden 4,096, 7302 | 2,629 | 881,459,200 | 3,028,287,498 | 22,582,938,042,368 | 10,485,760 | 2,684,354,560 |
+| 256 × 256, four terms, hidden 8,192, 7303 | 2,629 | 1,762,918,400 | 3,028,287,498 | 45,165,876,084,736 | 10,485,760 | 2,684,354,560 |
+| 32 × 64 × 32, four terms, hidden 1,024, 7304 | 709 | 157,450,240 | 910,163,983 | 1,522,565,906,432 | 15,728,640 | 671,088,640 |
+| 32 × 64 × 32, four terms, hidden 4,096, 7305 | 709 | 629,800,960 | 910,163,983 | 6,090,263,625,728 | 15,728,640 | 671,088,640 |
+| 32 × 64 × 32, four terms, hidden 8,192, 7306 | 709 | 1,259,601,920 | 910,163,983 | 12,180,527,251,456 | 15,728,640 | 671,088,640 |
+| 16 × 16 × 16 × 16, four terms, hidden 1,024, 7307 | 389 | 146,964,480 | 574,619,668 | 835,371,139,072 | 20,971,520 | 335,544,320 |
+| 16 × 16 × 16 × 16, four terms, hidden 4,096, 7308 | 389 | 587,857,920 | 574,619,668 | 3,341,484,556,288 | 20,971,520 | 335,544,320 |
+| 16 × 16 × 16 × 16, four terms, hidden 8,192, 7309 | 389 | 1,175,715,840 | 574,619,668 | 6,682,969,112,576 | 20,971,520 | 335,544,320 |
+| 16 × 16 × 16 × 16, one term, hidden 4,096, 7310 | 194 | 562,298,880 | 310,378,504 | 1,666,447,310,848 | 8,388,608 | 134,217,728 |
+| 16 × 16 × 16 × 16, sixteen terms, hidden 4,096, 7311 | 1,169 | 690,094,080 | 1,631,584,324 | 10,041,633,538,048 | 71,303,168 | 1,140,850,688 |
+
+- Columns: with G terms and ΣB the sum of the level widths, `(1 + G)(ΣB + 1) + d_v`: each level of the write and of each
+  term, a gain a term, and the values.
+- Bytes read: the hidden states once, `T × hidden × 2`, and each head's weights once, its columns `× hidden × 2`. The
+  biases are a few bytes a column. A head's weights read again by each of its CTAs, and a block's hidden states read
+  again for each tile, are execution costs of the tiling.
+- Bytes written, a token and head: `(1 + G) ΣB` digit bytes at the aligned widths, 4 bytes of scale a row and `2 d_v` of
+  values; a 32-bit mask word for each 32 tokens and digit of a level that can make zeros, here half the levels of each
+  side; and `(1 + G) D` density bytes a call.
+- Projection: each token, head, column and element of the hidden width is one multiply-add, two FLOPs.
+- Rows: one a token, head and level of the write and of each term, `(1 + G) D`; its logits its level's width. A row
+  needs its max and the sums its activation's threshold or normalizer takes. The semantics require no particular number
+  of passes, and no reduction across tokens but the density's counts.
+
+## Why
+
+Blake (2026-12-18), on the cells the producer is built and timed at: "can we just have depth 2,3,4, with balcned, across
+like 16 heads with 4 terms per head, as our representaive cells? each over like 1024, 4096, 8192, and using 65k tokens?";
+on a sweep of the read terms beside them: "i think term sweep is ok, lets add it too".
+
+Blake (2026-12-18), on operands narrower than BF16: "i guess it would be unfair for us to use it and compare vs FA that
+doesnt unless we ahve a real architectural reason its safer for us and not them".
+
+Blake (2026-12-18), on projecting one group and then solving it as steps in turn: "why can it not be pipelined / double
+buffered? as per the guidance every part should be thought of as a pipeline and not serial steps"; on the registers that
+hold a group: "typically pipeline is bound by its bottlenekc. if register is bottleneck,t hen typically you sclwe down
+pipeline".
+
+Blake (2026-12-19), on the depth-four cells as the producer's time and floor cells with depths two and three timed
+beside them, a thread a token for the forward solve, the issuing lane and the supply lane as roles of their own, entmax
+as a fixed count of sweeps, and the shared primitive wrappers the design needs: "1 to 5 is ok".
+
+Blake (2026-12-19), on eight solver warps for the registers a group's sums need, the launch function cutting the tiles
+for the fewest bytes a multiply with up to two token blocks a group, and the hand-over to registers as the form, an
+accumulator at a time, a row too wide for a thread swept in place: "eight, yes and yes".
+
+Blake (2026-12-19), on four sweeps as the count, a row past it keeping its last bound, the oracle's cells holding the
+count and the CPU replay a study outside the repository: "so we accpet the potential quality loss. thats fine. i think
+this is using things as they should be. oracle checks quality, thats its job, cpu sutff is deisng time scratch".
+
+Blake (2026-12-19), on eight sweeps as sparsemax's count: "1 ok".
