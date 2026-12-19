@@ -51,6 +51,25 @@ __device__ __forceinline__ TensorOctet read_tensor_octet(TensorAddress address) 
   return x;
 }
 
+//: A warp reads sixteen adjacent FP32 columns in its own 32 lanes: a lane holds its own row's run.
+struct TensorRun {
+  float values[16];
+};
+
+__device__ __forceinline__ TensorRun read_tensor_run(TensorAddress address) {
+  TensorRun x;
+  asm volatile(
+      "tcgen05.ld.sync.aligned.32x32b.x16.b32 "
+      "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15}, [%16];"
+      : "=f"(x.values[0]), "=f"(x.values[1]), "=f"(x.values[2]), "=f"(x.values[3]),
+        "=f"(x.values[4]), "=f"(x.values[5]), "=f"(x.values[6]), "=f"(x.values[7]),
+        "=f"(x.values[8]), "=f"(x.values[9]), "=f"(x.values[10]), "=f"(x.values[11]),
+        "=f"(x.values[12]), "=f"(x.values[13]), "=f"(x.values[14]), "=f"(x.values[15])
+      : "r"(address.value)
+      : "memory");
+  return x;
+}
+
 __device__ __forceinline__ void write_tensor_octet(TensorAddress address, const TensorOctet& x) {
   asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 [%0], {%1,%2,%3,%4,%5,%6,%7,%8};"
                :

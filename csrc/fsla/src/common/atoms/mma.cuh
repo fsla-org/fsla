@@ -1,6 +1,7 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Single-CTA tensor-memory A and shared-memory B (docs/guides/blackwell/carry.md).
+// Single-CTA tensor steps: A in tensor memory or shared memory, B in shared memory (docs/guides/blackwell/carry.md,
+// docs/guides/blackwell/producer.md).
 #pragma once
 
 #include "common/atoms/tensor.cuh"
@@ -21,6 +22,14 @@ struct MatrixDescriptor {
     return {line | (leading << 16) | (static_cast<std::uint64_t>(stride) << 32) | (1ull << 46)
             | (kMode << 61)};
   }
+
+  //: A K-major operand under the 128-byte swizzle: a line is one row's 64 BF16 elements, eight lines a swizzle period.
+  //: `line` is the first K16 step's 16-byte line; a later step of the same lines adds two.
+  __host__ __device__ static constexpr MatrixDescriptor k(unsigned line) {
+    //: FIXED by the swizzle's period: eight 128-byte lines, counted in 16-byte lines.
+    constexpr std::uint64_t kPeriodLines = 8 * 128 / 16;
+    return {line | (1u << 16) | (kPeriodLines << 32) | (1ull << 46) | (2ull << 61)};
+  }
 };
 
 struct TensorInstruction {
@@ -31,6 +40,12 @@ struct TensorInstruction {
     static_assert(N % 8 == 0);
     return {(1u << 4) | (1u << 7) | (1u << 10) | (1u << 16) | ((N >> 3) << 17)
             | ((rows >> 4) << 24)};
+  }
+
+  //: Both operands K-major in shared memory, N a run-time count of columns, a multiple of 8.
+  __host__ __device__ static constexpr TensorInstruction bf16_shared(unsigned columns,
+                                                                     unsigned rows) {
+    return {(1u << 4) | (1u << 7) | (1u << 10) | ((columns >> 3) << 17) | ((rows >> 4) << 24)};
   }
 };
 
@@ -47,6 +62,19 @@ __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, Mat
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
         "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(issuer)), "r"(count),
         "n"(Offset)
+      : "memory");
+}
+
+//: Both operands from shared memory. Only the elected lane issues the step.
+__device__ __forceinline__ void tensor_mma_shared(TensorAddress d, MatrixDescriptor a,
+                                                  MatrixDescriptor b, TensorInstruction instruction,
+                                                  bool add, bool issuer) {
+  asm volatile(
+      "{ .reg .pred p, active; setp.ne.u32 p, %4, 0; setp.ne.u32 active, %5, 0; "
+      "@active tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p; }"
+      :
+      : "r"(d.value), "l"(a.value), "l"(b.value), "r"(instruction.value), "r"(int(add)),
+        "r"(int(issuer))
       : "memory");
 }
 

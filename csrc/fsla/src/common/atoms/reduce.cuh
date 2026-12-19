@@ -104,5 +104,9 @@ __device__ __forceinline__ void fan_in_add(float* p, float x) {
   asm volatile("red.global.add.f32 [%0], %1;" ::"l"(p), "f"(x) : "memory");
 }
 
+__device__ __forceinline__ void fan_in_count(std::uint32_t* p, std::uint32_t x) {
+  asm volatile("red.global.add.u32 [%0], %1;" ::"l"(p), "r"(x) : "memory");
+}
+
 }  // namespace ops
 }  // namespace fsla
