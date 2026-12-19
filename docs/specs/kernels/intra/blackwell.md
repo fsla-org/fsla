@@ -24,21 +24,23 @@ through their reductions into the planes.
 | CTA warps | Owned work |
 | --- | --- |
 | 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. |
-| 8–11 | Four drain warps, one a lane quarter, load a finished read block's sums and reduce them into the planes. |
+| 8–11 | Four drain warps, one a lane quarter, load the next read block's levels into tensor memory, and load a finished read block's sums out of it and reduce them into the planes. |
 | 12 | One issuing lane orders every tensor step and tensor-memory copy of the CTA and commits each group. |
-| 13–15 | Three supply lanes copy the read block's coefficients, each write tile's coefficients and its values into shared memory. |
+| 13–15 | Three supply lanes copy into shared memory each write tile's coefficients, its values, and the read levels tensor memory does not hold. |
 
 ### The nest
 
 A CTA runs its read blocks in turn. Within a read block it visits the write tiles in order, within a tile pair the head's G
 terms, and within a term the levels two at a time.
 
-1. **Stage.** The read block's coefficients for the terms in hand are copied once and stay for all its tile pairs. A
-   tensor map whose box is one 16-digit block of two consecutive tiles lands a block's 128 token lines adjacent, one copy a
-   block. Each write tile's coefficients and values are copied as the bundle and the caller hold them, the values through
-   a tensor map in one or two 64-channel slices. Nothing is widened or transposed. The issuer then copies the read
-   block's levels from shared memory into tensor memory, term by term and level by level, while tensor memory has free
-   columns, and each copied level's shared memory is released. A level that does not fit stays in shared memory.
+1. **Stage.** Tensor memory holds as many of the read block's levels as it has columns for, term by term and level by
+   level. The drain warps bring them there through registers: each thread loads its own token's lines from the bundle
+   and its warp stores them, so nothing of them crosses shared memory or the copy engine. They load the next read
+   block's levels once the current block's last Gram has committed, behind its last value groups. A level that does not
+   fit lands in shared memory and stays for all the block's tile pairs: a tensor map whose box is one 16-digit block of
+   two consecutive tiles lands a block's 128 token lines adjacent, one copy a block. Each write tile's coefficients and
+   values are copied as the bundle and the caller hold them, the values through a tensor map in one or two 64-channel
+   slices. Nothing is widened or transposed.
 2. **Score.** For a term and a pair of levels the issuer issues each level's Gram into that level's own score tile and
    commits each level's steps as a group of their own, so a level's scores are loaded while the next level's steps run.
    A level's steps all accumulate into its tile. Different levels never share a tile: a pair's weight is the product of
@@ -73,9 +75,10 @@ for the call and issues every step. A commit group is one level's steps of one t
 
 ### Hand-offs
 
-- Supply to issuer: a read level landed, a write stage of a tile's coefficients, and its values, each behind a
-  barrier of their own. A write stage is reusable after the commit of the last group that reads it, and a copied read
-  level's shared memory after its copy completes.
+- Supply to issuer: a write stage of a tile's coefficients, its values, and a read level left in shared memory, each
+  behind a barrier of their own. A write stage is reusable after the commit of the last group that reads it.
+- Issuer to drain warps: the commit of a read block's last Gram, which frees its read columns. Drain warps to issuer:
+  the next read block's levels stored.
 - Issuer to scale warps: a level's commit. The scale warps release its score tile once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
@@ -100,7 +103,7 @@ One allocation of 512 columns, 128 lanes, at every arm.
 The write stages and the values' stages are two rings of one depth, which the launch function derives from the card: as
 many stages as hide a copy's latency behind the tile pairs in flight. The ones tile, the zeroed block and the barriers
 are fixed tiles of the arm. The coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's levels that tensor
-memory does not hold, for a group of terms, one level's landing area, then the write stages. The launch function decides
+memory does not hold, for a group of terms, then the write stages. The launch function decides
 from the call which levels tensor memory holds and sizes the tile:
 
 1. All G terms' read levels left in shared memory stay resident. A write stage holds every level the terms in hand read
@@ -119,7 +122,6 @@ A single term always fits at two stages, so every call of the contract fits. No 
 - Tensor memory of 128 lanes and 512 columns, its loads and stores a warp's lane quarter.
 - tcgen05 single-CTA steps: integer u8 with s32 sums at K = 32 whose A operand is in shared or in tensor memory, and
   BF16 with FP32 sums at K = 16 from an operand in tensor memory; commit groups arriving on barriers.
-- The tensor core's copy from shared memory to tensor memory.
 - Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
 - Four-wide FP32 reductions from registers into global memory.
 - A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
@@ -197,8 +199,9 @@ be, each of them what the kernel rules already require: "ok lets keep them and i
 
 Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided loads".
 
-Blake (2026-12-18), on the read block's coefficients in tensor memory: "i think for simplicity its ok to start with SMEM ->
-TMEM"; on moving the levels that fit and leaving the rest in shared memory: "i approve 1".
+Blake (2026-12-18), on the read block's levels in tensor memory where they fit and in shared memory otherwise: "i approve
+1". Blake (2026-12-19), on how they reach it: "i see that the register to tmem bandwidth is much higher. if thats the case
+yeah, we should go registers to tmem by default unless there is a good reason not to".
 
 Blake (2026-12-19), on the rings' depth a parameter the launch derives from the card, not a fixed two: "ok".
 
