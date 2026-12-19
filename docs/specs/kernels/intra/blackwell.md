@@ -105,6 +105,19 @@ One allocation of 512 columns, 128 lanes, at every arm.
 | One accumulator | The arm's stored width + 8, at most 136 | The drain's load |
 | Read slices | The columns left, 8 a slice | The last Gram that reads the slice |
 
+### Registers
+
+The CTA enters at 128 registers a thread and moves them between its warpgroups, one count a warpgroup.
+
+| CTA warps | Registers a thread |
+| --- | --- |
+| 0–7 | 160 |
+| 8–11 | The arm's stored width + 16: 48, 80, 112 or 144 |
+| 12–15 | What is left of the CTA's: 144, 112, 80 or 48 |
+
+A scale thread holds a level's 32 scores in flight, the pair's 32 products, the first pair's 32 carried and the terms'
+32 sums. A drain thread holds its read token's row of sums, the stored width + 8.
+
 ### Shared memory
 
 The write stages and the values' stages are two rings of one depth, which the launch function derives from the card: as
@@ -216,6 +229,8 @@ Blake (2026-12-19), on the rings' depth a parameter the launch derives from the 
 Blake (2026-12-18), on one accumulator: "is it basically instead of double buffering tmem, which is expensive, we double
 buffer registers, whcih are less needed, and have the accumualtor only wait for us to move the data into regiseters"; on
 taking it: "yes".
+
+Blake (2026-12-19), on the registers a thread of each warpgroup: "ok".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
 
