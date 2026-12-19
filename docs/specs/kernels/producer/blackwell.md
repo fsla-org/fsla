@@ -63,8 +63,8 @@ its live blocks.
    activation can make exact zeros also gets its [mask](../../interface/masks.md#mask-bit): one ballot a digit column
    across the warp's 32 tokens is the mask word. The arm with the [lo plane](../../precision/lo-plane.md) stores each
    digit's signed residual beside it and the gains it applied.
-6. **Values.** The value columns are the head's last columns and take no solve. Their sums round once to BF16 and are
-   stored from registers, token-major.
+6. **Values.** The value columns ride in one of the head's tiles and take no solve. Their sums round once to BF16 and
+   are stored from registers, token-major.
 7. **Density.** A CTA's live counts a term and level accumulate in registers and are added to the launch's counters by
    integer reductions, a few a tile, never issued as one run. The last CTA to arrive on the join counter writes the
    [density](../../interface/density.md#rows) bytes. A level [without a mask](../../interface/masks.md#no-mask-dense)
@@ -119,9 +119,10 @@ The controls, the barriers and the tensor memory base, are a fixed tile, and so 
 run-time tile, since the hidden width, the widths, the depth and G are run time: a stage is 16 KiB a live block of hidden
 states and 128 bytes a column of weights. The launch function decides from the call:
 
-1. The tiles: the fewest runs of whole rows no wider than 256 columns, as even as the rows allow, the gains in the first
-   and the values in the last. Of the cuts this moves the fewest operand bytes a multiply-add: a block's hidden-state
-   stage is read once a tile and a weight stage once a group.
+1. The tiles: runs of whole rows no wider than 256 columns, the gains in the first and the values in any one. Of the
+   cuts it takes the fewest tiles, which moves the fewest operand bytes a multiply-add, a block's hidden-state stage
+   being read once a tile and a weight stage once a group; then the fewest rows past the threads' room; then the
+   narrowest widest tile.
 2. The ring: the most stages that fit shared memory, the same number ahead for the hidden states and the weights, and at
    least two.
 3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2.

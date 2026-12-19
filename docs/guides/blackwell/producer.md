@@ -13,13 +13,13 @@ them to the kernel as launch arguments. The kernel's layout and the launch read 
 | Decision | Rule |
 | --- | --- |
 | A head's columns | Its routing weights' columns in their order, the levels at their logical widths, then its value columns |
-| A tile | A run of whole rows in that order, at most 256 columns; the head's gain columns lead its first tile and its value columns close its last |
-| The cut | The fewest tiles; of the cuts with that count, the one whose widest tile is narrowest |
+| A tile | A run of whole rows in that order, at most 256 columns; the head's gain columns lead its first tile and its value columns close one tile |
+| The cut | The fewest tiles; of the cuts with that count, the fewest rows past the held rows; of those, the one whose widest tile is narrowest |
 | A step's N | The tile's columns rounded up to 8; the columns past the tile's are summed and never read |
 | Live blocks | Two, or one for a sequence's odd last block |
 | A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
-| Held rows | A tile's rows in order while their widths sum to at most the threads' room: 192 words, 176 where the head has more than eight gains |
+| Held rows | A tile's gain columns and then its rows in order while their widths sum to at most the threads' room: 192 words, 176 where the head has more than eight gains. The value columns are never held |
 | A share | The held rows over the tile's stages but the last, rounded up |
 | Head groups | As many heads as their weights fit half the card's L2, and at least one |
 
@@ -42,8 +42,9 @@ A lane is a token of a block. Columns are 32-bit.
 | Stages | The ring's slots: each live block's hidden-state slice, 128 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
 
 The stages tile is the one run-time tile. A slot's lines are K-major under the 128-byte swizzle: a line is one token's, or
-one column's, 64 elements of the hidden width. A tile whose columns are gains and rows, or rows and values, lands its
-weight slice as two copies, the second's lines following the first's.
+one column's, 64 elements of the hidden width. A tile whose columns are not one run of one
+weights tensor, the first tile's gains and rows or a tile's rows and values, lands its weight slice as a copy a run, each
+run's lines following the last's.
 
 ## The stage graph
 
