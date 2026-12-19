@@ -135,6 +135,6 @@ Each component's line is stated here before its code: who executes it, how often
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; two commits and one wait for a pace's release. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, twelve loads of 16 words, one wait, one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row of its share | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store |
-| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max; four sweeps of three a logit, each closed by a root and a reciprocal; four a logit to quantize; three a packed word; two a digit column for the ballot; w / 16 digit stores, four mask stores a 16 columns and a scale store |
+| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max; six sweeps of four a logit, each closed by a reciprocal; four a logit to quantize; three a packed word; two a digit column for the ballot; w / 16 digit stores, four mask stores a 16 columns and a scale store |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and a 16-byte store, a 16 channels |
 | Solver, the density | One lane a solver warp, a pace | One integer reduction |

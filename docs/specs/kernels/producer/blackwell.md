@@ -53,7 +53,7 @@ its live blocks.
 4. **Solve.** Each thread solves its tokens' rows alone: a lane is a token, so no value crosses lanes. A row's logits
    past its logical width are absent from the solve. A softmax row takes its max, an exponential a logit and their
    sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold, a fixed count its activation
-   sets, four for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
+   sets, six for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
    not settle keeps its last bound. The row's largest value is its scale.
 5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
    a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
@@ -194,8 +194,11 @@ Blake (2026-12-19), on eight solver warps for the registers a group's sums need,
 for the fewest bytes a multiply with up to two token blocks a group, and the hand-over to registers as the form, an
 accumulator at a time, a row too wide for a thread swept in place: "eight, yes and yes".
 
-Blake (2026-12-19), on four sweeps as the count, a row past it keeping its last bound, the oracle's cells holding the
+Blake (2026-12-19), on a fixed count of sweeps, a row past it keeping its last bound, the oracle's cells holding the
 count and the CPU replay a study outside the repository: "so we accpet the potential quality loss. thats fine. i think
 this is using things as they should be. oracle checks quality, thats its job, cpu sutff is deisng time scratch".
 
 Blake (2026-12-19), on eight sweeps as sparsemax's count: "1 ok".
+
+Blake (2026-12-19), on six sweeps for entmax 1.5, each a step that takes no count of the logits above the threshold, in
+place of four that do: "ok".
