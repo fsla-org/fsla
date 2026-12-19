@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "plan/carry_plan.h"
+#include "plan/intra_layout.h"
 
 namespace fsla::intra::blackwell {
 
@@ -26,6 +27,7 @@ struct Arguments {
   float* den;
   int tokens, channels, read_terms, heads, levels;
   int widths[plan::kCarryMaxLevels];
+  plan::IntraFit fit;
 };
 
 template <int Channels, int Window, int Stamp>
