@@ -40,11 +40,12 @@ terms, and within a term the levels two at a time.
    block's levels from shared memory into tensor memory, term by term and level by level, while tensor memory has free
    columns, and each copied level's shared memory is released. A level that does not fit stays in shared memory.
 2. **Score.** For a term and a pair of levels the issuer issues each level's Gram into that level's own score tile and
-   commits the two as one group. A level's steps all accumulate into its tile. Different levels never share a tile: a
-   pair's weight is the product of its levels' scores.
-3. **Merge.** The scale warps load the group's two score tiles into registers as soon as its commit lands, which frees the
-   tiles for the next group. They convert each level's score to FP32, which is exact, and multiply the two. At depth
-   three or four the two groups' products multiply in FP32, the first carried in registers. They then
+   commits each level's steps as a group of their own, so a level's scores are loaded while the next level's steps run.
+   A level's steps all accumulate into its tile. Different levels never share a tile: a pair's weight is the product of
+   its levels' scores.
+3. **Merge.** The scale warps load each level's score tile into registers as soon as its commit lands, which frees the
+   tile for the next term's level. They convert each level's score to FP32, which is exact, and multiply the pair's two. At
+   depth three or four the two pairs' products multiply in FP32, the first carried in registers. They then
    multiply by the write token's prepared factor and the read token's prepared product for the term, and clear every entry
    whose write token is later than its read token.
 4. **Sum the terms.** The G terms' scaled weights of a tile pair add in FP32 in registers. The sum rounds once to BF16 and
@@ -68,22 +69,20 @@ Both steps are single-CTA with M = 128, one lane a read token.
 
 A Gram operand in shared memory is K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
 level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected
-for the call and issues every step. A commit group is one pair of levels of one term, or one tile pair's value steps;
-where a pair's coefficients arrive in several stages, each stage's steps commit as they are issued and accumulate into the
-same score tiles.
+for the call and issues every step. A commit group is one level's steps of one term, or one tile pair's value steps.
 
 ### Hand-offs
 
-- Supply to issuer: a read level landed, a write tile's coefficients for a pair of levels, and its values, each behind a
+- Supply to issuer: a read level landed, a write stage of a tile's coefficients, and its values, each behind a
   barrier of their own. A write stage is reusable after the commit of the last group that reads it, and a copied read
   level's shared memory after its copy completes.
-- Issuer to scale warps: a Gram group's commit. The scale warps release the score tiles once they hold the scores.
+- Issuer to scale warps: a level's commit. The scale warps release its score tile once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
   last load, and the next read block's first value group waits for that release.
 
-Gram groups run a tile pair ahead of the value steps: the issuer never waits on the scale warps for work it just issued,
-and the scale warps' work for one tile pair overlaps the next pair's Grams and the previous pair's value steps.
+Grams run ahead of the value steps: the issuer never waits on the scale warps while a Gram can be issued, and the scale
+warps' work for one tile pair overlaps the following pairs' Grams and the previous pair's value steps.
 
 ### Tensor memory
 
@@ -103,15 +102,14 @@ coefficients share one run-time tile, since the widths, the depth and G are run 
 memory does not hold, for a group of terms, one level's landing area, then the write stages. The launch function decides
 from the call which levels tensor memory holds and sizes the tile:
 
-1. All G terms' read levels left in shared memory stay resident, and a write stage holds a whole pair of levels, two
-   stages in flight.
-2. Where that does not fit, a write stage holds fewer digits, down to one tensor step's 32, still two in flight. A level's
-   steps accumulate into its score tile, so the tile pair is scored whole whatever the stage holds.
-3. Where it still does not fit, the terms are taken in groups that fit. Each group visits the read block's write tiles
+1. All G terms' read levels left in shared memory stay resident. A write stage holds every level the terms in hand read
+   of the tile, so the tile is copied once for them: a pair of levels with one term in hand, which takes its pairs in
+   turn, and all the levels with several. Two stages are in flight.
+2. Where that does not fit, the terms are taken in groups that fit. Each group visits the read block's write tiles
    again and contracts its own summed weights, so the cost grows by the copies and one value group a tile pair a term
    group.
 
-A single term always fits at step 2, so every call of the contract fits. No path depends on a density or a mask.
+A single term always fits, so every call of the contract fits. No path depends on a density or a mask.
 
 ### Architecture features
 
@@ -183,14 +181,16 @@ time: "6 ok".
 Blake (2026-12-17), on the read product folded into the weight, the zeroed block, the one issuing lane, the scores loaded to
 registers at once, and the terms' weights summed before the rounding: "458 ok".
 
-Blake (2026-12-17), on a commit group a pair of levels and one tile shape at every arm: "That makes sense".
+Blake (2026-12-17), on two score tiles alive at a time and one tile shape at every arm: "That makes sense".
 
 Blake (2026-12-17), on the sixteen warps and their roles: "1 ok".
 
-Blake (2026-12-17), on fitting shared memory: "we are able to gracefully scale down the digits per tile chunk while still
-compiting whole tiles via tensor step accumulation right"; on the order (all terms resident, smaller write stages, then term
-groups): "Fitting is fine"; "it's fine to keep read resident to use smem fully. You are just applying our scaling rules. When we
-have resources we use them, when we don't we scale down and use others, here being traffic".
+Blake (2026-12-17), on fitting shared memory: "it's fine to keep read resident to use smem fully. You are just applying our
+scaling rules. When we have resources we use them, when we don't we scale down and use others, here being traffic".
+
+Blake (2026-12-18), on a level committed on its own, the Grams run ahead of the value steps, no write stage narrower than
+the tile's levels, the next read block staged while the current one computes and the last drain hidden as far as it can
+be, each of them what the kernel rules already require: "ok lets keep them and ignore the rest".
 
 Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided loads".
 
