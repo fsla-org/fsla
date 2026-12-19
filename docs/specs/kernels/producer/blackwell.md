@@ -3,6 +3,7 @@ id: kernels/producer/blackwell
 spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread.
 applies-to:
   - "fsla/ops/produce.py"
+guide: docs/guides/blackwell/producer.md
 ---
 ## What
 
