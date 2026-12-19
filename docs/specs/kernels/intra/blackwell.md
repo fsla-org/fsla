@@ -13,8 +13,9 @@ WRITE TILE is one routing tile, 64 tokens; a TILE PAIR is a read block against a
 ### Ownership
 
 A window holds W / 128 read blocks. Read block i covers write tiles 0 through 2i + 1, so its work grows with its place. A CTA
-owns one batch and write head, one window and two read blocks, k and W / 128 - 1 - k: every CTA of a window has the same
-W / 64 + 2 tile pairs (18 at W = 1,024, four CTAs a window). It owns every term of its head and the whole value width. A short
+owns one batch and write head, one window and two read blocks, k and W / 128 - 1 - k. W is a multiple of 256, so the read
+blocks pair up: a window has W / 256 CTAs and each has the same W / 64 + 2 tile pairs, whatever W the arm is compiled for.
+It owns every term of its head and the whole value width. A short
 last window runs only the read blocks that hold a token, and a CTA with none exits. No CTA waits on another. CTAs join only
 through their reductions into the planes.
 
