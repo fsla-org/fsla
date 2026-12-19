@@ -1,0 +1,137 @@
+# Blackwell intra layout and scheduling
+
+The stage graph of the [Blackwell intra](../../specs/kernels/intra/blackwell.md): what each role does in its steady state, what
+it waits on, what is in flight ahead of use and the registers that holds. The spec names the units used here: a read block, a
+write tile, a tile pair, a read slice and a group of terms in hand. A tile pair is the steady-state window of every role.
+
+## Launch decisions
+
+The launch function decides these from the call's aligned widths, its G and the arm's stored width, and hands them to the
+kernel as launch arguments. The kernel's layout and the launch read the same function.
+
+| Decision | Rule |
+| --- | --- |
+| Slices a term | The sum over the levels of width / 32, a 16-digit level one |
+| Room | The read slices tensor memory holds at the arm ([tensor memory](#tensor-memory)) |
+| Terms in hand | Of every group size from 1 to G, the one that moves the fewest bytes a tile pair, the larger on a tie |
+| Slices through the swap slots | None where a group's slices fit the room, otherwise what it needs past the room less two |
+| Bytes a tile pair, for a group size | Groups × (the write tile's coefficients + its values and factors + 4,096 a swapped slice) |
+| A write stage | 64 bytes a digit of the levels it holds: every level with several terms in hand, a pair of levels with one |
+| Ring depth | The card's depth, and shallower, down to two, while the two rings do not fit shared memory |
+
+A group runs every write tile of the read block before the next group starts. With one term in hand a tile pair takes one
+write stage a pair of levels, so a depth-four call takes two.
+
+## Tensor memory
+
+A lane is a read token of the read block in hand. Columns are 32-bit.
+
+| Tenant | First column | Columns | A lane's words |
+| --- | ---: | ---: | --- |
+| Score tile 0, 1 | 0, 64 | 64 each | Column c is the level's exact sum against write token c |
+| Weight set 0, 1 | 128, 160 | 32 each | Eight columns a value step: 16 write tokens as BF16 pairs |
+| Accumulator | 192 | Stored width + 8 | A channel a column, then the mass and seven unused columns |
+| Read slices | 200 + stored width | 8 each | The lane's 32 digits of one level of one term, in order |
+
+The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128. Where a group passes slices through the swap
+slots, the slots are the last two slices' columns.
+
+## Shared memory
+
+| Tile | Holds | Written |
+| --- | --- | --- |
+| Controls | Every barrier below and the tensor memory base | At entry |
+| Zeros | One 16-digit block of a write tile, 1,024 bytes of zero | At entry |
+| Ones | The mass columns' BF16 ones for a value step | At entry |
+| Stages | The two rings: the ring depth times a write stage and a values stage | By the supply lanes' copies |
+
+The stages tile is the one run-time tile. A write stage holds a write tile's levels as the bundle stores them: 16-digit
+blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart, and
+a 16-digit level's step takes the zeros tile as its second half. A values stage holds the write tile's 64 token lines of
+each 64-channel slice, 128 bytes a line under the 128-byte swizzle, and its 64 write factors.
+
+## The stage graph
+
+Each row is a level of work. Nothing waits on work its own role just issued.
+
+| Work | Role | Waits on | In flight ahead of use | Its completion hands off |
+| --- | --- | --- | --- | --- |
+| A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
+| A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The stage full, on the copies' bytes |
+| A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores, and a group's first batch during the group before | The slices stored |
+| A swapped slice | Drain warps | Its slot's release | Its loads a tile pair ahead; one slot filled while the other is stepped | The slot stored |
+| A level's Gram steps | Issuer | Its write stage full, its score tile released, its slices stored | A tile pair ahead of the value group | The level's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
+| A level's score load | Scale warps | The level's commit | In flight while the level before it is converted and multiplied | The score tile's release, once the load has landed |
+| Merge, sum and round | Scale warps | The values stage full, for the write factors | None: register arithmetic | Nothing |
+| The weights' store | Scale warps | The weight set's release | None | The weights stored |
+| A tile pair's value steps | Issuer | The weights stored, the values stage full; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
+| The accumulator's load | Drain warps | The read block's last value commit | Every load of a thread's row, then one wait | The accumulator's release |
+| The reductions | Drain warps | Nothing | Paced: a few a tile pair of the next read block; the CTA's last block in one run, the scale warps sharing it | Nothing |
+
+### The issuer's order
+
+For tile pair j of a group the issuer issues the Grams of pair j + 1, every term in hand level by level, and then the value
+steps of pair j. The order runs on across a group's end and a read block's end: the next group's or block's first Grams
+precede the last value steps of the one before. A level's first step overwrites its score tile and the rest accumulate; a
+read block's first value step overwrites the accumulator. Levels alternate between the two score tiles and tile pairs
+between the two weight sets.
+
+### A scale warp's order
+
+Two warps share a lane quarter, each with 32 of the score tile's 64 columns. For each term in hand and each level: wait
+for the level's commit, issue the load of its 32 words a thread, convert and multiply the level before it while that load is
+in flight, wait for the load and release the score tile. After a term's last level: multiply by the thread's read factor
+for the term and add into the terms' sum. After the last term in hand: multiply by the write factors, clear the entries
+past the diagonal, round to BF16 pairs, wait for the weight set's release, store and arrive.
+
+### A drain warp's order
+
+At a group's start: load a batch of slices from global memory, 16 bytes a lane a block, store the batch before it, and arrive
+once the last store has landed. During the group, with swapped slices: for each tile pair and slot, wait for the slot's
+release, store the slice whose loads were issued a tile pair before, arrive, and issue the next. Between those, a few of
+the previous read block's reductions. At a read block's end: load the thread's row, wait once, release the accumulator.
+
+### A supply lane's order
+
+One elected lane a warp. For each stage in turn: wait for its release, state the bytes its barrier expects, issue its
+copies. A write stage is one bulk copy a level; a values stage is one tensor-map copy a 64-channel slice and one bulk copy
+of the factors.
+
+## Hand-offs
+
+Every barrier is a transaction barrier in the controls tile. A waiter counts its own uses of a barrier to know the phase it
+waits for. Each asynchronous write has both edges: the release is its issue edge, the full or stored barrier its completion.
+
+| Barrier | Completes on | Waited on by |
+| --- | --- | --- |
+| A write stage full, a ring's depth of them | The lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
+| A write stage released | The commit after the last Gram step that reads it | Supply lane, warp 13 |
+| A values stage full | The lane's arrival and its copies' bytes | The issuer, before the value steps; the scale warps, before the write factors |
+| A values stage released | The value group's commit | Supply lane, warp 14 |
+| A score tile ready, two | The level's commit | The eight scale warps |
+| A score tile released | Eight arrivals, a scale warp each after its load has landed | The issuer, before the first step into the tile |
+| A weight set stored, two | Eight arrivals, a scale warp each after its store has landed | The issuer, before the value steps |
+| A weight set released | The value group's commit | The scale warps, before their store |
+| The slices stored | Four arrivals, a drain warp each | The issuer, before the group's first Gram |
+| The slices released | The commit after the group's last Gram step | The drain warps, before their stores |
+| A swap slot stored, released, two | As the slices', a tile pair at a time | As the slices' |
+| The accumulator handed over | The commit after a read block's last value step | The drain warps |
+| The accumulator released | Four arrivals, a drain warp each after its loads have landed | The issuer, before the next read block's first value step |
+
+A tile pair's commits are one a level a term in hand, one a write stage and two a value group; a slot adds one a tile pair,
+a group one and a read block one.
+
+## Registers
+
+The [spec](../../specs/kernels/intra/blackwell.md#registers) fixes each warpgroup's count.
+
+| Role | Phase | Live registers a thread |
+| --- | --- | --- |
+| Scale | A level's load in flight | 32 loading, 32 products, 32 carried at depth three and four, 32 sums, the factors of the terms in hand |
+| Scale | Rounding and store | 32 sums becoming 16 packed words |
+| Drain | Bringing slices | Eight words a slice in flight, a batch of slices as the count allows |
+| Drain | Draining | The row: stored width + 8 |
+| Issuer | Every phase | The step's two descriptors and addresses; its facts of the call packed |
+| Supply | Every phase | A copy's source and destination |
+
+The write factors are read from shared memory where they are multiplied, four at a time, and are not held.

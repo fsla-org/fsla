@@ -4,6 +4,7 @@ spec: One Blackwell CTA owns two read blocks of a window, scores each tile pair'
 applies-to:
   - "fsla/ops/intra.py"
   - "csrc/fsla/src/intra/blackwell/**"
+guide: docs/guides/blackwell/intra.md
 ---
 ## What
 
