@@ -15,7 +15,9 @@ SASS; a new toolkit or architecture re-reads it from its own build (`bazel build
    operations and costs run time), no clock trick; `asm volatile` orders nothing below ptxas.
 3. LOADS FIRST, ALL OF THEM, THEN THE ARITHMETIC ON THEM. The canonical hand schedule spaces the loads and pushes the
    stores down (Gray's SGEMM); a good attention kernel keeps about eight instructions between an `ldmatrix` and its
-   consumer, a bad one one or two, the cause being register pressure.
+   consumer, a bad one one or two, the cause being register pressure. Eight is that kernel's distance, no standard: the
+   distance a kernel needs is the load's latency with the whole kernel's traffic running over the warp's issue interval
+   (the pipelining guide, the steady state).
 4. REGISTERS ARE THE PIPELINING BUDGET. Allocation is in eights a thread against a scheduler's register partition, so
    the warps a scheduler a count buys is arithmetic; a component states its live-register cost.
 5. CONTROL BITS ARE THE COMPILER'S. ptxas schedules the interleave itself; nothing below ptxas is patched unless a
