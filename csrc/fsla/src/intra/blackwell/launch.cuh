@@ -8,29 +8,25 @@
 
 #include <cstdint>
 
-#include "plan/carry_plan.h"
 #include "plan/intra_layout.h"
 
 namespace fsla::intra::blackwell {
 
-//: A side's rows a level: tile-major u8, a 16-digit block 64 token lines of 16 bytes.
-struct Rows {
-  const std::uint8_t* digits[plan::kCarryMaxLevels];
-};
-
+//: A level's rows are tile-major u8; a read plane is a head's term. The launch fills `fit`.
 struct Arguments {
-  Rows write, read[plan::kMaxReadTerms];
+  const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
+  const std::uint8_t* read[plan::IntraLayout::kMaxLevels];
   const float* write_factor;
   const float* read_factor;
   const __nv_bfloat16* values;
   float* num;
   float* den;
   int tokens, channels, read_terms, heads, levels;
-  int widths[plan::kCarryMaxLevels];
+  int widths[plan::IntraLayout::kMaxLevels];
   plan::IntraFit fit;
 };
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t heads, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, std::int64_t planes, bool dependent, cudaStream_t stream);
 
 }  // namespace fsla::intra::blackwell

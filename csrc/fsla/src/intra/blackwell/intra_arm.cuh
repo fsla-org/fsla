@@ -80,30 +80,34 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
 }
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t heads, cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, std::int64_t planes, bool dependent,
+                   cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
-  using Tiles = typename Storage<Bt, Channels>::Tiles;
+  using S = Storage<Bt, Channels>;
+  using Tiles = typename S::Tiles;
+  Arguments call = args;
+  call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, S::kRingBytes);
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Window, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Tiles::kBytes));
   if (status != cudaSuccess) return status;
   cudaLaunchAttribute attribute{};
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
-  attribute.val.programmaticStreamSerializationAllowed = 1;
+  attribute.val.programmaticStreamSerializationAllowed = dependent;
   cudaLaunchConfig_t config{};
   //: a CTA a pair of read blocks, a window and a batch and write head
   config.gridDim = dim3(Window / (2 * Layout::kReadBlock), 1 + (args.tokens - 1) / Window,
-                        static_cast<unsigned>(heads));
+                        static_cast<unsigned>(planes));
   config.blockDim = dim3(kThreads);
   config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
-  return cudaLaunchKernelEx(&config, kernel, args);
+  return cudaLaunchKernelEx(&config, kernel, call);
 }
 
 }  // namespace fsla::intra::blackwell
 
 #define FSLA_INTRA_ARM_DEFINE(Index, Channels, Window, Stamp)                   \
   template cudaError_t fsla::intra::blackwell::launch<Channels, Window, Stamp>( \
-      const fsla::intra::blackwell::Arguments&, std::int64_t, cudaStream_t);
+      const fsla::intra::blackwell::Arguments&, std::int64_t, bool, cudaStream_t);

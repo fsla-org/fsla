@@ -1,11 +1,17 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// The compiled intra arms and the descriptor that selects one (docs/specs/kernels/intra/blackwell.md).
+// The intra's entry: its operands checked, its arm selected and launched (docs/specs/kernels/intra/blackwell.md).
 #include "intra/api.cuh"
 
+#include <algorithm>
+
+#include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
+#include "common/select.cuh"
 #include "intra/blackwell/launch.cuh"
 #include "intra_selection.inc"
+#include "plan/environment.h"
+#include "plan/prefill/contract.h"
 #include "plan/prefill_arms.h"
 
 namespace fsla::intra {
@@ -14,12 +20,85 @@ FSLA_DEFINE_ARM_SET(IntraArmSet, INTRA);
 
 std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 
-void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t heads,
-              cudaStream_t stream) {
+void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t planes,
+              bool dependent, cudaStream_t stream) {
   arm_switch<IntraArmSet>({arm.channels, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(args, heads, stream);
+    const auto status = blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(
+        args, planes, dependent, stream);
+    STD_TORCH_CHECK(status == cudaSuccess, "intra launch failed: ", cudaGetErrorString(status));
   });
+}
+
+namespace {
+
+using I64 = std::int64_t;
+using Layout = plan::IntraLayout;
+
+void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+  check_operand(tensor, dtype, device, name);
+  const auto dims = tensor.sizes();
+  STD_TORCH_CHECK(
+      dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
+      name, " needs ", shape(expected), ", got ", shape(dims));
+  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignof(uint4) == 0,
+                  name, " requires a 16-byte aligned base");
+}
+
+}  // namespace
+
+void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> write,
+         Tensor write_factor, Tensor read_factor, Tensor values, std::vector<I64> descriptor,
+         bool dependent) {
+  check_arch_table();
+  STD_TORCH_CHECK(values.is_cuda(), "intra values must be CUDA");
+  const auto device = values.get_device_index();
+  const DeviceGuard guard(device);
+  const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "intra");
+  const auto call = plan::intra_call(facts);
+  const int levels = call.levels;
+  STD_TORCH_CHECK(levels && read.size() == levels && write.size() == levels,
+                  "intra needs read and write digits for each level");
+  STD_TORCH_CHECK(call.tokens > 0 && call.tokens % Layout::kWriteTile == 0,
+                  "intra takes whole 64-token row tiles");
+  const auto dims = values.sizes();
+  STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[2] > 0 && call.batch_terms % dims[0] == 0,
+                  "intra values need [batch, tokens, write heads, d_v]");
+  const auto batch = dims[0], heads = dims[2], term_planes = call.batch_terms / batch;
+  STD_TORCH_CHECK(term_planes % heads == 0 && term_planes >= heads,
+                  "intra needs a whole number of read terms per head");
+
+  blackwell::Arguments args{};
+  args.tokens = call.tokens;
+  args.channels = call.channels;
+  args.read_terms = static_cast<int>(term_planes / heads);
+  args.heads = static_cast<int>(heads);
+  args.levels = levels;
+  operand(values, device, Dtype::BFloat16, {batch, call.tokens, heads, call.channels},
+          "intra values");
+  operand(write_factor, device, Dtype::Float, {batch, heads, call.tokens}, "intra writer factor");
+  operand(read_factor, device, Dtype::Float, {batch, term_planes, call.tokens},
+          "intra term factor");
+  operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "intra num");
+  operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "intra den");
+  args.values = static_cast<const __nv_bfloat16*>(values.const_data_ptr());
+  args.write_factor = write_factor.const_data_ptr<float>();
+  args.read_factor = read_factor.const_data_ptr<float>();
+  args.num = num.mutable_data_ptr<float>();
+  args.den = den.mutable_data_ptr<float>();
+  const int tiles = call.tokens / Layout::kWriteTile;
+  for (int i = 0; i < levels; ++i) {
+    const int blocks = call.widths[i] / Layout::kBlockDigits;
+    args.widths[i] = call.widths[i];
+    operand(read[i], device, Dtype::Byte,
+            {batch, term_planes, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits},
+            "intra read");
+    operand(write[i], device, Dtype::Byte,
+            {batch, heads, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits}, "intra write");
+    args.read[i] = read[i].const_data_ptr<std::uint8_t>();
+    args.write[i] = write[i].const_data_ptr<std::uint8_t>();
+  }
+  dispatch(call.arm, args, batch * heads, dependent, current_stream(device));
 }
 
 }  // namespace fsla::intra

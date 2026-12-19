@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "plan/carry_layout.h"
+#include "plan/intra_layout.h"
 #include "plan/prefill/facts.h"
 #include "plan/rules.h"
 
@@ -144,5 +145,28 @@ constexpr IntraReach intra_reach(const prefill::Facts& d) {
 }
 
 constexpr IntraArm intra_arm(const prefill::Facts& d) { return intra_reach(d).one(); }
+
+//: A point descriptor's intra call: its arm, the caller's value width, its tokens, its read term planes and
+//: its levels' aligned widths in the bundle's order.
+struct IntraCall {
+  IntraArm arm;
+  int channels, tokens, batch_terms, levels;
+  int widths[IntraLayout::kMaxLevels];
+};
+
+constexpr IntraCall intra_call(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  const Interval bits[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
+                           R::width_bits_4(d)};
+  IntraCall call{intra_arm(d),
+                 static_cast<int>(R::d_v(d).lo),
+                 static_cast<int>(R::tokens(d).lo),
+                 static_cast<int>(R::batch_terms(d).lo),
+                 0,
+                 {}};
+  for (const auto& level : bits)
+    if (level.lo) call.widths[call.levels++] = 1 << level.lo;
+  return call;
+}
 
 }  // namespace fsla::plan
