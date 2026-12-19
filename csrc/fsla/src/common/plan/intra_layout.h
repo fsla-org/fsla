@@ -54,6 +54,12 @@ struct IntraLayout {
   static constexpr int kCoreLines = 8;
   //: FIXED by the controls tile: the tile pairs a ring's barriers are declared for
   static constexpr int kMaxDepth = 8;
+  //: FIXED by the family spec: the tile pairs a ring holds at least
+  static constexpr int kLeastDepth = 2;
+  //: FIXED by the prefill descriptor schema: a call's levels
+  static constexpr int kMaxLevels = 4;
+  //: FIXED by the prefill descriptor schema: a level's digits
+  static constexpr int kMaxWidth = 256;
 
   FSLA_INTRA_LAYOUT_FN constexpr int score(int tile) const { return tile * kWriteTile; }
 
@@ -84,6 +90,11 @@ struct IntraLayout {
 
   FSLA_INTRA_LAYOUT_FN constexpr int values_copied() const {
     return ones() + kWriteTile * static_cast<int>(sizeof(float));
+  }
+
+  //: No call's tile pair takes more of the rings than every level at its widest and a values stage.
+  FSLA_INTRA_LAYOUT_FN constexpr int pair_bound() const {
+    return kWriteTile * kMaxLevels * kMaxWidth + values_stage();
   }
 
   //: The split into groups that moves the fewest bytes a tile pair, the larger group on a tie.

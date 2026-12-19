@@ -7,49 +7,76 @@
 
 #include <cstdint>
 
-#include "common/atoms/warp.cuh"
+#include "common/atoms/copy.cuh"
+#include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
 #include "intra/blackwell/launch.cuh"
+#include "intra/blackwell/storage.cuh"
 #include "plan/prefill_arms.h"
 
 namespace fsla::intra::blackwell {
 
-//: FIXED by the bundle: a routing tile is 64 tokens.
-inline constexpr int kWriteTile = 64;
-inline constexpr int kReadBlock = 2 * kWriteTile;
-inline constexpr int kLaneQuarters = kReadBlock / ops::kBallotLanes;
-inline constexpr int kScaleWarps = 2 * kLaneQuarters;
-inline constexpr int kDrainWarps = kLaneQuarters;
-inline constexpr int kIssuer = kScaleWarps + kDrainWarps;
-//: FIXED by the family spec's roles: a lane for the write stages and a lane for the values' stages.
-inline constexpr int kSupplyLanes = 2;
-//: FIXED by the family spec's roles: four warpgroups, the last warp with no role.
-inline constexpr int kWarps = 16;
-inline constexpr int kThreads = kWarps * ops::kBallotLanes;
+//: FIXED by the BF16 encoding of one, a pair a word
+inline constexpr std::uint32_t kOnes = 0x3F803F80u;
 
 template <int kCc, int Channels, int Window, int Stamp>
 __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     const __grid_constant__ Arguments args) {
-  static_assert(Window % (2 * kReadBlock) == 0);
+  using Bt = arch::BuildTag<arch::Build{kCc}>;
+  using S = Storage<Bt, Channels>;
+  using Tiles = typename S::Tiles;
+  static_assert(Window % (2 * Layout::kReadBlock) == 0);
   static_assert(Channels % plan::kIntraWidths[0] == 0 && Channels >= plan::kIntraWidths[0]
                 && Channels <= plan::kIntraWidths[3]);
+  static_assert(Layout::kSliceBytes == kThreads * S::kLineBytes);
+
   //: @region entry
   const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
-  (void)args;
-  (void)warp;
+  auto& edges = *Tiles::template get<Controls>();
+  if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
+  init_handoffs(edges, thread);
+  const unsigned line = thread * S::kLineBytes;
+  if (thread < Layout::kWriteTile)
+    ops::store_shared_vec16(ops::smem_addr(Tiles::template get<Zeros>()) + line, uint4{});
+#pragma unroll 1
+  for (int stage = 0; stage < args.fit.depth; ++stage)
+    ops::store_shared_vec16(S::values(stage) + S::kLayout.ones() + line,
+                            uint4{kOnes, kOnes, kOnes, kOnes});
+  ops::async_fence();
+  ops::rendezvous();
+
+  if (warp < kScaleWarps) {
+    //: @region scale
+    take_registers<kScaleRegisters>();
+  } else if (warp < kIssuer) {
+    //: @region drain
+    take_registers<kDrainRegisters<Channels>>();
+  } else {
+    //: @region issue
+    take_registers<kIssueRegisters<Channels>>();
+  }
+
+  //: @region exit
+  ops::rendezvous();
+  if (warp == kIssuer) ops::release_tensor<Layout::kColumns>(edges.tensor_base);
 }
 
 template <int Channels, int Window, int Stamp>
 cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stream) {
+  using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
+  using Tiles = typename Storage<Bt, Channels>::Tiles;
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Window, Stamp>;
+  const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                           static_cast<int>(Tiles::kBytes));
+  if (status != cudaSuccess) return status;
   cudaLaunchAttribute attribute{};
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
   attribute.val.programmaticStreamSerializationAllowed = 1;
   cudaLaunchConfig_t config{};
   config.gridDim = dim3(static_cast<unsigned>(blocks));
   config.blockDim = dim3(kThreads);
-  config.dynamicSmemBytes = 0;
+  config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
@@ -58,6 +85,6 @@ cudaError_t launch(const Arguments& args, std::int64_t blocks, cudaStream_t stre
 
 }  // namespace fsla::intra::blackwell
 
-#define FSLA_INTRA_ARM_DEFINE(Index, Channels, Window, Stamp)                     \
-  template cudaError_t fsla::intra::blackwell::launch<Channels, Window, Stamp>(   \
+#define FSLA_INTRA_ARM_DEFINE(Index, Channels, Window, Stamp)                   \
+  template cudaError_t fsla::intra::blackwell::launch<Channels, Window, Stamp>( \
       const fsla::intra::blackwell::Arguments&, std::int64_t, cudaStream_t);

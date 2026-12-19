@@ -2,7 +2,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:checks.bzl", "kernel_checks")
+load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:measurements.bzl", "kernel_obligations")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
@@ -113,11 +113,13 @@ kernel_oracle(
     pair = "csrc.fsla.src.intra.tests.oracle_pair:intra",
 )
 
-#: The compiled arms against what they may keep: nothing, the skeleton holds no allowance.
+#: The compiled arms against what they may keep.
 kernel_checks(
     name = "check",
     kernel = "intra",
-    allow = [],
+    allow = [
+        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+    ],
     sources = [":sources", "//csrc/fsla/src/intra/blackwell:sources"],
     units = [":units"],
 )
