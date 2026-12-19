@@ -30,7 +30,7 @@ through their reductions into the planes.
 
 ### The nest
 
-A CTA runs its read blocks in turn. Within a read block it visits the write tiles in order, within a tile pair the head's G
+A CTA runs its read blocks in turn, the one with fewer tile pairs first. Within a read block it visits the write tiles in order, within a tile pair the head's G
 terms, and within a term the levels two at a time.
 
 1. **Stage.** Tensor memory holds as many of the read block's levels as it has columns for, term by term and level by
@@ -57,8 +57,10 @@ terms, and within a term the levels two at a time.
 6. **Drain.** After the read block's last tile pair the drain warps, one a lane quarter, load its sums to registers,
    which frees the accumulator for the CTA's other read block: the registers are the second buffer. They then reduce
    the sums into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's row
-   and a read block's masses are each contiguous. The CTA's other read block computes meanwhile, so the first drain is
-   hidden behind it. The last drain is the CTA's tail, and the scale warps, idle by then, join it.
+   and a read block's masses are each contiguous. The first block's reductions are spaced across the second block's
+   tile pairs, a few at each, never issued as one run: a run of reductions fills the memory queue and holds the
+   instructions behind it. The last drain is the CTA's tail, with nothing behind it to hold, and the scale warps, idle
+   by then, join it.
 
 ### Tensor steps
 
@@ -210,3 +212,6 @@ buffer registers, whcih are less needed, and have the accumualtor only wait for 
 taking it: "yes".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
+
+Blake (2026-12-19), on the reductions: "we should be careful about reductions, its important to space them out to avoid MIO
+front of line blocking".
