@@ -3,6 +3,7 @@ id: kernels/intra/blackwell
 spec: One Blackwell CTA owns two read blocks of a window, scores each tile pair's levels with integer tcgen05 Grams, merges them in registers and contracts the summed weights against the values with tcgen05.
 applies-to:
   - "fsla/ops/intra.py"
+  - "csrc/fsla/src/intra/blackwell/**"
 ---
 ## What
 
