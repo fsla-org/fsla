@@ -66,6 +66,23 @@ struct Scale {
     }
   }
 
+  //: At a stored width that fills half a slice the mass columns lie in the last slice's own lines, where the
+  //: copy landed zeros: a lane a token line writes their ones, at the swizzled place of the line's fifth chunk.
+  __device__ __forceinline__ void mass(ops::SmemAddr stage) const {
+    if constexpr (Channels % Layout::kSliceChannels != 0) {
+      constexpr unsigned kOne = 0x3F803F80u;
+      constexpr unsigned kChunk = Channels % Layout::kSliceChannels / Layout::kMass;
+      const unsigned line = (quarter % 2) * ops::kBallotLanes + lane;
+      const ops::SmemAddr last =
+          stage + (Layout{Channels}.value_slices() - 1) * Layout::kSliceBytes;
+      const unsigned chunk = kChunk ^ (line % Layout::kCoreLines);
+      if (half == 0 && quarter < 2)
+        ops::store_shared_vec16(last + line * Layout::kLineBytes + chunk * S::kLineBytes,
+                                uint4{kOne, kOne, kOne, kOne});
+      ops::async_fence();
+    }
+  }
+
   __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
     const int plane = (walk.batch * args.heads + walk.head) * args.read_terms;
@@ -94,6 +111,7 @@ struct Scale {
 
       //: the write factors ride the values stage
       Turn{values.lap}.wait(ready(edges, Handoffs::kValues + values.index));
+      mass(S::values(values.index));
       const ops::SmemAddr factors =
           S::values(values.index) + Layout{Channels}.factors() + half * kHalf * sizeof(float);
       values.advance(fit.depth);

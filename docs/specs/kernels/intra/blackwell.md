@@ -63,10 +63,11 @@ tile pair the group's terms, and within a term the levels two at a time.
 6. **Drain.** After the read block's last tile pair of its last group the drain warps, one a lane quarter, load its sums to registers,
    which frees the accumulator for the CTA's other read block: the registers are the second buffer. They then reduce
    the sums into the planes four FP32 words an instruction a thread. The planes are head-major, so a read token's row
-   and a read block's masses are each contiguous. The first block's reductions are spaced across the second block's
-   tile pairs, a few at each, never issued as one run: a run of reductions fills the memory queue and holds the
-   instructions behind it. The last drain is the CTA's tail, with nothing behind it to hold, and the scale warps, idle
-   by then, join it.
+   and a read block's masses are each contiguous. Where the later block brings no slice after its first tile pair, one
+   group and no swapped slice, the first block's reductions are spaced across the later block's tile pairs, one a warp
+   a tile pair, never issued as one run: a run of reductions fills the memory queue and holds the instructions behind
+   it. Otherwise the row is reduced at once, since a held row and a slice in flight do not fit a drain thread. The last
+   drain is the CTA's tail, with nothing behind it to hold; the drain warps issue it alone, the L2 setting its pace.
 
 ### Tensor steps
 
@@ -89,6 +90,7 @@ for the call and issues every step. A commit group is one level's steps of one t
   issuer: the slices stored.
 - Issuer to scale warps: a level's commit. The scale warps release its score tile once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
+- Issuer to drain warps: a tick a tile pair, which the drain warps acknowledge and the spaced reductions ride.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
   last load, and the next read block's first value group waits for that release.
 
@@ -123,7 +125,8 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 
 The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
 pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
-once, at entry. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths, the depth
+once, at entry. At a stored width that fills half a slice the mass columns lie in the last slice's own token lines, where
+the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths, the depth
 and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory. The launch function decides from the call:
 
 1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
@@ -233,7 +236,10 @@ Blake (2026-12-18), on one accumulator: "is it basically instead of double buffe
 buffer registers, whcih are less needed, and have the accumualtor only wait for us to move the data into regiseters"; on
 taking it: "yes".
 
-Blake (2026-12-19), on the registers a thread of each warpgroup: "ok".
+Blake (2026-12-19), on the registers a thread of each warpgroup: "ok"; then, on a drain thread at the stored width
+plus 32 since the compiled arms spilled below it, the reductions spaced only where the later block brings no further
+slice, the scale warps not joining the last drain since four drain warps reach what twelve do, and the term's read
+factor loaded a term a tile pair: "our 4 decisions look ok".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
 

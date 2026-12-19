@@ -47,8 +47,11 @@ The stages tile is the one run-time tile. A write stage holds a write tile's lev
 blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart, and
 a 16-digit level's step takes the zeroed block as its second half, which is why it lies past every write stage. A values stage holds the write tile's 64 token lines of
 each 64-channel slice, 128 bytes a line under the 128-byte swizzle, then 64 lines of BF16 ones, then its 64 write factors.
-A value step reads its columns in blocks of 64, each one slice's distance past the last, so its mass columns are the ones
-one slice past its last slice of values.
+A value step reads its columns in blocks of 64, each one slice's distance past the last, so at stored widths 64 and 128
+its mass columns are the ones one slice past its last slice of values. At 32 and 96 the mass columns are columns 32 to 39
+of the last slice itself: the fifth 16-byte chunk of each token line, at its swizzled place (chunk 4 exclusive-or the
+line's low three bits). The copy lands zeros there, so two scale warps, a lane a line, store ones once the stage is full
+and fence them before the weights are handed over.
 
 ## The stage graph
 
