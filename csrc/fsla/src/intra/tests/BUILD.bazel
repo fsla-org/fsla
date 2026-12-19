@@ -3,7 +3,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "device_test")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -93,6 +93,19 @@ device_test(
         "//tests:descriptors.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
+    ],
+)
+
+cpu_test(
+    name = "test_intra_refusals",
+    data = [
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:init",
+        "//fsla/ops:intra",
+        "//fsla/ops:window",
+        "//fsla:init",
+        "//tests:conftest.py",
     ],
 )
 
