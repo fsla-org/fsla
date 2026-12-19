@@ -103,6 +103,25 @@ made to issue; warps are added for work that is independent at the algorithm's l
 when its one warp issues. The record: the supply at the design cell issued a quarter of its samples with no memory queue
 ever full, and the cause was in its chains.
 
+## <a id="a-role-a-chain"></a>A role is one chain of irregular work
+
+A kernel's warps are divided by its chains of irregular work ([`rules/kernels/roles.md`](../rules/kernels/roles.md)).
+Work is IRREGULAR where the next step waits on data read in the same pass: a trip count that is a list's length, an
+address that is a loaded index, a branch on whether a packet has arrived. It is REGULAR where the count, the order and
+the addresses are fixed before the loop starts: a counted run of loads, conversions and stores. To place a piece of work:
+
+- An irregular chain that shares no data with another is a role, on warps of its own. Two such chains on one warp wait
+  behind each other's loads, and no static order of their instructions removes that.
+- The regular work of a chain goes between that chain's dependent steps, in the same warp: the loads of the item after,
+  the stores of the item before, the address arithmetic. This is the interleaving the sections above describe, and it is
+  deterministic because nothing in it waits on the chain's data.
+- Regular work whose count does not follow the chain's trips is not woven into it: a fixed number of stores inside a
+  loop the tokens size waits when the loop is short and slips when it is long.
+
+More warps on one chain are still the last resort ([above](#one-warp-first)): a chain that issues badly is fixed by
+instruction. The decide and burst tiers (Decide coarsely, burst statically, below) are the same division inside one
+phase, the decision the irregular part and the burst the regular one.
+
 ## <a id="a-loop-a-level"></a>A step's graph is run a loop a level
 
 Blake (2026-12-08): "its about how to generically execute a DAG. if the 'loop step' has parts that depend on each other, they
