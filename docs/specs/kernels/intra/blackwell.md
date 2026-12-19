@@ -22,12 +22,13 @@ through their reductions into the planes.
 
 ### Roles
 
-| CTA warps | Owned work |
-| --- | --- |
-| 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. |
-| 8–11 | Four drain warps, one a lane quarter, bring the read slices into tensor memory, and load a finished read block's sums out of it and reduce them into the planes. |
-| 12 | One issuing lane orders every tensor step and tensor-memory copy of the CTA and commits each group. |
-| 13–15 | Supply lanes copy into shared memory each write tile's coefficients, a lane, and its values with its write factors, a lane. |
+| CTA warps | Owned work | Why warps of its own |
+| --- | --- | --- |
+| 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. | A hardware constraint: a warp reaches only its own lane quarter of tensor memory, and a level's scores for a write tile exceed one thread's registers. |
+| 8–11 | Four drain warps, one a lane quarter, bring the read slices into tensor memory, and load a finished read block's sums out of it and reduce them into the planes. | An independent chain: loads from global memory and reductions the L2 serves, once a read block. And the compiler's: the scale warps' loop is at its registers. |
+| 12 | One issuing lane orders every tensor step of the CTA and commits each group. | A hardware constraint: one thread issues the tensor steps, back to back only where its warp issues nothing else. |
+| 13–14 | Two supply lanes copy into shared memory each write tile's coefficients, a lane, and its values with its write factors, a lane. | An independent chain each: a stage's release follows no other role's waits. |
+| 15 | No role. | |
 
 ### The nest
 
