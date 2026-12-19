@@ -115,8 +115,10 @@ the addresses are fixed before the loop starts: a counted run of loads, conversi
 - The regular work of a chain goes between that chain's dependent steps, in the same warp: the loads of the item after,
   the stores of the item before, the address arithmetic. This is the interleaving the sections above describe, and it is
   deterministic because nothing in it waits on the chain's data.
-- Regular work whose count does not follow the chain's trips is not woven into it: a fixed number of stores inside a
-  loop the tokens size waits when the loop is short and slips when it is long.
+- Regular work is no reason for a role. It rides in a chain that reaches its data, a fixed share of it between that
+  chain's steps, and what is left runs in a counted loop while the chain has nothing ready. Where its pace is set
+  outside the warp (a store another CTA takes, a global reduction), it is issued no faster than that pace, so the warp
+  never waits on it with the chain's work ready.
 
 More warps on one chain are still the last resort ([above](#one-warp-first)): a chain that issues badly is fixed by
 instruction. The decide and burst tiers (Decide coarsely, burst statically, below) are the same division inside one
