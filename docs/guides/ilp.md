@@ -103,22 +103,33 @@ made to issue; warps are added for work that is independent at the algorithm's l
 when its one warp issues. The record: the supply at the design cell issued a quarter of its samples with no memory queue
 ever full, and the cause was in its chains.
 
-## <a id="a-role-a-chain"></a>A role is one chain of irregular work
+## <a id="a-role-a-chain"></a>A role needs a reason
 
-A kernel's warps are divided by its chains of irregular work ([`rules/kernels/roles.md`](../rules/kernels/roles.md)).
-Work is IRREGULAR where the next step waits on data read in the same pass: a trip count that is a list's length, an
-address that is a loaded index, a branch on whether a packet has arrived. It is REGULAR where the count, the order and
-the addresses are fixed before the loop starts: a counted run of loads, conversions and stores. To place a piece of work:
+The default is to interleave inside the warps a kernel has. Work goes on warps of its own for one of three reasons, which
+the kernel's implementation spec names for each role ([`rules/kernels/roles.md`](../rules/kernels/roles.md)):
 
-- An irregular chain that shares no data with another is a role, on warps of its own. Two such chains on one warp wait
-  behind each other's loads, and no static order of their instructions removes that.
+- A HARDWARE CONSTRAINT: the other warps cannot do the work or cannot hold it (an instruction one thread must issue,
+  memory only certain warps reach, registers a thread does not have).
+- AN INDEPENDENT CHAIN OF IRREGULAR WORK: neither chain's waits follow from the other's progress, so on one warp each
+  would wait behind the other, and no static order of their instructions removes that.
+- CODE THE COMPILER CANNOT KEEP CLEAN IN ONE WARP: merging would push a hot loop past its registers or out of its
+  straight-line form, stated with what was seen (a spill, a listing).
+
+Work is REGULAR where its shape and its timing are both known before its loop starts: the count, the order and the
+addresses are fixed, and each result arrives after a latency the hardware fixes (register arithmetic, a shared-memory
+load). It is IRREGULAR where either is decided during the pass: its shape (a trip count that is a list's length, an
+address that is a loaded index) or its timing (a load or a copy from global memory, a reduction the L2 serves, an arrival
+another role or an engine sets). A fixed distance hides a fixed latency and nothing hides a wait of unknown length: the
+warp waits, and everything behind it in that warp waits with it. To place a piece of work:
+
 - The regular work of a chain goes between that chain's dependent steps, in the same warp: the loads of the item after,
   the stores of the item before, the address arithmetic. This is the interleaving the sections above describe, and it is
   deterministic because nothing in it waits on the chain's data.
-- Regular work is no reason for a role. It rides in a chain that reaches its data, a fixed share of it between that
-  chain's steps, and what is left runs in a counted loop while the chain has nothing ready. Where its pace is set
-  outside the warp (a store another CTA takes, a global reduction), it is issued no faster than that pace, so the warp
-  never waits on it with the chain's work ready.
+- Regular work is by itself no reason for a role. It rides in a chain that reaches its data, a fixed share of it between
+  that chain's steps, and what is left runs in a counted loop while the chain has nothing ready. It gets warps of its own
+  only for a hardware constraint or for the compiler's sake.
+- Where a piece of work's pace is set outside the warp (a store another CTA takes, a global reduction), it is issued no
+  faster than that pace, so the warp never waits on it with other work ready.
 
 More warps on one chain are still the last resort ([above](#one-warp-first)): a chain that issues badly is fixed by
 instruction. The decide and burst tiers (Decide coarsely, burst statically, below) are the same division inside one
