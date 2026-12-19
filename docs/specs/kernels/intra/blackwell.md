@@ -24,7 +24,7 @@ through their reductions into the planes.
 | --- | --- |
 | 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. |
 | 8–11 | Four drain warps, one a lane quarter, load a finished read block's sums and reduce them into the planes. |
-| 12 | One issuing lane orders every tensor step of the CTA and commits each group. |
+| 12 | One issuing lane orders every tensor step and tensor-memory copy of the CTA and commits each group. |
 | 13–15 | Three supply lanes copy the read block's coefficients, each write tile's coefficients and its values into shared memory. |
 
 ### The nest
@@ -35,7 +35,9 @@ terms, and within a term the levels two at a time.
 1. **Stage.** The read block's coefficients for the terms in hand are copied once and stay for all its tile pairs. A
    tensor map whose box is one 16-digit block of two consecutive tiles lands a block's 128 token lines adjacent, one copy a
    block. Each write tile's coefficients and values are copied as the bundle and the caller hold them, the values through
-   a tensor map in one or two 64-channel slices. Nothing is widened or transposed.
+   a tensor map in one or two 64-channel slices. Nothing is widened or transposed. The issuer then copies the read
+   block's levels from shared memory into tensor memory, term by term and level by level, while tensor memory has free
+   columns, and each copied level's shared memory is released. A level that does not fit stays in shared memory.
 2. **Score.** For a term and a pair of levels the issuer issues each level's Gram into that level's own score tile and
    commits the two as one group. A level's steps all accumulate into its tile. Different levels never share a tile: a
    pair's weight is the product of its levels' scores.
@@ -60,19 +62,20 @@ Both steps are single-CTA with M = 128, one lane a read token.
 
 | Step | Operands | N | K | A | B | Destination |
 | --- | --- | --- | --- | --- | --- | --- |
-| Gram | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | Read coefficients in shared memory | Write coefficients in shared memory | The level's score tile |
+| Gram | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | The level's read coefficients, in tensor memory where they fit and in shared memory otherwise | Write coefficients in shared memory | The level's score tile |
 | Value | BF16, FP32 sums | The call's channels plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones tile in shared memory | The read block's accumulator |
 
-Both Gram operands are K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit level's one step
-takes a zeroed block as its second K half. The first of the value step's eight mass columns is live. One lane is elected
+A Gram operand in shared memory is K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
+level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected
 for the call and issues every step. A commit group is one pair of levels of one term, or one tile pair's value steps;
 where a pair's coefficients arrive in several stages, each stage's steps commit as they are issued and accumulate into the
 same score tiles.
 
 ### Hand-offs
 
-- Supply to issuer: a write tile's coefficients for a pair of levels, and its values, each behind a barrier of their own.
-  The stage is reusable after the commit of the last group that reads it.
+- Supply to issuer: a read level landed, a write tile's coefficients for a pair of levels, and its values, each behind a
+  barrier of their own. A write stage is reusable after the commit of the last group that reads it, and a copied read
+  level's shared memory after its copy completes.
 - Issuer to scale warps: a Gram group's commit. The scale warps release the score tiles once they hold the scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator buffer after
@@ -90,14 +93,17 @@ One allocation of 512 columns, 128 lanes, at every arm.
 | Two score tiles | 128 | The scale warps' load |
 | Two weight sets | 64 | The consuming value group's commit |
 | Two accumulator buffers | 2 × (the arm's stored width + 8), at most 272 | The drain's load |
+| The read block's levels that fit | The columns left, 8 a 32-digit step | The read block's last Gram group |
 
 ### Shared memory
 
 The values' two stages, the ones tile, the zeroed block and the barriers are fixed tiles of the arm. The
-coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's coefficients for a
-group of terms, then the write stages. The launch function sizes it from the call:
+coefficients share one run-time tile, since the widths, the depth and G are run time: the read block's levels that tensor
+memory does not hold, for a group of terms, one level's landing area, then the write stages. The launch function decides
+from the call which levels tensor memory holds and sizes the tile:
 
-1. All G terms' read coefficients stay resident, and a write stage holds a whole pair of levels, two stages in flight.
+1. All G terms' read levels left in shared memory stay resident, and a write stage holds a whole pair of levels, two
+   stages in flight.
 2. Where that does not fit, a write stage holds fewer digits, down to one tensor step's 32, still two in flight. A level's
    steps accumulate into its score tile, so the tile pair is scored whole whatever the stage holds.
 3. Where it still does not fit, the terms are taken in groups that fit. Each group visits the read block's write tiles
@@ -109,8 +115,9 @@ A single term always fits at step 2, so every call of the contract fits. No path
 ### Architecture features
 
 - Tensor memory of 128 lanes and 512 columns, its loads and stores a warp's lane quarter.
-- tcgen05 single-CTA steps: integer u8 with s32 sums at K = 32 from two shared operands, and BF16 with FP32 sums at K = 16
-  from an operand in tensor memory; commit groups arriving on barriers.
+- tcgen05 single-CTA steps: integer u8 with s32 sums at K = 32 whose A operand is in shared or in tensor memory, and
+  BF16 with FP32 sums at K = 16 from an operand in tensor memory; commit groups arriving on barriers.
+- The tensor core's copy from shared memory to tensor memory.
 - Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
 - Four-wide FP32 reductions from registers into global memory.
 - A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
@@ -185,5 +192,8 @@ groups): "Fitting is fine"; "it's fine to keep read resident to use smem fully. 
 have resources we use them, when we don't we scale down and use others, here being traffic".
 
 Blake (2026-12-17), on the read block's staging: "Doesn't tma support strided loads".
+
+Blake (2026-12-18), on the read block's coefficients in tensor memory: "i think for simplicity its ok to start with SMEM ->
+TMEM"; on moving the levels that fit and leaving the rest in shared memory: "i approve 1".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
