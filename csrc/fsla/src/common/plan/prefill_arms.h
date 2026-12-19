@@ -124,6 +124,8 @@ struct IntraArm {
 };
 
 inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
+//: FIXED by the window the intra's arm is compiled at: four pages of 1,024 tokens.
+inline constexpr int kIntraWindow = 4096;
 using IntraReach = Reach<IntraArm, 4>;
 
 //: The intra carries no stamps: a stamped call runs its unstamped arm.
@@ -132,7 +134,7 @@ constexpr IntraReach intra_reach(const prefill::Facts& d) {
   IntraReach out;
   const auto hole = [&] { out.hole(); };
   ladder(R::d_v(d), 1, kIntraWidths, 4, hole, [&](std::size_t index) {
-    const int window = prefill_window(d);
+    const int window = prefill_window(d) ? kIntraWindow : 0;
     if (!window) return hole();
     fork(
         in(R::stamp(d), 0, kStampLevels - 1), [&] { out.arm({kIntraWidths[index], window, 0}); },

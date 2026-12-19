@@ -112,7 +112,7 @@ struct ArmFamily<family::Intra> {
   static bool launch_reflects(const Facts& d) {
     const int group = kIntraWidths[0];
     const int channels = static_cast<int>((Read::d_v(d).lo + group - 1) / group) * group;
-    return arm(d) == IntraArm{channels, prefill_window(d), 0};
+    return arm(d) == IntraArm{channels, prefill_window(d) ? kIntraWindow : 0, 0};
   }
 };
 
