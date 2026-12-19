@@ -30,15 +30,17 @@ inline TensorMapEncode tensor_map_encoder() {
   return kEncode;
 }
 
-//: A 3-D MAP of the tensor at `base`, dims `{d0, d1, d2}` (d0 fastest) of `element` bytes each, in boxes `{b0, b1, 1}`, past every
+//: A 3-D MAP of the tensor at `base`, dims `{d0, d1, d2}` (d0 fastest) of `element` bytes each, in boxes `{b0, b1, b2}`, past every
 //: edge zeros, into `out` (a kernel's 128-byte map)
 inline void encode_map_3d(void* out, CUtensorMapDataType type, int element, void* base, int64_t d0,
-                          int64_t d1, int64_t d2, int b0, int b1, CUtensorMapSwizzle swizzle) {
+                          int64_t d1, int64_t d2, int b0, int b1, CUtensorMapSwizzle swizzle,
+                          int b2 = 1) {
   static_assert(sizeof(CUtensorMap) == 128, "a kernel's map is the driver's");
   const cuuint64_t dims[3] = {static_cast<cuuint64_t>(d0), static_cast<cuuint64_t>(d1),
                               static_cast<cuuint64_t>(d2)};
   const cuuint64_t strides[2] = {dims[0] * element, dims[1] * dims[0] * element};
-  const cuuint32_t boxes[3] = {static_cast<cuuint32_t>(b0), static_cast<cuuint32_t>(b1), 1};
+  const cuuint32_t boxes[3] = {static_cast<cuuint32_t>(b0), static_cast<cuuint32_t>(b1),
+                               static_cast<cuuint32_t>(b2)};
   const cuuint32_t steps[3] = {1, 1, 1};
   const CUresult r =
       tensor_map_encoder()(static_cast<CUtensorMap*>(out), type, 3, base, dims, strides, boxes,

@@ -142,3 +142,16 @@ The [spec](../../specs/kernels/intra/blackwell.md#registers) fixes each warpgrou
 | Supply | Every phase | A copy's source and destination |
 
 The write factors are read from shared memory where they are multiplied, four at a time, and are not held.
+
+## Components
+
+Each component's line is stated here before its code: who executes it, how often, and what a trip issues.
+
+| Component | Executes | A trip |
+| --- | --- | --- |
+| Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
+| Supply, values lane | One elected lane of warp 14, once a tile pair | One wait, one arrival stating the bytes, one tensor-map copy a 64-channel slice (8,192 bytes, zeros past the value width) and one bulk copy of the tile's 256 bytes of write factors |
+
+The values' tensor map views the caller's values as value width by write heads by batch times tokens, in boxes of 64
+channels of one head over 64 tokens, so a box is one slice of a write tile and nothing past the value width is read.
+A copy's source row is formed in 32 bits and widened once by the level's bytes.

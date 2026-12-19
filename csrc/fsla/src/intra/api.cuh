@@ -26,7 +26,7 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
 
 std::vector<std::vector<std::int64_t>> arms();
 
-void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t planes,
+void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream);
 
 }  // namespace fsla::intra

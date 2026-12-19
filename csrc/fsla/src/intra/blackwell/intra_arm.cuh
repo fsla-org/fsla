@@ -38,7 +38,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
   const bool first = thread % ops::kBallotLanes == 0;
-  const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y);
+  const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y, blockIdx.z);
   auto& edges = *Tiles::template get<Controls>();
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread);
@@ -62,15 +62,14 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     Drain{edges, args, first}.run(walk);
   } else {
     take_registers<kIssueRegisters<Channels>>();
-    const int stages = walk.visits(args.fit) * args.fit.pair_stages;
     if (warp == kIssuer) {
       //: @region issue
       Issue{edges, args, ops::elect_issuer()}.run(walk);
     } else if (warp == kIssuer + 1) {
       //: @region supply
-      Supply{edges, first}.run(0, args.fit.depth * args.fit.pair_stages, stages);
+      Supply<S>{edges, args, walk, ops::elect_issuer()}.write();
     } else if (warp == kIssuer + kSupplyLanes) {
-      Supply{edges, first}.run(Handoffs::kValues, args.fit.depth, walk.visits(args.fit));
+      Supply<S>{edges, args, walk, ops::elect_issuer()}.values();
     }
   }
 
@@ -80,8 +79,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
 }
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t planes, bool dependent,
-                   cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
   using S = Storage<Bt, Channels>;
   using Tiles = typename S::Tiles;
@@ -95,9 +93,9 @@ cudaError_t launch(const Arguments& args, std::int64_t planes, bool dependent,
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
   attribute.val.programmaticStreamSerializationAllowed = dependent;
   cudaLaunchConfig_t config{};
-  //: a CTA a pair of read blocks, a window and a batch and write head
-  config.gridDim = dim3(Window / (2 * Layout::kReadBlock), 1 + (args.tokens - 1) / Window,
-                        static_cast<unsigned>(planes));
+  //: a CTA a pair of read blocks of a window, of a write head, of a batch
+  config.gridDim = dim3(Window / (2 * Layout::kReadBlock) * (1 + (args.tokens - 1) / Window),
+                        args.heads, static_cast<unsigned>(batch));
   config.blockDim = dim3(kThreads);
   config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;

@@ -12,8 +12,12 @@
 
 namespace fsla::intra::blackwell {
 
+//: FIXED by the driver's tensor map: its boundary, half its bytes
+inline constexpr int kMapAlign = 64;
+
 //: A level's rows are tile-major u8; a read plane is a head's term. The launch fills `fit`.
 struct Arguments {
+  alignas(kMapAlign) std::uint8_t values_map[2 * kMapAlign];
   const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
   const std::uint8_t* read[plan::IntraLayout::kMaxLevels];
   const float* write_factor;
@@ -27,6 +31,6 @@ struct Arguments {
 };
 
 template <int Channels, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t planes, bool dependent, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cudaStream_t stream);
 
 }  // namespace fsla::intra::blackwell

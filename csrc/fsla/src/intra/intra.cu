@@ -4,10 +4,12 @@
 #include "intra/api.cuh"
 
 #include <algorithm>
+#include <limits>
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
 #include "common/select.cuh"
+#include "common/tensor_map.cuh"
 #include "intra/blackwell/launch.cuh"
 #include "intra_selection.inc"
 #include "plan/environment.h"
@@ -20,12 +22,12 @@ FSLA_DEFINE_ARM_SET(IntraArmSet, INTRA);
 
 std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 
-void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t planes,
+void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream) {
   arm_switch<IntraArmSet>({arm.channels, arm.window, arm.stamp}, [&](auto key) {
     using Row = decltype(key);
     const auto status = blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(
-        args, planes, dependent, stream);
+        args, batch, dependent, stream);
     STD_TORCH_CHECK(status == cudaSuccess, "intra launch failed: ", cudaGetErrorString(status));
   });
 }
@@ -67,6 +69,8 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   const auto batch = dims[0], heads = dims[2], term_planes = call.batch_terms / batch;
   STD_TORCH_CHECK(term_planes % heads == 0 && term_planes >= heads,
                   "intra needs a whole number of read terms per head");
+  STD_TORCH_CHECK(batch * term_planes * call.tokens <= std::numeric_limits<int>::max(),
+                  "intra token rows exceed the index range");
 
   blackwell::Arguments args{};
   args.tokens = call.tokens;
@@ -81,6 +85,11 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
           "intra term factor");
   operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "intra num");
   operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "intra den");
+  //: a box is one head's 64-channel slice of a write tile, zeros past the value width
+  encode_map_3d(args.values_map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
+                const_cast<void*>(values.const_data_ptr()), call.channels, heads,
+                batch * call.tokens, Layout::kSliceChannels, 1, CU_TENSOR_MAP_SWIZZLE_128B,
+                Layout::kWriteTile);
   args.values = static_cast<const __nv_bfloat16*>(values.const_data_ptr());
   args.write_factor = write_factor.const_data_ptr<float>();
   args.read_factor = read_factor.const_data_ptr<float>();
@@ -98,7 +107,7 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
     args.read[i] = read[i].const_data_ptr<std::uint8_t>();
     args.write[i] = write[i].const_data_ptr<std::uint8_t>();
   }
-  dispatch(call.arm, args, batch * heads, dependent, current_stream(device));
+  dispatch(call.arm, args, batch, dependent, current_stream(device));
 }
 
 }  // namespace fsla::intra

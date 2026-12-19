@@ -13,7 +13,7 @@ namespace fsla::intra::blackwell {
 //: One tile pair of one group: its place in the CTA's order and which edges of a group and a read block it is.
 struct Visit {
   unsigned index, block;
-  int in_hand;
+  int tile, in_hand;
   bool first_of_group, last_of_group, first_of_block, last_of_block;
 };
 
@@ -26,9 +26,11 @@ struct Ring {
   }
 };
 
-//: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token.
+//: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token; the
+//: window's first token and tile on the call's token axis; the CTA's write head and its batch.
 struct Walk {
   int tiles[2];
+  int token, tile, head, batch;
 
   __host__ __device__ constexpr int blocks() const { return (tiles[0] > 0) + (tiles[1] > 0); }
 
@@ -37,11 +39,13 @@ struct Walk {
   }
 
   template <int Window>
-  __host__ __device__ static constexpr Walk open(int tokens, int pair, int window) {
+  __host__ __device__ static constexpr Walk open(int tokens, int place, int head, int batch) {
+    constexpr int kPairs = Window / (2 * Layout::kReadBlock);
+    const int pair = place % kPairs, window = place / kPairs;
     const int left = tokens - window * Window;
     const int held = left < Window ? left : Window;
     const int tiles = (held + Layout::kWriteTile - 1) / Layout::kWriteTile;
-    Walk out{};
+    Walk out{{}, window * Window, window * (Window / Layout::kWriteTile), head, batch};
     const int block[2] = {pair, Window / Layout::kReadBlock - 1 - pair};
     for (int b = 0; b < 2; ++b) {
       const int reach = 2 * block[b] + 2;
@@ -65,7 +69,7 @@ struct Walk {
 #pragma unroll 1
         for (int tile = 0; tile < count; ++tile, ++index) {
           const bool head = tile == 0, tail = tile == count - 1;
-          body(Visit{index, block, in_hand, head, tail, first && head, last && tail});
+          body(Visit{index, block, tile, in_hand, head, tail, first && head, last && tail});
         }
       }
     }
