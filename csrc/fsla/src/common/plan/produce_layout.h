@@ -49,8 +49,8 @@ struct ProduceLayout {
   //: FIXED by the producer's schema: four levels of the write and of each of sixteen read terms.
   static constexpr int kMaxLevels = 4, kMaxTerms = 16;
   static constexpr int kMaxRows = kMaxLevels * (1 + kMaxTerms), kMaxGains = 1 + kMaxTerms;
-  //: FIXED by a tile holding a row, the gains or the values.
-  static constexpr int kMaxTiles = kMaxRows + 1;
+  //: FIXED by a tile a row, and one each the gains and the values may need to themselves.
+  static constexpr int kMaxTiles = kMaxRows + 2;
   //: FIXED by the tensor step's widest N and by two accumulators in 512 columns of tensor memory.
   static constexpr int kTileColumns = 256;
   //: FIXED by the tensor step's N granule and the eight lines of a swizzle period a weight run starts on.
@@ -299,6 +299,16 @@ constexpr bool representative() {
     for (auto& x : w) x = L::kChunk;
     const auto cut = L::cut(w, L::kMaxRows, L::kMaxGains, kValues);
     if (!sound(cut, w, L::kMaxRows, L::kMaxGains, kValues) || cut.tiles != kTiles) return false;
+  }
+
+  {
+    //: FIXED by the schema's widest call: every row, the gains and 256 value channels a tile of their own.
+    constexpr int kWidestValues = L::kTileColumns;
+    int w[L::kMaxRows] = {};
+    for (auto& x : w) x = L::kTileColumns;
+    const auto cut = L::cut(w, L::kMaxRows, L::kMaxGains, kWidestValues);
+    if (!sound(cut, w, L::kMaxRows, L::kMaxGains, kWidestValues)) return false;
+    if (cut.tiles != L::kMaxTiles) return false;
   }
 
   {

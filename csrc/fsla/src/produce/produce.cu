@@ -88,6 +88,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       "the producer takes 1 to 16 read terms and a gain slot a side");
   STD_TORCH_CHECK(heads >= 1 && v_W.size(0) % heads == 0, "v_W holds a whole d_v a write head");
   const I64 channels = v_W.size(0) / heads;
+  STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
+                  "the producer's value channels are even and at most 256, got ", channels);
+  STD_TORCH_CHECK(hidden >= Layout::kColumnGranule && hidden % Layout::kColumnGranule == 0,
+                  "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   blackwell::Arguments args{};
   plan::ProduceCall call{

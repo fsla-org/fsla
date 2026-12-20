@@ -27,6 +27,8 @@ inline constexpr int kSweeps15 = 6, kSweeps2 = 8;
 //: FIXED by fp32's unit at 2^23: a sum there is rounded to an integer, its low byte the digit.
 inline constexpr float kRound = 8388608.0f;
 inline constexpr float kLog2e = 1.4426950408889634f, kLn2 = 0.6931471805599453f;
+//: FIXED by fp32's unit staying 1 from 2^23 to 2^24: a signed residue added at their middle keeps its low byte.
+inline constexpr float kRoundSigned = 12582912.0f;
 //: FIXED by the u8 rows' largest digit and the lo plane's scale (docs/specs/precision/lo-plane.md).
 inline constexpr float kDigits = 255.0f, kResidues = 254.0f;
 //: FIXED by a routing tile's 64 tokens of 16-byte lines and a mask word's 32 tokens.
@@ -45,14 +47,15 @@ struct Token {
     const int base = at.token + warp / kBlockWarps * Layout::kBlockTokens
                      + warp % kBlockWarps * ops::kBallotLanes;
     const int token = base + lane;
-    const int tiled = (args.tokens + kTileTokens - 1) / kTileTokens * kTileTokens;
+    const unsigned tiled =
+        (static_cast<unsigned>(args.tokens) + kTileTokens - 1) / kTileTokens * kTileTokens;
     const bool live = token < args.tokens;
     return {token,
             static_cast<unsigned>(at.batch * args.heads + at.head),
             static_cast<unsigned>(base / kWordTokens),
             live ? kDigits : 0.0f,
             live,
-            token < tiled,
+            static_cast<unsigned>(token) < tiled,
             lane == 0,
             base < args.tokens};
   }
@@ -193,7 +196,7 @@ struct Row {
 
     __device__ static Words of(const Arguments& args, const Job& job, const Token& at, int j) {
       const unsigned side = job.target.side;
-      const unsigned words = (args.tokens + kWordTokens - 1) / kWordTokens;
+      const unsigned words = (static_cast<unsigned>(args.tokens) + kWordTokens - 1) / kWordTokens;
       const unsigned plane = side == 0 ? at.plane : (side - 1) * args.batch * args.heads + at.plane;
       return {args.level[job.target.level].mask[side != 0],
               (plane * words + at.word) * args.aligned[job.target.level] + j * kChunk,
@@ -216,7 +219,7 @@ struct Row {
         const float y = value(std::integral_constant<int, kAt + kOf>{});
         d[kOf] = fmaf(y, at.digits, kRound);
         if constexpr (Residues != 0) {
-          const float r = fmaf(fmaf(y, at.digits, kRound - d[kOf]), kResidues, kRound);
+          const float r = fmaf(fmaf(y, at.digits, kRound - d[kOf]), kResidues, kRoundSigned);
           residues[kGroup] |= (__float_as_uint(r) & 0xffu) << (8 * kOf);
         }
       });
@@ -262,7 +265,7 @@ struct Row {
                                                const Token& at, const Lines& out, int j) {
     const auto& level = args.level[job.target.level];
     const unsigned blocks = args.aligned[job.target.level] / kChunk;
-    const unsigned tiles = (args.tokens + kTileTokens - 1) / kTileTokens;
+    const unsigned tiles = (static_cast<unsigned>(args.tokens) + kTileTokens - 1) / kTileTokens;
     each_side(job, [&](int side) {
       const auto plane = Plane::of(args, at, side);
       const unsigned tile = (plane.index * tiles + at.token / kTileTokens) * blocks + j;
@@ -398,8 +401,8 @@ __device__ __forceinline__ void store_values(const Arguments& args, const Place&
   const int chunks = Layout::chunks(args.channels);
   const Job job{{}, 0, chunks, kChunk, chunks};
   const bool wide = args.channels % 8 == 0;
-  const unsigned row =
-      ((place.batch * args.tokens + at.token) * args.heads + place.head) * (args.channels / 2);
+  const unsigned token = static_cast<unsigned>(place.batch) * args.tokens + at.token;
+  const unsigned row = (token * args.heads + place.head) * (args.channels / 2);
   const auto pairs_at = [&](unsigned pair) {
     return ops::gather_wide(args.values, row + pair, sizeof(unsigned));
   };
