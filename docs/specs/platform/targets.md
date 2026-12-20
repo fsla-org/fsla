@@ -10,7 +10,8 @@ applies-to:
 
 The build is sm_100a and every GPU test and measurement runs on a B200. A kernel is its contract, its op and its declarations
 on master; its implementation for an architecture's family is `csrc/fsla/src/<kernel>/<family>/`
-([families](../kernels/families.md)), and no kernel has a Blackwell implementation yet: every call is refused by name. The
+([families](../kernels/families.md)). The planning launch, the carry and the producer have Blackwell implementations; a kernel
+without one refuses every call by name. The
 Hopper implementations and their specs, guides and measurements are the branch `hopper` (and the carry's climb `hopper-carry`);
 the Ampere family is the branch `ampere`. Neither is an input to a Blackwell design. A design names the architecture features
 it rests on ([`rules/kernels/architecture-dependencies.md`](../../rules/kernels/architecture-dependencies.md)), so a later port

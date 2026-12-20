@@ -38,6 +38,22 @@ CARRY_TIMING_CELLS = [
        len(cell["routing"]["topology"]) in (3, 4)
 ])
 
+#: The producer's cells: the depth-four cell at hidden 4,096 its central one, then depth four's other hidden widths and
+#: its read-term sweep, then depths three and two at the same three hidden widths.
+PRODUCE_TIMING_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7308",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7307",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7309",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h16-g4-s7310",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h16-g4-s7311",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7304",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7305",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7306",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7301",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7302",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7303",
+]
+
 #: THE DIFF SURFACES (`tests/oracle/sides.py`): the side executor, the cells it runs on (a cell kind and, where it has
 #: one, a tier), and whether it runs on the device. The oracle runs `naive_fsla` forward AND backward in fp64, and
 #: autograd retains the recurrence's state at every token: MEASURED (2026-09-16) a peak above nine times

@@ -2,10 +2,11 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
-load("//bazel:defs.bzl", "tree_part")
-load("//bazel:measurements.bzl", "kernel_obligations")
+load("//bazel:defs.bzl", "device_session", "tree_part")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_obligations", "kernel_sanitize")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//measure:entries.bzl", "PRODUCE_TIMING_CELLS", "entry_name")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -73,13 +74,30 @@ kernel_lint(
     ],
 )
 
+#: THE PRODUCER'S TIME: one timing session of its launch on its cells, the depth-four cell at hidden 4,096 first. It is a
+#: session by its entries: `kernel_time` keys each member by its cell's name, and a layer cell's name holds a dot.
+device_session(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_TIMING_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = [
+        "csrc/fsla/src/produce/tests/test_produce_contract.py::test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_those_rows",
+    ],
+)
+
 kernel_obligations(
     kernel = "produce_kernel",
     oracle = "csrc/fsla/src/produce/tests/oracle_pair.py",
-    sanitizer = {"owed": "no sanitizer lane is declared for the kernel"},
+    sanitizer = "//csrc/fsla/src/produce:sanitize",
     phases = {"owed": "the hand-offs need a device capture"},
     manifest = "//csrc/fsla/src/produce:check",
-    time = {"owed": "no timing session is declared for the kernel"},
+    time = {"owed": "its session is by entries: a layer cell's name holds a dot, which a member key of `kernel_time` cannot"},
     stored = {"owed": "the data pin holds no producer session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/produce/tests/test_produce_arms_gen.py",

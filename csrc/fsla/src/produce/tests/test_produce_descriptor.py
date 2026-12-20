@@ -5,8 +5,8 @@ docs/specs/interface/descriptors.md): the producer builds its descriptor from it
 (`produce`), or the backward profile's (`produce_backward`) with a gradient on -- and refuses by name a context no
 descriptor allows; the planner checks the descriptor and picks its matcher's arm (`lo` 0 for the forward, 1 for the
 backward profile), refusing operands of another form. No device: the Python builder's refusals, the planner (`plan_tool
---kernel produce|produce_backward`) on a call by hand -- the registry holds no descriptor of either profile, so it refuses
-every call -- and the planner's refusals read off its source.
+--kernel produce|produce_backward`) on a call by hand, which the registry's descriptors of each profile admit, and the
+planner's refusals read off its source.
 
 Symbols: ``G`` read terms per write head, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -68,8 +68,8 @@ def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
 
 
 @pytest.mark.parametrize(("profile", "residues"), [("produce", 0), ("produce_backward", 1)])
-def test_the_trees_contract_admits_each_profile_and_names_its_arm(profile, residues):
-    """The tree's own contract holds each profile's internal descriptors: the planner admits the call and names the arm its
+def test_the_contract_admits_each_profile_and_names_its_arm(profile, residues):
+    """The contract holds each profile's descriptors: the planner admits the call and names the arm its
     matcher picks, without the lo plane for the forward and with it for the backward profile."""
     run = _plan(profile, _facts())
     assert run.returncode == 0 and f"arm: residues={residues}" in run.stdout, run.stderr

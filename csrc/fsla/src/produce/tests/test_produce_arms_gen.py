@@ -4,8 +4,7 @@
 docs/specs/interface/descriptors.md): its arms are what the matcher reaches over its forward profile's descriptors
 (`hardware/kernels/produce`, `residues` 0) and its backward profile's (`hardware/kernels/produce_backward`, `residues` 1, the
 training forward that writes the lo plane), one family over two registries, the rows the build writes for it. The built
-contract holds no descriptor of either profile and reaches no arm; the tree's own contract, with the internal descriptors,
-reaches both."""
+contract holds each profile's descriptors and reaches both arms."""
 from __future__ import annotations
 
 import json
@@ -33,10 +32,10 @@ def _run(tmp_path: Path, *kernels: str):
                           timeout=120), out
 
 
-def test_the_built_contract_reaches_no_arm_and_the_trees_own_reaches_both(tmp_path):
+def test_the_built_contract_reaches_both_arms_and_so_does_the_trees_own(tmp_path):
     run, out = _run(tmp_path, "produce", "produce_backward")
     assert run.returncode == 0, run.stderr
-    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == []
+    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == [[0], [1]]
     graph = json.loads((ROOT / "csrc" / "fsla" / "produce_plan" / "produce_arm_rows.json").read_text())
     assert graph == {"family": "produce", "key": ["residues"], "arms": [[0], [1]]}
 
