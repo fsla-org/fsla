@@ -13,7 +13,7 @@ any logical width from 1 to 256 is projected and solved at that width (the solve
 class, so no threshold counts them and no exponent sums them, and each solves to a zero digit) and written at
 its aligned width, its width class -- every 16-digit block and every mask column of it; the density counts the live digits over the
 aligned width (a level with no mask is its logical width's digits live of it). Its CTA's form is its implementation's
-(`csrc/fsla/src/produce/<family>/`, [families](families.md)); no family's is built. It writes each plane in the layout its
+(`csrc/fsla/src/produce/<family>/`, [families](families.md)); Blackwell's is [built](producer/blackwell.md). It writes each plane in the layout its
 consumers want (the rows tile-major, the scales head-major, the values token-major), the masks and the density beside them.
 With a gradient on it also writes the lo plane ([lo plane](../precision/lo-plane.md)). The torch composition behind the
 same call (`fsla.ops.produce.produce_prefill`, `produce_decode`) is the fp64 reference.

@@ -75,16 +75,16 @@ kernel_lint(
 
 kernel_obligations(
     kernel = "produce_kernel",
-    oracle = {"owed": "the op refuses every call until the kernel has run on a card"},
-    sanitizer = {"owed": "no device run of the kernel exists"},
+    oracle = "csrc/fsla/src/produce/tests/oracle_pair.py",
+    sanitizer = {"owed": "no sanitizer lane is declared for the kernel"},
     phases = {"owed": "the hand-offs need a device capture"},
     manifest = "//csrc/fsla/src/produce:check",
-    time = {"owed": "no device run of the kernel exists"},
+    time = {"owed": "no timing session is declared for the kernel"},
     stored = {"owed": "the data pin holds no producer session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/produce/tests/test_produce_arms_gen.py",
     integration = "tests/integration/test_producer_sweep.py",
-    first_run = {"owed": "no device run of the kernel exists"},
+    first_run = "oracle",
     layout = {"owed": "the stage operands are the tensor copies' own swizzle; no round-trip test reads them back"},
 )
 
@@ -95,32 +95,42 @@ tree_part(
 )
 
 #: THE PRODUCER'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the producer's pair (tests/oracle_pair.py) on each of its
-#: oracle cells (five routings, two alphas, two layer shapes); owed whole while the kernel is not built
-_NOT_BUILT = "the produce kernel is not built: its launch refuses every call by name"
-_NOT_BUILT_RAISES = "KernelNotBuilt: the produce kernel is not built"
+#: oracle cells: the representative depths at three hidden widths, the odd-width and sixteen-term corners, and five
+#: small routings at two alphas and two layer shapes
 
 kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     arms = [
-        arm("layer-dense-softmax-4-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-dense-softmax-4-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T300-q3-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-q3-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T300-q3-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T40-q3-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T300-h3-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T40-dv32-h2-s7", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("layer-alt-entmax1.5-12x100x20-T300-q4-dv32-h3-g4-s7321"),
+        arm("layer-alt-entmax1.5-16x16-T300-q16-h3-g4-s7322"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7318"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7319"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7320"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7312"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7313"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7314"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7315"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7316"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7317"),
+        arm("layer-dense-softmax-4-T300-h3-s7"),
+        arm("layer-dense-softmax-4-T40-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T300-q3-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-q3-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T300-q3-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T40-q3-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T300-h3-s7"),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T40-dv32-h2-s7"),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T300-h3-s7"),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T40-dv32-h2-s7"),
     ],
     data = ["//csrc/fsla/src/produce/tests:oracle_pair"],
     pair = "csrc.fsla.src.produce.tests.oracle_pair:produce",

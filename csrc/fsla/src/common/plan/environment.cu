@@ -29,7 +29,8 @@ typename K::Descriptor settle_device(const DeviceFacts& facts);
 DeviceFacts read_device(int device) {
   cudaDeviceProp prop{};
   FSLA_CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
-  int smem_per_sm = 0, smem_per_cta_optin = 0;
+  int smem_per_sm = 0, smem_per_cta_optin = 0, l2_bytes = 0;
+  FSLA_CUDA_CHECK(cudaDeviceGetAttribute(&l2_bytes, cudaDevAttrL2CacheSize, device));
   FSLA_CUDA_CHECK(
       cudaDeviceGetAttribute(&smem_per_sm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, device));
   FSLA_CUDA_CHECK(
@@ -43,7 +44,8 @@ DeviceFacts read_device(int device) {
                 {"smem_per_sm", smem_per_sm},
                 {"smem_per_cta_optin", smem_per_cta_optin},
                 {"max_threads_per_sm", prop.maxThreadsPerMultiProcessor},
-                {"sm_count", prop.multiProcessorCount}};
+                {"sm_count", prop.multiProcessorCount},
+                {"l2_bytes", l2_bytes}};
   DeviceFacts facts{std::move(read), model, cc, prop.multiProcessorCount};
   if (!decode::Kernel::contract().empty() || !decode::Kernel::owed().empty()) {
     settle_device<decode::Kernel>(facts);
@@ -164,9 +166,10 @@ void same_fact(Interval stated, std::int64_t held, const std::string& fact) {
                   " (the operands are not the descriptor's form)");
 }
 
-//: THE DESCRIPTOR OF PROFILE `K`, checked against the device and the call's operands; its matcher's arm's `lo`
+//: THE DESCRIPTOR OF PROFILE `K`, checked against the device and the call's operands; its matcher's arm and the card's L2
 template <typename K>
-int profile_arm(const std::vector<std::int64_t>& words, int device, const ProduceCall& call) {
+ProduceProfile profile_arm(const std::vector<std::int64_t>& words, int device,
+                           const ProduceCall& call) {
   using R = typename K::Reader;
   const auto d = checked_descriptor<K>(words, device);
   same_fact(R::levels(d), static_cast<std::int64_t>(call.widths.size()), "levels");
@@ -184,7 +187,7 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
   same_fact(R::copy_tied(d), call.tied, "tied copy");
-  return produce_arm(d).residues;
+  return {produce_arm(d).residues, R::l2_bytes(d).lo};
 }
 
 CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
@@ -304,8 +307,9 @@ std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<in
   });
 }
 
-int produce_profile_arm(const std::string& profile, const std::vector<std::int64_t>& words,
-                        int device, const ProduceCall& call) {
+ProduceProfile produce_profile_arm(const std::string& profile,
+                                   const std::vector<std::int64_t>& words, int device,
+                                   const ProduceCall& call) {
   STD_TORCH_CHECK(profile == produce::Kernel::name || profile == produce_backward::Kernel::name,
                   "the producer's descriptor is of the kernel '", produce::Kernel::name,
                   "' (the forward) or '", produce_backward::Kernel::name,

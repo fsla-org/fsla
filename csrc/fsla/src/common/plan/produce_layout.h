@@ -95,6 +95,14 @@ struct ProduceLayout {
     return slots > kMaxRing ? kMaxRing : slots;
   }
 
+  //: The heads whose CTAs run together: as many as their weights fit half the card's L2, and at least one.
+  FSLA_PRODUCE_LAYOUT_FN static constexpr std::int64_t head_group(std::int64_t l2,
+                                                                  std::int64_t weights,
+                                                                  std::int64_t heads) {
+    const std::int64_t fit = l2 / 2 / weights;
+    return fit < 1 ? 1 : fit < heads ? fit : heads;
+  }
+
   FSLA_PRODUCE_LAYOUT_FN static constexpr int stages(int hidden) {
     return (hidden + kStageK - 1) / kStageK;
   }

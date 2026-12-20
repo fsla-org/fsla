@@ -21,7 +21,7 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
 | Held rows | Each of a tile's rows in order where the thread's eleven 16-word chunks still take it, a row the chunks its width rounds up to. The gain columns and the value columns are never held as rows |
 | A share | The held rows over the tile's stages but the last, rounded up |
-| Head groups | One group of every head |
+| Head groups | As many heads as their weights fit half the card's L2, and at least one |
 
 ## Tensor memory
 
@@ -37,8 +37,8 @@ A lane is a token of a block. Columns are 32-bit.
 | Tile | Holds | Written |
 | --- | --- | --- |
 | Controls | Every barrier below and the tensor memory base | At entry |
-| Ones | 128 lines of 16 bytes, a BF16 one and seven zeros: the first eight elements of the bias step's A operand | At entry |
-| Bias lines, two | 256 lines of 16 bytes, a column's bias as BF16 and seven zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
+| Ones | 128 lines of 16 bytes, three BF16 ones and five zeros: the first eight elements of the bias step's A operand | At entry |
+| Bias lines, two | 256 lines of 16 bytes, a column's FP32 bias as three BF16 pieces that sum to it exactly and five zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
 | Zeros | 256 lines of 16 bytes: the last eight elements of both operands of the bias step | At entry |
 | Stages | The ring's slots: each live block's hidden-state slice, 128 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
 
@@ -56,7 +56,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | Work | Role | Waits on | In flight ahead of use | Its completion hands off |
 | --- | --- | --- | --- | --- |
 | A slot's tile copies | Supply lane | The slot's release | Every slot the issuer does not hold | The slot full, on the copies' bytes |
-| A tile's bias lines: eight 2-byte global loads a lane, then eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
+| A tile's bias lines: eight 4-byte global loads a lane, each split into three BF16 pieces, then eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
 | A block's bias step of a tile | Issuer | The lines ready; the block's accumulator's release | None | After the second block's, the lines' release |
 | A stage's steps, block by block | Issuer | The slot full | None: the supply is ahead | The stage's commits: the slot's release and the pace. A block's last step of a tile hands its accumulator over |
 | The hand-over: the rows left in place and the values swept, then a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | A sweep's next chunk; then all eleven loads of a thread's chunks, and one wait | The accumulator's release |
@@ -142,7 +142,7 @@ Each component's line is stated here before its code: who executes it, how often
 | Component | Executes | A trip |
 | --- | --- | --- |
 | Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one tile copy a live block and one a box of each run of the weight slice |
-| Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 2-byte loads and eight 16-byte stores a lane; a fence; one arrival |
+| Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 4-byte loads, their splits and eight 16-byte stores a lane; a fence; one arrival |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; two commits and one wait for a pace's release. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row of its share | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |

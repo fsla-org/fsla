@@ -113,8 +113,8 @@ The CTA enters at 168 registers a thread and moves them between its warpgroups, 
 | 0–7 | 232 |
 | 8–11 | 32 |
 
-A solver thread holds up to 192 words of its lane's handed-over rows, beside its working values and its tokens' gains.
-Two threads share a lane, so they hold 192 columns of each of two blocks.
+A solver thread holds up to 176 words of its lane's handed-over rows, beside its working values and its tokens' gains.
+Two threads share a lane, so they hold 176 columns of each of two blocks.
 
 ### Shared memory
 
@@ -205,3 +205,6 @@ Blake (2026-12-19), on eight sweeps as sparsemax's count: "1 ok".
 
 Blake (2026-12-19), on six sweeps for entmax 1.5, each a step that takes no count of the logits above the threshold, in
 place of four that do: "ok".
+
+Blake (2026-12-20), on a solver thread holding 176 words where 192 do not fit its registers: "Ok to change"; on the
+card's L2 as a device fact of the registry, for the head groups: "Add it".

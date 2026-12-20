@@ -183,7 +183,6 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
 
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("produce")
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the live half needs the device")
 def test_this_device_is_tabulated_and_the_gate_admits_it():
     """The positive direction: the check ran, said yes, and a launch followed.

@@ -10,6 +10,7 @@
 
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
+#include "common/atoms/math.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/warp.cuh"
 #include "common/static_for.cuh"
@@ -25,8 +26,8 @@ struct Supply {
   static constexpr int kLaneLines = Layout::kTileColumns / ops::kBallotLanes;
 
   //: @region supply_bias
-  //: A lane's lines of a tile: each column's bias as the line's first element, zeros after it and where the column
-  //: takes none.
+  //: A lane's lines of a tile: each column's FP32 bias as three BF16 pieces that sum to it exactly, the line's first
+  //: three elements; zeros after them and where the column takes none.
   __device__ __forceinline__ static void bias_lines(const Arguments& args,
                                                     const plan::ProduceTile& tile, int head,
                                                     ops::SmemAddr lines, int lane) {
@@ -39,18 +40,29 @@ struct Supply {
         source = tile.run[k].source;
       }
     }
-    const auto* bias = args.route_bias + head * args.routing_columns + source;
+    const auto* bias =
+        reinterpret_cast<const unsigned*>(args.route_bias) + head * args.routing_columns + source;
     unsigned value[kLaneLines] = {};
     if (args.route_bias != nullptr && columns != 0) {
       static_for<kLaneLines>([&](auto k) {
         const unsigned at = lane * kLaneLines + decltype(k)::value - first;
-        value[decltype(k)::value] = ops::load_global_u16(bias + (at < columns ? at : 0u));
+        value[decltype(k)::value] = ops::load_global_u32(bias + (at < columns ? at : 0u));
       });
     }
+
+    //: FIXED by a BF16 element's 16 bits of a packed pair.
+    constexpr unsigned kElement = 0xffffu, kElementBits = 16;
     static_for<kLaneLines>([&](auto k) {
       const unsigned column = lane * kLaneLines + decltype(k)::value;
-      const unsigned word = column - first < columns ? value[decltype(k)::value] : 0u;
-      ops::store_shared_vec16(lines + column * S::kLine, uint4{word, 0u, 0u, 0u});
+      const float whole =
+          column - first < columns ? __uint_as_float(value[decltype(k)::value]) : 0.0f;
+      const unsigned high = ops::pack_bf16x2(whole, 0.0f) & kElement;
+      const float rest = whole - ops::bf16_bits_to_float(static_cast<unsigned short>(high));
+      const unsigned middle = ops::pack_bf16x2(rest, 0.0f) & kElement;
+      const float last = rest - ops::bf16_bits_to_float(static_cast<unsigned short>(middle));
+      const unsigned low = ops::pack_bf16x2(last, 0.0f) & kElement;
+      ops::store_shared_vec16(lines + column * S::kLine,
+                              uint4{high | (middle << kElementBits), low, 0u, 0u});
     });
   }
 

@@ -43,6 +43,13 @@
       "doc": "prop.multiProcessorCount: the streaming multiprocessors of the device (a slice reports its own)"
     },
     {
+      "name": "l2_bytes",
+      "type": "int",
+      "unit": "bytes",
+      "read": "DEVICE",
+      "doc": "cudaDevAttrL2CacheSize: the L2 cache every SM of the card shares"
+    },
+    {
       "name": "tensor",
       "type": "set<enum>",
       "unit": "MMA instruction kinds",

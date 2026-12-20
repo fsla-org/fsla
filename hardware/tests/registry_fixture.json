@@ -313,6 +313,13 @@
      ]
     }
    },
+   "l2_bytes": {
+    "documented_by": "the H100's CUDA device query (cudaDevAttrL2CacheSize): 50 MiB",
+    "value": {
+     "hi": 52428800,
+     "lo": 52428800
+    }
+   },
    "max_threads_per_sm": {
     "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 9.0",
     "value": 2048

@@ -6,7 +6,7 @@ docs/specs/interface/descriptors.md): the producer builds its descriptor from it
 descriptor allows; the planner checks the descriptor and picks its matcher's arm (`lo` 0 for the forward, 1 for the
 backward profile), refusing operands of another form. No device: the Python builder's refusals, the planner (`plan_tool
 --kernel produce|produce_backward`) on a call by hand -- the registry holds no descriptor of either profile, so it refuses
-every call -- and the planner's refusals read off its source. The producer's kernel is not built.
+every call -- and the planner's refusals read off its source.
 
 Symbols: ``G`` read terms per write head, ``H_w`` write heads, ``d_v`` value channels.
 """

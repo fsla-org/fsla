@@ -40,7 +40,7 @@ struct ControlBlock {
   std::uint32_t tensor_base, reserved;
 };
 
-//: The bias step's operands in 16-byte lines: a line's first element its value, the step's second K half the zeros.
+//: The bias step's operands in 16-byte lines: a line's first elements its value, the step's second K half the zeros.
 struct OperandBlock {
   uint4 ones[Layout::kBlockTokens];
   uint4 bias[2][Layout::kTileColumns];

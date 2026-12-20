@@ -69,8 +69,9 @@ __global__ __launch_bounds__(kThreads, 1) void produce_kernel(
   if (issues) ops::reserve_tensor<kTensorColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread);
   if (thread < Layout::kBlockTokens) {
-    //: FIXED by BF16's one, a line's first element.
-    ops::store_shared_vec16(ops::smem_addr(&operands.ones[thread]), uint4{0x3f80u, 0u, 0u, 0u});
+    //: FIXED by BF16's one in a line's first three elements, a bias's three pieces.
+    ops::store_shared_vec16(ops::smem_addr(&operands.ones[thread]),
+                            uint4{0x3f803f80u, 0x3f80u, 0u, 0u});
   } else {
     ops::store_shared_vec16(ops::smem_addr(&operands.zeros[thread - Layout::kBlockTokens]),
                             uint4{0u, 0u, 0u, 0u});

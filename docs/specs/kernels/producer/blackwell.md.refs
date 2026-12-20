@@ -4,6 +4,6 @@
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "4c49c0d90288e924", "target": "docs/specs/interface/masks.md#no-mask-dense"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "37636ee8b6f9207d", "target": "docs/specs/interface/routing.md#tied-copies"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer.md"}
-{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "f44e9618e951a3fd", "target": "docs/specs/kernels/producer.md#aligned"}
+{"pinned_at": "78449e720d41", "reviewed": true, "sha256": "fcc43384e75155e6", "target": "docs/specs/kernels/producer.md#aligned"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "f2af4c41897b940b", "target": "docs/specs/kernels/producer.md#the-solve"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}

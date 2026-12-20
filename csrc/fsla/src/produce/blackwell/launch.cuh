@@ -59,7 +59,7 @@ struct Arguments {
   Layout layout;
   RowTarget target[Layout::kMaxRows];
   Planes level[Layout::kMaxLevels];
-  const __nv_bfloat16* route_bias;
+  const float* route_bias;
   const float* gain_bias;
   __nv_bfloat16* values;
   float* gains;

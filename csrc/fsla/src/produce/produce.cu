@@ -129,7 +129,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     args.gain_slot[side] = static_cast<std::int8_t>(slot);
     gain_count += slot >= 0;
   }
-  const int arm = plan::produce_profile_arm(profile, descriptor, device, call);
+  const auto planned = plan::produce_profile_arm(profile, descriptor, device, call);
+  const int arm = planned.residues;
   const bool with_lo = !lo.empty();
 
   operand(x, device, Dtype::BFloat16, {batch, tokens, hidden}, "the producer's hidden states");
@@ -138,7 +139,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
   operand(gain_bias, device, Dtype::Float, {heads, gain_count}, "the producer's gain bias");
   if (route_bias)
-    operand(*route_bias, device, Dtype::BFloat16, {heads, routing}, "the producer's routing bias");
+    operand(*route_bias, device, Dtype::Float, {heads, routing}, "the producer's routing bias");
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
   operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
@@ -158,7 +159,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     auto& planes = args.level[level];
     for (int read = 0; read < 2; ++read) {
       const I64 held = read ? heads * terms : heads;
-      const Shape rows_shape{batch, held, tiles, width / kDigits, kRowTokens, kDigits};
+      const I64 rows_shape[] = {batch, held, tiles, width / kDigits, kRowTokens, kDigits};
       operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows");
       operand(scales[2 * level + read], device, Dtype::Float, {batch, held, tokens},
               "the producer's scales");
@@ -176,8 +177,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         planes.mask[read] = reinterpret_cast<std::uint32_t*>(mask.mutable_data_ptr<std::int32_t>());
       }
       if (with_lo) {
-        operand(lo[2 * level + read], device, Dtype::Char, rows_shape, "the producer's lo plane");
-        planes.lo[read] = lo[2 * level + read].mutable_data_ptr<std::int8_t>();
+        operand(lo[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's lo plane");
+        planes.lo[read] =
+            reinterpret_cast<std::int8_t*>(lo[2 * level + read].mutable_data_ptr<std::uint8_t>());
       }
     }
   }
@@ -191,8 +193,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
             "the producer's gains");
 
   args.layout = Layout::cut(row_widths, rows, gain_count, static_cast<int>(channels));
-  args.route_bias =
-      route_bias ? static_cast<const __nv_bfloat16*>(route_bias->const_data_ptr()) : nullptr;
+  args.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
   args.gain_bias = gain_bias.const_data_ptr<float>();
   args.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
   args.gains = with_lo ? gains->mutable_data_ptr<float>() : nullptr;
@@ -242,7 +243,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         Layout::ring(blackwell::Storage<Bt>::kStageBytes / args.layout.slot_bytes(args.blocks));
     STD_TORCH_CHECK(ring >= Layout::kMinRing, "the producer's stages do not fit the card");
     args.ring = ring;
-    args.head_group = static_cast<int>(heads);
+    const I64 weights =
+        (routing + gain_count + channels) * hidden * static_cast<I64>(sizeof(__nv_bfloat16));
+    args.head_group = static_cast<int>(Layout::head_group(planned.l2_bytes, weights, heads));
     const unsigned group = static_cast<unsigned>(args.head_group);
     const unsigned rest = static_cast<unsigned>(heads) % group;
     args.group = blackwell::Divisor::of(group);

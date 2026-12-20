@@ -36,8 +36,15 @@ struct ProduceCall {
   bool tied;
 };
 
-//: the matcher's `lo` of a profile's descriptor, refused unless it is the call's form
-int produce_profile_arm(const std::string& profile, const std::vector<std::int64_t>& words,
-                        int device, const ProduceCall& call);
+//: what the producer's launch takes of a profile's descriptor: its matcher's arm and the card's L2
+struct ProduceProfile {
+  int residues;
+  std::int64_t l2_bytes;
+};
+
+//: a profile's descriptor, refused unless it is the call's form
+ProduceProfile produce_profile_arm(const std::string& profile,
+                                   const std::vector<std::int64_t>& words, int device,
+                                   const ProduceCall& call);
 
 }  // namespace fsla::plan

@@ -10,7 +10,7 @@ primitive per consumer that computes the bundle from them, and the masks beside 
 It is the whole job -- the projection, every level's solve, the gains (folded into each term's first scale), the
 quantization into unit-max tile-major rows and the raw bf16 values -- because every step reads the same declaration, and
 it is one call so that one fused kernel stands behind it (docs/specs/interface/bundle.md): on CUDA with no gradient, the
-producer kernel's one launch (:func:`launch`, not built: it refuses by name). The torch composition is the reference --
+producer kernel's one launch (:func:`launch`). The torch composition is the reference --
 fp64, the host -- and, until the native backward has the kernel write the levels a gradient reads, the path a gradient
 takes. The bundles it returns are the ones the ops take; a caller with its own levels builds them with
 :meth:`RouteFactors.from_levels` (the same format utilities) and hands its bf16 values as they are.
@@ -30,8 +30,9 @@ import torch.nn.functional as F
 from einops import rearrange
 
 from fsla.engine.facts.operands import requires_backward
-from fsla.ops._ext import device_index, not_built
+from fsla.ops._ext import device_index, extension
 from fsla.ops.descriptor import Descriptor, call_facts, descriptor
+from fsla.routing import quant
 from fsla.routing.entmax.production import production_routing_levels
 from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks, aligned_words, density_of_masks, pack_tokens
@@ -219,10 +220,65 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
 ) -> Produced:
     """THE FUSED PRODUCER, one launch: ``x [B, T, hidden]`` and the weights in, every plane the call's bundle is a view of
     out, the lo plane and the gain with ``lo`` (the training forward's variant). A routing the kernel does not solve, or a
-    shape outside its plan, is refused by name. Its kernel is not built: a call its descriptor admits is refused by name
-    (:class:`fsla.ops._ext.KernelNotBuilt`)."""
-    producer_descriptor(x, routing, weights, lo=lo)
-    not_built("produce")
+    shape outside its plan, is refused by name. The operands are handed as the kernel reads them: ``x`` and the weights in
+    bf16, the two biases in fp32, each contiguous; a level's write plane and then its read plane of
+    rows, scales and masks, a mask of no element where the level-side has none; the counts the density is made from,
+    zeroed (docs/specs/kernels/producer/blackwell.md)."""
+    made = producer_descriptor(x, routing, weights, lo=lo)
+    layout = routing.layout()
+    topology = layout.topology
+    B, T, _ = x.shape
+    H_w, d_v = _geometry(x, weights)
+    G, D = layout.read_terms, topology.D
+    aligned, device = topology.padded_widths, x.device
+    codes = [_code(a) for a in topology.write] + [_code(entry) for term in layout.terms for entry in term]
+    zeros, words = mask_rows(topology), -(-T // 32)
+    tied = tuple(tuple(type(entry) is Tied for entry in term) for term in layout.terms)
+
+    def sides(make):
+        """A level's write plane and then its read plane, level by level."""
+        return [make(level, read) for level in range(D) for read in (False, True)]
+
+    def rows_of(dtype):
+        return sides(lambda level, read: torch.empty(
+            quant.tile_shape(B, H_w * (G if read else 1), T, aligned[level]), dtype=dtype, device=device))
+
+    def mask_of(level: int, read: bool) -> torch.Tensor:
+        """The level's write mask, or its read terms' masks as one tensor; no element where none of them has one."""
+        if read:
+            held = any(zeros[g][level] and not tied[g][level] for g in range(G))
+            shape = (G, B, H_w, words, aligned[level]) if held else (0,)
+        else:
+            shape = (B, H_w, words, aligned[level]) if zeros[G][level] else (0,)
+        return torch.empty(shape, dtype=torch.int32, device=device)
+
+    digits = rows_of(quant.ROWS.dtype)
+    scales = sides(lambda level, read: torch.empty((B, H_w * (G if read else 1), T), dtype=torch.float32, device=device))
+    masks = sides(mask_of)
+    values = torch.empty((B, T, H_w, d_v), dtype=torch.bfloat16, device=device)
+    density = torch.empty((1 + G, D), dtype=torch.uint8, device=device)
+    #: a count a projected row (the write's levels and each read term's untied ones), then the launch's join
+    counts = torch.zeros(1 + sum(code != _TIED for code in codes), dtype=torch.int64, device=device)
+    residues = rows_of(quant.ROWS.dtype) if lo else []
+    gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
+    bias = weights.route_bias
+    extension().produce(
+        x.to(torch.bfloat16).contiguous(), weights.route_W.to(torch.bfloat16).contiguous(),
+        None if bias is None else bias.to(torch.float32).contiguous(), weights.gain_bias.to(torch.float32).contiguous(),
+        weights.v_W.to(torch.bfloat16).contiguous(), digits, scales, masks, values, density, counts, residues, gain,
+        list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
+        list(made.words), made.kernel)
+
+    def blocks(read: bool) -> tuple[quant.ScaledBlock, ...]:
+        return tuple(quant.ScaledBlock(digits[2 * level + read], scales[2 * level + read], quant.ROWS, aligned[level])
+                     for level in range(D))
+
+    write_masks = tuple(masks[2 * level] if zeros[G][level] else None for level in range(D))
+    read_masks = tuple(tuple(write_masks[level] if tied[g][level] else masks[2 * level + 1][g] if zeros[g][level] else None
+                             for level in range(D)) for g in range(G))
+    lo_planes = (tuple(residues[1::2]), tuple(residues[0::2])) if lo else None
+    return Produced(RouteFactors(topology, blocks(True), blocks(False)), values, Masks(PREFILL, read_masks, write_masks),
+                    density, lo_planes, gain)
 
 
 def _geometry(x: torch.Tensor, weights: ProducerWeights) -> tuple[int, int]:
