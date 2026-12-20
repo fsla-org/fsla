@@ -219,7 +219,7 @@ kernel_inspect = macro(
     },
 )
 
-def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options):
+def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options, timeout):
     device_sanitize(
         name = name,
         visibility = visibility,
@@ -227,6 +227,7 @@ def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options):
         needs = ["sm_%s" % arch for arch in BUILT_ARCHS],
         exceptions = exceptions,
         tool_options = tool_options,
+        timeout = timeout,
         data = SANITIZE_DATA,
         memory_gb = SANITIZE_MEMORY_GB,
     )
@@ -242,6 +243,7 @@ kernel_sanitize = macro(
         "tests": attr.string_list(mandatory = True, configurable = False, doc = "the pytest node ids it runs under compute-sanitizer, each a test of the kernel"),
         "exceptions": attr.string(configurable = False, doc = "the kernel's declared exceptions (`fsla_devtools.sanitize.exceptions_of`), as JSON text"),
         "tool_options": attr.string_list_dict(configurable = False, doc = "for a tool (memcheck, racecheck, synccheck, initcheck), the options passed to compute-sanitizer for that tool's run alone, as given"),
+        "timeout": attr.string(default = "eternal", configurable = False, values = ["short", "moderate", "long", "eternal"], doc = "the lane's kill timeout, about three times its slowest measured run (docs/rules/testing/first-run.md): the router reserves a start at it"),
     },
 )
 
