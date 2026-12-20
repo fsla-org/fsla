@@ -81,6 +81,11 @@ precede the last value steps of the one before. A level's first step overwrites 
 read block's first value step overwrites the accumulator. Levels alternate between the two score tiles and tile pairs
 between the two weight sets.
 
+What a level's Grams take of the call is formed once, at the launch, and read as the kernel's arguments (`LevelPlan`): its
+steps, the slices of its term before it, its rows' lines on from its write stage's first line, whether it is a 16-digit
+level, and whether it opens and closes a write stage. For a tile pair the issuer adds only the stage's first line and the
+term's first slice, so nothing that is constant over a call is derived again in the loop.
+
 ### A scale warp's order
 
 Two warps share a lane quarter, each with 32 of the score tile's 64 columns. For each term in hand the thread's read

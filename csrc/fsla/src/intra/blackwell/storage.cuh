@@ -47,11 +47,6 @@ struct Storage {
     return rings() + stage * kLayout.values_stage();
   }
 
-  __device__ static ops::MatrixDescriptor digits(ops::SmemAddr rows, unsigned leading) {
-    return ops::MatrixDescriptor::mn<0>(rows / kLineBytes, leading / kLineBytes,
-                                        Layout::kLineBytes / kLineBytes);
-  }
-
   __device__ static ops::MatrixDescriptor lines(ops::SmemAddr rows) {
     return ops::MatrixDescriptor::mn<Layout::kLineBytes>(
         rows / kLineBytes, Layout::kSliceBytes / kLineBytes, kTile / kLineBytes);

@@ -16,6 +16,12 @@ namespace fsla::intra::blackwell {
 inline constexpr int kMapAlign = 64;
 
 //: A level's rows are tile-major u8; a read plane is a head's term; `unit` the read digits'. The launch fills `fit`.
+//: A level's Grams as the launch forms them once (docs/guides/blackwell/intra.md#the-issuers-order).
+struct LevelPlan {
+  static constexpr std::uint32_t kOpens = 1, kCloses = 2, kNarrow = 4;
+  std::uint32_t steps, before, lines, edges;
+};
+
 struct Arguments {
   alignas(kMapAlign) std::uint8_t values_map[2 * kMapAlign];
   const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
@@ -29,6 +35,7 @@ struct Arguments {
   float unit;
   int widths[plan::IntraLayout::kMaxLevels];
   plan::IntraFit fit;
+  LevelPlan level[plan::IntraLayout::kMaxLevels];
 };
 
 template <int Channels, int Window, int Stamp>

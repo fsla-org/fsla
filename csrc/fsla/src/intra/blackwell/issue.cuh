@@ -59,16 +59,23 @@ struct Issue {
   static constexpr auto kGram = ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
 
   //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
-  __device__ __forceinline__ void gram(ops::SmemAddr rows, int width, int& slice, int resident,
-                                       unsigned& level, unsigned& swap) const {
-    const int steps = level_steps(width);
-    const int left = resident - slice;
+  //: `stage` is its write stage's first line and `slice` its term's first slice; the rest is the launch's plan.
+  __device__ __forceinline__ void gram(const LevelPlan& plan, unsigned stage, int slice,
+                                       int resident, unsigned& level, unsigned& swap) const {
+    const int steps = static_cast<int>(plan.steps);
+    const int from = slice + static_cast<int>(plan.before);
+    const int left = resident - from;
     const int held = left < steps ? (left > 0 ? left : 0) : steps;
     const unsigned tile = Handoffs::kScore + (level & 1u);
     const ops::TensorAddress scores = column(Layout{Channels}.score(level & 1u));
-    const ops::TensorAddress slices = column(Layout{Channels}.slice(slice));
-    const unsigned leading = width > Layout::kBlockDigits ? S::kBlock : S::zeros() - rows;
-    const ops::MatrixDescriptor first = S::digits(rows, leading);
+    const ops::TensorAddress slices = column(Layout{Channels}.slice(from));
+    //: a 16-digit level's second K half is the zeroed block, a distance forward of its rows
+    const unsigned line = stage + plan.lines;
+    const unsigned leading = (plan.edges & LevelPlan::kNarrow)
+                                 ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
+                                 : static_cast<unsigned>(S::kBlock / S::kLineBytes);
+    const ops::MatrixDescriptor first =
+        ops::MatrixDescriptor::mn<0>(line, leading, Layout::kLineBytes / S::kLineBytes);
     Turn{level >> 1}.acquire(released(edges, tile));
     ops::after_tensor_handoff();
 
@@ -92,7 +99,6 @@ struct Issue {
                        lead, true);
       commit(released(edges, slot));
     }
-    slice += steps;
     commit(ready(edges, tile));
     ++level;
   }
@@ -102,6 +108,11 @@ struct Issue {
     const auto& fit = args.fit;
     const bool alone = fit.in_hand == 1;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
+    //: the write ring's first line, a stage's lines and its length, formed once
+    const unsigned first = static_cast<unsigned>(S::write(fit, 0)) / S::kLineBytes;
+    const unsigned lines = static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes;
+    const unsigned stages = static_cast<unsigned>(fit.depth * fit.pair_stages);
+    const int levels = args.levels;
     unsigned level = 0, swap = 0, group = 0;
     Ring write{}, values{};
     Visit before{};
@@ -115,24 +126,21 @@ struct Issue {
         ops::after_tensor_handoff();
       }
       int slice = 0;
-      ops::SmemAddr rows = 0;
 #pragma unroll 1
       for (int term = 0; term < at.in_hand; ++term) {
+        const bool leads = alone || term == 0, trails = alone || term == at.in_hand - 1;
 #pragma unroll 1
-        for (int l = 0; l < args.levels; ++l) {
-          const bool end = l == args.levels - 1;
-          const bool opens = alone ? l % 2 == 0 : l == 0;
-          const bool closes = alone ? (l % 2 == 1 || end) : (term == at.in_hand - 1 && end);
-          if (opens) rows = S::write(fit, write.index);
-          if (opens && (alone || term == 0)) Turn{write.lap}.wait(ready(edges, write.index));
-          gram(rows, args.widths[l], slice, resident, level, swap);
-          rows += args.widths[l] * Layout::kWriteTile;
-
-          if (closes) {
+        for (int l = 0; l < levels; ++l) {
+          const LevelPlan plan = args.level[l];
+          if ((plan.edges & LevelPlan::kOpens) && leads)
+            Turn{write.lap}.wait(ready(edges, write.index));
+          gram(plan, first + write.index * lines, slice, resident, level, swap);
+          if ((plan.edges & LevelPlan::kCloses) && trails) {
             commit(released(edges, write.index));
-            write.advance(fit.depth * fit.pair_stages);
+            write.advance(stages);
           }
         }
+        slice += fit.term_slices;
       }
       if (at.last_of_group) {
         commit(released(edges, Handoffs::kSlices));

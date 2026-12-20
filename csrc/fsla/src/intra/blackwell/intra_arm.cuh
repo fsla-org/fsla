@@ -87,6 +87,21 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   using Tiles = typename S::Tiles;
   Arguments call = args;
   call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, {S::kRingBytes});
+  //: a write stage holds a pair of levels with one term in hand, and all the levels with several
+  const bool alone = call.fit.in_hand == 1;
+  unsigned before = 0, bytes = 0;
+  for (int l = 0; l < args.levels; ++l) {
+    const bool end = l == args.levels - 1;
+    const bool opens = alone ? l % 2 == 0 : l == 0;
+    const bool closes = alone ? (l % 2 == 1 || end) : end;
+    const unsigned steps = static_cast<unsigned>(level_steps(args.widths[l]));
+    if (opens) bytes = 0;
+    call.level[l] = {steps, before, bytes / S::kLineBytes,
+                     (opens ? LevelPlan::kOpens : 0u) | (closes ? LevelPlan::kCloses : 0u)
+                         | (args.widths[l] > Layout::kBlockDigits ? 0u : LevelPlan::kNarrow)};
+    before += steps;
+    bytes += static_cast<unsigned>(args.widths[l]) * Layout::kWriteTile;
+  }
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Window, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Tiles::kBytes));
