@@ -1,22 +1,27 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE INTRA'S ROLES TOGETHER (docs/guides/blackwell/intra.md#hand-offs), on a card: a launch returns on every shape of
-the nest -- one tile pair, half a window, a whole window with both read blocks, two write stages a tile pair -- and its
-sums are the fp64 within-window term's, slot by slot under the intra's rule. The oracle's arms grade every cell
-(`csrc/fsla/src/intra/tests/oracle_pair.py`); these four are the kernel's first run of a change."""
+the nest -- one tile pair, half a window, a whole window with both read blocks, two write stages a tile pair, and four
+terms over a whole window (two groups a read block, slices through the swap slots, a row reduced between the drain's two
+passes) -- and its sums are the fp64 within-window term's, slot by slot under the intra's rule. The oracle's arms grade every cell
+(`csrc/fsla/src/intra/tests/oracle_pair.py`); these are the kernel's first run of a change."""
 from __future__ import annotations
+
+import dataclasses
 
 import pytest
 import torch
 
 pytestmark = [pytest.mark.cuda]
 
-CELLS = ("carry-alt-k4-16x16-T64-s45259", "carry-alt-k4-256x256-T1024-s26361", "carry-alt-k4-256x256-T4096-s39032",
-         "carry-alt-k2-16x16x16x16-T2048-carried-s41239")
+#: a central cell, and the tokens it is run at where they are not its own
+CELLS = (("carry-alt-k4-16x16-T64-s45259", 0), ("carry-alt-k4-256x256-T1024-s26361", 0),
+         ("carry-alt-k4-256x256-T4096-s39032", 0), ("carry-alt-k2-16x16x16x16-T2048-carried-s41239", 0),
+         ("carry-alt-k4-256x256-T1024-q4-s63104", 4096))
 
 
-@pytest.mark.parametrize("cell", CELLS)
-def test_a_launch_returns_the_within_window_term(cell):
+@pytest.mark.parametrize(("cell", "tokens"), CELLS)
+def test_a_launch_returns_the_within_window_term(cell, tokens):
     """Into zeroed planes, against the reference at the window the intra's arms are compiled for."""
     from fsla.ops import intra as intra_ops
     from measure.cells import by_name, realize
@@ -27,6 +32,8 @@ def test_a_launch_returns_the_within_window_term(cell):
     from tests.oracle.tolerances import INTRA_MAGNITUDE
 
     spec = by_name(cell)
+    if tokens:
+        spec = dataclasses.replace(spec, tokens=tokens)
     routes, values, _masks, _density = bundle_of(spec, realize(spec))
     B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((B, H, T, values.shape[-1]), dtype=torch.float32, device=values.device)

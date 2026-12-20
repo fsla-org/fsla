@@ -3,9 +3,10 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:checks.bzl", "allow", "kernel_checks")
-load("//bazel:measurements.bzl", "kernel_obligations")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//measure:entries.bzl", "CARRY_TIMING_CELLS")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -122,14 +123,39 @@ kernel_checks(
     units = [":units"],
 )
 
+#: THE INTRA ALONE ON THE CARRY'S TIMING CELLS: it reads the same bundles and no state, launched without `dependent`.
+kernel_time(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    arm = "intra",
+    cells = CARRY_TIMING_CELLS,
+    requires = [":check.passed"],
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "intra",
+    cells = CARRY_TIMING_CELLS,
+    package = package_name(),
+)
+
+#: ONE CTA WITH WORK: a 64-token call is one tile pair of one read block, every role and hand-off once.
+kernel_sanitize(
+    name = "sanitize",
+    tests = [
+        "csrc/fsla/src/intra/tests/test_intra_contract.py::test_the_intra_adds_into_the_planes_it_is_given",
+    ],
+)
+
 kernel_obligations(
     kernel = "intra_kernel",
-    oracle = {"owed": "its arms are declared and none has run on a card"},
-    sanitizer = {"owed": "no sanitizer row is declared for the intra"},
+    oracle = "csrc/fsla/src/intra/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/intra:sanitize",
     phases = {"owed": "the intra has no stamped arm"},
     manifest = "//csrc/fsla/src/intra:check",
-    time = {"owed": "no timing entry is declared for the intra"},
-    stored = {"owed": "the intra has not been timed"},
+    time = "//csrc/fsla/src/intra:time",
+    stored = {"owed": "the data pin holds no B200 intra session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/intra/tests/test_intra_contract.py",
     integration = {"owed": "the composed prefill waits on the readout"},

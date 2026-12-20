@@ -216,7 +216,7 @@ def intra(fx) -> Launch:
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
-                                        stamp=stamp_level(fx)))
+                                        stamp=stamp_level(fx)), serving="intra")
     values = values.contiguous()
     products = scale_products(routes)
     num, den = output_planes(routes, values)
