@@ -207,28 +207,28 @@ def carry_plan(fx) -> Launch:
 
 def intra(fx) -> Launch:
     """THE INTRA on this cell's bundle (`fsla.ops.intra.intra`, docs/specs/kernels/intra.md): every within-window pair
-    added into zeroed planes, made once and zeroed by each call as the carry's op makes its own, the values and the planes
-    at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused by name."""
+    added into planes made once and zeroed between calls, as the carry's are, so a call is the intra's launch alone; the
+    values and the planes at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused
+    by name."""
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import output_planes, scale_products
-    from fsla.ops.intra import intra as intra_op
+    from fsla.ops.intra import bind_intra
     from measure.cells import realize
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)), serving="intra")
     values = values.contiguous()
-    products = scale_products(routes)
     num, den = output_planes(routes, values)
+    launch = bind_intra(routes, values, num, den, call, products=scale_products(routes))
 
-    def run():
+    def reset():
         num.zero_()
         den.zero_()
-        intra_op(routes, values, num, den, call, products=products)
-        return num, den
 
-    run()
-    return Launch(call=run)
+    launch()
+    reset()
+    return Launch(call=launch, reset=reset)
 
 
 # ------------------------------------------------------------------ layer cells
