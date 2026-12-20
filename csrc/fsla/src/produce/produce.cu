@@ -252,6 +252,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     args.last = blackwell::Divisor::of(rest ? rest : group);
     args.full = blackwell::Divisor::of(static_cast<unsigned>(batch) * args.pairs * group);
   });
+  //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
+  FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
   arm_switch<ProduceArmSet>({arm}, [&](auto key) {
     using Row = decltype(key);
     STD_TORCH_CHECK(

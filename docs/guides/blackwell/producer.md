@@ -45,7 +45,8 @@ A lane is a token of a block. Columns are 32-bit.
 The stages tile is the one run-time tile. A slot's lines are K-major under the 128-byte swizzle: a line is one token's, or
 one column's, 64 elements of the hidden width. A tensor map's box is fixed and a swizzled box lands on a swizzle period of
 eight lines, so a run of a tile's weights (its gains, its rows, its values) is copied in boxes of 8 << k lines, six maps a
-weights tensor, and each run starts on a line that is a multiple of 8; the lines a box reads past its run are columns the
+weights tensor, and each run starts on a line that is a multiple of 8. The launch lists a tile's weight copies once, ten
+at most, and the supply lane walks that list a stage; the lines a box reads past its run are columns the
 solvers never read. The bias step's operands are plain K-major 16-byte lines, a step's last eight elements a block of zeros
 both share.
 

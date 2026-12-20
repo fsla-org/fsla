@@ -43,6 +43,12 @@ struct ProduceTile {
   //: FIXED by the solver warpgroups' registers a thread (docs/specs/kernels/producer/blackwell.md#registers).
   static constexpr int kChunks = 11;
   std::uint8_t column[kChunks];  //: the first column of each 16-word chunk a thread holds
+  //: FIXED by three runs in 32 groups of eight lines: their boxes of 8 << k lines number ten at most.
+  static constexpr int kCopies = 10;
+  std::uint8_t copies;
+  //: A weight copy a stage: its first line (bits 0-7), its tensor map (its tensor times `kBoxes` plus its box, bits
+  //: 8-15) and its first source column (bits 16-31).
+  std::uint32_t copy[kCopies];
 };
 
 struct ProduceLayout {
@@ -55,6 +61,12 @@ struct ProduceLayout {
   static constexpr int kTileColumns = 256;
   //: FIXED by the tensor step's N granule and the eight lines of a swizzle period a weight run starts on.
   static constexpr int kColumnGranule = 8;
+  //: FIXED by the boxes of 8 << k lines up to a tile's 256.
+  static constexpr int kBoxes = 6;
+  //: FIXED by the fields of a tile's copy word: its line and its map a byte each, its column above them.
+  static constexpr int kCopyMapShift = 8, kCopyColumnShift = 16;
+  //: FIXED by a byte, the copy word's line field and its map field.
+  static constexpr std::uint32_t kCopyField = 0xff;
   //: FIXED by a tensor memory load's sixteen words a lane.
   static constexpr int kChunk = 16;
   static constexpr int kChunks = ProduceTile::kChunks;
@@ -214,6 +226,19 @@ struct ProduceLayout {
         column += values;
       }
       t.n = static_cast<std::uint16_t>(rounded(column));
+      for (int k = 0; k < t.runs; ++k) {
+        const std::uint32_t eights =
+            static_cast<std::uint32_t>(rounded(t.run[k].columns)) / kColumnGranule;
+        std::uint32_t done = 0;
+        for (int box = 0; box < kBoxes; ++box) {
+          if (((eights >> box) & 1u) == 0) continue;
+          const std::uint32_t map = static_cast<std::uint32_t>(t.run[k].tensor) * kBoxes
+                                    + static_cast<std::uint32_t>(box);
+          t.copy[t.copies++] = (t.run[k].line + done) | (map << kCopyMapShift)
+                               | ((t.run[k].source + done) << kCopyColumnShift);
+          done += static_cast<std::uint32_t>(kColumnGranule) << box;
+        }
+      }
       ++out.tiles;
       i = j;
       v |= take ? 1 : 0;
@@ -260,6 +285,13 @@ constexpr bool sound(const ProduceLayout& cut, const int* widths, int rows, int 
       lines = tile.run[k].line + tile.run[k].columns;
     }
     if (lines > tile.n) return false;
+    int copied = 0;
+    for (int k = 0; k < tile.copies; ++k) {
+      const int box =
+          static_cast<int>((tile.copy[k] >> L::kCopyMapShift) & L::kCopyField) % L::kBoxes;
+      copied += L::kColumnGranule << box;
+    }
+    if (tile.copies > ProduceTile::kCopies || copied != tile.n) return false;
     with_values += tile.has_values;
     row += tile.rows;
   }

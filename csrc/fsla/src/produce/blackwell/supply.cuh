@@ -67,36 +67,27 @@ struct Supply {
   }
 
   //: @region supply_slot
-  //: A slot's copies: each live block's slice of the hidden states, then each run of the tile's weights in boxes of
-  //: 8 << k lines.
+  //: A slot's copies: each live block's slice of the hidden states, then the tile's weight copies as the launch
+  //: listed them.
   __device__ __forceinline__ static void slot(const Arguments& args, const plan::ProduceTile& tile,
                                               const Place& at, ops::SmemAddr slot,
-                                              ops::SmemAddr full, int stage, bool leader) {
+                                              ops::SmemAddr full, int stage, unsigned bytes,
+                                              bool leader) {
     const int k = stage * Layout::kStageK;
-    unsigned bytes = at.live * S::kBlockBytes;
-#pragma unroll 1
-    for (int r = 0; r < tile.runs; ++r)
-      bytes += Layout::rounded(tile.run[r].columns) * Layout::kLineBytes;
     ops::mbar_expect_bytes_if(full, ops::ByteCount{bytes}, leader);
 #pragma unroll 1
     for (int b = 0; b < at.live; ++b)
       ops::stage_box_3d_if(slot + b * S::kBlockBytes, &args.maps.hidden, k,
                            at.token + b * Layout::kBlockTokens, at.batch, full, leader);
     const ops::SmemAddr weights = slot + args.blocks * S::kBlockBytes;
+    const CUtensorMap* maps = &args.maps.weights[0][0];
 #pragma unroll 1
-    for (int r = 0; r < tile.runs; ++r) {
-      const auto& run = tile.run[r];
-      const unsigned eights = Layout::rounded(run.columns) / Layout::kColumnGranule;
-      unsigned line = run.line, column = run.source;
-      static_for<kBoxes>([&](auto box) {
-        constexpr unsigned kLines = Layout::kColumnGranule << decltype(box)::value;
-        const bool live = (eights >> decltype(box)::value) & 1u;
-        ops::stage_box_3d_if(weights + line * Layout::kLineBytes,
-                             &args.maps.weights[run.tensor][decltype(box)::value], k, column,
-                             at.head, full, leader && live);
-        line += live ? kLines : 0u;
-        column += live ? kLines : 0u;
-      });
+    for (int c = 0; c < tile.copies; ++c) {
+      const unsigned word = tile.copy[c];
+      ops::stage_box_3d_if(weights + (word & Layout::kCopyField) * Layout::kLineBytes,
+                           maps + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), k,
+                           static_cast<int>(word >> Layout::kCopyColumnShift), at.head, full,
+                           leader);
     }
   }
 
@@ -116,12 +107,13 @@ struct Supply {
       ops::async_fence();
       ops::warp_sync();
       ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
+      const unsigned bytes = at.live * S::kBlockBytes + tile.n * Layout::kLineBytes;
 #pragma unroll 1
       for (int s = 0; s < args.stages; ++s) {
         auto& slot_edges = edges.slot[index];
         if (lap) ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.released), (lap - 1) & 1);
         slot(args, tile, at, stages + index * slot_bytes, ops::smem_addr(&slot_edges.ready), s,
-             leader);
+             bytes, leader);
         if (++index == static_cast<unsigned>(args.ring)) {
           index = 0;
           ++lap;

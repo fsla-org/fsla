@@ -224,6 +224,9 @@ class FSLA(nn.Module):
         self.o_proj = nn.Linear(self.value_dim, hidden_size, bias=False)
         #: the weights' copies for a step no gradient flows through (fsla/_inference_copy.py).
         self._route_copy = InferenceCopy()
+        #: the two biases as the producer's launch reads them, fp32
+        self._route_bias_copy = InferenceCopy()
+        self._gain_bias_copy = InferenceCopy()
         #: the value projection's rows as the producer reads them, each head's padded with zero rows to `op_d_v`
         self._value_rows = _value_rows(num_heads, d_v, self.op_d_v)
         self._v_copy = InferenceCopy(self._value_rows)
@@ -356,7 +359,12 @@ class FSLA(nn.Module):
         route_W = self._route_copy(self.route_W, dtype) if reads_copy(self.route_W) else self.route_W.to(dtype)
         v_W = self.v_proj.weight
         v_W = self._v_copy(v_W, torch.bfloat16) if reads_copy(v_W) else self._value_rows(v_W.to(torch.bfloat16))
-        return ProducerWeights(route_W=route_W, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=v_W)
+        route_bias, gain_bias = self.route_bias, self.gain_bias
+        if route_bias is not None and reads_copy(route_bias):
+            route_bias = self._route_bias_copy(route_bias, torch.float32)
+        if reads_copy(gain_bias):
+            gain_bias = self._gain_bias_copy(gain_bias, torch.float32)
+        return ProducerWeights(route_W=route_W, route_bias=route_bias, gain_bias=gain_bias, v_W=v_W)
 
     def _prefill(self, x: torch.Tensor, state, decay):
         """THE PREFILL (docs/specs/interface/segments.md). A call the plan does not cut is one op call: the producer's one call

@@ -16,7 +16,7 @@ namespace fsla::produce::blackwell {
 using Layout = plan::ProduceLayout;
 
 //: FIXED by the boxes a weight run is copied in: 8 << k of its lines, k below 6, the largest a whole tile.
-inline constexpr int kBoxes = 6;
+inline constexpr int kBoxes = plan::ProduceLayout::kBoxes;
 //: FIXED by the registry's solve codes (fsla/ops/produce.py).
 inline constexpr int kSoftmax = 0, kEntmax15 = 1, kSparsemax = 2;
 //: FIXED by the sides a head has: its write and its read terms.

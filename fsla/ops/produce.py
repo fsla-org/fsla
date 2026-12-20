@@ -222,8 +222,8 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     out, the lo plane and the gain with ``lo`` (the training forward's variant). A routing the kernel does not solve, or a
     shape outside its plan, is refused by name. The operands are handed as the kernel reads them: ``x`` and the weights in
     bf16, the two biases in fp32, each contiguous; a level's write plane and then its read plane of
-    rows, scales and masks, a mask of no element where the level-side has none; the counts the density is made from,
-    zeroed (docs/specs/kernels/producer/blackwell.md)."""
+    rows, scales and masks, a mask of no element where the level-side has none; the counts the density is made from, which
+    the launch zeroes (docs/specs/kernels/producer/blackwell.md)."""
     made = producer_descriptor(x, routing, weights, lo=lo)
     layout = routing.layout()
     topology = layout.topology
@@ -258,7 +258,7 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     values = torch.empty((B, T, H_w, d_v), dtype=torch.bfloat16, device=device)
     density = torch.empty((1 + G, D), dtype=torch.uint8, device=device)
     #: a count a projected row (the write's levels and each read term's untied ones), then the launch's join
-    counts = torch.zeros(1 + sum(code != _TIED for code in codes), dtype=torch.int64, device=device)
+    counts = torch.empty(1 + sum(code != _TIED for code in codes), dtype=torch.int64, device=device)
     residues = rows_of(quant.ROWS.dtype) if lo else []
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
     bias = weights.route_bias

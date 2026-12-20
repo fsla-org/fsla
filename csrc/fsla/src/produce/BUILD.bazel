@@ -3,7 +3,7 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "device_session", "tree_part")
-load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_obligations", "kernel_sanitize")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//measure:entries.bzl", "PRODUCE_TIMING_CELLS", "entry_name")
@@ -82,6 +82,15 @@ device_session(
     entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_TIMING_CELLS],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
+    split_store = True,
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "produce",
+    cells = PRODUCE_TIMING_CELLS[:3],
+    package = package_name(),
 )
 
 kernel_sanitize(
