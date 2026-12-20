@@ -66,7 +66,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     take_registers<kIssueRegisters<Channels>>();
     if (warp == kIssuer) {
       //: @region issue
-      Issue<S, Channels>{edges, args, ops::elect_issuer()}.run(walk);
+      Issue<S, Channels>{edges, args, ops::elect_issuer(), edges.tensor_base}.run(walk);
     } else if (warp == kIssuer + 1) {
       //: @region supply
       Supply<S>{edges, args, walk, ops::elect_issuer()}.write();

@@ -14,9 +14,11 @@ struct Issue {
   Handoffs& edges;
   const Arguments& args;
   bool lead;
+  //: tensor memory's first column, read once: it is the launch's
+  std::uint32_t base;
 
   __device__ __forceinline__ ops::TensorAddress column(int index) const {
-    return ops::TensorAddress{edges.tensor_base} + static_cast<unsigned>(index);
+    return ops::TensorAddress{base} + static_cast<unsigned>(index);
   }
 
   __device__ __forceinline__ void commit(Signal& signal) const {
@@ -35,14 +37,16 @@ struct Issue {
     if (at.first_of_block) Turn{at.block}.acquire(released(edges, Handoffs::kAccumulator));
     ops::after_tensor_handoff();
 
-    const ops::SmemAddr rows = S::values(values.index);
+    //: a step's sixteen tokens are a fixed number of lines on from the step before: one descriptor, then adds
+    constexpr unsigned kLines = Layout::kStepTokens * Layout::kLineBytes / S::kLineBytes;
+    const ops::MatrixDescriptor first = S::lines(S::values(values.index));
     const ops::TensorAddress sums = column(Layout{Channels}.accumulator());
     const ops::TensorAddress weights = column(Layout{Channels}.weights(at.index & 1u));
 #pragma unroll
     for (int step = 0; step < kSteps; ++step)
       ops::tensor_mma<0>(sums, weights + step * Layout::kStepColumns,
-                         S::lines(rows + step * Layout::kStepTokens * Layout::kLineBytes), kStep,
-                         uint4{}, step > 0 || !at.first_of_block, lead, 1);
+                         ops::MatrixDescriptor{first.value + step * kLines}, kStep, uint4{},
+                         step > 0 || !at.first_of_block, lead, 1);
 
     commit(released(edges, set));
     commit(released(edges, stage));
@@ -50,25 +54,32 @@ struct Issue {
     values.advance(args.fit.depth);
   }
 
+  //: A step's write digits are a fixed number of lines on from the step before: one descriptor a level, then adds.
+  static constexpr unsigned kStepLines = 2 * S::kBlock / S::kLineBytes;
+  static constexpr auto kGram = ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
+
   //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
   __device__ __forceinline__ void gram(ops::SmemAddr rows, int width, int& slice, int resident,
                                        unsigned& level, unsigned& swap) const {
-    constexpr auto kStep = ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
-    constexpr int kMost = Layout::kMaxSteps;
     const int steps = level_steps(width);
     const int left = resident - slice;
     const int held = left < steps ? (left > 0 ? left : 0) : steps;
     const unsigned tile = Handoffs::kScore + (level & 1u);
     const ops::TensorAddress scores = column(Layout{Channels}.score(level & 1u));
+    const ops::TensorAddress slices = column(Layout{Channels}.slice(slice));
     const unsigned leading = width > Layout::kBlockDigits ? S::kBlock : S::zeros() - rows;
+    const ops::MatrixDescriptor first = S::digits(rows, leading);
     Turn{level >> 1}.acquire(released(edges, tile));
     ops::after_tensor_handoff();
 
+    //: every level is the widest's block, a step past its own or its resident slices off by its own test: steps
+    //: under one shared test, or a block chosen by a switch, are branched around lane by lane
+    constexpr int kMost = Layout::kMaxSteps;
 #pragma unroll
     for (int step = 0; step < kMost; ++step)
-      ops::tensor_gram(scores, column(Layout{Channels}.slice(slice + step)),
-                       S::digits(rows + step * 2 * S::kBlock, leading), kStep, step > 0, lead,
-                       step < held);
+      ops::tensor_gram(scores, slices + step * Layout::kSliceColumns,
+                       ops::MatrixDescriptor{first.value + step * kStepLines}, kGram, step > 0,
+                       lead, step < held);
 
 #pragma unroll 1
     for (int step = held; step < steps; ++step, ++swap) {
@@ -77,8 +88,8 @@ struct Issue {
       Turn{swap >> 1}.wait(ready(edges, slot));
       ops::after_tensor_handoff();
       ops::tensor_gram(scores, column(Layout{Channels}.slice(place)),
-                       S::digits(rows + step * 2 * S::kBlock, leading), kStep, step > 0, lead,
-                       true);
+                       ops::MatrixDescriptor{first.value + step * kStepLines}, kGram, step > 0,
+                       lead, true);
       commit(released(edges, slot));
     }
     slice += steps;
