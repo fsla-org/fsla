@@ -7,21 +7,21 @@ tile that of the solver warps.
 
 ## Launch decisions
 
-The launch function decides these from the call's hidden width, its logical widths, its G and its value width, and hands
-them to the kernel as launch arguments. The kernel's layout and the launch read the same function.
+The launch function (`csrc/fsla/src/common/plan/produce_layout.h`, `ProduceLayout::cut`) decides these from the call's
+hidden width, its logical widths, its gains and its value width, and the launch hands them to the kernel as arguments.
 
 | Decision | Rule |
 | --- | --- |
 | A head's columns | Its routing weights' columns in their order, the levels at their logical widths, then its value columns |
-| A tile | A run of whole rows in that order, at most 256 columns; the head's gain columns lead its first tile and its value columns close one tile |
+| A tile | A run of whole rows in that order, at most 256 columns; the head's gain columns lead its first tile and its value columns close one tile. A tile's runs each start on a column that is a multiple of 8: the gains pad to 8 and the values start on the next 8. A tile's last 16-word load stays inside 256 columns |
 | The cut | The fewest tiles; of the cuts with that count, the fewest rows past the held rows; of those, the one whose widest tile is narrowest |
 | A step's N | The tile's columns rounded up to 8; the columns past the tile's are summed and never read |
 | Live blocks | Two, or one for a sequence's odd last block |
 | A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
-| Held rows | A tile's gain columns, then each of its rows in order where the threads' room still takes it: 192 words, 176 where the head has more than eight gains. The value columns are never held |
+| Held rows | Each of a tile's rows in order where the thread's eleven 16-word chunks still take it, a row the chunks its width rounds up to. The gain columns and the value columns are never held as rows |
 | A share | The held rows over the tile's stages but the last, rounded up |
-| Head groups | As many heads as their weights fit half the card's L2, and at least one |
+| Head groups | One group of every head |
 
 ## Tensor memory
 
@@ -37,14 +37,17 @@ A lane is a token of a block. Columns are 32-bit.
 | Tile | Holds | Written |
 | --- | --- | --- |
 | Controls | Every barrier below and the tensor memory base | At entry |
-| Ones | 128 lines of 32 bytes, a BF16 one and fifteen zeros: the bias step's A operand | At entry |
-| Bias lines, two | 256 lines of 32 bytes, a column's bias as BF16 and fifteen zeros: the bias step's B operand | The zeros at entry; a tile's biases by warp 9, a tile ahead |
+| Ones | 128 lines of 16 bytes, a BF16 one and seven zeros: the first eight elements of the bias step's A operand | At entry |
+| Bias lines, two | 256 lines of 16 bytes, a column's bias as BF16 and seven zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
+| Zeros | 256 lines of 16 bytes: the last eight elements of both operands of the bias step | At entry |
 | Stages | The ring's slots: each live block's hidden-state slice, 128 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
 
 The stages tile is the one run-time tile. A slot's lines are K-major under the 128-byte swizzle: a line is one token's, or
-one column's, 64 elements of the hidden width. A tile whose columns are not one run of one
-weights tensor, the first tile's gains and rows or a tile's rows and values, lands its weight slice as a copy a run, each
-run's lines following the last's.
+one column's, 64 elements of the hidden width. A tensor map's box is fixed and a swizzled box lands on a swizzle period of
+eight lines, so a run of a tile's weights (its gains, its rows, its values) is copied in boxes of 8 << k lines, six maps a
+weights tensor, and each run starts on a line that is a multiple of 8; the lines a box reads past its run are columns the
+solvers never read. The bias step's operands are plain K-major 16-byte lines, a step's last eight elements a block of zeros
+both share.
 
 ## The stage graph
 
@@ -53,12 +56,12 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | Work | Role | Waits on | In flight ahead of use | Its completion hands off |
 | --- | --- | --- | --- | --- |
 | A slot's tile copies | Supply lane | The slot's release | Every slot the issuer does not hold | The slot full, on the copies' bytes |
-| A tile's bias lines: global loads, then shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
+| A tile's bias lines: eight 2-byte global loads a lane, then eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
 | A block's bias step of a tile | Issuer | The lines ready; the block's accumulator's release | None | After the second block's, the lines' release |
 | A stage's steps, block by block | Issuer | The slot full | None: the supply is ahead | The stage's commits: the slot's release and the pace. A block's last step of a tile hands its accumulator over |
-| The hand-over: a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | Every load of a thread's rows, then one wait | The accumulator's release, after the rows left in place |
+| The hand-over: the rows left in place and the values swept, then a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | A sweep's next chunk; then all eleven loads of a thread's chunks, and one wait | The accumulator's release |
 | A row left in place: its loads, its solve, its stores | The same warps | Its own loads | The next chunk's load | Nothing of its own |
-| A share of the held rows: solve, quantize, stores | Solver warps | The pace of a stage | Several rows' chains interleaved; nothing on memory | The pace's release |
+| A share of the held rows: solve, quantize, stores | Solver warps | The pace of a stage | A chunk's logits on two to four chains; nothing on memory | The pace's release |
 | The density's reductions | One lane a solver warp | The pace | One a pace | Nothing |
 
 ### The issuer's order
@@ -75,13 +78,21 @@ rows are taken.
 
 Warp w holds lane quarter w mod 4 of block w div 4: a thread is a token. For each tile and each of its stages the warp
 waits for the stage's pace, solves its share of the rows it holds, which are the tile before's, and arrives on the pace's
-release. After the tile's last stage it waits for its accumulator's hand-over, issues the loads of the rows it will hold,
-takes the rows left in place while those loads are in flight, waits once, and arrives on the accumulator's release. At a
-head's first hand-over the gain columns come first: each thread forms its token's gains and holds them for the head. The
-CTA's last group has no stage after it and is solved in one run.
+release. After the tile's last stage it waits for its accumulator's hand-over. At a head's first hand-over the gain columns
+come first: each thread forms its token's gains and holds them for the head. It then sweeps the rows left in place and the
+values where they are, a chunk in flight ahead, issues the eleven loads of its chunks as one burst, waits once, masks the
+tail of a held row that ends inside a chunk, and arrives on the accumulator's release. The held words of the tile before
+are dead through the sweeps, so the sweeps' chunks and the held words never share the registers. The CTA's last group has
+no stage after it and is solved in one run.
 
-Within a share a thread keeps several rows' chains in flight: a row's sweeps are serial, each needing the threshold of
-the one before, and its logits within a sweep are not.
+A thread's held words are eleven 16-word chunks, a row a run of whole chunks. Registers are not indexed at run time, so a
+row's chunk is reached through ordered comparisons into the compiled segment of that chunk. One row program serves a held
+row and a row in tensor memory: it takes its chunks from an accessor, the held chunk's segment or a 16-word load. A pass
+over a row's chunks makes its scalar opaque inside the segment: the arithmetic of every chunk is invariant in the chunk
+loop, and the compiler otherwise computes all of it ahead of the loop and keeps it.
+
+A share solves its rows one after another. A row's sweeps are serial, each needing the threshold of the one before; within
+a sweep a chunk's sixteen logits run on two to four chains.
 
 ### The supply warp's order
 
@@ -118,9 +129,9 @@ The [spec](../../specs/kernels/producer/blackwell.md#registers) fixes each warpg
 
 | Role | Phase | Live registers a thread |
 | --- | --- | --- |
-| Solver | The hand-over | The held words loading, up to 192; the token's gains |
+| Solver | The hand-over | Two or three chunks of a sweep, then the held words loading, up to 176; the token's seventeen gains |
 | Solver | A share | The held words; for each row in flight its max, its threshold and its sums; the gains |
-| Solver | A row left in place | The held words; one chunk of 16 words; the row's max, threshold and sums |
+| Solver | A row left in place | Two chunks of 16 words, a third where the row ends inside a chunk; the row's max, threshold and sums; the gains |
 | Issuer | Every phase | The step's two descriptors and its accumulator's address; its facts of the call packed |
 | Supply | Every phase | A copy's source and destination; a lane's eight bias words while it writes the lines |
 
@@ -130,10 +141,10 @@ Each component's line is stated here before its code: who executes it, how often
 
 | Component | Executes | A trip |
 | --- | --- | --- |
-| Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one tile copy a live block and one or two for the weight slice |
-| Supply, the bias lines | Warp 9's lanes, once a tile | One wait; a 16-byte load and eight 2-byte stores a lane; a fence; one arrival |
+| Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one tile copy a live block and one a box of each run of the weight slice |
+| Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 2-byte loads and eight 16-byte stores a lane; a fence; one arrival |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; two commits and one wait for a pace's release. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
-| Solver, the hand-over | Each solver warp, once a tile | One wait, twelve loads of 16 words, one wait, one arrival |
+| Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row of its share | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
 | Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max; six sweeps of four a logit, the sum of squares on four chains, each sweep closed by a reciprocal; four a logit to quantize; three a packed word; two a digit column for the ballot and one a logit for the live count; w / 16 digit stores, four mask stores a 16 columns, a scale store and the row's count kept for its reduction: 573 at w = 16 |
 | Solver, a sparsemax row of w logits | The same | w / 2 for the max; eight sweeps of five a logit, each closed by a reciprocal; three a logit to quantize; the pack, the ballot, the count and the stores as entmax 1.5's: 801 at w = 16 |

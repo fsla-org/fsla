@@ -67,16 +67,16 @@ def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
         _facts(**override)
 
 
-@pytest.mark.parametrize("profile", ["produce", "produce_backward"])
-def test_the_empty_contract_refuses_every_call_by_name(profile):
-    """The registry holds no descriptor of either profile: the planner refuses the device part's device, naming the
-    profile's contract."""
+@pytest.mark.parametrize(("profile", "residues"), [("produce", 0), ("produce_backward", 1)])
+def test_the_trees_contract_admits_each_profile_and_names_its_arm(profile, residues):
+    """The tree's own contract holds each profile's internal descriptors: the planner admits the call and names the arm its
+    matcher picks, without the lo plane for the forward and with it for the backward profile."""
     run = _plan(profile, _facts())
-    assert run.returncode == 1 and f"FSLA's {profile} contract" in run.stderr, run.stderr
+    assert run.returncode == 0 and f"arm: residues={residues}" in run.stdout, run.stderr
 
 
 def test_the_planner_checks_the_descriptor_and_picks_its_matchers_arm():
-    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d).lo" in ENV
+    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d).residues" in ENV
 
 
 @pytest.mark.parametrize("text", [

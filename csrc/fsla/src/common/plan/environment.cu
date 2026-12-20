@@ -184,7 +184,7 @@ int profile_arm(const std::vector<std::int64_t>& words, int device, const Produc
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
   same_fact(R::copy_tied(d), call.tied, "tied copy");
-  return produce_arm(d).lo;
+  return produce_arm(d).residues;
 }
 
 CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,

@@ -1,0 +1,257 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// The compiled producer arms and the launch decisions of a call (docs/specs/kernels/producer/blackwell.md).
+#include "produce/api.cuh"
+
+#include <algorithm>
+#include <limits>
+
+#include "common/arch_runtime.cuh"
+#include "common/select.cuh"
+#include "common/tensor_map.cuh"
+#include "plan/environment.h"
+#include "plan/produce_layout.h"
+
+#include "common/arm_switch.cuh"
+#include "produce/blackwell/launch.cuh"
+#include "produce/blackwell/storage.cuh"
+#include "produce_selection.inc"
+
+namespace fsla::produce {
+
+FSLA_DEFINE_ARM_SET(ProduceArmSet, PRODUCE);
+
+std::vector<std::vector<std::int64_t>> arms() { return ProduceArmSet::rows(); }
+
+namespace {
+
+using I64 = std::int64_t;
+using blackwell::Layout;
+//: FIXED by the tile-major routing contract and the token-packed masks.
+constexpr int kRowTokens = 64, kDigits = 16, kWordTokens = 32;
+constexpr int kTied = -1;
+
+void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+  check_operand(tensor, dtype, device, name);
+  const auto dims = tensor.sizes();
+  STD_TORCH_CHECK(
+      dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
+      name, " needs ", shape(expected), ", got ", shape(dims));
+  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignof(uint4) == 0,
+                  name, " requires a 16-byte aligned base");
+}
+
+//: A level's aligned width: the next power of two at or above 16.
+int aligned(I64 width) {
+  int out = kDigits;
+  while (out < width) out *= 2;
+  return out;
+}
+
+//: The byte of a level-side with no mask: its logical over its aligned width (docs/specs/interface/density.md).
+std::uint8_t declared(I64 width) {
+  const I64 total = aligned(width);
+  return static_cast<std::uint8_t>(std::clamp<I64>((2 * 256 * width + total) / (2 * total), 1, 256)
+                                   - 1);
+}
+
+//: The maps of a weights tensor `[heads, columns, hidden]`, a box of 8 << k columns each.
+void encode_weights(CUtensorMap* maps, const Tensor& weights, I64 heads, I64 columns, I64 hidden) {
+  for (int k = 0; k < blackwell::kBoxes; ++k)
+    encode_map_3d(maps + k, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
+                  const_cast<void*>(weights.const_data_ptr()), hidden, columns, heads,
+                  Layout::kStageK, Layout::kColumnGranule << k, CU_TENSOR_MAP_SWIZZLE_128B);
+}
+
+}  // namespace
+
+void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
+         std::vector<Tensor> digits, std::vector<Tensor> scales, std::vector<Tensor> masks,
+         Tensor values, Tensor density, Tensor counts, std::vector<Tensor> lo,
+         std::optional<Tensor> gains, std::vector<I64> widths, std::vector<I64> codes,
+         std::vector<I64> gain_slots, std::vector<I64> descriptor, std::string profile) {
+  check_arch_table();
+  STD_TORCH_CHECK(x.is_cuda(), "the producer's hidden states must be CUDA");
+  const auto device = x.get_device_index();
+  const DeviceGuard guard(device);
+  const auto& card = card_of(device);
+  STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
+                  "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
+                  "[H d_v, hidden]");
+  const I64 batch = x.size(0), tokens = x.size(1), hidden = x.size(2), heads = route_W.size(0);
+  const I64 levels = static_cast<I64>(widths.size());
+  STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
+                  "the producer takes one to four levels and a solve code a side and level");
+  const I64 sides = static_cast<I64>(codes.size()) / levels, terms = sides - 1;
+  STD_TORCH_CHECK(
+      terms >= 1 && terms <= Layout::kMaxTerms && static_cast<I64>(gain_slots.size()) == sides,
+      "the producer takes 1 to 16 read terms and a gain slot a side");
+  STD_TORCH_CHECK(heads >= 1 && v_W.size(0) % heads == 0, "v_W holds a whole d_v a write head");
+  const I64 channels = v_W.size(0) / heads;
+
+  blackwell::Arguments args{};
+  plan::ProduceCall call{
+      widths, terms, heads, hidden, channels, tokens, batch * heads * terms, {false, false, false},
+      false};
+  int row_widths[Layout::kMaxRows];
+  int rows = 0, gain_count = 0;
+  I64 routing = 0;
+  for (I64 side = 0; side < sides; ++side) {
+    for (I64 level = 0; level < levels; ++level) {
+      const I64 code = codes[side * levels + level];
+      const I64 solve = code == kTied ? codes[level] : code;
+      STD_TORCH_CHECK(
+          solve >= blackwell::kSoftmax && solve <= blackwell::kSparsemax
+              && (code != kTied || side != 0),
+          "the producer solves softmax and entmax at 1.5 and 2; a read level may be tied");
+      const bool masked = solve != blackwell::kSoftmax;
+      args.declared[side][level] = declared(widths[level]);
+      args.count_row[side][level] =
+          !masked ? blackwell::kNoCount : static_cast<std::uint8_t>(code == kTied ? level : rows);
+      if (code == kTied) {
+        call.tied = true;
+        args.target[level].tied |= 1u << (side - 1);
+        continue;
+      }
+      call.solves[solve] = true;
+      args.target[rows] = {0, static_cast<std::uint8_t>(level), static_cast<std::uint8_t>(side),
+                           static_cast<std::uint8_t>(solve), masked};
+      row_widths[rows++] = static_cast<int>(widths[level]);
+      routing += widths[level];
+    }
+    const I64 slot = gain_slots[side];
+    STD_TORCH_CHECK(slot == -1 || slot == gain_count,
+                    "the gain columns follow the routing columns in write then read-term order");
+    args.gain_slot[side] = static_cast<std::int8_t>(slot);
+    gain_count += slot >= 0;
+  }
+  const int arm = plan::produce_profile_arm(profile, descriptor, device, call);
+  const bool with_lo = !lo.empty();
+
+  operand(x, device, Dtype::BFloat16, {batch, tokens, hidden}, "the producer's hidden states");
+  operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
+          "the producer's routing weights");
+  operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
+  operand(gain_bias, device, Dtype::Float, {heads, gain_count}, "the producer's gain bias");
+  if (route_bias)
+    operand(*route_bias, device, Dtype::BFloat16, {heads, routing}, "the producer's routing bias");
+  operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
+          "the producer's values");
+  operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
+  operand(counts, device, Dtype::Long, {rows + 1}, "the producer's counts");
+  const I64 tiles = (tokens + kRowTokens - 1) / kRowTokens;
+  const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
+  STD_TORCH_CHECK(
+      static_cast<I64>(digits.size()) == 2 * levels && static_cast<I64>(scales.size()) == 2 * levels
+          && static_cast<I64>(masks.size()) == 2 * levels
+          && static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0)
+          && gains.has_value() == with_lo,
+      "the producer takes a write and a read plane a level of digits, scales and masks, "
+      "and of the lo plane with its gains where the profile writes them");
+  for (I64 level = 0; level < levels; ++level) {
+    const int width = aligned(widths[level]);
+    args.aligned[level] = static_cast<std::uint16_t>(width);
+    auto& planes = args.level[level];
+    for (int read = 0; read < 2; ++read) {
+      const I64 held = read ? heads * terms : heads;
+      const Shape rows_shape{batch, held, tiles, width / kDigits, kRowTokens, kDigits};
+      operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows");
+      operand(scales[2 * level + read], device, Dtype::Float, {batch, held, tokens},
+              "the producer's scales");
+      planes.digits[read] = digits[2 * level + read].mutable_data_ptr<std::uint8_t>();
+      planes.scale[read] = scales[2 * level + read].mutable_data_ptr<float>();
+      const auto& mask = masks[2 * level + read];
+      if (mask.numel() != 0) {
+        if (read) {
+          operand(mask, device, Dtype::Int, {terms, batch, heads, words, width},
+                  "the producer's read masks");
+        } else {
+          operand(mask, device, Dtype::Int, {batch, heads, words, width},
+                  "the producer's write mask");
+        }
+        planes.mask[read] = reinterpret_cast<std::uint32_t*>(mask.mutable_data_ptr<std::int32_t>());
+      }
+      if (with_lo) {
+        operand(lo[2 * level + read], device, Dtype::Char, rows_shape, "the producer's lo plane");
+        planes.lo[read] = lo[2 * level + read].mutable_data_ptr<std::int8_t>();
+      }
+    }
+  }
+  for (int row = 0; row < rows; ++row) {
+    const auto& target = args.target[row];
+    STD_TORCH_CHECK(!target.masked || args.level[target.level].mask[target.side != 0] != nullptr,
+                    "a level that can make zeros takes its mask");
+  }
+  if (with_lo)
+    operand(*gains, device, Dtype::Float, {batch, heads, gain_count, tokens},
+            "the producer's gains");
+
+  args.layout = Layout::cut(row_widths, rows, gain_count, static_cast<int>(channels));
+  args.route_bias =
+      route_bias ? static_cast<const __nv_bfloat16*>(route_bias->const_data_ptr()) : nullptr;
+  args.gain_bias = gain_bias.const_data_ptr<float>();
+  args.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
+  args.gains = with_lo ? gains->mutable_data_ptr<float>() : nullptr;
+  args.counts = reinterpret_cast<std::uint64_t*>(counts.mutable_data_ptr<I64>());
+  args.density = density.mutable_data_ptr<std::uint8_t>();
+  args.batch = static_cast<int>(batch);
+  args.heads = static_cast<int>(heads);
+  args.tokens = static_cast<int>(tokens);
+  args.hidden = static_cast<int>(hidden);
+  args.channels = static_cast<int>(channels);
+  args.terms = static_cast<int>(terms);
+  args.levels = static_cast<int>(levels);
+  args.routing_columns = static_cast<int>(routing);
+  args.stages = Layout::stages(args.hidden);
+  const I64 blocks = (tokens + Layout::kBlockTokens - 1) / Layout::kBlockTokens;
+  args.blocks = static_cast<int>(std::min<I64>(blocks, Layout::kMaxBlocks));
+  args.pairs = static_cast<int>((blocks + Layout::kMaxBlocks - 1) / Layout::kMaxBlocks);
+  const int spread = std::max(1, args.stages - 1);
+  for (int c = 0; c < args.layout.tiles; ++c)
+    args.share[c] =
+        static_cast<std::uint8_t>((args.layout.tile[c].held_rows + spread - 1) / spread);
+  const I64 ctas = batch * args.pairs * heads;
+  STD_TORCH_CHECK(ctas <= std::numeric_limits<int>::max(),
+                  "the producer's grid exceeds the device X dimension");
+  args.ctas = static_cast<std::uint64_t>(ctas);
+  args.planes = static_cast<std::uint64_t>(batch) * heads * tokens;
+  args.pair = blackwell::Divisor::of(static_cast<unsigned>(args.pairs));
+  //: A plane's lines, words and elements are indexed in 32 bits.
+  const I64 widest = *std::max_element(args.aligned, args.aligned + levels);
+  STD_TORCH_CHECK(batch * heads * terms
+                              * std::max(tiles * (widest / kDigits) * kRowTokens,
+                                         std::max(words * widest, tokens))
+                          <= std::numeric_limits<std::uint32_t>::max()
+                      && batch * tokens * heads * std::max<I64>(channels / 2, gain_count)
+                             <= std::numeric_limits<std::uint32_t>::max(),
+                  "a plane of the producer's call passes a 32-bit index");
+  encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
+                const_cast<void*>(x.const_data_ptr()), hidden, tokens, batch, Layout::kStageK,
+                Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
+  encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
+  encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
+
+  const auto stream = current_stream(device);
+  build_switch(card, [&](auto build) {
+    using Bt = decltype(build);
+    const int ring =
+        Layout::ring(blackwell::Storage<Bt>::kStageBytes / args.layout.slot_bytes(args.blocks));
+    STD_TORCH_CHECK(ring >= Layout::kMinRing, "the producer's stages do not fit the card");
+    args.ring = ring;
+    args.head_group = static_cast<int>(heads);
+    const unsigned group = static_cast<unsigned>(args.head_group);
+    const unsigned rest = static_cast<unsigned>(heads) % group;
+    args.group = blackwell::Divisor::of(group);
+    args.last = blackwell::Divisor::of(rest ? rest : group);
+    args.full = blackwell::Divisor::of(static_cast<unsigned>(batch) * args.pairs * group);
+  });
+  arm_switch<ProduceArmSet>({arm}, [&](auto key) {
+    using Row = decltype(key);
+    STD_TORCH_CHECK(
+        (Row::values[0] != 0) == with_lo,
+        "the lo plane and the gains are handed to the profile that writes them, and to no other");
+    FSLA_CUDA_CHECK(blackwell::launch<Row::values[0]>(args, stream));
+  });
+}
+
+}  // namespace fsla::produce

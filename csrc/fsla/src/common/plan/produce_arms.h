@@ -13,13 +13,13 @@
 
 namespace fsla::plan {
 
-//: the key of `produce_kernel<Build, lo>`
+//: the key of `produce_kernel<Build, residues>`
 struct ProduceArm {
-  int lo;
+  int residues;
 
   constexpr bool operator==(const ProduceArm&) const = default;
 
-  constexpr bool operator<(const ProduceArm& o) const { return lo < o.lo; }
+  constexpr bool operator<(const ProduceArm& o) const { return residues < o.residues; }
 };
 
 using ProduceReach = Reach<ProduceArm, 2>;

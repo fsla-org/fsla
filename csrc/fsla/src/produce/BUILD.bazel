@@ -1,11 +1,92 @@
-"""THE `src/produce` PACKAGE: the producer has no implementation for the built architecture's family, so the directory holds no source:
-its oracle's declarations and its tests."""
+"""The producer's host dispatch, its oracle's declarations and its tests."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_obligations")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 
 package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+#: Headers exposed to translation units through the shared include root.
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: Only CUDA headers take the double-include check.
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"]),
+)
+
+#: Compile each CUDA header independently.
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["produce.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "produce",
+    allow = [
+        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+        allow(
+            "loop_convergence",
+            8,
+            "A row's count of live digits is one lane's add of a warp-uniform value, which the assembler makes a vote and its first lane's add inside a convergence region: once a held row and once a row swept in tensor memory. The values' stores of a 16-channel chunk share the token's predicate, which the assembler makes a branch around them: once in each of the sweep's two chunk bodies.",
+        ),
+        allow(
+            "tensor_load_in_trip",
+            4,
+            "A sweep of tensor memory keeps one 16-word chunk in flight: a trip loads the chunk after next, waits and consumes the one its first half loaded. The gains' two chunks are read after their one wait.",
+        ),
+    ],
+    sources = [":sources", "//csrc/fsla/src/produce/blackwell:sources"],
+    units = [":units"],
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/produce/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)
+
+kernel_obligations(
+    kernel = "produce_kernel",
+    oracle = {"owed": "the op refuses every call until the kernel has run on a card"},
+    sanitizer = {"owed": "no device run of the kernel exists"},
+    phases = {"owed": "the hand-offs need a device capture"},
+    manifest = "//csrc/fsla/src/produce:check",
+    time = {"owed": "no device run of the kernel exists"},
+    stored = {"owed": "the data pin holds no producer session"},
+    floor = {"owed": "no instruction stream recorded"},
+    unit = "csrc/fsla/src/produce/tests/test_produce_arms_gen.py",
+    integration = "tests/integration/test_producer_sweep.py",
+    first_run = {"owed": "no device run of the kernel exists"},
+    layout = {"owed": "the stage operands are the tensor copies' own swizzle; no round-trip test reads them back"},
+)
 
 #: this package's part of the tree the checks read
 tree_part(

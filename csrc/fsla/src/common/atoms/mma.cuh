@@ -23,12 +23,18 @@ struct MatrixDescriptor {
             | (kMode << 61)};
   }
 
-  //: A K-major operand under the 128-byte swizzle: a line is one row's 64 BF16 elements, eight lines a swizzle period.
-  //: `line` is the first K16 step's 16-byte line; a later step of the same lines adds two.
+  //: A K-major operand under the 128-byte swizzle, a line a row's 64 BF16 elements; a step's 16 are two 16-byte lines.
   __host__ __device__ static constexpr MatrixDescriptor k(unsigned line) {
-    //: FIXED by the swizzle's period: eight 128-byte lines, counted in 16-byte lines.
+    //: FIXED by the swizzle's period of eight 128-byte lines.
     constexpr std::uint64_t kPeriodLines = 8 * 128 / 16;
     return {line | (1u << 16) | (kPeriodLines << 32) | (1ull << 46) | (2ull << 61)};
+  }
+
+  //: A K-major operand of 16-byte lines: a step's first eight elements a row, its last eight `leading` lines on.
+  __host__ __device__ static constexpr MatrixDescriptor k_planes(unsigned line, unsigned leading) {
+    //: FIXED by a core matrix's eight 16-byte lines.
+    constexpr std::uint64_t kCoreLines = 8;
+    return {line | (leading << 16) | (kCoreLines << 32) | (1ull << 46)};
   }
 };
 
@@ -42,7 +48,6 @@ struct TensorInstruction {
             | ((rows >> 4) << 24)};
   }
 
-  //: Both operands K-major in shared memory, N a run-time count of columns, a multiple of 8.
   __host__ __device__ static constexpr TensorInstruction bf16_shared(unsigned columns,
                                                                      unsigned rows) {
     return {(1u << 4) | (1u << 7) | (1u << 10) | ((columns >> 3) << 17) | ((rows >> 4) << 24)};
@@ -65,7 +70,7 @@ __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, Mat
       : "memory");
 }
 
-//: Both operands from shared memory. Only the elected lane issues the step.
+//: Both operands from shared memory, from the elected lane.
 __device__ __forceinline__ void tensor_mma_shared(TensorAddress d, MatrixDescriptor a,
                                                   MatrixDescriptor b, TensorInstruction instruction,
                                                   bool add, bool issuer) {

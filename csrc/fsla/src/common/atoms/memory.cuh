@@ -104,6 +104,13 @@ __device__ __forceinline__ uint32_t load_shared_u32_if(SmemAddr a, bool live) {
 
 //: A WORD FROM GLOBAL MEMORY INTO A REGISTER: asked where this is written and waited where the word is first used, so a load issued a step ahead
 //: of its use costs its issue and nothing else -- see docs/guides/atoms.md
+//: A 16-bit word of global memory, zero-extended.
+__device__ __forceinline__ uint32_t load_global_u16(const void* p) {
+  uint32_t v;
+  asm volatile("ld.global.u16 %0, [%1];" : "=r"(v) : "l"(__cvta_generic_to_global(p)) : "memory");
+  return v;
+}
+
 __device__ __forceinline__ uint32_t load_global_u32(const uint32_t* p) {
   uint32_t v;
   asm volatile("ld.global.u32 %0, [%1];\n" : "=r"(v) : "l"(p) : "memory");

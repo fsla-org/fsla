@@ -24,6 +24,15 @@ __device__ __forceinline__ void mbar_arrive(SmemAddr a) {
   asm volatile("{\n.reg .b64 st;\nmbarrier.arrive.shared.b64 st, [%0];\n}\n" ::"r"(a) : "memory");
 }
 
+//: One lane's arrival, the warp converged around it.
+__device__ __forceinline__ void mbar_arrive_if(SmemAddr a, bool live) {
+  asm volatile(
+      "{\n.reg .b64 st;\n.reg .pred p;\nsetp.ne.b32 p, %1, 0;\n"
+      "@p mbarrier.arrive.shared.b64 st, [%0];\n}\n" ::"r"(a),
+      "r"(static_cast<int>(live))
+      : "memory");
+}
+
 __device__ __forceinline__ void mbar_arrive_landed(SmemAddr a) {
   asm volatile("cp.async.mbarrier.arrive.noinc.shared.b64 [%0];\n" ::"r"(a) : "memory");
 }
@@ -126,6 +135,14 @@ __device__ __forceinline__ void mbar_expect_bytes(SmemAddr a, ByteCount bytes) {
   asm volatile(
       "{\n.reg .b64 st;\nmbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" ::"r"(a),
       "r"(bytes.value)
+      : "memory");
+}
+
+__device__ __forceinline__ void mbar_expect_bytes_if(SmemAddr a, ByteCount bytes, bool live) {
+  asm volatile(
+      "{\n.reg .b64 st;\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n"
+      "@p mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" ::"r"(a),
+      "r"(bytes.value), "r"(static_cast<int>(live))
       : "memory");
 }
 
