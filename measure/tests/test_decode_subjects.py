@@ -185,3 +185,29 @@ def test_the_populated_layer_decode_prefills_once_and_its_reset_restores_the_pla
         launch.reset()
         assert torch.equal(states_plane, plane)
     assert len(calls["prefill"]) == 1 and len(calls["layer"]) == 3
+
+
+def test_the_continued_prefill_prefills_the_context_once_and_its_reset_restores_the_plane_the_context_left(fixture):
+    """The layer's prefill from a populated state: the context's prefill runs once, untimed, into the state; the call then
+    takes the new tokens after it, and each reset puts back the bytes the context left."""
+    fx, calls, states = fixture
+    plane = torch.arange(4, dtype=torch.float32)
+    held = plane.clone()
+    context = 3
+
+    class Held:
+        _plane = held
+
+    fx["layer"].new_state = lambda batch, device: states.append(Held()) or states[-1]
+    fx["cell"] = SimpleNamespace(B=B, tokens=2, context=context)
+    fx["x"] = torch.zeros(B, context + 2, 8)
+    launch = subjects.layer_prefill_continued(fx)
+    (state,) = states
+    assert calls["prefill"][0][1] is state and calls["prefill"][0][0].shape[1] == context
+    assert launch.state_bytes == plane.numel() * plane.element_size()
+    for _ in range(3):
+        launch.call()
+        held.add_(7)
+        launch.reset()
+        assert torch.equal(held, plane)
+    assert [x.shape[1] for x, _ in calls["prefill"]] == [context, 2, 2, 2]

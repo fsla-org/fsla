@@ -91,6 +91,10 @@ def test_a_subject_applies_by_the_cells_facts_never_its_name():
     assert {"layer_decode", "layer_decode_populated"} <= set(subjects.applicable(layer))
     prefill_only = set(subjects.applicable(dataclasses.replace(layer, decode_steps=0)))
     assert not {"layer_decode", "layer_decode_populated"} & prefill_only
+    #: a cell with a context takes the continued prefill and no other layer subject, and a cell without one never takes it
+    continued = set(subjects.applicable(dataclasses.replace(layer, context=64)))
+    assert "layer_prefill_continued" in continued and not continued & {"layer_prefill", "layer_decode", "produce"}
+    assert "layer_prefill_continued" not in prefill_only
     assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step"]
     assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
     #: the intra reads one to four levels, each a power of two from 16 to 256, at the caller's d_v of whole 8-channel
