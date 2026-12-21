@@ -62,7 +62,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | A stage's steps, block by block | Issuer | The slot full | None: the supply is ahead | The stage's commits: the slot's release and the pace. A block's last step of a tile hands its accumulator over |
 | The hand-over: the rows left in place and the values swept, then a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | A sweep's next chunk; then all eleven loads of a thread's chunks, and one wait | The accumulator's release |
 | A row left in place: its loads, its solve, its stores | The same warps | Its own loads | The next chunk's load | Nothing of its own |
-| A share of the held rows: solve, quantize, stores | Solver warps | The pace of a stage | A chunk's logits on two to four chains; nothing on memory | The pace's release |
+| A share of the held rows: solve, quantize, stores | Solver warps | The pace of a stage | A chunk's logits on two to four chains; nothing on memory | Nothing: the pace is released before the share |
 | The density's reductions | One lane a solver warp | The pace | One a pace | Nothing |
 
 ### The issuer's order
@@ -70,7 +70,8 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 For a tile the issuer waits for its bias lines, then walks its stages. In the tile's first stage it takes each block in
 turn: it waits for the block's accumulator to be released, issues the bias step, which overwrites the accumulator, and then
 the stage's four steps. In every later stage it issues four steps a block. A stage ends with two commits, the slot's release
-and the pace; before a pace's arrival the issuer waits for the solvers' release of the pace two stages back. A block's last
+and the pace; before a pace's arrival the issuer waits for the solvers' release of the pace two stages back, which a
+solver gives as soon as it has seen that pace. A block's last
 step of a tile is followed by a commit of its own, the accumulator's hand-over, so the first block's rows are being taken
 while the second block's last steps run, and the next tile's first steps into the first block run while the second block's
 rows are taken.
@@ -78,8 +79,8 @@ rows are taken.
 ### A solver warp's order
 
 Warp w holds lane quarter w mod 4 of block w div 4: a thread is a token. For each tile and each of its stages the warp
-waits for the stage's pace, solves its share of the rows it holds, which are the tile before's, and arrives on the pace's
-release. After the tile's last stage it waits for its accumulator's hand-over. At a head's first hand-over the gain columns
+waits for the stage's pace, arrives on the pace's release, and solves its share of the rows it holds, which are the tile
+before's: the rows are spread evenly over the tile's stages but the last, which takes what is left. After the tile's last stage it waits for its accumulator's hand-over. At a head's first hand-over the gain columns
 come first: each thread forms its token's gains and holds them for the head. It then sweeps the rows left in place and the
 values where they are, a chunk in flight ahead, issues the eleven loads of its chunks as one burst, waits once, masks the
 tail of a held row that ends inside a chunk, and arrives on the accumulator's release. The held words of the tile before
@@ -117,7 +118,7 @@ waiter is ever a lap behind its barrier.
 | An accumulator handed over, two | The commit after the block's last step of a tile | The block's four solver warps |
 | An accumulator released | Four arrivals, a solver warp each after its loads have landed and its rows in place are stored | The issuer, before the block's next bias step |
 | A pace ready, two | The stage's commit | The eight solver warps |
-| A pace released | Eight arrivals, a solver warp each after its share | The issuer, two stages on |
+| A pace released | Eight arrivals, a solver warp each once it has seen the pace | The issuer, two stages on |
 
 A stage's commits are two; a tile's first stage adds one, its last adds two.
 

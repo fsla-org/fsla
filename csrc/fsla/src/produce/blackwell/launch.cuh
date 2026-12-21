@@ -73,10 +73,12 @@ struct Arguments {
   std::uint8_t count_row[kSides][Layout::kMaxLevels];
   std::uint8_t declared[kSides][Layout::kMaxLevels];
   std::int8_t gain_slot[kSides];
+  //: A tile's held rows over the stages they are solved in: the whole rows a stage, and the rows left over.
   std::uint8_t share[Layout::kMaxTiles];
+  std::uint8_t spare[Layout::kMaxTiles];
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, tokens, hidden, channels, terms, levels;
-  int routing_columns, stages, ring, blocks, pairs, head_group;
+  int routing_columns, stages, spread, ring, blocks, pairs, head_group;
 };
 
 template <int Residues>

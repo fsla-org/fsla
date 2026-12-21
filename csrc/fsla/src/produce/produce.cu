@@ -211,10 +211,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const I64 blocks = (tokens + Layout::kBlockTokens - 1) / Layout::kBlockTokens;
   args.blocks = static_cast<int>(std::min<I64>(blocks, Layout::kMaxBlocks));
   args.pairs = static_cast<int>((blocks + Layout::kMaxBlocks - 1) / Layout::kMaxBlocks);
-  const int spread = std::max(1, args.stages - 1);
-  for (int c = 0; c < args.layout.tiles; ++c)
-    args.share[c] =
-        static_cast<std::uint8_t>((args.layout.tile[c].held_rows + spread - 1) / spread);
+  //: A tile's held rows are solved over the next tile's stages but the last, evenly: a whole share a stage and one
+  //: more each time the remainders reach a stage.
+  args.spread = std::max(1, args.stages - 1);
+  for (int c = 0; c < args.layout.tiles; ++c) {
+    args.share[c] = static_cast<std::uint8_t>(args.layout.tile[c].held_rows / args.spread);
+    args.spare[c] = static_cast<std::uint8_t>(args.layout.tile[c].held_rows % args.spread);
+  }
   const I64 ctas = batch * args.pairs * heads;
   STD_TORCH_CHECK(ctas <= std::numeric_limits<int>::max(),
                   "the producer's grid exceeds the device X dimension");

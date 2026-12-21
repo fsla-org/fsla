@@ -100,7 +100,7 @@ struct Solver {
     const Token at = Token::of(args, place, warp, lane);
     auto& accumulator = edges.accumulator[block];
     Held held;
-    int next = 0, end = 0, budget = 0;
+    int next = 0, end = 0, budget = 0, spare = 0, credit = 0;
     unsigned pace = 0;
     //: The pass after the last tile solves the rows the thread still holds, with no pace to wait for.
 #pragma unroll 1
@@ -111,9 +111,13 @@ struct Solver {
       for (int s = 0; s < stages; ++s) {
         auto& beat = edges.pace[pace & 1];
         if (tiled) ops::mbar_wait_suspended(ops::smem_addr(&beat.ready), (pace >> 1) & 1);
-        const int rows = s == stages - 1 ? Layout::kMaxRows : budget;
-        if (ops::lane_all(live)) next = share(args, at, held, next, end, rows);
+        //: The pace is released once it is seen, before its share: the issuer never waits on a row's solve.
         ops::mbar_arrive_if(ops::smem_addr(&beat.released), tiled && lane == 0);
+        credit += spare;
+        const bool carried = credit >= args.spread;
+        credit -= carried ? args.spread : 0;
+        const int rows = s == stages - 1 ? Layout::kMaxRows : budget + (carried ? 1 : 0);
+        if (ops::lane_all(live)) next = share(args, at, held, next, end, rows);
         ++pace;
       }
       if (!tiled) break;
@@ -124,6 +128,8 @@ struct Solver {
       next = tile.first_row;
       end = tile.first_row + tile.rows;
       budget = args.share[c];
+      spare = args.spare[c];
+      credit = args.spread - 1;
     }
     ops::device_fence();
   }
