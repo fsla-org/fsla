@@ -50,7 +50,7 @@ class Launch:
 
 #: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
 #: call the layer splits into segments carries a state between them, which the prefill refuses until the carry's segment
-#: boundary is built. The op-level paths are the stateless prefill and decode's step.
+#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, and decode's step.
 LEVELS = ("kernel", "op", "layer")
 
 
@@ -104,6 +104,33 @@ def prefill_op(fx) -> Launch:
 
     run()
     return Launch(call=run)
+
+
+def prefill_stateful_op(fx) -> Launch:
+    """THE PREFILL AS THE OP RUNS IT, WITH THE CELL'S STATE: `fsla.prefill` over the cell's bundle from the state the cell
+    binds (`fresh` and `none`: the empty state; `carried`: its drawn entry, `measure.cells.decode.seed`), which the call
+    continues in place and leaves holding the final state as a decode reads it. The reset restores the plane to the bytes
+    the cell put there, outside the timer, and nothing else; the state's bytes are recorded beside the time."""
+    import fsla
+    from measure.cells import realize
+    from measure.cells.decode import seed
+
+    spec = fx["cell"]
+    drawn = realize(spec)
+    routes, values, masks, density = bundle_of(spec, drawn)
+    state = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads,
+                             d_v=values.shape[-1], device=values.device)
+    if drawn.entry is not None:
+        seed(state, drawn.entry.to(values.device))
+    plane = state._plane
+    entry = plane.clone()
+
+    def run():
+        return fsla.prefill(routes, values, masks, density, state=state)[0]
+
+    run()
+    plane.copy_(entry)
+    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
 
 
 def bundle_of(spec, drawn, tokens: slice = slice(None)):
@@ -402,6 +429,8 @@ def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str)
 SUBJECTS = {
     #: the stateless prefill as `prefill` runs it: carry, intra, glue and readout
     "prefill": _subject("prefill", prefill_op, level="op", stamp="csrc_build_stamp"),
+    #: the prefill from the state its cell binds, leaving the final state stored, beside `prefill`'s stateless call
+    "prefill_stateful": _subject("prefill_stateful", prefill_stateful_op, level="op", stamp="csrc_build_stamp"),
     #: the carry from the state its cell binds
     "carry": _subject("carry", carry, level="kernel", stamp="csrc_build_stamp"),
     #: the carry's planning launch
@@ -456,7 +485,7 @@ def applicable(spec) -> list[str]:
             continue
         #: the intra runs at widths it reads, at the stored width the call pads the values to (any length: a partial last
         #: window has its own arms)
-        if name == "prefill" and not _intra_reads(spec.routing.topology, spec.dv):
+        if name in ("prefill", "prefill_stateful") and not _intra_reads(spec.routing.topology, spec.dv):
             continue
         out.append(name)
     return out

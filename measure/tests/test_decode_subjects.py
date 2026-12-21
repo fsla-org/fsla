@@ -239,3 +239,42 @@ def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zero
     stateless = SimpleNamespace(new_state=layer.new_state, _prefill=layer._prefill)
     subjects.layer_prefill({**fx, "layer": stateless}).call()
     assert prefills[-1][1] is None
+
+
+def test_the_stateful_op_prefill_runs_from_the_cells_state_and_its_reset_restores_the_plane_it_stored(monkeypatch):
+    """The op's prefill with its final state stored: the state is built once at the bundle's shape and seeded from a carried
+    cell's drawn entry (a fresh cell's stays empty), every call prefills into it, each reset puts back the bytes the cell
+    put there, and the state's size is recorded; the stateless prefill passes none."""
+    import measure.cells as cells
+
+    routes = SimpleNamespace(batch=B, term_planes=HEADS, write_heads=WRITE_HEADS, topology="topology")
+    values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
+    plane = torch.zeros(4)
+    state = SimpleNamespace(_plane=plane)
+    seeded, calls = [], []
+    monkeypatch.setattr(subjects, "bundle_of", lambda spec, drawn: (routes, values, "masks", "density"))
+    monkeypatch.setattr(fsla, "dense_state", bound(fsla.dense_state, lambda *a, **k: state))
+    monkeypatch.setattr(decode_cells, "seed", lambda given, entry: seeded.append(entry) or given._plane.copy_(entry))
+
+    def prefill(*a, **k):
+        calls.append((a, k))
+        plane.add_(7)
+        return "y", k["state"]
+
+    monkeypatch.setattr(fsla, "prefill", prefill)
+    fx = {"cell": SimpleNamespace()}
+    for entry in (None, torch.arange(4, dtype=torch.float32)):
+        plane.zero_()
+        seeded.clear()
+        calls.clear()
+        monkeypatch.setattr(cells, "realize", lambda spec, entry=entry: SimpleNamespace(entry=entry))
+        launch = subjects.prefill_stateful_op(fx)
+        held = plane.clone()
+        assert len(seeded) == (entry is not None) and launch.state_bytes == plane.numel() * plane.element_size()
+        for _ in range(3):
+            assert launch.call() == "y"
+            assert not torch.equal(plane, held)
+            launch.reset()
+            assert torch.equal(plane, held)
+        assert len(calls) == 4 and all(k == {"state": state} for _, k in calls)
+        assert all(a == (routes, values, "masks", "density") for a, _ in calls)

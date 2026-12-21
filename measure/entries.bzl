@@ -11,6 +11,7 @@ load("//bazel:defs.bzl", "diff_side", "timing_entry")
 #: `measure/subjects.py` reads this literal by AST for each subject's kind, decodes and continues)
 SUBJECTS = {
     "prefill": ("carry", False, False),
+    "prefill_stateful": ("carry", False, False),
     "carry": ("carry", False, False),
     "carry_plan": ("carry", False, False),
     "intra": ("carry", False, False),
