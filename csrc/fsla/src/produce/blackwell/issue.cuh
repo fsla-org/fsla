@@ -81,9 +81,11 @@ struct Issue {
           });
           if (s == 0) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
           ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
-          auto& beat = edges.pace[pace & 1];
-          if (pace >= 2)
-            ops::mbar_wait_suspended(ops::smem_addr(&beat.released), ((pace >> 1) - 1) & 1);
+          auto& beat = edges.pace[pace % kPaces];
+          if (pace >= kPaces) {
+            ops::mbar_wait_suspended(ops::smem_addr(&beat.released),
+                                     ((pace >> kPaceShift) - 1) & 1);
+          }
           ops::commit_tensor(ops::smem_addr(&beat.ready), issuer);
           ++pace;
           if (++index == static_cast<unsigned>(args.ring)) {

@@ -111,8 +111,8 @@ struct Solver {
       const int stages = tiled ? args.stages : 1;
 #pragma unroll 1
       for (int s = 0; s < stages; ++s) {
-        auto& beat = edges.pace[pace & 1];
-        if (tiled) ops::mbar_wait_suspended(ops::smem_addr(&beat.ready), (pace >> 1) & 1);
+        auto& beat = edges.pace[pace % kPaces];
+        if (tiled) ops::mbar_wait_suspended(ops::smem_addr(&beat.ready), (pace >> kPaceShift) & 1);
         //: The pace is released once it is seen, before its share: the issuer never waits on a row's solve.
         ops::mbar_arrive_if(ops::smem_addr(&beat.released), tiled && lane == 0);
         credit += spare;

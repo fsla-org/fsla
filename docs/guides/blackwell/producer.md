@@ -71,8 +71,8 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 For a tile the issuer waits for its bias lines, then walks its stages. In the tile's first stage it takes each block in
 turn: it waits for the block's accumulator to be released, issues the bias step, which overwrites the accumulator, and then
 the stage's four steps. In every later stage it issues four steps a block. A stage ends with two commits, the slot's release
-and the pace; before a pace's arrival the issuer waits for the solvers' release of the pace two stages back, which a
-solver gives as soon as it has seen that pace. A block's last
+and the pace; before a pace's arrival the issuer waits for the solvers' release of the pace eight stages back, which a
+solver gives as soon as it has seen that pace: a row's solve outlasts several stages, and the issuer runs on under it. A block's last
 step of a tile is followed by a commit of its own, the accumulator's hand-over, so the first block's rows are being taken
 while the second block's last steps run, and the next tile's first steps into the first block run while the second block's
 rows are taken.
@@ -118,8 +118,8 @@ waiter is ever a lap behind its barrier.
 | Bias lines released | The commit after the second block's bias step | Warp 9 |
 | An accumulator handed over, two | The commit after the block's last step of a tile | The block's four solver warps |
 | An accumulator released | Four arrivals, a solver warp each after its loads have landed and its rows in place are stored | The issuer, before the block's next bias step |
-| A pace ready, two | The stage's commit | The eight solver warps |
-| A pace released | Eight arrivals, a solver warp each once it has seen the pace | The issuer, two stages on |
+| A pace ready, eight | The stage's commit | The eight solver warps |
+| A pace released | Eight arrivals, a solver warp each once it has seen the pace | The issuer, eight stages on |
 
 A stage's commits are two; a tile's first stage adds one, its last adds two.
 
