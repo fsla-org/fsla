@@ -31,14 +31,17 @@ using blackwell::Layout;
 constexpr int kRowTokens = 64, kDigits = 16, kWordTokens = 32;
 constexpr int kTied = -1;
 
-void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+//: An operand's base is aligned to what reads it: 16 bytes for a plane's lines and a tile copy's source, an element
+//: for a bias, which a head block's slice starts anywhere on.
+void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
+             std::size_t alignment = alignof(uint4)) {
   check_operand(tensor, dtype, device, name);
   const auto dims = tensor.sizes();
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
-  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignof(uint4) == 0,
-                  name, " requires a 16-byte aligned base");
+  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignment == 0, name,
+                  " requires a base aligned to ", alignment, " bytes");
 }
 
 //: A level's aligned width: the next power of two at or above 16.
@@ -137,9 +140,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
           "the producer's routing weights");
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
-  operand(gain_bias, device, Dtype::Float, {heads, gain_count}, "the producer's gain bias");
+  operand(gain_bias, device, Dtype::Float, {heads, gain_count}, "the producer's gain bias",
+          alignof(float));
   if (route_bias)
-    operand(*route_bias, device, Dtype::Float, {heads, routing}, "the producer's routing bias");
+    operand(*route_bias, device, Dtype::Float, {heads, routing}, "the producer's routing bias",
+            alignof(float));
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
   operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");

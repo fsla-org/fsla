@@ -3,7 +3,7 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "device_session", "tree_part")
-load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 load("//measure:entries.bzl", "entry_name")
@@ -142,15 +142,13 @@ PRODUCE_SWEEP_LENGTH_CELLS = [
     "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7427",
 ]
 
-#: THE PRODUCER'S TIME: one timing session of its launch on its iteration cells, the sweep's centre first. It is a
-#: session by its entries: `kernel_time` keys each member by its cell's name, and a layer cell's name holds a dot.
-device_session(
+#: THE PRODUCER'S TIME: one timing session of its launch on its iteration cells, the sweep's centre first.
+kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_TIMING_CELLS],
-    needs = TIME_NEEDS,
+    arm = "produce",
+    cells = PRODUCE_TIMING_CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
 device_session(
@@ -211,9 +209,9 @@ kernel_obligations(
     sanitizer = "//csrc/fsla/src/produce:sanitize",
     phases = {"owed": "the hand-offs need a device capture"},
     manifest = "//csrc/fsla/src/produce:check",
-    time = {"owed": "its session is by entries: a layer cell's name holds a dot, which a member key of `kernel_time` cannot"},
+    time = "//csrc/fsla/src/produce:time",
     stored = {"owed": "the data pin holds no producer session"},
-    floor = {"owed": "no instruction stream recorded"},
+    floor = {"owed": "the card's facts price no tensor step of two shared operands, so the floor of its run is not the kernel's"},
     unit = "csrc/fsla/src/produce/tests/test_produce_arms_gen.py",
     integration = "tests/integration/test_producer_sweep.py",
     first_run = "oracle",

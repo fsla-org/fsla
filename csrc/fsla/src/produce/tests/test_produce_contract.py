@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PRODUCER'S CONTRACT AT ITS CALL FACTS (docs/specs/kernels/producer.md), on a card: a context no descriptor allows is
 refused by name, a ValueError before the launch; a call of one CTA writes rows, masks and a density that agree with one
-another; and a CTA's run of several pairs of token blocks writes each pair as a call of that pair alone does. The launch
+another; a CTA's run of several pairs of token blocks writes each pair as a call of that pair alone does; and a head
+block's slice of the weights runs as those heads of the whole call do. The launch
 against the fp64 composition is its oracle (`csrc/fsla/src/produce/tests/oracle_pair.py`).
 
 Symbols: ``G`` read terms, ``H_w`` write heads, ``d_v`` value channels."""
@@ -163,3 +164,37 @@ def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms,
         rows = block.data.reshape(batch, -1, block.data.shape[2], block.data.shape[3], 64, 16)
         first, last = rows[:, :, 0, :, 0, :], rows[:, :, (tokens - 1) // 64, :, (tokens - 1) % 64, :]
         assert bool((first.amax(dim=(-1, -2)) == 255).all()) and bool((last.amax(dim=(-1, -2)) == 255).all())
+
+
+def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_call():
+    """A segmented prefill hands the producer a head block's rows of each weight (`FSLA._block_weights`). A write head's
+    rows are a function of its own weights, so heads 1 and 2 of three write every plane bit for bit as the call of
+    their slice does; the slice's biases start off a 16-byte boundary (five gains and 155 routing columns a head)."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    first, last = 1, 3
+    routing = fsla.Routing(topology=(11, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=tuple(fsla.RoutingTerm((softmax(), entmax(1.5))) for _ in range(4)), bias=True)
+    torch.manual_seed(23)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=3, d_v=32).cuda().eval()
+    with torch.no_grad():
+        layer.route_bias.normal_(std=0.5)
+        layer.gain_bias.normal_(std=0.5)
+        x = torch.randn(1, 300, 64, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        block = dataclasses.replace(weights, route_W=weights.route_W[first:last], v_W=weights.v_W[first * 32 : last * 32],
+                                    route_bias=weights.route_bias[first:last], gain_bias=weights.gain_bias[first:last])
+        assert block.gain_bias.data_ptr() % 16 != 0 or block.route_bias.data_ptr() % 16 != 0
+        whole, part = launch(x, routing, weights), launch(x, routing, block)
+    terms = len(routing.read)
+    assert torch.equal(whole.values[:, :, first:last], part.values)
+    for level in range(2):
+        assert torch.equal(whole.routes.rows(level, "write")[:, :, first:last], part.routes.rows(level, "write"))
+        assert torch.equal(whole.routes.rows(level, "read")[:, :, first * terms : last * terms],
+                           part.routes.rows(level, "read"))
+    for mine, its in zip(whole.routes.scales("write"), part.routes.scales("write"), strict=True):
+        assert torch.equal(mine[:, first:last], its)
+    for mine, its in zip(whole.routes.scales("read"), part.routes.scales("read"), strict=True):
+        assert torch.equal(mine[:, first * terms : last * terms], its)
