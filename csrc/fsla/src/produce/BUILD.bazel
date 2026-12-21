@@ -113,7 +113,7 @@ PRODUCE_SWEEP_CELLS = [
     "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
     "layer-alt-entmax1.5-16x16x16x16-T65536-q8-h4-g4-s7425",
     "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
-    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409",
+    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401",
     "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-s7428",
     "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g16-s7429",
 ]
@@ -121,11 +121,11 @@ PRODUCE_SWEEP_CELLS = [
 #: The sweep's state sizes at width 16 and 32, alternating and dense.
 PRODUCE_SWEEP_STATE_CELLS = [
     "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410",
-    "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7411",
+    "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7410",
     "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412",
-    "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7413",
+    "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7412",
     "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
-    "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7415",
+    "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7414",
 ]
 
 #: The sweep's sequence lengths, 4,096 to 1,048,576 tokens, and its batches of 4 and 16.

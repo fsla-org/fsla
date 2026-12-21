@@ -211,3 +211,70 @@ def test_the_continued_prefill_prefills_the_context_once_and_its_reset_restores_
         launch.reset()
         assert torch.equal(held, plane)
     assert [x.shape[1] for x, _ in calls["prefill"]] == [context, 2, 2, 2]
+
+
+def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zeroes_the_plane_it_stored():
+    """The layer's prefill with its final state stored: the state is made once, every call prefills the cell's tokens into
+    it, each reset zeroes the plane the call left, and the state's size is recorded; the stateless prefill passes none."""
+    plane = torch.arange(4, dtype=torch.float32)
+    held = plane.clone()
+    prefills = []
+
+    class Held:
+        _plane = held
+
+    state = Held()
+    layer = SimpleNamespace(
+        new_state=lambda batch, device: state,
+        _prefill=lambda x, given, decay: prefills.append((x, given)) or (x, given))
+    fx = {"cell": SimpleNamespace(B=B, tokens=2), "layer": layer, "x": torch.zeros(B, 3, 8)}
+    launch = subjects.layer_prefill_stateful(fx)
+    assert launch.state_bytes == plane.numel() * plane.element_size()
+    for _ in range(3):
+        launch.call()
+        held.add_(7)
+        launch.reset()
+        assert not held.any()
+    assert [(x.shape[1], given) for x, given in prefills] == [(2, state)] * 3
+    stateless = SimpleNamespace(new_state=layer.new_state, _prefill=layer._prefill)
+    subjects.layer_prefill({**fx, "layer": stateless}).call()
+    assert prefills[-1][1] is None
+
+
+def test_the_stateful_op_prefill_runs_from_the_cells_state_and_its_reset_restores_the_plane_it_stored(monkeypatch):
+    """The op's prefill with its final state stored: the state is built once at the bundle's shape and seeded from a carried
+    cell's drawn entry (a fresh cell's stays empty), every call prefills into it, each reset puts back the bytes the cell
+    put there, and the state's size is recorded; the stateless prefill passes none."""
+    import measure.cells as cells
+
+    routes = SimpleNamespace(batch=B, term_planes=HEADS, write_heads=WRITE_HEADS, topology="topology")
+    values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
+    plane = torch.zeros(4)
+    state = SimpleNamespace(_plane=plane)
+    seeded, calls = [], []
+    monkeypatch.setattr(subjects, "bundle_of", lambda spec, drawn: (routes, values, "masks", "density"))
+    monkeypatch.setattr(fsla, "dense_state", bound(fsla.dense_state, lambda *a, **k: state))
+    monkeypatch.setattr(decode_cells, "seed", lambda given, entry: seeded.append(entry) or given._plane.copy_(entry))
+
+    def prefill(*a, **k):
+        calls.append((a, k))
+        plane.add_(7)
+        return "y", k["state"]
+
+    monkeypatch.setattr(fsla, "prefill", prefill)
+    fx = {"cell": SimpleNamespace()}
+    for entry in (None, torch.arange(4, dtype=torch.float32)):
+        plane.zero_()
+        seeded.clear()
+        calls.clear()
+        monkeypatch.setattr(cells, "realize", lambda spec, entry=entry: SimpleNamespace(entry=entry))
+        launch = subjects.prefill_stateful_op(fx)
+        held = plane.clone()
+        assert len(seeded) == (entry is not None) and launch.state_bytes == plane.numel() * plane.element_size()
+        for _ in range(3):
+            assert launch.call() == "y"
+            assert not torch.equal(plane, held)
+            launch.reset()
+            assert torch.equal(plane, held)
+        assert len(calls) == 4 and all(k == {"state": state} for _, k in calls)
+        assert all(a == (routes, values, "masks", "density") for a, _ in calls)
