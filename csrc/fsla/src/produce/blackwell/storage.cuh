@@ -34,12 +34,9 @@ inline constexpr int kTensorColumns = Layout::kMaxBlocks * Layout::kTileColumns;
 //: FIXED by the registers the CTA moves between its warpgroups (docs/specs/kernels/producer/blackwell.md#registers).
 inline constexpr int kSolverRegisters = 232, kLaneRegisters = 32;
 
-//: FIXED by the stages the issuer may run ahead of a solver's row: a row's solve outlasts several stages.
-inline constexpr int kPaces = 8, kPaceShift = 3;
-
 struct ControlBlock {
   Exchange slot[Layout::kMaxRing];
-  Exchange bias[2], accumulator[Layout::kMaxBlocks], pace[kPaces];
+  Exchange bias[2], accumulator[Layout::kMaxBlocks];
   std::uint32_t tensor_base, reserved;
 };
 
@@ -97,7 +94,7 @@ struct Storage {
   }
 };
 
-//: A tenant is handed over by one arrival, an accumulator released by four solver warps and a pace by all eight.
+//: A tenant is handed over by one arrival, and an accumulator released by its block's four solver warps.
 __device__ __forceinline__ void init_handoffs(ControlBlock& edges, int thread) {
   const auto init = [](Signal& signal, int arrivals) {
     ops::mbar_init(ops::smem_addr(&signal), arrivals);
@@ -112,11 +109,6 @@ __device__ __forceinline__ void init_handoffs(ControlBlock& edges, int thread) {
     init(edges.bias[i].released, 1);
     init(edges.accumulator[i].ready, 1);
     init(edges.accumulator[i].released, kBlockWarps);
-  }
-  const int j = i - Layout::kMaxBlocks;
-  if (j >= 0 && j < kPaces) {
-    init(edges.pace[j].ready, 1);
-    init(edges.pace[j].released, kSolvers);
   }
 }
 

@@ -72,7 +72,7 @@ time, and within a stage the pair's live blocks.
 6. **Values.** The value columns ride in one of the head's tiles and take no solve. Their sums round once to BF16 and
    are stored from registers, token-major.
 7. **Density.** A CTA's live counts a term and level accumulate in registers and are added to the launch's counters by
-   integer reductions, a few a tile, never issued as one run. The last CTA to arrive on the join counter writes the
+   integer reductions, one a row that can make zeros, each after its row's solve. The last CTA to arrive on the join counter writes the
    [density](../../interface/density.md#rows) bytes. A level [without a mask](../../interface/masks.md#no-mask-dense)
    takes its byte from the declaration.
 
@@ -93,8 +93,9 @@ elected for the call and issues every step. A commit group is one stage's steps 
   commit of its steps.
 - Issuer to solver warps: a tile's last commit, which hands over its accumulators.
 - Solver warps to issuer: an accumulator's release, once its rows are held or swept.
-- Issuer to solver warps: each stage's commit paces the stores and the reductions the solvers still owe, a share a
-  stage.
+
+A solver warp solves the rows it holds as soon as it holds them, under the next tile's steps, and no hand-off paces
+them: a row's solve spaces its own stores.
 
 The issuer never waits on the solvers while a step can be issued: a tile's steps into a released accumulator run while
 the other accumulator's rows are still being taken. The supply runs ahead across a tile's end.
@@ -216,3 +217,6 @@ card's L2 as a device fact of the registry, for the head groups: "Add it".
 Blake (2026-12-20), on a CTA walking several pairs of token blocks in turn, so that a pair's last solve runs under the
 next pair's projection: "That's fine, isn't that how CTAs are supposed to work"; on a sequence's pairs split evenly into
 runs, as near one wave of the card as the grid allows: "Your rule sounds fine too".
+
+Blake (2026-12-20), on removing the hand-off that paced the solvers' rows a stage at a time, which timed slower on
+every cell than solving the rows as soon as they are held: "ok".

@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// A solver warp's tiles: the hand-over of its lane quarter and the paced solve of the rows it holds
+// A solver warp's tiles: the hand-over of its lane quarter and the solve of the rows it holds
 // (docs/guides/blackwell/producer.md).
 #pragma once
 
@@ -76,18 +76,16 @@ struct Solver {
     ops::before_tensor_handoff();
   }
 
-  //: @region share
-  //: Up to `budget` of the rows a thread holds, each solved and stored.
-  __device__ __forceinline__ static int share(const Arguments& args, const Token& at, Held& held,
-                                              int next, int end, int budget) {
+  //: @region rows
+  //: The rows a thread holds, each solved and stored.
+  __device__ __forceinline__ static void rows(const Arguments& args, const Token& at, Held& held,
+                                              int next, int end) {
 #pragma unroll 1
-    for (; next < end && budget > 0; ++next) {
+    for (; next < end; ++next) {
       const auto& row = args.layout.row[next];
       if (row.slot == Layout::kInPlace) continue;
       Row<Residues>::run(args, Job::of(args, next), at, held, InRegisters{held, row.slot});
-      --budget;
     }
-    return next;
   }
 
   //: @region solver
@@ -101,27 +99,13 @@ struct Solver {
     Token at = Token::of(args, run.pair(args, 0), warp, lane);
     bool live = false;
     Held held;
-    int next = 0, end = 0, budget = 0, spare = 0, credit = 0, pair = 0, c = 0;
-    unsigned pace = 0;
-    //: `g` counts the run's tiles, pair after pair. The pass after the run's last tile solves the rows the thread
-    //: still holds, with no pace to wait for: one body serves it and every tile.
+    int next = 0, end = 0, pair = 0, c = 0;
+    //: `g` counts the run's tiles, pair after pair. A tile's rows are solved as soon as they are held, under the
+    //: next tile's steps; the pass after the run's last tile solves the last rows. One body serves every pass.
 #pragma unroll 1
     for (unsigned g = 0;; ++g) {
       const bool tiled = pair < run.pairs;
-      const int stages = tiled ? args.stages : 1;
-#pragma unroll 1
-      for (int s = 0; s < stages; ++s) {
-        auto& beat = edges.pace[pace % kPaces];
-        if (tiled) ops::mbar_wait_suspended(ops::smem_addr(&beat.ready), (pace >> kPaceShift) & 1);
-        //: The pace is released once it is seen, before its share: the issuer never waits on a row's solve.
-        ops::mbar_arrive_if(ops::smem_addr(&beat.released), tiled && lane == 0);
-        credit += spare;
-        const bool carried = credit >= args.spread;
-        credit -= carried ? args.spread : 0;
-        const int rows = s == stages - 1 ? Layout::kMaxRows : budget + (carried ? 1 : 0);
-        if (ops::lane_all(live)) next = share(args, at, held, next, end, rows);
-        ++pace;
-      }
+      if (ops::lane_all(live)) rows(args, at, held, next, end);
       if (!tiled) break;
       const Place place = run.pair(args, pair);
       const auto& tile = args.layout.tile[c];
@@ -132,9 +116,6 @@ struct Solver {
       ops::mbar_arrive_if(ops::smem_addr(&accumulator.released), lane == 0);
       next = tile.first_row;
       end = tile.first_row + tile.rows;
-      budget = args.share[c];
-      spare = args.spare[c];
-      credit = args.spread - 1;
       if (++c == args.layout.tiles) {
         c = 0;
         ++pair;

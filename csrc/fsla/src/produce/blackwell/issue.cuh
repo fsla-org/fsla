@@ -38,7 +38,7 @@ struct Issue {
     const unsigned ones = S::line(ops::smem_addr(operands.ones));
     const auto one = ops::MatrixDescriptor::k_planes(ones, zeros - ones);
     //: `g` counts the run's tiles, pair after pair: every hand-off of a tile runs on across a pair's end.
-    unsigned index = 0, lap = 0, pace = 0, g = 0;
+    unsigned index = 0, lap = 0, g = 0;
 
 #pragma unroll 1
     for (int p = 0; p < run.pairs; ++p) {
@@ -81,13 +81,6 @@ struct Issue {
           });
           if (s == 0) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
           ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
-          auto& beat = edges.pace[pace % kPaces];
-          if (pace >= kPaces) {
-            ops::mbar_wait_suspended(ops::smem_addr(&beat.released),
-                                     ((pace >> kPaceShift) - 1) & 1);
-          }
-          ops::commit_tensor(ops::smem_addr(&beat.ready), issuer);
-          ++pace;
           if (++index == static_cast<unsigned>(args.ring)) {
             index = 0;
             ++lap;
