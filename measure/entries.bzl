@@ -16,6 +16,7 @@ SUBJECTS = {
     "intra": ("carry", False, False),
     "produce": ("layer", False, False),
     "layer_prefill": ("layer", False, False),
+    "layer_prefill_stateful": ("layer", False, False),
     "layer_op": ("layer", False, False),
     "decode_step": ("decode", False, False),
     "layer_decode": ("layer", True, False),

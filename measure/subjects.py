@@ -213,8 +213,9 @@ def intra(fx) -> Launch:
 # ------------------------------------------------------------------ layer cells
 
 def layer_prefill(fx) -> Launch:
-    """THE LAYER'S STATELESS PREFILL, one segment: the hidden states to the op's output -- the producer (every
-    projection in) and the op. The output projection is the same GEMM as attention's and is outside both entries."""
+    """THE LAYER'S STATELESS PREFILL, one segment, no state in and none stored (`layer_prefill_stateful` stores its final
+    state): the hidden states to the op's output -- the producer (every projection in) and the op. The output projection
+    is the same GEMM as attention's and is outside both entries."""
     spec, layer = fx["cell"], fx["layer"]
     x = fx["x"][:, :spec.tokens].contiguous()
 
@@ -223,6 +224,23 @@ def layer_prefill(fx) -> Launch:
             return layer._prefill(x, None, None)[0]
 
     return Launch(call=run)
+
+
+def layer_prefill_stateful(fx) -> Launch:
+    """THE LAYER'S PREFILL WITH ITS FINAL STATE STORED, one segment: the same producer and op as `layer_prefill`, from a
+    fresh zero state (`FSLA.new_state`, made once) that the call leaves holding the sequence's state as a decode reads it.
+    The call updates the plane in place, so the reset zeroes it again, outside the timer, and nothing else: every call is
+    the same prefill from the same empty state at the same addresses. The state's bytes are recorded beside the time."""
+    spec, layer = fx["cell"], fx["layer"]
+    x = fx["x"][:, :spec.tokens].contiguous()
+    state = layer.new_state(spec.B, x.device)
+    plane = state._plane
+
+    def run():
+        with torch.no_grad():
+            return layer._prefill(x, state, None)[0]
+
+    return Launch(call=run, reset=plane.zero_, state_bytes=_bytes(plane))
 
 
 def produce(fx) -> Launch:
@@ -396,6 +414,9 @@ SUBJECTS = {
     #: outside attention's
     "layer_prefill": _subject("layer_prefill", layer_prefill, level="layer", stamp="csrc_build_stamp"),
     #: the op alone on the layer's own bundle: den, carry, intra, glue and readout
+    #: the layer's prefill from a fresh state that it leaves holding the final state, beside `layer_prefill`'s stateless call
+    "layer_prefill_stateful": _subject("layer_prefill_stateful", layer_prefill_stateful, level="layer",
+                                       stamp="csrc_build_stamp"),
     "layer_op": _subject("layer_op", layer_op, level="op", stamp="csrc_build_stamp"),
     #: one single-token step on a decode cell through the engine over the dense plane, as the op runs it
     "decode_step": _subject("decode_step", decode_step, level="op", stamp="fsla_decode_build_stamp"),

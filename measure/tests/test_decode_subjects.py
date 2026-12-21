@@ -211,3 +211,31 @@ def test_the_continued_prefill_prefills_the_context_once_and_its_reset_restores_
         launch.reset()
         assert torch.equal(held, plane)
     assert [x.shape[1] for x, _ in calls["prefill"]] == [context, 2, 2, 2]
+
+
+def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zeroes_the_plane_it_stored():
+    """The layer's prefill with its final state stored: the state is made once, every call prefills the cell's tokens into
+    it, each reset zeroes the plane the call left, and the state's size is recorded; the stateless prefill passes none."""
+    plane = torch.arange(4, dtype=torch.float32)
+    held = plane.clone()
+    prefills = []
+
+    class Held:
+        _plane = held
+
+    state = Held()
+    layer = SimpleNamespace(
+        new_state=lambda batch, device: state,
+        _prefill=lambda x, given, decay: prefills.append((x, given)) or (x, given))
+    fx = {"cell": SimpleNamespace(B=B, tokens=2), "layer": layer, "x": torch.zeros(B, 3, 8)}
+    launch = subjects.layer_prefill_stateful(fx)
+    assert launch.state_bytes == plane.numel() * plane.element_size()
+    for _ in range(3):
+        launch.call()
+        held.add_(7)
+        launch.reset()
+        assert not held.any()
+    assert [(x.shape[1], given) for x, given in prefills] == [(2, state)] * 3
+    stateless = SimpleNamespace(new_state=layer.new_state, _prefill=layer._prefill)
+    subjects.layer_prefill({**fx, "layer": stateless}).call()
+    assert prefills[-1][1] is None
