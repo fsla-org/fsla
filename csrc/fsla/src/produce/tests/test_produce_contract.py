@@ -1,8 +1,9 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE PRODUCER'S CONTRACT AT ITS CALL FACTS (docs/specs/kernels/producer.md), on a card: a context no descriptor allows is
-refused by name, a ValueError before the launch, and a call of one CTA writes rows, masks and a density that agree with
-one another. The launch against the fp64 composition is its oracle (`csrc/fsla/src/produce/tests/oracle_pair.py`).
+refused by name, a ValueError before the launch; a call of one CTA writes rows, masks and a density that agree with one
+another; and a CTA's run of several pairs of token blocks writes each pair as a call of that pair alone does. The launch
+against the fp64 composition is its oracle (`csrc/fsla/src/produce/tests/oracle_pair.py`).
 
 Symbols: ``G`` read terms, ``H_w`` write heads, ``d_v`` value channels."""
 from __future__ import annotations
@@ -68,3 +69,39 @@ def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_tho
     assert masks.entry(terms, 0) is not None and masks.entry(terms, 1) is None
     assert masks.entry(1, 0) is masks.entry(terms, 0)
     assert torch.equal(made.density, density_of_masks(routes, masks))
+
+
+def test_a_run_of_several_pairs_writes_each_pair_as_a_call_of_that_pair_alone():
+    """A token's rows, scales, values and mask bits are a function of its own hidden state, so a pair of token blocks is
+    written bit for bit as a call of that pair alone writes it, wherever the pair sits in its CTA's run. Two sequences of
+    sixteen heads over 2,900 tokens are 32 CTAs a run, each a run of three pairs on a card of more than 128 SMs, the
+    sequence's last pair one live block of 84 tokens."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax, tied
+
+    tokens, pair = 2900, 256
+    routing = fsla.Routing(topology=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=(fsla.RoutingTerm((softmax(), entmax(2))), fsla.RoutingTerm((tied(), entmax(1.5)))),
+                           bias=True)
+    torch.manual_seed(13)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=16, d_v=32).cuda().eval()
+    x = torch.randn(2, tokens, 64, device="cuda").bfloat16()
+    with torch.no_grad():
+        weights = layer._weights(x)
+        whole = launch(x, routing, weights)
+        for first in (0, pair, 2 * pair, 5 * pair, 11 * pair):
+            last = min(first + pair, tokens)
+            alone = launch(x[:, first:last].contiguous(), routing, weights)
+            assert torch.equal(whole.values[:, first:last], alone.values), first
+            for side in ("read", "write"):
+                for level in range(2):
+                    assert torch.equal(whole.routes.rows(level, side)[:, first:last], alone.routes.rows(level, side)), \
+                        (first, side, level)
+                for mine, its in zip(whole.routes.scales(side), alone.routes.scales(side), strict=True):
+                    assert torch.equal(mine[..., first:last], its), (first, side)
+            for row in range(len(routing.read) + 1):
+                for level in range(2):
+                    if whole.masks.entry(row, level) is not None:
+                        assert torch.equal(whole.masks.live(whole.routes, row, level)[:, first:last],
+                                           alone.masks.live(alone.routes, row, level)), (first, row, level)

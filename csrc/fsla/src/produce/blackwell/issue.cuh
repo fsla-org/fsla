@@ -29,7 +29,7 @@ struct Issue {
 
   //: @region issue
   __device__ __forceinline__ static void run(const Arguments& args, ControlBlock& edges,
-                                             OperandBlock& operands, const Place& at,
+                                             OperandBlock& operands, const Run& run,
                                              unsigned tensor) {
     const bool issuer = ops::elect_issuer();
     const ops::SmemAddr stages = S::stages();
@@ -37,52 +37,59 @@ struct Issue {
     const unsigned zeros = S::line(ops::smem_addr(operands.zeros));
     const unsigned ones = S::line(ops::smem_addr(operands.ones));
     const auto one = ops::MatrixDescriptor::k_planes(ones, zeros - ones);
-    unsigned index = 0, lap = 0, pace = 0;
+    //: `g` counts the run's tiles, pair after pair: every hand-off of a tile runs on across a pair's end.
+    unsigned index = 0, lap = 0, pace = 0, g = 0;
 
 #pragma unroll 1
-    for (int c = 0; c < args.layout.tiles; ++c) {
-      const auto& tile = args.layout.tile[c];
-      auto& lines = edges.bias[c & 1];
-      const unsigned biases = S::line(ops::smem_addr(operands.bias[c & 1]));
-      const auto bias = ops::MatrixDescriptor::k_planes(biases, zeros - biases);
-      const auto instruction = ops::TensorInstruction::bf16_shared(tile.n, Layout::kBlockTokens);
-      ops::mbar_wait_suspended(ops::smem_addr(&lines.ready), (c >> 1) & 1);
+    for (int p = 0; p < run.pairs; ++p) {
+      const Place at = run.pair(args, p);
 #pragma unroll 1
-      for (int s = 0; s < args.stages; ++s) {
-        auto& slot_edges = edges.slot[index];
-        const ops::SmemAddr slot = stages + index * slot_bytes;
-        const auto weights = ops::MatrixDescriptor::k(S::line(slot + args.blocks * S::kBlockBytes));
-        ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.ready), lap & 1);
+      for (int c = 0; c < args.layout.tiles; ++c, ++g) {
+        const auto& tile = args.layout.tile[c];
+        auto& lines = edges.bias[g & 1];
+        const unsigned biases = S::line(ops::smem_addr(operands.bias[g & 1]));
+        const auto bias = ops::MatrixDescriptor::k_planes(biases, zeros - biases);
+        const auto instruction = ops::TensorInstruction::bf16_shared(tile.n, Layout::kBlockTokens);
+        ops::mbar_wait_suspended(ops::smem_addr(&lines.ready), (g >> 1) & 1);
+#pragma unroll 1
+        for (int s = 0; s < args.stages; ++s) {
+          auto& slot_edges = edges.slot[index];
+          const ops::SmemAddr slot = stages + index * slot_bytes;
+          const auto weights =
+              ops::MatrixDescriptor::k(S::line(slot + args.blocks * S::kBlockBytes));
+          ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.ready), lap & 1);
 
-        static_for<Layout::kMaxBlocks>([&](auto b) {
-          constexpr int kBlock = decltype(b)::value;
-          auto& accumulator = edges.accumulator[kBlock];
-          const ops::TensorAddress d{Tensor::accumulator(tensor, kBlock)};
-          const bool live = issuer && kBlock < at.live;
-          if (s == 0) {
-            if (c) {
-              ops::mbar_wait_suspended(ops::smem_addr(&accumulator.released), (c - 1) & 1);
-              ops::after_tensor_handoff();
+          static_for<Layout::kMaxBlocks>([&](auto b) {
+            constexpr int kBlock = decltype(b)::value;
+            auto& accumulator = edges.accumulator[kBlock];
+            const ops::TensorAddress d{Tensor::accumulator(tensor, kBlock)};
+            const bool live = issuer && kBlock < at.live;
+            if (s == 0) {
+              if (g) {
+                ops::mbar_wait_suspended(ops::smem_addr(&accumulator.released), (g - 1) & 1);
+                ops::after_tensor_handoff();
+              }
+              ops::tensor_mma_shared(d, one, bias, instruction, false, live);
             }
-            ops::tensor_mma_shared(d, one, bias, instruction, false, live);
-          }
-          const auto hidden = ops::MatrixDescriptor::k(S::line(slot + kBlock * S::kBlockBytes));
-          static_for<kSteps>([&](auto k) {
-            ops::tensor_mma_shared(d, step(hidden, decltype(k)::value),
-                                   step(weights, decltype(k)::value), instruction, true, live);
+            const auto hidden = ops::MatrixDescriptor::k(S::line(slot + kBlock * S::kBlockBytes));
+            static_for<kSteps>([&](auto k) {
+              ops::tensor_mma_shared(d, step(hidden, decltype(k)::value),
+                                     step(weights, decltype(k)::value), instruction, true, live);
+            });
+            if (s == args.stages - 1)
+              ops::commit_tensor(ops::smem_addr(&accumulator.ready), issuer);
           });
-          if (s == args.stages - 1) ops::commit_tensor(ops::smem_addr(&accumulator.ready), issuer);
-        });
-        if (s == 0) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
-        ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
-        auto& beat = edges.pace[pace & 1];
-        if (pace >= 2)
-          ops::mbar_wait_suspended(ops::smem_addr(&beat.released), ((pace >> 1) - 1) & 1);
-        ops::commit_tensor(ops::smem_addr(&beat.ready), issuer);
-        ++pace;
-        if (++index == static_cast<unsigned>(args.ring)) {
-          index = 0;
-          ++lap;
+          if (s == 0) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
+          ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
+          auto& beat = edges.pace[pace & 1];
+          if (pace >= 2)
+            ops::mbar_wait_suspended(ops::smem_addr(&beat.released), ((pace >> 1) - 1) & 1);
+          ops::commit_tensor(ops::smem_addr(&beat.ready), issuer);
+          ++pace;
+          if (++index == static_cast<unsigned>(args.ring)) {
+            index = 0;
+            ++lap;
+          }
         }
       }
     }

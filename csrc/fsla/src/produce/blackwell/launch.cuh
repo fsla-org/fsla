@@ -67,17 +67,17 @@ struct Arguments {
   std::uint8_t* density;
   //: The CTAs that join, and the tokens of every sequence and write head.
   std::uint64_t ctas, planes;
-  //: A CTA's place: a full head group's CTAs, a full group's heads, the last group's and a sequence's block pairs.
-  Divisor full, group, last, pair;
+  //: A CTA's place: a full head group's CTAs, a full group's heads, the last group's and a sequence's runs.
+  Divisor full, group, last, run;
   //: A side and level's row whose count is its density, or its declared byte where it has none.
   std::uint8_t count_row[kSides][Layout::kMaxLevels];
   std::uint8_t declared[kSides][Layout::kMaxLevels];
   std::int8_t gain_slot[kSides];
-  //: A tile's held rows over the stages they are solved in: the whole rows a stage, and the rows left over.
   std::uint8_t share[Layout::kMaxTiles];
-  std::uint8_t spare[Layout::kMaxTiles];
+  std::uint8_t spare[Layout::kMaxTiles];  //: a tile's held rows a stage, and those left over
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, tokens, hidden, channels, terms, levels;
+  int run_pairs, long_runs;  //: the pairs of every run, and the runs that take one more
   int routing_columns, stages, spread, ring, blocks, pairs, head_group;
 };
 

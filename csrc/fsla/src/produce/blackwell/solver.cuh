@@ -92,20 +92,22 @@ struct Solver {
 
   //: @region solver
   __device__ __forceinline__ static void run(const Arguments& args, ControlBlock& edges,
-                                             const Place& place, unsigned tensor, int warp,
-                                             int lane) {
+                                             const Run& run, unsigned tensor, int warp, int lane) {
     const int block = warp / kBlockWarps;
-    const bool live = block < place.live;
     const ops::TensorAddress quarter{Tensor::quarter(tensor, warp)};
-    const Token at = Token::of(args, place, warp, lane);
     auto& accumulator = edges.accumulator[block];
+    //: The token and the liveness are the held tile's: its rows are solved under the next tile's stages, the next
+    //: pair's first tile among them.
+    Token at = Token::of(args, run.pair(args, 0), warp, lane);
+    bool live = false;
     Held held;
-    int next = 0, end = 0, budget = 0, spare = 0, credit = 0;
+    int next = 0, end = 0, budget = 0, spare = 0, credit = 0, pair = 0, c = 0;
     unsigned pace = 0;
-    //: The pass after the last tile solves the rows the thread still holds, with no pace to wait for.
+    //: `g` counts the run's tiles, pair after pair. The pass after the run's last tile solves the rows the thread
+    //: still holds, with no pace to wait for: one body serves it and every tile.
 #pragma unroll 1
-    for (int c = 0; c <= args.layout.tiles; ++c) {
-      const bool tiled = c < args.layout.tiles;
+    for (unsigned g = 0;; ++g) {
+      const bool tiled = pair < run.pairs;
       const int stages = tiled ? args.stages : 1;
 #pragma unroll 1
       for (int s = 0; s < stages; ++s) {
@@ -121,8 +123,11 @@ struct Solver {
         ++pace;
       }
       if (!tiled) break;
+      const Place place = run.pair(args, pair);
       const auto& tile = args.layout.tile[c];
-      ops::mbar_wait_suspended(ops::smem_addr(&accumulator.ready), c & 1);
+      ops::mbar_wait_suspended(ops::smem_addr(&accumulator.ready), g & 1);
+      at = Token::of(args, place, warp, lane);
+      live = block < place.live;
       if (ops::lane_all(live)) take(args, place, at, quarter, tile, c == 0, held);
       ops::mbar_arrive_if(ops::smem_addr(&accumulator.released), lane == 0);
       next = tile.first_row;
@@ -130,6 +135,10 @@ struct Solver {
       budget = args.share[c];
       spare = args.spare[c];
       credit = args.spread - 1;
+      if (++c == args.layout.tiles) {
+        c = 0;
+        ++pair;
+      }
     }
     ops::device_fence();
   }

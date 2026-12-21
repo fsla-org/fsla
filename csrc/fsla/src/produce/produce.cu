@@ -218,12 +218,15 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     args.share[c] = static_cast<std::uint8_t>(args.layout.tile[c].held_rows / args.spread);
     args.spare[c] = static_cast<std::uint8_t>(args.layout.tile[c].held_rows % args.spread);
   }
-  const I64 ctas = batch * args.pairs * heads;
+  const I64 runs = Layout::runs(planned.sm_count, batch * heads, args.pairs);
+  args.run_pairs = static_cast<int>(args.pairs / runs);
+  args.long_runs = static_cast<int>(args.pairs % runs);
+  const I64 ctas = batch * runs * heads;
   STD_TORCH_CHECK(ctas <= std::numeric_limits<int>::max(),
                   "the producer's grid exceeds the device X dimension");
   args.ctas = static_cast<std::uint64_t>(ctas);
   args.planes = static_cast<std::uint64_t>(batch) * heads * tokens;
-  args.pair = blackwell::Divisor::of(static_cast<unsigned>(args.pairs));
+  args.run = blackwell::Divisor::of(static_cast<unsigned>(runs));
   //: A plane's lines, words and elements are indexed in 32 bits.
   const I64 widest = *std::max_element(args.aligned, args.aligned + levels);
   STD_TORCH_CHECK(batch * heads * terms
@@ -253,7 +256,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     const unsigned rest = static_cast<unsigned>(heads) % group;
     args.group = blackwell::Divisor::of(group);
     args.last = blackwell::Divisor::of(rest ? rest : group);
-    args.full = blackwell::Divisor::of(static_cast<unsigned>(batch) * args.pairs * group);
+    args.full = blackwell::Divisor::of(static_cast<unsigned>(batch) * args.run.value * group);
   });
   //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));

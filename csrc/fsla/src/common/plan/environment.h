@@ -36,10 +36,11 @@ struct ProduceCall {
   bool tied;
 };
 
-//: what the producer's launch takes of a profile's descriptor: its matcher's arm and the card's L2
+//: what the producer's launch takes of a profile's descriptor: its matcher's arm, the card's L2 and its SMs
 struct ProduceProfile {
   int residues;
   std::int64_t l2_bytes;
+  std::int64_t sm_count;
 };
 
 //: a profile's descriptor, refused unless it is the call's form

@@ -20,8 +20,9 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 | A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
 | Held rows | Each of a tile's rows in order where the thread's eleven 16-word chunks still take it, a row the chunks its width rounds up to. The gain columns and the value columns are never held as rows |
-| A share | The held rows over the tile's stages but the last, rounded up |
+| A share | The held rows spread evenly over the next tile's stages but the last, which takes what is left |
 | Head groups | As many heads as their weights fit half the card's L2, and at least one |
+| Runs | A sequence's pairs of token blocks split evenly, as many runs a write head as put a CTA on each of the card's SMs, at least one and at most a run a pair |
 
 ## Tensor memory
 
@@ -101,7 +102,7 @@ a sweep a chunk's sixteen logits run on two to four chains.
 For each tile, warp 9 first writes the tile's bias lines: it waits for the lines' release, each lane loads its columns'
 biases and stores them, every lane fences, and one lane arrives. Then, a stage at a time, its elected lane waits for the
 slot's release, states the bytes the slot's barrier expects and issues the slot's copies. The order runs on across a
-tile's end.
+tile's end and across a pair's: every role counts its run's tiles pair after pair, so a hand-off never restarts.
 
 ## Hand-offs
 

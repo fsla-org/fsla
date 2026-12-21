@@ -62,7 +62,7 @@ __global__ __launch_bounds__(kThreads, 1) void produce_kernel(
   const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
   const int lane = thread % ops::kBallotLanes;
-  const Place place = Place::of(args, blockIdx.x);
+  const Run run = Run::of(args, blockIdx.x);
   auto& edges = *Tiles::template get<Controls>();
   auto& operands = *Tiles::template get<Operands>();
   const bool issues = warp == kIssuer, supplies = warp == kSupply;
@@ -85,11 +85,11 @@ __global__ __launch_bounds__(kThreads, 1) void produce_kernel(
   if (warp >= kSolvers) {
     ops::registers_down<kLaneRegisters>();
     //: The warpgroup's other two warps have no role.
-    if (issues) Issue<Bt>::run(args, edges, operands, place, tensor);
-    if (supplies) Supply<Bt>::run(args, edges, operands, place, lane);
+    if (issues) Issue<Bt>::run(args, edges, operands, run, tensor);
+    if (supplies) Supply<Bt>::run(args, edges, operands, run, lane);
   } else {
     ops::registers_up<kSolverRegisters>();
-    Solver<Bt, Residues>::run(args, edges, place, tensor, warp, lane);
+    Solver<Bt, Residues>::run(args, edges, run, tensor, warp, lane);
   }
 
   //: @region exit
@@ -109,7 +109,7 @@ cudaError_t launch(const Arguments& args, cudaStream_t stream) {
                                            static_cast<int>(Tiles::kBytes));
   if (status != cudaSuccess) return status;
   cudaLaunchConfig_t config{};
-  config.gridDim = dim3(Place::blocks(args));
+  config.gridDim = dim3(Run::blocks(args));
   config.blockDim = dim3(kThreads);
   config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;

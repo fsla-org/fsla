@@ -19,14 +19,17 @@ the tile's weights.
 
 ### Ownership
 
-A CTA owns one sequence, one write head and up to two consecutive token blocks, for every column of that head: its
-levels' rows, its gains and its values. Its blocks share each weight stage. A sequence's odd last block is a CTA with one
-live block, the same body: it arrives on the absent block's hand-offs and issues none of its steps. A block's lanes past
-the call's tokens store zeros where their routing tile is the call's and nothing elsewhere. No CTA waits on another. CTAs
+A CTA owns one sequence, one write head and a RUN of that sequence's token blocks, for every column of that head: its
+levels' rows, its gains and its values. It takes the run two consecutive blocks at a time, a PAIR, and a pair's blocks
+share each weight stage. It walks its pairs in turn as one pipeline: a pair's last rows are solved under the next
+pair's first steps, as a tile's are under the next tile's. A sequence's odd last block is a pair with one live block,
+the same body: the CTA arrives on the absent block's hand-offs and issues none of its steps. A block's lanes past the
+call's tokens store zeros where their routing tile is the call's and nothing elsewhere. No CTA waits on another. CTAs
 join only through the density's counters.
 
-The launch orders the CTAs so that those running together read operands the L2 holds: the heads are taken in groups whose
-weights fit the card's L2, and within a group the CTAs of one pair of token blocks are consecutive.
+The launch splits a sequence's pairs evenly into runs, as many a write head as put a CTA on each of the card's SMs, and
+at least one. It orders the CTAs so that those running together read operands the L2 holds: the heads are taken in
+groups whose weights fit the card's L2, and within a group the CTAs of one run are consecutive.
 
 ### Roles
 
@@ -39,8 +42,8 @@ weights fit the card's L2, and within a group the CTAs of one pair of token bloc
 
 ### The nest
 
-A CTA runs its head's column tiles in turn. For a tile it walks the hidden width a stage at a time, and within a stage
-its live blocks.
+A CTA runs its head's column tiles in turn for each pair of its run. For a tile it walks the hidden width a stage at a
+time, and within a stage the pair's live blocks.
 
 1. **Stage.** The supply lane copies each stage's slice of each live block's hidden states and the tile's slice of the
    weights, by tensor-map tile copies, as the caller holds them: nothing is widened or transposed, and the copy fills
@@ -128,7 +131,8 @@ states and 128 bytes a column of weights. The launch function decides from the c
    narrowest widest tile.
 2. The ring: the most stages that fit shared memory, the same number ahead for the hidden states and the weights, and at
    least two.
-3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2.
+3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2, and the runs, from the card's
+   SMs.
 
 Every call of the contract fits: a stage's bytes do not depend on the hidden width, and a call's cost grows a tile and a
 stage at a time. No path depends on a density, a mask or a row's values.
@@ -208,3 +212,7 @@ place of four that do: "ok".
 
 Blake (2026-12-20), on a solver thread holding 176 words where 192 do not fit its registers: "Ok to change"; on the
 card's L2 as a device fact of the registry, for the head groups: "Add it".
+
+Blake (2026-12-20), on a CTA walking several pairs of token blocks in turn, so that a pair's last solve runs under the
+next pair's projection: "That's fine, isn't that how CTAs are supposed to work"; on a sequence's pairs split evenly into
+runs, as near one wave of the card as the grid allows: "Your rule sounds fine too".

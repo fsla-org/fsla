@@ -115,6 +115,14 @@ struct ProduceLayout {
     return fit < 1 ? 1 : fit < heads ? fit : heads;
   }
 
+  //: The runs a sequence's block pairs are split into for one write head, a CTA a run: as many as put a CTA on each
+  //: of the card's SMs, at least one and at most a run a pair.
+  FSLA_PRODUCE_LAYOUT_FN static constexpr std::int64_t runs(std::int64_t sms, std::int64_t heads,
+                                                            std::int64_t pairs) {
+    const std::int64_t fit = sms / heads;
+    return fit < 1 ? 1 : fit < pairs ? fit : pairs;
+  }
+
   FSLA_PRODUCE_LAYOUT_FN static constexpr int stages(int hidden) {
     return (hidden + kStageK - 1) / kStageK;
   }

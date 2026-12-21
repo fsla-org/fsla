@@ -93,30 +93,35 @@ struct Supply {
 
   //: @region supply
   __device__ __forceinline__ static void run(const Arguments& args, ControlBlock& edges,
-                                             OperandBlock& operands, const Place& at, int lane) {
+                                             OperandBlock& operands, const Run& run, int lane) {
     const bool leader = ops::elect_issuer();
     const ops::SmemAddr stages = S::stages();
     const unsigned slot_bytes = args.layout.slot_bytes(args.blocks);
-    unsigned index = 0, lap = 0;
+    //: `g` counts the run's tiles, pair after pair.
+    unsigned index = 0, lap = 0, g = 0;
 #pragma unroll 1
-    for (int c = 0; c < args.layout.tiles; ++c) {
-      const auto& tile = args.layout.tile[c];
-      auto& lines = edges.bias[c & 1];
-      if (c >= 2) ops::mbar_wait_suspended(ops::smem_addr(&lines.released), ((c >> 1) - 1) & 1);
-      bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[c & 1]), lane);
-      ops::async_fence();
-      ops::warp_sync();
-      ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
-      const unsigned bytes = at.live * S::kBlockBytes + tile.n * Layout::kLineBytes;
+    for (int p = 0; p < run.pairs; ++p) {
+      const Place at = run.pair(args, p);
 #pragma unroll 1
-      for (int s = 0; s < args.stages; ++s) {
-        auto& slot_edges = edges.slot[index];
-        if (lap) ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.released), (lap - 1) & 1);
-        slot(args, tile, at, stages + index * slot_bytes, ops::smem_addr(&slot_edges.ready), s,
-             bytes, leader);
-        if (++index == static_cast<unsigned>(args.ring)) {
-          index = 0;
-          ++lap;
+      for (int c = 0; c < args.layout.tiles; ++c, ++g) {
+        const auto& tile = args.layout.tile[c];
+        auto& lines = edges.bias[g & 1];
+        if (g >= 2) ops::mbar_wait_suspended(ops::smem_addr(&lines.released), ((g >> 1) - 1) & 1);
+        bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[g & 1]), lane);
+        ops::async_fence();
+        ops::warp_sync();
+        ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
+        const unsigned bytes = at.live * S::kBlockBytes + tile.n * Layout::kLineBytes;
+#pragma unroll 1
+        for (int s = 0; s < args.stages; ++s) {
+          auto& slot_edges = edges.slot[index];
+          if (lap) ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.released), (lap - 1) & 1);
+          slot(args, tile, at, stages + index * slot_bytes, ops::smem_addr(&slot_edges.ready), s,
+               bytes, leader);
+          if (++index == static_cast<unsigned>(args.ring)) {
+            index = 0;
+            ++lap;
+          }
         }
       }
     }
