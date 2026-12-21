@@ -50,7 +50,7 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
     assert {"produce", "layer_decode", "layer_decode_populated"} <= names <= {
-        "produce", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_op"}
+        "produce", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_prefill_stateful", "layer_op"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
     assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 
@@ -93,7 +93,8 @@ def test_a_subject_applies_by_the_cells_facts_never_its_name():
     assert not {"layer_decode", "layer_decode_populated"} & prefill_only
     #: a cell with a context takes the continued prefill and no other layer subject, and a cell without one never takes it
     continued = set(subjects.applicable(dataclasses.replace(layer, context=64)))
-    assert "layer_prefill_continued" in continued and not continued & {"layer_prefill", "layer_decode", "produce"}
+    assert "layer_prefill_continued" in continued
+    assert not continued & {"layer_prefill", "layer_prefill_stateful", "layer_decode", "produce"}
     assert "layer_prefill_continued" not in prefill_only
     assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step"]
     assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
