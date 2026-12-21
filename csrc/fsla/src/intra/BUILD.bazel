@@ -131,7 +131,7 @@ CLIMB_CELLS = [
 ]
 
 #: THE INTRA'S CELLS: the prefill-kind cells it has been timed on, then the sweep's points that move it (the centre,
-#: depth and width, the read terms, the length, dense routing); it reads the bundles and no state.
+#: depth and width, the read terms, the length, dense routing, batch as write heads); it reads the bundles and no state.
 CELLS = CLIMB_CELLS + [
     "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
     "carry-dense-256x256-T65536-s36208",
@@ -150,6 +150,8 @@ CELLS = CLIMB_CELLS + [
     "carry-alt-k2-16x16x16x16-T65536-q8-h4-s7525",
     "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
     "carry-dense-16x16x16x16-T65536-q4-h4-s7509",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h16-s7526",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h64-s7527",
 ] + ["carry-alt-k2-16x16x16x16-T%d-q4-h4-s7516" % tokens for tokens in [
     4096,
     8192,
