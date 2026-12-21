@@ -75,8 +75,7 @@ struct Handoffs {
   static constexpr int kSwap = kWeights + Layout::kWeightSets;
   static constexpr int kSlices = kSwap + Layout::kSwapSlots;
   static constexpr int kAccumulator = kSlices + 1;
-  static constexpr int kPace = kAccumulator + 1;
-  static constexpr int kCount = kPace + Layout::kWeightSets;
+  static constexpr int kCount = kAccumulator + 1;
 
   Exchange edge[kCount];
   std::uint32_t tensor_base;

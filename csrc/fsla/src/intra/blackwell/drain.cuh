@@ -235,16 +235,12 @@ struct Drain {
     }
   };
 
-  //: A visit's tick, then its slices: the group's resident ones at its first tile pair, the swapped ones at each.
+  //: A visit's slices: the group's resident ones at its first tile pair, the swapped ones at each.
   //: A group's last tile pair then brings the next group's first batch, unless the walk's pass ends there.
   __device__ __forceinline__ void serve(const Visit& at, unsigned& group, unsigned& swap,
                                         Batch& held, bool ends) const {
     const auto& fit = args.fit;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
-    const unsigned tick = Handoffs::kPace + (at.index & 1u);
-    Turn{at.index >> 1}.wait(ready(edges, tick));
-    arrive(released(edges, tick), lead);
-
     if (at.first_of_group) {
       Turn{group}.acquire(released(edges, Handoffs::kSlices));
       ops::after_tensor_handoff();
@@ -309,8 +305,10 @@ struct Drain {
   }
 
   //: A row and the slice loop's state are never live together: the first block's row is loaded between two passes
-  //: of the walk, reduced a tick a tile pair where the later block brings no further slice, and at once otherwise.
+  //: of the walk, reduced a pace apart where the later block brings no further slice, and at once otherwise.
   __device__ __forceinline__ void run() const {
+    //: the nanoseconds between two spaced reductions, about a tile pair (docs/specs/kernels/intra/blackwell.md)
+    constexpr std::uint32_t kPace = 1000;
     const auto& fit = args.fit;
     const unsigned turn = fit.groups * walk.tiles[0];
     const unsigned blocks = walk.blocks();
@@ -339,19 +337,17 @@ struct Drain {
     if (quiet && blocks > 1) {
       Row first;
       accumulator(0, walk.sooner, first);
-      //: the later block's other tile pairs, a tick each: nothing but the row and the count is held
-      const unsigned visits = walk.visits(fit);
+      //: one reduction, then a pace asleep, until the later block's last value group has committed
+      const ops::SmemAddr ended = ops::smem_addr(&ready(edges, Handoffs::kAccumulator));
       const int live = live_groups();
       int next = 0;
 #pragma unroll 1
-      for (unsigned index = turn + 1; index < visits; ++index, ++next) {
-        const unsigned tick = Handoffs::kPace + (index & 1u);
-        Turn{index >> 1}.wait(ready(edges, tick));
-        if (next < live)
-          uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
-        arrive(released(edges, tick), lead);
+      for (; next < live; ++next) {
+        if (ops::lane_all(ops::mbar_test(ended, Turn{1}.phase()))) break;
+        uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
+        ops::sleep_for(kPace);
       }
-      //: a later block of fewer tile pairs than the row has reductions leaves some: issued here, one a trip
+      //: what the later block's end overtook: issued here, one a trip
 #pragma unroll 1
       for (; next < live; ++next)
         uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });

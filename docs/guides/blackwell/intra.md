@@ -64,14 +64,14 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
 | A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The tile pair's first write stage full, on its bytes and these copies' |
 | A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores; a group's first batch, and the later read block's, is loaded at the last tile pair of the group before and held in registers across the tick | The slices stored |
-| A swapped slice | Drain warps | Its slot's release | Its loads issued at its tile pair's tick, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
+| A swapped slice | Drain warps | Its slot's release | Its loads issued once its slot is released, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
 | A level's Gram steps | Issuer | Its write stage full, the score tiles released before its pair's first step, its slices stored | A tile pair ahead of the value group | After its pair's last step, the pair's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
 | A pair of levels' score loads | Scale warps | The pair's commit | Both in flight together, then converted and multiplied while the next pair's steps run | Both score tiles' release, once the loads have landed |
 | Merge, sum and round | Scale warps | Nothing more: the values landed before the tile pair's first Gram was issued | None: register arithmetic | Nothing |
 | The weights' store | Scale warps | The weight set's release | None | The weights stored |
 | A tile pair's value steps | Issuer | The weights stored; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
 | The accumulator's load | Drain warps | The read block's last value commit | Every load of a thread's row, then one wait | The accumulator's release |
-| The reductions | Drain warps | The tile pair's tick | One four-wide reduction a warp a tick of the later read block; the CTA's last block at once | The tick acknowledged |
+| The reductions | Drain warps | Nothing: the warp's own pace | One four-wide reduction a warp, then about a microsecond asleep, through the later read block; the CTA's last block at once | Nothing |
 
 ### The issuer's order
 
@@ -102,11 +102,11 @@ Slices go through registers in two alternating batches: a trip stores one batch 
 batch's global loads, 16 bytes a lane a digit block, are read a trip after they are issued. A group's resident slices are
 brought at its first tile pair; its swapped slices at every tile pair, each stored once its slot is released. The
 first batch of a group, or of the later read block, is loaded a tile pair early: after a group's last tile pair has its
-slices, the thread loads the next group's first batch and holds it across the tick, so the first stores wait on no
+slices, the thread loads the next group's first batch and holds it, so the first stores wait on no
 global load. The pass of the walk that ends at the later block's first tile pair brings nothing there, since the first
 block's row is loaded next.
 
-Every tile pair the issuer arrives on a tick and the drain warps acknowledge it. At a read block's end a drain thread
+At a read block's end a drain thread
 loads and reduces its token's mass, which frees those registers, then loads its row, waits once and releases the
 accumulator. A block's row is loaded only after the next block's first tile pair has its slices, stored and swapped: the
 issuer steps that pair's Grams before the block's last value steps, so a drain warp that waited for the hand-over first
@@ -115,7 +115,9 @@ would hold them.
 A row and the slice loop's state are never live together, since both would not fit a drain thread's registers: the walk
 runs as two passes, through the later block's first tile pair and after it, and the first block's row is loaded between
 them. Where the later block brings no slice after its first tile pair (no swapped slice and one group), that row is
-reduced one four-wide reduction a tick, so no run of reductions forms, and the second pass serves only ticks. Otherwise
+reduced one four-wide reduction and then about a microsecond asleep, so no run of reductions forms; before each one the
+warp tests, without waiting, whether the later block's last value group has committed, and reduces what is left at once
+if it has. Otherwise
 it is reduced at once, before the later block's other slices. The CTA's last row is reduced at once.
 
 A reduction's address is its channel group's fixed place in the row. A row reduced at once is one straight block of
@@ -151,8 +153,6 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 | A swap slot stored, released, two | As the slices', a tile pair at a time | As the slices' |
 | The accumulator handed over | The commit after a read block's last value step | The drain warps |
 | The accumulator released | Four arrivals, a drain warp each after its loads have landed | The issuer, before the next read block's first value step |
-| A tick, two | The issuer's arrival, a tile pair | The drain warps |
-| A tick acknowledged | Four arrivals, a drain warp each | The issuer, before the tick two tile pairs on |
 
 A tile pair's commits are one a level a term in hand, one a write stage and two a value group; a slot adds one a tile pair,
 a group one and a read block one.

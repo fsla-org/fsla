@@ -65,8 +65,9 @@ tile pair the group's terms, and within a term the levels two at a time.
    the sums into the planes four FP32 words an instruction a thread, the channel groups the call's value width holds
    and no other. The planes are head-major, so a read token's row
    and a read block's masses are each contiguous. Where the later block brings no slice after its first tile pair, one
-   group and no swapped slice, the first block's reductions are spaced across the later block's tile pairs, one a warp
-   a tile pair, never issued as one run: a run of reductions fills the memory queue and holds the instructions behind
+   group and no swapped slice, the first block's reductions are spaced across the later block by the drain warps themselves, one a warp
+   and then about a microsecond asleep, never issued as one run; what is left when the later block ends is reduced at
+   once: a run of reductions fills the memory queue and holds the instructions behind
    it. Otherwise the row is reduced at once, since a held row and a slice in flight do not fit a drain thread. The last
    drain is the CTA's tail, with nothing behind it to hold; the drain warps issue it alone, the L2 setting its pace.
 
@@ -93,7 +94,6 @@ for the call and issues every step. A commit group is one pair of levels' steps 
 - Issuer to scale warps: a pair of levels' commit. The scale warps release both score tiles once they hold the pair's
   scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
-- Issuer to drain warps: a tick a tile pair, which the drain warps acknowledge and the spaced reductions ride.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
   last load, and the next read block's first value group waits for that release.
 
@@ -150,7 +150,8 @@ Every call of the contract fits, and its cost grows a slice or a group at a time
 - Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
 - Four-wide FP32 reductions from registers into global memory.
 - A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
-- Per-warpgroup register reallocation, transaction barriers and programmatic dependent launch.
+- Per-warpgroup register reallocation, transaction barriers, a warp's sleep of a stated time and programmatic dependent
+  launch.
 
 A card whose integer tensor rate is cut replaces the staging, the Gram and the conversion alone
 ([formats](../../precision/formats.md#cut-int8)).
@@ -215,6 +216,9 @@ Blake (2026-12-17), on the sixteen warps and their roles: "1 ok".
 
 Blake (2026-12-17), on fitting: "You are just applying our scaling rules. When we have resources we use them, when we don't
 we scale down and use others, here being traffic".
+
+Blake (2026-12-20), on the drain warps pacing their own spaced reductions with a sleep of a microsecond, testing
+without waiting whether the later block has ended, and the issuer's tick a tile pair removed: "ok".
 
 Blake (2026-12-20), on a tile pair's coefficient copy and its value copy completing one barrier in place of one each:
 "ok".

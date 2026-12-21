@@ -50,6 +50,11 @@ __device__ __forceinline__ void mbar_wait_suspended(SmemAddr a, uint32_t parity)
       : "memory");
 }
 
+//: The warp gives up its issue slots for about `nanoseconds`: a pace kept in the warp, with no barrier.
+__device__ __forceinline__ void sleep_for(uint32_t nanoseconds) {
+  asm volatile("nanosleep.u32 %0;" ::"r"(nanoseconds) : "memory");
+}
+
 //: Test one live generation. A disabled test returns the chosen result without touching the barrier.
 __device__ __forceinline__ bool mbar_test(SmemAddr a, uint32_t parity, bool active = true,
                                           bool skipped = false) {
