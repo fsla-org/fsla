@@ -33,10 +33,11 @@ struct Run {
             run * args.run_pairs + longer, args.run_pairs + (run < args.long_runs ? 1 : 0)};
   }
 
-  //: The run's `index`th pair: its first token and its live blocks.
+  //: The run's `index`th step of one or two blocks: its first token and its live blocks.
   __host__ __device__ constexpr Place pair(const Arguments& args, int index) const {
-    const int token = (first + index) * Layout::kMaxBlocks * Layout::kBlockTokens;
-    return {batch, head, token, 1 + (token + Layout::kBlockTokens < args.tokens)};
+    const int token = (first + index) * args.blocks * Layout::kBlockTokens;
+    const bool second = args.blocks > 1 && token + Layout::kBlockTokens < args.tokens;
+    return {batch, head, token, 1 + (second ? 1 : 0)};
   }
 
   __host__ __device__ static constexpr unsigned blocks(const Arguments& args) {

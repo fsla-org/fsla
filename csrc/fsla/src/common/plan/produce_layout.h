@@ -115,6 +115,16 @@ struct ProduceLayout {
     return fit < 1 ? 1 : fit < heads ? fit : heads;
   }
 
+  //: The token blocks a CTA takes at a time: two, which share each weight stage, or one where the call's pairs would
+  //: put a CTA on at most half the card's SMs.
+  FSLA_PRODUCE_LAYOUT_FN static constexpr std::int64_t blocks_a_step(std::int64_t sms,
+                                                                     std::int64_t heads,
+                                                                     std::int64_t blocks) {
+    const std::int64_t pairs = (blocks + kMaxBlocks - 1) / kMaxBlocks;
+    if (blocks < kMaxBlocks || kMaxBlocks * pairs * heads <= sms) return 1;
+    return kMaxBlocks;
+  }
+
   //: The runs a sequence's block pairs are split into for one write head, a CTA a run: as many as put a CTA on each
   //: of the card's SMs, at least one and at most a run a pair.
   FSLA_PRODUCE_LAYOUT_FN static constexpr std::int64_t runs(std::int64_t sms, std::int64_t heads,

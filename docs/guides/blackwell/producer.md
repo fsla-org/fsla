@@ -16,7 +16,8 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 | A tile | A run of whole rows in that order, at most 256 columns; the head's gain columns lead its first tile and its value columns close one tile. A tile's runs each start on a column that is a multiple of 8: the gains pad to 8 and the values start on the next 8. A tile's last 16-word load stays inside 256 columns |
 | The cut | The fewest tiles; of the cuts with that count, the fewest rows past the held rows; of those, the one whose widest tile is narrowest |
 | A step's N | The tile's columns rounded up to 8; the columns past the tile's are summed and never read |
-| Live blocks | Two, or one for a sequence's odd last block |
+| Blocks a step | Two; one where the call's pairs, a CTA each, would fill at most half the card's SMs |
+| Live blocks | The blocks of a step, or one for a sequence's odd last block |
 | A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
 | Held rows | Each of a tile's rows in order where the thread's eleven 16-word chunks still take it, a row the chunks its width rounds up to. The gain columns and the value columns are never held as rows |

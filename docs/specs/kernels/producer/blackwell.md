@@ -21,7 +21,8 @@ the tile's weights.
 
 A CTA owns one sequence, one write head and a RUN of that sequence's token blocks, for every column of that head: its
 levels' rows, its gains and its values. It takes the run two consecutive blocks at a time, a PAIR, and a pair's blocks
-share each weight stage. It walks its pairs in turn as one pipeline: a pair's last rows are solved under the next
+share each weight stage; where the call's pairs would put a CTA on at most half the card's SMs it takes one block at a
+time, so a short call reaches twice the SMs. It walks its pairs in turn as one pipeline: a pair's last rows are solved under the next
 pair's first steps, as a tile's are under the next tile's. A sequence's odd last block is a pair with one live block,
 the same body: the CTA arrives on the absent block's hand-offs and issues none of its steps. A block's lanes past the
 call's tokens store zeros where their routing tile is the call's and nothing elsewhere. No CTA waits on another. CTAs
@@ -132,8 +133,8 @@ states and 128 bytes a column of weights. The launch function decides from the c
    narrowest widest tile.
 2. The ring: the most stages that fit shared memory, the same number ahead for the hidden states and the weights, and at
    least two.
-3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2, and the runs, from the card's
-   SMs.
+3. The head groups of the CTAs' order, from the weights' bytes a head and the card's L2, and the runs and the blocks
+   a CTA takes at a time, from the card's SMs.
 
 Every call of the contract fits: a stage's bytes do not depend on the hidden width, and a call's cost grows a tile and a
 stage at a time. No path depends on a density, a mask or a row's values.
@@ -220,3 +221,7 @@ runs, as near one wave of the card as the grid allows: "Your rule sounds fine to
 
 Blake (2026-12-20), on removing the hand-off that paced the solvers' rows a stage at a time, which timed slower on
 every cell than solving the rows as soon as they are held: "ok".
+
+Blake (2026-12-21), on a CTA taking one block at a time where the call's pairs would leave half the card idle, a
+launch argument the launch function decides from the descriptor: "i see so it is something the matcher could decide wrt
+one block rule from the descritpori"; on building it: "123 sound good".

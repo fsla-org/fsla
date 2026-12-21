@@ -209,8 +209,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.routing_columns = static_cast<int>(routing);
   args.stages = Layout::stages(args.hidden);
   const I64 blocks = (tokens + Layout::kBlockTokens - 1) / Layout::kBlockTokens;
-  args.blocks = static_cast<int>(std::min<I64>(blocks, Layout::kMaxBlocks));
-  args.pairs = static_cast<int>((blocks + Layout::kMaxBlocks - 1) / Layout::kMaxBlocks);
+  args.blocks = static_cast<int>(Layout::blocks_a_step(planned.sm_count, batch * heads, blocks));
+  args.pairs = static_cast<int>((blocks + args.blocks - 1) / args.blocks);
   const I64 runs = Layout::runs(planned.sm_count, batch * heads, args.pairs);
   args.run_pairs = static_cast<int>(args.pairs / runs);
   args.long_runs = static_cast<int>(args.pairs % runs);
