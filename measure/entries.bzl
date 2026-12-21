@@ -6,20 +6,22 @@ spelling, and each a label, so a name this tree does not have fails the analysis
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("//bazel:defs.bzl", "diff_side", "timing_entry")
 
-#: THE SUBJECTS, the one roster: each one's cell kind, and whether it takes only a cell with decode steps (`measure/subjects.py`
-#: reads this literal by AST for each subject's kind and decodes)
+#: THE SUBJECTS, the one roster: each one's cell kind, whether it takes only a cell with decode steps, and whether it takes
+#: only a cell with a context (a layer cell that continues a prefill: every other layer subject takes a cell without one;
+#: `measure/subjects.py` reads this literal by AST for each subject's kind, decodes and continues)
 SUBJECTS = {
-    "prefill": ("carry", False),
-    "carry": ("carry", False),
-    "carry_op": ("carry", False),
-    "carry_plan": ("carry", False),
-    "intra": ("carry", False),
-    "produce": ("layer", False),
-    "layer_prefill": ("layer", False),
-    "layer_op": ("layer", False),
-    "decode_step": ("decode", False),
-    "layer_decode": ("layer", True),
-    "layer_decode_populated": ("layer", True),
+    "prefill": ("carry", False, False),
+    "carry": ("carry", False, False),
+    "carry_op": ("carry", False, False),
+    "carry_plan": ("carry", False, False),
+    "intra": ("carry", False, False),
+    "produce": ("layer", False, False),
+    "layer_prefill": ("layer", False, False),
+    "layer_op": ("layer", False, False),
+    "decode_step": ("decode", False, False),
+    "layer_decode": ("layer", True, False),
+    "layer_decode_populated": ("layer", True, False),
+    "layer_prefill_continued": ("layer", False, True),
 }
 
 #: Carry, its planner and the full call share inputs. Include the central registry's long
@@ -76,9 +78,11 @@ def entry_name(arm, cell):
 def timing_entries():
     """One timing entry an arm and a cell (`measure.provider:timed`, the arm its `params` name); returns the names."""
     names = []
-    for arm, (kind, decodes) in SUBJECTS.items():
+    for arm, (kind, decodes, continues) in SUBJECTS.items():
         for cell, fields in sorted(CELLS.items()):
             if fields["kind"] != kind or (decodes and fields["decode_steps"] == 0):
+                continue
+            if (fields["context"] > 0) != continues:
                 continue
             timing_entry(
                 name = entry_name(arm, cell),

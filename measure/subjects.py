@@ -74,6 +74,8 @@ class Subject:
     decodes: bool = False
     #: Whether an op binds all its launches on the same stamped timeline.
     stamps_call: bool = False
+    #: whether it takes only a cell with a context (`context`), a layer cell's prefix, and no other layer subject does
+    continues: bool = False
 
     def __post_init__(self) -> None:
         if self.level not in LEVELS:
@@ -362,9 +364,30 @@ def layer_decode_populated(fx) -> Launch:
     return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
 
 
-def _roster() -> dict[str, tuple[str, bool]]:
-    """Each subject's cell kind and whether it takes only a cell with decode steps: `SUBJECTS` in `measure/entries.bzl`, the
-    one roster (a literal read by AST), which the timing entries are declared over."""
+def layer_prefill_continued(fx) -> Launch:
+    """THE LAYER'S PREFILL FROM A POPULATED STATE: the cell's `tokens` new tokens after the state the layer's own prefill of
+    its `context` tokens leaves (`FSLA._prefill`, made once and untimed). The call advances the state's plane in place, so the
+    reset puts back the bytes the context's prefill left, and nothing else. Like `layer_prefill` it is the producer and the
+    op, the output projection outside; the state's bytes are recorded beside the time."""
+    spec, layer = fx["cell"], fx["layer"]
+    x = fx["x"]
+    new = x[:, spec.context:spec.context + spec.tokens].contiguous()
+    state = layer.new_state(spec.B, x.device)
+    with torch.no_grad():
+        layer._prefill(x[:, :spec.context].contiguous(), state, None)
+    plane = state._plane
+    entry = plane.clone()
+
+    def run():
+        with torch.no_grad():
+            return layer._prefill(new, state, None)[0]
+
+    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
+
+
+def _roster() -> dict[str, tuple[str, bool, bool]]:
+    """Each subject's cell kind, whether it takes only a cell with decode steps and whether only a cell with a context:
+    `SUBJECTS` in `measure/entries.bzl`, the one roster (a literal read by AST), which the timing entries are declared over."""
     macros = Path(__file__).resolve().with_name("entries.bzl")
     for node in ast.parse(macros.read_text()).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "SUBJECTS" for t in node.targets):
@@ -377,8 +400,9 @@ _ROSTER = _roster()
 
 def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str, *, stamps_call=False) -> Subject:
     """The roster's subject `name`: its kind and decodes from the roster, the rest from here."""
-    kind, decodes = _ROSTER[name]
-    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes, stamps_call=stamps_call)
+    kind, decodes, continues = _ROSTER[name]
+    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes, continues=continues,
+                   stamps_call=stamps_call)
 
 
 #: THE ROSTER: one entry per kernel this line carries, and the op's and the layer's paths over them; a call of a form no
@@ -409,6 +433,9 @@ SUBJECTS = {
     #: populated prefix is read from, beside `layer_decode`'s empty state
     "layer_decode_populated": _subject("layer_decode_populated", layer_decode_populated, level="layer",
                                        stamp="fsla_decode_build_stamp"),
+    #: the layer's prefill of the cell's tokens after the state its own prefill of the cell's context leaves
+    "layer_prefill_continued": _subject("layer_prefill_continued", layer_prefill_continued, level="layer",
+                                        stamp="csrc_build_stamp"),
 }
 
 
@@ -427,6 +454,8 @@ def applicable(spec) -> list[str]:
         if subject.kind != spec.kind:
             continue
         if subject.decodes and spec.decode_steps == 0:
+            continue
+        if subject.kind == "layer" and (spec.context > 0) != subject.continues:
             continue
         #: the state is the dense state alone (docs/specs/interface/op.md): a paged backing has no constructor
         if spec.backing != "dense":
