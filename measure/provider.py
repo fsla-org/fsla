@@ -229,6 +229,8 @@ def _build(name: str, spec, stamp_level: int):
             "family_stamp": int(stamp()), "device": torch.cuda.get_device_name(0),
             "sm": registry.device_arch(props.major, props.minor),
             "torch": torch.__version__}
+    if launch.state_bytes is not None:
+        cell["state_bytes"] = launch.state_bytes
     return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
 
 

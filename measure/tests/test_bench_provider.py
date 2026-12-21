@@ -49,7 +49,8 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
 
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
-    assert {"produce", "layer_decode"} <= names <= {"produce", "layer_decode", "layer_prefill", "layer_op"}
+    assert {"produce", "layer_decode", "layer_decode_populated"} <= names <= {
+        "produce", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_op"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
     assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 
@@ -88,8 +89,9 @@ def test_a_subject_applies_by_the_cells_facts_never_its_name():
     import dataclasses
 
     layer = by_name(LAYER_DECODE)
-    assert "layer_decode" in subjects.applicable(layer)
-    assert "layer_decode" not in subjects.applicable(dataclasses.replace(layer, decode_steps=0))
+    assert {"layer_decode", "layer_decode_populated"} <= set(subjects.applicable(layer))
+    prefill_only = set(subjects.applicable(dataclasses.replace(layer, decode_steps=0)))
+    assert not {"layer_decode", "layer_decode_populated"} & prefill_only
     assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step"]
     assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
     #: the intra reads one to four levels, each a power of two from 16 to 256, at the caller's d_v of whole 8-channel

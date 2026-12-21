@@ -44,6 +44,8 @@ class Launch:
     call: Callable[[], object]
     reset: Callable[[], None] | None = None
     outside_allocator: Callable[[], int] | None = None
+    #: the bytes of the state the call reads and updates, recorded beside its time (none: a stateless call)
+    state_bytes: int | None = None
 
 
 #: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
@@ -281,7 +283,11 @@ def decode_step(fx) -> Launch:
             y, _state = fsla.decode_step(routes, values, state)
         return y
 
-    return Launch(call=run, reset=lambda: plane.copy_(entry))
+    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
+
+
+def _bytes(plane) -> int:
+    return plane.numel() * plane.element_size()
 
 
 def layer_decode(fx) -> Launch:
@@ -289,7 +295,8 @@ def layer_decode(fx) -> Launch:
     the layer decodes it (`FSLA._decode`: the producer's launch, its envelope, the decode step); the output projection
     is the same GEMM as attention's and is outside both entries. The state's plane is mutated by the call, so the reset
     restores only it, zeroed as it was seeded; the state and its per-sequence scratch are made once, by the step's own
-    preparation."""
+    preparation. The state is EMPTY at each call: the layer decodes a token it has no context for; the layer's decode from a
+    populated state is `layer_decode_populated`."""
     from fsla.ops.produce import produce_decode
 
     spec, layer = fx["cell"], fx["layer"]
@@ -303,7 +310,31 @@ def layer_decode(fx) -> Launch:
         with torch.no_grad():
             return layer._decode(token, state)
 
-    return Launch(call=run, reset=plane.zero_)
+    return Launch(call=run, reset=plane.zero_, state_bytes=_bytes(plane))
+
+
+def layer_decode_populated(fx) -> Launch:
+    """THE LAYER'S DECODED TOKEN FROM A POPULATED STATE: the state the layer's own prefill of the cell's `tokens` leaves
+    (`FSLA._prefill`, made once and untimed), the decoded token the cell's next one. Each call's decode updates the plane in
+    place, so the reset puts back the bytes the prefill left, and nothing else: every call is the same step over the same
+    populated state at the same addresses. The state's size is the routing's and not the context's, so it is recorded beside
+    the time."""
+    from fsla.ops.produce import produce_decode
+
+    spec, layer = fx["cell"], fx["layer"]
+    token = fx["x"][:, spec.tokens:spec.tokens + 1].contiguous()
+    state = layer.new_state(spec.B, token.device)
+    with torch.no_grad():
+        layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, None)
+        routes, values = produce_decode(token, layer.routing, layer._weights(token))
+    plane = _decode_seed(routes, values, state)
+    entry = plane.clone()
+
+    def run():
+        with torch.no_grad():
+            return layer._decode(token, state)
+
+    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
 
 
 def _roster() -> dict[str, tuple[str, bool]]:
@@ -348,6 +379,10 @@ SUBJECTS = {
     #: the layer's decoded token, the output projection outside it as it is outside attention's: the producer and the
     #: decode step, the layer level a comparison with attention's decode is made at
     "layer_decode": _subject("layer_decode", layer_decode, level="layer", stamp="fsla_decode_build_stamp"),
+    #: the layer's decoded token from the state its own prefill of the cell's tokens leaves: the entry a decode against a
+    #: populated prefix is read from, beside `layer_decode`'s empty state
+    "layer_decode_populated": _subject("layer_decode_populated", layer_decode_populated, level="layer",
+                                       stamp="fsla_decode_build_stamp"),
 }
 
 
