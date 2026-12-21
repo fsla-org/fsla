@@ -6,7 +6,7 @@ load("//bazel:defs.bzl", "device_session", "tree_part")
 load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "PRODUCE_TIMING_CELLS", "entry_name")
+load("//measure:entries.bzl", "entry_name")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -74,7 +74,75 @@ kernel_lint(
     ],
 )
 
-#: THE PRODUCER'S TIME: one timing session of its launch on its cells, the depth-four cell at hidden 4,096 first. It is a
+#: THE PRODUCER'S ITERATION CELLS, a few of the measurement sweep's: its centre, hidden 1,024 and 4,096, and depths two
+#: and three.
+PRODUCE_TIMING_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
+]
+
+#: THE SIXTEEN-HEAD CELLS: depth four at hidden 4,096, its other hidden widths and its read-term sweep, then depths three
+#: and two at the same three hidden widths.
+PRODUCE_HEADS16_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7308",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7307",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7309",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h16-g4-s7310",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h16-g4-s7311",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7304",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7305",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7306",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7301",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7302",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7303",
+]
+
+#: THE MEASUREMENT SWEEP'S CELLS at 65,536 tokens of one sequence: its centre, then the hidden width, the
+#: factorization, the read terms, dense routing and the logit gain.
+PRODUCE_SWEEP_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7404",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q8-h4-g4-s7425",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
+    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7409",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-s7428",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g16-s7429",
+]
+
+#: The sweep's state sizes at width 16 and 32, alternating and dense.
+PRODUCE_SWEEP_STATE_CELLS = [
+    "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410",
+    "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7411",
+    "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412",
+    "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7413",
+    "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
+    "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7415",
+]
+
+#: The sweep's sequence lengths, 4,096 to 1,048,576 tokens, and its batches of 4 and 16.
+PRODUCE_SWEEP_LENGTH_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T4096-q4-h4-g4-s7416",
+    "layer-alt-entmax1.5-16x16x16x16-T8192-q4-h4-g4-s7417",
+    "layer-alt-entmax1.5-16x16x16x16-T16384-q4-h4-g4-s7418",
+    "layer-alt-entmax1.5-16x16x16x16-T32768-q4-h4-g4-s7419",
+    "layer-alt-entmax1.5-16x16x16x16-T131072-q4-h4-g4-s7420",
+    "layer-alt-entmax1.5-16x16x16x16-T262144-q4-h4-g4-s7421",
+    "layer-alt-entmax1.5-16x16x16x16-T524288-q4-h4-g4-s7422",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7426",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7427",
+]
+
+#: THE PRODUCER'S TIME: one timing session of its launch on its iteration cells, the sweep's centre first. It is a
 #: session by its entries: `kernel_time` keys each member by its cell's name, and a layer cell's name holds a dot.
 device_session(
     name = "time",
@@ -85,11 +153,48 @@ device_session(
     split_store = True,
 )
 
+device_session(
+    name = "time_heads16",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_HEADS16_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+#: THE PRODUCER ON THE MEASUREMENT SWEEP: its launch on every cell of the sweep, a session a group of its axes.
+device_session(
+    name = "time_sweep",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+device_session(
+    name = "time_sweep_state",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_STATE_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+device_session(
+    name = "time_sweep_length",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_LENGTH_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = "produce",
-    cells = PRODUCE_TIMING_CELLS[:3],
+    cells = PRODUCE_TIMING_CELLS[:3] + PRODUCE_HEADS16_CELLS[:1],
     package = package_name(),
 )
 

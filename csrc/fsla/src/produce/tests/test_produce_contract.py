@@ -105,3 +105,61 @@ def test_a_run_of_several_pairs_writes_each_pair_as_a_call_of_that_pair_alone():
                     if whole.masks.entry(row, level) is not None:
                         assert torch.equal(whole.masks.live(whole.routes, row, level)[:, first:last],
                                            alone.masks.live(alone.routes, row, level)), (first, row, level)
+
+
+_ALT, _DENSE = "alt", "dense"
+#: (batch, write heads, read terms, widths, routing, tokens, hidden): the centre of the measurement sweep and one
+#: shape an axis value
+_SWEEP = [
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 1024),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 4096),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 8192),
+    (1, 4, 4, (256, 256), _ALT, 65536, 2048),
+    (1, 4, 4, (32, 64, 32), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (32, 32, 32, 32), _ALT, 65536, 2048),
+    (1, 4, 4, (32, 32, 32, 32), _DENSE, 65536, 2048),
+    (1, 4, 1, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 2, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 8, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 16, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (4, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (16, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 4096, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 8192, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 16384, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 32768, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 131072, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 262144, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 524288, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 1048576, 2048),
+]
+
+
+@pytest.mark.parametrize(("batch", "heads", "terms", "widths", "kind", "tokens", "hidden"), _SWEEP)
+def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms, widths, kind, tokens, hidden):
+    """The launch runs on each shape the measurement sweep times, and its first and last tokens' rows are unit-max."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    depth = len(widths)
+    write = tuple(softmax() if kind == _DENSE or level % 2 else entmax(1.5) for level in range(depth))
+    read = tuple(softmax() if kind == _DENSE or level % 2 == 0 else entmax(1.5) for level in range(depth))
+    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm(write),
+                           read=tuple(fsla.RoutingTerm(read) for _ in range(terms)))
+    torch.manual_seed(17)
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=64).cuda().bfloat16().eval()
+    x = torch.randn(batch, tokens, hidden, device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        made = launch(x, routing, layer._weights(x))
+        torch.cuda.synchronize()
+    for block in (*made.routes.write, *made.routes.read):
+        rows = block.data.reshape(batch, -1, block.data.shape[2], block.data.shape[3], 64, 16)
+        first, last = rows[:, :, 0, :, 0, :], rows[:, :, (tokens - 1) // 64, :, (tokens - 1) % 64, :]
+        assert bool((first.amax(dim=(-1, -2)) == 255).all()) and bool((last.amax(dim=(-1, -2)) == 255).all())
