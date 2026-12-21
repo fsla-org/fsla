@@ -84,7 +84,11 @@ struct Solver {
     for (; next < end; ++next) {
       const auto& row = args.layout.row[next];
       if (row.slot == Layout::kInPlace) continue;
-      Row<Residues>::run(args, Job::of(args, next), at, held, InRegisters{held, row.slot});
+      //: A row's passes each walk its chunks: its chunk count and its first chunk stay in registers across them.
+      Job job = Job::of(args, next);
+      job.chunks = ops::opaque(job.chunks);
+      Row<Residues>::run(args, job, at, held,
+                         InRegisters{held, ops::opaque(static_cast<int>(row.slot))});
     }
   }
 

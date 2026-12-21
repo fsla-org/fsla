@@ -163,7 +163,7 @@ struct InTensor {
   }
 };
 
-//: A chunk's lines: its digits and their residues, and the row's count of live digits in its warp.
+//: A chunk's lines: its digits and their residues, and the row's count of the token's live digits.
 struct Lines {
   uint4 digits, residues;
   unsigned live;
@@ -228,8 +228,9 @@ struct Row {
       if constexpr (Masked) {
         unsigned word[4];
         static_for<4>([&](auto i) {
-          word[decltype(i)::value] = ops::lane_ballot(d[decltype(i)::value] >= kRound + 1.0f);
-          out.live += ops::bit_count(word[decltype(i)::value]);
+          const bool on = d[decltype(i)::value] >= kRound + 1.0f;
+          word[decltype(i)::value] = ops::lane_ballot(on);
+          out.live += on ? 1u : 0u;
         });
         ops::store_global_u128_if(ops::gather_wide(words.base, words.first + kAt, sizeof(unsigned)),
                                   uint4{word[0], word[1], word[2], word[3]}, words.stored);
@@ -389,7 +390,7 @@ struct Row {
 #pragma unroll 1
     for (int j = job.chunks; j < job.aligned; ++j) store_zeros(args, job, at, j);
     //: @region density
-    ops::fan_in_count_if(args.counts + job.row, out.live, at.first && masked);
+    if (masked) ops::fan_in_count_if(args.counts + job.row, ops::lane_sum(out.live), at.first);
   }
 };
 
