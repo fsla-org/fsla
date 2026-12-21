@@ -23,7 +23,7 @@ namespace fsla::produce::blackwell {
 using Chunk = ops::TensorRun;
 inline constexpr int kChunk = Layout::kChunk;
 //: FIXED by the sweeps each activation's threshold takes (docs/specs/kernels/producer/blackwell.md#the-nest).
-inline constexpr int kSweeps15 = 6, kSweeps2 = 8;
+inline constexpr int kSweeps15 = 4, kSweeps2 = 8;
 //: FIXED by fp32's unit at 2^23: a sum there is rounded to an integer, its low byte the digit.
 inline constexpr float kRound = 8388608.0f;
 inline constexpr float kLog2e = 1.4426950408889634f, kLn2 = 0.6931471805599453f;
@@ -334,7 +334,7 @@ struct Row {
       float threshold = top - 1.0f;
 #pragma unroll 1
       for (int sweep = 0; sweep < kSweeps15; ++sweep) {
-        float first[2] = {}, second[4] = {};
+        float first[2] = {}, second[4] = {}, above[2] = {};
         access.each(job, [&](Chunk& x, int) {
           const float cut = ops::opaque(threshold);
           static_for<kChunk>([&](auto i) {
@@ -342,11 +342,15 @@ struct Row {
             const float t = fmaxf(x.values[kAt] - cut, 0.0f);
             first[kAt % 2] += t;
             second[kAt % 4] = fmaf(t, t, second[kAt % 4]);
+            above[kAt % 2] += t > 0.0f ? 1.0f : 0.0f;
           });
         });
+        //: The exact threshold of the logits above this one: the root of their squares' sum at 4.
         const float t1 = first[0] + first[1];
         const float t2 = (second[0] + second[1]) + (second[2] + second[3]);
-        threshold -= (4.0f - t2) * ops::rcp_approx(t1 + t1);
+        const float count = above[0] + above[1];
+        const float root = ops::sqrt_approx(fmaxf(fmaf(t1, t1, -count * (t2 - 4.0f)), 0.0f));
+        threshold += (t1 - root) * ops::rcp_approx(count);
       }
       const float reach = top - threshold, unit = ops::rcp_approx(reach);
       access.each(job, [&](Chunk& x, int j) {

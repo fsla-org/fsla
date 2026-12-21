@@ -60,7 +60,7 @@ time, and within a stage the pair's live blocks.
 4. **Solve.** Each thread solves its tokens' rows alone: a lane is a token, so no value crosses lanes. A row's logits
    past its logical width are absent from the solve. A softmax row takes its max, an exponential a logit and their
    sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold, a fixed count its activation
-   sets, six for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
+   sets, four for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
    not settle keeps its last bound. The row's largest value is its scale.
 5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
    a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
@@ -225,3 +225,6 @@ every cell than solving the rows as soon as they are held: "ok".
 Blake (2026-12-21), on a CTA taking one block at a time where the call's pairs would leave half the card idle, a
 launch argument the launch function decides from the descriptor: "i see so it is something the matcher could decide wrt
 one block rule from the descritpori"; on building it: "123 sound good".
+
+Blake (2026-12-21), on the count of sweeps: "I don't have a strong preference on number of sweeps. Treat it as a free
+axis as long as quality is ok".
