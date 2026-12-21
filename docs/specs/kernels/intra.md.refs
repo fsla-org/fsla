@@ -2,7 +2,7 @@
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/readout"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/readout/tests/oracle_pair.py"}
 {"pinned_at": "3e1313206847", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
-{"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "6617b773911f3848", "target": "docs/specs/interface/op.md#bf16-output"}
+{"pinned_at": "7e08214d1039", "reviewed": true, "sha256": "77c294a92aa4e9f5", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "936739b517b03747", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "a0c08397246d", "reviewed": true, "sha256": "174205d37a0b9a9b", "target": "docs/specs/kernels/carry.md#oracle-rule"}
 {"pinned_at": "94fdd999ed0a", "reviewed": true, "sha256": "ca771e2dbed90d13", "target": "docs/specs/kernels/intra.md#readout"}

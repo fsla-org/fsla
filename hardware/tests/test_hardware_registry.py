@@ -199,7 +199,7 @@ def test_a_descriptor_composes_exactly_one_device_part(tree):
 def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads(tree):
     lines = registry.contexts_text("decode", registry.contexts("decode", tree)).splitlines()
     assert lines.pop(0) == "# contract: full" and lines.pop(0) == "# kernel: decode"
-    assert len(lines) == 16
+    assert len(lines) == 20
     cells = lines[0].split("\t")
     assert cells[0] == "hopper_decode_d1 read_terms=1"
     assert (
@@ -231,7 +231,7 @@ def test_the_facts_header_names_each_kernels_call_facts_in_its_schemas_order():
 def test_the_contract_header_holds_each_context_and_the_kernels_definition(tree):
     text = registry.contract_header("decode", registry.contexts("decode", tree), registry.owed("decode", tree),
                                     registry.facts("decode", tree))
-    assert text.count("out.push_back({\"hopper_decode_d") == 16
+    assert text.count("out.push_back({\"hopper_decode_d") == 20
     assert "f.assign(\"d_v\", Interval{2, 64});" in text and "f.assign(\"sm_count\", Interval{114, 132});" in text
     assert "f.assign(\"tensor\", EnumSet{7});" in text
     assert "struct Kernel {" in text and 'name = "decode"' in text and "OwedContext" in text
@@ -348,7 +348,7 @@ def test_ranges_and_sets_expand_without_crossing(tree):
     data["facts"]["d_v"] = {"value": {"lo": 65, "hi": 128}, "declared_by": "a test"}
     _write(_decode(tree, "parts", "call.json"), data)
     contexts = registry.contexts("decode", tree)
-    assert len(contexts) == 16 and contexts[0].facts["d_v"] == (65, 128)
+    assert len(contexts) == 20 and contexts[0].facts["d_v"] == (65, 128)
     assert contexts[0].id == "hopper_decode_d1 read_terms=1"
 
 
