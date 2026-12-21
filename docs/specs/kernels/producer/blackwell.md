@@ -1,6 +1,6 @@
 ---
 id: kernels/producer/blackwell
-spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread.
+spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread; a decode call has a form of its own, a CTA a tile of a head's rows for up to 16 sequences, projected by register tensor steps and solved across a warp's lanes.
 applies-to:
   - "fsla/ops/produce.py"
   - "csrc/fsla/src/produce/blackwell/**"
@@ -139,6 +139,55 @@ states and 128 bytes a column of weights. The launch function decides from the c
 Every call of the contract fits: a stage's bytes do not depend on the hidden width, and a call's cost grows a tile and a
 stage at a time. No path depends on a density, a mask or a row's values.
 
+### The decode form
+
+A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The matcher
+maps its descriptor's `mode` to the decode arm, and every other call to the form above. An OCTET is eight of a head's
+projection columns. A DECODE TILE is a run of a head's rows, each whole and with the gain columns its scales take, or a
+run of the head's value octets.
+
+**Ownership.** A CTA owns one write head, up to 16 consecutive sequences and one decode tile. The launch cuts a head
+into as many tiles as put a CTA on each of the card's SMs, at most a tile a row and a tile a pair of value octets, and
+at least one. No CTA waits on another, and none joins another.
+
+**Roles.**
+
+| CTA warps | Owned work | Why warps of its own |
+| --- | --- | --- |
+| 0–3 | Four projector warps step the tile's rows in turn: each loads its share of a row's hidden-state and weight slices from global memory and accumulates them in registers. | An independent chain of irregular work: loads from global memory, at the tensor pipe's pace. |
+| 4–19 | Sixteen solver warps, one a sequence, turn each row's sums into that sequence's digits and scales and store them, and round and store its values. | An independent chain: a row's solve follows the hand-off of its sums, and the next row's projection does not wait on it. |
+
+**The nest.** A CTA takes its tile a row at a time.
+
+1. **Project.** A row's columns are octets and the hidden width is cut into slices; an octet's slice is one chain of
+   register tensor steps. The launch takes enough slices a row to keep the tensor pipe full. The operands are held in
+   registers as the caller holds them, 16 bytes a thread a load, zeros past the hidden width and for a sequence the
+   call does not have.
+2. **Hand over.** The projectors store a row's partial sums in shared memory, a ring slot a row. A slot is reusable
+   once every sequence's solver has read it.
+3. **Solve.** A solver warp joins its sequence's partial sums with the bias, an octet a lane, and solves the row
+   across its lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweep counts are the
+   form's above. A row's solve runs under the next row's projection.
+4. **Store.** The warp writes the row's whole routing tile: its token's digits and zeros for the tile's other tokens,
+   the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
+   value octets take no solve: their sums round once to BF16 and are stored.
+
+**The tensor step.**
+
+| Step | Operands | M | N | K | A | B | Destination |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Projection | BF16, FP32 sums | 16 sequences | An octet | 16 of hidden | Hidden states in registers | Weights in registers | Registers |
+
+**Hand-offs.** Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free.
+
+**Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
+
+**Shared memory.** The controls are a fixed tile. The rows' sums are one run-time tile: a ring of row slots, as many
+as fit and at least two, a slot's bytes set by its row's octets and slices.
+
+**Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps.
+Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves.
+
 ### Architecture features
 
 - Tensor memory of 128 lanes and 512 columns, its loads a warp's lane quarter.
@@ -148,6 +197,7 @@ stage at a time. No path depends on a density, a mask or a row's values.
 - The warp ballot, the base-2 exponential and logarithm, and FP32 to BF16 rounding.
 - Integer reductions from registers into global memory, and a returning integer add for the join.
 - Per-warpgroup register reallocation and transaction barriers.
+- For the decode form: register tensor steps of 16 by 8 by 16 with BF16 operands and FP32 sums, and warp shuffles.
 
 ### Irreducible work
 
@@ -180,6 +230,20 @@ its gain. The labels give the routing's widths, the read terms, the hidden width
 - Rows: one a token, head and level of the write and of each term, `(1 + G) D`; its logits its level's width. A row
   needs its max and the sums its activation's threshold or normalizer takes. The semantics require no particular number
   of passes, and no reduction across tokens but the density's counts.
+
+A decode call of one sequence, 4 write heads, 4 read terms and 64 value channels, by its routing and hidden width:
+
+| Call | Columns a head | Bytes read | Projection FLOPs | Rows solved | Logits solved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 × 16 × 16 × 16, hidden 1,024 | 389 | 3,188,736 | 3,186,688 | 80 | 1,280 |
+| 16 × 16 × 16 × 16, hidden 2,048 | 389 | 6,377,472 | 6,373,376 | 80 | 1,280 |
+| 16 × 16 × 16 × 16, hidden 4,096 | 389 | 12,754,944 | 12,746,752 | 80 | 1,280 |
+| 32 × 64 × 32, hidden 2,048 | 709 | 11,620,352 | 11,616,256 | 60 | 2,560 |
+| 256 × 256, hidden 2,048 | 2,629 | 43,077,632 | 43,073,536 | 40 | 10,240 |
+
+The same formulas at one token: the hidden state's `hidden × 2` bytes and each head's weights once, a multiply-add a
+head, column and element of the hidden width, and a row a head and level of the write and of each term. The zeros of a
+routing tile's other tokens are an execution cost of the tile-major rows.
 
 ## Why
 
@@ -228,3 +292,8 @@ one block rule from the descritpori"; on building it: "123 sound good".
 
 Blake (2026-12-21), on the count of sweeps: "I don't have a strong preference on number of sweeps. Treat it as a free
 axis as long as quality is ok".
+
+Blake (2026-12-21), on a form of its own for a decode call: "The second form for decode is fine"; on register tensor
+steps for its projection, against plain multiply-adds: "Register tensor is fine"; on its ownership, its four projector
+and sixteen solver warps with a ring of row sums between them, the solve across lanes, its registers and the whole
+routing tile written by the CTA: "I think the cta design looks for 2 to 6".

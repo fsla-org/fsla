@@ -27,9 +27,13 @@ Carry, intra and decode receive the scaled blocks without separate gain operands
 
 <a id="solve-method"></a>THE SOLVE'S METHOD is a free axis -- Newton, Halley, bisection, a sorted or bracketed hybrid, packed
 half precision -- chosen by measured speed and held to the producer's accuracy against the fp64 oracle; it has its own
-floor, its compiled solve's instruction stream at the card's issue rate. <a id="decode-grid"></a>At decode's small write-head counts
-the producer's grid underfills the card, and that is accepted; a split of its reduction is opened only by a decode
-measurement showing the producer binding the step.
+floor, its compiled solve's instruction stream at the card's issue rate.
+
+<a id="decode-mode"></a>A DECODE CALL IS THE SAME LAUNCH IN THE DESCRIPTOR'S DECODE MODE: one token a sequence, the bundle
+and the values, no mask and no density. The mode is a call fact of the one producer descriptor (`mode`, prefill or
+decode), set by the entry the caller took (`produce_prefill`, `produce_decode`) and read by the matcher, so an
+implementation may serve a decode call with a form of its own; the caller names no kernel. A decode-mode call of another
+length is refused by name.
 
 <a id="the-solve"></a>THE SOLVE'S PASS CAP IS ITS PRECISION DIAL, a count its implementation fixes: a row the cap ends keeps its last bound, a valid bound near tau but not exact, with no refusal.
 
@@ -52,3 +56,9 @@ producer's underfilled grid, accepted; (2026-12-02) "valid bound near τ, but no
 
 Blake (2026-12-19), on the cap as each implementation's own count where the oracle's tolerance holds, a fixed count of
 sweeps on Blackwell: "ok to fix".
+
+Blake (2026-12-21), on a decode call's own form, chosen by the descriptor: "The second form for decode is fine. We can
+either do it as a specilsization or a separate kernel. I believe we already have two entry points for the produce op for
+decode and prefill anyway. But they can converge into one path that switches, I guess our descriptor matched system is the
+best way already, as long as it is cuda graph friendly"; on how the descriptor tells the calls apart: "couldn't you just
+had as part of the descriptor a \"mode\" like prefill, decode, that we match on, so it's still one unified descriptor".
