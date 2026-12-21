@@ -6,7 +6,6 @@ load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "CARRY_TIMING_CELLS")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -123,12 +122,60 @@ kernel_checks(
     units = [":units"],
 )
 
-#: THE INTRA ALONE ON THE CARRY'S TIMING CELLS: it reads the same bundles and no state, launched without `dependent`.
+#: THE CELLS A CLIMB'S STEP IS JUDGED ON: two levels, depth four, the sweep's centre at one write head, four groups.
+CLIMB_CELLS = [
+    "carry-alt-k4-256x256-T65536-s6276",
+    "carry-alt-k2-16x16x16x16-T65536-carried-s41239",
+    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
+    "carry-alt-k4-256x256-T65536-q4-s53743",
+]
+
+#: THE INTRA'S CELLS: the prefill-kind cells it has been timed on, then the sweep's points that move it (the centre,
+#: depth and width, the read terms, the length, dense routing); it reads the bundles and no state.
+CELLS = CLIMB_CELLS + [
+    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
+    "carry-dense-256x256-T65536-s36208",
+    "carry-alt-k4-16x16-T1024-s59245",
+    "carry-alt-k4-16x16x16-T256-s18771",
+    "carry-alt-k4-16x16x16-T65536-s18771",
+    "carry-alt-k4-16x128x32-T65536-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-256x256-T65536-q4-h4-s7505",
+    "carry-alt-k2-32x64x32-T65536-q4-h4-s7506",
+    "carry-alt-k2-16x16-T65536-q4-h4-s7510",
+    "carry-alt-k2-16x16x16-T65536-q4-h4-s7512",
+    "carry-alt-k2-32x32x32x32-T65536-q4-h4-s7514",
+    "carry-alt-k2-16x16x16x16-T65536-h4-s7507",
+    "carry-alt-k2-16x16x16x16-T65536-q2-h4-s7524",
+    "carry-alt-k2-16x16x16x16-T65536-q8-h4-s7525",
+    "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
+    "carry-dense-16x16x16x16-T65536-q4-h4-s7509",
+] + ["carry-alt-k2-16x16x16x16-T%d-q4-h4-s7516" % tokens for tokens in [
+    4096,
+    8192,
+    16384,
+    32768,
+    131072,
+    262144,
+    524288,
+    1048576,
+]]
+
+#: THE INTRA ALONE, launched without `dependent`.
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
     arm = "intra",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
+    requires = [":check.passed"],
+)
+
+#: A climb's step: the same session over the climb's four cells.
+kernel_time(
+    name = "time_climb",
+    visibility = ["//:__subpackages__"],
+    arm = "intra",
+    cells = CLIMB_CELLS,
     requires = [":check.passed"],
 )
 
@@ -136,7 +183,7 @@ kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = "intra",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
     package = package_name(),
 )
 
