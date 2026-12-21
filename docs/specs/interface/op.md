@@ -30,7 +30,7 @@ argument and no statistics argument.
 `decode_step` has no host participation after a sequence's first step and is capturable in a CUDA graph: it reads and
 updates the state's plane in place, and its second call builds its descriptor by a memoized lookup, with no device read
 and no allocation. A step serves `B H_w` write heads from 1 to 536870911 (`2^29 - 1`, within what its work queue of
-`3 B H_w + 2` int32 counters indexes), with term count `G` in {1, 2, 4, 8}. The descriptor's `batch_heads` fact counts `B H_w`. A step whose addressing passes 32 bits is refused by name at the entry.
+`3 B H_w + 2` int32 counters indexes), with term count `G` in {1, 2, 4, 8, 16}. The descriptor's `batch_heads` fact counts `B H_w`. A step whose addressing passes 32 bits is refused by name at the entry.
 
 The prefill is the single autograd boundary, and a refusal rather than a branch: a call carrying a gradient anywhere in
 its operands is refused by name (`BackwardNotImplemented`) before anything else, and the prefill's autograd node raises
