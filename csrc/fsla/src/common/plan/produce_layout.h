@@ -291,6 +291,7 @@ constexpr bool sound(const ProduceLayout& cut, const int* widths, int rows, int 
       source += widths[r];
     }
     if (used > L::kChunks || used != tile.held_chunks) return false;
+
     if (tile.has_values) {
       column = L::rounded(column);
       if (tile.values != column) return false;
@@ -298,11 +299,13 @@ constexpr bool sound(const ProduceLayout& cut, const int* widths, int rows, int 
       column += values;
     }
     if (tile.n != L::rounded(column)) return false;
+
     for (int k = 0; k < tile.runs; ++k) {
       if (tile.run[k].line % L::kColumnGranule || tile.run[k].line < lines) return false;
       lines = tile.run[k].line + tile.run[k].columns;
     }
     if (lines > tile.n) return false;
+
     int copied = 0;
     for (int k = 0; k < tile.copies; ++k) {
       const int box =
