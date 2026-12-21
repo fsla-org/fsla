@@ -50,6 +50,12 @@ class Plane:
         self.zeroed += 1
         return self
 
+    def numel(self) -> int:
+        return 4
+
+    def element_size(self) -> int:
+        return 4
+
 
 class State:
     """A decode state as the subjects use one: the plane its `_entry` hands the step."""
@@ -66,7 +72,7 @@ class State:
 def fixture(monkeypatch):
     routes = SimpleNamespace(batch=B, term_planes=HEADS, write_heads=WRITE_HEADS, device=torch.device("cpu"))
     values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
-    calls: dict[str, list] = {"scratch": [], "step": [], "layer": []}
+    calls: dict[str, list] = {"scratch": [], "step": [], "layer": [], "prefill": []}
     monkeypatch.setattr(produce, "produce_decode", bound(produce.produce_decode, lambda *a, **k: (routes, values)))
     monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a: "descriptor"))
     monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
@@ -82,6 +88,8 @@ def fixture(monkeypatch):
         _weights=bound(FSLA._weights, lambda *a: "weights").__get__(object()),
         new_state=bound(FSLA.new_state.__get__(object()), new_state),
         _decode=bound(FSLA._decode.__get__(object()), lambda x, state: calls["layer"].append(state) or "y"),
+        _prefill=bound(FSLA._prefill.__get__(object()),
+                       lambda x, state, decay: calls["prefill"].append((x, state)) or ("y", state)),
     )
     fx = {"cell": SimpleNamespace(B=B, tokens=TOKENS), "layer": layer,
           "x": torch.zeros(B, TOKENS + 1, 8), "v": torch.zeros(B, TOKENS + 1, WRITE_HEADS, D_V)}
@@ -148,3 +156,32 @@ def test_a_carried_decode_cells_state_is_its_entry():
     torch.testing.assert_close(state.materialize(), entry, rtol=0.0, atol=float(entry.abs().max()) * 2.0 ** -22)
     #: the level order the cell's density gives: level 1, read dense by the write side alone, is outermost
     assert state.format.order == (1, 0)
+
+
+def test_the_populated_layer_decode_prefills_once_and_its_reset_restores_the_plane_the_prefill_left(fixture):
+    """The layer's decode from a populated state: the prefill of the cell's tokens runs once, untimed, into the state the
+    decode then steps from; each reset puts back the bytes the prefill left, and the state's size is recorded."""
+    fx, calls, states = fixture
+    plane = torch.arange(4, dtype=torch.float32)
+    states_plane = plane.clone()
+
+    class Held(State):
+        def __init__(self) -> None:
+            super().__init__()
+            self.plane = states_plane
+
+        def _entry(self, routes, *, d_v: int):
+            return self.plane
+
+    fx["layer"].new_state = lambda batch, device: states.append(Held()) or states[-1]
+    launch = subjects.layer_decode_populated(fx)
+    (state,) = states
+    (prefix, prefilled) = calls["prefill"][0]
+    assert prefilled is state and prefix.shape[1] == TOKENS
+    assert launch.state_bytes == plane.numel() * plane.element_size()
+    for _ in range(3):
+        launch.call()
+        states_plane.add_(7)
+        launch.reset()
+        assert torch.equal(states_plane, plane)
+    assert len(calls["prefill"]) == 1 and len(calls["layer"]) == 3

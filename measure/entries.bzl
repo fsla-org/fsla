@@ -19,6 +19,7 @@ SUBJECTS = {
     "layer_op": ("layer", False),
     "decode_step": ("decode", False),
     "layer_decode": ("layer", True),
+    "layer_decode_populated": ("layer", True),
 }
 
 #: Carry, its planner and the full call share inputs. Include the central registry's long
