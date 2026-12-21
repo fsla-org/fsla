@@ -149,7 +149,7 @@ CELLS = CLIMB_CELLS + [
     "carry-alt-k2-16x16x16x16-T65536-q2-h4-s7524",
     "carry-alt-k2-16x16x16x16-T65536-q8-h4-s7525",
     "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
-    "carry-dense-16x16x16x16-T65536-q4-h4-s7509",
+    "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
     "carry-alt-k2-16x16x16x16-T65536-q4-h16-s7526",
     "carry-alt-k2-16x16x16x16-T65536-q4-h64-s7527",
 ] + ["carry-alt-k2-16x16x16x16-T%d-q4-h4-s7516" % tokens for tokens in [
