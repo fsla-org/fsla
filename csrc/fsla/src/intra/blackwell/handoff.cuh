@@ -108,7 +108,7 @@ struct Turn {
   }
 
   __device__ __forceinline__ void acquire(Signal& released) const {
-    if (uses) ops::mbar_wait_suspended(ops::smem_addr(&released), phase() ^ 1u);
+    ops::mbar_wait_suspended(ops::smem_addr(&released), phase() ^ 1u);
   }
 };
 

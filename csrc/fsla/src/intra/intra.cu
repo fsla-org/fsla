@@ -25,12 +25,14 @@ std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 
 void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream) {
-  arm_switch<IntraArmSet>({arm.channels, arm.window, arm.stamp}, [&](auto key) {
-    using Row = decltype(key);
-    const auto status = blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(
-        args, batch, dependent, stream);
-    STD_TORCH_CHECK(status == cudaSuccess, "intra launch failed: ", cudaGetErrorString(status));
-  });
+  arm_switch<IntraArmSet>(
+      {arm.channels, arm.depth, arm.gram_steps, arm.window, arm.stamp}, [&](auto key) {
+        using Row = decltype(key);
+        const auto status =
+            blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3],
+                              Row::values[4]>(args, batch, dependent, stream);
+        STD_TORCH_CHECK(status == cudaSuccess, "intra launch failed: ", cudaGetErrorString(status));
+      });
 }
 
 namespace {

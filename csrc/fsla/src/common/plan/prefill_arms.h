@@ -113,32 +113,51 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
 }
 
 //: THE INTRA'S ARM (docs/specs/kernels/intra/blackwell.md): the stored value width, a value's 32-channel groups, the
-//: prefill's window and the stamp level
+//: depth, the Gram steps of the widest level, the prefill's window and the stamp level
 struct IntraArm {
-  int channels, window, stamp;
+  int channels, depth, gram_steps, window, stamp;
 
   constexpr bool operator==(const IntraArm&) const = default;
 
   constexpr bool operator<(const IntraArm& b) const {
-    return std::tie(channels, window, stamp) < std::tie(b.channels, b.window, b.stamp);
+    return std::tie(channels, depth, gram_steps, window, stamp)
+           < std::tie(b.channels, b.depth, b.gram_steps, b.window, b.stamp);
   }
 };
 
 inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
 //: FIXED by the window the intra's arm is compiled at: four pages of 1,024 tokens.
 inline constexpr int kIntraWindow = 4096;
-using IntraReach = Reach<IntraArm, 4>;
+//: FIXED by the schema's widths: the widest level's bits, up to 32, 64, 128 and 256 digits: 1, 2, 4 and 8 steps
+inline constexpr int kIntraStepBits[] = {5, 6, 7, 8};
+using IntraReach = Reach<IntraArm, 16>;
 
 //: The intra carries no stamps: a stamped call runs its unstamped arm.
 constexpr IntraReach intra_reach(const prefill::Facts& d) {
   using R = prefill::Reader;
   IntraReach out;
   const auto hole = [&] { out.hole(); };
+  const Interval bits[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
+                           R::width_bits_4(d)};
+  int depth = 0;
+  Interval widest{0, 0};
+  for (const auto& level : bits) {
+    if (!level.hi) continue;
+    if (!level.lo) return hole(), out;
+    ++depth;
+    widest = {level.lo > widest.lo ? level.lo : widest.lo,
+              level.hi > widest.hi ? level.hi : widest.hi};
+  }
   ladder(R::d_v(d), 1, kIntraWidths, 4, hole, [&](std::size_t index) {
     const int window = prefill_window(d) ? kIntraWindow : 0;
-    if (!window) return hole();
+    if (!window || !depth) return hole();
     fork(
-        in(R::stamp(d), 0, kStampLevels - 1), [&] { out.arm({kIntraWidths[index], window, 0}); },
+        in(R::stamp(d), 0, kStampLevels - 1),
+        [&] {
+          ladder(widest, 4, kIntraStepBits, 4, hole, [&](std::size_t power) {
+            out.arm({kIntraWidths[index], depth, 1 << power, window, 0});
+          });
+        },
         hole);
   });
   return out;

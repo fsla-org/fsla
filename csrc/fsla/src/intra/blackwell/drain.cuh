@@ -14,7 +14,7 @@
 namespace fsla::intra::blackwell {
 
 //: A warp holds its lane quarter's 32 read tokens: a lane brings its token's digits and reduces its token's row.
-template <class S, int Channels>
+template <class S, int Channels, int Depth>
 struct Drain {
   static constexpr int kGroups = Channels / 4;
   //: FIXED by the contract: the value width is whole 8-channel pieces, two reductions each
@@ -94,7 +94,7 @@ struct Drain {
 
   //: A level the call lacks repeats its last: selected, never indexed at run time.
   __device__ __forceinline__ Levels levels() const {
-    const int last = args.levels - 1;
+    constexpr int last = Depth - 1;
     return {args.read[0],
             args.read[last < 1 ? last : 1],
             args.read[last < 2 ? last : 2],
@@ -109,7 +109,7 @@ struct Drain {
     ++at.slice;
     if (++at.step < level_steps(at.width)) return;
     at.step = 0;
-    if (++at.level == args.levels) {
+    if (++at.level == Depth) {
       at.level = 0;
       ++at.term;
     }

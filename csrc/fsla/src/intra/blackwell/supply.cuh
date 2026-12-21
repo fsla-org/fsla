@@ -9,7 +9,7 @@
 
 namespace fsla::intra::blackwell {
 
-template <class S>
+template <class S, int Depth>
 struct Supply {
   Handoffs& edges;
   const Arguments& args;
@@ -26,7 +26,7 @@ struct Supply {
 #pragma unroll 1
       for (int stage = 0; stage < fit.pair_stages; ++stage) {
         const int from = fit.in_hand == 1 ? 2 * stage : 0;
-        const int past = fit.in_hand == 1 && from + 2 < args.levels ? from + 2 : args.levels;
+        const int past = fit.in_hand == 1 && from + 2 < Depth ? from + 2 : Depth;
         const ops::SmemAddr full = ops::smem_addr(&ready(edges, ring.index));
         Turn{ring.lap}.acquire(released(edges, ring.index));
         unsigned bytes = 0;

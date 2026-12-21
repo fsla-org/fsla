@@ -81,15 +81,17 @@ precede the last value steps of the one before. A level's first step overwrites 
 read block's first value step overwrites the accumulator. A pair's first level takes the first score tile and its second
 the other, the pair one commit group, and tile pairs alternate between the two weight sets.
 
-What a level's Grams take of the call is formed once, at the launch, and read as the kernel's arguments (`LevelPlan`): its
-steps, the slices of its term before it, its rows' lines on from its write stage's first line, whether it is a 16-digit
-level, and whether it opens and closes a write stage. For a tile pair the issuer adds only the stage's first line and the
-term's first slice, so nothing that is constant over a call is derived again in the loop.
+The kernel is compiled for the call's depth and for the step count of its widest level (1, 2, 4 or 8), an arm each, so no
+role tests the depth and a level issues that many step instructions and no more, the ones past its own switched off by a
+test of their own. Whether a term has a slice past the resident ones is a test a term, which picks the plain body or the
+one that takes the swap slots; inside a body no level tests it.
 
-The issuer's body is compiled for each step count a call's widest level can take (1, 2, 4 and 8), and a uniform switch at
-the role's entry picks one for the whole launch. Every level issues that many step instructions, the ones past its own
-switched off by a test of their own, so a routing of 16-digit levels carries no dead step. The choice stays outside the
-loop: inside it, steps under one shared test are branched around lane by lane.
+What a level's Grams take of the call is formed once: the launch gives its steps, the slices of its term before it, its
+rows' lines on from its write stage's first line and whether it is a 16-digit level (`LevelPlan`), and at its entry the
+issuer turns them into the low word of the level's matrix descriptor in the ring's first stage and what a line on adds to
+it. That is one for a level whose second K half is its own next block. For a 16-digit level the second half is the zeroed
+block, whose distance shrinks as the rows move on, so a line on also takes one off the distance field. For a tile pair a
+level's descriptor is then one multiply-add.
 
 ### A scale warp's order
 
@@ -188,7 +190,7 @@ Each component's line is stated here before its code: who executes it, how often
 | Component | Executes | A trip |
 | --- | --- | --- |
 | Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
-| Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | At a pair's first level one wait for the score tiles' release, then the step instructions of the call's widest level, 1, 2, 4 or 8, in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit after a pair's last level |
+| Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | At a pair's first level one wait for the score tiles' release, then the arm's step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit after a pair's last level |
 | Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
 | Scale, a level | Eight warps, once a level a term a tile pair | One wait, one fence, one load of 32 words, one wait for it, one arrival; 32 conversions and, past a pair's first level, 32 multiplies |
 | Scale, a tile pair | Eight warps, once a tile pair a group | A global load a term; 32 multiply-adds a term; eight 16-byte shared loads of the write factors and 32 multiplies; 32 selects on the two diagonal tile pairs; 16 packs; one store of 16 words, its wait, a fence, an arrival |

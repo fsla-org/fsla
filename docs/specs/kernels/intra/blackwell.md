@@ -129,7 +129,7 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
 pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
 once, at entry. At a stored width that fills half a slice the mass columns lie in the last slice's own token lines, where
-the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths, the depth
+the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths
 and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory. The launch function decides from the call:
 
 1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
@@ -204,8 +204,12 @@ Blake (2026-12-17): "We know integer is 2x. On b300 though it's much slower."
 Blake (2026-12-17), on each level's score converted to FP32 on its own and the drain by four-wide reductions from
 registers: "12 ok".
 
-Blake (2026-12-17), on four CTAs a window, each a read block k and its mirror: "3 ok"; on the depth, the widths and G at run
+Blake (2026-12-17), on four CTAs a window, each a read block k and its mirror: "3 ok"; on the widths and G at run
 time: "6 ok".
+
+Blake (2026-12-21), on the depth and the widest level's step count as compiled axes, an arm each: "why can't we just
+template on these things so the compile is parralel"; "Yes I approve but we should still ensure we only template what
+matters".
 
 Blake (2026-12-17), on the read product folded into the weight, the zeroed block, the one issuing lane, the scores loaded to
 registers at once, and the terms' weights summed before the rounding: "458 ok".

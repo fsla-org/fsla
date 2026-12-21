@@ -12,7 +12,7 @@
 namespace fsla::intra::blackwell {
 
 //: A warp holds its lane quarter's 32 read tokens against one half of the write tile's 64 tokens.
-template <class S, int Channels>
+template <class S, int Channels, int Depth>
 struct Scale {
   static constexpr int kHalf = Layout::kWriteTile / 2;
   static constexpr int kQuads = kHalf / 4;
@@ -50,7 +50,7 @@ struct Scale {
     float other[kHalf];
     taken(pair);
     const auto first = scores(0);
-    if (args.levels > 1) {
+    if constexpr (Depth > 1) {
       const auto second = scores(1);
       given(pair);
 #pragma unroll
@@ -63,10 +63,10 @@ struct Scale {
       for (int i = 0; i < kHalf; ++i)
         weight[i] = static_cast<float>(static_cast<int>(first.values[i]));
     }
-    if (args.levels > 2) {
+    if constexpr (Depth > 2) {
       taken(pair);
       const auto third = scores(0);
-      if (args.levels > 3) {
+      if constexpr (Depth > 3) {
         const auto fourth = scores(1);
         given(pair);
 #pragma unroll

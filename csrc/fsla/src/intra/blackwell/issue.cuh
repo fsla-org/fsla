@@ -9,7 +9,7 @@
 
 namespace fsla::intra::blackwell {
 
-template <class S, int Channels>
+template <class S, int Channels, int Depth, int Steps>
 struct Issue {
   Handoffs& edges;
   const Arguments& args;
@@ -57,69 +57,133 @@ struct Issue {
   static constexpr unsigned kStepLines = 2 * S::kBlock / S::kLineBytes;
   static constexpr auto kGram = ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
 
-  //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
-  //: `stage` is its write stage's first line and `slice` its term's first slice; the rest is the launch's plan.
-  template <int kMost>
-  __device__ __forceinline__ void gram(const LevelPlan& plan, unsigned stage, int slice,
-                                       int resident, unsigned& pair, unsigned& swap) const {
-    const int steps = static_cast<int>(plan.steps);
-    const int from = slice + static_cast<int>(plan.before);
-    const int left = resident - from;
-    const int held = left < steps ? (left > 0 ? left : 0) : steps;
-    //: a pair's two levels take the two score tiles, which change hands together
-    const bool second = (plan.edges & LevelPlan::kSecond) != 0;
-    const ops::TensorAddress scores = column(Layout{Channels}.score(second ? 1 : 0));
-    const ops::TensorAddress slices = column(Layout{Channels}.slice(from));
-    //: a 16-digit level's second K half is the zeroed block, a distance forward of its rows
-    const unsigned line = stage + plan.lines;
-    const unsigned leading = (plan.edges & LevelPlan::kNarrow)
-                                 ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
-                                 : static_cast<unsigned>(S::kBlock / S::kLineBytes);
-    const ops::MatrixDescriptor first =
+  //: A level's operands that no tile pair changes: its rows' descriptor word in the ring's first write stage and
+  //: what a line on adds to it, its first slice's column in the term's and its steps.
+  struct Rows {
+    std::uint32_t word, slope;
+    int before, steps;
+  };
+
+  //: A 16-digit level's second K half is the zeroed block, a distance forward that shrinks as the rows move on.
+  __device__ __forceinline__ Rows rows(int level, unsigned ring) const {
+    const LevelPlan plan = args.level[level];
+    const unsigned line = ring + plan.lines;
+    const unsigned leading = plan.narrow ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
+                                         : static_cast<unsigned>(S::kBlock / S::kLineBytes);
+    const auto first =
         ops::MatrixDescriptor::mn<0>(line, leading, Layout::kLineBytes / S::kLineBytes);
-    if (!second) {
-      Turn{pair}.acquire(released(edges, Handoffs::kScore));
-      ops::after_tensor_handoff();
+    return {static_cast<std::uint32_t>(first.value), plan.narrow ? 1u - (1u << 16) : 1u,
+            static_cast<int>(plan.before), static_cast<int>(plan.steps)};
+  }
+
+  __device__ __forceinline__ static ops::MatrixDescriptor at_word(std::uint32_t word) {
+    constexpr auto kUpper = ops::MatrixDescriptor::mn<0>(0, 0, Layout::kLineBytes / S::kLineBytes);
+    return {kUpper.value | word};
+  }
+
+  //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
+  //: `word` is its rows' in its write stage, `slice` its first slice.
+  template <bool kSwaps>
+  __device__ __forceinline__ void gram(const Rows& level, int tile, std::uint32_t word, int slice,
+                                       int resident, unsigned& swap) const {
+    const ops::TensorAddress scores = column(Layout{Channels}.score(tile));
+    const ops::TensorAddress slices = column(Layout{Channels}.slice(slice));
+    int held = level.steps;
+    if constexpr (kSwaps) {
+      const int left = resident - slice;
+      held = left < held ? (left > 0 ? left : 0) : held;
     }
 
     //: every level is the call's widest's block, a step past its own or its resident slices off by its own test:
     //: steps under one shared test, or a block chosen by a switch here, are branched around lane by lane
+    constexpr int kMost = Steps;
 #pragma unroll
     for (int step = 0; step < kMost; ++step)
       ops::tensor_gram(scores, slices + step * Layout::kSliceColumns,
-                       ops::MatrixDescriptor{first.value + step * kStepLines}, kGram, step > 0,
-                       lead, step < held);
+                       at_word(word + step * kStepLines), kGram, step > 0, lead,
+                       (Steps == 1 && !kSwaps) || step < held);
 
+    if constexpr (kSwaps) {
 #pragma unroll 1
-    for (int step = held; step < steps; ++step, ++swap) {
-      const unsigned slot = Handoffs::kSwap + (swap & 1u);
-      const int place = Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
-      Turn{swap >> 1}.wait(ready(edges, slot));
-      ops::after_tensor_handoff();
-      ops::tensor_gram(scores, column(Layout{Channels}.slice(place)),
-                       ops::MatrixDescriptor{first.value + step * kStepLines}, kGram, step > 0,
-                       lead, true);
-      commit(released(edges, slot));
-    }
-    if (plan.edges & LevelPlan::kEnds) {
-      commit(ready(edges, Handoffs::kScore));
-      ++pair;
+      for (int step = held; step < level.steps; ++step, ++swap) {
+        const unsigned slot = Handoffs::kSwap + (swap & 1u);
+        const int place =
+            Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
+        Turn{swap >> 1}.wait(ready(edges, slot));
+        ops::after_tensor_handoff();
+        ops::tensor_gram(scores, column(Layout{Channels}.slice(place)),
+                         at_word(word + step * kStepLines), kGram, step > 0, lead, true);
+        commit(released(edges, slot));
+      }
     }
   }
 
+  //: What the Grams count over the CTA: the write ring's place, the pairs of levels and the swapped slices.
+  struct Count {
+    Ring write;
+    unsigned pair, swap, stages, lines;
+  };
+
+  __device__ __forceinline__ void open(const Count& at) const {
+    Turn{at.write.lap}.wait(ready(edges, at.write.index));
+  }
+
+  __device__ __forceinline__ void close(Count& at) const {
+    commit(released(edges, at.write.index));
+    at.write.advance(at.stages);
+  }
+
+  //: A term's levels: its first opens the tile's write stage and its last closes it, and with one term in hand
+  //: each pair of levels has a stage of its own. A pair's two levels take the two score tiles, which change
+  //: hands together.
+  template <bool kSwaps>
+  __device__ __forceinline__ void term(const Rows (&level)[Depth], Count& at, int slice,
+                                       int resident, bool leads, bool trails, bool alone) const {
+    static_for<Depth>([&](auto index) {
+      constexpr int l = decltype(index)::value;
+      constexpr bool kSecond = l % 2 == 1, kLast = l == Depth - 1;
+      if constexpr (l == 0) {
+        if (leads) open(at);
+      } else if constexpr (!kSecond) {
+        if (alone) open(at);
+      }
+      if constexpr (!kSecond) {
+        Turn{at.pair}.acquire(released(edges, Handoffs::kScore));
+        ops::after_tensor_handoff();
+      }
+      gram<kSwaps>(level[l], kSecond ? 1 : 0,
+                   level[l].word + at.write.index * at.lines * level[l].slope,
+                   slice + level[l].before, resident, at.swap);
+      if constexpr (kSecond || kLast) {
+        commit(ready(edges, Handoffs::kScore));
+        ++at.pair;
+      }
+      if constexpr (kLast) {
+        if (trails) close(at);
+      } else if constexpr (kSecond) {
+        if (alone) close(at);
+      }
+    });
+  }
+
   //: The Grams of a tile pair, then the value steps of the pair before it.
-  template <int kMost>
   __device__ __forceinline__ void run(const Walk& walk) const {
     const auto& fit = args.fit;
     const bool alone = fit.in_hand == 1;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
-    //: the write ring's first line, a stage's lines and its length, formed once
-    const unsigned first = static_cast<unsigned>(S::write(fit, 0)) / S::kLineBytes;
-    const unsigned lines = static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes;
-    const unsigned stages = static_cast<unsigned>(fit.depth * fit.pair_stages);
-    const int levels = args.levels;
-    unsigned pair = 0, swap = 0, group = 0;
-    Ring write{}, values{};
+    const unsigned ring = static_cast<unsigned>(S::write(fit, 0)) / S::kLineBytes;
+    Rows level[Depth];
+    static_for<Depth>([&](auto index) {
+      constexpr int l = decltype(index)::value;
+      level[l] = rows(l, ring);
+    });
+    Count count{{},
+                0,
+                0,
+                static_cast<unsigned>(fit.depth * fit.pair_stages),
+                static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes};
+    unsigned group = 0;
+    Ring values{};
     Visit before{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
       if (at.first_of_group) {
@@ -128,19 +192,13 @@ struct Issue {
       }
       int slice = 0;
 #pragma unroll 1
-      for (int term = 0; term < at.in_hand; ++term) {
-        const bool leads = alone || term == 0, trails = alone || term == at.in_hand - 1;
-#pragma unroll 1
-        for (int l = 0; l < levels; ++l) {
-          const LevelPlan plan = args.level[l];
-          if ((plan.edges & LevelPlan::kOpens) && leads)
-            Turn{write.lap}.wait(ready(edges, write.index));
-          gram<kMost>(plan, first + write.index * lines, slice, resident, pair, swap);
-          if ((plan.edges & LevelPlan::kCloses) && trails) {
-            commit(released(edges, write.index));
-            write.advance(stages);
-          }
-        }
+      for (int n = 0; n < at.in_hand; ++n) {
+        const bool leads = n == 0, trails = n == at.in_hand - 1;
+        //: only a term with a slice past the resident ones pays for swapping
+        if (slice + fit.term_slices <= resident)
+          term<false>(level, count, slice, resident, leads, trails, alone);
+        else
+          term<true>(level, count, slice, resident, leads, trails, alone);
         slice += fit.term_slices;
       }
       if (at.last_of_group) {
