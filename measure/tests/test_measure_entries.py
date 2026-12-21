@@ -35,7 +35,7 @@ def test_every_subject_is_one_entry_on_every_cell_of_its_kind_it_takes():
     declared = {(json.loads(e["params"])["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}
     for name, subject in SUBJECTS.items():
         wanted = {c for c, f in facts().items() if f["kind"] == subject.kind
-                  and (not subject.decodes or f["decode_steps"] > 0)}
+                  and (not subject.decodes or f["decode_steps"] > 0) and (f["context"] > 0) == subject.continues}
         assert {c for arm, c in declared if arm == name} == wanted, name
     assert all(e["name"] == f"{json.loads(e['params'])['arm']}_{e['cells'][0].removeprefix('@fsla_cells//:')}"
                for e in entries)
