@@ -44,7 +44,7 @@ builds every bundle and runs the session program (`fsla_devtools.timing.session`
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
 a tree's arm on a central cell, one of fsla's subjects (`prefill`, `carry_plan`, `carry`, `carry_op`, `intra`, `produce`,
-`layer_prefill`, `layer_op`, `decode_step`, `layer_decode`) or fsla-bench's `flash` -- are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on the bundle's interpreter
+`layer_prefill`, `layer_op`, `decode_step`, `layer_decode`, `layer_decode_populated`) or fsla-bench's `flash` -- are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on the bundle's interpreter
 with the bundle as its whole import path, behind a barrier: nothing is timed until every entry has set up. A worker that
 draws a cell with other code than the cell's description names, or loads a bound module from outside its bundle, fails
 that member. Each member is warmed (`warmup`, 10 calls, the program's floor), and then every rep of every round calls
@@ -128,7 +128,9 @@ What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`,
 (`carry_op`, which refreshes the scale products, clears preallocated outputs and runs both dependent launches, `prefill`, `layer_op`,
 and `decode_step`, the engine's decode step on a decode cell) and the LAYER level (`layer_prefill`; `layer_decode`, a decoded
 token's producer and step, the output projection outside it as it is outside attention's: the entry fsla-bench's decode
-comparison pairs with FlashAttention's decode of one token over its cache). A prefill call is refused by name until its kernels are built,
+comparison pairs with FlashAttention's decode of one token over its cache, from an empty state; `layer_decode_populated`, the same
+token from the state the layer's own prefill of the cell's tokens leaves, restored between calls outside the timer, with the
+state's bytes recorded beside the time: the entry a decode against a populated prefix is read from). A prefill call is refused by name until its kernels are built,
 so every subject that reaches the prefill refuses by name and is recorded as that entry's failure; a layer arm's fixture builds only what the arm reads
 (`measure/cells/layer.py`'s `Fixture`), so `produce` is the entry
 `//measure:session_entmax` times. The flash reference is a layer entry, and until a FSLA layer runs beside it, a
