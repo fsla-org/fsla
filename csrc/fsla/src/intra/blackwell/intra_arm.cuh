@@ -98,7 +98,9 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
     if (opens) bytes = 0;
     call.level[l] = {steps, before, bytes / S::kLineBytes,
                      (opens ? LevelPlan::kOpens : 0u) | (closes ? LevelPlan::kCloses : 0u)
-                         | (args.widths[l] > Layout::kBlockDigits ? 0u : LevelPlan::kNarrow)};
+                         | (args.widths[l] > Layout::kBlockDigits ? 0u : LevelPlan::kNarrow)
+                         | (l % 2 == 1 ? LevelPlan::kSecond : 0u)
+                         | (l % 2 == 1 || end ? LevelPlan::kEnds : 0u)};
     before += steps;
     bytes += static_cast<unsigned>(args.widths[l]) * Layout::kWriteTile;
   }

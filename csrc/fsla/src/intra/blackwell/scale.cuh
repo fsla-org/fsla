@@ -24,44 +24,60 @@ struct Scale {
   int quarter, half, lane;
   bool lead;
 
-  //: A level's scores once its commit lands, its tile released as soon as the registers hold them.
-  __device__ __forceinline__ ops::TensorWords32 scores(unsigned& level) const {
-    const unsigned tile = Handoffs::kScore + (level & 1u);
-    const unsigned column = Layout{Channels}.score(level & 1u) + half * kHalf;
-    Turn{level >> 1}.wait(ready(edges, tile));
-    ops::after_tensor_handoff();
-    const auto words = ops::read_tensor_words(
+  //: A score tile's words for this warp's half of the write tile, issued and not yet waited on.
+  __device__ __forceinline__ ops::TensorWords32 scores(unsigned tile) const {
+    const unsigned column = Layout{Channels}.score(tile) + half * kHalf;
+    return ops::read_tensor_words(
         own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column));
+  }
+
+  //: A pair of levels' commit: after it the two tiles' loads are issued together.
+  __device__ __forceinline__ void taken(unsigned pair) const {
+    Turn{pair}.wait(ready(edges, Handoffs::kScore));
+    ops::after_tensor_handoff();
+  }
+
+  //: Both tiles go back once the registers hold the pair's scores.
+  __device__ __forceinline__ void given(unsigned& pair) const {
     ops::tensor_reads_done();
     ops::before_tensor_handoff();
-    arrive(released(edges, tile), lead);
-    ++level;
-    return words;
+    arrive(released(edges, Handoffs::kScore), lead);
+    ++pair;
   }
 
   //: The pair's two levels multiply; at depth three and four the second pair's product multiplies the first's.
-  __device__ __forceinline__ void term(float (&weight)[kHalf], unsigned& level) const {
+  __device__ __forceinline__ void term(float (&weight)[kHalf], unsigned& pair) const {
     float other[kHalf];
-    const auto first = scores(level);
-#pragma unroll
-    for (int i = 0; i < kHalf; ++i)
-      weight[i] = static_cast<float>(static_cast<int>(first.values[i]));
+    taken(pair);
+    const auto first = scores(0);
     if (args.levels > 1) {
-      const auto second = scores(level);
+      const auto second = scores(1);
+      given(pair);
 #pragma unroll
       for (int i = 0; i < kHalf; ++i)
-        weight[i] *= static_cast<float>(static_cast<int>(second.values[i]));
+        weight[i] = static_cast<float>(static_cast<int>(first.values[i]))
+                    * static_cast<float>(static_cast<int>(second.values[i]));
+    } else {
+      given(pair);
+#pragma unroll
+      for (int i = 0; i < kHalf; ++i)
+        weight[i] = static_cast<float>(static_cast<int>(first.values[i]));
     }
     if (args.levels > 2) {
-      const auto third = scores(level);
-#pragma unroll
-      for (int i = 0; i < kHalf; ++i)
-        other[i] = static_cast<float>(static_cast<int>(third.values[i]));
+      taken(pair);
+      const auto third = scores(0);
       if (args.levels > 3) {
-        const auto fourth = scores(level);
+        const auto fourth = scores(1);
+        given(pair);
 #pragma unroll
         for (int i = 0; i < kHalf; ++i)
-          other[i] *= static_cast<float>(static_cast<int>(fourth.values[i]));
+          other[i] = static_cast<float>(static_cast<int>(third.values[i]))
+                     * static_cast<float>(static_cast<int>(fourth.values[i]));
+      } else {
+        given(pair);
+#pragma unroll
+        for (int i = 0; i < kHalf; ++i)
+          other[i] = static_cast<float>(static_cast<int>(third.values[i]));
       }
 #pragma unroll
       for (int i = 0; i < kHalf; ++i) weight[i] *= other[i];
@@ -89,7 +105,7 @@ struct Scale {
   __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
     const int plane = (walk.batch * args.heads + walk.head) * args.read_terms;
-    unsigned level = 0;
+    unsigned pair = 0;
     Ring values{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
       //: a read token past the window's tokens takes its tile's row a tile back: loaded, never reduced
@@ -102,7 +118,7 @@ struct Scale {
         const float factor =
             args.read_factor[(plane + at.term + n) * args.tokens + row] * args.unit;
         float weight[kHalf];
-        term(weight, level);
+        term(weight, pair);
         if (n == 0) {
 #pragma unroll
           for (int i = 0; i < kHalf; ++i) sum[i] = weight[i] * factor;

@@ -70,7 +70,8 @@ struct Exchange {
 struct Handoffs {
   static constexpr int kValues = 2 * Layout::kMaxDepth;
   static constexpr int kScore = kValues + Layout::kMaxDepth;
-  static constexpr int kWeights = kScore + Layout::kScoreTiles;
+  //: the two score tiles change hands together, a pair of levels a commit
+  static constexpr int kWeights = kScore + 1;
   static constexpr int kSwap = kWeights + Layout::kWeightSets;
   static constexpr int kSlices = kSwap + Layout::kSwapSlots;
   static constexpr int kAccumulator = kSlices + 1;

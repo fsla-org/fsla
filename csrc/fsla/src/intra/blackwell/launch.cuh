@@ -18,7 +18,7 @@ inline constexpr int kMapAlign = 64;
 //: A level's rows are tile-major u8; a read plane is a head's term; `unit` the read digits'. The launch fills `fit`.
 //: A level's Grams as the launch forms them once (docs/guides/blackwell/intra.md#the-issuers-order).
 struct LevelPlan {
-  static constexpr std::uint32_t kOpens = 1, kCloses = 2, kNarrow = 4;
+  static constexpr std::uint32_t kOpens = 1, kCloses = 2, kNarrow = 4, kSecond = 8, kEnds = 16;
   std::uint32_t steps, before, lines, edges;
 };
 

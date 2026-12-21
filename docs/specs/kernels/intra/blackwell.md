@@ -47,12 +47,12 @@ tile pair the group's terms, and within a term the levels two at a time.
    steps that read it: one slot is stepped while the other is filled. Each write tile's
    coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
    two 64-channel slices. Nothing is widened or transposed.
-2. **Score.** For a term and a pair of levels the issuer issues each level's Gram into that level's own score tile and
-   commits each level's steps as a group of their own, so a level's scores are loaded while the next level's steps run.
+2. **Score.** For a term and a pair of levels the issuer issues both levels' Grams, each level into its own score tile,
+   and commits the pair's steps as one group; where a term's depth is odd its last level is a group alone.
    A level's steps all accumulate into its tile. Different levels never share a tile: a pair's weight is the product of
    its levels' scores.
-3. **Merge.** The scale warps load each level's score tile into registers as soon as its commit lands, which frees the
-   tile for the next term's level. They convert each level's score to FP32, which is exact, and multiply the pair's two. At
+3. **Merge.** The scale warps load a pair's two score tiles into registers as soon as the pair's commit lands, which
+   frees both tiles for the next pair. They convert each level's score to FP32, which is exact, and multiply the pair's two. At
    depth three or four the two pairs' products multiply in FP32, the first carried in registers. They then
    multiply by the write token's prepared factor and the read token's prepared product for the term, and clear every entry
    whose write token is later than its read token.
@@ -81,7 +81,7 @@ Both steps are single-CTA with M = 128, one lane a read token.
 
 The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
 level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected
-for the call and issues every step. A commit group is one level's steps of one term, or one tile pair's value steps.
+for the call and issues every step. A commit group is one pair of levels' steps of one term, or one tile pair's value steps.
 
 ### Hand-offs
 
@@ -89,7 +89,8 @@ for the call and issues every step. A commit group is one level's steps of one t
   stage is reusable after the commit of the last group that reads it.
 - Issuer to drain warps: the commit of the last Gram that reads a slice, which frees its columns. Drain warps to
   issuer: the slices stored.
-- Issuer to scale warps: a level's commit. The scale warps release its score tile once they hold the scores.
+- Issuer to scale warps: a pair of levels' commit. The scale warps release both score tiles once they hold the pair's
+  scores.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: a tick a tile pair, which the drain warps acknowledge and the spaced reductions ride.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
@@ -214,7 +215,10 @@ Blake (2026-12-17), on the sixteen warps and their roles: "1 ok".
 Blake (2026-12-17), on fitting: "You are just applying our scaling rules. When we have resources we use them, when we don't
 we scale down and use others, here being traffic".
 
-Blake (2026-12-18), on a level committed on its own, the Grams run ahead of the value steps, no write stage narrower than
+Blake (2026-12-20), on one commit a pair of levels in place of a commit a level, the scale warps waiting once, loading
+both score tiles and releasing both together: "I approve A".
+
+Blake (2026-12-18), on the Grams run ahead of the value steps, no write stage narrower than
 the tile's levels, the next read block staged while the current one computes and the last drain hidden as far as it can
 be, each of them what the kernel rules already require: "ok lets keep them and ignore the rest".
 

@@ -61,13 +61,14 @@ struct Issue {
   //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
   //: `stage` is its write stage's first line and `slice` its term's first slice; the rest is the launch's plan.
   __device__ __forceinline__ void gram(const LevelPlan& plan, unsigned stage, int slice,
-                                       int resident, unsigned& level, unsigned& swap) const {
+                                       int resident, unsigned& pair, unsigned& swap) const {
     const int steps = static_cast<int>(plan.steps);
     const int from = slice + static_cast<int>(plan.before);
     const int left = resident - from;
     const int held = left < steps ? (left > 0 ? left : 0) : steps;
-    const unsigned tile = Handoffs::kScore + (level & 1u);
-    const ops::TensorAddress scores = column(Layout{Channels}.score(level & 1u));
+    //: a pair's two levels take the two score tiles, which change hands together
+    const bool second = (plan.edges & LevelPlan::kSecond) != 0;
+    const ops::TensorAddress scores = column(Layout{Channels}.score(second ? 1 : 0));
     const ops::TensorAddress slices = column(Layout{Channels}.slice(from));
     //: a 16-digit level's second K half is the zeroed block, a distance forward of its rows
     const unsigned line = stage + plan.lines;
@@ -76,8 +77,10 @@ struct Issue {
                                  : static_cast<unsigned>(S::kBlock / S::kLineBytes);
     const ops::MatrixDescriptor first =
         ops::MatrixDescriptor::mn<0>(line, leading, Layout::kLineBytes / S::kLineBytes);
-    Turn{level >> 1}.acquire(released(edges, tile));
-    ops::after_tensor_handoff();
+    if (!second) {
+      Turn{pair}.acquire(released(edges, Handoffs::kScore));
+      ops::after_tensor_handoff();
+    }
 
     //: every level is the widest's block, a step past its own or its resident slices off by its own test: steps
     //: under one shared test, or a block chosen by a switch, are branched around lane by lane
@@ -99,8 +102,10 @@ struct Issue {
                        lead, true);
       commit(released(edges, slot));
     }
-    commit(ready(edges, tile));
-    ++level;
+    if (plan.edges & LevelPlan::kEnds) {
+      commit(ready(edges, Handoffs::kScore));
+      ++pair;
+    }
   }
 
   //: The Grams of a tile pair, then the value steps of the pair before it.
@@ -113,7 +118,7 @@ struct Issue {
     const unsigned lines = static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes;
     const unsigned stages = static_cast<unsigned>(fit.depth * fit.pair_stages);
     const int levels = args.levels;
-    unsigned level = 0, swap = 0, group = 0;
+    unsigned pair = 0, swap = 0, group = 0;
     Ring write{}, values{};
     Visit before{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
@@ -134,7 +139,7 @@ struct Issue {
           const LevelPlan plan = args.level[l];
           if ((plan.edges & LevelPlan::kOpens) && leads)
             Turn{write.lap}.wait(ready(edges, write.index));
-          gram(plan, first + write.index * lines, slice, resident, level, swap);
+          gram(plan, first + write.index * lines, slice, resident, pair, swap);
           if ((plan.edges & LevelPlan::kCloses) && trails) {
             commit(released(edges, write.index));
             write.advance(stages);
