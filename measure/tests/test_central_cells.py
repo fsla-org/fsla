@@ -4,10 +4,12 @@
 the layer accepts. No GPU: nothing here draws a cell."""
 from __future__ import annotations
 
+import dataclasses
+
 from fsla_devtools.cells import build, central
 
 from measure.cells import carry_cells
-from measure.cells.layer import routing
+from measure.cells.layer import PARTS, Fixture, routing
 
 
 def test_every_layer_cells_routing_is_a_declaration_the_layer_accepts():
@@ -25,3 +27,22 @@ def test_the_oracle_tier_is_a_selection_of_the_central_carry_cells():
     oracle = carry_cells(tier="oracle")
     assert oracle and all(c.tier in ("oracle", "both") for c in oracle)
     assert set(oracle) <= set(carry_cells())
+
+
+def test_a_dense_layer_cell_builds_the_layer_of_its_alternating_partner_of_one_seed():
+    """The sweep's dense cell takes its alternating partner's seed: the pair's layers are built from the same random
+    stream, so every parameter is the same tensor and the routing alone differs."""
+    import torch
+
+    cells = {c.name: c for c in map(build, central().cells.values()) if c.kind == "layer"}
+    pairs = []
+    for name, dense in cells.items():
+        alt = cells.get(name.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)) if "-dense-" in name else None
+        if alt is not None and alt.seed == dense.seed and 7400 < dense.seed < 7500:
+            pairs.append((dense, alt))
+    assert sorted(d.seed for d, _ in pairs) == [7401, 7410, 7412, 7414]
+    for dense, alt in pairs:
+        layers = [Fixture(PARTS, cell=dataclasses.replace(c, tokens=64), device="cpu")["layer"] for c in (dense, alt)]
+        assert layers[0].state_dict().keys() == layers[1].state_dict().keys(), dense.name
+        for key, value in layers[0].state_dict().items():
+            assert torch.equal(value, layers[1].state_dict()[key]), (dense.name, key)
