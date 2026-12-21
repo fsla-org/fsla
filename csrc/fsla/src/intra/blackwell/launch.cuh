@@ -22,6 +22,10 @@ struct LevelPlan {
   std::uint32_t steps, before, lines, edges;
 };
 
+//: FIXED by the prefill descriptor schema: a level's width is a power of two, its widest 1, 2, 4 or 8 steps
+inline constexpr int kStepPowers = 4;
+static_assert(1 << (kStepPowers - 1) == plan::IntraLayout::kMaxSteps);
+
 struct Arguments {
   alignas(kMapAlign) std::uint8_t values_map[2 * kMapAlign];
   const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
@@ -36,6 +40,7 @@ struct Arguments {
   int widths[plan::IntraLayout::kMaxLevels];
   plan::IntraFit fit;
   LevelPlan level[plan::IntraLayout::kMaxLevels];
+  int step_power;
 };
 
 template <int Channels, int Window, int Stamp>

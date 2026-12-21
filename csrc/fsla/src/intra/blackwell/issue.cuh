@@ -59,6 +59,7 @@ struct Issue {
 
   //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
   //: `stage` is its write stage's first line and `slice` its term's first slice; the rest is the launch's plan.
+  template <int kMost>
   __device__ __forceinline__ void gram(const LevelPlan& plan, unsigned stage, int slice,
                                        int resident, unsigned& pair, unsigned& swap) const {
     const int steps = static_cast<int>(plan.steps);
@@ -81,9 +82,8 @@ struct Issue {
       ops::after_tensor_handoff();
     }
 
-    //: every level is the widest's block, a step past its own or its resident slices off by its own test: steps
-    //: under one shared test, or a block chosen by a switch, are branched around lane by lane
-    constexpr int kMost = Layout::kMaxSteps;
+    //: every level is the call's widest's block, a step past its own or its resident slices off by its own test:
+    //: steps under one shared test, or a block chosen by a switch here, are branched around lane by lane
 #pragma unroll
     for (int step = 0; step < kMost; ++step)
       ops::tensor_gram(scores, slices + step * Layout::kSliceColumns,
@@ -108,6 +108,7 @@ struct Issue {
   }
 
   //: The Grams of a tile pair, then the value steps of the pair before it.
+  template <int kMost>
   __device__ __forceinline__ void run(const Walk& walk) const {
     const auto& fit = args.fit;
     const bool alone = fit.in_hand == 1;
@@ -134,7 +135,7 @@ struct Issue {
           const LevelPlan plan = args.level[l];
           if ((plan.edges & LevelPlan::kOpens) && leads)
             Turn{write.lap}.wait(ready(edges, write.index));
-          gram(plan, first + write.index * lines, slice, resident, pair, swap);
+          gram<kMost>(plan, first + write.index * lines, slice, resident, pair, swap);
           if ((plan.edges & LevelPlan::kCloses) && trails) {
             commit(released(edges, write.index));
             write.advance(stages);

@@ -66,7 +66,10 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     take_registers<kIssueRegisters<Channels>>();
     if (warp == kIssuer) {
       //: @region issue
-      Issue<S, Channels>{edges, args, ops::elect_issuer(), edges.tensor_base}.run(walk);
+      const Issue<S, Channels> issue{edges, args, ops::elect_issuer(), edges.tensor_base};
+      uniform_switch<kStepPowers>(args.step_power, [&](auto power) {
+        issue.template run<(1 << decltype(power)::value)>(walk);
+      });
     } else if (warp == kIssuer + 1) {
       //: @region supply
       Supply<S>{edges, args, walk, ops::elect_issuer()}.write();
@@ -90,12 +93,14 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   //: a write stage holds a pair of levels with one term in hand, and all the levels with several
   const bool alone = call.fit.in_hand == 1;
   unsigned before = 0, bytes = 0;
+  call.step_power = 0;
   for (int l = 0; l < args.levels; ++l) {
     const bool end = l == args.levels - 1;
     const bool opens = alone ? l % 2 == 0 : l == 0;
     const bool closes = alone ? (l % 2 == 1 || end) : end;
     const unsigned steps = static_cast<unsigned>(level_steps(args.widths[l]));
     if (opens) bytes = 0;
+    while (1u << call.step_power < steps) ++call.step_power;
     call.level[l] = {steps, before, bytes / S::kLineBytes,
                      (opens ? LevelPlan::kOpens : 0u) | (closes ? LevelPlan::kCloses : 0u)
                          | (args.widths[l] > Layout::kBlockDigits ? 0u : LevelPlan::kNarrow)
