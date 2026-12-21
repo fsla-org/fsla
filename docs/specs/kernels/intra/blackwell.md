@@ -85,7 +85,8 @@ for the call and issues every step. A commit group is one pair of levels' steps 
 
 ### Hand-offs
 
-- Supply to issuer: a write stage of a tile's coefficients and its values, each behind a barrier of their own. A write
+- Supply to issuer: a write stage of a tile's coefficients and its values, both behind the barrier of the tile pair's
+  first write stage, which completes when both copies have landed. A write
   stage is reusable after the commit of the last group that reads it.
 - Issuer to drain warps: the commit of the last Gram that reads a slice, which frees its columns. Drain warps to
   issuer: the slices stored.
@@ -214,6 +215,9 @@ Blake (2026-12-17), on the sixteen warps and their roles: "1 ok".
 
 Blake (2026-12-17), on fitting: "You are just applying our scaling rules. When we have resources we use them, when we don't
 we scale down and use others, here being traffic".
+
+Blake (2026-12-20), on a tile pair's coefficient copy and its value copy completing one barrier in place of one each:
+"ok".
 
 Blake (2026-12-20), on one commit a pair of levels in place of a commit a level, the scale warps waiting once, loading
 both score tiles and releasing both together: "I approve A".

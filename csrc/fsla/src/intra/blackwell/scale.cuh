@@ -128,8 +128,7 @@ struct Scale {
         }
       }
 
-      //: the write factors ride the values stage
-      Turn{values.lap}.wait(ready(edges, Handoffs::kValues + values.index));
+      //: the write factors ride the values stage, landed before the tile pair's first Gram was issued
       mass(S::values(values.index));
       const ops::SmemAddr factors =
           S::values(values.index) + Layout{Channels}.factors() + half * kHalf * sizeof(float);

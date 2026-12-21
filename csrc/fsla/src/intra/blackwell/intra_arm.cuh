@@ -42,7 +42,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   const Walk walk = Walk::open<Window>(args.tokens, blockIdx.x, blockIdx.y, blockIdx.z).uniform();
   auto& edges = *Tiles::template get<Controls>();
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
-  init_handoffs(edges, thread);
+  init_handoffs(edges, thread, args.fit.pair_stages);
   const unsigned line = thread * S::kLineBytes;
   if (thread < Layout::kWriteTile) ops::store_shared_vec16(S::zeros() + line, uint4{});
 #pragma unroll 1

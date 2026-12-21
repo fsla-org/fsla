@@ -56,10 +56,11 @@ struct Supply {
     const int plane = walk.batch * args.heads + walk.head;
     const float* const factors = args.write_factor + (plane * args.tokens + walk.token);
     const int line = walk.batch * args.tokens + walk.token;
-    Ring ring{};
+    //: the tile pair's first write stage: its barrier is the values' too
+    Ring ring{}, write{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
       const unsigned stage = Handoffs::kValues + ring.index;
-      const ops::SmemAddr full = ops::smem_addr(&ready(edges, stage));
+      const ops::SmemAddr full = ops::smem_addr(&ready(edges, write.index));
       const int token = at.tile * Layout::kWriteTile;
       Turn{ring.lap}.acquire(released(edges, stage));
       if (lead) ops::mbar_expect_bytes(full, {kCopied});
@@ -72,6 +73,8 @@ struct Supply {
                             slice * Layout::kSliceChannels, walk.head, line + token, full);
       if (lead) ops::stage_bulk(to + S::kLayout.factors(), factors + token, {kFactors}, full);
       ring.advance(fit.depth);
+#pragma unroll 1
+      for (int s = 0; s < fit.pair_stages; ++s) write.advance(fit.depth * fit.pair_stages);
     });
   }
 };

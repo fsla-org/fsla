@@ -33,7 +33,6 @@ struct Issue {
     const unsigned set = Handoffs::kWeights + (at.index & 1u);
     const unsigned stage = Handoffs::kValues + values.index;
     Turn{at.index >> 1}.wait(ready(edges, set));
-    Turn{values.lap}.wait(ready(edges, stage));
     if (at.first_of_block) Turn{at.block}.acquire(released(edges, Handoffs::kAccumulator));
     ops::after_tensor_handoff();
 

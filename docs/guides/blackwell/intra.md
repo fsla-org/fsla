@@ -62,14 +62,14 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | Work | Role | Waits on | In flight ahead of use | Its completion hands off |
 | --- | --- | --- | --- | --- |
 | A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
-| A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The stage full, on the copies' bytes |
+| A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The tile pair's first write stage full, on its bytes and these copies' |
 | A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores; a group's first batch, and the later read block's, is loaded at the last tile pair of the group before and held in registers across the tick | The slices stored |
 | A swapped slice | Drain warps | Its slot's release | Its loads issued at its tile pair's tick, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
 | A level's Gram steps | Issuer | Its write stage full, the score tiles released before its pair's first step, its slices stored | A tile pair ahead of the value group | After its pair's last step, the pair's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
 | A pair of levels' score loads | Scale warps | The pair's commit | Both in flight together, then converted and multiplied while the next pair's steps run | Both score tiles' release, once the loads have landed |
-| Merge, sum and round | Scale warps | The values stage full, for the write factors | None: register arithmetic | Nothing |
+| Merge, sum and round | Scale warps | Nothing more: the values landed before the tile pair's first Gram was issued | None: register arithmetic | Nothing |
 | The weights' store | Scale warps | The weight set's release | None | The weights stored |
-| A tile pair's value steps | Issuer | The weights stored, the values stage full; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
+| A tile pair's value steps | Issuer | The weights stored; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
 | The accumulator's load | Drain warps | The read block's last value commit | Every load of a thread's row, then one wait | The accumulator's release |
 | The reductions | Drain warps | The tile pair's tick | One four-wide reduction a warp a tick of the later read block; the CTA's last block at once | The tick acknowledged |
 
@@ -139,9 +139,8 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 
 | Barrier | Completes on | Waited on by |
 | --- | --- | --- |
-| A write stage full, one a stage of the ring: its depth times the stages a tile pair takes | The lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
+| A write stage full, one a stage of the ring: its depth times the stages a tile pair takes | The lane's arrival and its copies' bytes; a tile pair's first write stage also the values lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
 | A write stage released | The commit after the last Gram step that reads it | Supply lane, warp 13 |
-| A values stage full | The lane's arrival and its copies' bytes | The issuer, before the value steps; the scale warps, before the write factors |
 | A values stage released | The value group's commit | Supply lane, warp 14 |
 | The score tiles ready | A pair of levels' commit | The eight scale warps |
 | The score tiles released | Eight arrivals, a scale warp each after its two loads have landed | The issuer, before a pair's first step |
@@ -185,7 +184,7 @@ Each component's line is stated here before its code: who executes it, how often
 | --- | --- | --- |
 | Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
 | Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | At a pair's first level one wait for the score tiles' release, then eight step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit after a pair's last level |
-| Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights, the values stage and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
+| Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
 | Scale, a level | Eight warps, once a level a term a tile pair | One wait, one fence, one load of 32 words, one wait for it, one arrival; 32 conversions and, past a pair's first level, 32 multiplies |
 | Scale, a tile pair | Eight warps, once a tile pair a group | A global load a term; 32 multiply-adds a term; eight 16-byte shared loads of the write factors and 32 multiplies; 32 selects on the two diagonal tile pairs; 16 packs; one store of 16 words, its wait, a fence, an arrival |
 | Drain, slices | Four warps, once a group, and once a tile pair for swapped slices | Two 16-byte global loads and one store of eight words a slice a thread |
