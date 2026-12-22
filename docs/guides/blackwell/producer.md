@@ -176,8 +176,11 @@ instruction itself.
 
 A CELL is an octet's slice, one chain. A pass holds four cells; warp `w` takes the passes `w`, `w + 4`, and so on.
 A trip of a pass steps two chunks of each cell and asks for the two chunks after them, so a load is a trip ahead of its
-steps; the pass's first two chunks are asked for at its start. A chunk past the slice's span or the hidden width, a
-sequence past the call's and a column past the unit's load nothing and hold zeros, and their steps add zero. At the
+steps; the pass's first two chunks are asked for at its start. No load is under a condition: a predicated load compiles to
+the load and a move that waits for it, so each load would wait out its own latency. A sequence the call does not have
+reads the group's first and a column the unit lacks the head's first, sums nobody reads; a chunk past the slice's span or
+the hidden width reads its rows' starts and its hidden states are masked to zero at the step. A cell holds its three rows
+as indices into their tensors, which keeps a projector thread inside its registers. At the
 pass's end a lane stores its two sequences' sums, 8 bytes each, into the cell's block of the unit's slot.
 
 ### A slot
