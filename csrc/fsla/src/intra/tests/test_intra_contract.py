@@ -32,7 +32,8 @@ def _run(spec, fill: float):
 
 #: one tile pair; then whole windows, each stage of every ring used again: four terms in one group, and a group a term;
 #: then slices through the swap slots (a cell, and the tokens it is run at where they are not its own)
-CELLS = (("carry-alt-k4-16x16-T64-s45259", 0), ("carry-alt-k2-16x16x16x16-T65536-q4-s30517", 4096),
+ONE_TILE = "carry-alt-k4-16x16-T64-s45259"
+CELLS = ((ONE_TILE, 0), ("carry-alt-k2-16x16x16x16-T65536-q4-s30517", 4096),
          ("carry-alt-k4-256x256-T1024-q4-s63104", 4096), (SWAPPED, 1024))
 
 
@@ -44,3 +45,26 @@ def test_the_intra_adds_into_the_planes_it_is_given(cell, tokens):
     num1, den1 = _run(spec, 1.0)
     assert torch.equal(num1, num0 + 1.0)
     assert torch.equal(den1, den0 + 1.0)
+
+
+def test_only_the_play_pass_adds_to_the_planes():
+    """The internal stamped descriptor reaches the same unstamped intra arm as the ordinary descriptor."""
+    from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops import intra as intra_ops
+    from fsla.ops.carry import output_planes
+    from measure.cells import realize
+    from measure.subjects import bundle_of
+
+    spec = shaped(ONE_TILE, 0)
+    routes, values, masks, density = bundle_of(spec, realize(spec))
+    num, den = output_planes(routes, values)
+    plain = descriptor_of(PrefillContext(routes, values, masks, density), serving="intra")
+    stamped = descriptor_of(PrefillContext(routes, values, masks, density, stamp=1), serving="intra")
+    intra_ops.intra(routes, values, num, den, plain)
+    assert torch.any(den > 0)
+    storage = num.new_zeros(num.numel() + den.numel())
+    actual_num = storage[:num.numel()].view_as(num)
+    actual_den = storage[num.numel():].view_as(den)
+    intra_ops.intra(routes, values, actual_num, actual_den, stamped)
+    assert torch.equal(actual_num, num)
+    assert torch.equal(actual_den, den)

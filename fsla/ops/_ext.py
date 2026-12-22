@@ -126,24 +126,29 @@ def device_index(device) -> int:
     return torch.cuda.current_device() if index is None else index
 
 
-def call_passes(descriptor):
-    """THE HOST PASSES OF A CALL OF SEVERAL LAUNCHES (docs/specs/measurement/stamps.md#bound-before-the-first-launch), a
-    loop's: one for a call at the stamp level none (its descriptor's `stamp`), whose arms bind nothing. A stamped call --
-    a level above none, an internal descriptor's, on the tree's own library -- runs two: the first binds every launch's
-    stamp rows and launches none, the second launches each on the rows the first bound, so no copy sits between two of the
-    call's launches and its dependent launches overlap as an unstamped call's do. A call made inside another's passes runs
-    in them."""
+def call_passes(descriptor, launch):
+    """Run a prepared call once, or bind its stamped sites before playing all its launches.
+
+    Only the outermost traced call owns the passes. Nested calls run in the current pass.
+    See docs/specs/measurement/stamps.md#bound-before-the-first-launch.
+    """
     if not descriptor["stamp"]:
-        yield
-        return
+        return launch()
     ops = extension()
     if not ops.fsla_trace_hold():
-        yield
-        return
-    yield
-    ops.fsla_trace_play()
-    yield
-    ops.fsla_trace_done()
+        return launch()
+    try:
+        launch()
+        ops.fsla_trace_play()
+        result = launch()
+        ops.fsla_trace_done()
+        return result
+    except BaseException as error:
+        try:
+            ops.fsla_trace_reset()
+        except BaseException as cleanup:
+            raise error from cleanup
+        raise
 
 
 class KernelNotBuilt(NotImplementedError):

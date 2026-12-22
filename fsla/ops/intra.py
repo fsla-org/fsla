@@ -46,8 +46,7 @@ def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, de
     once every
     carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it."""
     launch = bind_intra(routes, values, num, den, descriptor, dependent=dependent, products=products)
-    for _ in call_passes(descriptor):
-        launch()
+    call_passes(descriptor, launch)
 
 
 def bind_intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,

@@ -7,9 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 #include "warpline/entry.hpp"
 #include "warpline/host.hpp"
@@ -30,6 +30,7 @@ struct Launch {
   int64_t first, blocks, warps;
   uint32_t cap;
   const void* unit;
+  warpline::Entry* base;
 };
 
 //: HOW A STAMPED LAUNCH'S HOST SITE IS REACHED: LIVE, its rows bound on its stream just before it; HOLDING, a held call's first
@@ -41,13 +42,16 @@ enum class Pass { kLive, kHolding, kPlaying };
 struct Bound {
   warpline::Entry* entries = nullptr;
   int64_t capacity = 0, next = 0;
-  std::vector<Launch> launches;
+  //: Keep each async copy's source address stable as later launches take their rows.
+  std::deque<Launch> launches;
+  cudaStream_t stream = nullptr;
+  int device = -1;
   Pass pass = Pass::kLive;
   std::size_t held = 0, played = 0;
 };
 
 inline Bound& bound() {
-  static Bound b;
+  static thread_local Bound b;
   return b;
 }
 
@@ -64,15 +68,18 @@ inline warpline::Entry* take(const char* kernel, int64_t blocks, int64_t warps, 
     throw std::runtime_error("the bound stamp rows hold " + std::to_string(b.capacity)
                              + " entries; " + kernel + " needs " + std::to_string(need)
                              + " past the " + std::to_string(b.next) + " taken");
-  b.launches.push_back(Launch{kernel, b.next, blocks, warps, cap, unit});
   warpline::Entry* const at = b.entries + b.next;
+  b.launches.push_back(Launch{kernel, b.next, blocks, warps, cap, unit, at});
   b.next += need;
   return at;
 }
 
-//: THE RUN'S ENTRIES: `capacity` zeroed entries on the device; the launches before are forgotten, and a held call with them
-inline void bind_rows(warpline::Entry* entries, int64_t capacity) {
+//: THE RUN'S ENTRIES: `capacity` zeroed entries on the device; reset after draining the previous stream
+inline void bind_rows(warpline::Entry* entries, std::int64_t capacity, cudaStream_t stream,
+                      int device) {
   Bound& b = bound();
+  b.stream = stream;
+  b.device = device;
   b.entries = entries;
   b.capacity = capacity;
   b.next = 0;
@@ -80,6 +87,9 @@ inline void bind_rows(warpline::Entry* entries, int64_t capacity) {
   b.pass = Pass::kLive;
   b.held = b.played = 0;
 }
+
+//: DISCARD the recording, including a partial pass and its launch list.
+inline void reset() { bind_rows(nullptr, 0, nullptr, -1); }
 
 //: WHAT A STAMPED LAUNCH'S HOST SITE DOES: copy `base` into its unit's row base on its stream (`copy`), then launch (`launch`)
 struct Site {
@@ -106,7 +116,7 @@ inline Site reach(const char* kernel, int64_t blocks, int64_t warps, uint32_t ca
                                + " where its first pass bound " + l.kernel
                                + ": the two passes are not one call's");
     ++b.played;
-    return Site{b.entries + l.first, false, true};
+    return Site{l.base, false, true};
   }
   if (b.pass == Pass::kHolding)
     for (std::size_t i = b.held; i < b.launches.size(); ++i)
@@ -114,6 +124,14 @@ inline Site reach(const char* kernel, int64_t blocks, int64_t warps, uint32_t ca
         throw std::runtime_error(std::string("a held call launches ") + kernel
                                  + "'s unit twice: its row base is one constant");
   return Site{take(kernel, blocks, warps, cap, unit), true, b.pass == Pass::kLive};
+}
+
+//: THE CALL owns the pass. Only a stamped arm consumes a position in the recording.
+template <int Stamp>
+inline Site launch_site(const char* kernel, std::int64_t blocks, std::int64_t warps,
+                        std::uint32_t cap, const void* unit) {
+  if constexpr (Stamp == 0) return Site{nullptr, false, bound().pass != Pass::kHolding};
+  return reach(kernel, blocks, warps, cap, unit);
 }
 
 //: A HELD CALL'S FIRST PASS BEGUN: false where one is under way (the caller is one of its parts, and runs in its passes)
@@ -211,19 +229,39 @@ __device__ __forceinline__ warpline::Cursor<Cap> warp_cursor(uint3 block, dim3 g
   return c;
 }
 
-//: A STAMPED ARM'S ROWS, bound on its stream before its launch or before its held call's first launch (`reach`): whether its
-//: site launches it now. An unstamped arm's launch never calls it
-[[nodiscard]] inline bool bind(cudaStream_t stream, const char* kernel, dim3 grid, int threads,
-                               uint32_t cap) {
-  const Site site = reach(kernel, static_cast<int64_t>(grid.x) * grid.y * grid.z,
-                          (threads + 31) / 32, cap, static_cast<const void*>(&unit_rows));
-  if (site.copy) {
-    const cudaError_t e = cudaMemcpyToSymbolAsync(unit_rows, &site.base, sizeof site.base, 0,
-                                                  cudaMemcpyHostToDevice, stream);
-    if (e != cudaSuccess)
-      throw std::runtime_error(std::string("binding the stamp rows: ") + cudaGetErrorString(e));
+//: THIS UNIT'S LAUNCH. Its constant belongs to this compilation unit. All copies precede
+//: the first launch of a held call, even when the first arm has no rows.
+template <int Stamp, std::uint32_t Cap = 0, class Kernel, class... Args>
+[[nodiscard]] inline cudaError_t launch_kernel(const cudaLaunchConfig_t& config, Kernel kernel,
+                                               const char* name, const Args&... args) {
+  static_assert(Stamp == 0 || Cap > 0);
+  const dim3 grid = config.gridDim;
+  if constexpr (Stamp > 0) {
+    const Bound& b = bound();
+    if (b.entries != nullptr) {
+      int device = -1;
+      const cudaError_t status = cudaGetDevice(&device);
+      if (status != cudaSuccess) return status;
+      if (device != b.device || config.stream != b.stream)
+        throw std::runtime_error("a stamped launch must use the bound device and stream");
+      cudaStreamCaptureStatus capture;
+      const cudaError_t query = cudaStreamIsCapturing(config.stream, &capture);
+      if (query != cudaSuccess) return query;
+      if (capture != cudaStreamCaptureStatusNone)
+        throw std::runtime_error("a captured launch could outlive its stamp rows");
+    }
   }
-  return site.launch;
+  const Site site = launch_site<Stamp>(name, static_cast<std::int64_t>(grid.x) * grid.y * grid.z,
+                                       (config.blockDim.x + 31) / 32, Cap, &unit_rows);
+  if constexpr (Stamp > 0) {
+    if (site.copy) {
+      const auto& base = bound().launches.back().base;
+      const cudaError_t status = cudaMemcpyToSymbolAsync(unit_rows, &base, sizeof base, 0,
+                                                         cudaMemcpyHostToDevice, config.stream);
+      if (status != cudaSuccess) return status;
+    }
+  }
+  return site.launch ? cudaLaunchKernelEx(&config, kernel, args...) : cudaSuccess;
 }
 
 }  // namespace

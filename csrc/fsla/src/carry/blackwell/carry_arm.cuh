@@ -149,11 +149,7 @@ cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, cuda
   config.stream = stream;
   config.attrs = attributes;
   config.numAttrs = 2;
-  if constexpr (Stamp > 0) {
-    if (!stamp_rows::bind(stream, "carry_kernel", config.gridDim, kThreads, kStampCap))
-      return cudaSuccess;
-  }
-  return cudaLaunchKernelEx(&config, kernel, args);
+  return stamp_rows::launch_kernel<Stamp, kStampCap>(config, kernel, "carry_kernel", args);
 }
 
 template <int Depth, int Share, int Window, int Stamp>

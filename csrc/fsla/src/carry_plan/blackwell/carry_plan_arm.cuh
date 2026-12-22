@@ -69,11 +69,7 @@ cudaError_t launch(const Arguments& args, int sms, cudaStream_t stream) {
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
-  if constexpr (Stamp > 0) {
-    if (!stamp_rows::bind(stream, "carry_plan_kernel", config.gridDim, kThreads, kStampCap))
-      return cudaSuccess;
-  }
-  return cudaLaunchKernelEx(&config, kernel, args);
+  return stamp_rows::launch_kernel<Stamp, kStampCap>(config, kernel, "carry_plan_kernel", args);
 }
 
 }  // namespace fsla::carry_plan::blackwell

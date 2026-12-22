@@ -10,6 +10,7 @@
 #include "common/atoms/copy.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
+#include "common/stamp_rows.cuh"
 #include "intra/blackwell/drain.cuh"
 #include "intra/blackwell/issue.cuh"
 #include "intra/blackwell/launch.cuh"
@@ -137,7 +138,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
-  return cudaLaunchKernelEx(&config, kernel, call);
+  return stamp_rows::launch_kernel<Stamp>(config, kernel, "intra_kernel", call);
 }
 
 }  // namespace fsla::intra::blackwell

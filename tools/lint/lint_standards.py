@@ -287,7 +287,7 @@ def check_no_torch_in_arm_tus() -> list[str]:
 
 
 #: a hand-written unit's launch of a kernel (`<<<` or a launch call), and a kernel's definition (the arm header's)
-_LAUNCH_RE = re.compile(r"<<<|\bcudaLaunchKernel(?:Ex)?\s*\(|\bcuLaunchKernel(?:Ex)?\s*\(")
+_LAUNCH_RE = re.compile(r"<<<|\bcu(?:da)?Launch(?:Cooperative)?Kernel(?:ExC?|MultiDevice)?\b")
 _GLOBAL_RE = re.compile(r"__global__[^;{]*?\b(\w+)\s*\(", re.DOTALL)
 _BOUNDS_RE = re.compile(r"__launch_bounds__\s*\([^()]*(?:\([^()]*\)[^()]*)*\)")
 #: an explicit instantiation: `template` at a line's start, then a declaration (never `template <...>`, a definition)
@@ -312,10 +312,16 @@ def check_arm_units_are_generated(root: Path = ROOT) -> list[str]:
             findings.append(f"one-arm-per-unit: {directory.relative_to(root)} defines kernels ({', '.join(sorted(kernels))}) "
                             f"and has no arm list: its implementation's arms.bzl (`<kernel>/<family>/arms.bzl`) declares "
                             f"`{kernel}_KEY` and the arms, each a generated unit")
-        for path in (p for p in files if p.suffix == ".cu"):
+        for path in files:
             rel = path.relative_to(root)
-            for idx, line in enumerate(path.read_text().splitlines(), start=1):
-                if _LAUNCH_RE.search(line) or _GLOBAL_RE.search(line) or _INSTANTIATION_RE.match(line) or any(
+            code = re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), path.read_text(), flags=re.S)
+            for idx, line in enumerate(code.splitlines(), start=1):
+                if _LAUNCH_RE.search(line):
+                    findings.append(f"one-arm-per-unit: {rel}:{idx}: use stamp_rows::launch_kernel for the call's passes "
+                                    f"({line.strip()!r})")
+                if path.suffix != ".cu":
+                    continue
+                if _GLOBAL_RE.search(line) or _INSTANTIATION_RE.match(line) or any(
                         re.search(rf"\b{name}\s*<", line) for name in kernels):
                     findings.append(f"one-arm-per-unit: {rel}:{idx}: a family's hand-written unit defines, launches or "
                                     f"instantiates a kernel -- {line.strip()!r}; the arm header does, in a generated unit")

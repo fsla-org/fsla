@@ -60,12 +60,15 @@ def prefill(launch) -> torch.Tensor:
     y = torch.empty((routes.batch, routes.tokens, routes.write_heads, ops.values.shape[-1]), dtype=torch.bfloat16,
                     device=ops.values.device)
     products = scale_products(routes)
-    for _ in call_passes(launch.descriptor):
+
+    def run():
         num, den = carry(routes, ops.values, ops.masks, ops.density, launch.descriptor, state_in=ops.state_in,
                          state_out=ops.state_out, workspace=launch.workspace.buffer, products=products)
         intra(routes, ops.values, num, den, launch.descriptor, dependent=True, products=products)
         readout(num, den, y, launch.descriptor)
-    return y
+        return y
+
+    return call_passes(launch.descriptor, run)
 
 
 def _build_workspace(descriptor, routes, masks) -> torch.Tensor:

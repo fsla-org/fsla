@@ -7,7 +7,7 @@ launches each on the rows the first bound. No stream operation of the call sits 
 launches overlap as an unstamped call's do.
 
 No device: the composed prefill (`fsla.ops.prefill.prefill`) runs on CPU operands over a stand-in extension whose launch sites
-ask the library's own host half (`stamp_rows::reach`, `hold`, `play`, `done`, compiled into `tests/stamp_passes_probe`) what
+ask the library's own host half (`stamp_rows::launch_site`, `hold`, `play`, `done`, in `tests/stamp_passes_probe`) what
 each issues on its stream, and every torch operation the call dispatches is recorded beside them.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes.
@@ -67,9 +67,13 @@ class Stamped:
     def fsla_trace_done(self) -> None:
         self.probe.ask("done")
 
+    def fsla_trace_reset(self) -> None:
+        self.probe.ask("reset")
+
     def sites(self, sites) -> None:
         for kernel, blocks, unit in sites:
-            _site, copy, launch, first = self.probe.ask(f"site {kernel} {blocks} 4 8 {unit}").split()
+            cap = 0 if kernel == "intra_kernel" else 8
+            _site, copy, launch, first = self.probe.ask(f"site {kernel} {blocks} 4 {cap} {unit}").split()
             self.stream += [("copy", kernel, int(first))] * int(copy) + [("launch", kernel, int(first))] * int(launch)
 
     def carry(self, *_operands) -> None:
@@ -133,41 +137,91 @@ def between_launches(stream: list) -> list:
     return [entry for entry in stream[at[0]:at[-1]] if entry[0] != "launch"]
 
 
-@pytest.mark.requires_kernel("carry", "intra", "readout")
-def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monkeypatch, probe):
-    """THE STAMPED PREFILL: the planning launch's, the carry's, the intra's and the readout's rows copied first, then the four
-    launches in order with no stream operation -- no copy and no torch operation -- between them, each on the rows its copy
-    bound."""
+def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe):
+    """Stand in for the unfinished carry read and readout. Intra selects an unstamped arm."""
+    from fsla.ops.carry import output_planes
     from fsla.ops.prefill import prefill
 
     launch = _launch()
     stream = _stamped(monkeypatch, probe)
+    ext = Stamped(probe, stream)
+    planes = output_planes(launch.operands.routes, launch.operands.values)
+
+    def carry(*args, **kwargs):
+        ext.carry()
+        return planes
+
+    monkeypatch.setattr("fsla.ops.prefill.carry", carry)
+    monkeypatch.setattr("fsla.ops.prefill.readout", ext.readout)
     with Operations(stream):
         prefill(launch)
     launches = [entry for entry in stream if entry[0] == "launch"]
     copies = [entry for entry in stream if entry[0] == "copy"]
     assert [kernel for _, kernel, _ in launches] == ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
-    assert [(kernel, first) for _, kernel, first in copies] == [(kernel, first) for _, kernel, first in launches]
+    assert launches[2][2] == -1
+    assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches if k != "intra_kernel"]
     assert stream.index(copies[-1]) < stream.index(launches[0])
     assert between_launches(stream) == []
-    assert any(entry[0] == "op" for entry in stream), "the recorder sees the call's torch operations"
+    assert any(entry[0] == "op" for entry in stream)
 
 
-def test_a_launch_bound_outside_its_calls_passes_puts_a_copy_between_two_launches(monkeypatch, probe):
-    """THE CHECK HAS TEETH: the fold's call and the intra's one after the other, not in the composed call's passes, are two
-    calls: the carry's two launches bound before its first, the intra bound just before it, so its copy sits between the
-    carry's launch and its own -- the stamped call that serialized its dependent launches."""
-    from fsla.ops.carry import fold, output_planes
+def test_standalone_intra_launches_once_without_rows(monkeypatch, probe):
+    from fsla.ops.carry import output_planes
     from fsla.ops.intra import intra
 
     launch = _launch()
     ops = launch.operands
     stream = _stamped(monkeypatch, probe)
-    fold(ops.routes, ops.values, ops.masks, ops.density, launch.descriptor, workspace=torch.zeros(1, dtype=torch.uint8))
+    probe.ask("reset")
     num, den = output_planes(ops.routes, ops.values)
-    intra(ops.routes, ops.values, num, den, launch.descriptor, dependent=True)
-    assert [entry[0] for entry in stream if entry[0] != "op"] == ["copy", "copy", "launch", "launch", "copy", "launch"]
-    assert [entry[1] for entry in between_launches(stream) if entry[0] == "copy"] == ["intra_kernel"]
+    intra(ops.routes, ops.values, num, den, launch.descriptor)
+    assert stream == [("launch", "intra_kernel", -1)]
+
+
+def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeypatch, probe):
+    from fsla.ops._ext import call_passes
+
+    descriptor = _launch().descriptor
+    stream = _stamped(monkeypatch, probe)
+    ext = Stamped(probe, stream)
+
+    def run():
+        ext.carry()
+        call_passes(descriptor, ext.intra)
+        assert probe.ask("thread") == "thread 1 1"
+        return len(stream)
+
+    assert call_passes(descriptor, run) == 5
+    assert [kind for kind, _, _ in stream] == ["copy", "copy", "launch", "launch", "launch"]
+    ext.readout()
+    assert [kind for kind, _, _ in stream[-2:]] == ["copy", "launch"]
+
+
+@pytest.mark.parametrize("failure", ["hold", "play", "done"])
+def test_failed_pass_discards_the_recording_and_restores_live_launches(monkeypatch, probe, failure):
+    from fsla.ops._ext import call_passes
+
+    descriptor = _launch().descriptor
+    stream = _stamped(monkeypatch, probe)
+    ext = Stamped(probe, stream)
+    passes = iter(("hold", "play"))
+
+    def run():
+        phase = next(passes)
+        if failure != "done" or phase == "hold":
+            ext.carry()
+        if failure == phase:
+            raise ValueError("launch failed")
+
+    with pytest.raises((ValueError, RuntimeError), match="0 launched" if failure == "done" else "launch failed"):
+        call_passes(descriptor, lambda: call_passes(descriptor, run))
+    ext.intra()
+    assert stream[-1] == ("launch", "intra_kernel", -1)
+    with pytest.raises(RuntimeError, match="no stamp rows bound"):
+        ext.carry()
+    probe.ask("bind 1000000")
+    call_passes(descriptor, ext.readout)
+    assert stream[-2:] == [("copy", "readout_kernel", 0), ("launch", "readout_kernel", 0)]
 
 
 def test_a_call_at_the_stamp_level_none_runs_once(monkeypatch):
@@ -180,7 +234,9 @@ def test_a_call_at_the_stamp_level_none_runs_once(monkeypatch):
 
     monkeypatch.setattr("fsla.ops._ext.extension", refused)
     unstamped = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
-    assert len(list(_ext.call_passes(unstamped))) == 1
+    calls = []
+    _ext.call_passes(unstamped, lambda: calls.append(1))
+    assert calls == [1]
 
 
 def test_a_held_call_refuses_what_would_move_or_drop_its_rows(probe):
@@ -192,19 +248,19 @@ def test_a_held_call_refuses_what_would_move_or_drop_its_rows(probe):
     probe.ask("site carry_kernel 128 4 8 1")
     with pytest.raises(RuntimeError, match="unit twice"):
         probe.ask("site carry_kernel 128 4 8 1")
-    probe.ask("site intra_kernel 64 4 8 2")
+    probe.ask("site readout_kernel 64 4 8 2")
     probe.ask("play")
     with pytest.raises(RuntimeError, match="not one call's"):
-        probe.ask("site intra_kernel 64 4 8 2")
+        probe.ask("site readout_kernel 64 4 8 2")
     probe.ask("bind 1000000")
     probe.ask("hold")
     probe.ask("site carry_kernel 128 4 8 1")
-    probe.ask("site intra_kernel 64 4 8 2")
+    probe.ask("site readout_kernel 64 4 8 2")
     probe.ask("play")
     assert probe.ask("site carry_kernel 128 4 8 1") == "site 0 1 0"
     with pytest.raises(RuntimeError, match="1 launched"):
         probe.ask("done")
-    probe.ask("site intra_kernel 64 4 8 2")
+    probe.ask("site readout_kernel 64 4 8 2")
     with pytest.raises(RuntimeError, match="past the 2 launches"):
-        probe.ask("site intra_kernel 64 4 8 2")
+        probe.ask("site readout_kernel 64 4 8 2")
     probe.ask("done")

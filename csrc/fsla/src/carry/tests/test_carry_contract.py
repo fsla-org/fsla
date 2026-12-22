@@ -144,3 +144,33 @@ def test_a_value_width_off_the_piece_is_refused_by_name():
     routes, values, masks, density = _bundle((16, 16), 64)
     with pytest.raises((RuntimeError, ValueError), match=r"d_v=39|d_v\D+39"):
         _launch(routes, values[..., :39].contiguous(), masks, density)
+
+
+def test_stamped_fold_owns_its_rows_until_reset():
+    """Reject overlapping binds and stream changes. A failed pass leaves ordinary launches live."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops._ext import extension
+    from fsla.ops.carry import fold
+
+    bundle = _bundle((16, 16), 64)
+    descriptor = descriptor_of(PrefillContext(*bundle, stamp=1), serving="carry")
+    ops = extension()
+    rows = torch.zeros((1 << 20, 2), dtype=torch.int32, device="cuda")
+    ops.fsla_trace_bind(rows)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(RuntimeError, match="another thread"):
+            pool.submit(ops.fsla_trace_bind, rows).result()
+        fold(*bundle, descriptor)
+        records = [line.split() for line in ops.fsla_trace_launches().splitlines()]
+        assert [record[0] for record in records] == ["carry_plan_kernel", "carry_kernel"]
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream), pytest.raises(RuntimeError, match="bound device and stream"):
+            fold(*bundle, descriptor)
+        assert not ops.fsla_trace_launches()
+        assert all(rows[int(record[1]), 0].item() for record in records)
+        _launch(*bundle)
+    finally:
+        ops.fsla_trace_reset()
