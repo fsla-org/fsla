@@ -301,9 +301,9 @@ Blake (2026-12-21), on the count of sweeps: "I don't have a strong preference on
 axis as long as quality is ok".
 
 Blake (2026-12-21), on a form of its own for a decode call: "The second form for decode is fine"; on register tensor
-steps for its projection, against plain multiply-adds: "Register tensor is fine"; on its ownership, its four projector
-and sixteen solver warps with a ring of row sums between them, the solve across lanes, its registers and the whole
-routing tile written by the CTA: "I think the cta design looks for 2 to 6"; on a decode call then leaving the tile's
+steps for its projection, against plain multiply-adds: "Register tensor is fine"; on its ownership, its projector
+warps and sixteen solver warps with the rows' sums handed between them, the solve across lanes, its registers and the
+whole routing tile written by the CTA: "I think the cta design looks for 2 to 6"; on a decode call then leaving the tile's
 other lines unwritten: "2 a is fine".
 
 Blake (2026-12-21), on the decode form's projection staged through shared memory by a supply role, as the form above
