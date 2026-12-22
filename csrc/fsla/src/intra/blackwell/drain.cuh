@@ -32,6 +32,8 @@ struct Drain {
   //: the thread's lane of tensor memory, which is its read token's place in the block
   unsigned lane;
   bool lead;
+  //: tensor memory's first column, read once: it is the launch's
+  std::uint32_t base;
 
   //: A read block's row of sums, where it goes and whether its token is one of the window's.
   struct Row {
@@ -80,7 +82,7 @@ struct Drain {
   using Batch = Slots<kBatch>;
 
   __device__ __forceinline__ ops::TensorAddress column(int index) const {
-    return own_column(edges.tensor_base, lane, static_cast<unsigned>(index));
+    return own_column(base, lane, static_cast<unsigned>(index));
   }
 
   //: A read token's place in its block and on the call's axis; past the window's tokens it reads a tile back.

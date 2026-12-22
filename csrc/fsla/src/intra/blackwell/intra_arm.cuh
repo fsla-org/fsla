@@ -55,27 +55,29 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   ops::async_fence();
   ops::rendezvous();
 
+  const auto base =
+      static_cast<std::uint32_t>(ops::warp_uniform(static_cast<int>(edges.tensor_base)));
   if (warp < kScaleWarps) {
     //: @region scale
     take_registers<kScaleRegisters>();
     //: each warpgroup forms its walk at its own register count: one formed at entry has no home in the least of them
     const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
-    Scale<S, Channels, Depth, Widest>{edges, args, walk, warp % kLaneQuarters, warp / kLaneQuarters,
-                                      lane,  first}
+    Scale<S, Channels, Depth, Widest>{
+        edges, args, walk, warp % kLaneQuarters, warp / kLaneQuarters, lane, first, base}
         .run();
   } else if (warp < kIssuer) {
     //: @region drain
     take_registers<kDrainRegisters<Channels>>();
     const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
     const int row = warp % kLaneQuarters * ops::kBallotLanes + lane;
-    Drain<S, Channels, Depth, Widest>{edges, args, walk, static_cast<unsigned>(row), first}.run();
+    Drain<S, Channels, Depth, Widest>{edges, args, walk, static_cast<unsigned>(row), first, base}
+        .run();
   } else {
     take_registers<kIssueRegisters<Channels>>();
     const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
     if (warp == kIssuer) {
       //: @region issue
-      Issue<S, Channels, Depth, Widest>{edges, args, ops::elect_issuer(), edges.tensor_base}.run(
-          walk);
+      Issue<S, Channels, Depth, Widest>{edges, args, ops::elect_issuer(), base}.run(walk);
     } else if (warp == kIssuer + 1) {
       //: @region supply
       Supply<S, Depth, Widest>{edges, args, walk, ops::elect_issuer()}.write();

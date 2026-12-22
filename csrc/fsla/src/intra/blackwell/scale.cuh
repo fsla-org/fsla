@@ -25,12 +25,14 @@ struct Scale {
   const Walk& walk;
   int quarter, half, lane;
   bool lead;
+  //: tensor memory's first column, read once: it is the launch's
+  std::uint32_t base;
 
   //: A score tile's words for this warp's half of the write tile, issued and not yet waited on.
   __device__ __forceinline__ ops::TensorWords32 scores(unsigned tile) const {
     const unsigned column = S::layout().score(tile) + half * kHalf;
     return ops::read_tensor_words(
-        own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column));
+        own_column(base, static_cast<unsigned>(quarter * ops::kBallotLanes), column));
   }
 
   //: A pair of levels' commit: after it the two tiles' loads are issued together.
@@ -110,14 +112,16 @@ struct Scale {
       //: a read token past the window's tokens takes its tile's row a tile back: loaded, never reduced
       const int token = at.read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
       const int row = walk.token + (token < walk.held ? token : token - Layout::kWriteTile);
+      const float* read = args.read_factor + ((plane + at.term) * args.tokens + row);
       float sum[kHalf];
 #pragma unroll 1
       for (int n = 0; n < at.in_hand; ++n) {
         //: issued ahead of the term's commits, used after its last level
-        const float factor =
-            args.read_factor[(plane + at.term + n) * args.tokens + row] * args.unit;
+        const float prepared = *read;
+        read += args.tokens;
         float weight[kHalf];
         term(weight, pair);
+        const float factor = prepared * args.unit;
         if (n == 0) {
 #pragma unroll
           for (int i = 0; i < kHalf; ++i) sum[i] = weight[i] * factor;
@@ -159,8 +163,7 @@ struct Scale {
       Turn{at.index / kWeightSets}.acquire(released(edges, set));
       ops::after_tensor_handoff();
       ops::write_tensor_words(
-          own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column),
-          packed);
+          own_column(base, static_cast<unsigned>(quarter * ops::kBallotLanes), column), packed);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
       arrive(ready(edges, set), lead);
