@@ -199,7 +199,7 @@ kernel_sanitize(
     tests = [
         "csrc/fsla/src/intra/tests/test_intra_contract.py::test_the_intra_adds_into_the_planes_it_is_given",
     ],
-    #: the three tools over the three cells ran 19.2 s on the card: the next timeout at or above three times that
+    #: the three tools over the four cells ran 23.2 s on the card: the next timeout at or above three times that
     timeout = "moderate",
     #: synccheck's default tracking overflows: a CTA holds two barriers a hand-off, 68, and the call's grid is 16 CTAs
     tool_options = {"synccheck": [
