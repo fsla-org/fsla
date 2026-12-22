@@ -28,7 +28,7 @@ from fsla.ops.window import window_of
 #: THE KERNEL'S SHAPE LAW (docs/specs/kernels/intra.md#contract): the levels, a level's widths, the value width's granule
 #: (its edges' 8-channel piece; its tile the stored width, the state's 32-channel group) and its most.
 #: an arm's key, in the order of its row (csrc/fsla/src/intra/blackwell/arms.bzl)
-ARM_FIELDS = ("channels", "depth", "gram_steps", "window", "stamp")
+ARM_FIELDS = ("channels", "depth", "widest", "window", "stamp")
 MAX_LEVELS = 4
 MIN_LEVEL_WIDTH = 16
 MAX_LEVEL_WIDTH = 256

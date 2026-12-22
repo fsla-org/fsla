@@ -67,6 +67,7 @@ struct Exchange {
 };
 
 //: Every exchange of the CTA: the write ring's stages from index zero, two a tile pair, then the values ring's.
+//: `kWidened` are the write stages again, full once their rows are widened, in the arms that widen.
 struct Handoffs {
   static constexpr int kValues = 2 * Layout::kMaxDepth;
   static constexpr int kScore = kValues + Layout::kMaxDepth;
@@ -75,15 +76,15 @@ struct Handoffs {
   static constexpr int kSwap = kWeights + Layout::kWeightSets;
   static constexpr int kSlices = kSwap + Layout::kSwapSlots;
   static constexpr int kAccumulator = kSlices + 1;
-  static constexpr int kCount = kAccumulator + 1;
+  static constexpr int kWidened = kAccumulator + 1;
+  static constexpr int kCount = kWidened + 2 * Layout::kMaxDepth;
 
   Exchange edge[kCount];
   std::uint32_t tensor_base;
 
   //: The arrivals that complete an exchange's two barriers: a commit, a copy lane or a tick is one, a role one a warp.
-  //: A tile pair's values land behind its first write stage's barrier, beside that stage's coefficients.
+  //: A tile pair's values land behind its first write stage's barrier, found by a mask, beside its coefficients.
   __host__ __device__ static constexpr int ready_arrivals(int index, int pair_stages) {
-    //: a tile pair has one write stage or two, so its first is found by a mask
     if (index < kValues) return (index & (pair_stages - 1)) == 0 ? 2 : 1;
     if (index >= kWeights && index < kSwap) return kScaleWarps;
     return index >= kSwap && index < kAccumulator ? kDrainWarps : 1;

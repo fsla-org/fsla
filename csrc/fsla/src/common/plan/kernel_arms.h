@@ -89,7 +89,7 @@ struct ArmFamily<family::Carry> : CarryMatcher {};
 template <>
 struct ArmFamily<family::CarryPlan> : CarryMatcher {};
 
-//: THE INTRA: its arm is the stored value width, the depth and the widest level's steps at the prefill's window
+//: THE INTRA: its arm is the stored value width, the depth and the widest level's digits at the prefill's window
 template <>
 struct ArmFamily<family::Intra> {
   using Arm = IntraArm;
@@ -97,12 +97,12 @@ struct ArmFamily<family::Intra> {
   using Facts = prefill::Facts;
   using Read = prefill::Reader;
 
-  static constexpr std::array<const char*, 5> fields = {"channels", "depth", "gram_steps", "window",
+  static constexpr std::array<const char*, 5> fields = {"channels", "depth", "widest", "window",
                                                         "stamp"};
   static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_arms.h";
 
   static constexpr std::array<int, 5> key(const Arm& a) {
-    return {a.channels, a.depth, a.gram_steps, a.window, a.stamp};
+    return {a.channels, a.depth, a.widest, a.window, a.stamp};
   }
 
   static constexpr Reach reach(const Facts& d) { return intra_reach(d); }
@@ -125,8 +125,7 @@ struct ArmFamily<family::Intra> {
       depth += bits.lo > 0;
       digits = std::max(digits, bits.lo > 0 ? 1 << bits.lo : 0);
     }
-    const int gram_steps = (digits + IntraLayout::kSliceDigits - 1) / IntraLayout::kSliceDigits;
-    return arm(d) == IntraArm{channels, depth, gram_steps, prefill_window(d) ? kIntraWindow : 0, 0};
+    return arm(d) == IntraArm{channels, depth, digits, prefill_window(d) ? kIntraWindow : 0, 0};
   }
 };
 

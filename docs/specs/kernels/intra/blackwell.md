@@ -1,6 +1,6 @@
 ---
 id: kernels/intra/blackwell
-spec: One Blackwell CTA owns two read blocks of a window, scores each tile pair's levels with integer tcgen05 Grams, merges them in registers and contracts the summed weights against the values with tcgen05.
+spec: One Blackwell CTA owns two read blocks of a window, scores each tile pair's levels with exact tcgen05 Grams, merges them in registers and contracts the summed weights against the values with tcgen05.
 applies-to:
   - "fsla/ops/intra.py"
   - "csrc/fsla/src/intra/blackwell/**"
@@ -26,11 +26,11 @@ through their reductions into the planes.
 
 | CTA warps | Owned work | Why warps of its own |
 | --- | --- | --- |
-| 0–7 | Eight scale warps, two a lane quarter, turn a group's integer scores into the tile pair's BF16 weights. | A hardware constraint: a warp reaches only its own lane quarter of tensor memory, and a level's scores for a write tile exceed one thread's registers. |
+| 0–7 | Eight scale warps, two a lane quarter, turn a group's scores into the tile pair's BF16 weights. | A hardware constraint: a warp reaches only its own lane quarter of tensor memory, and a level's scores for a write tile exceed one thread's registers. |
 | 8–11 | Four drain warps, one a lane quarter, bring the read slices into tensor memory, and load a finished read block's sums out of it and reduce them into the planes. | An independent chain: loads from global memory and reductions the L2 serves, once a read block. And the compiler's: the scale warps' loop is at its registers. |
 | 12 | One issuing lane orders every tensor step of the CTA and commits each group. | A hardware constraint: one thread issues the tensor steps, back to back only where its warp issues nothing else. |
 | 13–14 | Two supply lanes copy into shared memory each write tile's coefficients, a lane, and its values with its write factors, a lane. | An independent chain each: a stage's release follows no other role's waits. |
-| 15 | No role. | |
+| 15 | In a call whose every level has 16 digits, one widening warp turns each write stage's bytes into BF16 in place. In any other call, no role. | An independent chain: it waits on copies that land when the memory serves them, a wait that would hold the issuer's Grams. |
 
 ### The nest
 
@@ -46,13 +46,16 @@ tile pair the group's terms, and within a term the levels two at a time.
    those that fit stay and the rest pass through two swap slots, each brought again for every tile pair ahead of the
    steps that read it: one slot is stepped while the other is filled. Each write tile's
    coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
-   two 64-channel slices. Nothing is widened or transposed.
+   two 64-channel slices. Nothing is transposed. In a call whose every level has 16 digits
+   both sides' digits are widened to BF16 on their way, exactly: the read side by the drain warps as they store it, the write side in
+   its stage by the widening warp. In any other call nothing is widened.
 2. **Score.** For a term and a pair of levels the issuer issues both levels' Grams, each level into its own score tile,
    and commits the pair's steps as one group; where a term's depth is odd its last level is a group alone.
    A level's steps all accumulate into its tile. Different levels never share a tile: a pair's weight is the product of
    its levels' scores.
 3. **Merge.** The scale warps load a pair's two score tiles into registers as soon as the pair's commit lands, which
-   frees both tiles for the next pair. They convert each level's score to FP32, which is exact, and multiply the pair's two. At
+   frees both tiles for the next pair. An integer score converts to FP32, which is exact; a BF16 step's score is
+   FP32 already, and exact. They multiply the pair's two. At
    depth three or four the two pairs' products multiply in FP32, the first carried in registers. They then
    multiply by the write token's prepared factor and the read token's prepared product for the term, and clear every entry
    whose write token is later than its read token.
@@ -77,11 +80,14 @@ Both steps are single-CTA with M = 128, one lane a read token.
 
 | Step | Operands | N | K | A | B | Destination |
 | --- | --- | --- | --- | --- | --- | --- |
-| Gram | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
+| Gram, a call with a level wider than 16 digits | u8, exact s32 sums | 64 write tokens | 32 digits a step, a level one to eight steps | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
+| Gram, a call whose every level has 16 digits | BF16, exact FP32 sums | 64 write tokens | 16 digits, a level's one step | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
 | Value | BF16, FP32 sums | The arm's stored width plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones behind them in shared memory | The read block's accumulator |
 
-The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored. A 16-digit
-level's one step takes zeros as its second K half. The first of the value step's eight mass columns is live. One lane is elected
+The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored, or, widened, its first
+eight digits in their own place and its last eight a block on. Beside a wider level a 16-digit level's one step takes zeros as
+its second K half. A widened digit is its byte times a power of two, which the launch puts back into the digits' unit.
+The first of the value step's eight mass columns is live. One lane is elected
 for the call and issues every step. A commit group is one pair of levels' steps of one term, or one tile pair's value steps.
 
 ### Hand-offs
@@ -89,6 +95,7 @@ for the call and issues every step. A commit group is one pair of levels' steps 
 - Supply to issuer: a write stage of a tile's coefficients and its values, both behind the barrier of the tile pair's
   first write stage, which completes when both copies have landed. A write
   stage is reusable after the commit of the last group that reads it.
+- Where the widening warp runs, supply hands the write stage to it, and it to the issuer once the stage's rows are widened.
 - Issuer to drain warps: the commit of the last Gram that reads a slice, which frees its columns. Drain warps to
   issuer: the slices stored.
 - Issuer to scale warps: a pair of levels' commit. The scale warps release both score tiles once they hold the pair's
@@ -137,8 +144,8 @@ and G are run time, and the zeroed block closes it: a step states its second K h
    value group a tile pair; a slice that does not stay costs its bytes a tile pair.
 2. Of the splits into groups, the launch function takes the one that moves the fewest bytes a tile pair.
 3. A write stage holds every level the terms in hand read of the tile, so the tile is copied once for them: a pair of
-   levels with one term in hand, which takes its pairs in turn, and all the levels with several. The rings hold the most
-   tile pairs that fit, and at least two.
+   levels with one term in hand, which takes its pairs in turn, and all the levels with several. A widened
+   stage takes twice its levels' bytes. The rings hold the most tile pairs that fit, and at least two.
 
 Every call of the contract fits, and its cost grows a slice or a group at a time. No path depends on a density or a mask.
 
@@ -149,7 +156,7 @@ Every call of the contract fits, and its cost grows a slice or a group at a time
   sums at K = 16; commit groups arriving on barriers.
 - Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
 - Four-wide FP32 reductions from registers into global memory.
-- A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding.
+- A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding; a packed BF16 multiply.
 - Per-warpgroup register reallocation, transaction barriers, a warp's sleep of a stated time and programmatic dependent
   launch.
 
@@ -210,6 +217,9 @@ time: "6 ok".
 Blake (2026-12-21), on the depth and the widest level's step count as compiled axes, an arm each: "why can't we just
 template on these things so the compile is parralel"; "Yes I approve but we should still ensure we only template what
 matters".
+
+Blake (2026-12-21), on scoring 16-digit levels in BF16, the read side widened by the drain warps as they store it and the
+write side by the warp that had no role: "Ok to try g".
 
 Blake (2026-12-17), on the read product folded into the weight, the zeroed block, the one issuing lane, the scores loaded to
 registers at once, and the terms' weights summed before the rounding: "458 ok".

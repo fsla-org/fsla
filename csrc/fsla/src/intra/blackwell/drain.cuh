@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/atoms/copy.cuh"
+#include "common/atoms/math.cuh"
 #include "common/atoms/reduce.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/static_for.cuh"
@@ -14,7 +15,7 @@
 namespace fsla::intra::blackwell {
 
 //: A warp holds its lane quarter's 32 read tokens: a lane brings its token's digits and reduces its token's row.
-template <class S, int Channels, int Depth>
+template <class S, int Channels, int Depth, int Widest>
 struct Drain {
   static constexpr int kGroups = Channels / 4;
   //: FIXED by the contract: the value width is whole 8-channel pieces, two reductions each
@@ -116,7 +117,7 @@ struct Drain {
     at.width = all.width(at.level);
   }
 
-  //: A slice's two digit blocks of the lane's token, a 16-digit level's second half zero.
+  //: A slice's two digit blocks of the lane's token; a 16-digit level has the first alone.
   __device__ __forceinline__ void lines(Slot& slot, const Cursor& at, const Levels& all,
                                         unsigned plane, int line) const {
     const bool wide = at.width > Layout::kBlockDigits;
@@ -127,8 +128,9 @@ struct Drain {
     const std::uint8_t* const first = all.rows(at.level) + std::uint64_t{block} * S::kBlock
                                       + line % Layout::kWriteTile * S::kLineBytes;
     const uint4 low = ops::load_vec16(first);
-    const uint4 high = ops::load_vec16(wide ? first + S::kBlock : first);
-    //: the second block's words are cleared at the store: a batch's loads are issued with no use between them
+    const uint4 high =
+        Widest > Layout::kBlockDigits ? ops::load_vec16(wide ? first + S::kBlock : first) : uint4{};
+    //: the block's bytes are made digits at the store: a batch's loads are issued with no use between them
     slot.wide = wide;
     slot.w0 = low.x, slot.w1 = low.y, slot.w2 = low.z, slot.w3 = low.w;
     slot.w4 = high.x, slot.w5 = high.y, slot.w6 = high.z, slot.w7 = high.w;
@@ -205,6 +207,19 @@ struct Drain {
     arrive(ready(edges, Handoffs::kSlices), lead);
   }
 
+  //: A slice's 32 bytes a lane of tensor memory: its two digit blocks, a 16-digit level's second zero, or, in an arm
+  //: whose every level has 16 digits, its one block widened to BF16.
+  __device__ __forceinline__ static ops::TensorWords8 digits(const Slot& in) {
+    if constexpr (Widest == Layout::kBlockDigits) {
+      const uint2 a = ops::scaled_byte_pairs(in.w0), b = ops::scaled_byte_pairs(in.w1);
+      const uint2 c = ops::scaled_byte_pairs(in.w2), d = ops::scaled_byte_pairs(in.w3);
+      return {{a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y}};
+    } else {
+      return {{in.w0, in.w1, in.w2, in.w3, in.wide ? in.w4 : 0u, in.wide ? in.w5 : 0u,
+               in.wide ? in.w6 : 0u, in.wide ? in.w7 : 0u}};
+    }
+  }
+
   //: Where a loaded slice goes. Force-inlined at every store: a call would pass the slot through memory.
   struct Place {
     const Drain& drain;
@@ -213,9 +228,7 @@ struct Drain {
     unsigned& swap;
 
     __device__ __forceinline__ void operator()(const Slot& in) const {
-      const ops::TensorWords8 words{{in.w0, in.w1, in.w2, in.w3, in.wide ? in.w4 : 0u,
-                                     in.wide ? in.w5 : 0u, in.wide ? in.w6 : 0u,
-                                     in.wide ? in.w7 : 0u}};
+      const ops::TensorWords8 words = digits(in);
       if (in.slice < resident) {
         ops::write_tensor_words(drain.column(Layout{Channels}.slice(in.slice)), words);
         return;

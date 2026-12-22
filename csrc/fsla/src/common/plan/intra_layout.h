@@ -71,6 +71,11 @@ struct IntraLayout {
   static constexpr int kMaxWidth = 256;
   static constexpr int kMaxSteps = kMaxWidth / kSliceDigits;
 
+  //: A call whose every level has 16 digits has its write rows widened to BF16 in their stage: this many times the bytes.
+  FSLA_INTRA_LAYOUT_FN static constexpr int widened(int widest) {
+    return widest > kBlockDigits ? 1 : 2;
+  }
+
   FSLA_INTRA_LAYOUT_FN constexpr int score(int tile) const { return tile * kWriteTile; }
 
   FSLA_INTRA_LAYOUT_FN constexpr int weights(int set) const {
@@ -109,10 +114,11 @@ struct IntraLayout {
   //: The split into groups that moves the fewest bytes a tile pair, the larger group on a tie.
   FSLA_INTRA_LAYOUT_FN constexpr IntraFit fit(const int* widths, int levels, int terms,
                                               RingBytes ring) const {
-    int digits = 0, slices = 0, widest = 0;
+    int digits = 0, slices = 0, widest = 0, level = 0;
     for (int l = 0; l < levels; ++l) {
       digits += widths[l];
       slices += (widths[l] + kSliceDigits - 1) / kSliceDigits;
+      level = widths[l] > level ? widths[l] : level;
       const int pair = widths[l] + (l % 2 ? widths[l - 1] : 0);
       widest = pair > widest ? pair : widest;
     }
@@ -131,7 +137,7 @@ struct IntraLayout {
     }
     const bool alone = out.in_hand == 1;
     out.pair_stages = alone ? (levels + 1) / 2 : 1;
-    out.stage_bytes = kWriteTile * (alone ? widest : digits);
+    out.stage_bytes = widened(level) * kWriteTile * (alone ? widest : digits);
     const std::int64_t held = ring.value / (out.pair_stages * out.stage_bytes + values_stage());
     out.depth = static_cast<int>(held < kMaxDepth ? held : kMaxDepth);
     return out;
@@ -148,7 +154,7 @@ struct Call {
 inline constexpr Call kCalls[] = {
     {64, 2, 1, {256, 256}, {16, 1, 1, 0, 32768, 1, 4}},
     {64, 2, 4, {256, 256}, {16, 2, 2, 3, 32768, 1, 4}},
-    {64, 4, 1, {16, 16, 16, 16}, {4, 1, 1, 0, 2048, 2, 8}},
+    {64, 4, 1, {16, 16, 16, 16}, {4, 1, 1, 0, 4096, 2, 8}},
     {128, 4, 1, {256, 256, 256, 256}, {32, 1, 1, 11, 32768, 2, 2}},
     {64, 3, 1, {16, 128, 32}, {6, 1, 1, 0, 9216, 2, 6}},
     {64, 1, 31, {64}, {2, 15, 3, 0, 4096, 1, 8}},

@@ -218,6 +218,16 @@ __device__ __forceinline__ uint2 byte_pairs(unsigned word) {
   return {prmt(0u, word, 0x0504), prmt(0u, word, 0x0706)};
 }
 
+//: FIXED by the bf16 encoding: a byte in a half's low bits is 2^-133 times itself, and one multiply by 2^127, the
+//: largest power it holds, leaves each of a word's four bytes exactly 2^-6 times itself
+inline constexpr int kByteScaleBits = 6;
+
+__device__ __forceinline__ uint2 scaled_byte_pairs(uint32_t word) {
+  constexpr uint32_t kUp = 0x7F007F00u;
+  const uint2 raw = byte_pairs(word);
+  return {mul_bf16x2(raw.x, kUp), mul_bf16x2(raw.y, kUp)};
+}
+
 //: THE STATE'S LO HALVES, PACKED. The top 16 bits of an fp32 ARE its bf16 -- see docs/guides/atoms.md
 __device__ __forceinline__ uint32_t pack_lo(float a, float b) {
   return (__float_as_uint(a) & 0xFFFFu) | (__float_as_uint(b) << 16);

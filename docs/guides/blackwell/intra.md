@@ -17,6 +17,7 @@ kernel as launch arguments. The kernel's layout and the launch read the same fun
 | Slices through the swap slots | None where a group's slices fit the room, otherwise what it needs past the room less two |
 | Bytes a tile pair, for a group size | Groups × (the write tile's coefficients + its values and factors + 4,096 a swapped slice) |
 | A write stage | 64 bytes a digit of the levels it holds: every level with several terms in hand, a pair of levels with one |
+| A widened write stage | Twice that, in a call whose every level has 16 digits |
 | Ring depth | The most tile pairs whose write stages and values stages fit shared memory, up to the eight the barriers are declared for |
 
 A group runs every write tile of the read block before the next group starts. With one term in hand a tile pair takes one
@@ -33,7 +34,7 @@ lane quarter: its addresses carry the quarter's first lane, 32 times the warp's 
 | Score tile 0, 1 | 0, 64 | 64 each | Column c is the level's exact sum against write token c |
 | Weight set 0, 1 | 128, 160 | 32 each | Eight columns a value step: 16 write tokens as BF16 pairs |
 | Accumulator | 192 | Stored width + 8 | A channel a column, then the mass and seven unused columns |
-| Read slices | 200 + stored width | 8 each | The lane's 32 digits of one level of one term, in order |
+| Read slices | 200 + stored width | 8 each | The lane's 32 digits of one level of one term, in order, or a 16-digit level's 16 as BF16 where the call widens |
 
 The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128. Where a group passes slices through the swap
 slots, the slots are the last two slices' columns.
@@ -46,7 +47,9 @@ slots, the slots are the last two slices' columns.
 | Stages | The two rings: a tile pair's write stages and its values stage, the ring depth of each; then, at the tile's end, one 16-digit block of zeros | By the supply lanes' copies; the ones and the zeros at entry |
 
 The stages tile is the one run-time tile. A write stage holds a write tile's levels as the bundle stores them: 16-digit
-blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart, and
+blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart. In a
+call whose every level has 16 digits a level's stage holds two such blocks and its copy fills the first: the widening warp
+makes them its two halves, eight BF16 digits a line. Beside a wider level
 a 16-digit level's step takes the zeroed block as its second half, which is why it lies past every write stage. A values stage holds the write tile's 64 token lines of
 each 64-channel slice, 128 bytes a line under the 128-byte swizzle, then 64 lines of BF16 ones, then its 64 write factors.
 A value step reads its columns in blocks of 64, each one slice's distance past the last, so at stored widths 64 and 128
@@ -63,10 +66,11 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | --- | --- | --- | --- | --- |
 | A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
 | A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The tile pair's first write stage full, on its bytes and these copies' |
+| A write stage's rows widened | The widening warp, warp 15 | The stage full | A token line's load behind the line before it | The stage widened |
 | A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores; a group's first batch, and the later read block's, is loaded at the last tile pair of the group before and held in registers across the tick | The slices stored |
 | A swapped slice | Drain warps | Its slot's release | Its loads issued once its slot is released, beside the pair's Grams on the resident slices; one slot filled while the other is stepped | The slot stored |
-| A level's Gram steps | Issuer | Its write stage full, the score tiles released before its pair's first step, its slices stored | A tile pair ahead of the value group | After its pair's last step, the pair's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
-| A pair of levels' score loads | Scale warps | The pair's commit | Both in flight together, then converted and multiplied while the next pair's steps run | Both score tiles' release, once the loads have landed |
+| A level's Gram steps | Issuer | Its write stage full or, where the call widens, widened, the score tiles released before its pair's first step, its slices stored | A tile pair ahead of the value group | After its pair's last step, the pair's commit; after a stage's last level, the stage's release; after a slot's or a group's last step, its release |
+| A pair of levels' score loads | Scale warps | The pair's commit | Both in flight together, then converted, where they are integers, and multiplied while the next pair's steps run | Both score tiles' release, once the loads have landed |
 | Merge, sum and round | Scale warps | Nothing more: the values landed before the tile pair's first Gram was issued | None: register arithmetic | Nothing |
 | The weights' store | Scale warps | The weight set's release | None | The weights stored |
 | A tile pair's value steps | Issuer | The weights stored; a read block's first group also the accumulator's release | None | The commit releases the weight set and the values stage; a read block's last also hands over the accumulator |
@@ -81,15 +85,16 @@ precede the last value steps of the one before. A level's first step overwrites 
 read block's first value step overwrites the accumulator. A pair's first level takes the first score tile and its second
 the other, the pair one commit group, and tile pairs alternate between the two weight sets.
 
-The kernel is compiled for the call's depth and for the step count of its widest level (1, 2, 4 or 8), an arm each, so no
-role tests the depth and a level issues that many step instructions and no more, the ones past its own switched off by a
-test of their own. Whether a term has a slice past the resident ones is a test a term, which picks the plain body or the
+The kernel is compiled for the call's depth and for the digits of its widest level (16 to 256), an arm each, so no role
+tests the depth and a level issues that level's step instructions and no more, the ones past its own switched off by a
+test of their own. At 16 the arm steps BF16, one step a level with no test, and holds no conversion; at any other width it
+steps u8. No role tests the format. Whether a term has a slice past the resident ones is a test a term, which picks the plain body or the
 one that takes the swap slots; inside a body no level tests it.
 
 What a level's Grams take of the call is formed once: the launch gives its steps, the slices of its term before it, its
 rows' lines on from its write stage's first line and whether it is a 16-digit level (`LevelPlan`), and at its entry the
 issuer turns them into the low word of the level's matrix descriptor in the ring's first stage and what a line on adds to
-it. That is one for a level whose second K half is its own next block. For a 16-digit level the second half is the zeroed
+it. That is one for a level whose second K half is its own next block. For a 16-digit level beside a wider one the second half is the zeroed
 block, whose distance shrinks as the rows move on, so a line on also takes one off the distance field. For a tile pair a
 level's descriptor is then one multiply-add.
 
@@ -102,6 +107,15 @@ multiply while the next pair's steps run. The first two levels multiply into the
 multiplies the first. After a term's last level the weight times the read factor is added into the terms' sum. After the
 last term in hand: load the 32 write factors from the values stage, multiply, clear the entries past the diagonal on the
 read block's own two write tiles alone, round to BF16 pairs, wait for the weight set's release, store and arrive.
+
+### The widening warp
+
+Warp 15 takes the write stages in the supply lane's order, one flat loop over the call's stages. A thread owns two token
+lines of a level. A line's 16 bytes become eight BF16 digits in the line's own place and eight a digit block on, where no byte
+landed, so no lane writes what another has yet to read and the warp needs no sync between its loads and its stores. A pair of
+bytes becomes a pair of BF16 digits in one permute and one packed multiply by 2^127: a byte in a half's low bits is 2^-133
+times itself, so the digit is its byte times 2^-6, exactly. The drain warps widen the read side the same way as they store it.
+The launch multiplies the digits' unit by 2^12 a level.
 
 ### A drain warp's order
 
@@ -148,7 +162,8 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 
 | Barrier | Completes on | Waited on by |
 | --- | --- | --- |
-| A write stage full, one a stage of the ring: its depth times the stages a tile pair takes | The lane's arrival and its copies' bytes; a tile pair's first write stage also the values lane's arrival and its copies' bytes | The issuer, before the stage's first Gram |
+| A write stage full, one a stage of the ring: its depth times the stages a tile pair takes | The lane's arrival and its copies' bytes; a tile pair's first write stage also the values lane's arrival and its copies' bytes | The issuer, before the stage's first Gram, or the widening warp |
+| A write stage widened, one a stage of the ring, where the call widens | The widening warp's arrival after its stores are fenced | The issuer, in place of the stage full |
 | A write stage released | The commit after the last Gram step that reads it | Supply lane, warp 13 |
 | A values stage released | The value group's commit | Supply lane, warp 14 |
 | The score tiles ready | A pair of levels' commit | The eight scale warps |
@@ -161,7 +176,7 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 | The accumulator handed over | The commit after a read block's last value step | The drain warps |
 | The accumulator released | Four arrivals, a drain warp each after its loads have landed | The issuer, before the next read block's first value step |
 
-A tile pair's commits are one a level a term in hand, one a write stage and two a value group; a slot adds one a tile pair,
+A tile pair's commits are one a pair of levels a term in hand, one a write stage and two a value group; a slot adds one a tile pair,
 a group one and a read block one.
 
 ## Registers
@@ -176,12 +191,15 @@ The [spec](../../specs/kernels/intra/blackwell.md#registers) fixes each warpgrou
 | Drain | Draining | The mass's eight words, reduced before the row is loaded; then the row, the stored width |
 | Issuer | Every phase | The step's two descriptors and addresses; its facts of the call packed |
 | Supply | Every phase | A copy's source and destination |
+| Widening | Every phase | A line loading, a line's four words and their eight as BF16 pairs |
 
 The write factors are read from shared memory where they are multiplied, four at a time, and are not held.
 
-Three things the compiled arms showed. A value defined on only some paths leaves the registers for local memory, so an
+Four things the compiled arms showed. A value defined on only some paths leaves the registers for local memory, so an
 empty slot of a batch is zeroed. A held row and the slice code together do not fit a drain thread, so they are never
-live together. The drain's count is the least at which no arm keeps a stack frame.
+live together. The drain's count is the least at which no arm keeps a stack frame. The fourth: a value formed at entry and used
+in every role has one home for the whole kernel, which the last warpgroup's 32 registers at stored width 128 do not hold, so
+each warpgroup forms the walk itself after it takes its registers.
 
 ## Components
 
@@ -192,7 +210,8 @@ Each component's line is stated here before its code: who executes it, how often
 | Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
 | Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | At a pair's first level one wait for the score tiles' release, then the arm's step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit after a pair's last level |
 | Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
-| Scale, a level | Eight warps, once a level a term a tile pair | One wait, one fence, one load of 32 words, one wait for it, one arrival; 32 conversions and, past a pair's first level, 32 multiplies |
+| Widening | Warp 15, once a write stage where the call widens | One wait for the stage full; two 16-byte loads, 16 permutes, 16 packed multiplies and four 16-byte stores a level; a fence, an arrival |
+| Scale, a pair of levels | Eight warps, once a pair of levels a term a tile pair | One wait, one fence, two loads of 32 words, one wait for them, one arrival; 32 multiplies and, in an arm that steps u8, 64 conversions |
 | Scale, a tile pair | Eight warps, once a tile pair a group | A global load a term; 32 multiply-adds a term; eight 16-byte shared loads of the write factors and 32 multiplies; 32 selects on the two diagonal tile pairs; 16 packs; one store of 16 words, its wait, a fence, an arrival |
 | Drain, slices | Four warps, once a group, and once a tile pair for swapped slices | Two 16-byte global loads and one store of eight words a slice a thread |
 | Drain, a read block | Four warps, once a read block | One load of eight words and a reduction for the mass; a load of 32 words a 32 channels; one four-wide reduction a four channels of the value width |

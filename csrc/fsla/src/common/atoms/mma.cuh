@@ -33,6 +33,13 @@ struct TensorInstruction {
             | ((rows >> 4) << 24)};
   }
 
+  //: The same with B K-major: a row's digits lie side by side.
+  template <int N>
+  __host__ __device__ static constexpr TensorInstruction bf16_rows(unsigned rows) {
+    static_assert(N % 8 == 0);
+    return {(1u << 4) | (1u << 7) | (1u << 10) | ((N >> 3) << 17) | ((rows >> 4) << 24)};
+  }
+
   //: Unsigned bytes with signed 32-bit sums, B K-major.
   template <int N>
   __host__ __device__ static constexpr TensorInstruction u8(unsigned rows) {

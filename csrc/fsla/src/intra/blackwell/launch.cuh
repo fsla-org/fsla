@@ -37,7 +37,7 @@ struct Arguments {
   LevelPlan level[plan::IntraLayout::kMaxLevels];
 };
 
-template <int Channels, int Depth, int Steps, int Window, int Stamp>
+template <int Channels, int Depth, int Widest, int Window, int Stamp>
 cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cudaStream_t stream);
 
 }  // namespace fsla::intra::blackwell

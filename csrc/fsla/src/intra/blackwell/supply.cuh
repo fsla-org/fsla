@@ -9,7 +9,7 @@
 
 namespace fsla::intra::blackwell {
 
-template <class S, int Depth>
+template <class S, int Depth, int Widest>
 struct Supply {
   Handoffs& edges;
   const Arguments& args;
@@ -40,7 +40,7 @@ struct Supply {
           const unsigned level = args.widths[l] * Layout::kWriteTile;
           const std::uint64_t at_row = std::uint64_t{row + at.tile} * level;
           if (lead) ops::stage_bulk(to, args.write[l] + at_row, {level}, full);
-          to += level;
+          to += Layout::widened(Widest) * level;
         }
         ring.advance(fit.depth * fit.pair_stages);
       }

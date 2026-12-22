@@ -10,7 +10,7 @@ applies-to:
 ## What
 
 The causal term inside a window over the bundle: per tile pair each level's Gram accumulates exactly over its u8 digits
-(<a id="exact-grams"></a>integer u8 MMAs on Hopper and B200 at the full INT8 rate; the form chosen per card where the primitive is defined), the
+(<a id="exact-grams"></a>integer u8 MMAs at the full INT8 rate, or, in a call whose every level has 16 digits, BF16 MMAs over digits widened exactly; the form chosen per card where the primitive is defined), the
 levels multiply in fp32, and the value product follows in bf16 against fp32 sums. The `[W x W]` matrix is never
 materialized. It reads no state. Its ruled form:
 
@@ -39,7 +39,7 @@ every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-
 and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
 ([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include
 each term's read scale product once, before the shared addition. An ARM
-is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), the depth, the Gram steps of the widest level (1, 2, 4 or 8) and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
+is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), the depth, the digits of the widest level (16 to 256) and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,

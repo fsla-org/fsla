@@ -1,4 +1,4 @@
 {"python": "3.11"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/intra.md"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/window.md"}
-{"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "1cd10e204fe27c3a", "target": "docs/specs/precision/formats.md#cut-int8"}
+{"pinned_at": "132fa81fc862", "reviewed": true, "sha256": "de14231581ce9388", "target": "docs/specs/precision/formats.md#cut-int8"}

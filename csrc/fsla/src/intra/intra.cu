@@ -26,7 +26,7 @@ std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream) {
   arm_switch<IntraArmSet>(
-      {arm.channels, arm.depth, arm.gram_steps, arm.window, arm.stamp}, [&](auto key) {
+      {arm.channels, arm.depth, arm.widest, arm.window, arm.stamp}, [&](auto key) {
         using Row = decltype(key);
         const auto status =
             blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3],

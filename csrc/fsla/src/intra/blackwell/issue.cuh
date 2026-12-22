@@ -9,8 +9,10 @@
 
 namespace fsla::intra::blackwell {
 
-template <class S, int Channels, int Depth, int Steps>
+template <class S, int Channels, int Depth, int Widest>
 struct Issue {
+  //: whether the arm's levels all have 16 digits, stepped once in BF16; else every step is of 32 bytes a side
+  static constexpr bool kNarrow = Widest == Layout::kBlockDigits;
   Handoffs& edges;
   const Arguments& args;
   bool lead;
@@ -55,7 +57,9 @@ struct Issue {
 
   //: A step's write digits are a fixed number of lines on from the step before: one descriptor a level, then adds.
   static constexpr unsigned kStepLines = 2 * S::kBlock / S::kLineBytes;
-  static constexpr auto kGram = ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
+  static constexpr auto kGram =
+      kNarrow ? ops::TensorInstruction::bf16_rows<Layout::kWriteTile>(Layout::kReadBlock)
+              : ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
 
   //: A level's operands that no tile pair changes: its rows' descriptor word in the ring's first write stage and
   //: what a line on adds to it, its first slice's column in the term's and its steps.
@@ -64,21 +68,33 @@ struct Issue {
     int before, steps;
   };
 
-  //: A 16-digit level's second K half is the zeroed block, a distance forward that shrinks as the rows move on.
+  //: Among wider levels a 16-digit one's second K half is the zeroed block, a distance forward that shrinks as the
+  //: rows move on.
   __device__ __forceinline__ Rows rows(int level, unsigned ring) const {
     const LevelPlan plan = args.level[level];
+    const bool padded = !kNarrow && plan.narrow;
     const unsigned line = ring + plan.lines;
-    const unsigned leading = plan.narrow ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
-                                         : static_cast<unsigned>(S::kBlock / S::kLineBytes);
+    const unsigned leading = padded ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
+                                    : static_cast<unsigned>(S::kBlock / S::kLineBytes);
     const auto first =
         ops::MatrixDescriptor::mn<0>(line, leading, Layout::kLineBytes / S::kLineBytes);
-    return {static_cast<std::uint32_t>(first.value), plan.narrow ? 1u - (1u << 16) : 1u,
+    return {static_cast<std::uint32_t>(first.value), padded ? 1u - (1u << 16) : 1u,
             static_cast<int>(plan.before), static_cast<int>(plan.steps)};
   }
 
   __device__ __forceinline__ static ops::MatrixDescriptor at_word(std::uint32_t word) {
     constexpr auto kUpper = ops::MatrixDescriptor::mn<0>(0, 0, Layout::kLineBytes / S::kLineBytes);
     return {kUpper.value | word};
+  }
+
+  //: One Gram step, off where it is not `live`.
+  __device__ __forceinline__ void score(ops::TensorAddress scores, ops::TensorAddress slice,
+                                        std::uint32_t word, int step, bool live) const {
+    const auto write = at_word(word + step * kStepLines);
+    if constexpr (kNarrow)
+      ops::tensor_mma<0>(scores, slice, write, kGram, uint4{}, false, lead, live);
+    else
+      ops::tensor_gram(scores, slice, write, kGram, step > 0, lead, live);
   }
 
   //: A level's Gram steps into its score tile: the resident slices' as one block, a swapped slice's one at a time.
@@ -96,12 +112,11 @@ struct Issue {
 
     //: every level is the call's widest's block, a step past its own or its resident slices off by its own test:
     //: steps under one shared test, or a block chosen by a switch here, are branched around lane by lane
-    constexpr int kMost = Steps;
+    constexpr int kMost = level_steps(Widest);
 #pragma unroll
     for (int step = 0; step < kMost; ++step)
-      ops::tensor_gram(scores, slices + step * Layout::kSliceColumns,
-                       at_word(word + step * kStepLines), kGram, step > 0, lead,
-                       (Steps == 1 && !kSwaps) || step < held);
+      score(scores, slices + step * Layout::kSliceColumns, word, step,
+            (kMost == 1 && !kSwaps) || step < held);
 
     if constexpr (kSwaps) {
 #pragma unroll 1
@@ -111,8 +126,7 @@ struct Issue {
             Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
         Turn{swap >> 1}.wait(ready(edges, slot));
         ops::after_tensor_handoff();
-        ops::tensor_gram(scores, column(Layout{Channels}.slice(place)),
-                         at_word(word + step * kStepLines), kGram, step > 0, lead, true);
+        score(scores, column(Layout{Channels}.slice(place)), word, step, true);
         commit(released(edges, slot));
       }
     }
@@ -125,7 +139,8 @@ struct Issue {
   };
 
   __device__ __forceinline__ void open(const Count& at) const {
-    Turn{at.write.lap}.wait(ready(edges, at.write.index));
+    //: the stage's copies landed or, where the arm widens them, its rows widened
+    Turn{at.write.lap}.wait(ready(edges, (kNarrow ? Handoffs::kWidened : 0) + at.write.index));
   }
 
   __device__ __forceinline__ void close(Count& at) const {

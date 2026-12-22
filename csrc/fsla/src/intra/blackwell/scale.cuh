@@ -12,7 +12,7 @@
 namespace fsla::intra::blackwell {
 
 //: A warp holds its lane quarter's 32 read tokens against one half of the write tile's 64 tokens.
-template <class S, int Channels, int Depth>
+template <class S, int Channels, int Depth, int Widest>
 struct Scale {
   static constexpr int kHalf = Layout::kWriteTile / 2;
   static constexpr int kQuads = kHalf / 4;
@@ -45,40 +45,37 @@ struct Scale {
     ++pair;
   }
 
-  //: The pair's two levels multiply; at depth three and four the second pair's product multiplies the first's.
-  __device__ __forceinline__ void term(float (&weight)[kHalf], unsigned& pair) const {
-    float other[kHalf];
+  //: A score as a float, exact either way: the arm's integer sums convert, its BF16 steps' sums are floats.
+  __device__ __forceinline__ static float score(std::uint32_t word) {
+    if constexpr (Widest == Layout::kBlockDigits)
+      return __uint_as_float(word);
+    else
+      return static_cast<float>(static_cast<int>(word));
+  }
+
+  //: The product of a pair of levels' scores, or of a term's odd last alone.
+  template <int Level>
+  __device__ __forceinline__ void product(float (&out)[kHalf], unsigned& pair) const {
     taken(pair);
     const auto first = scores(0);
-    if constexpr (Depth > 1) {
+    if constexpr (Level + 1 < Depth) {
       const auto second = scores(1);
       given(pair);
 #pragma unroll
-      for (int i = 0; i < kHalf; ++i)
-        weight[i] = static_cast<float>(static_cast<int>(first.values[i]))
-                    * static_cast<float>(static_cast<int>(second.values[i]));
+      for (int i = 0; i < kHalf; ++i) out[i] = score(first.values[i]) * score(second.values[i]);
     } else {
       given(pair);
 #pragma unroll
-      for (int i = 0; i < kHalf; ++i)
-        weight[i] = static_cast<float>(static_cast<int>(first.values[i]));
+      for (int i = 0; i < kHalf; ++i) out[i] = score(first.values[i]);
     }
+  }
+
+  //: At depth three and four the second pair's product multiplies the first's.
+  __device__ __forceinline__ void term(float (&weight)[kHalf], unsigned& pair) const {
+    product<0>(weight, pair);
     if constexpr (Depth > 2) {
-      taken(pair);
-      const auto third = scores(0);
-      if constexpr (Depth > 3) {
-        const auto fourth = scores(1);
-        given(pair);
-#pragma unroll
-        for (int i = 0; i < kHalf; ++i)
-          other[i] = static_cast<float>(static_cast<int>(third.values[i]))
-                     * static_cast<float>(static_cast<int>(fourth.values[i]));
-      } else {
-        given(pair);
-#pragma unroll
-        for (int i = 0; i < kHalf; ++i)
-          other[i] = static_cast<float>(static_cast<int>(third.values[i]));
-      }
+      float other[kHalf];
+      product<2>(other, pair);
 #pragma unroll
       for (int i = 0; i < kHalf; ++i) weight[i] *= other[i];
     }

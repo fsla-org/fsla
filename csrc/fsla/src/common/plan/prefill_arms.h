@@ -113,24 +113,24 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
 }
 
 //: THE INTRA'S ARM (docs/specs/kernels/intra/blackwell.md): the stored value width, a value's 32-channel groups, the
-//: depth, the Gram steps of the widest level, the prefill's window and the stamp level
+//: depth, the digits of the widest level, the prefill's window and the stamp level
 struct IntraArm {
-  int channels, depth, gram_steps, window, stamp;
+  int channels, depth, widest, window, stamp;
 
   constexpr bool operator==(const IntraArm&) const = default;
 
   constexpr bool operator<(const IntraArm& b) const {
-    return std::tie(channels, depth, gram_steps, window, stamp)
-           < std::tie(b.channels, b.depth, b.gram_steps, b.window, b.stamp);
+    return std::tie(channels, depth, widest, window, stamp)
+           < std::tie(b.channels, b.depth, b.widest, b.window, b.stamp);
   }
 };
 
 inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
 //: FIXED by the window the intra's arm is compiled at: four pages of 1,024 tokens.
 inline constexpr int kIntraWindow = 4096;
-//: FIXED by the schema's widths: the widest level's bits, up to 32, 64, 128 and 256 digits: 1, 2, 4 and 8 steps
-inline constexpr int kIntraStepBits[] = {5, 6, 7, 8};
-using IntraReach = Reach<IntraArm, 16>;
+//: FIXED by the schema's widths: the widest level's bits, 16 to 256 digits
+inline constexpr int kIntraWidestBits[] = {4, 5, 6, 7, 8};
+using IntraReach = Reach<IntraArm, 20>;
 
 //: The intra carries no stamps: a stamped call runs its unstamped arm.
 constexpr IntraReach intra_reach(const prefill::Facts& d) {
@@ -154,8 +154,8 @@ constexpr IntraReach intra_reach(const prefill::Facts& d) {
     fork(
         in(R::stamp(d), 0, kStampLevels - 1),
         [&] {
-          ladder(widest, 4, kIntraStepBits, 4, hole, [&](std::size_t power) {
-            out.arm({kIntraWidths[index], depth, 1 << power, window, 0});
+          ladder(widest, 4, kIntraWidestBits, 5, hole, [&](std::size_t rung) {
+            out.arm({kIntraWidths[index], depth, 1 << kIntraWidestBits[rung], window, 0});
           });
         },
         hole);
