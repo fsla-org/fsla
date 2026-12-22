@@ -66,6 +66,8 @@ kernel_oracle(
         arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178"),
         arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178"),
         arm("carry-alt-k4-16x16x16-T256-s18771"),
+        arm("carry-alt-k4-16x16x16-T4160-q2-h3-s7606"),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604"),
         arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
         arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
         arm("carry-alt-k4-256x256-T1024-q4-s63104"),
