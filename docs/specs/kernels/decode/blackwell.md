@@ -1,0 +1,149 @@
+---
+id: kernels/decode/blackwell
+spec: One wave of Blackwell CTAs divides the call's write heads evenly; sixteen identical warps a CTA list the touched leaves, stage their records through shared memory, deposit and read each leaf once with one joint coefficient, and join in one sum a head.
+applies-to:
+  - "fsla/ops/decode.py"
+---
+## What
+
+The [decode contract](../decode.md) fixes the step, its operands and its output. On `sm_100a` a CTA occupies one SM. A SET is
+the leaves one product of the token holds: the write's, or one read term's. A PIECE is the leaves a warp takes at once,
+consecutive in one set: four at a stored width of 64 channels, eight at 32, so a lane holds eight channels of one leaf. A
+VISIT is one CTA's share of one write head.
+
+### Ownership
+
+The launch has a CTA for each of the card's SMs, and never more CTAs than the state has atoms. The call's `B H_w` write heads
+lie on a line, a unit each, and the line is cut into as many equal stretches as there are CTAs. A CTA owns one stretch. With
+fewer heads than CTAs a CTA has one visit, or two where its stretch crosses the end of a head. With more it has several, whole
+heads but for the first and the last. The cut is arithmetic on the CTA's index: no CTA asks for work and none waits on another.
+
+Within a head every set is cut at the visit's two fractions, in whole pieces, so each CTA of a head has the same share of the
+written leaves and of each term's. A leaf's one depositor does not depend on the number of CTAs.
+
+### The touched set
+
+A set is an exact mixed radix over its live digits, in the state's level order: a piece's index gives its leaves by division,
+with no list of leaves in memory. The sets are taken in turn, the write's first and then each term's, and a leaf belongs to the
+first set that holds it. A later set skips it, by one word a digit that says which sets the digit is live in. A term whose live
+digits all lie in an earlier set's is dropped whole, so a dense call walks its leaves once whatever `G` is.
+
+### The coefficients
+
+A leaf has one write coefficient and one read coefficient, both FP32. The write's is the product of the write's scales, the
+digits' unit `255^-D` and the leaf's bytes. The read's is the [recurrence's](../../semantics/recurrence.md) `R`: each term's
+[factor](../../interface/operands.md#term-factor) times its unit and its bytes, summed over the terms that hold the leaf. The
+state is read once with that sum, so a head has one numerator and one mass whatever `G` is.
+
+### Roles
+
+| CTA warps | Owned work | Why warps of its own |
+| --- | --- | --- |
+| 0–15 | Sixteen walkers, all alike. Together they turn a visit's digits into its lists. Each then stages, updates and reads its own pieces. | None is split off. A warp's copies wait only on the slots its own pieces free, so its supply and its arithmetic are one chain. |
+
+### A visit
+
+1. **Stage the token.** The warps copy the head's write digits, its `G` terms' digits, their scales and the value row into shared
+   memory, 16 bytes a lane. A CTA's next visit is staged under the walk of the one before it.
+2. **List.** A lane tests the bytes it staged. The warps write each set's live digits a level, their counts, and each digit's
+   word of sets. The counts give every set's pieces, and the visit's share of them.
+3. **Walk.** The visit's pieces are dealt evenly to the warps. For a piece the warp forms its leaves' addresses and
+   coefficients, and copies their [read windows](../../state/format.md#value-layout) into a slot of its own, and their lo lines
+   where the set is the write's. It works on its oldest landed piece while the later ones are in flight.
+4. **Update, then read.** A written leaf is decoded to FP32 and its deposit added. The lane adds the leaf, times its read
+   coefficient, to its eight running channel sums and its mass. The leaf is then rounded once to its group's quantum and its
+   record and lo line stored back from registers. A leaf that is only read takes its hi line and tail alone.
+5. **Join the warps.** The warps' sums meet in shared memory and are reduced to one numerator row and one mass.
+6. **Finish.** A head that lies in one visit is finished from those sums. Otherwise the CTA adds them into the head's one global
+   row by FP32 reductions and then counts itself in. The last CTA to arrive loads the row, clears it and the count for the next
+   step, and finishes. The finish is the [readout's](../intra.md#readout) arithmetic: eps added once to the mass, one quotient,
+   one BF16 row a write head.
+
+There is no tensor step. A head's read is one vector, so a step would hold one live row.
+
+### Hand-offs
+
+- The token staged and listed: one CTA rendezvous before a visit's first piece.
+- A piece landed: the warp's own copies, waited for by that warp alone.
+- A slot free: the warp's own last read of it.
+- A visit's sums: one CTA rendezvous between the last piece and the join.
+- A head's sums: its global arrival count, whose last arrival orders every CTA's reductions before the load.
+
+### Registers and shared memory
+
+The CTA has 512 threads, so a thread may hold 128 registers. Its running sums are nine of them, at every `G`.
+
+| Tenant | Size | Decided by |
+| --- | --- | --- |
+| Two visits' tables: digits, lists, words of sets, scales, values | `2 (ΣB (2 (1 + G) + 4) + 4 D (1 + G) + 2 d_v)` bytes | The call's widths, depth and `G` |
+| The warps' sums | 18,432 bytes | Compile time |
+| The walkers' slots, a ring a warp | The rest | The room left |
+
+The tables and the rings share one run-time tile. At the contract's widest shape, four levels of 256 digits and 16 terms, the
+tables take about 78 KB, and a warp's ring still holds at least nine pieces at 64 channels.
+
+### Cost as it scales
+
+A CTA's walk is the head's pieces over the CTAs that share it. Listing grows with `(1 + G) ΣB` and with the pieces skipped. Terms
+that overlap an earlier set without lying inside it are listed again and skipped: at most `1 + G` times the leaves, with no
+state moved for them. The split is even in listed pieces, so heads whose touched sets differ finish at different times, and
+the step ends with the largest. No path depends on a density, and no capacity on the data.
+
+### Arms
+
+An arm is the stored width, 32 or 64 channels, and the depth, 1 to 4. The level widths, the state's level order, `G`, `d_v` and
+the number of write heads are run time.
+
+### Architecture features
+
+- Asynchronous copies of 8 and 16 bytes a lane from global to shared memory, waited for by the issuing warp.
+- Four-wide FP32 reductions from registers into global memory, and a returning acquire-release integer add.
+- A byte permute that sign-extends, a 32-bit integer to FP32 conversion and its reverse, and packed FP32 to BF16 rounding.
+- The CTA's rendezvous.
+
+### Irreducible work
+
+Each cell steps one token of four write heads at 64 channels from a carried state, but the first, which has one head. Counts
+are at the cell's declared live digits. Leaves are a head's, the rest is the call's.
+
+| Cell | Leaves written | Leaves read | Read and not written | Bytes read | Bytes written | Multiply-adds | FP32 sums |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Alternating k4, 256 × 256, one head, 7105 | 1,024 | 1,024 | 1,008 | 343,056 | 204,928 | 133,120 | 65 |
+| Alternating k4, 256 × 256, 7106 | 1,024 | 1,024 | 1,008 | 1,372,224 | 819,712 | 532,480 | 260 |
+| Alternating k4, 256 × 256, four terms, 7106 | 1,024 | 4,001 | 3,938 | 2,972,600 | 819,712 | 1,306,500 | 260 |
+| Dense, 256 × 256, 7107 | 65,536 | 65,536 | 0 | 52,433,472 | 52,429,312 | 34,078,720 | 260 |
+| Alternating k2, 16 × 16 × 16 × 16, four terms, 7433 | 1,024 | 4,001 | 3,938 | 2,963,800 | 819,712 | 1,306,500 | 260 |
+| Dense, 16 × 16 × 16 × 16, four terms, 7433 | 65,536 | 65,536 | 0 | 52,430,912 | 52,429,312 | 34,078,720 | 260 |
+
+- Leaves written: the product of the write's live digits. Leaves read: the distinct leaves of the `G` terms. One term's is the
+  product of its live digits. Four sparse terms draw their digits apart, so theirs is the expected union,
+  `N (1 - (1 - 1/64)^4)`, of 4,096 listed.
+- Read and not written: at one term the 1,024 less the 4 × 4 digits both sides hold. At four, the expected union less the
+  1/64 of it that is written.
+- Bytes read, a head: the token's `(1 + G)(ΣB + 4D) + 2 d_v`, a written leaf's record and lo line, 200 bytes, and a read-only
+  leaf's record, 136. A read window's mate tail and the unused part of a sector are execution costs.
+- Bytes written, a head: 200 a written leaf and the output's `2 d_v`.
+- Multiply-adds: 65 a written leaf for its deposit and 65 a distinct read leaf, since the recurrence sums the terms'
+  coefficients before it reads the state. Forming the coefficients and the s24 conversions are execution costs.
+- Sums: a head's 64 channels and its mass. The semantics require one reduction a sum and no global atomic. The adds that join
+  a head's CTAs are execution costs of the split.
+
+## Why
+
+Blake (2026-12-21), on every term's factor folded into a leaf's read coefficient, so that a head has one sum: "basicalyl we
+fold all g into one sum? yeah thats right".
+
+Blake (2026-12-21), on an even split by arithmetic in place of the work queue, giving up that a CTA helps a head larger than
+its own: "ok"; on the sets taken in turn, repeats skipped: "ok"; on one CTA an SM of sixteen warps in one role: "ok"; on `G`
+at run time, an arm the stored width and the depth: "ok".
+
+Blake (2026-12-21), on a head's one global row, which its CTAs add into by atomics and the last to arrive finishes from: "ah i see
+this just is how you get the normalzied output without a separate launch, sounds good".
+
+Blake (2026-12-15): "Yes, one vector per write head".
+
+Blake (2026-11-27): decode takes no mask, its step ballots the digits it loads.
+
+Blake (2026-12-21), on where an operand from global memory waits: "you should be pipelining in smem unless you are going to
+reuse the operand for a lot of compuation, e.g. directly in registers or moving it into tmem for many steps, so the relative
+latency is low".

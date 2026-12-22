@@ -25,7 +25,8 @@ applies-to:
    TERM FACTOR r_g is the product of one token's read scales for term g. Prefill forms r_g once per token and term
    and a writer factor once per token and head (including the digits' unit). Carry and intra apply r_g once to
    both partials before adding to the same fp32 planes for that head. The last launch divides once.
-   Decode applies the factor in its finish. In terms of the unweighted contributions,
+   Decode multiplies it into each leaf's [read coefficient](../kernels/decode.md#joint-coefficient), which sums the
+   terms before the state is read. In terms of the unweighted contributions,
 
        y = (sum_g r_g num_g) / (sum_g r_g den_g + eps)
 
@@ -33,6 +34,8 @@ applies-to:
    zero the output is zero. No step divides by a term factor.
 
 ## Why
+
+Blake (2026-12-21), on decode's term factors: "basicalyl we fold all g into one sum? yeah thats right".
 
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 

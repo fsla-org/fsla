@@ -24,7 +24,7 @@
         8,
         16
       ],
-      "declared_by": "the owner, 2026-11-27: the read_terms axis is compiled; widened by the owner, 2026-12-21, from G in {1, 2, 4, 8} to G in {1, 2, 4, 8, 16}"
+      "declared_by": "the owner, 2026-12-21: G in {1, 2, 4, 8, 16}, read at run time"
     }
   }
 }

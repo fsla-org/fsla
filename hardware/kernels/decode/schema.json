@@ -26,7 +26,7 @@
       "type": "int",
       "unit": "read terms per head",
       "read": "CALL",
-      "doc": "G, the number of terms in each head's read: a compiled axis of the arm, the register shape a lane's accumulators take (docs/rules/kernels/axis-law.md)"
+      "doc": "G, the number of terms in each head's read: a run-time value, since a lane's accumulators are one joint row whatever it is (docs/specs/kernels/decode.md#joint-coefficient)"
     },
     {
       "name": "width_bits_1",
