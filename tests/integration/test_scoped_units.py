@@ -2,8 +2,7 @@
 (`--//:distributed`) link the same object of every unit that reads neither the contract (`plan/<kernel>/contract.h`) nor an
 arm family's selection header (`<family>_selection.inc`), and a unit that reads one is compiled once a scope. A unit listed
 on the wrong side is a distributed library that holds the tree's own contract or names an arm it does not link, and nothing
-else says so: this test derives the units from the sources and holds `csrc/fsla/units.bzl`'s `SCOPED_UNITS` and the root
-package's `scoped_deps` and `deps` to them."""
+else says so: this test derives the units from the sources and holds the root package's `scoped_deps` and `deps` to them."""
 from __future__ import annotations
 
 import ast
@@ -67,17 +66,19 @@ def _library(keyword: str) -> set[str]:
     raise AssertionError("the root package declares no fsla_extension")
 
 
-def test_the_scoped_units_are_the_units_that_read_the_contract_or_a_selection_header():
-    hand = _listed("HAND_UNITS")
-    derived = sorted(unit for unit in hand if _reads_the_scope(FSLA / unit))
-    assert _listed("SCOPED_UNITS") == derived
+def _scoped_units() -> set[str]:
+    """The hand units that read the contract or a selection header, derived from the sources."""
+    return {unit for unit in _listed("HAND_UNITS") if _reads_the_scope(FSLA / unit)}
+
+
+def test_the_registration_unit_reads_nothing_the_scope_writes():
     assert not _reads_the_scope(FSLA / REGISTRATION), "the registration unit is linked by both libraries"
 
 
 def test_a_directorys_hand_units_are_on_one_side_and_the_library_names_them_there():
     """A directory's hand units are one or two targets of its package (`units`, `runtime`, `stamp_unit`): the scope's side
     of the library names a directory's targets when its units are scoped, the shared side when none is."""
-    scoped = set(_listed("SCOPED_UNITS"))
+    scoped = _scoped_units()
     by_target: dict[str, set[bool]] = {}
     runtime = set(_listed("RUNTIME_UNITS"))
     for unit in _listed("HAND_UNITS"):
