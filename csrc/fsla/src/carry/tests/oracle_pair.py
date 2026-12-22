@@ -54,13 +54,23 @@ class Call:
 def prepare(cell, params) -> Call:
     """The cell's bundle and its entry state: a zeroed dense state for a ``fresh`` cell, its drawn entry seeded into one
     for a ``carried`` cell, none for a cell whose state is ``none``. The carry's arms take no parameters."""
+    return _call(cell, params, stateful=cell.state != "none")
+
+
+def prepare_fold(cell, params) -> Call:
+    """The cell's call as :func:`prepare` makes it, a zeroed dense state bound where the cell binds none: the fold's one
+    output is the state it leaves, so every cell holds it to the oracle's."""
+    return _call(cell, params, stateful=True)
+
+
+def _call(cell, params, *, stateful: bool) -> Call:
     if params:
         raise ValueError(f"{cell.name}: the carry's arms take no parameters, got {sorted(params)}")
     drawn = realize(cell)
     routes, values, masks, density = bundle_of(cell, drawn)
     values = values.contiguous()
     entry = None
-    if cell.state != "none":
+    if stateful:
         entry = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads,
                                  d_v=values.shape[-1], device=values.device)
         if drawn.entry is not None:
@@ -100,6 +110,22 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     return want, cells
 
 
+def subject_fold(call: Call) -> dict[str, torch.Tensor]:
+    """The fold's launch from the call's entry: the state it stores at exit, as its planes hold it."""
+    routes, values, entry = call.routes, call.values, call.entry
+    exit_ = entry.clone()
+    carry_ops.fold(routes, values, call.masks, call.density, call_descriptor(routes, values, entry, serving="carry"),
+                   state_in=entry._plane if call.carried else None, state_out=exit_._plane)
+    torch.cuda.synchronize()
+    return {"state": exit_.materialize().double()}
+
+
+def reference_fold(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
+    """:func:`reference`'s state at exit and its cell."""
+    want, cells = reference(call)
+    return {"state": want["state"]}, {"state": cells["state"]}
+
+
 def serves(cell) -> str | None:
     """The carry's contract: a call of whole 64-token row tiles; any other is refused by name."""
     return None if cell.tokens % ROW_TOKENS == 0 else REFUSAL_ROW_TILES
@@ -112,5 +138,16 @@ carry = Pair(
     subject=subject,
     reference=reference,
     slots={"num": CARRY_NUM, "den": CARRY_DEN, "state": CARRY_STATE},
+    serves=serves,
+)
+
+#: the carry's fold against the same reference, on the state alone
+fold = Pair(
+    name="carry fold",
+    cells=lambda: carry_cells(tier="oracle"),
+    prepare=prepare_fold,
+    subject=subject_fold,
+    reference=reference_fold,
+    slots={"state": CARRY_STATE},
     serves=serves,
 )

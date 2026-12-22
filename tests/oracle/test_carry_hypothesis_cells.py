@@ -29,6 +29,7 @@ from tests.oracle.tolerances import CARRY_NUM
 pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required"),
     pytest.mark.hypothesis_cells,
+    pytest.mark.requires_kernel("carry"),
 ]
 
 #: THE SHAPES THE REGISTRY DECLARES, read off it: a topology or a value width added there is picked up here

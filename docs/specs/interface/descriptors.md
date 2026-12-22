@@ -45,7 +45,8 @@ fact that enters it -- any logical level width 1 to 256 (`width_k`, 0 for an abs
 shared padding function's, never a fact) -- and the producer's matcher (`common/plan/produce_arms.h`) maps the forward's to
 its arm without the lo plane and the backward profile's to its arm with it; within the forward's it maps the call's `mode`, a
 call fact the entry the caller took sets, to the decode arm or to the arm of every other call
-([decode mode](../kernels/producer.md#decode-mode)).
+([decode mode](../kernels/producer.md#decode-mode)), and a decode call's `stamp` to that arm unstamped or stamped
+([stamps](../measurement/stamps.md)).
 
 A descriptor field that states a choice names an ACTION (a side of a level walked by its lists), never a property of the
 data (dense, sparse, an activation, a count of live digits). Everything derived from the facts -- the window, the grid,

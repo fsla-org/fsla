@@ -1,11 +1,15 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// THE SEGMENTS OF A CALL (docs/specs/interface/segments.md): how a long prefill is cut into op calls, head blocks of token steps, from its length, its batch and write heads, a policy's maxima and a window. Pure, constexpr, no device.
+// THE SEGMENTS OF A CALL (docs/specs/interface/segments.md): how a long prefill is cut into op calls, head blocks of token steps, from its length, its batch and write heads, a policy's maxima and a window, and under a memory limit heads first, down to the block that fills the card. Pure, constexpr, no device.
 #pragma once
 
+#include <array>
+#include <bit>
 #include <cstdint>
+#include <limits>
 
 #include "plan/carry_plan.h"
+#include "plan/prefill_arms.h"
 
 namespace fsla::plan {
 
@@ -48,9 +52,24 @@ struct StepBytes {
   }
 };
 
+//: `tokens` and `heads` a step may hold, each `kNoMaximum` where unlimited; `served` false where no step fits
 struct StepPolicy {
   std::int64_t tokens, heads;
+  bool served;
 };
+
+//: THE CALL'S CUT FACTS beside its shape: the sequences, the sum of the aligned widths' log2 (the state's leaf bits) and the card's SM count
+struct HeadCut {
+  std::int64_t batch, total_bits, sms;
+};
+
+//: The log2 of each width, summed; the widths are powers of two (`carry_shape` refuses the rest)
+template <class Widths>
+constexpr std::int64_t width_bits(const Widths& widths) {
+  std::int64_t bits = 0;
+  for (auto width : widths) bits += std::countr_zero(static_cast<std::uint64_t>(width));
+  return bits;
+}
 
 struct StepShape {
   CarryShape carry;
@@ -70,21 +89,90 @@ struct StepShape {
     return {workspace, count * per_head};
   }
 
-  //: First maximize whole windows at full width. Only a single window may split the heads.
-  constexpr StepPolicy policy(std::int64_t limit, int window) const {
-    const bool whole = bytes(heads, window).fits(limit);
-    std::int64_t lo = 0;
-    std::int64_t hi = whole ? std::numeric_limits<std::int32_t>::max() / window : heads;
+  //: THE CARRY'S CTAs A WRITE HEAD: the carry's launch grid is the write heads times this (`CarryCall::blocks_per_writer`); the arm's share is the narrow one up to its width and the wide one above (`carry_reach`'s ladder over the value width)
+  constexpr std::int64_t ctas_per_head(std::int64_t total_bits) const {
+    CarryCall call{};
+    call.arm = {static_cast<int>(carry.levels),
+                channels <= CarryLayout::kNarrow ? CarryLayout::kNarrow : CarryLayout::kWide, 0, 0};
+    call.channels = static_cast<int>(channels);
+    call.total_bits = static_cast<int>(total_bits);
+    return call.blocks_per_writer();
+  }
+
+  //: THE FILL BOUND: the write heads a block holds for the carry's grid to reach one CTA an SM
+  constexpr std::int64_t fill_heads(const HeadCut& cut) const {
+    const auto ctas = ctas_per_head(cut.total_bits);
+    return (cut.sms + ctas - 1) / ctas;
+  }
+
+  //: THE CUTS BY HEADS, coarse to fine: whole sequences from every one to one, then a range of one sequence's write heads from one fewer than its all to one. `blocks(cut)` of them; `block(i, cut)` write heads in the i-th
+  constexpr std::int64_t blocks(const HeadCut& cut) const {
+    return cut.batch + heads / cut.batch - 1;
+  }
+
+  constexpr std::int64_t block(std::int64_t i, const HeadCut& cut) const {
+    const auto per_sequence = heads / cut.batch;
+    return i < cut.batch ? (cut.batch - i) * per_sequence : per_sequence - (i - cut.batch + 1);
+  }
+
+  //: The first cut whose step of `tokens` fits `limit`, `blocks(cut)` where none does. Bytes grow with the block, so the cuts that fit are a suffix.
+  constexpr std::int64_t first_fit(std::int64_t tokens, std::int64_t limit,
+                                   const HeadCut& cut) const {
+    std::int64_t lo = 0, hi = blocks(cut);
+    while (lo < hi) {
+      const auto mid = lo + (hi - lo) / 2;
+      if (bytes(block(mid, cut), tokens).fits(limit))
+        hi = mid;
+      else
+        lo = mid + 1;
+    }
+    return lo;
+  }
+
+  //: The finest cut that still fills the card; the coarsest (every head) where no cut does
+  constexpr std::int64_t last_filling(const HeadCut& cut) const {
+    const auto fill = fill_heads(cut);
+    std::int64_t lo = 0, hi = blocks(cut) - 1;
     while (lo < hi) {
       const auto mid = lo + (hi - lo) / 2 + 1;
-      const auto trial = whole ? bytes(heads, mid * window) : bytes(mid, window);
-      if (trial.fits(limit))
+      if (block(mid, cut) >= fill)
         lo = mid;
       else
         hi = mid - 1;
     }
-    if (!lo) return {};
-    return whole ? StepPolicy{lo * window, kNoMaximum} : StepPolicy{window, lo};
+    return lo;
+  }
+
+  //: The most whole windows of `count` write heads that fit `limit`, 0 where one does not.
+  constexpr std::int64_t windows_that_fit(std::int64_t count, std::int64_t limit,
+                                          int window) const {
+    std::int64_t lo = 0, hi = std::numeric_limits<std::int32_t>::max() / window;
+    while (lo < hi) {
+      const auto mid = lo + (hi - lo) / 2 + 1;
+      if (bytes(count, mid * window).fits(limit))
+        lo = mid;
+      else
+        hi = mid - 1;
+    }
+    return lo;
+  }
+
+  constexpr std::int64_t heads_of(std::int64_t count) const {
+    return count == heads ? kNoMaximum : count;
+  }
+
+  //: HEADS FIRST: the call of `length` tokens as one step where it fits; else the largest head block of the whole length that fits and still fills the card; else the smallest block that fills it, in the most whole windows that fit; only where one window of that does not fit, the largest block that fits one window. Unserved where one window of one write head does not fit.
+  constexpr StepPolicy policy(std::int64_t limit, int window, std::int64_t length,
+                              const HeadCut& cut) const {
+    const auto whole = first_fit(length, limit, cut);
+    if (whole == 0) return {kNoMaximum, kNoMaximum, true};
+    const auto filling = last_filling(cut);
+    if (whole <= filling) return {kNoMaximum, heads_of(block(whole, cut)), true};
+    if (const auto windows = windows_that_fit(block(filling, cut), limit, window))
+      return {windows * window, heads_of(block(filling, cut)), true};
+    const auto finest = first_fit(window, limit, cut);
+    if (finest == blocks(cut)) return {0, 0, false};
+    return {window, heads_of(block(finest, cut)), true};
   }
 };
 

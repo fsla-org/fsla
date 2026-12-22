@@ -33,9 +33,6 @@ package(default_visibility = ["//:__subpackages__"])
 exports_files(
     [
         "__init__.py",
-        "cells/__init__.py",
-        "cells/decode.py",
-        "cells/layer.py",
         "entries.bzl",
         "provider.py",
         "subjects.py",
@@ -49,11 +46,10 @@ exports_files(
 #: the contract registry `hardware` and the arm families' one reader with the registry it reads
 filegroup(
     name = "bundle_code",
-    srcs = glob([
-        "*.py",
-        "cells/*.py",
-    ]) + [
+    srcs = glob(["*.py"]) + [
         "entries.bzl",
+        "//measure/cells:decode",
+        "//measure/cells:layer",
         "//:package",
         "//bazel:arms.bzl",
         "//hardware:registry",
@@ -113,7 +109,7 @@ device_session(
     visibility = ["//:__subpackages__"],
     members = {
         arm: ":" + entry_name(arm, "carry-alt-k4-256x256-T65536-s6276")
-        for arm in ["carry_plan", "carry", "carry_op"]
+        for arm in ["carry_plan", "carry_fold", "carry_fold_op"]
     },
     needs = TIMING_NEEDS,
     requires = [
@@ -173,6 +169,8 @@ instrument(
     visibility = ["//:__subpackages__"],
     data = [
         "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
+    ] + [
+        "//csrc/fsla/src/carry:fold_oracle.batch%d" % i for i in range(4)
     ] + [
         "//csrc/fsla/src/decode:oracle.batch%d" % i for i in range(5)
     ] + [

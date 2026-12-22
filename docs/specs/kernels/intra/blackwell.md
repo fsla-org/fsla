@@ -42,7 +42,7 @@ tile pair the group's terms, and within a term the levels two at a time.
    in hand. The drain warps bring them there through registers: each thread loads its own token's lines from the bundle
    and its warp stores them, so no read coefficient crosses shared memory or the copy engine. A group's slices are
    brought once and stay for its whole pass over the write tiles; the next group's, or the next read block's, follow
-   once the last Gram that reads the old ones has committed. Where the slices of the terms in hand exceed the columns,
+   once the last Gram that reads the old ones has committed. Where one term's slices alone exceed the columns,
    those that fit stay and the rest pass through two swap slots, each brought again for every tile pair ahead of the
    steps that read it: one slot is stepped while the other is filled. Each write tile's
    coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
@@ -134,15 +134,23 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 ### Shared memory
 
 The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
-pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
+pairs ahead: [the one list](../../../rules/kernels/pipelines.md#one-ordered-division) shared memory is divided by grants a tile pair of
+both at a time, after two each. A tile pair's values land behind the barrier of its first write stage, so their ring cannot be the
+deeper, and a deeper write ring alone is no faster on any timed cell. The third tile pair is what hides the copies' latency. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
 once, at entry. At a stored width that fills half a slice the mass columns lie in the last slice's own token lines, where
 the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths
-and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory. The launch function decides from the call:
+and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory.
 
-1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
-   group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one
-   value group a tile pair; a slice that does not stay costs its bytes a tile pair.
-2. Of the splits into groups, the launch function takes the one that moves the fewest bytes a tile pair.
+A read token's prepared product is an exception to [where an operand waits](../../../rules/kernels/pipelines.md#where-an-operand-waits):
+each scale thread loads its own from global memory into a register, a term a tile pair, ahead of the commits of the scores it
+multiplies, which hide the load. Staging a read block's in shared memory is no faster on any timed cell and slower on one.
+
+The launch function decides from the call:
+
+1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, each as many
+   terms as fit. A further group costs the write tile's copies and one value group a tile pair.
+2. Only where one term's slices alone do not fit do some of them pass through the swap slots, at their bytes and a hand-off a slice
+   a tile pair. No split into groups avoids it there, and wherever one does it is the faster.
 3. A write stage holds every level the terms in hand read of the tile, so the tile is copied once for them: a pair of
    levels with one term in hand, which takes its pairs in turn, and all the levels with several. A widened
    stage takes twice its levels' bytes. The rings hold the most tile pairs that fit, and at least two.
@@ -254,9 +262,11 @@ Blake (2026-12-19), on refusing a routing too wide for tensor memory: "we should
 degrade as one form"; on the read side: "there is no point copying more data than we need right. if each tensor step operates
 on a level term at a time, why is the "queue" / pipeline not just the tensir-step sized compoentns of each level term,
 ordering in a way that achives TMEM locality"; on read slices always in tensor memory, the terms grouped to fit and the
-slices that still do not fit brought again a tile pair: "yes"; on a group carrying a few such slices where that moves
-fewer bytes than another group, and on bringing them again from global memory over holding them in registers: "ok, re-fetch
-seems to make sense".
+slices that still do not fit brought again a tile pair: "yes"; on bringing them again from global memory over holding them in
+registers: "ok, re-fetch seems to make sense".
+
+Blake (2026-12-22), on swapping slices only where one term alone does not fit, and one more group wherever it does, the faster of
+the two when both were timed: "ok".
 
 Blake (2026-12-19), on the rings' depth: "why is tha tneeded vs just taking as deep as space allows, balcned across rings";
 on the rings as deep as shared memory allows, the same number of tile pairs ahead in both, and on the ones behind every
@@ -270,6 +280,10 @@ Blake (2026-12-19), on the registers a thread of each warpgroup: "ok"; then, on 
 plus 32 since the compiled arms spilled below it, the reductions spaced only where the later block brings no further
 slice, the scale warps not joining the last drain since four drain warps reach what twelve do, and the term's read
 factor loaded a term a tile pair: "our 4 decisions look ok".
+
+Blake (2026-12-21), on where an operand from global memory waits: "you should be pipelining in smem unless you are going to reuse
+the operand for a lot of compuation, e.g. directly in registers or moving it into tmem for many steps, so the relative latency is
+low"; on the read factors left loading straight from global memory as an exception to it, once both forms were timed on one card: "ok".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
 

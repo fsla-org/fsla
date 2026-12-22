@@ -19,7 +19,9 @@ longer than the maximum is ONE step, a partial window included (the kernels run 
 nothing). A sequence that must be split is split on window boundaries only -- tokens of one window interact, and a
 boundary on a window boundary moves no pair -- so a maximum below one window cannot serve it, and that plan is REFUSED,
 naming the window. Head blocks are independent: the state is batch-major with write heads inside a sequence, so a block is
-a run of whole sequences, or a range of one sequence's write heads, and its rows of the state are contiguous.
+a run of whole sequences, or a range of one sequence's write heads, and its rows of the state are contiguous. Under a memory
+limit the cut is heads first: head blocks while each still fills the card (the carry's CTAs reach every SM), tokens only past
+that (docs/specs/interface/segments.md#fill-bound).
 """
 from __future__ import annotations
 
@@ -63,7 +65,8 @@ class SegmentContext:
     """WHAT A HANDLE IS TOLD of a call, none of it data: the digits of each level (its ALIGNED width, the data format a step
     holds: docs/specs/state/format.md#two-topologies), which levels each side can hold a
     mask on (a bit a level, the read side first: a level-side whose activation cannot make exact zeros has none), the
-    batch, the write heads per sequence and terms per read, the values' channels a head, and the device."""
+    batch, the write heads per sequence and terms per read, the values' channels a head, the device and the sequence's
+    length in tokens."""
 
     widths: tuple[int, ...]
     masked: tuple[int, int]
@@ -72,6 +75,7 @@ class SegmentContext:
     read_terms: int
     value_width: int
     device: torch.device
+    length: int
 
 
 #: A SEGMENT HANDLE: the call's context in, the policy of its steps out (``None``: no limit, one op call)
@@ -168,11 +172,14 @@ class _MaxMemory:
     limit_bytes: int
 
     def __call__(self, context: SegmentContext) -> SegmentPolicy:
-        """The most whole windows of every head that fit, then one window of as many write heads as fit."""
+        """HEADS FIRST: the whole call where it fits, else the largest head block of the whole length that fits and still
+        fills the card, else the smallest block that fills it in the most whole windows that fit, and below it one window
+        of the most write heads that fit."""
         from fsla.ops._ext import extension
 
-        tokens, heads = extension().fsla_step_policy(*_step_shape(context), self.limit_bytes)
-        return SegmentPolicy(max_tokens=tokens, max_heads=heads or None)
+        tokens, heads = extension().fsla_step_policy(
+            *_step_shape(context), context.batch, _positive("length", context.length), self.limit_bytes)
+        return SegmentPolicy(max_tokens=tokens or None, max_heads=heads or None)
 
 
 def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
@@ -194,8 +201,11 @@ def max_memory(limit_bytes: int) -> SegmentHandle:
     """A handle that allows a step whose bytes are at most ``limit_bytes``: the op's workspace at its worst case (the
     planning launch's record and range words at a region's most ranges) and the step's projected inputs and scale
     products (:func:`step_bytes`).
-    Tokens first: the most whole windows whose step of every head fits; only where one window of every head does not
-    fit, one window of the most write heads that fit. The state, the same however the call is cut, and the call's output,
-    assembled whole, are beside it. Where one window of one write head does not fit, the call is refused."""
+    Heads first, while each block still fills the card: the whole call where its one step fits; else the largest head block
+    (whole sequences, then a range of one sequence's write heads) whose step of the whole length fits, no smaller than the
+    write heads that give the carry's grid a CTA an SM (docs/specs/interface/segments.md#fill-bound); tokens only where
+    the smallest such block does not fit the whole length, the most whole windows of it that fit; and one window of a
+    smaller block only where one window of that does not fit. The state, the same however the call is cut, and the call's
+    output, assembled whole, are beside it. Where one window of one write head does not fit, the call is refused."""
     _positive("limit_bytes", limit_bytes)
     return _MaxMemory(limit_bytes)

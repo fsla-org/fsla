@@ -3,7 +3,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "device_test")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -40,8 +40,8 @@ filegroup(
         "//fsla:interface",
         "//fsla:layer",
         "//hardware:registry",
-        "//measure:cells/__init__.py",
-        "//measure:cells/decode.py",
+        "//measure/cells:init",
+        "//measure/cells:decode",
         "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests/oracle:cells.py",
@@ -58,6 +58,7 @@ device_test(
     name = "test_intra_contract_device",
     file = "test_intra_contract",
     data = [
+        "shapes.py",
         "//:library",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
@@ -85,8 +86,8 @@ device_test(
         "//fsla:interface",
         "//fsla:layer",
         "//hardware:registry",
-        "//measure:cells/__init__.py",
-        "//measure:cells/decode.py",
+        "//measure/cells:init",
+        "//measure/cells:decode",
         "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:conftest.py",
@@ -100,6 +101,7 @@ device_test(
     name = "test_intra_first_run_device",
     file = "test_intra_first_run",
     data = [
+        "shapes.py",
         "//:library",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
@@ -127,8 +129,8 @@ device_test(
         "//fsla:interface",
         "//fsla:layer",
         "//hardware:registry",
-        "//measure:cells/__init__.py",
-        "//measure:cells/decode.py",
+        "//measure/cells:init",
+        "//measure/cells:decode",
         "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:conftest.py",
@@ -137,6 +139,16 @@ device_test(
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
+    ],
+)
+
+cpu_test(
+    name = "test_intra_storage",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests:intra_storage_probe",
+        "//tests/oracle:tolerances.py",
     ],
 )
 

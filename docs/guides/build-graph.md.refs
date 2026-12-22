@@ -16,10 +16,10 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/tests/test_arm_family.py"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
-{"pinned_at": "b5ca54957bb1", "reviewed": true, "sha256": "ef158700943385d4", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "e049ec8d50f4217e", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "2202400a40107486", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "b5ca54957bb1", "reviewed": true, "sha256": "a145e41c17f3f67b", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "12e93192a764038d", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "90126c951ebd", "reviewed": true, "sha256": "462902cdaa378c18", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}
@@ -29,7 +29,7 @@
 {"pinned_at": "30de50531d6e", "reviewed": true, "sha256": "3293ec41b5913d3b", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "a7c7eadb4f0b384a", "target": "docs/guides/measurement.md#instruments"}
-{"pinned_at": "ffa9f2607e9b", "reviewed": true, "sha256": "aac8b8b75873a5d3", "target": "docs/guides/measurement.md#sessions"}
+{"pinned_at": "41733c4478ba", "reviewed": true, "sha256": "3be72cc2bffb9838", "target": "docs/guides/measurement.md#sessions"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}

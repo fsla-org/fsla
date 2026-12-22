@@ -13,13 +13,16 @@ kernel as launch arguments. The kernel's layout and the launch read the same fun
 | --- | --- |
 | Slices a term | The sum over the levels of width / 32, a 16-digit level one |
 | Room | The read slices tensor memory holds at the arm ([tensor memory](#tensor-memory)) |
-| Terms in hand | Of every group size from 1 to G, the one that moves the fewest bytes a tile pair, the larger on a tie |
-| Slices through the swap slots | None where a group's slices fit the room, otherwise what it needs past the room less two |
+| Terms in hand | As many as have all their slices in the room, at least one |
+| Slices through the swap slots | None, but where one term's own exceed the room: then what it needs past the room less two |
 | The first swapped slice | Its term, level and step in the group, which every tile pair starts bringing from |
-| Bytes a tile pair, for a group size | Groups × (the write tile's coefficients + its values and factors + 4,096 a swapped slice) |
 | A write stage | 64 bytes a digit of the levels it holds: every level with several terms in hand, a pair of levels with one |
 | A widened write stage | Twice that, in a call whose every level has 16 digits |
 | Ring depth | The most tile pairs whose write stages and values stages fit shared memory, up to the eight the barriers are declared for |
+
+A further group costs every tile pair its write tile's copies again and one more value group. A swapped slice costs every tile pair
+a load, a store and a hand-off, and three are the fewest a group swaps: timed on a depth-four and a depth-three routing of four
+terms, one more group is the faster.
 
 A group runs every write tile of the read block before the next group starts. With one term in hand a tile pair takes one
 write stage a pair of levels, so a depth-four call takes two and its write ring holds twice the stages of its values ring.

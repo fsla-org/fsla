@@ -41,17 +41,19 @@ def _bundle(logical, d_v, *, shape=(1, 64, 1), live=None):
 
 
 def _launch(routes, values, masks, density):
-    """The carry's op over the call, its descriptor the call's own."""
-    from fsla.ops.carry import carry
+    """The carry's fold over the call, its descriptor the call's own."""
+    from fsla.ops.carry import fold
     from tests.descriptors import call_descriptor
 
-    return carry(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
+    fold(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the carry's read phase is not built: its outputs stay zero")
+@pytest.mark.requires_kernel("carry")
 def test_each_write_head_owns_consecutive_token_rows():
     """Each batch and head writes a distinct channel. The first window has no prior writes."""
+    from fsla.ops.carry import carry
     from fsla.ops.window import window_of
+    from tests.descriptors import call_descriptor
 
     window = window_of()
     batch, heads, channels = 2, 3, 40
@@ -59,7 +61,7 @@ def test_each_write_head_owns_consecutive_token_rows():
     markers = torch.eye(batch * heads, channels, device=values.device, dtype=values.dtype)
     markers = markers.reshape(batch, heads, channels)
     values.copy_(markers[:, None])
-    num, den = _launch(routes, values, masks, density)
+    num, den = carry(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
     assert num.shape == (batch, heads, 2 * window, channels) and num.is_contiguous()
     assert den.shape == (batch, heads, 2 * window) and den.is_contiguous()
     assert not num[:, :, :window].count_nonzero() and not den[:, :, :window].count_nonzero()
@@ -77,14 +79,13 @@ def test_a_bundle_of_unpadded_logical_widths_runs_at_its_aligned_widths():
 
 def test_a_sparse_call_of_several_windows_runs():
     """One CTA's call that reuses every ring: three windows, a sparse level over a dense one, so the box holds many
-    execution tiles whose lists differ. The first window has no prior writes."""
+    execution tiles whose lists differ."""
     from fsla.ops.window import window_of
 
     window = window_of()
     routes, values, masks, density = _bundle((32, 16), 64, shape=(1, 3 * window, 1), live=(2, None))
-    num, den = _launch(routes, values, masks, density)
+    _launch(routes, values, masks, density)
     torch.cuda.synchronize()
-    assert not num[:, :, :window].count_nonzero() and not den[:, :, :window].count_nonzero()
 
 
 @pytest.mark.parametrize(("logical", "live", "tail"), [
@@ -109,10 +110,32 @@ def test_the_state_crosses_windows_as_the_oracles_does(logical, live, tail):
     gen = torch.Generator(device="cuda").manual_seed(1)
     seed(entry, torch.rand(1, *entry.shape[2:], device="cuda", generator=gen))
     call = oracle_pair.Call(routes=routes, values=values, masks=masks, density=density, entry=entry, carried=True)
-    got = oracle_pair.subject(call)
-    want, cells = oracle_pair.reference(call)
+    got = oracle_pair.subject_fold(call)
+    want, cells = oracle_pair.reference_fold(call)
     assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="the state after the last window",
                        cell=cells["state"])
+
+
+@pytest.mark.parametrize("side", ["read", "write"])
+def test_a_level_at_an_unaligned_width_is_refused_at_the_launch(side):
+    """A level of 40 digits is stored at its aligned 64, four blocks of 16. Its rows handed to the launch at the three
+    blocks 40 digits fill are refused before any launch, naming the side and the shape the aligned width takes."""
+    routes, values, masks, density = _bundle((40, 16), 64)
+    block = getattr(routes, side)[0]
+    assert block.data.shape[3] == 4
+    object.__setattr__(block, "data", block.data[:, :, :, :3].contiguous())
+    with pytest.raises(RuntimeError, match=rf"carry {side} needs \D*1, 1, 1, 4, 64, 16\D+1, 1, 1, 3, 64, 16"):
+        _launch(routes, values, masks, density)
+
+
+def test_a_mask_at_an_unaligned_width_is_refused_at_the_launch():
+    """The same level's mask at its logical 40 columns, not the aligned 64, is refused by the planning launch."""
+    from fsla.routing.masks import Masks
+
+    routes, values, masks, density = _bundle((40, 16), 64, live=(4, None))
+    narrow = Masks(masks.consumer, masks.read, (masks.write[0][..., :40].contiguous(), masks.write[1]))
+    with pytest.raises((RuntimeError, ValueError), match="aligned width"):
+        _launch(routes, values, narrow, density)
 
 
 def test_a_value_width_off_the_piece_is_refused_by_name():

@@ -1,0 +1,42 @@
+"""THE `measure/cells` MODULES, a target each: a target holds the module's file and its direct imports' targets (its own package's `__init__` counted: python runs it first; docs/guides/build-graph.md#python)."""
+
+load("@fsla_devtools//bazel:defs.bzl", "tree_part")
+load("@fsla_tree//:tree.bzl", "TRACKED")
+
+package(default_visibility = ["//:__subpackages__"])
+
+filegroup(
+    name = "init",
+    srcs = [
+        "__init__.py",
+        "//measure:__init__.py",
+    ],
+)
+
+filegroup(
+    name = "decode",
+    srcs = [
+        "decode.py",
+        ":init",
+        "//fsla/ops:state_format",
+        "//fsla/routing:core",
+        "//fsla/routing:factors",
+        "//fsla:init",
+    ],
+)
+
+filegroup(
+    name = "layer",
+    srcs = [
+        "layer.py",
+        ":init",
+        "//fsla:init",
+        "//fsla:layer",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

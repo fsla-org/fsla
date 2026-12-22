@@ -106,7 +106,7 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   args.channels = call.channels;
   STD_TORCH_CHECK(writers > 0 && batch_terms % writers == 0 && batch_terms / writers >= 1
                       && batch_terms / writers <= plan::kMaxReadTerms,
-                  "carry_plan needs one to eight read terms per head");
+                  "carry_plan needs 1 to ", plan::kMaxReadTerms, " read terms per head");
   args.read_terms = static_cast<int>(batch_terms / writers);
   args.cluster_bits = cluster_bits;
   for (int i = 0; i < arm.levels; ++i) {

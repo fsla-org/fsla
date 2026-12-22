@@ -155,19 +155,29 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
 
 
 def carry(fx) -> Launch:
-    """One carry kernel over a fixed plan. Zero the sums and restore the entry state between calls."""
-    return _carry(fx, kernel=True)
+    """The whole carry, alone or with its planning launch: refused by name while its read phase is not built
+    (`fsla.ops.carry.carry`), so no record stands for it."""
+    from fsla.ops.carry import carry as whole
+    from measure.cells import realize
+
+    whole(*bundle_of(fx["cell"], realize(fx["cell"])), None)
+    raise AssertionError("the carry's read phase is built: this subject times the call")
 
 
-def carry_op(fx) -> Launch:
-    """The steady-state carry op, including clearing both output planes, planning and dependent carry."""
-    return _carry(fx, kernel=False)
+def carry_fold(fx) -> Launch:
+    """The carry's fold, one launch over a fixed plan, from the entry state restored between calls."""
+    return _fold(fx, kernel=True)
 
 
-def _carry(fx, *, kernel: bool) -> Launch:
+def carry_fold_op(fx) -> Launch:
+    """The fold's steady-state call: the scale products refreshed, then the planning launch and the dependent fold."""
+    return _fold(fx, kernel=False)
+
+
+def _fold(fx, *, kernel: bool) -> Launch:
     import fsla
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import bind_carry, output_planes, scale_products
+    from fsla.ops.carry import bind_fold, output_planes, scale_products
     from measure.cells import realize
     from measure.cells.decode import seed
 
@@ -193,22 +203,15 @@ def _carry(fx, *, kernel: bool) -> Launch:
                                             state=state), serving="carry_plan")
     num, den = output_planes(routes, values)
     products = scale_products(routes)
-    launch = bind_carry(routes, values, masks, density, call, num, den, plane if entry is not None else None,
-                        plane, plan_descriptor=plan, products=products)
-
-    def clear():
-        num.zero_()
-        den.zero_()
+    launch = bind_fold(routes, values, masks, density, call, num, den, plane if entry is not None else None,
+                       plane, plan_descriptor=plan, products=products)
 
     def run():
         if not kernel:
             scale_products(routes, out=products)
-            clear()
         launch()
 
     def reset():
-        if kernel:
-            clear()
         if entry is not None:
             plane.copy_(entry)
 
@@ -310,17 +313,18 @@ def produce(fx) -> Launch:
 
 
 def produce_decode(fx) -> Launch:
-    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.produce_decode`, the
-    launch in its descriptor's decode mode): the projection, every level's solve and format and the raw values, no mask
-    and no density."""
-    from fsla.ops.produce import produce_decode as decode
+    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.launch` in its
+    descriptor's decode mode, as `produce_decode` makes it): the projection, every level's solve and format and the raw
+    values, no mask and no density. A stamped session's entry states the call's stamp level."""
+    from fsla.ops.produce import launch
 
     layer = fx["layer"]
     token = fx["x"][:, :1].contiguous()
+    level = stamp_level(fx)
 
     def run():
         with torch.no_grad():
-            return decode(token, layer.routing, layer._weights(token))
+            return launch(token, layer.routing, layer._weights(token), decode=True, stamp=level)
 
     return Launch(call=run)
 
@@ -474,9 +478,12 @@ SUBJECTS = {
     "prefill": _subject("prefill", prefill_op, level="op", stamp="csrc_build_stamp"),
     #: the prefill from the state its cell binds, leaving the final state stored, beside `prefill`'s stateless call
     "prefill_stateful": _subject("prefill_stateful", prefill_stateful_op, level="op", stamp="csrc_build_stamp"),
-    #: the carry from the state its cell binds
+    #: the whole carry and its op, each refused by name until its read phase is built
     "carry": _subject("carry", carry, level="kernel", stamp="csrc_build_stamp"),
-    "carry_op": _subject("carry_op", carry_op, level="op", stamp="csrc_build_stamp", stamps_call=True),
+    "carry_op": _subject("carry_op", carry, level="op", stamp="csrc_build_stamp", stamps_call=True),
+    #: the carry's fold from the state its cell binds, alone and with its planning launch
+    "carry_fold": _subject("carry_fold", carry_fold, level="kernel", stamp="csrc_build_stamp"),
+    "carry_fold_op": _subject("carry_fold_op", carry_fold_op, level="op", stamp="csrc_build_stamp", stamps_call=True),
     #: the carry's planning launch
     "carry_plan": _subject("carry_plan", carry_plan, level="kernel", stamp="csrc_build_stamp"),
     #: the intra: every within-window pair added into zeroed planes

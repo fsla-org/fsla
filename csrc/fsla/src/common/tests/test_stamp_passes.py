@@ -133,7 +133,7 @@ def between_launches(stream: list) -> list:
     return [entry for entry in stream[at[0]:at[-1]] if entry[0] != "launch"]
 
 
-@pytest.mark.requires_kernel("intra", "readout")
+@pytest.mark.requires_kernel("carry", "intra", "readout")
 def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monkeypatch, probe):
     """THE STAMPED PREFILL: the planning launch's, the carry's, the intra's and the readout's rows copied first, then the four
     launches in order with no stream operation -- no copy and no torch operation -- between them, each on the rows its copy
@@ -154,17 +154,17 @@ def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monk
 
 
 def test_a_launch_bound_outside_its_calls_passes_puts_a_copy_between_two_launches(monkeypatch, probe):
-    """THE CHECK HAS TEETH: the carry's op and the intra's made one after the other, not in the composed call's passes, are two
+    """THE CHECK HAS TEETH: the fold's call and the intra's one after the other, not in the composed call's passes, are two
     calls: the carry's two launches bound before its first, the intra bound just before it, so its copy sits between the
     carry's launch and its own -- the stamped call that serialized its dependent launches."""
-    from fsla.ops.carry import carry
+    from fsla.ops.carry import fold, output_planes
     from fsla.ops.intra import intra
 
     launch = _launch()
     ops = launch.operands
     stream = _stamped(monkeypatch, probe)
-    num, den = carry(ops.routes, ops.values, ops.masks, ops.density, launch.descriptor,
-                     workspace=torch.zeros(1, dtype=torch.uint8))
+    fold(ops.routes, ops.values, ops.masks, ops.density, launch.descriptor, workspace=torch.zeros(1, dtype=torch.uint8))
+    num, den = output_planes(ops.routes, ops.values)
     intra(ops.routes, ops.values, num, den, launch.descriptor, dependent=True)
     assert [entry[0] for entry in stream if entry[0] != "op"] == ["copy", "copy", "launch", "launch", "copy", "launch"]
     assert [entry[1] for entry in between_launches(stream) if entry[0] == "copy"] == ["intra_kernel"]

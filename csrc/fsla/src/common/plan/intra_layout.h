@@ -107,6 +107,14 @@ struct IntraLayout {
     return (channels + kSliceChannels - 1) / kSliceChannels;
   }
 
+  //: At a stored width that fills half a slice, a token line's mass columns at the copy's swizzled place.
+  FSLA_INTRA_LAYOUT_FN constexpr unsigned mass_place(unsigned line) const {
+    const unsigned chunk =
+        static_cast<unsigned>(channels % kSliceChannels / kMass) ^ (line % kCoreLines);
+    return (value_slices() - 1) * kSliceBytes + line * kLineBytes
+           + chunk * (kLineBytes / kCoreLines);
+  }
+
   //: A values stage is its slices, the ones a slice past the last and the write factors' line group.
   FSLA_INTRA_LAYOUT_FN constexpr int ones() const { return value_slices() * kSliceBytes; }
 
@@ -124,7 +132,7 @@ struct IntraLayout {
     return kWriteTile * kMaxLevels * kMaxWidth + values_stage();
   }
 
-  //: The split into groups that moves the fewest bytes a tile pair, the larger group on a tie.
+  //: A group takes every term whose slices fit; slices are swapped only where one term's alone do not.
   FSLA_INTRA_LAYOUT_FN constexpr IntraFit fit(const int* widths, int levels, int terms,
                                               RingBytes ring) const {
     int digits = 0, slices = 0, widest = 0, level = 0;
@@ -136,18 +144,10 @@ struct IntraLayout {
       widest = pair > widest ? pair : widest;
     }
     IntraFit out{slices, 1, terms, 0, 0, 0, 0};
-    std::int64_t least = -1;
-    for (int in_hand = 1; in_hand <= terms; ++in_hand) {
-      const int groups = (terms + in_hand - 1) / in_hand;
-      const int need = in_hand * slices;
-      const int swapped = need <= room() ? 0 : need - (room() - kSwapSlots);
-      const std::int64_t again = std::int64_t{swapped} * kReadBlock * kSliceDigits;
-      const std::int64_t moved = groups * (kWriteTile * digits + values_copied() + again);
-      if (least < 0 || moved <= least) {
-        least = moved;
-        out.in_hand = in_hand, out.groups = groups, out.swapped = swapped;
-      }
-    }
+    const int fits = room() / slices;
+    out.in_hand = fits < 1 ? 1 : (fits < terms ? fits : terms);
+    out.groups = (terms + out.in_hand - 1) / out.in_hand;
+    out.swapped = fits ? 0 : slices - (room() - kSwapSlots);
     const bool alone = out.in_hand == 1;
     out.pair_stages = alone ? (levels + 1) / 2 : 1;
     out.stage_bytes = widened(level) * kWriteTile * (alone ? widest : digits);

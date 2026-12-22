@@ -296,3 +296,83 @@ def test_a_decode_call_of_another_length_is_refused_by_name():
     x = torch.randn(1, 2, 64, device="cuda").bfloat16()
     with torch.no_grad(), pytest.raises(ValueError, match="a decode call of the producer is one token a sequence, got 2"):
         launch(x, routing, layer._weights(x), decode=True)
+
+
+def test_a_level_width_outside_the_contract_is_refused_by_name_before_it_is_rounded():
+    """The launch entry itself, handed a level width no routing can declare, refuses it by name: the width is checked
+    before anything is derived from it."""
+    from fsla.ops._ext import extension
+
+    x = torch.zeros(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+    weights = torch.zeros(1, 8, 64, device="cuda", dtype=torch.bfloat16)
+    values = torch.zeros(8, 64, device="cuda", dtype=torch.bfloat16)
+    empty = torch.empty(0, device="cuda")
+    with pytest.raises(RuntimeError, match="level width is 1 to 256, got 2147483647"):
+        extension().produce(x, weights, None, torch.zeros(1, 0, device="cuda"), values, [], [], [], empty, empty, empty, [],
+                            None, [2 ** 31 - 1], [0, 0], [-1, -1], [], "produce")
+
+
+def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64):
+    """A layer of ``routing`` with zero projection weights, so each row's logits are its biases: what its launch, as a
+    prefill call of one token and as a decode call, misses of the fp64 composition under the producer's scale and digit
+    rules (`tests/oracle/tolerances.py`), each miss in words."""
+    import fsla
+    from fsla.ops.produce import _composition, launch
+    from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
+
+    torch.manual_seed(47)
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=8).cuda().eval()
+    misses = []
+    with torch.no_grad():
+        layer.route_W.zero_()
+        layer.route_bias.copy_(route_bias.to(layer.route_bias).expand_as(layer.route_bias))
+        if gain_bias is not None:
+            layer.gain_bias.fill_(gain_bias)
+        x = torch.randn(3, 1, hidden, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        wide = type(weights)(route_W=weights.route_W.double(), route_bias=weights.route_bias.double(),
+                             gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
+        ref = _composition(x.double(), layer.routing, layer.routing.layout(), wide)[0]
+        for form, made in (("prefill", launch(x, routing, weights)), ("decode", launch(x, routing, weights, decode=True))):
+            for side in ("read", "write"):
+                for level in range(ref.topology.D):
+                    got, want = made.routes.side(side)[level], ref.side(side)[level]
+                    scale = ((got.scale.double() - want.scale.double()).abs() / want.scale.double().abs()).max().item()
+                    digit = (got.rows().int() - want.rows().int()).abs().max().item()
+                    if not scale <= PRODUCE_SCALE_RTOL or digit > PRODUCE_DIGIT_ATOL:
+                        misses.append(f"{form} {side} level {level}: scale off by {scale:.3g} of itself, a digit by {digit}")
+    return misses
+
+
+def test_an_entmax_row_whose_support_changes_at_every_sweep_is_solved_within_the_rules():
+    """A 256-wide entmax 1.5 row of plateaus under one top: the logits above each sweep's threshold are a different set
+    than the sweep before's, so the threshold is exact only once the set stops changing."""
+    import fsla
+    from fsla.routing.types import entmax
+
+    row = torch.tensor([0.0] + [-1.125] * 23 + [-1.5625] * 24 + [-1.75] * 88 + [-1.9375] * 120)
+    routing = fsla.Routing(topology=(256,), write=fsla.RoutingTerm((entmax(1.5),), gain=False),
+                           read=(fsla.RoutingTerm((entmax(1.5),), gain=False),), bias=True)
+    assert not _held_to_the_composition(routing, route_bias=torch.cat([row, row]))
+
+
+def test_a_softmax_row_is_the_same_under_a_large_common_shift():
+    """Every logit 53,900: a softmax row is unchanged by a shift of all its logits, so each digit is 255 and the scale a
+    sixteenth."""
+    import fsla
+    from fsla.routing.types import softmax
+
+    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=False),
+                           read=(fsla.RoutingTerm((softmax(),), gain=False),), bias=True)
+    assert not _held_to_the_composition(routing, route_bias=torch.full((32,), 53900.0))
+
+
+def test_a_gain_far_below_zero_keeps_its_small_value():
+    """A gain bias of -18 on zero logits: the gain is softplus(-18), about 1.5e-8, and the first level's scale is the
+    row's largest value times it, never zero."""
+    import fsla
+    from fsla.routing.types import softmax
+
+    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=True),
+                           read=(fsla.RoutingTerm((softmax(),), gain=True),), bias=True)
+    assert not _held_to_the_composition(routing, route_bias=torch.zeros(32), gain_bias=-18.0)

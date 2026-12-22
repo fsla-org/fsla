@@ -3,6 +3,7 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:checks.bzl", "allow", "kernel_checks")
+load("//bazel:floor.bzl", "kernel_floor")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
@@ -66,6 +67,8 @@ kernel_oracle(
         arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178"),
         arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178"),
         arm("carry-alt-k4-16x16x16-T256-s18771"),
+        arm("carry-alt-k4-16x16x16-T4160-q2-h3-s7606"),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604"),
         arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
         arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
         arm("carry-alt-k4-256x256-T1024-q4-s63104"),
@@ -116,6 +119,7 @@ kernel_checks(
     name = "check",
     kernel = "intra",
     allow = [
+        allow("expansion_integer_division", 4, "a CTA divides its place by run-time counts once: its write plane at each warpgroup's entry, its head in the values' lane"),
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
     ],
     sources = [":sources", "//csrc/fsla/src/intra/blackwell:sources"],
@@ -189,14 +193,22 @@ kernel_inspect(
     package = package_name(),
 )
 
+#: Each climb cell pairs its own counters with its time from the full session.
+kernel_floor(
+    name = "floor",
+    visibility = ["//:__subpackages__"],
+    cells = CLIMB_CELLS,
+    owed = "all four climb cells exceed the instruction issue bound on the B200",
+)
+
 #: ONE TILE PAIR, THEN WHOLE WINDOWS: every role and hand-off once, then every stage of every ring used again, in one
-#: group and in two with swapped slices.
+#: group and in a group a term; then slices through the swap slots.
 kernel_sanitize(
     name = "sanitize",
     tests = [
         "csrc/fsla/src/intra/tests/test_intra_contract.py::test_the_intra_adds_into_the_planes_it_is_given",
     ],
-    #: the three tools over the three cells ran 19.2 s on the card: the next timeout at or above three times that
+    #: the three tools over the four cells ran 23.2 s on the card: the next timeout at or above three times that
     timeout = "moderate",
     #: synccheck's default tracking overflows: a CTA holds two barriers a hand-off, 68, and the call's grid is 16 CTAs
     tool_options = {"synccheck": [
@@ -212,10 +224,10 @@ kernel_obligations(
     phases = {"owed": "the intra has no stamped arm"},
     manifest = "//csrc/fsla/src/intra:check",
     time = "//csrc/fsla/src/intra:time",
-    stored = {"owed": "the data pin holds no B200 intra session"},
-    floor = {"owed": "no instruction stream recorded"},
+    stored = "@fsla//csrc/fsla/src/intra:time",
+    floor = "//csrc/fsla/src/intra:floor",
     unit = "csrc/fsla/src/intra/tests/test_intra_contract.py",
     integration = {"owed": "the composed prefill waits on the readout"},
     first_run = "unit",
-    layout = {"owed": "no round-trip test of the stages' layout"},
+    layout = "csrc/fsla/src/intra/tests/test_intra_storage.py::test_round_trip_of_the_values_and_their_ones",
 )

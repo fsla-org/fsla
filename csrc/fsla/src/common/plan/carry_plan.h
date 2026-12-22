@@ -11,7 +11,7 @@
 namespace fsla::plan {
 
 //: FIXED by the read term limit
-inline constexpr int kMaxReadTerms = 8;
+inline constexpr int kMaxReadTerms = 16;
 inline constexpr int kCarryMaxLevels = CarryLayout::kMaxLevels;
 
 struct CarryTraversal {

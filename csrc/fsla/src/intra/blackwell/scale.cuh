@@ -91,12 +91,9 @@ struct Scale {
   __device__ __forceinline__ void mass(ops::SmemAddr stage) const {
     if constexpr (Channels % Layout::kSliceChannels != 0) {
       constexpr unsigned kOne = 0x3F803F80u;
-      constexpr unsigned kChunk = Channels % Layout::kSliceChannels / Layout::kMass;
       const unsigned line = (quarter % 2) * ops::kBallotLanes + lane;
-      const ops::SmemAddr last = stage + (S::layout().value_slices() - 1) * Layout::kSliceBytes;
-      const unsigned chunk = kChunk ^ (line % Layout::kCoreLines);
       if (half == 0 && quarter < 2)
-        ops::store_shared_vec16(last + line * Layout::kLineBytes + chunk * S::kLineBytes,
+        ops::store_shared_vec16(stage + S::layout().mass_place(line),
                                 uint4{kOne, kOne, kOne, kOne});
       ops::async_fence();
       ops::warp_sync();
@@ -105,7 +102,7 @@ struct Scale {
 
   __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
-    const int plane = (walk.batch * args.heads + walk.head) * args.read_terms;
+    const int plane = walk.plane * args.read_terms;
     unsigned pair = 0;
     Ring values{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {

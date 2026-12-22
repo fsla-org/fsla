@@ -77,8 +77,8 @@ _LAUNCHLESS = {
     "no device work",
     "fsla_step_bytes": "a host derivation over a step's shape and the device's window (common/plan/segments.h); "
     "no device work",
-    "fsla_step_policy": "a host derivation over a step's shape, a byte limit and the device's window "
-    "(common/plan/segments.h); no device work",
+    "fsla_step_policy": "a host derivation over a step's shape and length, a byte limit and the device's window and SM "
+    "count (common/plan/segments.h); no device work",
     "carry_build_stamp": "returns a compiled-in stamp",
     "intra_build_stamp": "returns a compiled-in stamp",
     "csrc_build_stamp": "returns a compiled-in stamp",
