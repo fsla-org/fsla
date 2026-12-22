@@ -30,16 +30,18 @@ A lane is a read token of the read block in hand. Columns are 32-bit. A scale or
 lane quarter: its addresses carry the quarter's first lane, 32 times the warp's place among four, in their upper half
 (`own_column`). The issuer's steps address lane 0 and span all 128.
 
-An arm whose every level has 16 digits holds two sets of score tiles and one weight set, any other one set and two.
+An arm holds two sets of score tiles and one weight set where the slices of one term, every level at the arm's widest, fit
+beside them, and one set and two weight sets otherwise. At 64 channels that is every arm but depth three and four at 256
+digits.
 
-| Tenant | First column | At 16 digits | Columns | A lane's words |
+| Tenant | First column, one set | First column, two sets | Columns | A lane's words |
 | --- | ---: | ---: | ---: | --- |
 | Score tiles, two a set | 0, 64 | 0, 64; 128, 192 | 64 each | Column c is the level's exact sum against write token c |
 | Weight sets | 128, 160 | 256 | 32 each | Eight columns a value step: 16 write tokens as BF16 pairs |
 | Accumulator | 192 | 288 | Stored width + 8 | A channel a column, then the mass and seven unused columns |
 | Read slices | 200 + stored width | 296 + stored width | 8 each | The lane's 32 digits of one level of one term, in order, or a 16-digit level's 16 as BF16 where the call widens |
 
-The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128, and 23, 19, 15 and 11 at 16 digits. Where a group passes slices through the swap
+The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128, and 23, 19, 15 and 11 beside two sets of score tiles. Where a group passes slices through the swap
 slots, the slots are the last two slices' columns.
 
 ## Shared memory
@@ -88,9 +90,9 @@ precede the last value steps of the one before. A level's first step overwrites 
 read block's first value step overwrites the accumulator. A pair's first level takes the first score tile and its second
 the other, the pair one commit group. Tile pairs alternate between two weight sets.
 
-A level of 16 digits is one step, so a pair of levels is two, far shorter than the round trip of a commit, the scale warps'
-load and their release. There the pairs alternate between two sets of score tiles, and one is stepped while the other is
-loaded. At depth three and four a term's first pair takes one set and its second the other, a constant of the code; at depth
+A pair of levels' tiles are away for the round trip of a commit, the scale warps' load and their release, longer than the
+pair's steps at narrow widths. With two sets of score tiles the pairs alternate between them, and one is stepped while the other
+is loaded. At depth three and four a term's first pair takes one set and its second the other, a constant of the code; at depth
 one and two a term's one pair and the next term's alternate. One weight set makes the room: weights are stored once a tile
 pair, and the value steps that free the set are issued behind the next pair's Grams, before the scale warps are done with them.
 
@@ -157,6 +159,9 @@ inside a live row. A reduction's address formed from a run-time select, 32 of th
 
 The order of every wait and arrival is replayed outside the kernel under random interleavings, each tenant's contents
 tagged, before a role's body changes it.
+
+A group's rows are asked into the L2 a group ahead: at a group's first tile pair one thread issues a bulk prefetch a level a
+term of the next group, or of the later read block's first, since the loads at a group's start are what the issuer waits on.
 
 ### A supply lane's order
 

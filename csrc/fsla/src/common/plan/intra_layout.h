@@ -30,8 +30,8 @@ struct RingBytes {
 };
 
 struct IntraLayout {
-  //: the stored width, and the digits of the arm's widest level
-  int channels, widest;
+  //: the stored width, the digits of the arm's widest level and its depth
+  int channels, widest, levels;
 
   //: FIXED by the bundle: a routing tile's tokens
   static constexpr int kWriteTile = 64;
@@ -77,11 +77,17 @@ struct IntraLayout {
     return widest > kBlockDigits ? 1 : 2;
   }
 
-  //: Where a level is one step, the scale warps load one pair of levels while the next is stepped: two sets of score
-  //: tiles, their room one weight set's. Elsewhere one set, and weights a tile pair ahead.
-  FSLA_INTRA_LAYOUT_FN constexpr int score_sets() const { return widest > kBlockDigits ? 1 : 2; }
+  //: Two sets of score tiles and one of weights where a term of the arm's widest levels still fits beside them: the
+  //: scale warps load one pair of levels while the next is stepped. Elsewhere one set, and weights a tile pair ahead.
+  FSLA_INTRA_LAYOUT_FN constexpr bool paired() const {
+    const int taken = kMostSets * kScoreTiles * kWriteTile + kWriteTile / 2 + channels + kMass;
+    return (kColumns - taken) / kSliceColumns
+           >= levels * ((widest + kSliceDigits - 1) / kSliceDigits);
+  }
 
-  FSLA_INTRA_LAYOUT_FN constexpr int weight_sets() const { return widest > kBlockDigits ? 2 : 1; }
+  FSLA_INTRA_LAYOUT_FN constexpr int score_sets() const { return paired() ? 2 : 1; }
+
+  FSLA_INTRA_LAYOUT_FN constexpr int weight_sets() const { return paired() ? 1 : 2; }
 
   FSLA_INTRA_LAYOUT_FN constexpr int score(int tile) const { return tile * kWriteTile; }
 
@@ -160,17 +166,18 @@ struct Call {
 
 inline constexpr Call kCalls[] = {
     {64, 256, 2, 1, {256, 256}, {16, 1, 1, 0, 32768, 1, 4}},
-    {64, 256, 2, 4, {256, 256}, {16, 2, 2, 3, 32768, 1, 4}},
+    {64, 256, 2, 4, {256, 256}, {16, 1, 4, 0, 32768, 1, 4}},
     {64, 16, 4, 1, {16, 16, 16, 16}, {4, 1, 1, 0, 4096, 2, 8}},
     {128, 256, 4, 1, {256, 256, 256, 256}, {32, 1, 1, 11, 32768, 2, 2}},
     {64, 128, 3, 1, {16, 128, 32}, {6, 1, 1, 0, 9216, 2, 6}},
-    {64, 64, 1, 31, {64}, {2, 15, 3, 0, 4096, 1, 8}},
+    {64, 64, 1, 31, {64}, {2, 9, 4, 0, 4096, 1, 8}},
 };
 
 constexpr bool holds() {
   const RingBytes ring{std::int64_t{IntraLayout::kSliceBytes} * 28 + IntraLayout::kSliceBytes / 16};
   for (const auto& call : kCalls)
-    if (!(IntraLayout{call.channels, call.widest}.fit(call.widths, call.levels, call.terms, ring)
+    if (!(IntraLayout{call.channels, call.widest, call.levels}.fit(call.widths, call.levels,
+                                                                   call.terms, ring)
           == call.fit))
       return false;
   return true;

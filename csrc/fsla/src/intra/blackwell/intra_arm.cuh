@@ -28,7 +28,7 @@ template <int kCc, int Channels, int Depth, int Widest, int Window, int Stamp>
 __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     const __grid_constant__ Arguments args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
-  using S = Storage<Bt, Channels, Widest>;
+  using S = Storage<Bt, Channels, Widest, Depth>;
   using Tiles = typename S::Tiles;
   static_assert(Window % (2 * Layout::kReadBlock) == 0);
   static_assert(Depth >= 1 && Depth <= Layout::kMaxLevels && Widest >= Layout::kBlockDigits
@@ -95,7 +95,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
 template <int Channels, int Depth, int Widest, int Window, int Stamp>
 cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
-  using S = Storage<Bt, Channels, Widest>;
+  using S = Storage<Bt, Channels, Widest, Depth>;
   using Tiles = typename S::Tiles;
   Arguments call = args;
   call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, {S::kRingBytes});

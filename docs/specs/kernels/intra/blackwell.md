@@ -113,8 +113,8 @@ One allocation of 512 columns, 128 lanes, at every arm.
 
 | Tenant | Columns | Last use |
 | --- | ---: | --- |
-| Score tiles, two a set: one set, or two in a call whose every level has 16 digits | 128 a set | The scale warps' load |
-| Weight sets: two, or one in a call whose every level has 16 digits | 32 a set | The consuming value group's commit |
+| Score tiles, two a set: two sets where a term of the arm's widest levels fits beside them, otherwise one | 128 a set | The scale warps' load |
+| Weight sets: one beside two sets of score tiles, two beside one | 32 a set | The consuming value group's commit |
 | One accumulator | The arm's stored width + 8, at most 136 | The drain's load |
 | Read slices | The columns left, 8 a slice | The last Gram that reads the slice |
 
@@ -220,7 +220,7 @@ matters".
 
 Blake (2026-12-21), on scoring 16-digit levels in BF16, the read side widened by the drain warps as they store it and the
 write side by the warp that had no role: "Ok to try g"; then, in the same calls, on two sets of score tiles and one weight set
-in place of one set and two: "Ok".
+in place of one set and two: "Ok"; then on the same at every width, wherever one term's slices still fit beside them: "Ok".
 
 Blake (2026-12-17), on the read product folded into the weight, the zeroed block, the one issuing lane, the scores loaded to
 registers at once, and the terms' weights summed before the rounding: "458 ok".

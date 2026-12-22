@@ -169,6 +169,27 @@ struct Drain {
     }
   }
 
+  //: The next group's rows asked into the L2 as a group starts, so its slices' loads find them near: a level's rows of
+  //: a read block's tiles are one run, and one thread asks for it.
+  __device__ __forceinline__ void ask(const Following& to) const {
+    const unsigned tiles = args.tokens / Layout::kWriteTile;
+    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + to.term;
+    const int first = to.read * Layout::kReadBlock;
+    const int held =
+        walk.held - first < Layout::kReadBlock ? Layout::kWriteTile : Layout::kReadBlock;
+    const Levels all = levels();
+#pragma unroll 1
+    for (int term = 0; term < to.in_hand; ++term) {
+      static_for<Depth>([&](auto index) {
+        constexpr int l = decltype(index)::value;
+        const unsigned tile = (plane + term) * tiles + (walk.token + first) / Layout::kWriteTile;
+        const unsigned bytes = all.width(l) * Layout::kWriteTile;
+        ops::prefetch_l2(all.rows(l) + std::uint64_t{tile} * bytes,
+                         {static_cast<unsigned>(all.width(l) * held)}, lane == 0);
+      });
+    }
+  }
+
   //: The first batch of the group a tile pair hands over to, loaded while that pair still computes.
   __device__ __forceinline__ void bring(Batch& held, const Following& to) const {
     const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + to.term;
@@ -266,6 +287,12 @@ struct Drain {
     feed(at, at.first_of_group ? 0 : resident, at.in_hand * fit.term_slices, held,
          Place{*this, resident, told, swap});
     if (!told) announce();
+    if (at.first_of_group) {
+      Visit last = at;
+      last.last_of_group = true;
+      const Following next = walk.following(fit, args.read_terms, last);
+      if (next.any) ask(next);
+    }
     group += at.first_of_group;
     const Following to = walk.following(fit, args.read_terms, at);
     if (to.any && !ends) bring(held, to);
