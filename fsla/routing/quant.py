@@ -59,10 +59,17 @@ def tile_major(rows: torch.Tensor) -> torch.Tensor:
 
 
 def token_major(data: torch.Tensor, tokens: int, width: int) -> torch.Tensor:
-    """Tile-major rows -> the token-major ``[B, T, H, width]`` copy the references read (the padding dropped)."""
-    B, H, tiles, blocks = data.shape[:4]
-    rows = data.permute(0, 2, 4, 1, 3, 5).reshape(B, tiles * TILE_TOKENS, H, blocks * BLOCK_DIGITS)
-    return rows[:, :tokens, :, :width]
+    """Tile-major rows -> the token-major ``[B, T, H, width]`` copy the references read (the padding dropped). Only the
+    call's ``tokens`` lines are read: a decode call's tile holds its one token's line and nothing else that is written
+    (docs/specs/interface/bundle.md#decode-tile)."""
+    B, H, _, blocks = data.shape[:4]
+    whole, rest = divmod(tokens, TILE_TOKENS)
+    tiles = data.permute(0, 2, 4, 1, 3, 5)
+    parts = [tiles[:, :whole].reshape(B, whole * TILE_TOKENS, H, blocks * BLOCK_DIGITS)] if whole else []
+    if rest:
+        parts.append(tiles[:, whole, :rest].reshape(B, rest, H, blocks * BLOCK_DIGITS))
+    rows = parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+    return rows[..., :width]
 
 
 @dataclass(frozen=True, slots=True)

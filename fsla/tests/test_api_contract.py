@@ -609,3 +609,26 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
     assert out.stdout.strip().endswith("CLEAN"), (
         f"the prefill path pulled in a `measure/` or `tests/` module, which it "
         f"must not: {out.stdout!r}")
+
+
+@pytest.mark.parametrize("tokens", [1, 63, 64, 65, 128, 200])
+def test_the_token_major_rows_are_the_whole_tiles_conversion_trimmed_and_read_only_the_calls_lines(tokens):
+    """`token_major` returns what converting every whole tile and then trimming to the call's tokens returns, the
+    definition the references read, for a call of one token, of part of a tile, of whole tiles and of both. It reads
+    no line past the call's tokens: the same rows come back whatever those lines hold, as a decode call's tile holds
+    its one token's line and nothing else that is written."""
+    B, H, width, blocks = 2, 3, 20, 2
+    tiles = -(-tokens // quant.TILE_TOKENS)
+    generator = torch.Generator().manual_seed(tokens)
+    data = torch.randint(0, 256, (B, H, tiles, blocks, quant.TILE_TOKENS, quant.BLOCK_DIGITS), generator=generator,
+                         dtype=torch.uint8)
+    whole = data.permute(0, 2, 4, 1, 3, 5).reshape(B, tiles * quant.TILE_TOKENS, H, blocks * quant.BLOCK_DIGITS)
+    rows = quant.token_major(data, tokens, width)
+    assert torch.equal(rows, whole[:, :tokens, :, :width])
+    past = data.clone()
+    lines = past.permute(0, 2, 4, 1, 3, 5)
+    for tile in range(tiles):
+        first = max(tokens - tile * quant.TILE_TOKENS, 0)
+        lines[:, tile, first:] = 0xAB
+    assert torch.equal(quant.token_major(past, tokens, width), rows)
+
