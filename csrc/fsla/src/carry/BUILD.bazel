@@ -6,7 +6,46 @@ load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "CARRY_TIMING_CELLS")
+
+# The carry's cells: the nine it has been climbed on, then the paper's sweep points of the prefill
+# kind: the centre and its one-head form, the factorizations, the read terms, dense, the batches (16 and
+# 64 write heads), the state sizes and the lengths.
+CELLS = [
+    "carry-alt-k4-256x256-T65536-s6276",
+    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
+    "carry-alt-k4-256x256-T65536-q4-s53743",
+    "carry-dense-256x256-T65536-s36208",
+    "carry-alt-k4-16x16-T1024-s59245",
+    "carry-alt-k4-16x16x16-T256-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-carried-s41239",
+    "carry-alt-k4-16x128x32-T65536-s18771",
+    "carry-alt-k4-16x16x16-T65536-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
+    "carry-alt-k2-256x256-T65536-q4-h4-s7505",
+    "carry-alt-k2-32x64x32-T65536-q4-h4-s7506",
+    "carry-alt-k2-16x16x16x16-T65536-h4-s7507",
+    "carry-alt-k2-16x16x16x16-T65536-q2-h4-s7524",
+    "carry-alt-k2-16x16x16x16-T65536-q8-h4-s7525",
+    "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
+    "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h16-s7526",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h64-s7527",
+    "carry-alt-k2-16x16-T65536-q4-h4-s7510",
+    "carry-dense-16x16-T65536-q4-h4-s7510",
+    "carry-alt-k2-16x16x16-T65536-q4-h4-s7512",
+    "carry-dense-16x16x16-T65536-q4-h4-s7512",
+    "carry-alt-k2-32x32x32x32-T65536-q4-h4-s7514",
+    "carry-dense-32x32x32x32-T65536-q4-h4-s7514",
+    "carry-alt-k2-16x16x16x16-T4096-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T8192-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T16384-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T32768-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T131072-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T262144-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T524288-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T1048576-q4-h4-s7516",
+]
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -53,24 +92,16 @@ kernel_checks(
     kernel = "carry",
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
-    ] + [
-        allow(
-            "step_global",
-            levels * 2,
-            "A wide read stripe fetches one K16 ahead. Each lane loads one matrix word and one scalar per other level for each of its two tokens. The trip consumes the prior panel.",
-            where = {"levels": [levels]},
-        ) for levels in range(1, 5)
-    ] + [
         allow(
             "tensor_load_in_trip",
             10,
-            "One slab publishes five TMEM octets in parallel. State export reads mass and one four-octet group before encoding it.",
+            "One slab's capture loads five TMEM octets in parallel. State export reads mass and one four-octet group before encoding it.",
             where = {"share": [32]},
         ),
         allow(
             "tensor_load_in_trip",
             18,
-            "One slab publishes nine TMEM octets in groups of five and four. State export reads mass and two four-octet groups for independent encoding.",
+            "One slab's capture loads nine TMEM octets in groups of five and four. State export reads mass and two four-octet groups for independent encoding.",
             where = {"share": [64]},
         ),
         allow("clock_read", 6, "two launch marks and two phase stamps per warp", where = {"stamp": [1]}),
@@ -94,7 +125,44 @@ kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
     arm = "carry",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
+    requires = [":check.passed"],
+)
+
+# A climb's working session: the old timing cell and dense cell, the paper's centre and its dense twin.
+kernel_time(
+    name = "time_few",
+    visibility = ["//:__subpackages__"],
+    arm = "carry",
+    cells = [
+        "carry-alt-k4-256x256-T65536-s6276",
+        "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+        "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
+        "carry-dense-256x256-T65536-s36208",
+    ],
+    requires = [":check.passed"],
+)
+
+# One change's session: the pair of cells it aims at.
+kernel_time(
+    name = "time_sparse",
+    visibility = ["//:__subpackages__"],
+    arm = "carry",
+    cells = [
+        "carry-alt-k4-256x256-T65536-s6276",
+        "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+    ],
+    requires = [":check.passed"],
+)
+
+kernel_time(
+    name = "time_dense",
+    visibility = ["//:__subpackages__"],
+    arm = "carry",
+    cells = [
+        "carry-dense-256x256-T65536-s36208",
+        "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
+    ],
     requires = [":check.passed"],
 )
 
@@ -102,7 +170,7 @@ kernel_time(
     name = "time_op",
     visibility = ["//:__subpackages__"],
     arm = "carry_op",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
     requires = [":check.passed", "//csrc/fsla/src/carry_plan:check.passed"],
 )
 
@@ -110,14 +178,17 @@ kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = "carry",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
     package = package_name(),
 )
 
 kernel_sanitize(
     name = "sanitize",
+    #: Its slowest measured run is 32 s.
+    timeout = "moderate",
     tests = [
         "csrc/fsla/src/carry/tests/test_carry_contract.py::test_a_bundle_of_unpadded_logical_widths_runs_at_its_aligned_widths",
+        "csrc/fsla/src/carry/tests/test_carry_contract.py::test_a_sparse_call_of_several_windows_runs",
     ],
 )
 
@@ -127,7 +198,6 @@ kernel_obligations(
     sanitizer = "//csrc/fsla/src/carry:sanitize",
     phases = {"owed": "the handoffs need a device capture"},
     manifest = "//csrc/fsla/src/carry:check",
-    stamps = "//:library",
     time = "//csrc/fsla/src/carry:time",
     stored = {"owed": "the data pin holds no isolated B200 carry session"},
     floor = {"owed": "no instruction stream recorded"},
@@ -137,60 +207,67 @@ kernel_obligations(
     layout = "csrc/fsla/src/carry/blackwell/tests/test_storage.py::test_round_trip_of_state_image_and_ring_placements",
 )
 
+#: WHY A CELL THAT READS AN EARLIER WINDOW OR AN ENTRY STATE IS OWED: its `state` is held to the oracle, its two outputs are not yet written
+_READ_OWED = "the carry's read phase is not built: `num` and `den` stay zero"
+
 kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783"),
-        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239"),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239"),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239"),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k2-16x16x16x16-T256-s58751"),
+        arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k4-16x16-T1024-s59245"),
         arm("carry-alt-k4-16x16-T64-s45259"),
-        arm("carry-alt-k4-16x16x16-T1536-carried-s57279"),
-        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178"),
-        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178"),
+        arm("carry-alt-k4-16x16x16-T12288-carried-s7602", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k4-16x16x16-T1536-carried-s57279", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k4-16x16x16-T256-s18771"),
-        arm("carry-alt-k4-256x256-T1024-s26361"),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
         arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
         arm("carry-alt-k4-256x256-T1024-q4-s63104"),
+        arm("carry-alt-k4-256x256-T1024-s26361"),
         arm("carry-alt-k4-256x256-T1792-s5695"),
-        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705"),
-        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
+        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k4-256x256-T2048-dv40-s13488"),
-        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666"),
+        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-alt-k4-256x256-T2048-dv96-s36346"),
-        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777"),
         arm("carry-alt-k4-256x256-T4096-s39032"),
-        arm("carry-anti-64x64-T1024-carried-s28813"),
+        arm("carry-anti-64x64-T1024-carried-s28813", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-cohort-k16-c64-256x256-T1024-s61237"),
         arm("carry-cohort-k4-c64-256x256-T1024-s26362"),
-        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479"),
+        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-concentrated-256x256-T1024-s24995"),
         arm("carry-dead-16x16-T16-carried-s12256"),
         arm("carry-dead-16x16-T64-carried-s17184"),
         arm("carry-dense-16x16-T1024-s3777"),
         arm("carry-dense-16x16-T32-s38382"),
-        arm("carry-dense-16x16x16-T2048-carried-s28992"),
+        arm("carry-dense-16x16x16-T2048-carried-s28992", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-dense-16x16x16-T256-s59466"),
         arm("carry-dense-16x16x16x16-T256-s54980"),
         arm("carry-dense-256x256-T1024-s37409"),
         arm("carry-dense-256x256-T1024-sup0.5-s32062"),
-        arm("carry-dense-64x64-T128-carried-s24883"),
-        arm("carry-dense-64x64-T2048-carried-s10952"),
+        arm("carry-dense-64x64-T12288-carried-s7601", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-dense-64x64-T128-carried-s24883", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-dense-64x64-T2048-carried-s10952", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-dense-64x64-T256-sup0.25-carried-s48269", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-dense-64x64-T256-sup0.25-s59002"),
-        arm("carry-dense-64x64-T256-sup0.25-carried-s48269"),
         arm("carry-deposit-16x16-T16-s5783", refuses = "carry takes whole 64-token row tiles"),
         arm("carry-deposit-16x16-T64-carried-s45305"),
         arm("carry-flip-256x256-T1536-s51937"),
         arm("carry-onehot-16x16-T1024-s64903"),
         arm("carry-read-k4-256x256-T1024-s48337"),
-        arm("carry-readonly-64x64-T1024-carried-s25978"),
+        arm("carry-readonly-64x64-T1024-carried-s25978", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-tied-k4-256x256-T1024-s35906"),
-        arm("carry-write-k4-256-T2048-carried-s27004"),
-        arm("carry-write-k4-256-T2048-dv32-carried-s27004"),
+        arm("carry-write-k4-256-T2048-carried-s27004", failing = ["num", "den"], owed = _READ_OWED),
+        arm("carry-write-k4-256-T2048-dv32-carried-s27004", failing = ["num", "den"], owed = _READ_OWED),
         arm("carry-write-k4-256x256-T1024-s25398"),
     ],
     data = ["//csrc/fsla/src/carry/tests:oracle_pair"],

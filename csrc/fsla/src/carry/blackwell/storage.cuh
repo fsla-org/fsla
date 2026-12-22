@@ -9,6 +9,7 @@
 
 #include "carry/blackwell/handoff.cuh"
 #include "common/atoms/address.cuh"
+#include "common/atoms/mma.cuh"
 #include "common/smem_layout.cuh"
 #include "plan/carry_layout.h"
 
@@ -21,8 +22,12 @@ struct Controls;
 struct Payload;
 
 struct WriterIds;
+struct ReadSlots;
 struct ReaderIds;
 struct Packets;
+struct Staged;
+struct ListedIds;
+struct ListedWords;
 
 //: A lane copies one 16-byte line per strip. Indices are linear in token order.
 template <int Share>
@@ -53,7 +58,9 @@ struct Tensor {
   static constexpr int kN = Share + plan::CarryLayout::kDen;
   static constexpr int kSlabs = plan::CarryLayout::kStateChannels / Share / 128;
   static constexpr int kFold = kSlabs * kN;
-  static constexpr int kColumns = kFold + kSteps * 8;
+  //: The coefficient ring follows the state. The two partial blocks are the lane halves of one slab.
+  static constexpr int kPartial = kFold + kSteps * 8;
+  static constexpr int kColumns = kPartial + kN;
   //: FIXED by the SM100 single-CTA tensor memory allocation
   static constexpr int kCapacity = 512;
   static_assert(kColumns <= kCapacity);
@@ -84,9 +91,13 @@ struct Storage {
       Bt, 1, One<Controls, ControlBlock>,
       Fixed<Headers, plan::CarrySlot, Layout::kStreams * Layout::kHeaders>,
       Fixed<WriterIds, unsigned, Layout::kStreams * Layout::kHeaders * Layout::kMaxUnits * kUnit>,
-      Fixed<ReaderIds, unsigned, kReaders * 2 * kUnit>,
+      Fixed<ReadSlots, plan::CarryReadSlot, Layout::kReadGroups>,
+      Fixed<ReaderIds, unsigned, Layout::kReadGroups * Layout::kGroupRows>,
       Fixed<Packets, uint4, kLayout.packet_bytes() / kLineBytes>,
-      Fixed<Publication, std::uint16_t, kLayout.leaves()>,
+      Fixed<Staged, std::uint8_t, Layout::kStagedBytes>,
+      Fixed<ListedIds, unsigned, Layout::kListers * Layout::kBatches * Layout::kBatchTokens>,
+      Fixed<ListedWords, unsigned, Layout::kListers * Layout::kBatches * Layout::kBatchBursts>,
+      Fixed<Publication, std::uint32_t, kLayout.leaves()>,
       Reserved<Image, uint4, kLayout.image_bytes() / kLineBytes>, Rest<Payload, std::uint8_t>>;
 
   static constexpr int kCapacity = Tiles::kBudget;
@@ -97,23 +108,64 @@ struct Storage {
                 == kCapacity - kLayout.fixed_bytes() + kValueBytes);
   static_assert(kCapacity >= kLayout.minimum_bytes());
 
-  __host__ __device__ static constexpr unsigned permute(unsigned row) {
-    return (row & ~15u) | ((row & 2) << 2) | ((row & 12) >> 1) | (row & 1);
-  }
-
   __host__ __device__ static constexpr unsigned image_line(unsigned row, unsigned skew) {
     return row / kUnit * (2 * kN + 8) + skew;
   }
 
+  //: Eight K rows of a channel octet lie on eight consecutive lines, the octets 8 lines apart
+  //: and the run's upper half N + 1 lines on: the tensor unit's unswizzled MN-major operand.
   __host__ __device__ static constexpr int image(int row, int octet, int skew) {
-    return image_line(row, skew) + ((row >> 3) & 1) * (kN + 1) + 8 * octet
-           + ((row + 3 * ((row >> 3) & 1)) & 7);
+    return image_line(row, skew) + ((row >> 3) & 1) * (kN + 1) + 8 * octet + (row & 7);
   }
 
-  //: Consecutive K16 image runs start 2N+8 lines apart before skew.
-  //: On a 32-leaf boundary the second run sets bit four without carrying.
-  __host__ __device__ static constexpr unsigned image_step(unsigned shift, unsigned mask) {
-    return 2 * kN + 8 + ((16u >> shift) & mask);
+  //: One sixteen-row run as a tensor step's B, from the run's first line.
+  __host__ __device__ static constexpr ops::MatrixDescriptor image_operand(unsigned line) {
+    return ops::MatrixDescriptor::mn<0>(line, kN + 1, 8);
+  }
+
+  // RUN-TIME TILE Staged: TENANTS each burst's writer factors, batch lines and level pieces;
+  // DECIDED BY the execution tile's extent on each level; NOT COMPILE TIME BECAUSE the plan chooses the tile.
+  __device__ static ops::SmemAddr staged(unsigned offset) {
+    auto* data = Tiles::template get<Staged>();
+    return ops::smem_addr(data) + offset;
+  }
+
+  //: Where each burst slot's staged bytes lie: the first `held` in their own tile, the others in
+  //: the payload's bytes past the value strips and the ones tile, which the plan leaves.
+  struct StagedSlots {
+    ops::SmemAddr own, past;
+    unsigned held, bytes;
+
+    //: `Spare` where the tile's shape can place a slot in the spare bytes.
+    template <bool Spare>
+    __device__ ops::SmemAddr at(unsigned slot) const {
+      if constexpr (Spare)
+        return (slot < held ? own : past) + slot * bytes;
+      else
+        return staged(slot * bytes);
+    }
+  };
+
+  __device__ static StagedSlots staged_slots(const plan::CarryRings& rings, unsigned held,
+                                             unsigned bytes) {
+    const auto shared = [](unsigned value) {
+      return static_cast<unsigned>(ops::warp_uniform(static_cast<int>(value)));
+    };
+    return {shared(staged(0)), shared(payload(ones(rings) + kValueBytes) - held * bytes),
+            shared(held), shared(bytes)};
+  }
+
+  //: A batch's token ids and its burst words, `batch` counting a lister's batches together.
+  __device__ static ops::SmemAddr listed_ids(unsigned batch) {
+    return ops::smem_addr(Tiles::template get<ListedIds>()) + batch * Layout::kBatchTokens * 4;
+  }
+
+  __device__ static ops::SmemAddr burst_words(unsigned batch) {
+    return ops::smem_addr(Tiles::template get<ListedWords>()) + batch * Layout::kBatchBursts * 4;
+  }
+
+  __device__ static ops::SmemAddr group_ids(unsigned group) {
+    return ops::smem_addr(Tiles::template get<ReaderIds>()) + group * Layout::kGroupRows * 4;
   }
 
   //: Within a writer window, each complete group of 64 tokens spans all
@@ -139,8 +191,8 @@ struct Storage {
     return (0u - base) & (alignment - 1);
   }
 
-  // RUN-TIME TILE Payload: TENANTS gathered values and mass column;
-  // DECIDED BY writer count and strip capacity; NOT COMPILE TIME BECAUSE density chooses the tiles.
+  // RUN-TIME TILE Payload: TENANTS gathered values, mass column and the staged bytes of the burst slots past the staged tile's;
+  // DECIDED BY writer count, strip capacity and a burst's staged bytes; NOT COMPILE TIME BECAUSE density chooses the tiles.
   __device__ static ops::SmemAddr payload(int offset) {
     auto* data = Tiles::template get<Payload>();
     const auto skip = payload_skip(ops::smem_addr(data));

@@ -5,7 +5,39 @@ load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
 load("//bazel:defs.bzl", "tree_part")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "CARRY_TIMING_CELLS")
+
+# The planning launch's cells: the nine it has been timed on, then the paper's sweep points of the
+# prefill kind that move it: the centre, the factorizations, dense, the state sizes and the lengths.
+CELLS = [
+    "carry-alt-k4-256x256-T65536-s6276",
+    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
+    "carry-alt-k4-256x256-T65536-q4-s53743",
+    "carry-dense-256x256-T65536-s36208",
+    "carry-alt-k4-16x16-T1024-s59245",
+    "carry-alt-k4-16x16x16-T256-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-carried-s41239",
+    "carry-alt-k4-16x128x32-T65536-s18771",
+    "carry-alt-k4-16x16x16-T65536-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
+    "carry-alt-k2-256x256-T65536-q4-h4-s7505",
+    "carry-alt-k2-32x64x32-T65536-q4-h4-s7506",
+    "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-16x16-T65536-q4-h4-s7510",
+    "carry-dense-16x16-T65536-q4-h4-s7510",
+    "carry-alt-k2-16x16x16-T65536-q4-h4-s7512",
+    "carry-dense-16x16x16-T65536-q4-h4-s7512",
+    "carry-alt-k2-32x32x32x32-T65536-q4-h4-s7514",
+    "carry-dense-32x32x32x32-T65536-q4-h4-s7514",
+    "carry-alt-k2-16x16x16x16-T4096-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T8192-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T16384-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T32768-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T131072-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T262144-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T524288-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T1048576-q4-h4-s7516",
+]
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -61,7 +93,7 @@ kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
     arm = "carry_plan",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
     requires = [":check.passed"],
 )
 
@@ -69,7 +101,7 @@ kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
     arm = "carry_plan",
-    cells = CARRY_TIMING_CELLS,
+    cells = CELLS,
     package = package_name(),
 )
 
@@ -86,7 +118,6 @@ kernel_obligations(
     sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
     phases = {"owed": "the stamped timeline needs a device capture"},
     manifest = "//csrc/fsla/src/carry_plan:check",
-    stamps = "//:library",
     time = "//csrc/fsla/src/carry_plan:time",
     stored = {"owed": "the data pin holds no B200 planning session"},
     floor = {"owed": "no instruction stream recorded"},

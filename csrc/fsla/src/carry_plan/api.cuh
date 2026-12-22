@@ -22,7 +22,7 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, std::int64
                              Tensor& workspace, const Tensor& density,
                              const std::vector<Tensor>& masks,
                              const std::vector<std::int64_t>& slots,
-                             const std::vector<std::int64_t>& widths);
+                             const std::vector<std::int64_t>& widths, int cluster_bits);
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,
               cudaStream_t stream);

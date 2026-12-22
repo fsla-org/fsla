@@ -18,6 +18,12 @@ struct alignas(16) CarrySlot {
   std::uint64_t values_ready, released, header_ready;
 };
 
+//: One read group: up to 64 (token, term) rows of one job, its count and job in the tag.
+struct alignas(16) CarryReadSlot {
+  std::uint32_t tag[4];
+  std::uint64_t ids_ready, released;
+};
+
 struct CarryRings {
   int writer_units[2];
   int read_units;
@@ -25,16 +31,19 @@ struct CarryRings {
   int remaining_bytes;
 };
 
-//: One shared-memory allocation for every legal execution tile of the arm. The device chooses
-//: how many gathered value groups fit per destination.
+//: One shared-memory allocation for every legal execution tile of the arm.
 struct CarryLayout {
   //: FIXED by the 16-wide reduction step and the token group in a routing line
   static constexpr int kUnit = 16;
+  //: FIXED by a warp's 32 lanes, each holding one 32-token mask word. A window is whole pages.
+  static constexpr int kPage = 32 * 32;
   //: FIXED by the header ring in the Blackwell carry layout (docs/guides/blackwell/carry.md)
   static constexpr int kHeaders = 2;
   static constexpr int kHeaderBytes = sizeof(CarrySlot);
-  //: FIXED by the aligned control block containing the image and four fold exchanges.
-  static constexpr int kControlBytes = 128;
+  //: FIXED by the aligned control block: the image, the fold and read stages, the partial blocks and the slabs' captures.
+  static constexpr int kControlBytes = 416 + 608;
+  //: FIXED by the largest portable thread block cluster, eight CTAs.
+  static constexpr int kClusterBits = 3;
   //: FIXED by the two paired writer streams
   static constexpr int kStreams = 2;
   static constexpr int kMaxDigitLines = 256 / kUnit;
@@ -47,14 +56,22 @@ struct CarryLayout {
   //: FIXED by the state format group
   static constexpr int kNarrow = 32;
   static constexpr int kStateChannels = 512 * kWide;
-  //: FIXED by four lists of two token strips, seven private readers and four fold warps.
+  //: FIXED by four lists of two token strips.
   static constexpr int kMaxUnits = 8;
-  //: FIXED by two warpgroups sharing a single issuer warp.
-  static constexpr int kReaders = 7;
-  //: FIXED by four 32-lane owners of the 128-row state slab.
-  static constexpr int kFoldWarps = 4;
   //: FIXED by the overlapping producer and consumer stages
   static constexpr int kMinDepth = 2;
+  //: FIXED by the two writer pairs.
+  static constexpr int kWriteSchedulers = 4;
+  //: FIXED by two tensor workers in each of the four lane quarters.
+  static constexpr int kWorkers = 2 * 4;
+  static constexpr int kReadSchedulers = 16 - 1 - kWriteSchedulers - kWorkers;
+  //: FIXED by the 64-row tensor step.
+  static constexpr int kGroupRows = 64;
+  //: FIXED by the two lane halves of the partial slab.
+  static constexpr int kPartials = 2;
+  static constexpr int kReadGroups = kReadSchedulers * kMinDepth;
+  static constexpr int kReadHeaderBytes = sizeof(CarryReadSlot);
+  static constexpr int kMaxSlabs = kStateChannels / kNarrow / 128;
 
   int levels;
   int share;
@@ -77,11 +94,23 @@ struct CarryLayout {
 
   FSLA_CARRY_LAYOUT_FN constexpr int ones_bytes() const { return kUnit * share * 2; }
 
+  //: FIXED by four bursts of 32 tokens at most: a factor, sixteen batch lines and three pieces each.
+  static constexpr int kStagedBytes = 4 * 32 * (4 + 16 * 16 + 3 * 4);
+
+  //: FIXED by the scheduler's roles. A batch is half a page of token ids and a word a burst.
+  static constexpr int kListers = 2;
+  //: FIXED by a window's two batches a lister and the next window's two.
+  static constexpr int kBatchBits = 2;
+  static constexpr int kBatches = 1 << kBatchBits;
+  static constexpr int kBatchTokens = kPage / 2;
+  static constexpr int kBatchBursts = 2 * 32;
+  static constexpr int kListedBytes =
+      kListers * kBatches * (kBatchTokens + kBatchBursts) * static_cast<int>(sizeof(std::uint32_t));
+
   FSLA_CARRY_LAYOUT_FN constexpr int packet_bytes() const {
-    return kFoldWarps * kMinDepth * 32 * (kUnit + levels * 4);
+    return kWorkers * kMinDepth * 32 * (kUnit + levels * 4);
   }
 
-  //: A BF16 value row times eight rows is one complete swizzle period.
   FSLA_CARRY_LAYOUT_FN constexpr int swizzle_bytes() const { return share * 2 * 8; }
 
   //: FIXED by the 16-byte start alignment of every named shared tile.
@@ -93,23 +122,26 @@ struct CarryLayout {
 
   FSLA_CARRY_LAYOUT_FN constexpr int fixed_bytes() const {
     return image_bytes() + payload_slack() + ones_bytes() + kControlBytes
-           + kStreams * kHeaders * kHeaderBytes + leaves() * static_cast<int>(sizeof(std::uint16_t))
-           + packet_bytes() + (kStreams * kHeaders * kMaxUnits + kReaders * 2) * kUnit * 4;
+           + kStreams * kHeaders * kHeaderBytes + leaves() * static_cast<int>(sizeof(std::uint32_t))
+           + packet_bytes() + kStagedBytes + kListedBytes
+           + (kStreams * kHeaders * kMaxUnits * kUnit + kReadGroups * kGroupRows) * 4
+           + kReadGroups * kReadHeaderBytes;
   }
 
   FSLA_CARRY_LAYOUT_FN constexpr int minimum_bytes() const {
     return fixed_bytes() + kHeaders * kStreams * ones_bytes();
   }
 
-  //: Keep both generations. Fit as many whole writer strips as the pair can consume.
   FSLA_CARRY_LAYOUT_FN constexpr CarryRings partition(int capacity, int writers) const {
     const int room = capacity - fixed_bytes();
     const int cost = writers * kHeaders * ones_bytes();
     if (room < cost) return {};
     const int power = (room >= 2 * cost) + (room >= 4 * cost) + (room >= 8 * cost);
     const int units = kHeaders << power;
-    return {
-        {units, writers == 2 ? units : 0}, kReaders * 2, kUnit << power, room - (cost << power)};
+    return {{units, writers == 2 ? units : 0},
+            kReadGroups * kGroupRows / kUnit,
+            kUnit << power,
+            room - (cost << power)};
   }
 };
 

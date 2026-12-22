@@ -27,6 +27,9 @@ struct alignas(128) CarryPlan {
   CarryTraversal fold, read;
   CarryRings rings;
   std::uint32_t range_base[kMaxReadTerms + 1][kCarryMaxLevels];
+  //: The cluster box holds its CTAs' fold boxes and, cut the read side's way, their read boxes.
+  std::uint16_t cluster[kCarryMaxLevels];
+  std::uint16_t read_box[kCarryMaxLevels];
 };
 
 struct CarryShape {

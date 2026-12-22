@@ -83,6 +83,19 @@ __device__ __forceinline__ void tensor_mma_shared(TensorAddress d, MatrixDescrip
       : "memory");
 }
 
+//: The same accumulating step where `active`, a flag formed once for a run of steps.
+__device__ __forceinline__ void tensor_mma_if(TensorAddress d, TensorAddress a, MatrixDescriptor b,
+                                              TensorInstruction instruction, uint4 disable,
+                                              int active) {
+  asm volatile(
+      "{ .reg .pred p, active; setp.eq.u32 p, 0, 0; setp.ne.u32 active, %8, 0; "
+      "@active tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, {%4,%5,%6,%7}, p; }"
+      :
+      : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
+        "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(active)
+      : "memory");
+}
+
 __device__ __forceinline__ void commit_tensor(SmemAddr completion, bool issuer) {
   asm volatile(
       "{ .reg .pred active; setp.ne.u32 active, %1, 0; "
@@ -92,8 +105,10 @@ __device__ __forceinline__ void commit_tensor(SmemAddr completion, bool issuer) 
       : "memory");
 }
 
-//: The two packed words for each row are adjacent in expansion order.
-//: mma.sync takes both rows of the lower K half before the upper K half.
+//: A REGISTER TENSOR STEP of 16 rows by 8 columns over 16 of K, BF16 operands and FP32 sums: `a` a lane's two rows'
+//: low and high K words, row by row, `b` its column's, `d` its four sums. The step takes both rows' low K before
+//: their high K, which this orders -- see docs/guides/atoms.md
+//: @burst
 __device__ __forceinline__ void register_mma(float* d, uint4 a, uint2 b) {
   asm("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
       "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"

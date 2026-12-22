@@ -10,8 +10,9 @@
 
 namespace fsla::carry::blackwell {
 
+//: A page is the 32 mask words a warp's lanes hold: kPage tokens of the call.
 struct Ticket {
-  int window, tile, g;
+  int page, tile, g;
 };
 
 struct Round {
@@ -67,7 +68,7 @@ struct Listing {
     if constexpr (Read)
       static_for<Depth>([&](auto j) {
         const auto i = side.order[j];
-        const auto width = bits(args.record->box[i]);
+        const auto width = bits(digit(box.mask, i) + 1u);
         outer |= (digit(box.origin, i) >> width) << used;
         used += digit(args.grid.widths, i) - width;
       });
@@ -76,6 +77,7 @@ struct Listing {
       tile ^= stagger >> bits(span);
       return box.origin | box.local(tile * span, Read ? box.read : box.fold);
     };
+
     Listing result{args,
                    box,
                    packed,
@@ -136,7 +138,7 @@ struct Listing {
     __device__ Group fetch(const Listing& list, Ticket ticket) const {
       Group group;
       const auto at = list.start(ticket.tile);
-      const unsigned row = ticket.window * (Window / 32) + list.lane;
+      const unsigned row = ticket.page * 32 + list.lane;
       //: Readers visit the same term in all lanes. Tail lanes alias the final valid word
       //: and contribute zero at intersection, keeping the plane-presence test uniform.
       const unsigned index = list.box.head * list.words + (Read ? min(row, list.words - 1) : row);
@@ -160,7 +162,8 @@ struct Listing {
 };
 
 //: Masks are reversed once. The highest remaining bit is the earliest token in each word.
-__device__ inline unsigned compact(unsigned& mask, unsigned lane, unsigned size,
+//: A listed token is its index in the call: its page's first token plus its place in the page.
+__device__ inline unsigned compact(unsigned& mask, unsigned first, unsigned lane, unsigned size,
                                    ops::SmemAddr dst) {
   unsigned count = 0;
   const auto below = ops::lanes_below();
@@ -169,8 +172,8 @@ __device__ inline unsigned compact(unsigned& mask, unsigned lane, unsigned size,
     const auto round =
         Round::place(count, size, ops::bit_count(vote & below), ops::bit_count(vote), mask != 0);
     const auto bit = ops::last_set(mask);
-    ops::store_shared_u32_if(dst + 4 * round.rank, lane * 32 + (31 - bit), round.take);
-    if (round.take) mask ^= 1u << bit;
+    ops::store_shared_u32_if(dst + 4 * round.rank, first + lane * 32 + (31 - bit), round.take);
+    mask ^= round.take ? 1u << bit : 0u;
     count = round.count;
   }
   return count;

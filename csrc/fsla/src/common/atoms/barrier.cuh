@@ -24,13 +24,45 @@ __device__ __forceinline__ void mbar_arrive(SmemAddr a) {
   asm volatile("{\n.reg .b64 st;\nmbarrier.arrive.shared.b64 st, [%0];\n}\n" ::"r"(a) : "memory");
 }
 
-//: One lane's arrival, the warp converged around it.
+//: THE SAME ARRIVAL PREDICATED on `live`: one `@p` instruction, never a branch around it
 __device__ __forceinline__ void mbar_arrive_if(SmemAddr a, bool live) {
   asm volatile(
       "{\n.reg .b64 st;\n.reg .pred p;\nsetp.ne.b32 p, %1, 0;\n"
       "@p mbarrier.arrive.shared.b64 st, [%0];\n}\n" ::"r"(a),
       "r"(static_cast<int>(live))
       : "memory");
+}
+
+//: THE SAME SHARED PLACE IN ANOTHER CTA OF THE CLUSTER, by its rank -- see docs/guides/atoms.md
+__device__ __forceinline__ SmemAddr peer_addr(SmemAddr a, uint32_t rank) {
+  SmemAddr out;
+  asm("mapa.shared::cluster.u32 %0, %1, %2;" : "=r"(out) : "r"(a), "r"(rank));
+  return out;
+}
+
+//: AN ARRIVAL ON A BARRIER OF A CTA OF THE CLUSTER where `live`, releasing this thread's stores
+//: to the cluster; the address is `peer_addr`'s
+__device__ __forceinline__ void mbar_arrive_peer_if(SmemAddr a, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %1, 0;\n"
+      "@p mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%0];\n}\n" ::"r"(a),
+      "r"(static_cast<int>(live))
+      : "memory");
+}
+
+//: THE BARRIERS THIS THREAD INITIALIZED MADE VISIBLE TO THE CLUSTER -- see docs/guides/atoms.md
+__device__ __forceinline__ void mbar_init_fence() {
+  asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+}
+
+//: EVERY THREAD OF THE CLUSTER MEETS HERE -- see docs/guides/atoms.md
+__device__ __forceinline__ void cluster_rendezvous() {
+  asm volatile("barrier.cluster.arrive.aligned;\nbarrier.cluster.wait.aligned;\n" ::: "memory");
+}
+
+//: THIS THREAD'S STORES TO A PEER'S SHARED MEMORY MADE VISIBLE TO ITS ASYNCHRONOUS READERS
+__device__ __forceinline__ void cluster_async_fence() {
+  asm volatile("fence.proxy.async.shared::cluster;" ::: "memory");
 }
 
 __device__ __forceinline__ void mbar_arrive_landed(SmemAddr a) {
@@ -53,6 +85,49 @@ __device__ __forceinline__ void mbar_wait_suspended(SmemAddr a, uint32_t parity)
       "{\n.reg .pred p;\n"
       "MBAR_TRY_%=:\n"
       "mbarrier.try_wait.parity.shared.b64 p, [%0], %1;\n"
+      "vote.sync.all.pred p, p, 0xffffffff;\n"
+      "@!p bra.uni MBAR_TRY_%=;\n}\n" ::"r"(a),
+      "r"(parity)
+      : "memory");
+}
+
+//: THE SAME WAIT IN TWO: the barrier asked here, its answer waited for only at `mbar_wait_asked`, so the work between is done while it comes
+__device__ __forceinline__ int mbar_ask(SmemAddr a, uint32_t parity) {
+  int passed;
+  asm volatile(
+      "{\n.reg .pred p;\nmbarrier.try_wait.parity.shared.b64 p, [%1], %2;\n"
+      "selp.b32 %0, 1, 0, p;\n}\n"
+      : "=r"(passed)
+      : "r"(a), "r"(parity)
+      : "memory");
+  return passed;
+}
+
+//: Nothing the barrier guards is touched before this returns.
+__device__ __forceinline__ void mbar_wait_asked(int passed, SmemAddr a, uint32_t parity) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %0, 0;\nvote.sync.all.pred p, p, 0xffffffff;\n"
+      "@p bra.uni MBAR_PASSED_%=;\n"
+      "MBAR_AGAIN_%=:\n"
+      "mbarrier.try_wait.parity.shared.b64 p, [%1], %2;\n"
+      "vote.sync.all.pred p, p, 0xffffffff;\n"
+      "@!p bra.uni MBAR_AGAIN_%=;\n"
+      "MBAR_PASSED_%=:\n}\n" ::"r"(passed),
+      "r"(a), "r"(parity)
+      : "memory");
+}
+
+//: THE WARP SET ASIDE FOR ABOUT `nanoseconds`, twice that at most: for a wait no barrier can hold, in place of a poll that takes shared memory from every other warp
+__device__ __forceinline__ void nap(uint32_t nanoseconds) {
+  asm volatile("nanosleep.u32 %0;\n" ::"r"(nanoseconds) : "memory");
+}
+
+//: THE SAME WAIT FOR A BARRIER OTHER CTAS OF THE CLUSTER ARRIVE ON: it acquires what they released
+__device__ __forceinline__ void mbar_wait_cluster(SmemAddr a, uint32_t parity) {
+  asm volatile(
+      "{\n.reg .pred p;\n"
+      "MBAR_TRY_%=:\n"
+      "mbarrier.try_wait.parity.acquire.cluster.shared.b64 p, [%0], %1;\n"
       "vote.sync.all.pred p, p, 0xffffffff;\n"
       "@!p bra.uni MBAR_TRY_%=;\n}\n" ::"r"(a),
       "r"(parity)

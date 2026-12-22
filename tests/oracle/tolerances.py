@@ -175,7 +175,7 @@ _CARRY_READ = _CARRY_PAIR * (1 + _CARRY_U) ** 7
 #: One truncation per 16 writers through 2^18 tokens. The s24 store is charged separately by the cell.
 _CARRY_STATE = _CARRY_WRITE * (1 + 2 * _CARRY_U) ** (2 ** 18 // 16)
 CARRY_STATE_MAGNITUDE = _CARRY_STATE - 1
-#: A path crosses one published image and at most one K16 step per 16 leaves.
+#: A path crosses one published image and at most one sixteen-wide step per 16 leaves.
 _CARRY_TILES = 2 ** 16 // 16
 _CARRY_PARTIAL = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * (1 + 2 * _CARRY_U) ** _CARRY_TILES
 PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
@@ -219,7 +219,8 @@ PREFILL_STATE = Rule("prefill state", clauses=(), derive=_derive_prefill_state)
 
 
 def _derive_carry(reference, cell):
-    """The carry's ``num`` and ``den`` class: `carry_share(cell.read_terms)` of each slot's operand magnitude, the cell's ``magnitudes``."""
+    """The carry's ``num`` and ``den`` class: `carry_share(cell.read_terms)` of each slot's operand magnitude, the cell's
+    ``magnitudes``."""
     assert cell.magnitudes is not None, "the carry's rule reads the operand magnitudes from its cell"
     return (Clause(atol=carry_share(cell.read_terms) * cell.magnitudes.double()),)
 

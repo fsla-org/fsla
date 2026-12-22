@@ -186,14 +186,17 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   const int limit = ops::last_set(args.widths[grow]);
   const int total = ops::lane_sum(writer ? ops::last_set(args.widths[level]) : 0);
   const int target = layout.volume_bits(total);
+  //: The box grown is the cluster's: a CTA's volume times the cluster's CTAs, within the leaves.
+  //: A side's tile stays inside a CTA's own box, so it is scored up to a CTA's volume.
+  const int region = min(total, target + args.cluster_bits);
   int bits = fold.level(0) == read.level(0) ? kSeedBits : 2 * kSeedBits;
   ops::warp_sync();
-  auto best = choices.evaluate(box, bits);
+  auto best = choices.evaluate(box, min(bits, target));
 #pragma unroll 1
-  for (; ops::lane_any(bits < target); ++bits) {
+  for (; ops::lane_any(bits < region); ++bits) {
     const bool legal = axis < Depth && exponent(box, grow) < limit;
     const Shape next = box + (static_cast<Shape>(legal) << (8 * grow));
-    const auto candidate = choices.evaluate(next, bits + 1);
+    const auto candidate = choices.evaluate(next, min(bits + 1, target));
     const int gain = legal ? __float_as_int(policy.gain(best, candidate)) : -1;
     const int most = ops::lane_max(gain);
     const int winner = ops::lowest_set_raw(ops::lane_ballot(gain == most));
@@ -203,12 +206,18 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
 
   const int f = line_count<Depth>(best.fold.tile);
   const int t = line_count<Depth>(best.read.tile);
+  //: The cluster box cut the fold side's way is a CTA's fold box; cut the read side's way, its
+  //: read box. With one CTA a cluster both are the cluster box.
+  const Shape fold_box = fold.template prefix<Depth>(box, target);
+  const Shape read_box = read.template prefix<Depth>(box, target);
   const auto rings =
-      layout.partition(Bt::kTraits.caps.smem_per_cta_optin, best.fold.tile == box ? 1 : 2);
+      layout.partition(Bt::kTraits.caps.smem_per_cta_optin, best.fold.tile == fold_box ? 1 : 2);
 
   auto& out = *args.record;
   if (writer) {
-    out.box[level] = 1 << exponent(box, level);
+    out.box[level] = 1 << exponent(fold_box, level);
+    out.cluster[level] = 1 << exponent(box, level);
+    out.read_box[level] = 1 << exponent(read_box, level);
     out.fold.order[level] = fold.level(level);
     out.read.order[level] = read.level(level);
     out.fold.extent[level] = 1 << exponent(best.fold.tile, level);

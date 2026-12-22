@@ -4,7 +4,7 @@
 #pragma once
 
 #include "carry/blackwell/launch.cuh"
-#include "carry/blackwell/queue.cuh"
+#include "carry/blackwell/handoff.cuh"
 #include "carry/blackwell/storage.cuh"
 #include "common/atoms/copy.cuh"
 #include "common/atoms/memory.cuh"
@@ -80,15 +80,16 @@ struct Expand {
   const float* writer;
   unsigned field[Depth];
 
-  __device__ static Expand open(const Arguments& args, Box<Depth> box, unsigned rank, unsigned lane,
-                                unsigned base) {
-    Expand result{Fragment<Depth>::open(args, args.write, args.record->fold, box, box.fold, 1),
-                  rank,
-                  lane,
-                  {base + (rank << 21) + T::kFold},
-                  ops::smem_addr(S::Tiles::template get<Packets>()) + rank * 2 * kBytes,
-                  args.write_factor + box.head * args.tokens,
-                  {}};
+  __device__ static Expand open(const Arguments& args, Box<Depth> box, unsigned rank,
+                                unsigned member, unsigned lane, unsigned base) {
+    Expand result{
+        Fragment<Depth>::open(args, args.write, args.record->fold, box, box.fold, 1),
+        rank,
+        lane,
+        {base + (rank << 21) + T::kFold},
+        ops::smem_addr(S::Tiles::template get<Packets>()) + (2 * rank + member) * 2 * kBytes,
+        args.write_factor + box.head * args.tokens,
+        {}};
     static_for<Depth>([&](auto i) {
       const auto axis = result.map.axis[i];
       result.field[i] =
@@ -97,15 +98,18 @@ struct Expand {
     return result;
   }
 
+  //: The ring and both partial blocks start at zero: a row no step writes reads as zero.
   __device__ void initialize() const {
     static_for<kSteps>([&](auto i) { ops::write_tensor_octet(start + T::operand(i), {}); });
+    static_for<T::kN / 8>(
+        [&](auto i) { ops::write_tensor_octet(start + (T::kPartial - T::kFold) + 8 * i, {}); });
     ops::tensor_writes_done();
     ops::before_tensor_handoff();
     ops::warp_sync();
   }
 
   static constexpr unsigned kBytes = ops::kBallotLanes * (16 + Depth * 4);
-  static_assert(kBytes * 2 * kGroupWarps == S::kLayout.packet_bytes());
+  static_assert(kBytes * 2 * kWorkers == S::kLayout.packet_bytes());
 
   struct Packet {
     unsigned row, count;
@@ -113,10 +117,9 @@ struct Expand {
   };
 
   //: @region routing
-  template <int Bank>
-  __device__ Packet fetch(unsigned row, unsigned count, unsigned token) const {
+  __device__ Packet fetch(unsigned bank, unsigned row, unsigned count, unsigned token) const {
     Packet packet{row, count, {}};
-    const auto dst = scratch + Bank * kBytes;
+    const auto dst = scratch + bank * kBytes;
     if (ops::lane_any(count != 0)) {
       const bool live = lane < count;
       static_for<Depth>([&](auto i) {
@@ -148,9 +151,8 @@ struct Expand {
   }
 
   //: @region coefficients
-  template <int Bank>
-  __device__ void fill(const Packet& packet, unsigned step) const {
-    const auto src = scratch + Bank * kBytes;
+  __device__ void fill(unsigned bank, const Packet& packet, unsigned step) const {
+    const auto src = scratch + bank * kBytes;
     const auto line = src + (lane % 16) * 16;
     const auto low = ops::load_byte_matrix_transposed(line);
     const auto high = ops::load_byte_matrix_transposed(line + 256);

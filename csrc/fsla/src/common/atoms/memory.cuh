@@ -110,6 +110,19 @@ __device__ __forceinline__ uint32_t load_global_u32(const uint32_t* p) {
   return v;
 }
 
+//: TWO OR FOUR ADJACENT WORDS FROM GLOBAL MEMORY IN ONE LOAD, its address aligned to them: asked where this is written and waited where they are first used
+template <int Words>
+__device__ __forceinline__ void load_global_words(const void* p, uint32_t (&v)[Words]) {
+  static_assert(Words == 2 || Words == 4, "a load brings two or four words");
+  if constexpr (Words == 2)
+    asm volatile("ld.global.v2.u32 {%0,%1}, [%2];\n" : "=r"(v[0]), "=r"(v[1]) : "l"(p) : "memory");
+  else
+    asm volatile("ld.global.v4.u32 {%0,%1,%2,%3}, [%4];\n"
+                 : "=r"(v[0]), "=r"(v[1]), "=r"(v[2]), "=r"(v[3])
+                 : "l"(p)
+                 : "memory");
+}
+
 //: THE SAME from global memory: where `live` is false no address is read, and the word is `otherwise`
 __device__ __forceinline__ uint32_t load_global_u32_if(const uint32_t* p, bool live,
                                                        uint32_t otherwise) {
@@ -144,6 +157,15 @@ __device__ __forceinline__ void store_shared_u16_if(SmemAddr a, uint32_t v, bool
   asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n@p st.shared.u16 [%0], %1;\n}\n" ::"r"(a),
                "h"(static_cast<uint16_t>(v)), "r"(static_cast<int>(live))
                : "memory");
+}
+
+//: 16 BYTES STORED TO A CTA OF THE CLUSTER where `live`; the address is `peer_addr`'s
+__device__ __forceinline__ void store_peer_v4_if(SmemAddr a, uint4 v, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %5, 0;\n"
+      "@p st.shared::cluster.v4.b32 [%0], {%1, %2, %3, %4};\n}\n" ::"r"(a),
+      "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "r"(static_cast<int>(live))
+      : "memory");
 }
 
 __device__ __forceinline__ void store_shared_u32_if(SmemAddr a, uint32_t v, bool live) {

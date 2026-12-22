@@ -50,7 +50,8 @@ class Launch:
 
 #: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
 #: call the layer splits into segments carries a state between them, which the prefill refuses until the carry's segment
-#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, and decode's step.
+#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, the carry op with its
+#: output clears and planning launch, and decode's step.
 LEVELS = ("kernel", "op", "layer")
 
 

@@ -1,8 +1,9 @@
 # Blackwell carry layout and scheduling
 
-Use the [planner](../../specs/kernels/carry_plan/blackwell.md) to size a CTA's writer streams. The
-[carry](../../specs/kernels/carry/blackwell.md) owns state across all windows. Distinguish a logical tile, a supply
-batch, a 16-token allocation unit, a warp's 16 × 16 expansion and a physical MMA. Writer pairs publish ordered headers. Each reader builds and consumes its own list.
+The [planner](../../specs/kernels/carry_plan/blackwell.md) gives each CTA a box of leaves and divides it into
+execution tiles. The [carry](../../specs/kernels/carry/blackwell.md) keeps the box's state in tensor memory
+across windows. For each tile, the listers find the tokens that write to it. A copier gathers one burst of
+those tokens, the expanders form their coefficients and the issuer adds their contributions to the state.
 
 ## Measurement boundaries
 
@@ -68,8 +69,9 @@ The first warp assigns eight lanes to each possible growth axis in storage order
 Within each group a lane owns a prefix with log volume 4 through 10. The spare lane and any longer
 prefixes duplicate the final volume. A three-round butterfly finds each side's minimum independently.
 A ballot on equality chooses the first lane, so an equal score retains the smaller tile. The full warp
-then chooses the largest nonnegative benefit, with the first matching group breaking ties. Evaluate the
-seed once and repeat at most six growth rounds. Keep the winning visits as the next round's baseline.
+then chooses the largest nonnegative benefit, with the first matching group breaking ties.
+In `select_geometry`, each round doubles the box until it reaches the cluster volume. Score tile
+prefixes only up to one CTA's volume. Keep the winning visits as the next round's baseline.
 
 Transpose the density data once. The 32 lanes own the eight terms by four levels, with the first four
 lanes also staging writer data. Issue the density loads before building the traversal keys. For each
@@ -86,9 +88,9 @@ permutations per side, three packed shapes, the running scores and visits, and u
 probabilities while summing term costs. Inspect the register peak of this warp against the residency
 of the entire planner. A higher peak affects all 128 threads even though one warp selects.
 
-Size each writer stream in two generations. Compare the capacity remaining after fixed tenants
-with the cost of two, four and eight strips per generation for all active writers together.
-The number of satisfied comparisons is the log2 strip count. No division or per-window choice is needed.
+For the value strips, `CarryLayout::partition` compares the available bytes with the cost of doubling
+the allocation up to `kMaxUnits` strips per header per active writer. Each successful comparison adds one
+to the log of the strip count in base two. The fold pools the resulting strips across writers.
 
 ### Instruction targets for range writing
 
@@ -120,161 +122,140 @@ the hot loop for back-to-back loads into distinct registers, address recurrences
 vector, loop-carried registers and predicate placement. Compare the partial strip separately. Count visits
 from the compiled region on the card. A static instruction count over every alternative overstates each trip.
 
+## Launch and state ownership
+
+In `csrc/fsla/src/carry/carry.cu`, `cluster_bits` tries permitted cluster sizes in descending powers of two.
+For B blocks on S SMs the unclustered budget is ceil(B / S) waves. For C CTAs per cluster, query the unstamped
+kernel's resident cluster count R and skip sizes with no residency. Take the first size for which
+ceil((B / C) / R) fits that budget. The fallback is one CTA per cluster. The planner and carry use the same size.
+
+The fold sources are in `csrc/fsla/src/carry/blackwell/`. In `carry_arm.cuh`, warp 7 reserves tensor memory.
+The CTA initializes the barriers and the shared tile of ones, then synchronizes within the CTA and cluster.
+Warps 8–15 form four pairs by warp index modulo four. The first member of each pair clears its quarter of
+the coefficient ring. In `State::enter` the pair splits the state's slabs by parity, decoding channel groups
+from the entry pages or writing zeros. Slice zero also loads the stored mass when present. The issuer waits for
+both groups to signal `captured` before issuing the first update.
+
 ## Placement in tensor memory
 
-Use the SM100 single-CTA, non-weight-stationary BF16 form. In PTX ISA §9.7.18 the relevant layouts are D and F
-(figures 217–218 and 221–222). Let S be the internal channel share and N = S + 8. Use one allocation of 512
-columns, 128 lanes of four bytes each. The ranges are half open.
+`Tensor` in `storage.cuh` maps each slab of 128 leaves to N consecutive columns, where N is the channel
+share plus eight. Each column holds one 32-bit word in each of 128 lanes. For row i in fold order,
+the first column is floor(i / 128) × N. The lane is
 
-| Tenant | S = 64 | S = 32 | Last use |
-| --- | --- | --- | --- |
-| FP32 state | [0,288) | [0,320) | Exit reads |
-| Fold BF16 A | [288,352) | [320,384) | Consuming MMA completed |
-| Unassigned | [352,512) | [384,512) | None |
+    32 × (floor(i / 16) mod 4) + 16 × (floor(i / 64) mod 2) + (i mod 16).
 
-Pack the state in fold tile order with its batch digit varying fastest. State row i has slab floor(i/128), warp
-rank floor(i/16) mod 4, half floor(i/64) mod 2 and row i mod 16. Its TMEM lane is 32 × rank + 16 × half + row.
-Its first column is slab × N. This interleaves the two 64-row halves in a full 128-row slab. Permute A in exactly
-the same order. Select the same half for both A and D at M = 64. A 16- or 32-leaf tile enables only the corresponding
-D lanes in that half. Do not change accumulator shape or address inside a dependent chain.
+The same lane holds the coefficients for that row. The warp's rank selects 32 lanes. Its index within
+the pair selects 16 of them.
+The first `Tensor::kFold` columns hold FP32 state. The coefficient ring follows, with eight columns for
+each of `kSteps` steps of 16 BF16 writers. The layout reserves another N columns at `Tensor::kPartial`
+within the 512-column allocation.
 
-Fold has four shared A stages. Each holds two consecutive K16 steps of eight columns each, covering
-both halves. Initialize the whole ring once. A stage stays within one slab and header. Every producer
-advances its turn and signals readiness, even on an empty stripe. The issuer skips a step if the
-writer list has run out. Stripes in a stage can have different B descriptors. Each command enables
-only the destination rows of its own tile. All four producers complete their stores before the first
-command. One commit releases the stage after its last command.
-
-
-## Register and issue budgets
-
-Each warpgroup makes a uniform register request. All 512 threads meet before the requests and at
-exit. Do not put a CTA barrier inside a role. The two groups returning registers run independently of
-the groups acquiring them. The four groups use 128 × (160 + 80 + 112 + 160) = 65,536 registers.
-
-| Physical warps | Registers per thread | Live across the inner loop |
-| --- | ---: | --- |
-| 0–3 and 13–15 | 160 | One mask ahead, two strips of token and coefficient data, up to 36 FP32 outputs, image fragments |
-| 4–7 | 80 | Two mask words per level for the next group, residual words, list sizes and value addresses |
-| 8–11 | 112 | Two fold packets, coordinate table, phase and header cursors. Publication reuses the registers for up to five octets |
-| 12 | 160 | Two value descriptor bases, four row masks, four stripe tags, A and header phases. Shares a grant with three readers |
-
-The upper bound for one reader's two K16 panels is four matrix words, four scalar bytes per
-non-matrix level in separate registers, two token indices and two factors per strip, plus control.
-Compare the emitted live ranges with the grant at each depth. A wide stripe adds a prefetched
-continuation panel and uses the same weight and contraction operations.
+One stage holds two steps for a slab. A burst spanning L slabs takes L consecutive stages, beginning at
+(burst number × L) mod `kFoldStages`. L is one for a tile smaller than a slab. Larger tiles span a power
+of two of the slabs, so a burst fits without wrapping. A burst with at most 16 writers occupies the same
+space even though the issuer skips its second step.
 
 ## Shared memory
 
-The image and the remaining value payload form the dynamic reservation. Separate named objects hold
-128 control bytes, four aligned 48-byte headers, one two-byte publication offset per leaf, 2,048 bytes
-of writer indices, 896 bytes of private reader indices and eight fold packets of 32 × (16 + 4D) bytes.
-Round the start of the payload up to the full eight-row swizzle period, 512 bytes at S = 32
-or 1,024 at S = 64. The shared tiles begin on 16-byte boundaries. Charge the planner the largest
-possible gap, 496 or 1,008 bytes, before sizing either stream. The tensor descriptor uses base
-offset zero. Each gathered strip or mass tile takes 16 × 2S bytes, exactly two periods.
-The two streams are adjacent. The mass tile follows the active value strips. Only column zero holds ones.
-A missing value channel or a writer beyond the end of a list copies zeros.
+`Storage::Tiles` in `storage.cuh` and `CarryLayout::fixed_bytes` in
+`csrc/fsla/src/common/plan/carry_layout.h` account for the same allocation. Fixed storage covers controls,
+headers, index arrays, packets, publication offsets, the image reservation, `Staged`, `ListedIds` and
+`ListedWords`. The budget also charges the alignment allowance and the tile of ones inside `Payload`.
 
-### Image
+Each burst slot has a value region and a routing region.
 
-Convert from box fold order to read order by projecting each digit. For each 16-row run, map
-logical K = 4j + i to physical K = 2j + (i mod 2) + 8 floor(i/2). A reader lane can then use
-four adjacent digit bytes directly with the two K pairs in its MMA fragment. No register exchange
-is needed. In units of 16-byte lines, for physical row k within run r, half h = floor(k/8),
-channel octet j and N = S + 8, the location is
+- `Storage::payload_skip` aligns the value strips to a swizzle boundary inside `Payload`. Slot j uses
+  strips 2j and 2j + 1. Each strip holds 16 rows of BF16 values across the channel share. The tile of
+  ones follows all allocated strips.
+- `Staging::make` sizes the routing data for one slot. The batch level is the first level in fold order.
+  Each token needs its FP32 writer factor, a 16-byte line per block of 16 batch-level digits and a four-byte
+  piece per aligned group of four digits touched on each other level. `Storage::staged_slots` places the
+  first slots in `Staged`. When the tile spans more than `kGroups` batch-level blocks, `Staging::spare`
+  also makes the space after the ones tile available.
 
-    r (2N + 8) + skew + h (N + 1) + ((k + 3h) mod 8) + 8j
+The `units` argument to `Sync::make` is the sum of both strip allocations. Starting at one slot, the fold
+doubles the depth up to `kBurstSlots` while both the strips and the routing data fit. The coefficient
+ring has room for `Sync::turn` bursts, equal to `kFoldStages` divided by the slabs per burst. The smaller
+of the slot count and `Sync::turn` limits how many bursts can hold coefficients at once. If there are
+more slots than that, a copier can gather the next burst before its coefficient stages are free.
 
-The skew is zero for matching primary axes. Otherwise it is the low three bits of the fold
-coordinate, constant over the read run. Apply the upper-half rotation on both stores and loads.
-Every group of eight publishing lanes uses eight bank groups. The image takes 76 KiB at S = 64
-and 88 KiB at S = 32. Derive the target once at state entry. Publish 32 rows per warp using
-five parallel TMEM loads, then four more for S = 64. Each octet needs four packed conversions
-and one 16-byte store. Only live rows publish.
+## From masks to updates
 
-## Ownership and progress
+The [warp roles](../../rules/kernels/roles.md) in `carry_arm.cuh` share two kinds of records in `handoff.cuh`.
+A `Batch` protects a list of token indices and burst descriptions. A `BurstSlot` protects the operands
+of one burst. The two lifetimes overlap.
 
-### Window handoffs and instruction targets
+| Signal | Producer | What the consumer can do |
+| --- | --- | --- |
+| `Batch::listed` | One lister | Read the header, indices and burst words. |
+| `Batch::freed` | All `kReaders` warps | Refill the batch. |
+| `BurstSlot::ready` | Copier, on completion of its asynchronous copies | Read the staged factors and digits. |
+| `BurstSlot::filled` | Participating expanders, with the copier accounting for the others | Issue the burst's tensor operations. |
+| `BurstSlot::released` | Issuer, on completion of the burst's tensor operations | Reuse the slot and its coefficient stages. |
 
-A fresh call initializes the persistent TMEM rows to zero. Only a bound entry reads the stored pages.
-The fold warps publish after the previous issuer commit and all seven image releases. The issuer
-waits for all four publishers before the first mutation. Readers can gather ahead, then wait before
-the first image access. Each reader releases once after the last image use, including an empty window.
-The release barrier counts all eight arrivals, seven readers plus the issuer commit. Each A
-stage counts just one release from the issuer. Suspended waits vote on the barrier result so
-the entire warp retries or continues together. The same image release protects the last fold before exit. Only a bound exit writes pages. Slice zero
-owns mass. The other slices still receive the same rounded coefficients.
+### List and order the bursts
 
-### Sparse supply
+In `stream.cuh`, `FoldLister` assigns warps 0 and 6 alternating groups of adjacent tiles. A single tile
+uses only warp 0. Each lane intersects a 32-token word across the masked levels for each page of the window.
+With no masks every live word qualifies. The lister fetches the next group's words while listing the last
+tile of this group.
 
-Each writer pair visits its own destination runs in order. Within a run, assign list j to member
-j mod 2. A lane represents 32 adjacent tokens. Form the intersection of the plan's digit or range
-words across levels, treating an absent mask as all ones and out-of-window lanes as zero.
-Reverse each residual word once. A ballot, two population counts, a highest-bit search and a
-predicated shared store enumerate a round. Only lanes that stored an ID remove their bit.
-Fetch the next destination's mask before draining the current one.
+Lane counts give each lane a disjoint range in `ListedIds`. The lister packs tokens from one tile into
+bursts of up to `kBurstTokens` writers. A `BurstWord` records the first destination row, token count and
+offset into the batch's indices. Several tiles can share a batch. A tile that exceeds the remaining space
+starts a fresh batch. If it exceeds `kBatchTokens`, the lister splits it across batches by extraction round.
 
-The pair waits for its two-generation slot, writes linear window-local IDs and uses one named
-barrier reduction to agree on remaining tokens. Every member writes its own rank tags and arrives on
-the header. Bits 0–3 select the local strip, bit 4 the stream, bits 6–9 the 64-aligned destination,
-bits 16–21 the count and bits 30 and 31 continuation and end. Empty ranks publish zero counts.
-Both warps issue 16-byte asynchronous copies for their lists and arrive on the value barrier.
-A header can cover four 16-leaf lists, two 32-leaf lists or one larger list, subject to the reserved
-capacity. With less space, shrink lists from 32 to 16 tokens and then split the destination.
+Each lister cycles through `kBatches` entries. The header gives the burst count and a last-batch bit, so
+even an empty window has an explicit end for each active lister. `BatchWalk` drains one lister through
+that bit before visiting the next. All copiers, expanders and the issuer therefore assign the same sequence
+numbers to bursts, continuing across windows. Each warp contributes one arrival to `freed` even if it
+skips every burst in that batch.
 
-### Fold and issue
+### Gather the operands
 
-The four producers and issuer follow the same two cursors. Stay on the stream until the whole
-destination is complete. Alternate only while both streams are active. Preserve phases across windows.
-A producer reads one rank tag and one ID per lane. Use the 64-row coordinate to broadcast a digit
-offset from the lane table. Gather one 16-byte line, one aligned four-byte word per other level
-and the writer factor. Commit a group before waiting to depth one on the other bank. Commit an
-empty group at the tail. Synchronize the warp before consuming other lanes' copies.
+Warps 1, 2, 4 and 5 run `FoldCopier`. The rotation is the smaller of the slot count and `kCopiers`.
+Burst n goes to copier n modulo the rotation and slot n modulo the slot count. Each slot thus has one
+copier across laps. After the preceding release, the copier writes n to `Stream::holds` and credits
+`filled` for every expander outside the tile.
 
-Load the transposed byte matrix and the scalar factors. Pair each rounded BF16 factor with its
-neighbor and scale by 64 after rounding. Permuting bytes into BF16 bit patterns gives byte × 2^-133.
-Multiplication by 2^127 gives byte / 64 exactly. The final packed product rounds once. The scaled
-factor fits whenever the largest coefficient does, since a nonzero row reaches byte 255.
-Store one or two K16 stripes in TMEM. For M128, two consecutive packets populate one stage,
-so acquire on the first and signal on the second. For M64 each packet owns a separate stage.
-Even empty ranks advance the phase.
+The copier looks up its next burst word before issuing the current copies. `strips` gathers both value
+strips in 16-byte lines using the caller's token stride. `digits` assigns one token per lane and copies
+its factor and routing bytes. Missing channels and unused token positions supply zeros. The copier ties
+`ready` to completion of the copies.
 
-The issuer warp elects one lane for the whole call. At entry, lanes 0–15 each form one word of
-the four row masks and broadcast them to the warp. The issuer uses the producers' stream order
-and header phases. Its independent A counter needs only the stage index and generation parity,
-so unsigned wrap preserves both. Each tile's first rank supplies the count, with the other ranks'
-counts masked to zero. After the A and B barriers the elected lane issues the first K16 step
-for a nonempty list and the second for more than 16 tokens. Commit completion separately for
-the A stage, the final use of the header and the final state update of the window.
+### Expand the coefficients
 
-### Register readout
+For a tile smaller than 128 leaves, each 16-row block selects one expander. For example, a 32-leaf tile
+starting at row 64 uses blocks 4 and 5, handled by warps 12 and 13. A tile spanning whole slabs uses all
+eight expanders on every slab. `FoldExpander::window` ballots the burst words to find its group's work.
 
-Assign (term, tile) jobs cyclically. Permute tile visits by XOR with a box-dependent tile offset,
-using the same coordinate for the masks and the image. If there are fewer jobs than readers,
-divide each job's mask words into disjoint ranges. Two warp quotients give the reader's range
-number and the number of ranges in that job. Assign logical reader zero to physical
-warp three so that the first extra job lands away from the issuer's partition. Swap the two
-job ranks after assigning private storage. In a partial window, excess lanes alias the final
-in-bounds mask word and clear their result before compaction. A reader owns 32 indices and keeps the next
-16-token strip in flight while consuming the previous one. The read unit scaled by 2^133 absorbs
-the byte permutation's exponent. The remaining digit products stay normal for nonzero prefixes
-at every supported depth.
+An expander can skip enough bursts to see the same barrier parity twice. For tiles smaller than a slab,
+`follow` checks `Stream::holds` until the requested burst is within one lap, then waits for the preceding
+use of that slot to finish. A group that processes every burst can track parity directly.
 
-For the first K16 panel, add the displacement within a 64-token routing tile to the digit base.
-Use a widening multiply for the tile index times the level pitch. On a tile of at least 32 leaves,
-the second K16 changes only row bit four. If the innermost level owns that bit, load the next
-matrix block 1,024 bytes ahead and reuse the rounded factors. Otherwise load the adjacent byte
-of the one scalar level that owns the bit, reuse the matrix bytes and recompute the factors
-in level order. Select the reused operands at contraction so the fetch can overlap the prior
-strip. On longer tiles fetch the next K16 before consuming the current one. Never contract
-across unrelated lists.
+Before writing coefficients for burst n, the expander waits for its copies and for the release of burst
+n − min(slot count, `Sync::turn`). That release protects whichever storage wraps first. The initial barrier
+phases admit the first use. `settle` completes the previous burst's TMEM writes and signals `filled`
+before the warp can block on work that needs those writes. It also drains the final burst of each batch.
 
-Keep the image address for each lane across windows. Add the strip's line and skew once, then
-advance to the adjacent panel by the pitch and the skew change for row bit four.
-For flattened write head h, start the mass at h × T and the numerator at h × T × d_v.
-The token index is local to the head. Only the input value gather strides over heads.
-Multiply each row's adjacent FP32 pairs by the common term product with independent rounding. Issue paired FP32 adds to
-the joint numerator and scalar adds to the joint mass on slice zero. The scalar and paired adds preserve FP32 subnormals. The unused mass columns are
-zero, so their lanes add zero. Absent rows have zero scale and valid addresses. Omit the upper
-eight rows together when possible. Stop at the last live octet of a partial channel slice.
+`FoldExpander::fill` multiplies the writer factor by 64 and combines it with the other levels' bytes
+in FP32. It loads the batch-level byte matrices transposed and widens the bytes to BF16 scaled by 1/64.
+The scales cancel when the packed BF16 factor and byte pairs multiply. The warp writes two coefficient
+stripes per slab and contributes one arrival for the whole burst.
+
+### Issue and exit
+
+Warp 7 runs `FoldIssuer` in sequence order. It fetches the next burst word ahead and forms the current
+descriptors and row mask while testing `filled`. The elected lane issues a 128-row tensor operation per
+slab for the first 16 writers and a second when the burst contains more. The row mask disables all
+16-row blocks outside the tile. Both steps accumulate into the same FP32 state, with the first of the
+eight extra columns accumulating mass. A single commit releases the slot after the last slab.
+
+The issuer commits `done` after the last window. Warps 8–11 wait for it and run `State::exit` across all
+slabs if an output state is bound. The CTA and cluster rendezvous before warp 7 releases tensor memory.
+
+To check the [schedule](../ilp.md#a-loop-a-level), run
+`bazel test //csrc/fsla/src/carry/blackwell/tests:test_storage`. The host replay in
+`tests/integration/fixtures/carry_storage_probe.cu` exercises the batch and slot barriers in `stream_run`.
+For the compiled kernel, use [warpline](../building-with-warpline.md) to inspect the overlap of loads and
+their consumers, including the [registers held by memory instructions](../ilp.md#held-operands).

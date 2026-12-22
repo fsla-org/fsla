@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// A publisher lane owns one leaf in each 128-row state slab (docs/guides/blackwell/carry.md).
+// A worker lane owns one leaf in each 128-row state slab (docs/guides/blackwell/carry.md).
 #pragma once
 
 #include <cuda_runtime.h>
@@ -122,8 +122,9 @@ struct State {
   }
 
   __device__ void place(unsigned row) const {
-    const auto image = S::permute(box.image_row(row));
-    Tiles::template get<Publication>()[row] = S::image(image, 0, row & box.skew_mask);
+    const auto leaf = box.target(row);
+    Tiles::template get<Publication>()[row] =
+        S::image(leaf.row, 0, box.skew(leaf.row)) | (leaf.reader << 16);
   }
 
   template <int Group>
@@ -136,18 +137,19 @@ struct State {
   }
 
   //: @region state_mass
-  __device__ void initialize_rows() const {
+  __device__ void initialize_rows(unsigned member) const {
     float masses[T::kSlabs]{};
     if (args.state_in && box.slice == 0) {
       static_for<T::kSlabs>([&](auto i) {
         const auto leaf = record(first + 128 * i);
         const auto* tail = args.state_in + head_offset + leaf.page + leaf.layout.tail(leaf.row);
-        masses[i] = __uint_as_float(ops::load_global_u32_if(
-            reinterpret_cast<const unsigned*>(tail + state_page::kMassAt), leaf.live, 0));
+        masses[i] = __uint_as_float(
+            ops::load_global_u32_if(reinterpret_cast<const unsigned*>(tail + state_page::kMassAt),
+                                    leaf.live && (i & 1) == member, 0));
       });
     }
     static_for<T::kSlabs>([&](auto i) {
-      if (128 * i < volume) {
+      if (128 * i < volume && (i & 1) == member) {
         place(first + 128 * i);
         ops::TensorOctet mass{};
         mass.values[0] = masses[i];
@@ -156,28 +158,31 @@ struct State {
     });
   }
 
+  //: A rank's two members enter alternate slabs, the slabs each then captures: a member's capture
+  //: reads only rows and publication entries its own entry wrote.
   //: @region state_entry
-  __device__ void enter() const {
-    initialize_rows();
+  __device__ void enter(unsigned member) const {
+    initialize_rows(member);
+    const unsigned start = member * 128;
     static_for<Share / 32>([&](auto group) {
-      auto address = base;
-      if (args.state_in && box.slice * Share + 32 * group < layout.dv) {
-        auto held = record(first).prefetch(args.state_in + head_offset, group);
+      auto address = base + member * T::kN;
+      if (args.state_in && start < volume && box.slice * Share + 32 * group < layout.dv) {
+        auto held = record(start + first).prefetch(args.state_in + head_offset, group);
 #pragma unroll 1
-        for (unsigned slab = 128; slab < volume; slab += 128) {
+        for (unsigned slab = start + 256; slab < volume; slab += 256) {
           const unsigned row = slab + first;
           const auto next = record(row);
           const auto ready = held.decode();
           held = next.prefetch(args.state_in + head_offset, group);
           install<group>(ready, address);
-          address = address + T::kN;
+          address = address + 2 * T::kN;
         }
         install<group>(held.decode(), address);
       } else {
 #pragma unroll 1
-        for (unsigned slab = 0; slab < volume; slab += 128) {
+        for (unsigned slab = start; slab < volume; slab += 256) {
           static_for<4>([&](auto i) { ops::write_tensor_octet(address + 32 * group + 8 * i, {}); });
-          address = address + T::kN;
+          address = address + 2 * T::kN;
         }
       }
     });
@@ -186,35 +191,48 @@ struct State {
     ops::warp_sync();
   }
 
-  //: @region image
-  __device__ void publish() const {
+  //: A rank's two members take alternate slabs. A slab is captured once both octet groups are
+  //: in registers, and its fold may then overwrite it.
+  //: @region capture
+  template <class Captured>
+  __device__ void capture(unsigned member, Captured captured) const {
     const auto* offsets = Tiles::template get<Publication>();
     auto* image = Tiles::template get<Image>();
     ops::after_tensor_handoff();
-    auto address = base;
+    auto address = base + member * T::kN;
 #pragma unroll 1
-    for (unsigned slab = 0; slab < volume; slab += 128) {
+    for (unsigned slab = member * 128; slab < volume; slab += 256) {
       const unsigned row = slab + first;
       const auto group = [&](auto begin, auto count) {
         ops::TensorOctet batch[count];
         static_for<count>(
             [&](auto i) { batch[i] = ops::read_tensor_octet(address + (begin + i) * 8); });
         const auto target = offsets[row];
+        const unsigned reader = row < volume ? target >> 16 : box.rank;
+        const bool own = reader == box.rank;
+        const auto line = target & 0xffffu;
         ops::tensor_reads_done();
         static_for<count>([&](auto i) {
           const auto& x = batch[i].values;
           const auto packed =
               make_uint4(ops::pack_bf16x2(x[0], x[1]), ops::pack_bf16x2(x[2], x[3]),
                          ops::pack_bf16x2(x[4], x[5]), ops::pack_bf16x2(x[6], x[7]));
-          if (row < volume) image[target + 8 * (begin + i)] = packed;
+          //: A row this CTA reads is stored here; a row a peer reads, into that peer's image.
+          if (row < volume && own) image[line + 8 * (begin + i)] = packed;
+          ops::store_peer_v4_if(
+              ops::peer_addr(ops::smem_addr(image + line + 8 * (begin + i)), reader), packed,
+              row < volume && !own);
         });
       };
       group(std::integral_constant<int, 0>{}, std::integral_constant<int, 5>{});
       if constexpr (Share == plan::CarryLayout::kWide)
         group(std::integral_constant<int, 5>{}, std::integral_constant<int, 4>{});
-      address = address + T::kN;
+      ops::before_tensor_handoff();
+      captured(slab / 128);
+      address = address + 2 * T::kN;
     }
     ops::async_fence();
+    ops::cluster_async_fence();
     ops::before_tensor_handoff();
   }
 
