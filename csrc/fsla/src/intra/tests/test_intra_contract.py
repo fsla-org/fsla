@@ -6,10 +6,10 @@ launch into zeros plus one (the same fp32 add of the same sum). The intra agains
 oracle (`csrc/fsla/src/intra/tests/oracle_pair.py`)."""
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 import torch
+
+from csrc.fsla.src.intra.tests.shapes import SWAPPED, shaped
 
 pytestmark = [pytest.mark.cuda]
 
@@ -30,20 +30,16 @@ def _run(spec, fill: float):
     return num, den
 
 
-#: one tile pair; then whole windows, each stage of every ring used again: four terms in one group, and two groups
-#: with slices through the swap slots (a cell, and the tokens it is run at where they are not its own)
+#: one tile pair; then whole windows, each stage of every ring used again: four terms in one group, and a group a term;
+#: then slices through the swap slots (a cell, and the tokens it is run at where they are not its own)
 CELLS = (("carry-alt-k4-16x16-T64-s45259", 0), ("carry-alt-k2-16x16x16x16-T65536-q4-s30517", 4096),
-         ("carry-alt-k4-256x256-T1024-q4-s63104", 4096))
+         ("carry-alt-k4-256x256-T1024-q4-s63104", 4096), (SWAPPED, 1024))
 
 
 @pytest.mark.parametrize(("cell", "tokens"), CELLS)
 def test_the_intra_adds_into_the_planes_it_is_given(cell, tokens):
     """Into planes of ones, bit for bit the launch into zeros plus one."""
-    from measure.cells import by_name
-
-    spec = by_name(cell)
-    if tokens:
-        spec = dataclasses.replace(spec, tokens=tokens)
+    spec = shaped(cell, tokens)
     num0, den0 = _run(spec, 0.0)
     num1, den1 = _run(spec, 1.0)
     assert torch.equal(num1, num0 + 1.0)

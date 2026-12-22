@@ -193,7 +193,7 @@ kernel_inspect(
 )
 
 #: ONE TILE PAIR, THEN WHOLE WINDOWS: every role and hand-off once, then every stage of every ring used again, in one
-#: group and in two with swapped slices.
+#: group and in a group a term; then slices through the swap slots.
 kernel_sanitize(
     name = "sanitize",
     tests = [

@@ -42,7 +42,7 @@ tile pair the group's terms, and within a term the levels two at a time.
    in hand. The drain warps bring them there through registers: each thread loads its own token's lines from the bundle
    and its warp stores them, so no read coefficient crosses shared memory or the copy engine. A group's slices are
    brought once and stay for its whole pass over the write tiles; the next group's, or the next read block's, follow
-   once the last Gram that reads the old ones has committed. Where the slices of the terms in hand exceed the columns,
+   once the last Gram that reads the old ones has committed. Where one term's slices alone exceed the columns,
    those that fit stay and the rest pass through two swap slots, each brought again for every tile pair ahead of the
    steps that read it: one slot is stepped while the other is filled. Each write tile's
    coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
@@ -147,10 +147,10 @@ multiplies, which hide the load. Staging a read block's in shared memory is no f
 
 The launch function decides from the call:
 
-1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
-   group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one
-   value group a tile pair; a slice that does not stay costs its bytes a tile pair.
-2. Of the splits into groups, the launch function takes the one that moves the fewest bytes a tile pair.
+1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, each as many
+   terms as fit. A further group costs the write tile's copies and one value group a tile pair.
+2. Only where one term's slices alone do not fit do some of them pass through the swap slots, at their bytes and a hand-off a slice
+   a tile pair. No split into groups avoids it there, and wherever one does it is the faster.
 3. A write stage holds every level the terms in hand read of the tile, so the tile is copied once for them: a pair of
    levels with one term in hand, which takes its pairs in turn, and all the levels with several. A widened
    stage takes twice its levels' bytes. The rings hold the most tile pairs that fit, and at least two.
@@ -262,9 +262,11 @@ Blake (2026-12-19), on refusing a routing too wide for tensor memory: "we should
 degrade as one form"; on the read side: "there is no point copying more data than we need right. if each tensor step operates
 on a level term at a time, why is the "queue" / pipeline not just the tensir-step sized compoentns of each level term,
 ordering in a way that achives TMEM locality"; on read slices always in tensor memory, the terms grouped to fit and the
-slices that still do not fit brought again a tile pair: "yes"; on a group carrying a few such slices where that moves
-fewer bytes than another group, and on bringing them again from global memory over holding them in registers: "ok, re-fetch
-seems to make sense".
+slices that still do not fit brought again a tile pair: "yes"; on bringing them again from global memory over holding them in
+registers: "ok, re-fetch seems to make sense".
+
+Blake (2026-12-22), on swapping slices only where one term alone does not fit, and one more group wherever it does, the faster of
+the two when both were timed: "ok".
 
 Blake (2026-12-19), on the rings' depth: "why is tha tneeded vs just taking as deep as space allows, balcned across rings";
 on the rings as deep as shared memory allows, the same number of tile pairs ahead in both, and on the ones behind every

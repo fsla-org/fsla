@@ -58,6 +58,7 @@ device_test(
     name = "test_intra_contract_device",
     file = "test_intra_contract",
     data = [
+        "shapes.py",
         "//:library",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
@@ -100,6 +101,7 @@ device_test(
     name = "test_intra_first_run_device",
     file = "test_intra_first_run",
     data = [
+        "shapes.py",
         "//:library",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
