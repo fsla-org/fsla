@@ -32,17 +32,18 @@ struct Issue {
     constexpr auto kStep =
         ops::TensorInstruction::bf16<Channels + Layout::kMass>(Layout::kReadBlock);
     constexpr int kSteps = Layout::kValueSteps;
-    const unsigned set = Handoffs::kWeights + (at.index & 1u);
+    constexpr unsigned kSets = S::layout().weight_sets();
+    const unsigned set = Handoffs::kWeights + at.index % kSets;
     const unsigned stage = Handoffs::kValues + values.index;
-    Turn{at.index >> 1}.wait(ready(edges, set));
+    Turn{at.index / kSets}.wait(ready(edges, set));
     if (at.first_of_block) Turn{at.block}.acquire(released(edges, Handoffs::kAccumulator));
     ops::after_tensor_handoff();
 
     //: a step's sixteen tokens are a fixed number of lines on from the step before: one descriptor, then adds
     constexpr unsigned kLines = Layout::kStepTokens * Layout::kLineBytes / S::kLineBytes;
     const ops::MatrixDescriptor first = S::lines(S::values(values.index));
-    const ops::TensorAddress sums = column(Layout{Channels}.accumulator());
-    const ops::TensorAddress weights = column(Layout{Channels}.weights(at.index & 1u));
+    const ops::TensorAddress sums = column(S::layout().accumulator());
+    const ops::TensorAddress weights = column(S::layout().weights(at.index % kSets));
 #pragma unroll
     for (int step = 0; step < kSteps; ++step)
       ops::tensor_mma<0>(sums, weights + step * Layout::kStepColumns,
@@ -102,8 +103,8 @@ struct Issue {
   template <bool kSwaps>
   __device__ __forceinline__ void gram(const Rows& level, int tile, std::uint32_t word, int slice,
                                        int resident, unsigned& swap) const {
-    const ops::TensorAddress scores = column(Layout{Channels}.score(tile));
-    const ops::TensorAddress slices = column(Layout{Channels}.slice(slice));
+    const ops::TensorAddress scores = column(S::layout().score(tile));
+    const ops::TensorAddress slices = column(S::layout().slice(slice));
     int held = level.steps;
     if constexpr (kSwaps) {
       const int left = resident - slice;
@@ -122,11 +123,10 @@ struct Issue {
 #pragma unroll 1
       for (int step = held; step < level.steps; ++step, ++swap) {
         const unsigned slot = Handoffs::kSwap + (swap & 1u);
-        const int place =
-            Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
+        const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
         Turn{swap >> 1}.wait(ready(edges, slot));
         ops::after_tensor_handoff();
-        score(scores, column(Layout{Channels}.slice(place)), word, step, true);
+        score(scores, column(S::layout().slice(place)), word, step, true);
         commit(released(edges, slot));
       }
     }
@@ -150,7 +150,7 @@ struct Issue {
 
   //: A term's levels: its first opens the tile's write stage and its last closes it, and with one term in hand
   //: each pair of levels has a stage of its own. A pair's two levels take the two score tiles, which change
-  //: hands together.
+  //: hands together; of two sets of tiles a term's pairs, or its one pair and the next term's, take each in turn.
   template <bool kSwaps>
   __device__ __forceinline__ void term(const Rows (&level)[Depth], Count& at, int slice,
                                        int resident, bool leads, bool trails, bool alone) const {
@@ -162,15 +162,17 @@ struct Issue {
       } else if constexpr (!kSecond) {
         if (alone) open(at);
       }
+      constexpr unsigned kSets = S::layout().score_sets();
+      const unsigned set = Depth > 2 ? l / 2 % kSets : at.pair % kSets;
       if constexpr (!kSecond) {
-        Turn{at.pair}.acquire(released(edges, Handoffs::kScore));
+        Turn{at.pair / kSets}.acquire(released(edges, Handoffs::kScore + set));
         ops::after_tensor_handoff();
       }
-      gram<kSwaps>(level[l], kSecond ? 1 : 0,
+      gram<kSwaps>(level[l], Layout::kScoreTiles * set + (kSecond ? 1 : 0),
                    level[l].word + at.write.index * at.lines * level[l].slope,
                    slice + level[l].before, resident, at.swap);
       if constexpr (kSecond || kLast) {
-        commit(ready(edges, Handoffs::kScore));
+        commit(ready(edges, Handoffs::kScore + set));
         ++at.pair;
       }
       if constexpr (kLast) {

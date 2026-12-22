@@ -21,9 +21,12 @@ struct Stages;
 // write ring's stages, and the zeroed digit block at the tile's end; DECIDED BY the launch's fit of the call's widths
 // and terms (plan::IntraLayout::fit); NOT COMPILE TIME BECAUSE the levels a write stage holds and the tile pairs each
 // ring holds are the call's.
-template <class Bt, int Channels>
+template <class Bt, int Channels, int Widest>
 struct Storage {
-  static constexpr Layout kLayout{Channels};
+  static constexpr Layout kLayout{Channels, Widest};
+
+  __host__ __device__ static constexpr Layout layout() { return {Channels, Widest}; }
+
   static constexpr int kLineBytes = sizeof(uint4);
   static constexpr int kTile = Layout::kCoreLines * Layout::kLineBytes;
 

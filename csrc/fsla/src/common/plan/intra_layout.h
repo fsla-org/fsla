@@ -30,7 +30,8 @@ struct RingBytes {
 };
 
 struct IntraLayout {
-  int channels;
+  //: the stored width, and the digits of the arm's widest level
+  int channels, widest;
 
   //: FIXED by the bundle: a routing tile's tokens
   static constexpr int kWriteTile = 64;
@@ -49,10 +50,10 @@ struct IntraLayout {
   static constexpr int kStepColumns = kStepTokens / 2;
   //: FIXED by the SM100 single-CTA tensor memory allocation
   static constexpr int kColumns = 512;
-  //: FIXED by the family spec: a pair of levels in flight
+  //: FIXED by the family spec: a pair of levels a set
   static constexpr int kScoreTiles = 2;
-  //: FIXED by the family spec: the Grams a tile pair ahead of the value steps
-  static constexpr int kWeightSets = 2;
+  //: FIXED by the family spec: the most sets of score tiles, and of weights, an arm holds
+  static constexpr int kMostSets = 2;
   //: FIXED by the family spec: one slot stepped while the other is filled
   static constexpr int kSwapSlots = 2;
   //: FIXED by the 128-byte swizzle: a token line of a value slice
@@ -76,13 +77,19 @@ struct IntraLayout {
     return widest > kBlockDigits ? 1 : 2;
   }
 
+  //: Where a level is one step, the scale warps load one pair of levels while the next is stepped: two sets of score
+  //: tiles, their room one weight set's. Elsewhere one set, and weights a tile pair ahead.
+  FSLA_INTRA_LAYOUT_FN constexpr int score_sets() const { return widest > kBlockDigits ? 1 : 2; }
+
+  FSLA_INTRA_LAYOUT_FN constexpr int weight_sets() const { return widest > kBlockDigits ? 2 : 1; }
+
   FSLA_INTRA_LAYOUT_FN constexpr int score(int tile) const { return tile * kWriteTile; }
 
   FSLA_INTRA_LAYOUT_FN constexpr int weights(int set) const {
-    return kScoreTiles * kWriteTile + set * (kWriteTile / 2);
+    return score_sets() * kScoreTiles * kWriteTile + set * (kWriteTile / 2);
   }
 
-  FSLA_INTRA_LAYOUT_FN constexpr int accumulator() const { return weights(kWeightSets); }
+  FSLA_INTRA_LAYOUT_FN constexpr int accumulator() const { return weights(weight_sets()); }
 
   FSLA_INTRA_LAYOUT_FN constexpr int slice(int index) const {
     return accumulator() + channels + kMass + index * kSliceColumns;
@@ -147,23 +154,24 @@ struct IntraLayout {
 //: The fit of six calls, held to the schedule replay's.
 namespace intra_fit_proof {
 struct Call {
-  int channels, levels, terms, widths[4];
+  int channels, widest, levels, terms, widths[4];
   IntraFit fit;
 };
 
 inline constexpr Call kCalls[] = {
-    {64, 2, 1, {256, 256}, {16, 1, 1, 0, 32768, 1, 4}},
-    {64, 2, 4, {256, 256}, {16, 2, 2, 3, 32768, 1, 4}},
-    {64, 4, 1, {16, 16, 16, 16}, {4, 1, 1, 0, 4096, 2, 8}},
-    {128, 4, 1, {256, 256, 256, 256}, {32, 1, 1, 11, 32768, 2, 2}},
-    {64, 3, 1, {16, 128, 32}, {6, 1, 1, 0, 9216, 2, 6}},
-    {64, 1, 31, {64}, {2, 15, 3, 0, 4096, 1, 8}},
+    {64, 256, 2, 1, {256, 256}, {16, 1, 1, 0, 32768, 1, 4}},
+    {64, 256, 2, 4, {256, 256}, {16, 2, 2, 3, 32768, 1, 4}},
+    {64, 16, 4, 1, {16, 16, 16, 16}, {4, 1, 1, 0, 4096, 2, 8}},
+    {128, 256, 4, 1, {256, 256, 256, 256}, {32, 1, 1, 11, 32768, 2, 2}},
+    {64, 128, 3, 1, {16, 128, 32}, {6, 1, 1, 0, 9216, 2, 6}},
+    {64, 64, 1, 31, {64}, {2, 15, 3, 0, 4096, 1, 8}},
 };
 
 constexpr bool holds() {
   const RingBytes ring{std::int64_t{IntraLayout::kSliceBytes} * 28 + IntraLayout::kSliceBytes / 16};
   for (const auto& call : kCalls)
-    if (!(IntraLayout{call.channels}.fit(call.widths, call.levels, call.terms, ring) == call.fit))
+    if (!(IntraLayout{call.channels, call.widest}.fit(call.widths, call.levels, call.terms, ring)
+          == call.fit))
       return false;
   return true;
 }

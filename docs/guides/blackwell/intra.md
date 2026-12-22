@@ -29,14 +29,16 @@ A lane is a read token of the read block in hand. Columns are 32-bit. A scale or
 lane quarter: its addresses carry the quarter's first lane, 32 times the warp's place among four, in their upper half
 (`own_column`). The issuer's steps address lane 0 and span all 128.
 
-| Tenant | First column | Columns | A lane's words |
-| --- | ---: | ---: | --- |
-| Score tile 0, 1 | 0, 64 | 64 each | Column c is the level's exact sum against write token c |
-| Weight set 0, 1 | 128, 160 | 32 each | Eight columns a value step: 16 write tokens as BF16 pairs |
-| Accumulator | 192 | Stored width + 8 | A channel a column, then the mass and seven unused columns |
-| Read slices | 200 + stored width | 8 each | The lane's 32 digits of one level of one term, in order, or a 16-digit level's 16 as BF16 where the call widens |
+An arm whose every level has 16 digits holds two sets of score tiles and one weight set, any other one set and two.
 
-The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128. Where a group passes slices through the swap
+| Tenant | First column | At 16 digits | Columns | A lane's words |
+| --- | ---: | ---: | ---: | --- |
+| Score tiles, two a set | 0, 64 | 0, 64; 128, 192 | 64 each | Column c is the level's exact sum against write token c |
+| Weight sets | 128, 160 | 256 | 32 each | Eight columns a value step: 16 write tokens as BF16 pairs |
+| Accumulator | 192 | 288 | Stored width + 8 | A channel a column, then the mass and seven unused columns |
+| Read slices | 200 + stored width | 296 + stored width | 8 each | The lane's 32 digits of one level of one term, in order, or a 16-digit level's 16 as BF16 where the call widens |
+
+The room is 35, 31, 27 and 23 slices at stored widths 32, 64, 96 and 128, and 23, 19, 15 and 11 at 16 digits. Where a group passes slices through the swap
 slots, the slots are the last two slices' columns.
 
 ## Shared memory
@@ -83,7 +85,13 @@ For tile pair j of a group the issuer issues the Grams of pair j + 1, every term
 steps of pair j. The order runs on across a group's end and a read block's end: the next group's or block's first Grams
 precede the last value steps of the one before. A level's first step overwrites its score tile and the rest accumulate; a
 read block's first value step overwrites the accumulator. A pair's first level takes the first score tile and its second
-the other, the pair one commit group, and tile pairs alternate between the two weight sets.
+the other, the pair one commit group. Tile pairs alternate between two weight sets.
+
+A level of 16 digits is one step, so a pair of levels is two, far shorter than the round trip of a commit, the scale warps'
+load and their release. There the pairs alternate between two sets of score tiles, and one is stepped while the other is
+loaded. At depth three and four a term's first pair takes one set and its second the other, a constant of the code; at depth
+one and two a term's one pair and the next term's alternate. One weight set makes the room: weights are stored once a tile
+pair, and the value steps that free the set are issued behind the next pair's Grams, before the scale warps are done with them.
 
 The kernel is compiled for the call's depth and for the digits of its widest level (16 to 256), an arm each, so no role
 tests the depth and a level issues that level's step instructions and no more, the ones past its own switched off by a
@@ -166,9 +174,9 @@ waits for. Each asynchronous write has both edges: the release is its issue edge
 | A write stage widened, one a stage of the ring, where the call widens | The widening warp's arrival after its stores are fenced | The issuer, in place of the stage full |
 | A write stage released | The commit after the last Gram step that reads it | Supply lane, warp 13 |
 | A values stage released | The value group's commit | Supply lane, warp 14 |
-| The score tiles ready | A pair of levels' commit | The eight scale warps |
-| The score tiles released | Eight arrivals, a scale warp each after its two loads have landed | The issuer, before a pair's first step |
-| A weight set stored, two | Eight arrivals, a scale warp each after its store has landed | The issuer, before the value steps |
+| A set of score tiles ready, one or two | A pair of levels' commit | The eight scale warps |
+| A set of score tiles released | Eight arrivals, a scale warp each after its two loads have landed | The issuer, before a pair's first step |
+| A weight set stored, two or one | Eight arrivals, a scale warp each after its store has landed | The issuer, before the value steps |
 | A weight set released | The value group's commit | The scale warps, before their store |
 | The slices stored | Four arrivals, a drain warp each | The issuer, before the group's first Gram |
 | The slices released | The commit after the group's last Gram step | The drain warps, before their stores |

@@ -99,7 +99,7 @@ for the call and issues every step. A commit group is one pair of levels' steps 
 - Issuer to drain warps: the commit of the last Gram that reads a slice, which frees its columns. Drain warps to
   issuer: the slices stored.
 - Issuer to scale warps: a pair of levels' commit. The scale warps release both score tiles once they hold the pair's
-  scores.
+  scores. Where there are two sets of score tiles the issuer steps the next pair into the other set meanwhile.
 - Scale warps to issuer: a tile pair's weights stored. The value group's commit releases the weight set and the values.
 - Issuer to drain warps: the commit of a read block's last value group. The drain releases the accumulator after its
   last load, and the next read block's first value group waits for that release.
@@ -113,8 +113,8 @@ One allocation of 512 columns, 128 lanes, at every arm.
 
 | Tenant | Columns | Last use |
 | --- | ---: | --- |
-| Two score tiles | 128 | The scale warps' load |
-| Two weight sets | 64 | The consuming value group's commit |
+| Score tiles, two a set: one set, or two in a call whose every level has 16 digits | 128 a set | The scale warps' load |
+| Weight sets: two, or one in a call whose every level has 16 digits | 32 a set | The consuming value group's commit |
 | One accumulator | The arm's stored width + 8, at most 136 | The drain's load |
 | Read slices | The columns left, 8 a slice | The last Gram that reads the slice |
 
@@ -219,7 +219,8 @@ template on these things so the compile is parralel"; "Yes I approve but we shou
 matters".
 
 Blake (2026-12-21), on scoring 16-digit levels in BF16, the read side widened by the drain warps as they store it and the
-write side by the warp that had no role: "Ok to try g".
+write side by the warp that had no role: "Ok to try g"; then, in the same calls, on two sets of score tiles and one weight set
+in place of one set and two: "Ok".
 
 Blake (2026-12-17), on the read product folded into the weight, the zeroed block, the one issuing lane, the scores loaded to
 registers at once, and the terms' weights summed before the rounding: "458 ok".

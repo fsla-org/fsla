@@ -230,17 +230,17 @@ struct Drain {
     __device__ __forceinline__ void operator()(const Slot& in) const {
       const ops::TensorWords8 words = digits(in);
       if (in.slice < resident) {
-        ops::write_tensor_words(drain.column(Layout{Channels}.slice(in.slice)), words);
+        ops::write_tensor_words(drain.column(S::layout().slice(in.slice)), words);
         return;
       }
       //: the issuer starts the group's Grams on its resident slices, and they free the slots
       if (!told) drain.announce();
       told = true;
       const unsigned slot = Handoffs::kSwap + (swap & 1u);
-      const int place = Layout{Channels}.room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
+      const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
       Turn{swap >> 1}.acquire(released(drain.edges, slot));
       ops::after_tensor_handoff();
-      ops::write_tensor_words(drain.column(Layout{Channels}.slice(place)), words);
+      ops::write_tensor_words(drain.column(S::layout().slice(place)), words);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
       arrive(ready(drain.edges, slot), drain.lead);
@@ -269,7 +269,7 @@ struct Drain {
 
   //: The mass is loaded and reduced first, which frees its registers; then the row, and the accumulator.
   __device__ __forceinline__ void accumulator(unsigned block, int read, Row& held) const {
-    const int base = Layout{Channels}.accumulator();
+    const int base = S::layout().accumulator();
     const int plane = walk.batch * args.heads + walk.head;
     const int at = plane * args.tokens + row(read);
     held.live = token(read) < walk.held;

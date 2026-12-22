@@ -17,6 +17,8 @@ struct Scale {
   static constexpr int kHalf = Layout::kWriteTile / 2;
   static constexpr int kQuads = kHalf / 4;
   static constexpr int kPairs = kHalf / 2;
+  static constexpr unsigned kScoreSets = S::layout().score_sets();
+  static constexpr unsigned kWeightSets = S::layout().weight_sets();
 
   Handoffs& edges;
   const Arguments& args;
@@ -26,22 +28,22 @@ struct Scale {
 
   //: A score tile's words for this warp's half of the write tile, issued and not yet waited on.
   __device__ __forceinline__ ops::TensorWords32 scores(unsigned tile) const {
-    const unsigned column = Layout{Channels}.score(tile) + half * kHalf;
+    const unsigned column = S::layout().score(tile) + half * kHalf;
     return ops::read_tensor_words(
         own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column));
   }
 
   //: A pair of levels' commit: after it the two tiles' loads are issued together.
-  __device__ __forceinline__ void taken(unsigned pair) const {
-    Turn{pair}.wait(ready(edges, Handoffs::kScore));
+  __device__ __forceinline__ void taken(unsigned pair, unsigned set) const {
+    Turn{pair / kScoreSets}.wait(ready(edges, Handoffs::kScore + set));
     ops::after_tensor_handoff();
   }
 
   //: Both tiles go back once the registers hold the pair's scores.
-  __device__ __forceinline__ void given(unsigned& pair) const {
+  __device__ __forceinline__ void given(unsigned& pair, unsigned set) const {
     ops::tensor_reads_done();
     ops::before_tensor_handoff();
-    arrive(released(edges, Handoffs::kScore), lead);
+    arrive(released(edges, Handoffs::kScore + set), lead);
     ++pair;
   }
 
@@ -56,15 +58,16 @@ struct Scale {
   //: The product of a pair of levels' scores, or of a term's odd last alone.
   template <int Level>
   __device__ __forceinline__ void product(float (&out)[kHalf], unsigned& pair) const {
-    taken(pair);
-    const auto first = scores(0);
+    const unsigned set = Depth > 2 ? Level / 2 % kScoreSets : pair % kScoreSets;
+    taken(pair, set);
+    const auto first = scores(Layout::kScoreTiles * set);
     if constexpr (Level + 1 < Depth) {
-      const auto second = scores(1);
-      given(pair);
+      const auto second = scores(Layout::kScoreTiles * set + 1);
+      given(pair, set);
 #pragma unroll
       for (int i = 0; i < kHalf; ++i) out[i] = score(first.values[i]) * score(second.values[i]);
     } else {
-      given(pair);
+      given(pair, set);
 #pragma unroll
       for (int i = 0; i < kHalf; ++i) out[i] = score(first.values[i]);
     }
@@ -88,8 +91,7 @@ struct Scale {
       constexpr unsigned kOne = 0x3F803F80u;
       constexpr unsigned kChunk = Channels % Layout::kSliceChannels / Layout::kMass;
       const unsigned line = (quarter % 2) * ops::kBallotLanes + lane;
-      const ops::SmemAddr last =
-          stage + (Layout{Channels}.value_slices() - 1) * Layout::kSliceBytes;
+      const ops::SmemAddr last = stage + (S::layout().value_slices() - 1) * Layout::kSliceBytes;
       const unsigned chunk = kChunk ^ (line % Layout::kCoreLines);
       if (half == 0 && quarter < 2)
         ops::store_shared_vec16(last + line * Layout::kLineBytes + chunk * S::kLineBytes,
@@ -128,7 +130,7 @@ struct Scale {
       //: the write factors ride the values stage, landed before the tile pair's first Gram was issued
       mass(S::values(values.index));
       const ops::SmemAddr factors =
-          S::values(values.index) + Layout{Channels}.factors() + half * kHalf * sizeof(float);
+          S::values(values.index) + S::layout().factors() + half * kHalf * sizeof(float);
       values.advance(fit.depth);
       uint4 write[kQuads];
 #pragma unroll
@@ -152,9 +154,9 @@ struct Scale {
       for (int i = 0; i < kPairs; ++i)
         packed.values[i] = ops::pack_bf16x2(sum[2 * i], sum[2 * i + 1]);
 
-      const unsigned set = Handoffs::kWeights + (at.index & 1u);
-      const unsigned column = Layout{Channels}.weights(at.index & 1u) + half * kHalf / 2;
-      Turn{at.index >> 1}.acquire(released(edges, set));
+      const unsigned set = Handoffs::kWeights + at.index % kWeightSets;
+      const unsigned column = S::layout().weights(at.index % kWeightSets) + half * kHalf / 2;
+      Turn{at.index / kWeightSets}.acquire(released(edges, set));
       ops::after_tensor_handoff();
       ops::write_tensor_words(
           own_column(edges.tensor_base, static_cast<unsigned>(quarter * ops::kBallotLanes), column),
