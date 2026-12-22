@@ -134,7 +134,9 @@ A scale thread holds a level's 32 scores in flight, the pair's 32 products, the 
 ### Shared memory
 
 The write stages and the values' stages are two rings, as deep as shared memory allows and both the same number of tile
-pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
+pairs ahead: [the one list](../../../rules/kernels/pipelines.md#one-ordered-division) shared memory is divided by grants a tile pair of
+both at a time, after two each. A tile pair's values land behind the barrier of its first write stage, so their ring cannot be the
+deeper, and a deeper write ring alone is no faster on any timed cell. The third tile pair is what hides the copies' latency. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
 once, at entry. At a stored width that fills half a slice the mass columns lie in the last slice's own token lines, where
 the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths
 and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory.

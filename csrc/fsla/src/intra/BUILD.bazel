@@ -220,5 +220,5 @@ kernel_obligations(
     unit = "csrc/fsla/src/intra/tests/test_intra_contract.py",
     integration = {"owed": "the composed prefill waits on the readout"},
     first_run = "unit",
-    layout = {"owed": "no round-trip test of the stages' layout"},
+    layout = "csrc/fsla/src/intra/tests/test_intra_storage.py::test_round_trip_of_the_values_and_their_ones",
 )

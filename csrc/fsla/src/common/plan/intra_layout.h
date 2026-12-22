@@ -107,6 +107,15 @@ struct IntraLayout {
     return (channels + kSliceChannels - 1) / kSliceChannels;
   }
 
+  //: At a stored width that fills half a slice, where a token line of the last slice holds its mass columns: the 16
+  //: bytes past its channels, at the copy's swizzled place.
+  FSLA_INTRA_LAYOUT_FN constexpr unsigned mass_place(unsigned line) const {
+    const unsigned chunk =
+        static_cast<unsigned>(channels % kSliceChannels / kMass) ^ (line % kCoreLines);
+    return (value_slices() - 1) * kSliceBytes + line * kLineBytes
+           + chunk * (kLineBytes / kCoreLines);
+  }
+
   //: A values stage is its slices, the ones a slice past the last and the write factors' line group.
   FSLA_INTRA_LAYOUT_FN constexpr int ones() const { return value_slices() * kSliceBytes; }
 

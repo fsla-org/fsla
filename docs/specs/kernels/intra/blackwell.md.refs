@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "28460f3a10ed", "reviewed": true, "sha256": "e054a8c4ecb7caff", "target": "docs/rules/kernels/pipelines.md#one-ordered-division"}
 {"pinned_at": "44c517053fa4", "reviewed": true, "sha256": "18c6dc6910b243fb", "target": "docs/rules/kernels/pipelines.md#where-an-operand-waits"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/intra.md"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/window.md"}
