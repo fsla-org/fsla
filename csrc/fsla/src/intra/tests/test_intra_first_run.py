@@ -25,6 +25,7 @@ CELLS = (("carry-alt-k4-16x16-T64-s45259", 0), ("carry-alt-k4-256x256-T1024-s263
 def test_a_launch_returns_the_within_window_term(cell, tokens):
     """Into zeroed planes, against the reference at the window the intra's arms are compiled for."""
     from fsla.ops import intra as intra_ops
+    from fsla.ops.window import window_of
     from measure.cells import by_name, realize
     from measure.subjects import bundle_of
     from tests.descriptors import call_descriptor
@@ -42,7 +43,7 @@ def test_a_launch_returns_the_within_window_term(cell, tokens):
     intra_ops.bind_intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))()
     torch.cuda.synchronize()
 
-    window = intra_ops.window()
+    window = window_of()
     read, write = routes.dequantized()
     read, write = tuple(x.double() for x in read), tuple(x.double() for x in write)
     widths = routes.topology.widths

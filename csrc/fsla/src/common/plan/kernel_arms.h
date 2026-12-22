@@ -125,7 +125,7 @@ struct ArmFamily<family::Intra> {
       depth += bits.lo > 0;
       digits = std::max(digits, bits.lo > 0 ? 1 << bits.lo : 0);
     }
-    return arm(d) == IntraArm{channels, depth, digits, prefill_window(d) ? kIntraWindow : 0, 0};
+    return arm(d) == IntraArm{channels, depth, digits, prefill_window(d), 0};
   }
 };
 

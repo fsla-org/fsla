@@ -28,7 +28,7 @@ struct CarryArm {
 inline constexpr int kStampLevels = 3;
 using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * 2 * kStampLevels>;
 
-//: A window spans one token mask word per lane. It is common to all arms of one prefill.
+//: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
 constexpr int prefill_window(const prefill::Facts& d) {
   using R = prefill::Reader;
   using L = CarryLayout;
@@ -38,7 +38,7 @@ constexpr int prefill_window(const prefill::Facts& d) {
       all(ge(R::smem_per_cta_optin(d), full.minimum_bytes()),
           ge(R::smem_per_cta_optin(d), wide.minimum_bytes()), ge(R::max_threads_per_sm(d), 16 * 32),
           ge(R::regs_per_sm(d), 16 * 32 * 128));
-  return fits == Truth::kYes ? 32 * 32 : 0;
+  return fits == Truth::kYes ? 4 * L::kPage : 0;
 }
 
 constexpr CarryReach carry_reach(const prefill::Facts& d) {
@@ -81,6 +81,13 @@ struct CarryCall {
 
   constexpr std::int64_t blocks_per_writer() const {
     return (std::int64_t{1} << total_bits) / volume() * slices();
+  }
+
+  //: The CTAs launched as one cluster, as a power of two: the card's largest, within the CTAs
+  //: one slice of a head has.
+  constexpr int cluster_bits() const {
+    const int boxes = total_bits - CarryLayout{arm.levels, arm.share}.volume_bits(total_bits);
+    return boxes < CarryLayout::kClusterBits ? boxes : CarryLayout::kClusterBits;
   }
 };
 
@@ -126,8 +133,6 @@ struct IntraArm {
 };
 
 inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
-//: FIXED by the window the intra's arm is compiled at: four pages of 1,024 tokens.
-inline constexpr int kIntraWindow = 4096;
 //: FIXED by the schema's widths: the widest level's bits, 16 to 256 digits
 inline constexpr int kIntraWidestBits[] = {4, 5, 6, 7, 8};
 using IntraReach = Reach<IntraArm, 20>;
@@ -149,7 +154,7 @@ constexpr IntraReach intra_reach(const prefill::Facts& d) {
               level.hi > widest.hi ? level.hi : widest.hi};
   }
   ladder(R::d_v(d), 1, kIntraWidths, 4, hole, [&](std::size_t index) {
-    const int window = prefill_window(d) ? kIntraWindow : 0;
+    const int window = prefill_window(d);
     if (!window || !depth) return hole();
     fork(
         in(R::stamp(d), 0, kStampLevels - 1),

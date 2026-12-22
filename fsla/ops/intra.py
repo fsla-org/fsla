@@ -23,7 +23,6 @@ import torch
 
 from fsla.ops._ext import call_passes, extension
 from fsla.ops.carry import scale_products
-from fsla.ops.window import window_of
 
 #: THE KERNEL'S SHAPE LAW (docs/specs/kernels/intra.md#contract): the levels, a level's widths, the value width's granule
 #: (its edges' 8-channel piece; its tile the stored width, the state's 32-channel group) and its most.
@@ -34,7 +33,7 @@ VALUE_GRANULE = 8
 MAX_VALUE_WIDTH = 128
 
 __all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH", "VALUE_GRANULE", "arms",
-           "bind_intra", "intra", "reads", "window"]
+           "bind_intra", "intra", "reads"]
 
 
 def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
@@ -45,12 +44,7 @@ def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, de
     the call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the intra's matcher picks. ``dependent``
     launches it dependent on the stream's last launch, the prefill's carry (:func:`fsla.ops.prefill.prefill`): it starts
     once every
-    carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it. A dependent launch
-    is refused where this binary's intra and its carry are compiled for different windows: a pair inside the intra's
-    window and across the carry's would be added by both."""
-    if dependent and window() != window_of():
-        raise RuntimeError(f"intra: its arms are compiled for a window of {window()} tokens and the carry's for "
-                           f"{window_of()}, so a call that launches both would add some pairs twice")
+    carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it."""
     launch = bind_intra(routes, values, num, den, descriptor, dependent=dependent, products=products)
     for _ in call_passes(descriptor):
         launch()
@@ -77,8 +71,3 @@ def reads(widths, d_v: int) -> bool:
 def arms() -> list[list[int]]:
     """The arms this binary carries, a row an arm in the order of the family's key (csrc/fsla/src/intra/blackwell/arms.bzl)."""
     return [list(row) for row in extension().fsla_intra_arms()]
-
-
-def window() -> int:
-    """The window, in tokens, this binary's intra arms are compiled for."""
-    return int(extension().fsla_intra_window())

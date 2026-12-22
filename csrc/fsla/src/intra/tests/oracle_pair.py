@@ -23,6 +23,7 @@ from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
 from fsla.ops import intra as intra_ops
+from fsla.ops.window import window_of
 from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
@@ -72,8 +73,8 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     read, write = routes.dequantized()
     read, write = tuple(x.double() for x in read), tuple(x.double() for x in write)
     widths = routes.topology.widths
-    num, den = oracle.intra_reference(read, write, values.double(), widths, intra_ops.window())
-    magnitude, _ = oracle.intra_reference(read, write, values.double().abs(), widths, intra_ops.window())
+    num, den = oracle.intra_reference(read, write, values.double(), widths, window_of())
+    magnitude, _ = oracle.intra_reference(read, write, values.double().abs(), widths, window_of())
     mass = sum_terms(routes, den)
     return ({"num": sum_terms(routes, num), "den": mass},
             {"num": Cell(magnitudes=sum_terms(routes, magnitude)), "den": Cell(magnitudes=mass)})

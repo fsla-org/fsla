@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/plan/kernel_arms.h"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/atoms.md"}
-{"pinned_at": "7d859da65b95", "reviewed": true, "sha256": "cf4649a93f52c8a2", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "b5ca54957bb1", "reviewed": true, "sha256": "ef158700943385d4", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "8750136a5659", "reviewed": true, "sha256": "dabaf3536a6885b5", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "9586ddbb1ab0106f", "target": "docs/guides/floors.md#how-a-run-becomes-a-floor"}

@@ -122,10 +122,10 @@ kernels; a KERNEL runs its own launches and nothing around them. Every subject s
 A comparison between this library and another is therefore a LAYER comparison: FSLA's
 own layer against attention's, because FSLA's number includes the state its capacity buys.
 
-What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the carry's planning launch on a carry cell's bundle; `carry`, one carry launch with prepared factors, a prepared plan and zeroed output planes;
-`intra`, one intra launch into zeroed planes;
-`produce`, the producer's one launch at a layer cell: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level
-(`carry_op`, which refreshes the scale products, clears preallocated outputs and runs both dependent launches; `prefill`, the stateless prefill of a carry cell's bundle; `prefill_stateful`, the same prefill from the state the cell binds -- empty for `fresh` and `none`, its drawn entry for `carried` -- that it leaves holding the final state as a decode reads it, the plane restored between calls outside the timer and its bytes recorded beside the time; `layer_op`,
+What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the carry's planning launch on a carry cell's bundle;
+`carry`, one carry launch with prepared factors, a prepared plan and zeroed output planes;
+`intra`, one intra launch into planes zeroed between calls;
+`produce`, the producer's one launch at a layer cell: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level (`carry_op`, which refreshes the scale products, clears preallocated outputs and runs both dependent launches; `prefill`, the stateless prefill of a carry cell's bundle; `prefill_stateful`, the same prefill from the state the cell binds -- empty for `fresh` and `none`, its drawn entry for `carried` -- that it leaves holding the final state as a decode reads it, the plane restored between calls outside the timer and its bytes recorded beside the time; `layer_op`,
 and `decode_step`, the engine's decode step on a decode cell) and the LAYER level (`layer_prefill`, the stateless prefill of a layer cell's tokens, no state in and none stored; `layer_prefill_stateful`, the same prefill from a fresh zero state that it leaves holding the final state as a decode reads it, the plane zeroed between calls outside the timer and its bytes recorded beside the time: the prefill as preparation for decode, and the sweep's FSLA prefill member -- FlashAttention's cache is the K and V its projection writes, which its layer entry's projections already time; `layer_decode`, a decoded
 token's producer and step, the output projection outside it as it is outside attention's: the entry fsla-bench's decode
 comparison pairs with FlashAttention's decode of one token over its cache, from an empty state; `layer_decode_populated`, the same

@@ -30,7 +30,8 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
           workspace=None, *, products=None) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 ``[B, H_w, T, d_v]`` and ``[B, H_w, T]``, the weighted sums across terms
     from ``state_in`` or a zero state. ``products`` lets prefill share the prepared factors with intra.
-    ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major), ``values``
+    ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (a level's rows tile-major, its scales plane-major),
+    ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
     a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the

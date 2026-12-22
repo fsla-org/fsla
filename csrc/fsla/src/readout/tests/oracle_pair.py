@@ -3,7 +3,8 @@
 """THE READOUT'S PAIR (`fsla_devtools.compare.pair`): the kernel (`fsla.ops.readout.readout`) on a central carry cell's
 bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- each fp32 operation rounded once, ``y`` rounded
 once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
-allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (zero joint numerator and mass): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
+allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (zero joint
+numerator and mass): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
 definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
 pair.
 
@@ -47,7 +48,8 @@ def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def prepare(cell, params) -> Call:
-    """The cell's bundle, the planes at its stored width, and its last token made to read nothing. The readout's arms take no parameters."""
+    """The cell's bundle, the planes at its stored width, and its last token made to read nothing. The readout's arms
+    take no parameters."""
     if params:
         raise ValueError(f"{cell.name}: the readout's arms take no parameters, got {sorted(params)}")
     routes, values, _masks, _density = bundle_of(cell, realize(cell))

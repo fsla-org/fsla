@@ -156,7 +156,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `csrc/fsla/BUILD.bazel` (`bazel/arms.bzl`), stating `impls`, the architectures' families it is implemented for. An
   implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
   (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
-  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry and its planner
+  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry, its planner and the intra
   and by `produce_arms.h` for the producer) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
   (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
   ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
@@ -181,7 +181,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   naming the field: a row of the wrong width, a value outside its domain, a duplicate, or rows out of canonical order (an arm's
   index is what the header and the unit names say, so it is the declaration's, not where a row was typed). `tests/BUILD.bazel`'s
   `fixture` kernel exercises the macro on three rows, `bazel/tests/test_arm_family.py` reading what it made. `KERNELS` is the one
-  list of shipped kernels (`carry` and `carry_plan`). The build's parameters,
+  list of shipped kernels (`carry`, `carry_plan` and `intra`). The build's parameters,
   record and gates are made for each name in it, so a kernel joins by being named there once its implementation is declared.
 - <a id="two-libraries"></a>TWO LIBRARIES, ONE BUILD OF EVERY ARM. `//:library` is THE TREE'S OWN: its contract holds every
   descriptor, the INTERNAL ones among them (`hardware/kernels/<kernel>/descriptors/internal/`: the calls the tree builds for its own

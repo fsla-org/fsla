@@ -124,9 +124,6 @@ def _stamped(monkeypatch, probe) -> list:
     ext = Stamped(probe, stream)
     for where in ("fsla.ops._ext", "fsla.ops.carry", "fsla.ops.intra", "fsla.ops.readout"):
         monkeypatch.setattr(f"{where}.extension", lambda: ext, raising=False)
-    #: the stand-in binary carries no arms to read a window off: its carry and its intra share one
-    for name in ("window", "window_of"):
-        monkeypatch.setattr(f"fsla.ops.intra.{name}", lambda: 1024)
     return stream
 
 

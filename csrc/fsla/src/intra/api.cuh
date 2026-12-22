@@ -26,9 +26,6 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
 
 std::vector<std::vector<std::int64_t>> arms();
 
-//: The window, in tokens, every arm of the binary is compiled for.
-std::int64_t window();
-
 void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream);
 

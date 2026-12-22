@@ -67,7 +67,6 @@ _LAUNCHLESS = {
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
-    "fsla_intra_window": "returns the window the intra's arms are compiled for on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
     "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a policy's maxima and the device's "
     "window (common/plan/segments.h); no device work",

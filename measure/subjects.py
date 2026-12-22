@@ -50,8 +50,8 @@ class Launch:
 
 #: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
 #: call the layer splits into segments carries a state between them, which the prefill refuses until the carry's segment
-#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, the carry's (its output
-#: clears and planning launch included) and decode's step.
+#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, the carry op with its
+#: output clears and planning launch, and decode's step.
 LEVELS = ("kernel", "op", "layer")
 
 
@@ -447,9 +447,8 @@ _ROSTER = _roster()
 def _subject(name: str, build: Callable[[dict], Launch], level: str, stamp: str, *, stamps_call=False) -> Subject:
     """The roster's subject `name`: its kind and decodes from the roster, the rest from here."""
     kind, decodes, continues = _ROSTER[name]
-    return Subject(
-        name, kind, build, level=level, stamp=stamp, decodes=decodes, stamps_call=stamps_call, continues=continues
-    )
+    return Subject(name, kind, build, level=level, stamp=stamp, decodes=decodes, continues=continues,
+                   stamps_call=stamps_call)
 
 
 #: THE ROSTER: one entry per kernel this line carries, and the op's and the layer's paths over them; a call of a form no

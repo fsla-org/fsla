@@ -391,7 +391,7 @@ struct Drain {
       for (; next < live; ++next) {
         if (ops::lane_all(ops::mbar_test(ended, Turn{1}.phase()))) break;
         uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
-        ops::sleep_for(kPace);
+        ops::nap(kPace);
       }
       //: what the later block's end overtook: issued here, one a trip
 #pragma unroll 1

@@ -23,8 +23,6 @@ FSLA_DEFINE_ARM_SET(IntraArmSet, INTRA);
 
 std::vector<std::vector<std::int64_t>> arms() { return IntraArmSet::rows(); }
 
-std::int64_t window() { return plan::kIntraWindow; }
-
 void dispatch(const plan::IntraArm& arm, const blackwell::Arguments& args, std::int64_t batch,
               bool dependent, cudaStream_t stream) {
   arm_switch<IntraArmSet>(

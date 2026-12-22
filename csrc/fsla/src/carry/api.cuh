@@ -28,6 +28,11 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
 
 std::vector<std::vector<std::int64_t>> arms();
 
-void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cudaStream_t stream);
+//: The CTAs of a carry cluster as a power of two, for a call of this many write batch-heads on a
+//: device of this many SMs: the planner and the carry's launch take the same answer.
+int cluster_bits(const plan::CarryCall& call, std::int64_t heads, int sms);
+
+void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int cluster_bits,
+              cudaStream_t stream);
 
 }  // namespace fsla::carry

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 
+#include "carry/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"
 #include "plan/environment.h"
@@ -88,14 +89,16 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
   STD_TORCH_CHECK(
       tokens == call.tokens && channels == call.channels && batch_terms == call.batch_terms,
       "carry_plan tokens, d_v and batch terms must match the descriptor");
-  const auto args = prepare(call, device, writers, workspace, density, masks, slots, widths);
+  //: The carry's launch decides the cluster; the plan is cut for the same one.
+  const auto args = prepare(call, device, writers, workspace, density, masks, slots, widths,
+                            carry::cluster_bits(call, writers, card.sms));
   dispatch(call, args, card.sms, current_stream(device));
 }
 
 blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writers,
                              Tensor& workspace, const Tensor& density,
                              const std::vector<Tensor>& masks, const std::vector<I64>& slots,
-                             const std::vector<I64>& widths) {
+                             const std::vector<I64>& widths, int cluster_bits) {
   const auto arm = call.arm;
   const I64 tokens = call.tokens;
   const I64 batch_terms = call.batch_terms;
@@ -105,6 +108,7 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
                       && batch_terms / writers <= plan::kMaxReadTerms,
                   "carry_plan needs one to eight read terms per head");
   args.read_terms = static_cast<int>(batch_terms / writers);
+  args.cluster_bits = cluster_bits;
   for (int i = 0; i < arm.levels; ++i) {
     STD_TORCH_CHECK(widths[i] == call.widths[i], "carry_plan aligned width at level ", i,
                     " must match the descriptor, expected ", call.widths[i]);

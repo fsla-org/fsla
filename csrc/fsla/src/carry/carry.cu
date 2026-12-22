@@ -25,7 +25,30 @@ FSLA_DEFINE_ARM_SET(CarryArmSet, CARRY);
 
 std::vector<std::vector<std::int64_t>> arms() { return CarryArmSet::rows(); }
 
-void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cudaStream_t stream) {
+//: The largest cluster the card's occupancy takes in the unclustered launch's waves.
+int cluster_bits(const plan::CarryCall& call, std::int64_t heads, int sms) {
+  const auto arm = call.arm;
+  const std::int64_t blocks = heads * call.blocks_per_writer();
+  const std::int64_t alone = (blocks + sms - 1) / sms;
+  int chosen = 0;
+  //: The unstamped arm answers for every arm of its shape, so the planner's own entry and a
+  //: stamped carry get one cluster.
+  arm_switch<CarryArmSet>({arm.levels, arm.share, arm.window, 0}, [&](auto key) {
+    using Row = decltype(key);
+    for (int bits = call.cluster_bits(); bits > 0 && !chosen; --bits) {
+      const std::int64_t resident =
+          blackwell::resident_clusters<Row::values[0], Row::values[1], Row::values[2],
+                                       Row::values[3]>(1 << bits);
+      if (resident <= 0) continue;
+      const std::int64_t waves = ((blocks >> bits) + resident - 1) / resident;
+      if (waves <= alone) chosen = bits;
+    }
+  });
+  return chosen;
+}
+
+void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int cluster_bits,
+              cudaStream_t stream) {
   const auto arm = call.arm;
   auto operands = args;
   operands.batch.reciprocal = ~0u / args.batch.heads;
@@ -40,7 +63,7 @@ void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, cud
     using Row = decltype(key);
     const auto status =
         blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-            operands, blocks, stream);
+            operands, blocks, 1 << cluster_bits, stream);
     FSLA_CUDA_CHECK(status);
   });
 }
@@ -159,8 +182,9 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   }
 
   const std::vector<I64> widths(call.widths, call.widths + levels);
+  const int cluster = cluster_bits(call, writers, card.sms);
   const auto plan_args =
-      carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths);
+      carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths, cluster);
   args.record = plan_args.record;
   for (int g = 0; g < args.read_terms; ++g) bind_routes(args.read[g], plan_args.masks[g], levels);
   bind_routes(args.write, plan_args.masks[args.read_terms], levels);
@@ -172,7 +196,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.den = den.mutable_data_ptr<float>();
   const auto stream = current_stream(device);
   if (!planned) carry_plan::dispatch(call, plan_args, card.sms, stream);
-  dispatch(call, args, stream);
+  dispatch(call, args, cluster, stream);
 }
 
 }  // namespace fsla::carry

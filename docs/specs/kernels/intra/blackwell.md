@@ -166,19 +166,21 @@ A card whose integer tensor rate is cut replaces the staging, the Gram and the c
 ### Irreducible work
 
 Each cell has one write head and 64 channels. The intra reads no mask, no density and no state, so a cell's density and
-entry state change nothing here. The labels give the routing, the aligned widths, the token count T and the seed.
+entry state change nothing here. The window is 4,096 tokens. The labels give the routing, the aligned widths, the token count T
+and the seed.
 
 | Cell | Intra bytes | Causal pairs | Gram FLOPs | Value FLOPs | FP32 plane scalars |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Alternating k4, 256 × 256, 65536, 6276 | 93,061,120 | 33,587,200 | 34,393,292,800 | 4,366,336,000 | 4,259,840 |
-| Alternating k2, 16 × 16 × 16 × 16, 2048, 41239, carried | 1,073,152 | 1,049,600 | 134,348,800 | 136,448,000 | 133,120 |
-| Alternating k4, 256 × 256, 65536, 53743, four terms | 194,510,848 | 33,587,200 | 137,573,171,200 | 4,366,336,000 | 4,259,840 |
-| Dense, 256 × 256, 65536, 36208 | 93,061,120 | 33,587,200 | 34,393,292,800 | 4,366,336,000 | 4,259,840 |
+| Alternating k4, 256 × 256, 65536, 6276 | 93,061,120 | 134,250,496 | 137,472,507,904 | 17,452,564,480 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 2048, 41239, carried | 1,073,152 | 2,098,176 | 268,566,528 | 272,762,880 | 133,120 |
+| Alternating k4, 256 × 256, 65536, 53743, four terms | 194,510,848 | 134,250,496 | 549,890,031,616 | 17,452,564,480 | 4,259,840 |
+| Dense, 256 × 256, 65536, 36208 | 93,061,120 | 134,250,496 | 137,472,507,904 | 17,452,564,480 | 4,259,840 |
 | Alternating k4, 16 × 16, 1024, 59245 | 471,040 | 524,800 | 33,587,200 | 68,224,000 | 66,560 |
 | Alternating k4, 16 × 16 × 16, 256, 18771 | 125,952 | 32,896 | 3,158,016 | 4,276,480 | 16,640 |
-| Alternating k4, 16 × 16 × 16, 65536, 18771 | 32,243,712 | 33,587,200 | 3,224,371,200 | 4,366,336,000 | 4,259,840 |
-| Alternating k4, 16 × 128 × 32, 65536, 18771 | 49,020,928 | 33,587,200 | 11,822,694,400 | 4,366,336,000 | 4,259,840 |
-| Alternating k2, 16 × 16 × 16 × 16, 65536, 41239, carried | 34,340,864 | 33,587,200 | 4,299,161,600 | 4,366,336,000 | 4,259,840 |
+| Alternating k4, 16 × 16 × 16, 65536, 18771 | 32,243,712 | 134,250,496 | 12,888,047,616 | 17,452,564,480 | 4,259,840 |
+| Alternating k4, 16 × 128 × 32, 65536, 18771 | 49,020,928 | 134,250,496 | 47,256,174,592 | 17,452,564,480 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 65536, 41239, carried | 34,340,864 | 134,250,496 | 17,184,063,488 | 17,452,564,480 | 4,259,840 |
+| Alternating k2, 16 × 16 × 16 × 16, 65536, 30517, four terms | 47,710,208 | 134,250,496 | 68,736,253,952 | 17,452,564,480 | 4,259,840 |
 
 - Bytes: each token's G + 1 sets of digits and G + 1 prepared FP32 factors and its 64 BF16 values are read once, and its
   65 FP32 sums written once: `T × ((G + 1)(ΣB + 4) + 128 + 260)`, the digits over whole 64-token tiles. A write tile is
