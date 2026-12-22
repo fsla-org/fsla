@@ -143,8 +143,8 @@ stage at a time. No path depends on a density, a mask or a row's values.
 
 A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The matcher
 maps its descriptor's `mode` to the decode arm, and every other call to the form above. An OCTET is eight of a head's
-projection columns. A DECODE TILE is a run of a head's rows, each whole and with the gain columns its scales take, or a
-run of the head's value octets.
+projection columns. A DECODE TILE is a run of a head's rows, each whole and a first level's with the head's gain
+columns, or a run of the head's value octets. A PASS is up to twelve octets of a row or of the values.
 
 **Ownership.** A CTA owns one write head, up to 16 consecutive sequences and one decode tile. The launch cuts a head
 into as many tiles as put a CTA on each of the card's SMs, at most a tile a row and a tile a pair of value octets, and
@@ -154,21 +154,24 @@ at least one. No CTA waits on another, and none joins another.
 
 | CTA warps | Owned work | Why warps of its own |
 | --- | --- | --- |
-| 0–3 | Four projector warps step the tile's rows in turn: each loads its share of a row's hidden-state and weight slices from global memory and accumulates them in registers. | An independent chain of irregular work: loads from global memory, at the tensor pipe's pace. |
+| 0–2 | Three projector warps step the tile's rows in turn: each takes every third octet of a pass from shared memory and accumulates it in registers. | A hardware constraint: the tensor pipe takes twelve chains of steps to fill, and their operands exceed one thread's registers. |
+| 3 | One supply lane copies each pass's slices of the hidden states and of the weights into shared memory. | An independent chain of irregular work: copies from global memory, a copy's release following no other role's waits. |
 | 4–19 | Sixteen solver warps, one a sequence, turn each row's sums into that sequence's digits and scales and store them, and round and store its values. | An independent chain: a row's solve follows the hand-off of its sums, and the next row's projection does not wait on it. |
 
-**The nest.** A CTA takes its tile a row at a time.
+**The nest.** A CTA takes its tile a row at a time, and a row a pass at a time.
 
-1. **Project.** A row's columns are octets and the hidden width is cut into slices; an octet's slice is one chain of
-   register tensor steps. The launch takes enough slices a row to keep the tensor pipe full. The operands are held in
-   registers as the caller holds them, 16 bytes a thread a load, zeros past the hidden width and for a sequence the
-   call does not have.
-2. **Hand over.** The projectors store a row's partial sums in shared memory, a ring slot a row. A slot is reusable
-   once every sequence's solver has read it.
-3. **Solve.** A solver warp joins its sequence's partial sums with the bias, an octet a lane, and solves the row
-   across its lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweep counts are the
-   form's above. A row's solve runs under the next row's projection.
-4. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
+1. **Stage.** The supply lane copies the group's hidden states and the pass's weight columns by tensor-map tile
+   copies, as the caller holds them: nothing is widened or transposed, and a copy fills zeros past the hidden width and
+   for a sequence the call does not have. Where the hidden width is a multiple of 64 a copy carries several stages of
+   it, as many as leave two copies in flight; any other hidden width takes a stage a copy.
+2. **Project.** A projector warp steps its octets of a pass a stage at a time. It loads a stage's operands from shared
+   memory into registers, 16 bytes a thread a load, and an octet's steps are chains of register tensor steps.
+3. **Hand over.** The projectors store a row's sums in shared memory, one of two slots. A slot is reusable once every
+   sequence's solver has read it.
+4. **Solve.** A solver warp takes its sequence's sums with the bias, an octet a lane, and solves the row across its
+   lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweep counts are the form's above. A
+   row's solve runs under the next row's projection.
+5. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
    the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
    value octets take no solve: their sums round once to BF16 and are stored.
 
@@ -178,15 +181,18 @@ at least one. No CTA waits on another, and none joins another.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Projection | BF16, FP32 sums | 16 sequences | An octet | 16 of hidden | Hidden states in registers | Weights in registers | Registers |
 
-**Hand-offs.** Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each is a named
-barrier of the CTA, so a waiting warp is parked and issues nothing.
+**Hand-offs.** Supply to projectors: a copy landed. Projectors to supply: a copy released. Each is a transaction
+barrier. Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each of these is a named
+barrier of every warp but the supply's, so a waiting warp is parked and issues nothing.
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
 
-**Shared memory.** The rows' sums are one run-time tile: a ring of row slots, as many as fit and at least two, a
-slot's bytes set by its row's octets and slices.
+**Shared memory.** The copies' barriers are a fixed tile. The rest is one run-time tile: the two slots of row sums,
+then the ring of copies. The launch function decides a copy's stages and the ring's copies from the call's hidden width
+and its widest pass.
 
-**Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps.
+**Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps,
+and a pass's copies fall as a copy's stages rise. A hidden width that is no multiple of 64 takes a copy a stage.
 Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves.
 
 ### Architecture features
@@ -198,7 +204,8 @@ Sequences past 16 take further CTAs, and CTAs past the card's SMs take further w
 - The warp ballot, the base-2 exponential and logarithm, and FP32 to BF16 rounding.
 - Integer reductions from registers into global memory, and a returning integer add for the join.
 - Per-warpgroup register reallocation and transaction barriers.
-- For the decode form: register tensor steps of 16 by 8 by 16 with BF16 operands and FP32 sums, and warp shuffles.
+- For the decode form: register tensor steps of 16 by 8 by 16 with BF16 operands and FP32 sums, warp shuffles, and
+  tensor-map tile copies of a four-dimension view of an operand.
 
 ### Irreducible work
 
@@ -298,3 +305,8 @@ steps for its projection, against plain multiply-adds: "Register tensor is fine"
 and sixteen solver warps with a ring of row sums between them, the solve across lanes, its registers and the whole
 routing tile written by the CTA: "I think the cta design looks for 2 to 6"; on a decode call then leaving the tile's
 other lines unwritten: "2 a is fine".
+
+Blake (2026-12-21), on the decode form's projection staged through shared memory by a supply role, as the form above
+stages its own, in place of operands loaded from global memory into registers: "option 2 sounds fine"; on three
+projector warps with the supply on the fourth, and on a hidden width that is no multiple of 64 taking a copy a stage:
+"1 ok 2 ok".

@@ -157,52 +157,66 @@ What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form
 
 ### The launch's decisions
 
-`produce.cu` turns the head into UNITS, a row each and the values two octets at a time, and cuts them into tiles
-(`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's SLICES are the fewest powers of two that give it 16 chains
-(`decode_slices`, eight at most), and a slice's span is its 32s of the hidden width. The ring is as many slots of the
-call's widest unit as fit the sums tile, seven at most: a slot's two hand-offs are two of the CTA's sixteen named
-barriers.
+`produce.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
+the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
+PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
+and then its gains'. It sizes the copies from the hidden width and the call's widest pass: where the hidden width is a
+multiple of 64 a copy is an odd count of stages, the most that leave `kWideRing` copies in the operands tile; any other
+width takes a stage a copy, and the ring is as many copies as fit, eight at most.
+
+### The copies
+
+A tile copy costs the warp that issues it about 50 cycles whatever its bytes, and one warp's copies issue in turn
+(warpline's B200 card, the hand-off `cp.async.bulk.128`). So a pass is few large copies, and a copy of 16 bytes a lane
+is the slowest way to fill a stage.
+
+The maps are four-dimension views of the caller's tensors (`encode_map_4d`). The WIDE view cuts the hidden width into
+stages, a stage's stride 128 bytes, so one box brings several stages of each of its lines and lands them as 128-byte
+lines under the 128-byte swizzle, a row's stages on consecutive lines. The driver takes a view only where each stride
+is a multiple of the one before it, which a row of the hidden width is only when the width is a multiple of 64; the
+PLAIN view, the tensor as it is with a box one stage, serves every other width. A wide copy's count of stages is odd: a
+row's line of a stage is that many lines a row on, so the eight rows a load reads sit at eight places of the swizzle and
+the load has no bank conflict.
+
+A copy's rows are the group's sixteen sequences' hidden states, then the pass's columns.
 
 ### The register tensor step
 
 A lane is `(g, t)`, `g` its index over 4 and `t` its index modulo 4. It holds the hidden states of sequences `g` and
 `g + 8` and the weights of the octet's column `g`, at K pairs `2t` and `2t + 8`, and the sums of those two sequences at
-columns `2t` and `2t + 1`. K is summed over, so its order is free: a lane's one 16-byte load of the eight hidden elements
-at `S + 8t` feeds two steps, its first two words and then its last two, for both operands alike. A CHUNK is those 32 of
-the hidden width. `ops::register_mma` takes a sequence's low and high K words together and orders them for the
-instruction itself.
+columns `2t` and `2t + 1`. K is summed over, so its order is free: a lane's 16-byte load of a line's chunk `t` feeds two
+steps, its first two words and then its last two, and its load of chunk `4 + t` two more, for both operands alike. A
+stage is four steps an octet. `ops::register_mma` takes a sequence's low and high K words together and orders them for
+the instruction itself.
 
 ### The projector's order
 
-A CELL is an octet's slice, one chain. A pass holds four cells; warp `w` takes the passes `w`, `w + 4`, and so on.
-A trip of a pass steps two chunks of each cell and asks for the two chunks after them, so a load is a trip ahead of its
-steps; the pass's first two chunks are asked for at its start. No load is under a condition: a predicated load compiles to
-the load and a move that waits for it, so each load would wait out its own latency. A sequence the call does not have
-reads the group's first and a column the unit lacks the head's first, sums nobody reads; a chunk past the slice's span or
-the hidden width reads its rows' starts and its hidden states are masked to zero at the step. A cell holds its three rows
-as indices into their tensors, which keeps a projector thread inside its registers. At the
-pass's end a lane stores its two sequences' sums, 8 bytes each, into the cell's block of the unit's slot.
+Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits for a copy on the copy's
+transaction barrier and walks its stages: a stage's operands are loaded while the stage before is stepped, so a shared
+load is a trip ahead of its steps. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
+which is the warp's share of the twelve that fill the tensor pipe. After a copy's last stage the warp arrives on the
+copy's release. At the pass's end a lane adds each octet's chains and stores its two sequences' sums, 8 bytes each, into
+the octet's block of the unit's slot.
 
 ### A slot
 
-A unit's slot is a block a slice and octet, `[slice][octet]`, each 16 sequences of 8 sums. A block's stride is 528
-bytes: the 16 past its 512 turn each next block's banks by four words, so a solver's lanes, an octet each, load 16
-bytes without a conflict.
+A unit's slot is a block an octet, each 16 sequences of 8 sums. A block's stride is 528 bytes: the 16 past its 512 turn
+each next block's banks by four words, so a solver's lanes, an octet each, load 16 bytes without a conflict.
 
 ### A solver warp's order
 
 It is parked on the slot's named barrier until the unit's sums land (a polled barrier's sixteen warps took most of
-the SM's issues and its load port from the projectors), joins its sequence's slices an octet a lane (a row's gain
-octets into a second set of eight registers), and releases the slot before it solves. A warp whose sequence the call
-does not have releases the slot and takes nothing. Every bias is asked for before any is used. A
-row's totals (its largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers
-its lanes of logits and the lanes that store its scales; a logit past the width is absent from every total and its digit
-is zero. A lane stores eight digits into the token's line, and lane `e / 8` the scale of output `e` with its gain. The tile's other 63
-lines are not written: their zeros were 1.4 of a launch's 9.2 microseconds. What the warp branches on is voted across it.
+the SM's issues and its load port from the projectors), takes its sequence's octets, one a lane (a first-level row's
+gain octets into a second set of eight registers), and releases the slot before it solves. A warp whose sequence the
+call does not have releases the slot and takes nothing. Every bias is asked for before any is used. A row's totals (its
+largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers its lanes of
+logits and the lanes that hold the head's gains; a logit past the width is absent from every total and its digit is
+zero. A lane stores eight digits into the token's line. The lane that holds a gain's column stores that plane's scale
+with its gain, and the first lane the scale of a plane with no gain. The tile's other 63 lines are not written. What the
+warp branches on is voted across it.
 
 ### Registers
 
-A projector thread holds four cells: 16 sums, two chunks of three operands each (96), and its operands' addresses. A
-solver thread holds a row's eight logits, its eight values, eight gains and the biases and planes of its eight outputs,
-and is at its 72: one more held value spills.
-
+A projector thread holds two stages of operands, a stage four 16-byte chunks of hidden states and two an octet, and at
+most six chains of four sums. A solver thread holds a row's eight logits, its eight values, eight gains and the biases
+of its octet, and is at its 72: one more held value spills.

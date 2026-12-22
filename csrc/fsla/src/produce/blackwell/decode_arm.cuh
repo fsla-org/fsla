@@ -37,125 +37,206 @@ struct DecodePlace {
   }
 };
 
+//: The ring's copy a role is at, and the laps it has made: the supply and the projectors count the same copies.
+struct DecodeRing {
+  int at = 0;
+  unsigned lap = 0;
+
+  __device__ __forceinline__ void advance(const DecodeArguments& args) {
+    at = at + 1 == args.ring ? 0 : at + 1;
+    lap += at == 0;
+  }
+};
+
+//: @region supply
+template <class Bt>
+struct DecodeSupply {
+  using F = DecodeForm;
+  using S = DecodeStorage<Bt>;
+
+  //: A unit's copies, pass after pass: the group's hidden states and the pass's weight boxes as the launch listed
+  //: them, `stride` stages of the hidden width a copy. A copy fills zeros past the hidden width and past the call's
+  //: sequences.
+  __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
+                                             const DecodeUnit& unit, const DecodePlace& place,
+                                             bool leader, DecodeRing& ring) {
+    const CUtensorMap* states = &args.maps.states[args.view];
+    const CUtensorMap* weights = &args.maps.weights[args.view][0][0];
+    const unsigned stride = static_cast<unsigned>(args.stride);
+#pragma unroll 1
+    for (int pass = 0; pass < unit.passes; ++pass) {
+      const int left = unit.octets - pass * F::kPassOctets;
+      const unsigned lines = static_cast<unsigned>(
+          F::kStateLines + (left < F::kPassOctets ? left : F::kPassOctets) * F::kOctet);
+      int c0 = 0, c1 = 0;
+#pragma unroll 1
+      for (int copy = 0; copy < args.copies; ++copy) {
+        auto& edge = edges.stage[ring.at];
+        if (ring.lap != 0)
+          ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (ring.lap - 1) & 1u);
+        const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
+        ops::mbar_expect_bytes_if(full, ops::ByteCount{lines * stride * Layout::kLineBytes},
+                                  leader);
+        ops::stage_box_4d_if(base, states, c0, c1, place.sequence, 0, full, leader);
+#pragma unroll 1
+        for (int c = 0; c < unit.copies[pass]; ++c) {
+          const unsigned word = unit.copy[pass][c];
+          ops::stage_box_4d_if(
+              base + stride * (F::kStateLines + (word & Layout::kCopyField)) * Layout::kLineBytes,
+              weights + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), c0, c1,
+              static_cast<int>(word >> Layout::kCopyColumnShift), place.head, full, leader);
+        }
+        c0 += args.step[0];
+        c1 += args.step[1];
+        ring.advance(args);
+      }
+    }
+  }
+};
+
 //: @region project
 template <class Bt>
 struct DecodeProject {
   using F = DecodeForm;
+  using S = DecodeStorage<Bt>;
 
-  //: A cell's operands of one chunk: a lane's hidden states of its two sequences and its column's weights.
+  //: An octet's chains of steps in a warp of `count` octets: four chains a warp keep the tensor pipe full.
+  static constexpr int chains(int count) { return count == 1 ? 4 : count == 4 ? 1 : 2; }
+
+  //: A stage's operands as a lane holds them: its two 16-byte chunks of its two sequences' hidden states and of
+  //: each of its octets' columns.
+  template <int Count>
   struct Operands {
-    uint4 low, high, weights;
+    uint4 state[4];
+    uint4 weights[Count][2];
   };
 
-  //: A cell: an octet's slice as one chain. Its three operand rows are the lane's own where the call has them and a
-  //: row it does have where it has not (the group's first sequence, the head's first column): nobody reads those
-  //: sums, and no load is under a condition. A row is its first element's index in its tensor.
-  struct Cell {
-    unsigned low, high, weights, first, sums;
-    bool live;
-  };
-
-  __device__ __forceinline__ static Cell cell(const DecodeArguments& args, const DecodeUnit& unit,
-                                              const DecodePlace& place, int index, int lane) {
-    const bool live = index < unit.cells();
-    const unsigned held = static_cast<unsigned>(live ? index : 0);
-    const unsigned part = unit.wrap.quotient(held);
-    const unsigned octet = held - part * unit.wrap.value;
-    const int row = lane / 4, piece = lane % 4;
-    const int at = static_cast<int>(octet) * F::kOctet + row;
-    //: The lane's column: a value channel, a logit of the row, or the gain column of one of its outputs.
-    const bool valued = unit.kind == F::kValues, logit = octet < unit.logits;
-    const int output = at - unit.logits * F::kOctet;
-    const bool gained = !valued && !logit && output < unit.outputs;
-    const int slot = unit.gain[gained ? output : 0];
-    const int own = at < unit.width ? unit.source + at : 0;
-    const int column = gained            ? (slot >= 0 ? args.routing_columns + slot : 0)
-                       : logit || valued ? own
-                                         : 0;
-    const unsigned stride =
-        static_cast<unsigned>(valued ? args.channels : args.routing_columns + args.gain_columns);
-    const unsigned hidden = static_cast<unsigned>(args.hidden);
-    const int sequence = place.sequence + row;
-    const unsigned low = static_cast<unsigned>(sequence < args.batch ? sequence : place.sequence);
-    const unsigned high = static_cast<unsigned>(
-        sequence + F::kOctet < args.batch ? sequence + F::kOctet : place.sequence);
-    return {low * hidden,
-            high * hidden,
-            (static_cast<unsigned>(place.head) * stride + static_cast<unsigned>(column)) * hidden,
-            part * static_cast<unsigned>(unit.span) * F::kChunk + piece * F::kOctet,
-            (part * unit.octets + octet) * F::kBlockBytes + static_cast<unsigned>(lane) * 8u,
-            live};
+  //: Lane (g, t) holds sequences g and g + 8 and each octet's column g. A row's line of a stage is `stride` lines
+  //: a row on, so with an odd stride the eight rows of a load sit in eight places of the swizzle.
+  template <int Count>
+  __device__ __forceinline__ static Operands<Count> load(ops::SmemAddr base, unsigned stride,
+                                                         int stage, int first, int lane) {
+    const unsigned row = static_cast<unsigned>(lane / 4), piece = static_cast<unsigned>(lane % 4);
+    const unsigned line = stride * row + static_cast<unsigned>(stage);
+    //: FIXED by the 128-byte swizzle: a line's 16-byte chunk c lies at chunk c XOR the line's index modulo 8.
+    const unsigned key = line % F::kOctet;
+    const unsigned near = (piece ^ key) * sizeof(uint4), far = ((4u + piece) ^ key) * sizeof(uint4);
+    const unsigned octet = stride * F::kOctet * Layout::kLineBytes;
+    const ops::SmemAddr low = base + line * Layout::kLineBytes;
+    Operands<Count> out;
+    out.state[0] = ops::load_shared_v4(low + near);
+    out.state[1] = ops::load_shared_v4(low + octet + near);
+    out.state[2] = ops::load_shared_v4(low + far);
+    out.state[3] = ops::load_shared_v4(low + octet + far);
+    static_for<Count>([&](auto i) {
+      constexpr int kAt = decltype(i)::value;
+      const ops::SmemAddr at =
+          low
+          + static_cast<unsigned>(F::kStateLines / F::kOctet + first + F::kProjectors * kAt)
+                * octet;
+      out.weights[kAt][0] = ops::load_shared_v4(at + near);
+      out.weights[kAt][1] = ops::load_shared_v4(at + far);
+    });
+    return out;
   }
 
-  //: Whether a cell's slice has its chunk `chunk`: inside the slice's span and the hidden width.
-  __device__ __forceinline__ static bool has(const DecodeArguments& args, const Cell& c, int chunk,
-                                             int span) {
-    return chunk < span
-           && c.first + static_cast<unsigned>(chunk) * F::kChunk
-                  < static_cast<unsigned>(args.hidden);
-  }
-
-  //: A cell's operands of its chunk `chunk`, asked a trip ahead of the steps that take them. A chunk the slice does
-  //: not have reads its rows' starts, and its hidden states are zeroed at the step.
-  __device__ __forceinline__ static Operands load(const DecodeArguments& args, const Cell& c,
-                                                  const void* weights, int chunk, int span) {
-    const unsigned at =
-        has(args, c, chunk, span) ? c.first + static_cast<unsigned>(chunk) * F::kChunk : 0u;
-    constexpr unsigned kElement = sizeof(__nv_bfloat16);
-    return {ops::load_vec16_here(ops::gather_wide(args.hidden_states, c.low + at, kElement)),
-            ops::load_vec16_here(ops::gather_wide(args.hidden_states, c.high + at, kElement)),
-            ops::load_vec16_here(ops::gather_wide(weights, c.weights + at, kElement))};
-  }
-
-  //: A load's two steps: its first two words of each operand, then its last two.
-  __device__ __forceinline__ static void steps(float* sums, const Operands& o, bool had) {
-    const unsigned keep = had ? ~0u : 0u;
-    ops::register_mma(sums, uint4{o.low.x & keep, o.low.y & keep, o.high.x & keep, o.high.y & keep},
-                      uint2{o.weights.x, o.weights.y});
-    ops::register_mma(sums, uint4{o.low.z & keep, o.low.w & keep, o.high.z & keep, o.high.w & keep},
-                      uint2{o.weights.z, o.weights.w});
-  }
-
-  //: A projector warp's passes of a unit: four cells a pass, their sums stored in the unit's slot.
-  __device__ __forceinline__ static void run(const DecodeArguments& args, const DecodeUnit& unit,
-                                             const DecodePlace& place, ops::SmemAddr slot, int warp,
-                                             int lane) {
-    const int span = unit.span;
-    const int cells = unit.cells();
-    const void* weights = unit.kind == F::kValues ? static_cast<const void*>(args.value_weights)
-                                                  : static_cast<const void*>(args.route_weights);
-#pragma unroll 1
-    for (int first = warp * F::kCells; first < cells; first += F::kFillCells) {
-      Cell c[F::kCells];
-      Operands even[F::kCells], odd[F::kCells];
-      float sums[F::kCells][4] = {};
-      static_for<F::kCells>([&](auto k) {
-        constexpr int kAt = decltype(k)::value;
-        c[kAt] = cell(args, unit, place, first + kAt, lane);
-        even[kAt] = load(args, c[kAt], weights, 0, span);
-        odd[kAt] = load(args, c[kAt], weights, 1, span);
+  //: A stage's four steps an octet, each into the chain of its position.
+  template <int Count, int Chains>
+  __device__ __forceinline__ static void steps(const Operands<Count>& in,
+                                               float (&sums)[Count][Chains][4]) {
+    static_for<F::kSteps>([&](auto s) {
+      constexpr int kStep = decltype(s)::value, kHalf = kStep / 2;
+      const uint4& a = in.state[2 * kHalf];
+      const uint4& b = in.state[2 * kHalf + 1];
+      static_for<Count>([&](auto i) {
+        constexpr int kAt = decltype(i)::value;
+        const uint4& w = in.weights[kAt][kHalf];
+        if constexpr (kStep % 2 == 0) {
+          ops::register_mma(sums[kAt][kStep % Chains], uint4{a.x, a.y, b.x, b.y}, uint2{w.x, w.y});
+        } else {
+          ops::register_mma(sums[kAt][kStep % Chains], uint4{a.z, a.w, b.z, b.w}, uint2{w.z, w.w});
+        }
       });
-      //: A trip's steps take the operands the trip before it asked for, and it asks for the next trip's.
+    });
+  }
+
+  //: A pass of a warp's `Count` octets: each copy's stages as it lands, a stage's operands loaded while the stage
+  //: before is stepped, then the octets' sums into the unit's slot.
+  template <int Count>
+  __device__ __forceinline__ static void pass(const DecodeArguments& args,
+                                              DecodeControlBlock& edges, ops::SmemAddr slot,
+                                              int octet, int first, int lane, DecodeRing& ring) {
+    if constexpr (Count == 0) {
 #pragma unroll 1
-      for (int chunk = 0; chunk < span; chunk += 2) {
-        static_for<F::kCells>([&](auto k) {
-          constexpr int kAt = decltype(k)::value;
-          steps(sums[kAt], even[kAt], has(args, c[kAt], chunk, span));
-          even[kAt] = load(args, c[kAt], weights, chunk + 2, span);
-        });
-        static_for<F::kCells>([&](auto k) {
-          constexpr int kAt = decltype(k)::value;
-          steps(sums[kAt], odd[kAt], has(args, c[kAt], chunk + 1, span));
-          odd[kAt] = load(args, c[kAt], weights, chunk + 3, span);
-        });
+      for (int copy = 0; copy < args.copies; ++copy) {
+        auto& edge = edges.stage[ring.at];
+        ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
+        ring.advance(args);
       }
-      static_for<F::kCells>([&](auto k) {
-        constexpr int kAt = decltype(k)::value;
-        //: A lane's sums of its row of the first eight sequences, then of the last eight.
-        ops::store_shared_f32x2_if(slot + c[kAt].sums, sums[kAt][0], sums[kAt][1], c[kAt].live);
-        ops::store_shared_f32x2_if(slot + c[kAt].sums + F::kSumBytes / 2, sums[kAt][2],
-                                   sums[kAt][3], c[kAt].live);
+    } else {
+      constexpr int kChains = chains(Count);
+      float sums[Count][kChains][4] = {};
+      const unsigned stride = static_cast<unsigned>(args.stride);
+      int left = args.stages;
+#pragma unroll 1
+      for (int copy = 0; copy < args.copies; ++copy) {
+        auto& edge = edges.stage[ring.at];
+        ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        const ops::SmemAddr base = S::stage(args, ring.at);
+        const int live = left < args.stride ? left : args.stride;
+        Operands<Count> held = load<Count>(base, stride, 0, first, lane);
+#pragma unroll 1
+        for (int stage = 0; stage < live; ++stage) {
+          const Operands<Count> next =
+              load<Count>(base, stride, stage + 1 < live ? stage + 1 : stage, first, lane);
+          steps<Count, kChains>(held, sums);
+          held = next;
+        }
+        ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
+        left -= live;
+        ring.advance(args);
+      }
+      static_for<Count>([&](auto i) {
+        constexpr int kAt = decltype(i)::value;
+        float total[4];
+        static_for<4>([&](auto r) {
+          constexpr int kOf = decltype(r)::value;
+          total[kOf] = sums[kAt][0][kOf];
+          static_for<kChains - 1>(
+              [&](auto c) { total[kOf] += sums[kAt][decltype(c)::value + 1][kOf]; });
+        });
+        //: A lane's sums of its column pair for the first eight sequences, then for the last eight.
+        const ops::SmemAddr block =
+            slot
+            + static_cast<unsigned>((octet + first + F::kProjectors * kAt) * F::kBlockBytes
+                                    + lane * 8);
+        ops::store_shared_f32x2(block, total[0], total[1]);
+        ops::store_shared_f32x2(block + F::kSumBytes / 2, total[2], total[3]);
       });
+    }
+  }
+
+  //: A projector warp's passes of a unit: of a pass's twelve octets it takes every third from its own index.
+  __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
+                                             const DecodeUnit& unit, ops::SmemAddr slot, int warp,
+                                             int lane, DecodeRing& ring) {
+#pragma unroll 1
+    for (int index = 0; index < unit.passes; ++index) {
+      const int octet = index * F::kPassOctets;
+      const int left = unit.octets - octet - warp;
+      const int mine = left <= 0 ? 0 : (left + F::kProjectors - 1) / F::kProjectors;
+      if (mine >= 4) {
+        pass<4>(args, edges, slot, octet, warp, lane, ring);
+      } else if (mine == 3) {
+        pass<3>(args, edges, slot, octet, warp, lane, ring);
+      } else if (mine == 2) {
+        pass<2>(args, edges, slot, octet, warp, lane, ring);
+      } else if (mine == 1) {
+        pass<1>(args, edges, slot, octet, warp, lane, ring);
+      } else {
+        pass<0>(args, edges, slot, octet, warp, lane, ring);
+      }
     }
   }
 };
@@ -165,29 +246,19 @@ template <class Bt>
 struct DecodeSolve {
   using F = DecodeForm;
 
-  //: An octet of a unit for one sequence: its slices' partial sums joined in order. A lane with no octet reads the
-  //: unit's first and holds zeros: the loop holds no condition of the lane's.
-  __device__ __forceinline__ static void join(const DecodeUnit& unit, ops::SmemAddr slot, int octet,
-                                              int sequence, bool live, float* sums) {
-    const unsigned first =
-        static_cast<unsigned>((live ? octet : 0) * F::kBlockBytes
-                              + sequence * F::kOctet * static_cast<int>(sizeof(float)));
-    const unsigned stride = static_cast<unsigned>(unit.octets * F::kBlockBytes);
-    static_for<F::kOctet>([&](auto k) { sums[decltype(k)::value] = 0.0f; });
-#pragma unroll 1
-    for (int part = 0; part < unit.slices; ++part) {
-      const ops::SmemAddr at = slot + first + static_cast<unsigned>(part) * stride;
-      const uint4 low = ops::load_shared_v4(at);
-      const uint4 high = ops::load_shared_v4(at + sizeof(uint4));
-      const unsigned word[F::kOctet] = {low.x, low.y, low.z, low.w, high.x, high.y, high.z, high.w};
-      static_for<F::kOctet>([&](auto k) {
-        constexpr int kAt = decltype(k)::value;
-        sums[kAt] += __uint_as_float(word[kAt]);
-      });
-    }
+  //: An octet of a unit's sums for one sequence. A lane with no octet reads the unit's first and holds zeros.
+  __device__ __forceinline__ static void join(ops::SmemAddr slot, int octet, int sequence,
+                                              bool live, float* sums) {
+    const ops::SmemAddr at =
+        slot
+        + static_cast<unsigned>((live ? octet : 0) * F::kBlockBytes
+                                + sequence * F::kOctet * static_cast<int>(sizeof(float)));
+    const uint4 low = ops::load_shared_v4(at);
+    const uint4 high = ops::load_shared_v4(at + sizeof(uint4));
+    const unsigned word[F::kOctet] = {low.x, low.y, low.z, low.w, high.x, high.y, high.z, high.w};
     static_for<F::kOctet>([&](auto k) {
       constexpr int kAt = decltype(k)::value;
-      sums[kAt] = live ? sums[kAt] : 0.0f;
+      sums[kAt] = live ? __uint_as_float(word[kAt]) : 0.0f;
     });
   }
 
@@ -225,12 +296,12 @@ struct DecodeSolve {
     });
   }
 
-  //: A row's biases as a lane holds them: its octet of logits', and the gains' of the outputs whose scales it stores.
+  //: A row's biases as a lane holds them: its octet of logits', and its octet of the head's gains'.
   struct Biases {
     unsigned shift[F::kOctet], gain[F::kOctet];
   };
 
-  //: A unit's biases, asked for before the warp waits for the unit's sums, each from an address the row has: none is
+  //: A unit's biases, asked for before the warp waits for the unit's sums, each from an address the head has: none is
   //: under a lane's condition, and they land while the unit is projected.
   __device__ __forceinline__ static Biases ask(const DecodeArguments& args, const DecodeUnit& unit,
                                                const DecodePlace& place, int lane) {
@@ -248,10 +319,9 @@ struct DecodeSolve {
     if (ops::lane_any(unit.gained)) {
       static_for<F::kOctet>([&](auto k) {
         constexpr int kAt = decltype(k)::value;
-        const int output = lane * F::kOctet + kAt;
-        const int slot = unit.gain[output < unit.outputs ? output : 0];
-        const unsigned column = static_cast<unsigned>(
-            place.head * args.gain_columns + (output < unit.outputs && slot >= 0 ? slot : 0));
+        const int slot = lane * F::kOctet + kAt;
+        const unsigned column = static_cast<unsigned>(place.head * args.gain_columns
+                                                      + (slot < args.gain_columns ? slot : 0));
         out.gain[kAt] = ops::load_global_u32(
             static_cast<const unsigned*>(ops::gather_wide(args.gain_bias, column, sizeof(float))));
       });
@@ -265,15 +335,6 @@ struct DecodeSolve {
                                              float* x, const float* gains, const Biases& asked) {
     const int width = unit.width;
     const unsigned* shift = asked.shift;
-    const unsigned* bias = asked.gain;
-    int side[F::kOctet], slot[F::kOctet];
-    static_for<F::kOctet>([&](auto k) {
-      constexpr int kAt = decltype(k)::value;
-      const int output = lane * F::kOctet + kAt;
-      const int held = output < unit.outputs ? output : 0;
-      side[kAt] = unit.side[held];
-      slot[kAt] = output < unit.outputs ? unit.gain[held] : -1;
-    });
     //: A logit past the row's width is absent: under every threshold, and nothing in an exponential's sum.
     static_for<F::kOctet>([&](auto k) {
       constexpr int kAt = decltype(k)::value;
@@ -357,17 +418,23 @@ struct DecodeSolve {
       ops::store_global_u64_if(ops::gather_wide(rows, (index + lane / 2) * tile / 8 + lane % 2, 8u),
                                uint2{digits[0], digits[1]}, lane < 2 * blocks);
     }
-    //: Its scale in each plane, a first level's times its side's gain: a lane stores the outputs whose gains it holds.
-    static_for<F::kOctet>([&](auto k) {
-      constexpr int kAt = decltype(k)::value;
-      //: Every lane forms the gain where this is written: a choice of whether to form it would split the warp.
-      const float formed = ops::opaque(softplus(gains[kAt] + __uint_as_float(bias[kAt])));
-      const float gain = slot[kAt] >= 0 ? formed : 1.0f;
+    //: Its scale in each plane, a first level's times its side's gain: the lane that holds a gain's slot forms it and
+    //: stores that plane's scale, and the first lane the scale of a plane with no gain.
+#pragma unroll 1
+    for (int output = 0; output < unit.outputs; ++output) {
+      const int side = unit.side[output], slot = unit.gain[output];
+      const int held = slot < 0 ? 0 : slot;
+      float logit = 0.0f;
+      static_for<F::kOctet>([&](auto k) {
+        constexpr int kAt = decltype(k)::value;
+        logit = held % F::kOctet == kAt ? gains[kAt] + __uint_as_float(asked.gain[kAt]) : logit;
+      });
+      const float gain = slot >= 0 ? softplus(logit) : 1.0f;
       ops::store_global_u32_if(
-          ops::gather_wide(level.scale[side[kAt] != 0],
-                           plane(args, sequence, place.head, side[kAt]), sizeof(float)),
-          __float_as_uint(value * gain), lane * F::kOctet + kAt < unit.outputs);
-    });
+          ops::gather_wide(level.scale[side != 0], plane(args, sequence, place.head, side),
+                           sizeof(float)),
+          __float_as_uint(value * gain), lane == held / F::kOctet);
+    }
   }
 
   //: A solver warp's unit for its sequence: the sums taken out of the slot, which is then released, and the solve. A
@@ -379,13 +446,13 @@ struct DecodeSolve {
     const int sequence = place.sequence + member;
     //: What the warp branches on is voted, so the branch is the whole warp's.
     if (!ops::lane_any(sequence < args.batch)) {
-      ops::rendezvous_arrive(released, F::kThreads);
+      ops::rendezvous_arrive(released, F::kHandoffThreads);
       return;
     }
     float sums[F::kOctet], gains[F::kOctet];
-    join(unit, slot, lane, member, lane < unit.logits, sums);
-    join(unit, slot, unit.logits + lane, member, unit.logits + lane < unit.octets, gains);
-    ops::rendezvous_arrive(released, F::kThreads);
+    join(slot, lane, member, lane < unit.logits, sums);
+    join(slot, unit.logits + lane, member, unit.logits + lane < unit.octets, gains);
+    ops::rendezvous_arrive(released, F::kHandoffThreads);
     if (ops::lane_any(unit.kind == F::kValues)) {
       values(args, unit, place, sequence, lane, sums);
     } else {
@@ -395,7 +462,8 @@ struct DecodeSolve {
 };
 
 //: @region entry
-//: The decode CTA: its units in turn through the ring, a unit's solve under the next unit's projection.
+//: The decode CTA: the supply stages its units' operands ahead, the projectors step each stage as it lands, and a
+//: unit's solve runs under the next unit's projection.
 template <class Bt>
 __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thread,
                                            unsigned block) {
@@ -404,32 +472,48 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   const int warp = ops::warp_uniform(thread / F::kLanes);
   const int lane = thread % F::kLanes;
   const DecodePlace place = DecodePlace::of(args, block);
-  //: A slot's hand-offs are named barriers: a waiting warp is parked, and issues nothing until its unit's sums land.
+  auto& edges = *S::Tiles::template get<DecodeControls>();
+  if (thread < F::kMaxRing) {
+    ops::mbar_init(ops::smem_addr(&edges.stage[thread].ready), 1);
+    ops::mbar_init(ops::smem_addr(&edges.stage[thread].released), F::kProjectors);
+  }
+  ops::async_fence();
+  ops::rendezvous();
+
+  //: A unit's hand-off to the solvers is a named barrier: a waiting warp is parked, and issues nothing.
   int at = 0;
   bool reused = false;
-  if (warp >= F::kProjectors) {
+  DecodeRing ring;
+  if (warp >= F::kFirstSolver) {
     ops::registers_down<F::kSolverRegisters>();
 #pragma unroll 1
     for (int i = 0; i < place.units; ++i) {
       const auto& unit = args.unit[place.first + i];
       const auto asked = DecodeSolve<Bt>::ask(args, unit, place, lane);
-      ops::rendezvous_group(DecodeEdge::ready(at), F::kThreads);
-      DecodeSolve<Bt>::run(args, unit, place, S::slot(args, at), DecodeEdge::released(at),
-                           warp - F::kProjectors, lane, asked);
-      at = at + 1 == args.ring ? 0 : at + 1;
+      ops::rendezvous_group(DecodeEdge::ready(at), F::kHandoffThreads);
+      DecodeSolve<Bt>::run(args, unit, place, S::slot(at), DecodeEdge::released(at),
+                           warp - F::kFirstSolver, lane, asked);
+      at = at + 1 == F::kSlots ? 0 : at + 1;
     }
   } else {
     ops::registers_up<F::kProjectorRegisters>();
+    if (warp == F::kSupply) {
+      const bool leader = ops::elect_issuer();
 #pragma unroll 1
-    for (int i = 0; i < place.units; ++i) {
-      //: A slot's next row waits for the solvers of the row before it there.
-      if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kThreads);
-      DecodeProject<Bt>::run(args, args.unit[place.first + i], place, S::slot(args, at), warp,
-                             lane);
-      ops::publish_fence();
-      ops::rendezvous_arrive(DecodeEdge::ready(at), F::kThreads);
-      at = at + 1 == args.ring ? 0 : at + 1;
-      reused = reused || at == 0;
+      for (int i = 0; i < place.units; ++i)
+        DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring);
+    } else {
+#pragma unroll 1
+      for (int i = 0; i < place.units; ++i) {
+        //: A slot's next unit waits for the solvers of the unit before it there.
+        if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
+        DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
+                               ring);
+        ops::publish_fence();
+        ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
+        at = at + 1 == F::kSlots ? 0 : at + 1;
+        reused = reused || at == 0;
+      }
     }
   }
 }

@@ -49,12 +49,6 @@ kernel_checks(
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit", where = {"decode": [0]}),
         allow(
-            "step_global",
-            24,
-            "The decode form holds a register tensor step's operands in registers as the caller holds them and loads them from global memory, 16 bytes a thread: a trip's loads are the next trip's operands, twelve a half of the trip.",
-            where = {"decode": [1]},
-        ),
-        allow(
             "loop_convergence",
             2,
             "A solver warp's unit holds one reconvergence region, opened at its branch out for a sequence the call does not have, a vote's branch: the assembler keeps a branch on the lane's index inside it.",
@@ -210,12 +204,16 @@ kernel_inspect(
     package = package_name(),
 )
 
-#: The decode call's time and counters, on the iteration cells' first token.
+#: THE DECODE CALL'S CELLS, each cell's first token a sequence: the sweep's centre, then its hidden widths, routings, read
+#: terms and batches, and sixteen write heads.
+PRODUCE_DECODE_CELLS = PRODUCE_SWEEP_CELLS[:7] + PRODUCE_SWEEP_CELLS[9:10] + PRODUCE_SWEEP_LENGTH_CELLS[-2:] + PRODUCE_HEADS16_CELLS[1:2]
+
+#: The decode call's time and counters. A cell alone is `:time_decode.<cell>`.
 kernel_time(
     name = "time_decode",
     visibility = ["//:__subpackages__"],
     arm = "produce_decode",
-    cells = PRODUCE_TIMING_CELLS,
+    cells = PRODUCE_DECODE_CELLS,
     requires = [":check.passed"],
 )
 

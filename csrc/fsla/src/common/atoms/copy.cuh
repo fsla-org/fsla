@@ -132,16 +132,6 @@ __device__ __forceinline__ uint4 load_vec16(const void* p) {
   return *reinterpret_cast<const uint4*>(p);
 }
 
-//: THE SAME, ASKED FOR WHERE THIS IS WRITTEN and waited where a word of it is first used
-__device__ __forceinline__ uint4 load_vec16_here(const void* p) {
-  uint4 v;
-  asm volatile("ld.global.v4.u32 {%0,%1,%2,%3}, [%4];\n"
-               : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
-               : "l"(p)
-               : "memory");
-  return v;
-}
-
 __device__ __forceinline__ void store_vec16(void* p, const uint4& v) {
   *reinterpret_cast<uint4*>(p) = v;
 }
@@ -196,6 +186,17 @@ __device__ __forceinline__ void stage_box_3d_if(SmemAddr dst, const void* map, i
       "@p cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes"
       " [%0], [%1, {%2, %3, %4}], [%5];\n}\n" ::"r"(dst),
       "l"(map), "r"(c0), "r"(c1), "r"(c2), "r"(bar), "r"(static_cast<int>(live))
+      : "memory");
+}
+
+//: The 4-d tensor copy from one lane, the warp converged around it.
+__device__ __forceinline__ void stage_box_4d_if(SmemAddr dst, const void* map, int c0, int c1,
+                                                int c2, int c3, SmemAddr bar, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %7, 0;\n"
+      "@p cp.async.bulk.tensor.4d.shared::cluster.global.mbarrier::complete_tx::bytes"
+      " [%0], [%1, {%2, %3, %4, %5}], [%6];\n}\n" ::"r"(dst),
+      "l"(map), "r"(c0), "r"(c1), "r"(c2), "r"(c3), "r"(bar), "r"(static_cast<int>(live))
       : "memory");
 }
 

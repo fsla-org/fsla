@@ -211,16 +211,40 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     //: A decode call: its head's rows and value octets as units, cut into tiles a CTA each.
     using F = blackwell::DecodeForm;
     blackwell::DecodeArguments to{};
-    int units = 0, source = 0, widest = 0;
-    const auto shaped = [&](blackwell::DecodeUnit& unit) {
-      unit.slices = static_cast<std::uint8_t>(blackwell::decode_slices(unit.octets));
-      //: A row's totals reach its lanes of logits and the lanes that store its outputs' scales.
-      unit.reach = static_cast<std::uint8_t>(blackwell::decode_reach(
-          std::max<int>(unit.logits, Layout::rounded(unit.outputs, F::kOctet) / F::kOctet)));
-      unit.wrap = blackwell::Divisor::of(unit.octets);
-      const I64 chunks = (hidden + F::kChunk - 1) / F::kChunk;
-      unit.span = static_cast<int>((chunks + unit.slices - 1) / unit.slices);
-      widest = std::max(widest, unit.cells());
+    int units = 0, source = 0;
+    const int gain_octets = Layout::rounded(gain_count, F::kOctet) / F::kOctet;
+    int widest = 0;
+    //: A unit's passes of twelve octets: each pass's weight runs, its logits' or values' and its gains', as boxes of
+    //: 8 << k columns at the pass's columns they land on.
+    const auto shaped = [&](blackwell::DecodeUnit& unit, int tensor) {
+      //: A row's totals reach its lanes of logits and the lanes that hold the head's gains.
+      unit.reach = static_cast<std::uint8_t>(
+          blackwell::decode_reach(std::max<int>(unit.logits, unit.gained ? gain_octets : 0)));
+      unit.passes = static_cast<std::uint8_t>((unit.octets + F::kPassOctets - 1) / F::kPassOctets);
+      widest = std::max<int>(widest, std::min<int>(unit.octets, F::kPassOctets));
+      for (int pass = 0; pass < unit.passes; ++pass) {
+        const int first = pass * F::kPassOctets;
+        const int last = std::min<int>(unit.octets, first + F::kPassOctets);
+        const auto run = [&](int from, int until, int column, int map) {
+          int done = 0;
+          for (int box = F::kBoxes - 1; box >= 0; --box) {
+            if ((((until - from) >> box) & 1) == 0) continue;
+            STD_TORCH_CHECK(unit.copies[pass] < F::kMaxCopies, "a decode pass takes six copies");
+            unit.copy[pass][unit.copies[pass]++] =
+                static_cast<std::uint32_t>((from - first + done) * F::kOctet)
+                | (static_cast<std::uint32_t>(map * F::kBoxes + box) << Layout::kCopyMapShift)
+                | (static_cast<std::uint32_t>(column + done * F::kOctet)
+                   << Layout::kCopyColumnShift);
+            done += 1 << box;
+          }
+        };
+        const int logits = std::min<int>(last, unit.logits);
+        if (first < logits) run(first, logits, unit.source + first * F::kOctet, tensor);
+        const int gains = std::max<int>(first, unit.logits);
+        if (gains < last)
+          run(gains, last, static_cast<int>(routing) + (gains - unit.logits) * F::kOctet,
+              Layout::kRouting);
+      }
     };
     for (int row = 0; row < rows; ++row) {
       const auto& target = args.target[row];
@@ -240,9 +264,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       }
       unit.logits =
           static_cast<std::uint8_t>(Layout::rounded(row_widths[row], F::kOctet) / F::kOctet);
-      unit.octets = static_cast<std::uint8_t>(
-          unit.logits + (unit.gained ? Layout::rounded(unit.outputs, F::kOctet) / F::kOctet : 0));
-      shaped(unit);
+      unit.octets = static_cast<std::uint8_t>(unit.logits + (unit.gained ? gain_octets : 0));
+      shaped(unit, Layout::kRouting);
       source += row_widths[row];
     }
     for (int channel = 0; channel < channels; channel += F::kValueColumns) {
@@ -252,7 +275,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       unit.kind = F::kValues;
       unit.logits = unit.octets =
           static_cast<std::uint8_t>(Layout::rounded(unit.width, F::kOctet) / F::kOctet);
-      shaped(unit);
+      shaped(unit, Layout::kValues);
     }
     const I64 groups = (batch + F::kSequences - 1) / F::kSequences;
     const I64 cut = blackwell::decode_tiles(planned.sm_count, groups * heads, units);
@@ -265,9 +288,43 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       to.level[level] = args.level[level];
       to.aligned[level] = args.aligned[level];
     }
-    to.hidden_states = static_cast<const __nv_bfloat16*>(x.const_data_ptr());
-    to.route_weights = static_cast<const __nv_bfloat16*>(route_W.const_data_ptr());
-    to.value_weights = static_cast<const __nv_bfloat16*>(v_W.const_data_ptr());
+    //: The copies: where the hidden width is whole stages a copy is an odd count of them, as many as leave two
+    //: copies in flight, through the operands' view with the hidden width cut into stages; any other width takes a
+    //: stage a copy through the operands as they are.
+    const I64 stage = Layout::kStageK;
+    const bool wide = hidden % stage == 0;
+    const I64 lines = F::kStateLines + widest * F::kOctet;
+    to.stages = Layout::stages(static_cast<int>(hidden));
+    build_switch(card, [&](auto build) {
+      const I64 room = blackwell::DecodeStorage<decltype(build)>::kStageRoom;
+      I64 stride =
+          wide ? std::min<I64>(to.stages, room / (F::kWideRing * lines * Layout::kLineBytes)) : 1;
+      stride -= stride % 2 == 0;
+      STD_TORCH_CHECK(stride >= 1, "the producer's decode stages do not fit the card");
+      to.stride = static_cast<int>(stride);
+      to.stage_bytes = static_cast<int>(stride * lines * Layout::kLineBytes);
+      to.ring = static_cast<int>(std::min<I64>(F::kMaxRing, room / to.stage_bytes));
+    });
+    to.copies = (to.stages + to.stride - 1) / to.stride;
+    to.view = wide ? F::kWide : F::kPlain;
+    to.step[0] = wide ? 0 : static_cast<int>(stage);
+    to.step[1] = wide ? to.stride : 0;
+    const I64 element = sizeof(__nv_bfloat16), row = hidden * element;
+    const auto encode = [&](CUtensorMap* map, const Tensor& tensor, I64 outer, I64 inner, int box) {
+      const std::int64_t dims[4] = {wide ? stage : hidden, wide ? hidden / stage : 1, inner, outer};
+      const std::int64_t strides[3] = {wide ? stage * element : row, row, inner * row};
+      const int boxes[4] = {static_cast<int>(stage), to.stride, box, 1};
+      encode_map_4d(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16,
+                    const_cast<void*>(tensor.const_data_ptr()), dims, strides, boxes,
+                    CU_TENSOR_MAP_SWIZZLE_128B);
+    };
+    encode(&to.maps.states[to.view], x, 1, batch, F::kSequences);
+    for (int box = 0; box < F::kBoxes; ++box) {
+      encode(&to.maps.weights[to.view][Layout::kRouting][box], route_W, heads, routing + gain_count,
+             F::kOctet << box);
+      encode(&to.maps.weights[to.view][Layout::kValues][box], v_W, heads, channels,
+             F::kOctet << box);
+    }
     to.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
     to.gain_bias = gain_bias.const_data_ptr<float>();
     to.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
@@ -275,26 +332,16 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     to.per_heads = blackwell::Divisor::of(static_cast<unsigned>(heads));
     to.batch = static_cast<int>(batch);
     to.heads = static_cast<int>(heads);
-    to.hidden = static_cast<int>(hidden);
     to.channels = static_cast<int>(channels);
     to.terms = static_cast<int>(terms);
     to.routing_columns = static_cast<int>(routing);
     to.gain_columns = gain_count;
-    to.slot_bytes = widest * F::kBlockBytes;
-    //: An operand's element and a plane's line are indexed in 32 bits.
+    //: A plane's line is indexed in 32 bits.
     const I64 planes = batch * heads * terms;
     STD_TORCH_CHECK(
-        std::max({batch * hidden, heads * (routing + gain_count + channels) * hidden,
-                  planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1)
-                      * kRowTokens})
+        planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1) * kRowTokens
             <= std::numeric_limits<std::uint32_t>::max(),
-        "an operand or a plane of the producer's decode call passes a 32-bit index");
-    build_switch(card, [&](auto build) {
-      const int ring = std::min<int>(
-          F::kMaxRing, blackwell::DecodeStorage<decltype(build)>::kSumsBytes / to.slot_bytes);
-      STD_TORCH_CHECK(ring >= F::kMinRing, "the producer's row sums do not fit the card");
-      to.ring = ring;
-    });
+        "a plane of the producer's decode call passes a 32-bit index");
     arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
       using Row = decltype(key);
       if constexpr (Row::values[1] != 0) {
