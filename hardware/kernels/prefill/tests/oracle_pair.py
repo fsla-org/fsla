@@ -15,8 +15,10 @@ the call as two calls over the cell's halves, one state between them (THE STATE 
 prefill): ``chained_y`` and ``chained_state`` against the one long oracle run, the second half's readout also carrying
 the store's rounding of the state it enters with (`tests.oracle.cells.entry_rounding`).
 
-The op's cells are the fresh oracle cells (a carried cell's entry state reaches the op through a chained call). Symbols:
-``y`` the op's output ``[B, T, H, d_v]``.
+The op's cells are the oracle cells that enter fresh and those that enter carried: a carried cell's call is one
+stateful call from its drawn entry state (`measure.cells.decode.seed`), its ``y`` the readout of that call and its
+``state`` the state handed back, against the recurrence run from the entry's own planes, each slot's cell carrying the
+entry's magnitudes. Symbols: ``y`` the op's output ``[B, T, H, d_v]``.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from fsla_devtools.compare.pair import Pair
 import fsla
 from fsla.ops.naive import naive_fsla
 from measure.cells import carry_cells, realize
+from measure.cells.decode import seed
 from measure.subjects import bundle_of
 from tests.oracle.cells import entry_rounding, prefill_readout_cell, prefill_state_cell
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
@@ -54,6 +57,16 @@ def state_of(routes, values):
                             device=routes.device)
 
 
+def entry_of(cell, routes, values):
+    """A carried cell's entry state, its drawn entry seeded into a dense state the bundle's shape; None for a fresh cell."""
+    drawn = realize(cell)
+    if cell.state != "carried" or drawn.entry is None:
+        return None
+    state = state_of(routes, values)
+    seed(state, drawn.entry.to(values.device))
+    return state
+
+
 def oracle(routes, values, entry=None):
     """`fsla.ops.naive.naive_fsla` on the bundle's own operands, chained from ``entry``: ``(y, state)``."""
     read, write = routes.dequantized()
@@ -66,6 +79,8 @@ def prepare(cell, params) -> Call:
     unknown = sorted(set(params) - {"chained"})
     if unknown:
         raise ValueError(f"{cell.name}: the prefill's arms take `chained` alone, got {unknown}")
+    if params.get("chained") and cell.state == "carried":
+        raise ValueError(f"{cell.name}: a chained call starts from a fresh state, and the cell enters carried")
     return Call(cell=cell, chained=bool(params.get("chained", False)))
 
 
@@ -74,6 +89,10 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     ``y`` and the state they leave."""
     cell = call.cell
     routes, values, masks, density = operands(cell)
+    entry = entry_of(cell, routes, values)
+    if entry is not None:
+        y, _ = fsla.prefill(routes, values, masks, density, state=entry)
+        return {"y": y, "state": entry.materialize()}
     y, none = fsla.prefill(routes, values, masks, density, state=None)
     if none is not None:
         raise AssertionError(f"{cell.name}: a stateless call handed back a state")
@@ -95,9 +114,11 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     second half's readout cell also carrying the entry state's store rounding."""
     cell = call.cell
     routes, values, _masks, _density = operands(cell)
-    want_y, want_state = oracle(routes, values)
-    readout_cell = prefill_readout_cell(routes, values, want_y)
-    state_cell = prefill_state_cell(routes, values, want_state)
+    entry = entry_of(cell, routes, values)
+    entry = None if entry is None else entry.materialize()
+    want_y, want_state = oracle(routes, values, entry)
+    readout_cell = prefill_readout_cell(routes, values, want_y, entry)
+    state_cell = prefill_state_cell(routes, values, want_state, entry)
     want, cells = {"y": want_y, "state": want_state}, {"y": readout_cell, "state": state_cell}
     if call.chained:
         half = cell.tokens // 2
@@ -123,7 +144,7 @@ def serves(cell) -> str | None:
 
 prefill = Pair(
     name="prefill",
-    cells=lambda: tuple(c for c in carry_cells(tier="oracle") if c.state == "fresh"),
+    cells=lambda: tuple(c for c in carry_cells(tier="oracle") if c.state in ("fresh", "carried")),
     prepare=prepare,
     subject=subject,
     reference=reference,

@@ -172,7 +172,7 @@ tree_part(
     files = TRACKED[package_name()],
 )
 
-#: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each fresh oracle cell, the four-window
+#: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each oracle cell that enters fresh and the multi-window cells that enter carried, the four-window
 #: cell also chained over its halves; owed whole while the intra is not built, a depth
 #: past the active descriptors' owed to the planning launch, a call not of whole 64-token tiles refused
 _NOT_BUILT = "the intra and the readout are not built: the op's call is refused at the intra's launch"
@@ -186,9 +186,12 @@ kernel_oracle(
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),
+        arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),
         arm("carry-alt-k4-16x16-T1024-s59245", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-16x16-T64-s45259", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T12288-carried-s7602", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-16x16x16-T256-s18771", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T1024-dv128-s52396", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T1024-dv32-s29602", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-alt-k4-256x256-T1024-q4-s63104", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
@@ -206,6 +209,7 @@ kernel_oracle(
         arm("carry-dense-16x16x16x16-T256-s54980", owed = _OWED_DEPTH, raises = _OWED_DEPTH_RAISES),
         arm("carry-dense-256x256-T1024-s37409", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-dense-256x256-T1024-sup0.5-s32062", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-dense-64x64-T12288-carried-s7601", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-dense-64x64-T256-sup0.25-s59002", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
         arm("carry-deposit-16x16-T16-s5783", refuses = "whole 64-token row tiles"),
         arm("carry-flip-256x256-T1536-s51937", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),

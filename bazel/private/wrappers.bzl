@@ -19,6 +19,7 @@ load(
     _pytest_tier = "pytest_tier",
     _py_targets_test = "py_targets_test",
     _ratchet_test = "ratchet_test",
+    _relation = "relation",
     _repo_checks = "repo_checks",
     _results_store = "results_store",
     _timing_bundle = "timing_bundle",
@@ -293,6 +294,9 @@ pytest_tier = macro(
 
 #: one arm of a pair's comparison: its registry cell, its parameters and its form (fsla-devtools' `arm`)
 arm = _arm
+
+#: one relation of a comparison's paths: two paths compared, judged under rules or measured (fsla-devtools' `relation`)
+relation = _relation
 
 def _comparison_impl(name, visibility, tier, tags, **kwargs):
     given = _given(kwargs)

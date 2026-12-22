@@ -48,6 +48,7 @@ load(
     _pytest_tier = "pytest_tier",
     _py_targets_test = "py_targets_test",
     _ratchet_test = "ratchet_test",
+    _relation = "relation",
     _repo_checks = "repo_checks",
     _results_store = "results_store",
     _timing_bundle = "timing_bundle",
@@ -87,6 +88,7 @@ comparison = _comparison
 device_sanitize = _device_sanitize
 diff_side = _diff_side
 graph_only_test = _graph_only_test
+relation = _relation
 host_toolchain_test = _host_toolchain_test
 lock_update = _lock_update
 lint_test = _lint_test
