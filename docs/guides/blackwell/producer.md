@@ -197,8 +197,8 @@ octets into a second set of eight registers), and releases the slot before it so
 does not have releases the slot and takes nothing. Every bias is asked for before any is used. A
 row's totals (its largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers
 its lanes of logits and the lanes that store its scales; a logit past the width is absent from every total and its digit
-is zero. A lane stores eight digits into the token's line, every lane zeros into the tile's other 63 lines, and lane
-`e / 8` the scale of output `e` with its gain. What the warp branches on is voted across it.
+is zero. A lane stores eight digits into the token's line, and lane `e / 8` the scale of output `e` with its gain. The tile's other 63
+lines are not written: their zeros were 1.4 of a launch's 9.2 microseconds. What the warp branches on is voted across it.
 
 ### Registers
 

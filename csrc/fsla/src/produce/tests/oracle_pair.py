@@ -152,8 +152,8 @@ def as_tokens(plane: torch.Tensor, batch: int, *, plane_major: bool = False) -> 
 
 def decode_planes(made, again, batch: int) -> dict:
     """A decode call's planes as ``decode.`` slots in the prefill call's shapes, its identities asserted: it makes no
-    mask and no density, a routing tile's other tokens and a level's padded digits hold no nonzero byte, and a second
-    launch writes the same bytes."""
+    mask and no density, a level's digits past its width are zero in its token's line (the tile's other lines are not
+    written, docs/specs/interface/bundle.md#decode-tile), and a second launch writes the same bytes there."""
     assert made.masks is None and made.density is None, "a decode call makes no mask and no density"
     routes, out = made.routes, {}
     dequantized = dict(zip(("read", "write"), routes.dequantized(), strict=True))
@@ -163,9 +163,10 @@ def decode_planes(made, again, batch: int) -> dict:
             out[f"decode.{side}.{level}.scale"] = as_tokens(got.scale, batch, plane_major=True)
             out[f"decode.{side}.{level}.digits"] = as_tokens(got.rows(), batch)
             out[f"decode.{side}.{level}.levels"] = as_tokens(dequantized[side][level], batch)
-            assert int((got.data != 0).sum()) == int((got.rows() != 0).sum()), \
-                f"decode {side} level {level}: a padded token or digit is not zero"
-            assert torch.equal(got.data, twin.data) and torch.equal(got.scale, twin.scale), \
+            token = got.data[..., 0, :]
+            assert int((token != 0).sum()) == int((got.rows() != 0).sum()), \
+                f"decode {side} level {level}: a digit past the level's width is not zero"
+            assert torch.equal(token, twin.data[..., 0, :]) and torch.equal(got.scale, twin.scale), \
                 "a second decode launch writes the same"
     out["decode.values"] = as_tokens(made.values, batch)
     assert torch.equal(made.values, again.values), "a second decode launch writes the same"

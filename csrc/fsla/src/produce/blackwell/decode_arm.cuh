@@ -344,7 +344,7 @@ struct DecodeSolve {
                           __float_as_uint(fmaf(y[kAt + 3], kDigits, kRound)), kByteOfEach);
     });
 
-    //: The row's planes: its token's line of each block, eight digits a lane, and zeros in the tile's other lines.
+    //: The row's planes: its token's line of each block, eight digits a lane. A decode call writes no other line.
     const auto& level = args.level[unit.level];
     const int blocks = args.aligned[unit.level] / F::kBlockDigits;
     const unsigned tile = F::kTileTokens * F::kLineBytes;
@@ -356,14 +356,6 @@ struct DecodeSolve {
       auto* rows = level.digits[side != 0];
       ops::store_global_u64_if(ops::gather_wide(rows, (index + lane / 2) * tile / 8 + lane % 2, 8u),
                                uint2{digits[0], digits[1]}, lane < 2 * blocks);
-#pragma unroll 1
-      for (int block = 0; block < blocks; ++block) {
-        const unsigned line = (index + block) * F::kTileTokens + 1 + lane;
-        ops::store_global_u128_if(ops::gather_wide(rows, line, F::kLineBytes),
-                                  uint4{0u, 0u, 0u, 0u}, true);
-        ops::store_global_u128_if(ops::gather_wide(rows, line + F::kLanes, F::kLineBytes),
-                                  uint4{0u, 0u, 0u, 0u}, lane + 1 < F::kLanes);
-      }
     }
     //: Its scale in each plane, a first level's times its side's gain: a lane stores the outputs whose gains it holds.
     static_for<F::kOctet>([&](auto k) {

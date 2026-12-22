@@ -168,7 +168,7 @@ at least one. No CTA waits on another, and none joins another.
 3. **Solve.** A solver warp joins its sequence's partial sums with the bias, an octet a lane, and solves the row
    across its lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweep counts are the
    form's above. A row's solve runs under the next row's projection.
-4. **Store.** The warp writes the row's whole routing tile: its token's digits and zeros for the tile's other tokens,
+4. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
    the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
    value octets take no solve: their sums round once to BF16 and are stored.
 
@@ -243,8 +243,7 @@ A decode call of one sequence, 4 write heads, 4 read terms and 64 value channels
 | 256 × 256, hidden 2,048 | 2,629 | 43,077,632 | 43,073,536 | 40 | 10,240 |
 
 The same formulas at one token: the hidden state's `hidden × 2` bytes and each head's weights once, a multiply-add a
-head, column and element of the hidden width, and a row a head and level of the write and of each term. The zeros of a
-routing tile's other tokens are an execution cost of the tile-major rows.
+head, column and element of the hidden width, and a row a head and level of the write and of each term.
 
 ## Why
 
@@ -297,4 +296,5 @@ axis as long as quality is ok".
 Blake (2026-12-21), on a form of its own for a decode call: "The second form for decode is fine"; on register tensor
 steps for its projection, against plain multiply-adds: "Register tensor is fine"; on its ownership, its four projector
 and sixteen solver warps with a ring of row sums between them, the solve across lanes, its registers and the whole
-routing tile written by the CTA: "I think the cta design looks for 2 to 6".
+routing tile written by the CTA: "I think the cta design looks for 2 to 6"; on a decode call then leaving the tile's
+other lines unwritten: "2 a is fine".

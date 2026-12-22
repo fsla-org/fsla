@@ -217,8 +217,7 @@ def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
 def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
     """A decode call (docs/specs/kernels/producer.md#decode-mode) is the decode form's
     (docs/specs/kernels/producer/blackwell.md#the-decode-form): its rows are the one-token prefill call's within a digit,
-    its scales and values within their roundings, a routing tile's other tokens zeros, and it makes no mask and no
-    density. Widths that are no multiple of 8, every solve, tied levels and a hidden width that is no multiple of 32."""
+    its scales and values within their roundings, and it makes no mask and no density. Widths that are no multiple of 8, every solve, tied levels and a hidden width that is no multiple of 32."""
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax, softmax, tied
 
@@ -234,9 +233,6 @@ def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_ma
         for side in ("write", "read"):
             mine, its = made.routes.rows(level, side).int(), token.routes.rows(level, side).int()
             assert int((mine - its).abs().max()) <= 1 and bool((mine.amax(dim=-1) == 255).all())
-    for blocks in (made.routes.write, made.routes.read):
-        for block in blocks:
-            assert int(block.data[..., 1:, :].count_nonzero()) == 0
     for side in ("write", "read"):
         for mine, its in zip(made.routes.scales(side), token.routes.scales(side), strict=True):
             assert bool(((mine - its).abs() <= 1e-4 * its.abs()).all())

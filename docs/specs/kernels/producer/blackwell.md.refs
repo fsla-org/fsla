@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "a52dd344984f", "reviewed": true, "sha256": "e4da4baeacf49296", "target": "docs/specs/interface/bundle.md#decode-tile"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "4d179aa4727b37b8", "target": "docs/specs/interface/density.md#rows"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "19383d276749b9b8", "target": "docs/specs/interface/masks.md#mask-bit"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "4c49c0d90288e924", "target": "docs/specs/interface/masks.md#no-mask-dense"}
