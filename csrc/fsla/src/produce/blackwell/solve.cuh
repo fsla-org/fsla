@@ -23,10 +23,12 @@ namespace fsla::produce::blackwell {
 using Chunk = ops::TensorRun;
 inline constexpr int kChunk = Layout::kChunk;
 //: FIXED by the sweeps each activation's threshold takes (docs/specs/kernels/producer/blackwell.md#the-nest).
-inline constexpr int kSweeps15 = 4, kSweeps2 = 8;
+inline constexpr int kSweepCap = 16;
 //: FIXED by fp32's unit at 2^23: a sum there is rounded to an integer, its low byte the digit.
 inline constexpr float kRound = 8388608.0f;
 inline constexpr float kLog2e = 1.4426950408889634f, kLn2 = 0.6931471805599453f;
+//: FIXED by FP32: under 2^-10 the series' two terms are within 2^-21 of log(1 + t), and above it 1 + t keeps 14 bits of t.
+inline constexpr float kSeriesBelow = 9.765625e-4f;
 //: FIXED by fp32's unit staying 1 from 2^23 to 2^24: a signed residue added at their middle keeps its low byte.
 inline constexpr float kRoundSigned = 12582912.0f;
 //: FIXED by the u8 rows' largest digit and the lo plane's scale (docs/specs/precision/lo-plane.md).
@@ -169,9 +171,12 @@ struct Lines {
   unsigned live;
 };
 
+//: log(1 + e^x): its tail log(1 + t), t = e^-|x|, by two terms of its series where 1 + t would round the tail away.
 __device__ __forceinline__ float softplus(float x) {
-  const float tail = ops::log2_approx(1.0f + ops::exp2_approx(-fabsf(x) * kLog2e));
-  return fmaxf(x, 0.0f) + kLn2 * tail;
+  const float t = ops::exp2_approx(-fabsf(x) * kLog2e);
+  const float series = t * fmaf(-0.5f, t, 1.0f);
+  const float tail = t < kSeriesBelow ? series : kLn2 * ops::log2_approx(1.0f + t);
+  return fmaxf(x, 0.0f) + tail;
 }
 
 template <int Residues>
@@ -318,12 +323,12 @@ struct Row {
     float value = 0.0f;
     if (job.target.code == kSoftmax) {
       float sum[4] = {};
-      const float shift = -top * kLog2e;
       access.each(job, [&](Chunk& x, int j) {
-        const float offset = ops::opaque(shift);
+        //: The largest is taken off first: its product with log2(e) alone would round a large common shift into the row.
+        const float most = ops::opaque(top);
         quantize<false>(at, Words{}, out, [&](auto i) {
           constexpr int kAt = decltype(i)::value;
-          const float y = ops::exp2_approx(fmaf(x.values[kAt], kLog2e, offset));
+          const float y = ops::exp2_approx((x.values[kAt] - most) * kLog2e);
           sum[kAt % 4] += y;
           return y;
         });
@@ -331,9 +336,9 @@ struct Row {
       });
       value = ops::rcp_approx((sum[0] + sum[1]) + (sum[2] + sum[3]));
     } else if (job.target.code == kEntmax15) {
-      float threshold = top - 1.0f;
+      float threshold = top - 1.0f, held = 0.0f;
 #pragma unroll 1
-      for (int sweep = 0; sweep < kSweeps15; ++sweep) {
+      for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         float first[2] = {}, second[4] = {}, above[2] = {};
         access.each(job, [&](Chunk& x, int) {
           const float cut = ops::opaque(threshold);
@@ -349,6 +354,9 @@ struct Row {
         const float t1 = first[0] + first[1];
         const float t2 = (second[0] + second[1]) + (second[2] + second[3]);
         const float count = above[0] + above[1];
+        //: Every token's count is its last sweep's: each set is the one its threshold was solved on, and exact.
+        if (!ops::lane_any(count != held)) break;
+        held = count;
         const float root = ops::sqrt_approx(fmaxf(fmaf(t1, t1, -count * (t2 - 4.0f)), 0.0f));
         threshold += (t1 - root) * ops::rcp_approx(count);
       }
@@ -364,8 +372,9 @@ struct Row {
       value = 0.25f * reach * reach;
     } else {
       float threshold = top - 1.0f;
+      int held = 0;
 #pragma unroll 1
-      for (int sweep = 0; sweep < kSweeps2; ++sweep) {
+      for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         float first[2] = {};
         int above = 0;
         access.each(job, [&](Chunk& x, int) {
@@ -377,6 +386,8 @@ struct Row {
             above += t > 0.0f;
           });
         });
+        if (!ops::lane_any(above != held)) break;
+        held = above;
         threshold += (first[0] + first[1] - 1.0f) * ops::rcp_approx(static_cast<float>(above));
       }
       const float reach = top - threshold, unit = ops::rcp_approx(reach);

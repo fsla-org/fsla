@@ -348,11 +348,10 @@ struct DecodeSolve {
     float y[F::kOctet];
     float value = 0.0f;
     if (ops::lane_any(unit.kind == kSoftmax)) {
-      const float base = -top[0] * kLog2e;
       float own[2] = {};
       static_for<F::kOctet>([&](auto k) {
         constexpr int kAt = decltype(k)::value;
-        y[kAt] = ops::exp2_approx(fmaf(x[kAt], kLog2e, base));
+        y[kAt] = ops::exp2_approx((x[kAt] - top[0]) * kLog2e);
         own[kAt % 2] += y[kAt];
       });
       float sum[1] = {own[0] + own[1]};
@@ -360,10 +359,9 @@ struct DecodeSolve {
       value = ops::rcp_approx(sum[0]);
     } else {
       const bool squared = unit.kind == kEntmax15;
-      const int sweeps = squared ? kSweeps15 : kSweeps2;
-      float threshold = top[0] - 1.0f;
+      float threshold = top[0] - 1.0f, held = 0.0f;
 #pragma unroll 1
-      for (int sweep = 0; sweep < sweeps; ++sweep) {
+      for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         const float cut = ops::opaque(threshold);
         float first[2] = {}, second[2] = {}, above[2] = {};
         static_for<F::kOctet>([&](auto k) {
@@ -375,6 +373,9 @@ struct DecodeSolve {
         });
         float total[3] = {first[0] + first[1], second[0] + second[1], above[0] + above[1]};
         across(unit, total, [](float a, float b) { return a + b; });
+        //: The row's count is its last sweep's: the set is the one its threshold was solved on, and exact.
+        if (!ops::lane_any(total[2] != held)) break;
+        held = total[2];
         //: The exact threshold of the logits above this one: entmax's from their squares' sum at 4, sparsemax's
         //: from their sum at 1.
         const float root =

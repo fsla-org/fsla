@@ -3,4 +3,4 @@
 {"pinned_at": "b00bb7d9379b", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/produce/blackwell/decode_arm.cuh"}
 {"pinned_at": "d3c0ff706382", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}
 {"pinned_at": "78449e720d41", "reviewed": true, "sha256": "b47a19fd8437632e", "target": "docs/specs/kernels/producer/blackwell.md#registers"}
-{"pinned_at": "38d33dbf7ddc", "reviewed": true, "sha256": "44b4e4e26838d223", "target": "docs/specs/kernels/producer/blackwell.md#the-decode-form"}
+{"pinned_at": "304c2a88a945", "reviewed": true, "sha256": "425fa21ab7d3af7c", "target": "docs/specs/kernels/producer/blackwell.md#the-decode-form"}

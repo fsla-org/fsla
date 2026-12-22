@@ -59,9 +59,11 @@ time, and within a stage the pair's live blocks.
    accumulator is released after its last sweep.
 4. **Solve.** Each thread solves its tokens' rows alone: a lane is a token, so no value crosses lanes. A row's logits
    past its logical width are absent from the solve. A softmax row takes its max, an exponential a logit and their
-   sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold, a fixed count its activation
-   sets, four for entmax 1.5 and eight for sparsemax ([the pass cap](../producer.md#the-solve)): a row the count does
-   not settle keeps its last bound. The row's largest value is its scale.
+   sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold. A sweep moves the threshold to
+   the exact one of the logits above it, so a threshold is exact once that set is the sweep before's: a warp sweeps
+   its rows until every row's count of such logits repeats, 16 sweeps at most
+   ([the pass cap](../producer.md#the-solve)), and a row the cap ends keeps its last bound. The row's largest value is
+   its scale.
 5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
    a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
    by the term's gain, the softplus of its gain column's sum with its bias; the gain columns ride in the head's first
@@ -169,7 +171,7 @@ at least one. No CTA waits on another, and none joins another.
 3. **Hand over.** The projectors store a row's sums in shared memory, one of two slots. A slot is reusable once every
    sequence's solver has read it.
 4. **Solve.** A solver warp takes its sequence's sums with the bias, an octet a lane, and solves the row across its
-   lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweep counts are the form's above. A
+   lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweeps' end are the form's above. A
    row's solve runs under the next row's projection.
 5. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
    the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
@@ -310,3 +312,8 @@ Blake (2026-12-21), on the decode form's projection staged through shared memory
 stages its own, in place of operands loaded from global memory into registers: "option 2 sounds fine"; on three
 projector warps with the supply on the fourth, and on a hidden width that is no multiple of 64 taking a copy a stage:
 "1 ok 2 ok".
+
+Blake (2026-12-21), on an entmax 1.5 or sparsemax row swept until its count of logits above the threshold repeats, in
+place of a fixed count, after a row of plateaus left four sweeps 13% off its scale: "you are basically saying we hold the
+support nad just sweep until the new sweep setp is same as last support?"; told yes, capped at the contract's 16: "ok as
+long as it can be cheap."
