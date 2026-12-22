@@ -14,6 +14,8 @@ SUBJECTS = {
     "prefill_stateful": ("carry", False, False),
     "carry": ("carry", False, False),
     "carry_op": ("carry", False, False),
+    "carry_fold": ("carry", False, False),
+    "carry_fold_op": ("carry", False, False),
     "carry_plan": ("carry", False, False),
     "intra": ("carry", False, False),
     "produce": ("layer", False, False),

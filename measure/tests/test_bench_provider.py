@@ -81,7 +81,7 @@ def test_stamped_entries_require_kernel_or_whole_call_binding(binary):
     assert not provider.arms(by_name(DECODE_CELL), stamp_level=1)
     cell = by_name("carry-alt-k4-256x256-T1024-s26361")
     stamped = set(provider.arms(cell, stamp_level=1))
-    assert {"carry", "carry_plan", "carry_op"} <= stamped <= set(provider.arms(cell))
+    assert {"carry", "carry_plan", "carry_op", "carry_fold", "carry_fold_op"} <= stamped <= set(provider.arms(cell))
     assert "prefill" not in stamped
 
 
@@ -181,9 +181,22 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
 
 
 @pytest.mark.parametrize("arm", ["carry", "carry_op"])
+def test_the_whole_carry_records_no_time_before_its_read_phase(monkeypatch, arm):
+    """A timing entry of the whole carry is refused by name as it is built, so no session stores one."""
+    from fsla.ops._ext import KernelNotBuilt
+    from measure import cells
+
+    spec = by_name("carry-alt-k4-16x16-T1024-s59245")
+    draw = cells.realize(spec, device="cpu")
+    monkeypatch.setattr(cells, "realize", lambda _spec: draw)
+    with pytest.raises(KernelNotBuilt, match="read phase"):
+        SUBJECTS[arm].build({"cell": spec})
+
+
+@pytest.mark.parametrize("arm", ["carry_fold", "carry_fold_op"])
 @pytest.mark.parametrize("mode", ["none", "fresh", "carried"])
-def test_carry_timing_boundaries(monkeypatch, arm, mode):
-    """The isolated entry plans once. The op clears outputs on each call. Only a carried call restores its input."""
+def test_fold_timing_boundaries(monkeypatch, arm, mode):
+    """The isolated entry plans once, the op on each call. Only a carried call restores its input."""
     from dataclasses import replace
 
     import torch
@@ -212,11 +225,9 @@ def test_carry_timing_boundaries(monkeypatch, arm, mode):
         return workspace
 
     def execute(num, den, plan, *_args):
-        assert plan is workspace and not num.any() and not den.any()
-        calls.append("carry" if _args[-1] else "both")
+        assert plan is workspace
+        calls.append("fold" if _args[-1] else "both")
         buffers.append((num, den))
-        num.fill_(1)
-        den.fill_(2)
         assert _args[-4] is (state if mode == "carried" else None)
         assert _args[-3] is (None if mode == "none" else state)
         if mode == "carried":
@@ -232,12 +243,11 @@ def test_carry_timing_boundaries(monkeypatch, arm, mode):
         launch.call()
         launch.reset()
         assert (state == {"none": 0, "fresh": 3, "carried": 1}[mode]).all()
-    assert calls == (["prepare", "carry", "carry", "carry"] if arm == "carry" else ["both"] * 3)
+    assert calls == (["prepare", "fold", "fold", "fold"] if arm == "carry_fold" else ["both"] * 3)
     assert all(num is buffers[0][0] and den is buffers[0][1] for num, den in buffers)
-    assert bool(buffers[0][0].any()) == (arm == "carry_op")
 
 
-@pytest.mark.parametrize("arm", ["carry_plan", "carry", "carry_op"])
+@pytest.mark.parametrize("arm", ["carry_plan", "carry_fold", "carry_fold_op"])
 def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch, arm):
     """Exercise the installed Timed interface without creating a CUDA stopwatch or running a launch."""
     from dataclasses import replace
@@ -257,7 +267,7 @@ def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize(("arm", "kernel"), [("carry_plan", "carry_plan_kernel"), ("carry", "carry_kernel")])
+@pytest.mark.parametrize(("arm", "kernel"), [("carry_plan", "carry_plan_kernel"), ("carry_fold", "carry_kernel")])
 def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     """Each kernel session must contain exactly its own CUDA launch inside the measured window."""
     import torch

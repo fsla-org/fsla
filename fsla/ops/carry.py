@@ -20,10 +20,10 @@ from functools import partial
 
 import torch
 
-from fsla.ops._ext import call_passes, extension
+from fsla.ops._ext import KernelNotBuilt, call_passes, extension
 from fsla.ops.carry_plan import plan_carry, plan_workspace, present_masks
 
-__all__ = ["carry"]
+__all__ = ["carry", "fold"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
@@ -36,11 +36,18 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
+    raise KernelNotBuilt("the carry's read phase is not built, so the carry returns no `num` and `den` and every call of "
+                         "it is refused. Its fold runs alone as fsla.ops.carry.fold. The op's fp64 definition is "
+                         "fsla.ops.naive.naive_fsla.")
+
+
+def fold(  #: reserved: the states and the workspace are the oracle tier's and the tests', its callers until the read phase
+        routes, values, masks, density, descriptor, state_in=None, state_out=None, workspace=None) -> None:
+    """THE CARRY'S FOLD ALONE, for the kernel's own tests and measurements: the planning launch, then every window's writes
+    folded onto ``state_in`` or a zero state and stored to ``state_out``. The operands are :func:`carry`'s. It reads nothing
+    out: ``num`` and ``den`` are the read phase's."""
     num, den = output_planes(routes, values)
-    launch = bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out, workspace,
-                        products=products)
-    launch()
-    return num, den
+    bind_fold(routes, values, masks, density, descriptor, num, den, state_in, state_out, workspace)()
 
 
 def scale_products(routes, *, out=None):
@@ -66,9 +73,9 @@ def output_planes(routes, values):
     return num, den
 
 
-def bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out,
-               workspace=None, *, plan_descriptor=None, products=None):
-    """Bind stable operands. A separate planner descriptor requests an isolated carry measurement.
+def bind_fold(routes, values, masks, density, descriptor, num, den, state_in, state_out,
+              workspace=None, *, plan_descriptor=None, products=None):
+    """Bind stable operands. A separate planner descriptor requests the fold's launch alone.
 
     The ordinary call runs both launches in one extension call. A kernel measurement prepares its
     workspace here, once, using an unstamped planner even if the measured carry is stamped.

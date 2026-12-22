@@ -43,7 +43,7 @@ A session is a device action (`device_session`, fsla-devtools' README.md#timing)
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
-a tree's arm on a central cell, one of fsla's subjects (`prefill`, `prefill_stateful`, `carry_plan`, `carry`, `carry_op`, `intra`, `produce`, `produce_decode`,
+a tree's arm on a central cell, one of fsla's subjects (`prefill`, `prefill_stateful`, `carry_plan`, `carry`, `carry_op`, `carry_fold`, `carry_fold_op`, `intra`, `produce`, `produce_decode`,
 `layer_prefill`, `layer_prefill_stateful`, `layer_op`, `decode_step`, `layer_decode`, `layer_decode_populated`, `layer_prefill_continued`) or fsla-bench's `flash` -- are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on the bundle's interpreter
 with the bundle as its whole import path, behind a barrier: nothing is timed until every entry has set up. A worker that
 draws a cell with other code than the cell's description names, or loads a bound module from outside its bundle, fails
