@@ -215,7 +215,7 @@ kernel_obligations(
     phases = {"owed": "the intra has no stamped arm"},
     manifest = "//csrc/fsla/src/intra:check",
     time = "//csrc/fsla/src/intra:time",
-    stored = {"owed": "the data pin holds no B200 intra session"},
+    stored = "@fsla//csrc/fsla/src/intra:time",
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/intra/tests/test_intra_contract.py",
     integration = {"owed": "the composed prefill waits on the readout"},
