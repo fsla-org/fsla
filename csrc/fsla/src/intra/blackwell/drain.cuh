@@ -187,10 +187,14 @@ struct Drain {
     const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + at.term;
     const int line = row(at.read);
     const Levels all = levels();
-    const int start = brought ? (kBatch < past ? kBatch : past) : from;
     Cursor next{0, 0, 0, 0, all.width0};
+    //: the slices past the resident ones start where the launch found: no tile pair walks the group to them
+    if (from > 0) {
+      const SlicePlace& first = args.swapped;
+      next = {first.term, first.level, first.step, from, all.width(first.level)};
+    }
 #pragma unroll 1
-    while (next.slice < start && next.term < at.in_hand) advance(next, all);
+    while (brought && next.slice < kBatch && next.slice < past) advance(next, all);
     if (!brought) load(held, next, all, at.in_hand, past, plane, line);
 #pragma unroll 1
     while (held.head.slice >= 0) {

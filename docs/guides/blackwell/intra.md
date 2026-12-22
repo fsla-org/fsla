@@ -15,6 +15,7 @@ kernel as launch arguments. The kernel's layout and the launch read the same fun
 | Room | The read slices tensor memory holds at the arm ([tensor memory](#tensor-memory)) |
 | Terms in hand | Of every group size from 1 to G, the one that moves the fewest bytes a tile pair, the larger on a tie |
 | Slices through the swap slots | None where a group's slices fit the room, otherwise what it needs past the room less two |
+| The first swapped slice | Its term, level and step in the group, which every tile pair starts bringing from |
 | Bytes a tile pair, for a group size | Groups × (the write tile's coefficients + its values and factors + 4,096 a swapped slice) |
 | A write stage | 64 bytes a digit of the levels it holds: every level with several terms in hand, a pair of levels with one |
 | A widened write stage | Twice that, in a call whose every level has 16 digits |

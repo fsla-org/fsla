@@ -21,6 +21,11 @@ struct LevelPlan {
   std::uint32_t steps, before, lines, narrow;
 };
 
+//: A slice's place in a group, in the issuer's order: `swapped` is the first past those that stay.
+struct SlicePlace {
+  int term, level, step;
+};
+
 struct Arguments {
   alignas(kMapAlign) std::uint8_t values_map[2 * kMapAlign];
   const std::uint8_t* write[plan::IntraLayout::kMaxLevels];
@@ -35,6 +40,7 @@ struct Arguments {
   int widths[plan::IntraLayout::kMaxLevels];
   plan::IntraFit fit;
   LevelPlan level[plan::IntraLayout::kMaxLevels];
+  SlicePlace swapped;
 };
 
 template <int Channels, int Depth, int Widest, int Window, int Stamp>

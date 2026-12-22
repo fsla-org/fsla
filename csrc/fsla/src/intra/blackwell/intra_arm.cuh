@@ -113,6 +113,10 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
     before += steps;
     bytes += Layout::widened(Widest) * static_cast<unsigned>(args.widths[l]) * Layout::kWriteTile;
   }
+  const int stay = call.fit.in_hand * call.fit.term_slices - call.fit.swapped;
+  call.swapped = {stay / call.fit.term_slices, 0, stay % call.fit.term_slices};
+  while (call.swapped.step >= static_cast<int>(call.level[call.swapped.level].steps))
+    call.swapped.step -= static_cast<int>(call.level[call.swapped.level++].steps);
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Depth, Widest, Window, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Tiles::kBytes));
