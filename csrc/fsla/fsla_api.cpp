@@ -76,7 +76,8 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int tokens) -> int[]");
   m.def(
-      "fsla_step_policy(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int limit) -> int[]");
+      "fsla_step_policy(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int batch, "
+      "int length, int limit) -> int[]");
   m.def(
       "fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, "
       "int window) -> int[]");

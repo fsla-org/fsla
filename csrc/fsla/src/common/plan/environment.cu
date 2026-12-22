@@ -244,12 +244,17 @@ std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths
 
 std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,
                                       std::vector<int64_t> masked, int64_t batch_terms,
-                                      int64_t writers, int64_t channels, int64_t limit) {
+                                      int64_t writers, int64_t channels, int64_t batch,
+                                      int64_t length, int64_t limit) {
   STD_TORCH_CHECK(limit > 0, "max_memory requires a positive byte limit");
+  STD_TORCH_CHECK(
+      length >= 1 && batch >= 1 && writers % batch == 0,
+      "a step policy takes a length of a token or more and write heads of whole sequences");
   const int window = static_cast<int>(fsla_prefill_window(device));
   const auto step = checked_step(widths, masked, batch_terms, writers, channels);
-  const auto policy = step.policy(limit, window);
-  if (!policy.tokens) {
+  const HeadCut cut{batch, width_bits(widths), device_facts(static_cast<int>(device)).sms};
+  const auto policy = step.policy(limit, window, length, cut);
+  if (!policy.served) {
     const auto minimum = step.bytes(1, window);
     STD_TORCH_CHECK(false, "max_memory limit of ", limit,
                     " bytes cannot hold one window of one write head, requiring ",

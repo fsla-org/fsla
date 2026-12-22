@@ -189,7 +189,8 @@ def test_a_handle_is_told_the_calls_context():
     x = torch.randn(3, 8, 64)
     assert layer._segment_plan(x) == SegmentPlan.whole(8, 3, 2)
     (context,) = told
-    assert (context.batch, context.write_heads, context.read_terms, context.device) == (3, 2, layer.read_terms, x.device)
+    assert (context.batch, context.write_heads, context.read_terms, context.device, context.length) == (
+        3, 2, layer.read_terms, x.device, 8)
     assert context.value_width == layer.op_d_v and context.widths == tuple(layer.routing.topology.padded_widths)
     assert len(context.masked) == 2
 
@@ -357,16 +358,94 @@ def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, re
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 
 
-@pytest.mark.parametrize("windows,heads", [(1, 1), (1, 3), (1, 6), (2, 6), (65, 6)])
-def test_memory_limit_at_and_one_byte_short_of_a_step(windows, heads):
-    size = _step(windows * W, 1, heads=heads)
-    limit = size["workspace"] + size["inputs"]
-    exact, short = (_step(W, budget) for budget in (limit, limit - 1))
-    assert (exact["tokens"], exact["heads"]) == (windows * W, heads % 6)
-    if windows > 1:
-        assert (short["tokens"], short["heads"]) == ((windows - 1) * W, 0)
-    else:
-        assert (short["tokens"], short["heads"]) == (W if heads > 1 else 0, heads - 1)
+def _cut(length, limit, *, batch=4, heads=8, sms=40, channels=40, widths=(16, 128), read_terms=1, masks=(0, 0)):
+    """The memory handle's cut of a call at a limit: ``served``, ``tokens`` and ``heads`` (0: no maximum), the fill bound
+    ``fill`` and the carry's ``ctas`` a write head."""
+    values = (length, W, limit, batch * heads * read_terms, batch * heads, channels, *masks, batch, sms, *widths)
+    run = subprocess.run([str(TOOL), "--cut", ",".join(map(str, values))], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def _cost(count, tokens, **shape):
+    size = _step(tokens, 1, heads=count, read_terms=1, masks=(0, 0), **shape)
+    return size["workspace"] + size["inputs"]
+
+
+def _took(cut):
+    return cut["tokens"], cut["heads"]
+
+
+def test_the_fill_bound_is_the_cards_sms_over_the_carrys_ctas_a_write_head():
+    """The carry's grid is the write heads times ``blocks_per_writer``: two to the leaf bits left over a box of the arm's
+    leaves (the share is the narrow one up to its width, else the wide one) times the value slices."""
+    for widths, channels, ctas in [((16, 128), 40, 4), ((16, 128), 32, 2), ((256,), 128, 2), ((16, 16), 8, 1)]:
+        for sms in (1, 40, 148, 1000):
+            cut = _cut(2048, 1 << 40, widths=widths, channels=channels, sms=sms)
+            assert cut["ctas"] == ctas and cut["fill"] == -(-sms // ctas)
+
+
+def test_a_call_that_fits_is_one_step_and_a_call_that_does_not_cuts_whole_sequences_first():
+    assert _took(_cut(2048, _cost(32, 2048))) == (0, 0)
+    assert _took(_cut(2048, _cost(24, 2048))) == (0, 24), "three of four sequences a block"
+    assert _took(_cut(2048, _cost(16, 2048))) == (0, 16), "two sequences, the smallest block that fills the card"
+
+
+def test_head_ranges_come_after_whole_sequences_and_tokens_only_after_the_smallest_block_that_fills_the_card():
+    assert _cut(2048, 1, sms=40)["fill"] == 10
+    assert _took(_cut(2048, _cost(16, 2048) - 1)) == (W, 16), "the filling block, in windows"
+    assert _took(_cut(5000, _cost(16, 3 * W))) == (3 * W, 16), "the most whole windows of it that fit"
+    #: one window of the filling block does not fit: below the fill bound, whole sequences, then a range of one's heads
+    assert _took(_cut(2048, _cost(8, W))) == (W, 8)
+    assert _took(_cut(2048, _cost(5, W))) == (W, 5)
+    assert not _cut(2048, _cost(1, W) - 1)["served"], "one window of one write head is the least"
+    #: one sequence: a range of its heads down to the fill bound, 3 write heads on 12 SMs at 4 CTAs a head
+    one = dict(batch=1, heads=8, sms=12)
+    assert _cut(2048, 1, **one)["fill"] == 3
+    assert _took(_cut(2048, _cost(5, 2048), **one)) == (0, 5), "a range of the one sequence's heads"
+    assert _took(_cut(2048, _cost(3, 2048) - 1, **one)) == (W, 3), "tokens past the fill bound"
+
+
+def test_a_card_the_calls_heads_cannot_fill_is_cut_by_tokens_not_heads():
+    cut = _cut(2048, _cost(32, W), sms=4000)
+    assert cut["fill"] == 1000 and _took(cut) == (W, 0)
+
+
+def test_no_block_is_below_the_fill_bound_unless_one_window_of_the_filling_block_does_not_fit():
+    fill, smallest = 10, 16
+    seen = set()
+    least, most = _cost(1, W), _cost(32, 4 * W)
+    for limit in [*range(least - 1, most, (most - least) // 97), most]:
+        cut = _cut(4 * W, limit)
+        if not cut["served"]:
+            assert limit < least
+            continue
+        block = cut["heads"] or 32
+        seen.add((block, cut["tokens"]))
+        if cut["tokens"] == 0:
+            assert block >= fill, "a call cut by heads alone holds the fill bound"
+        elif block < fill:
+            assert cut["tokens"] == W and limit < _cost(smallest, W), "below the bound only past a window of it"
+        else:
+            assert block == smallest, "tokens only at the smallest block that fills the card"
+        assert _cost(block, cut["tokens"] or 4 * W) <= limit, "the step fits"
+    assert {block for block, _ in seen} >= {32, 24, 16}, "the sweep reaches every whole-sequence cut"
+
+
+def test_every_cut_the_memory_handle_makes_is_a_plan_that_covers_each_write_head_and_token_once():
+    batch, heads = 4, 8
+    limits = [_cost(n, t) for n in (1, 5, 8, 16, 24, 32) for t in (W, 2 * W, 4 * W)]
+    cuts = [(length, limit, _cut(length, limit)) for length in (W, 2_500, 4 * W) for limit in limits]
+    cuts = [(length, limit, cut) for length, limit, cut in cuts if cut["served"]]
+    plans = _planned([(length, cut["tokens"], cut["heads"], batch, heads) for length, _, cut in cuts])
+    for (length, _, cut), plan in zip(cuts, plans, strict=True):
+        assert plan.steps >= 1, "a cut is served by a plan"
+        covered = [(b, h) for block in plan.blocks()
+                   for b in range(*block.batch) for h in range(*block.heads)]
+        assert covered == [(b, h) for b in range(batch) for h in range(heads)]
+        assert plan.bounds()[0][0] == 0 and plan.bounds()[-1][1] == length
+        assert all(end - start == plan.tokens for start, end in plan.bounds()[:-1])
+        assert plan.tokens % W == 0 or plan.steps == 1
 
 
 @pytest.mark.parametrize("suffix", ["7,2,64,1,1,16", "2,2,64,2,0,16", "2,2,64,0,0,48",
@@ -389,7 +468,7 @@ def test_memory_handle_forwards_the_budget_and_all_read_terms(monkeypatch):
     class Planner:
         @staticmethod
         def fsla_step_policy(*args):
-            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 1234567)
+            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 2, 777, 1234567)
             return [W, 3]
 
         @staticmethod
@@ -399,7 +478,7 @@ def test_memory_handle_forwards_the_budget_and_all_read_terms(monkeypatch):
 
     monkeypatch.setattr("fsla.ops._ext.extension", Planner)
     monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
-    context = SegmentContext((16, 128), (1, 2), 2, 3, 3, 40, torch.device("cuda:1"))
+    context = SegmentContext((16, 128), (1, 2), 2, 3, 3, 40, torch.device("cuda:1"), 777)
     assert fsla.max_memory(1234567)(context) == SegmentPolicy(max_tokens=W, max_heads=3)
     assert step_bytes(context, 33) == (111, 222)
 
