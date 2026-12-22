@@ -507,12 +507,19 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   stamps.stamp(warpline::kPhaseBegin, T::kEntry);
   const DecodePlace place = DecodePlace::of(args, block);
   auto& edges = *S::Tiles::template get<DecodeControls>();
-  if (thread < F::kMaxRing) {
-    ops::mbar_init(ops::smem_addr(&edges.stage[thread].ready), 1);
-    ops::mbar_init(ops::smem_addr(&edges.stage[thread].released), F::kProjectors);
+  //: The supply makes the copies' barriers and does not wait: its first copies are in flight while the other warps
+  //: meet and take their registers.
+  if (warp == F::kSupply) {
+    if (lane < F::kMaxRing) {
+      ops::mbar_init(ops::smem_addr(&edges.stage[lane].ready), 1);
+      ops::mbar_init(ops::smem_addr(&edges.stage[lane].released), F::kProjectors);
+    }
+    ops::async_fence();
+    ops::warp_sync();
+    ops::rendezvous_arrive(DecodeEdge::kEntry, F::kThreads);
+  } else {
+    ops::rendezvous_group(DecodeEdge::kEntry, F::kThreads);
   }
-  ops::async_fence();
-  ops::rendezvous();
 
   //: A unit's hand-off to the solvers is a named barrier: a waiting warp is parked, and issues nothing.
   int at = 0;
@@ -537,31 +544,32 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
       stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
       at = at + 1 == F::kSlots ? 0 : at + 1;
     }
+  } else if (warp == F::kSupply) {
+    const bool leader = ops::elect_issuer();
+    stamps.stamp(warpline::kPhaseBegin, T::kSupply);
+    //: The tile's first unit is copied before the warp takes its registers, a grant that waits on the solvers.
+    DecodeSupply<Bt>::run(args, edges, args.unit[place.first], place, leader, ring, stamps, true);
+    ops::registers_up<F::kProjectorRegisters>();
+#pragma unroll 1
+    for (int i = 1; i < place.units; ++i)
+      DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring, stamps,
+                            i < T::kUnits);
   } else {
     ops::registers_up<F::kProjectorRegisters>();
-    if (warp == F::kSupply) {
-      const bool leader = ops::elect_issuer();
-      stamps.stamp(warpline::kPhaseBegin, T::kSupply);
 #pragma unroll 1
-      for (int i = 0; i < place.units; ++i)
-        DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring, stamps,
-                              i < T::kUnits);
-    } else {
-#pragma unroll 1
-      for (int i = 0; i < place.units; ++i) {
-        const bool marked = i < T::kUnits;
-        //: A slot's next unit waits for the solvers of the unit before it there.
-        if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
-        stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
-        DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
-                               args.batch - place.sequence > F::kOctet, ring, stamps, marked);
-        ops::publish_fence();
-        ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
-        stamps.stamp(warpline::kArrive, T::kSums, marked);
-        stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
-        at = at + 1 == F::kSlots ? 0 : at + 1;
-        reused = reused || at == 0;
-      }
+    for (int i = 0; i < place.units; ++i) {
+      const bool marked = i < T::kUnits;
+      //: A slot's next unit waits for the solvers of the unit before it there.
+      if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
+      stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
+      DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
+                             args.batch - place.sequence > F::kOctet, ring, stamps, marked);
+      ops::publish_fence();
+      ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
+      stamps.stamp(warpline::kArrive, T::kSums, marked);
+      stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
+      at = at + 1 == F::kSlots ? 0 : at + 1;
+      reused = reused || at == 0;
     }
   }
   stamps.close();

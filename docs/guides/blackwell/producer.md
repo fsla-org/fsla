@@ -185,6 +185,12 @@ the same four places three stages in four: seven wavefronts a load. The plain vi
 
 A copy's rows are the group's sixteen sequences' hidden states, then the pass's columns.
 
+THE ENTRY. The supply warp makes the copies' barriers, arrives on the entry's named barrier and issues its tile's first
+unit's copies at once, before it takes its registers. Every other warp waits at that barrier for the supply's arrival and
+then moves its registers, so the first copies are in flight under the CTA's set-up. At the sweep's centre the first copy
+is issued half a microsecond after a CTA's first instruction and lands two microseconds after that; the later copies have
+landed when the projectors reach them.
+
 ### The register tensor step
 
 A lane is `(g, t)`, `g` its index over 4 and `t` its index modulo 4. It holds the hidden states of sequences `g` and
@@ -197,8 +203,11 @@ the instruction itself.
 ### The projector's order
 
 Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits for a copy on the copy's
-transaction barrier and walks its stages two at a time with two sets of operands: each set is loaded again while the other
-is stepped, so a shared load is half a trip ahead of its steps and no operand is moved between registers. A group of
+transaction barrier and walks its stages two at a time with two sets of operands, each loaded again after its steps. As
+compiled, a trip is its eight steps an octet and then both sets' loads, and a step's hidden states are four words gathered
+from two 16-byte loads by register moves, sixteen a stage. Neither sets a stage's time: with every step replaced by an add
+a stage takes as long, about 100 cycles a warp at the sweep's centre, so shared memory's reads bound the projection. Each
+of the three warps reads the group's hidden states again for every stage. A group of
 eight sequences or fewer loads only its first eight rows of hidden states. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
 which is the warp's share of the twelve that fill the tensor pipe. After a copy's last stage the warp arrives on the
 copy's release. At the pass's end a lane adds each octet's chains and stores its two sequences' sums, 8 bytes each, into

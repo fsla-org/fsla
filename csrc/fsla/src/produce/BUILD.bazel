@@ -50,7 +50,7 @@ kernel_checks(
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit", where = {"decode": [0]}),
         allow(
             "clock_read",
-            25,
+            26,
             "The stamped decode arm's own stamps: a warp's two launch marks, a mark a read of each clock, and the phases, waits, arrivals and issues of its role over a tile's first units.",
             where = {"stamp": [1]},
         ),

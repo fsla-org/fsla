@@ -183,8 +183,9 @@ at least one. No CTA waits on another, and none joins another.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Projection | BF16, FP32 sums | 16 sequences | An octet | 16 of hidden | Hidden states in registers | Weights in registers | Registers |
 
-**Hand-offs.** Supply to projectors: a copy landed. Projectors to supply: a copy released. Each is a transaction
-barrier. Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each of these is a named
+**Hand-offs.** At entry the supply makes the copies' barriers and every other warp waits for that at a named barrier;
+the supply waits for no warp, and its tile's first copies are issued before it takes its registers. Supply to
+projectors: a copy landed. Projectors to supply: a copy released. Each is a transaction barrier. Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each of these is a named
 barrier of every warp but the supply's, so a waiting warp is parked and issues nothing.
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.

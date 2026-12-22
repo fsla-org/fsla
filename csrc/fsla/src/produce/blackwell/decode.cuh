@@ -111,11 +111,13 @@ template <int Residues, int Decode, int Stamp>
 cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned blocks,
                        cudaStream_t stream);
 
-//: A slot's two hand-offs, named barriers of every warp but the supply: its sums ready for the solvers, and released.
+//: Named barriers: a slot's sums ready for the solvers, and released; the entry, the copies' barriers made.
 struct DecodeEdge {
   __host__ __device__ static constexpr int ready(int slot) { return 1 + 2 * slot; }
 
   __host__ __device__ static constexpr int released(int slot) { return 2 + 2 * slot; }
+
+  static constexpr int kEntry = 1 + 2 * DecodeForm::kSlots;
 };
 
 //: A copy of the ring: landed for the projectors, and released by them.
