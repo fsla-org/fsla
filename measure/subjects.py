@@ -313,17 +313,18 @@ def produce(fx) -> Launch:
 
 
 def produce_decode(fx) -> Launch:
-    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.produce_decode`, the
-    launch in its descriptor's decode mode): the projection, every level's solve and format and the raw values, no mask
-    and no density."""
-    from fsla.ops.produce import produce_decode as decode
+    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.launch` in its
+    descriptor's decode mode, as `produce_decode` makes it): the projection, every level's solve and format and the raw
+    values, no mask and no density. A stamped session's entry states the call's stamp level."""
+    from fsla.ops.produce import launch
 
     layer = fx["layer"]
     token = fx["x"][:, :1].contiguous()
+    level = stamp_level(fx)
 
     def run():
         with torch.no_grad():
-            return decode(token, layer.routing, layer._weights(token))
+            return launch(token, layer.routing, layer._weights(token), decode=True, stamp=level)
 
     return Launch(call=run)
 

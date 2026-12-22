@@ -167,10 +167,11 @@ PREFILL_MODE, DECODE_MODE = 0, 1
 
 def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: int, hidden: int, d_v: int, tokens: int,
                         batch_terms: int, write: list[int], read: list[int], mode: int = PREFILL_MODE,
-                        ) -> dict[str, int]:
+                        stamp: int = 0) -> dict[str, int]:
     """THE PRODUCER'S CALL FACTS (the schema of ``hardware/kernels/produce``) from the call's run-time context: the levels,
     each level's LOGICAL width (1 to 256, any width; 0 beyond the depth), the read terms per write head, the write heads, the
-    hidden width, the value width, the tokens, the batch-heads, the solves the routing's codes use and the call's mode. A
+    hidden width, the value width, the tokens, the batch-heads, the solves the routing's codes use, the call's mode and its
+    stamp level (docs/specs/measurement/stamps.md: none but in a measurement's stamped session). A
     context no descriptor of the producer allows is refused here, by name (the planner refuses the rest against the
     registry's contract)."""
     levels = len(widths)
@@ -191,8 +192,8 @@ def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: i
     if mode == DECODE_MODE and tokens != 1:
         raise ValueError(f"a decode call of the producer is one token a sequence, got {tokens}")
     codes = [*write, *read]
-    facts = {"mode": mode, "levels": levels, "read_terms": read_terms, "write_heads": write_heads, "hidden": hidden,
-             "d_v": d_v,
+    facts = {"mode": mode, "stamp": stamp, "levels": levels, "read_terms": read_terms, "write_heads": write_heads,
+             "hidden": hidden, "d_v": d_v,
              "tokens": tokens, "batch_terms": batch_terms, "solve_softmax": int(0 in codes),
              "solve_entmax_15": int(1 in codes),
              "solve_entmax_2": int(2 in codes), "copy_tied": int(_TIED in read)}
@@ -208,7 +209,7 @@ def _produce_descriptor(profile: str, device: int, call: tuple[tuple[str, int], 
 
 def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracle tier's until the backward reads it
         x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False,
-        decode: bool = False) -> Descriptor:
+        decode: bool = False, stamp: int = 0) -> Descriptor:
     """THE CALL'S DESCRIPTOR: the forward's (``produce``), or the backward profile's (``produce_backward``) with ``lo``, the
     training forward whose gradient is on, built from the call's run-time context (the logical level widths, ``G``, ``H_w``,
     the hidden width, ``d_v``, the tokens, the batch-heads, the routing's solves and the call's mode, ``decode`` a decode
@@ -223,13 +224,13 @@ def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracl
     write = [_code(a) for a in topology.write]
     read = [_code(entry) for term in layout.terms for entry in term]
     facts = producer_call_facts(tuple(topology.widths), read_terms, H_w, hidden, d_v, T, B * H_w * read_terms, write, read,
-                                DECODE_MODE if decode else PREFILL_MODE)
+                                DECODE_MODE if decode else PREFILL_MODE, stamp)
     return _produce_descriptor(BACKWARD if lo else FORWARD, device_index(x.device), tuple(sorted(facts.items())))
 
 
 def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle tier's until the backward reads it
-    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, decode: bool = False
-) -> Produced:
+    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, decode: bool = False,
+    stamp: int = 0) -> Produced:
     """THE FUSED PRODUCER, one launch: ``x [B, T, hidden]`` and the weights in, every plane the call's bundle is a view of
     out, the lo plane and the gain with ``lo`` (the training forward's variant). A routing the kernel does not solve, or a
     shape outside its plan, is refused by name. The operands are handed as the kernel reads them: ``x`` and the weights in
@@ -238,7 +239,7 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     the launch zeroes (docs/specs/kernels/producer/blackwell.md). A DECODE CALL (``decode``) is one token a sequence and
     makes the bundle and the values alone: its masks and its density are ``None``
     (docs/specs/kernels/producer.md#decode-mode)."""
-    made = producer_descriptor(x, routing, weights, lo=lo, decode=decode)
+    made = producer_descriptor(x, routing, weights, lo=lo, decode=decode, stamp=stamp)
     layout = routing.layout()
     topology = layout.topology
     B, T, _ = x.shape

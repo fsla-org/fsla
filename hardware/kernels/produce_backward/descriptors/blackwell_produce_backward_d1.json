@@ -4,6 +4,7 @@
   "compose": [
     "device/blackwell_sm100a",
     "call",
-    "depth1"
+    "depth1",
+    "unstamped"
   ]
 }

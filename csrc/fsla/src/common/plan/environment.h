@@ -38,7 +38,7 @@ struct ProduceCall {
 
 //: what the producer's launch takes of a profile's descriptor: its matcher's arm, the card's L2 and its SMs
 struct ProduceProfile {
-  int residues, decode;
+  int residues, decode, stamp;
   std::int64_t mode;
   std::int64_t l2_bytes;
   std::int64_t sm_count;

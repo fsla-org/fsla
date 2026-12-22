@@ -226,3 +226,24 @@ warp branches on is voted across it.
 A projector thread holds two stages of operands, a stage four 16-byte chunks of hidden states and two an octet, and at
 most six chains of four sums. A solver thread holds a row's eight logits, its eight values, eight gains and the biases
 of its octet, and is at its 72: one more held value spills.
+
+### The stamps
+
+The stamped decode arm (`produce_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
+cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce/blackwell/decode_stamps.h`
+states the sites, their names in a record and the warps' roles. `DecodeCursor` is the cursor at the arm's level, every
+call of it nothing in the unstamped arm.
+
+| Warp | Stamped | Record's name |
+| --- | --- | --- |
+| Every warp | Its first instruction and its last, a mark each on both clocks | `launch.begin`, `launch.end` |
+| Every warp | The entry: the barriers' set-up and the CTA's rendezvous | `phase.entry` |
+| Supply | The first four copies of a unit's first pass, each as it is issued | `phase.supply`, `op.copies.issue` |
+| Projector | A unit's projection, the wait for each of a pass's first four copies inside it, and its arrival with the sums | `phase.project`, `barrier.copy.wait`, `barrier.sums.arrive` |
+| Solver | Its wait for a unit's sums, then its solve and stores | `barrier.sums.wait`, `phase.solve` |
+
+Between a unit's work and the next a warp's phase is `await`. Units past a tile's fourth and copies past a pass's
+fourth stamp nothing, so a row holds a tile of any length. A solver's wait is at a named barrier, and a clock read does not wait for one: the stamp that ends
+the wait follows `warpline::after_wait()`. The three projector warps' arrivals are the release of a unit's sums, and a
+copy's landing is what a projector's wait for it ends on. The stamped arm's solver threads take 80 registers, the eight
+more holding the cursor beside a row.

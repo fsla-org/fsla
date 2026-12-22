@@ -49,6 +49,12 @@ kernel_checks(
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit", where = {"decode": [0]}),
         allow(
+            "clock_read",
+            25,
+            "The stamped decode arm's own stamps: a warp's two launch marks, a mark a read of each clock, and the phases, waits, arrivals and issues of its role over a tile's first units.",
+            where = {"stamp": [1]},
+        ),
+        allow(
             "loop_convergence",
             2,
             "A solver warp's unit holds one reconvergence region, opened at its branch out for a sequence the call does not have, a vote's branch: the assembler keeps a branch on the lane's index inside it.",

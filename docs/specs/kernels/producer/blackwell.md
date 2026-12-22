@@ -189,6 +189,12 @@ barrier of every warp but the supply's, so a waiting warp is parked and issues n
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
 
+**Stamps.** The decode arm is compiled unstamped and at the [stamp level](../../measurement/stamps.md) coarse, which a
+call at detail also takes; every other call of the producer runs its unstamped arm. A stamped warp marks its launch's
+two edges and, over its tile's first four units, its role's phases: the supply a unit's first copies as it issues
+them, a projector its wait for each of them and its arrival with the unit's sums, a solver its wait for those sums. In
+the stamped arm warps 4–19 take 80 registers, the rest the CTA has.
+
 **Shared memory.** The copies' barriers are a fixed tile. The rest is one run-time tile: the two slots of row sums,
 then the ring of copies. The launch function decides a copy's stages and the ring's copies from the call's hidden width
 and its widest pass.
@@ -322,3 +328,6 @@ long as it can be cheap."
 
 Blake (2026-12-22), on one decode call holding a CTA on every SM, so calls on separate streams run one after another:
 "i think its reasonable to say you just need to batch yourself."
+
+Blake (2026-12-22), on a stamped arm of the decode form, to place the time of a call that its counters do not: "ok to
+stamp thigns if you need to btw".

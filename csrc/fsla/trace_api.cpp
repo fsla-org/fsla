@@ -13,11 +13,15 @@
 #include <string>
 
 #include "common/stamp_rows.cuh"
+#include "produce/blackwell/decode_stamps.h"
 #include "common/torch_seam.cuh"
 
 using fsla::Tensor;
 
 namespace {
+
+//: FIXED by the name the producer's stamped arm binds its rows under (produce/blackwell/produce_arm.cuh).
+constexpr const char* kProducer = "produce_kernel";
 
 //: THE ENTRIES BOUND, the launches listed, a launch's record written into the run (`common/stamp_rows.cuh`)
 void trace_bind_op(Tensor& rows) {
@@ -49,9 +53,15 @@ bool trace_write_op(const Tensor& rows, int64_t launch, std::string name, double
   return fsla::stamp_rows::write_record(
       reinterpret_cast<const warpline::Entry*>(rows.const_data_ptr()), launch, name, plain,
       recorded,
-      //: no built kernel declares its sites or its warps' roles: a record names its warps by their kind
-      [](warpline::host::Record&, const std::string&, int64_t) {},
-      [](const std::string&, int64_t, int64_t) { return std::string("warp"); });
+      //: the producer's decode form names its sites and its warps' roles; another kernel's record names its warps
+      //: by their kind
+      [](warpline::host::Record& rec, const std::string& kernel, int64_t) {
+        if (kernel == kProducer) fsla::produce::blackwell::DecodeStamps::declare(rec);
+      },
+      [](const std::string& kernel, int64_t, int64_t warp) {
+        return kernel == kProducer ? fsla::produce::blackwell::DecodeStamps::role(warp)
+                                   : std::string("warp");
+      });
 }
 
 }  // namespace

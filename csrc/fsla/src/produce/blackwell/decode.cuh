@@ -21,6 +21,8 @@ struct DecodeForm {
   static constexpr int kWarps = kFirstSolver + kSequences, kThreads = kWarps * kLanes;
   static constexpr int kHandoffThreads = (kWarps - 1) * kLanes;
   static constexpr int kEntryRegisters = 96, kProjectorRegisters = 160, kSolverRegisters = 72;
+  static constexpr int kStampedSolverRegisters =
+      (kWarps * kEntryRegisters - kFirstSolver * kProjectorRegisters) / kSequences;
   //: FIXED by the register tensor step (8 columns by 16 of hidden) and a stage's four steps, a chain each.
   static constexpr int kOctet = 8, kStepK = 16, kSteps = Layout::kStageK / kStepK;
   static constexpr int kWarpOctets = 4, kPassOctets = kProjectors * kWarpOctets;
@@ -42,8 +44,7 @@ struct DecodeForm {
   static constexpr int kStateLines = kSequences, kStageLines = kStateLines + kPassOctets * kOctet;
   //: FIXED by the controls tile's barriers, the copies in flight where a copy is many stages, and two slots of sums.
   static constexpr int kMaxRing = 8, kWideRing = 2, kSlots = 2;
-  //: FIXED by a 16-byte load's phase of eight lanes, two rows of four pieces: a row is this many lines past the row
-  //: before it, modulo eight, where the two rows' pieces lie in different halves of a line.
+  //: FIXED by a 16-byte load's phase of eight lanes, two rows: a row's lines past the row before it, modulo eight.
   static constexpr int kStridePhase = 8, kStrideTurn = 4;
   static constexpr int kSlotBytes = kMaxOctets * kBlockBytes;
   static constexpr std::uint8_t kValues = 3;
@@ -106,7 +107,7 @@ struct ArgumentsOf<1> {
   using Type = DecodeArguments;
 };
 
-template <int Residues, int Decode>
+template <int Residues, int Decode, int Stamp>
 cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned blocks,
                        cudaStream_t stream);
 

@@ -18,6 +18,7 @@
 #include "common/atoms/warp.cuh"
 #include "common/select.cuh"
 #include "produce/blackwell/decode.cuh"
+#include "produce/blackwell/decode_cursor.cuh"
 #include "produce/blackwell/solve.cuh"
 
 namespace fsla::produce::blackwell {
@@ -57,9 +58,11 @@ struct DecodeSupply {
   //: A unit's copies, pass after pass: the group's hidden states and the pass's weight boxes as the launch listed
   //: them, `stride` stages of the hidden width a copy. A copy fills zeros past the hidden width and past the call's
   //: sequences.
+  template <class Stamps>
   __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
                                              const DecodeUnit& unit, const DecodePlace& place,
-                                             bool leader, DecodeRing& ring) {
+                                             bool leader, DecodeRing& ring, Stamps& stamps,
+                                             bool marked) {
     const CUtensorMap* states = &args.maps.states[args.view];
     const CUtensorMap* weights = &args.maps.weights[args.view][0][0];
     const unsigned stride = static_cast<unsigned>(args.stride);
@@ -75,6 +78,8 @@ struct DecodeSupply {
         if (ring.lap != 0)
           ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (ring.lap - 1) & 1u);
         const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
+        stamps.stamp(warpline::kIssue, DecodeStamps::kCopies,
+                     marked && pass == 0 && copy < DecodeStamps::kCopiesStamped);
         ops::mbar_expect_bytes_if(full, ops::ByteCount{lines * stride * Layout::kLineBytes},
                                   leader);
         ops::stage_box_4d_if(base, states, c0, c1, place.sequence, 0, full, leader);
@@ -168,16 +173,20 @@ struct DecodeProject {
 
   //: A pass of a warp's `Count` octets: each copy's stages as it lands, two sets of operands in turn, each loaded while
   //: the other is stepped, then the octets' sums into the unit's slot.
-  template <int Count>
+  template <int Count, class Stamps>
   __device__ __forceinline__ static void pass(const DecodeArguments& args,
                                               DecodeControlBlock& edges, ops::SmemAddr slot,
                                               int octet, int first, int lane, bool high,
-                                              DecodeRing& ring) {
+                                              DecodeRing& ring, Stamps& stamps, bool marked) {
     if constexpr (Count == 0) {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
         auto& edge = edges.stage[ring.at];
+        stamps.stamp(warpline::kWaitBegin, DecodeStamps::kCopy,
+                     marked && copy < DecodeStamps::kCopiesStamped);
         ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        stamps.stamp(warpline::kWaitEnd, DecodeStamps::kCopy,
+                     marked && copy < DecodeStamps::kCopiesStamped);
         ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
         ring.advance(args);
       }
@@ -189,7 +198,11 @@ struct DecodeProject {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
         auto& edge = edges.stage[ring.at];
+        stamps.stamp(warpline::kWaitBegin, DecodeStamps::kCopy,
+                     marked && copy < DecodeStamps::kCopiesStamped);
         ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        stamps.stamp(warpline::kWaitEnd, DecodeStamps::kCopy,
+                     marked && copy < DecodeStamps::kCopiesStamped);
         const ops::SmemAddr base = S::stage(args, ring.at);
         const int live = left < args.stride ? left : args.stride;
         Operands<Count> even = load<Count>(base, stride, 0, first, lane, high);
@@ -203,7 +216,9 @@ struct DecodeProject {
           odd = load<Count>(base, stride, stage + 3 < live ? stage + 3 : stage + 1, first, lane,
                             high);
         }
-        if (stage < live) steps<Count, kChains>(even, sums);
+        //: An odd count's last stage, a trip of a loop so that the warp branches to its steps together.
+#pragma unroll 1
+        for (; stage < live; ++stage) steps<Count, kChains>(even, sums);
         ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
         left -= live;
         ring.advance(args);
@@ -230,24 +245,26 @@ struct DecodeProject {
   }
 
   //: A projector warp's passes of a unit: of a pass's twelve octets it takes every third from its own index.
+  template <class Stamps>
   __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
                                              const DecodeUnit& unit, ops::SmemAddr slot, int warp,
-                                             int lane, bool high, DecodeRing& ring) {
+                                             int lane, bool high, DecodeRing& ring, Stamps& stamps,
+                                             bool marked) {
 #pragma unroll 1
     for (int index = 0; index < unit.passes; ++index) {
       const int octet = index * F::kPassOctets;
       const int left = unit.octets - octet - warp;
       const int mine = left <= 0 ? 0 : (left + F::kProjectors - 1) / F::kProjectors;
       if (mine >= 4) {
-        pass<4>(args, edges, slot, octet, warp, lane, high, ring);
+        pass<4>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
       } else if (mine == 3) {
-        pass<3>(args, edges, slot, octet, warp, lane, high, ring);
+        pass<3>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
       } else if (mine == 2) {
-        pass<2>(args, edges, slot, octet, warp, lane, high, ring);
+        pass<2>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
       } else if (mine == 1) {
-        pass<1>(args, edges, slot, octet, warp, lane, high, ring);
+        pass<1>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
       } else {
-        pass<0>(args, edges, slot, octet, warp, lane, high, ring);
+        pass<0>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
       }
     }
   }
@@ -477,14 +494,17 @@ struct DecodeSolve {
 
 //: @region entry
 //: The decode CTA: the supply stages its units' operands ahead, the projectors step each stage as it lands, and a
-//: unit's solve runs under the next unit's projection.
-template <class Bt>
-__device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thread,
-                                           unsigned block) {
+//: unit's solve runs under the next unit's projection. `stamps` is the warp's cursor at the arm's stamp level, opened
+//: at the kernel's entry: a tile's first units are stamped, a role's phases and its waits at the two hand-offs.
+template <class Bt, int Stamp>
+__device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thread, unsigned block,
+                                           DecodeCursor<Stamp>& stamps) {
   using F = DecodeForm;
   using S = DecodeStorage<Bt>;
+  using T = DecodeStamps;
   const int warp = ops::warp_uniform(thread / F::kLanes);
   const int lane = thread % F::kLanes;
+  stamps.stamp(warpline::kPhaseBegin, T::kEntry);
   const DecodePlace place = DecodePlace::of(args, block);
   auto& edges = *S::Tiles::template get<DecodeControls>();
   if (thread < F::kMaxRing) {
@@ -499,37 +519,52 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   bool reused = false;
   DecodeRing ring;
   if (warp >= F::kFirstSolver) {
-    ops::registers_down<F::kSolverRegisters>();
+    constexpr int kRegisters = Stamp > 0 ? F::kStampedSolverRegisters : F::kSolverRegisters;
+    ops::registers_down<kRegisters>();
+    stamps.stamp(warpline::kPhaseBegin, T::kAwait);
 #pragma unroll 1
     for (int i = 0; i < place.units; ++i) {
       const auto& unit = args.unit[place.first + i];
+      const bool marked = i < T::kUnits;
       const auto asked = DecodeSolve<Bt>::ask(args, unit, place, lane);
+      stamps.stamp(warpline::kWaitBegin, T::kSums, marked);
       ops::rendezvous_group(DecodeEdge::ready(at), F::kHandoffThreads);
+      stamps.waited(marked);
+      stamps.stamp(warpline::kWaitEnd, T::kSums, marked);
+      stamps.stamp(warpline::kPhaseBegin, T::kSolve, marked);
       DecodeSolve<Bt>::run(args, unit, place, S::slot(at), DecodeEdge::released(at),
                            warp - F::kFirstSolver, lane, asked);
+      stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
       at = at + 1 == F::kSlots ? 0 : at + 1;
     }
   } else {
     ops::registers_up<F::kProjectorRegisters>();
     if (warp == F::kSupply) {
       const bool leader = ops::elect_issuer();
+      stamps.stamp(warpline::kPhaseBegin, T::kSupply);
 #pragma unroll 1
       for (int i = 0; i < place.units; ++i)
-        DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring);
+        DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring, stamps,
+                              i < T::kUnits);
     } else {
 #pragma unroll 1
       for (int i = 0; i < place.units; ++i) {
+        const bool marked = i < T::kUnits;
         //: A slot's next unit waits for the solvers of the unit before it there.
         if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
+        stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
         DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
-                               args.batch - place.sequence > F::kOctet, ring);
+                               args.batch - place.sequence > F::kOctet, ring, stamps, marked);
         ops::publish_fence();
         ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
+        stamps.stamp(warpline::kArrive, T::kSums, marked);
+        stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
         at = at + 1 == F::kSlots ? 0 : at + 1;
         reused = reused || at == 0;
       }
     }
   }
+  stamps.close();
 }
 
 }  // namespace fsla::produce::blackwell

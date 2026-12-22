@@ -111,6 +111,13 @@
       "unit": "the call's mode (0: prefill, 1: decode)",
       "read": "CALL",
       "doc": "the entry the caller took (fsla/ops/produce.py `produce_prefill`, `produce_decode`): a prefill call makes the masks and their density; a decode call is one token a sequence and makes neither (docs/specs/kernels/producer.md#decode-mode)"
+    },
+    {
+      "name": "stamp",
+      "type": "int",
+      "unit": "0 none, 1 coarse, 2 detail",
+      "read": "CALL",
+      "doc": "the stamp level of the call's kernel (docs/specs/measurement/stamps.md): 0 none, the level every distributed descriptor states; 1 coarse, the launch's edges and its roles' phases; 2 detail, which a kernel with no finer marks serves at coarse. A level above none is an internal descriptor's alone"
     }
   ]
 }

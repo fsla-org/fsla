@@ -349,10 +349,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                 <= std::numeric_limits<std::uint32_t>::max()
             && batch * heads * channels <= std::numeric_limits<std::int32_t>::max(),
         "a plane of the producer's decode call passes a 32-bit index");
-    arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
+    arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
       using Row = decltype(key);
       if constexpr (Row::values[1] != 0) {
-        FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+        FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1], Row::values[2]>(
             to, static_cast<unsigned>(ctas), stream)));
       }
     });
@@ -419,13 +419,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   });
   //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
-  arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
+  arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
     using Row = decltype(key);
     STD_TORCH_CHECK(
         (Row::values[0] != 0) == with_lo,
         "the lo plane and the gains are handed to the profile that writes them, and to no other");
     if constexpr (Row::values[1] == 0) {
-      FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+      FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1], Row::values[2]>(
           args, static_cast<unsigned>(args.ctas), stream)));
     }
   });

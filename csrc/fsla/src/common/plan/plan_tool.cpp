@@ -78,7 +78,7 @@ void print_produce(const Named& device_facts, const Named& call_facts, const std
   if (!call.ok()) refuse(call.refusal);
   std::printf("descriptor: %s\n", fsla::plan::spell<K>(call.descriptor).c_str());
   const auto arm = fsla::plan::produce_arm(call.descriptor);
-  std::printf("arm: residues=%d decode=%d\n", arm.residues, arm.decode);
+  std::printf("arm: residues=%d decode=%d stamp=%d\n", arm.residues, arm.decode, arm.stamp);
 }
 
 //: A COMMA LIST of numbers
