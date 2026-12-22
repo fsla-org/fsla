@@ -137,7 +137,13 @@ The write stages and the values' stages are two rings, as deep as shared memory 
 pairs ahead. A block of ones follows each values stage, where the value step reads its mass columns; the ones are written
 once, at entry. At a stored width that fills half a slice the mass columns lie in the last slice's own token lines, where
 the copy lands zeros, and the scale warps write their ones there once the stage is full. The barriers are a fixed tile of the arm. The rings share one run-time tile, since the widths
-and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory. The launch function decides from the call:
+and G are run time, and the zeroed block closes it: a step states its second K half as a distance forward of its first. No read coefficient is held in shared memory.
+
+A read token's prepared product is an exception to [where an operand waits](../../../rules/kernels/pipelines.md#where-an-operand-waits):
+each scale thread loads its own from global memory into a register, a term a tile pair, ahead of the commits of the scores it
+multiplies, which hide the load. Staging a read block's in shared memory is no faster on any timed cell and slower on one.
+
+The launch function decides from the call:
 
 1. The terms in hand: all G where their read slices fit tensor memory. Otherwise the terms are taken in groups, and a
    group's slices that do not fit pass through the swap slots. A further group costs the write tile's copies and one
@@ -270,6 +276,10 @@ Blake (2026-12-19), on the registers a thread of each warpgroup: "ok"; then, on 
 plus 32 since the compiled arms spilled below it, the reductions spaced only where the later block brings no further
 slice, the scale warps not joining the last drain since four drain warps reach what twelve do, and the term's read
 factor loaded a term a tile pair: "our 4 decisions look ok".
+
+Blake (2026-12-21), on where an operand from global memory waits: "you should be pipelining in smem unless you are going to reuse
+the operand for a lot of compuation, e.g. directly in registers or moving it into tmem for many steps, so the relative latency is
+low"; on the read factors left loading straight from global memory as an exception to it, once both forms were timed on one card: "ok".
 
 Blake (2026-12-17), on the drain a lane quarter at a time: "sure as long as we hide latency".
 
