@@ -102,6 +102,14 @@ class _Whitelist:
     state_plane = None
     fsla_decode_forward = None
 
+    # THE FORWARD COMPARISON'S PATHS AND RULES (`tests/oracle/forward.py`): `tests/oracle/BUILD.bazel`'s `comparison`
+    # names each by `module:name` text in its `paths` and `relations`, which fsla-devtools' comparison batch imports.
+    fp64_producer_fp64_recurrence = None
+    gpu_producer_fp64_recurrence = None
+    gpu_op = None
+    gpu_op_chained = None
+    PREFILL_RULES = None
+
 
 _ = _Whitelist()
 _referenced = (
@@ -138,4 +146,9 @@ _referenced = (
     _.build_sdist,
     _.build_editable,
     _.dont_write_bytecode,
+    _.fp64_producer_fp64_recurrence,
+    _.gpu_producer_fp64_recurrence,
+    _.gpu_op,
+    _.gpu_op_chained,
+    _.PREFILL_RULES,
 )
