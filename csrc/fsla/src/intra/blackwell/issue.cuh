@@ -189,6 +189,7 @@ struct Issue {
     const bool alone = fit.in_hand == 1;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
     const unsigned ring = static_cast<unsigned>(S::write(fit, 0)) / S::kLineBytes;
+
     Rows level[Depth];
     static_for<Depth>([&](auto index) {
       constexpr int l = decltype(index)::value;
@@ -199,6 +200,7 @@ struct Issue {
                 0,
                 static_cast<unsigned>(fit.depth * fit.pair_stages),
                 static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes};
+
     unsigned group = 0;
     Ring values{};
     Visit before{};

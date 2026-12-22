@@ -99,6 +99,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
   using S = Storage<Bt, Channels, Widest, Depth>;
   using Tiles = typename S::Tiles;
+
   Arguments call = args;
   call.fit = S::kLayout.fit(args.widths, args.levels, args.read_terms, {S::kRingBytes});
   //: a write stage holds a pair of levels with one term in hand, and all the levels with several
@@ -119,6 +120,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   call.swapped = {stay / call.fit.term_slices, 0, stay % call.fit.term_slices};
   while (call.swapped.step >= static_cast<int>(call.level[call.swapped.level].steps))
     call.swapped.step -= static_cast<int>(call.level[call.swapped.level++].steps);
+
   constexpr auto kernel = intra_kernel<arch::kArch, Channels, Depth, Widest, Window, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Tiles::kBytes));
@@ -126,6 +128,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   cudaLaunchAttribute attribute{};
   attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
   attribute.val.programmaticStreamSerializationAllowed = dependent;
+
   cudaLaunchConfig_t config{};
   //: a CTA a pair of read blocks of a window, of a write head, of a batch
   config.gridDim = dim3(Window / (2 * Layout::kReadBlock) * (1 + (args.tokens - 1) / Window),
