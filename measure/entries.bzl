@@ -14,6 +14,8 @@ SUBJECTS = {
     "prefill_stateful": ("carry", False, False),
     "carry": ("carry", False, False),
     "carry_op": ("carry", False, False),
+    "carry_fold": ("carry", False, False),
+    "carry_fold_op": ("carry", False, False),
     "carry_plan": ("carry", False, False),
     "intra": ("carry", False, False),
     "produce": ("layer", False, False),
@@ -26,25 +28,6 @@ SUBJECTS = {
     "layer_decode_populated": ("layer", True, False),
     "layer_prefill_continued": ("layer", False, True),
 }
-
-#: Carry, its planner and the full call share inputs. Include the central registry's long
-#: single-head probes at larger depths alongside the short calls and the main comparison.
-CARRY_TIMING_CELLS = [
-    "carry-alt-k4-256x256-T65536-s6276",
-    "carry-alt-k2-16x16x16x16-T2048-carried-s41239",
-    "carry-alt-k4-256x256-T65536-q4-s53743",
-    "carry-dense-256x256-T65536-s36208",
-    "carry-alt-k4-16x16-T1024-s59245",
-    "carry-alt-k4-16x16x16-T256-s18771",
-    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
-    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
-] + sorted([
-    name
-    for name, cell in CELLS.items()
-    if cell["kind"] == "carry" and cell["tier"] == "probe" and cell["tokens"] == 65536 and
-       cell["dv"] == 64 and cell["H"] == 1 and cell["group"] == 1 and
-       len(cell["routing"]["topology"]) in (3, 4)
-])
 
 #: THE DIFF SURFACES (`tests/oracle/sides.py`): the side executor, the cells it runs on (a cell kind and, where it has
 #: one, a tier), and whether it runs on the device. The oracle runs `naive_fsla` forward AND backward in fp64, and

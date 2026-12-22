@@ -24,8 +24,10 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     fold, f_order = _traversal(record, 8, depth)
     read, r_order = _traversal(record, 24, depth)
     assert math.prod(box) == min(math.prod(widths), 1024 if dv <= 32 else 512)
-    for w, b, f, r in zip(widths, box, fold, read, strict=True):
-        assert min(b, f, r) > 0 and w % b == 0 and b % f == 0 and b % r == 0
+    cluster, read_box = (struct.unpack_from("<4H", record, at)[:depth] for at in (204, 212))
+    assert math.prod(read_box) == math.prod(box)
+    for w, c, b, s, f, r in zip(widths, cluster, box, read_box, fold, read, strict=True):
+        assert min(c, b, s, f, r) > 0 and w % c == 0 and c % b == 0 and c % s == 0 and b % f == 0 and s % r == 0
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
     first, second, read_units, batch, remaining = struct.unpack_from("<5i", record, 40)
@@ -47,4 +49,4 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
                 reduced = reduced[:, 0::2] | reduced[:, 1::2]
             assert torch.equal(output[start:start + reduced.numel()], reduced.flatten()), (row, level)
         offset += widths[level]
-    return box, fold, read, f_order, r_order
+    return box, fold, read, f_order, r_order, read_box
