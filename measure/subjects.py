@@ -309,6 +309,22 @@ def produce(fx) -> Launch:
     return Launch(call=run)
 
 
+def produce_decode(fx) -> Launch:
+    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.produce_decode`, the
+    launch in its descriptor's decode mode): the projection, every level's solve and format and the raw values, no mask
+    and no density."""
+    from fsla.ops.produce import produce_decode as decode
+
+    layer = fx["layer"]
+    token = fx["x"][:, :1].contiguous()
+
+    def run():
+        with torch.no_grad():
+            return decode(token, layer.routing, layer._weights(token))
+
+    return Launch(call=run)
+
+
 def layer_op(fx) -> Launch:
     """THE OP ALONE on the layer's own bundle (the producer run once, untimed): `fsla.prefill`, stateless --
     the carry, the intra, the glue and the readout. Beside `layer_prefill` it splits the
@@ -467,6 +483,8 @@ SUBJECTS = {
     "intra": _subject("intra", intra, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's one launch: the projection, the solves, the format, the masks and the values
     "produce": _subject("produce", produce, level="kernel", stamp="csrc_build_stamp"),
+    #: the producer's decode call on the cell's first token a sequence
+    "produce_decode": _subject("produce_decode", produce_decode, level="kernel", stamp="csrc_build_stamp"),
     #: the layer's stateless prefill, one segment: the producer and the op, the output projection outside it as it is
     #: outside attention's
     "layer_prefill": _subject("layer_prefill", layer_prefill, level="layer", stamp="csrc_build_stamp"),

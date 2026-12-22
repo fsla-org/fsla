@@ -50,7 +50,8 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
     assert {"produce", "layer_decode", "layer_decode_populated"} <= names <= {
-        "produce", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_prefill_stateful", "layer_op"}
+        "produce", "produce_decode", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_prefill_stateful",
+        "layer_op"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
     assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 

@@ -178,12 +178,13 @@ at least one. No CTA waits on another, and none joins another.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Projection | BF16, FP32 sums | 16 sequences | An octet | 16 of hidden | Hidden states in registers | Weights in registers | Registers |
 
-**Hand-offs.** Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free.
+**Hand-offs.** Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each is a named
+barrier of the CTA, so a waiting warp is parked and issues nothing.
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
 
-**Shared memory.** The controls are a fixed tile. The rows' sums are one run-time tile: a ring of row slots, as many
-as fit and at least two, a slot's bytes set by its row's octets and slices.
+**Shared memory.** The rows' sums are one run-time tile: a ring of row slots, as many as fit and at least two, a
+slot's bytes set by its row's octets and slices.
 
 **Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps.
 Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves.

@@ -216,6 +216,23 @@ kernel_inspect(
     package = package_name(),
 )
 
+#: The decode call's time and counters, on the iteration cells' first token.
+kernel_time(
+    name = "time_decode",
+    visibility = ["//:__subpackages__"],
+    arm = "produce_decode",
+    cells = PRODUCE_TIMING_CELLS,
+    requires = [":check.passed"],
+)
+
+kernel_inspect(
+    name = "inspect_decode",
+    visibility = ["//:__subpackages__"],
+    arm = "produce_decode",
+    cells = PRODUCE_TIMING_CELLS[:1] + PRODUCE_TIMING_CELLS[3:4],
+    package = package_name(),
+)
+
 kernel_sanitize(
     name = "sanitize",
     tests = [

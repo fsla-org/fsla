@@ -160,7 +160,8 @@ What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form
 `produce.cu` turns the head into UNITS, a row each and the values two octets at a time, and cuts them into tiles
 (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's SLICES are the fewest powers of two that give it 16 chains
 (`decode_slices`, eight at most), and a slice's span is its 32s of the hidden width. The ring is as many slots of the
-call's widest unit as fit the sums tile, eight at most.
+call's widest unit as fit the sums tile, seven at most: a slot's two hand-offs are two of the CTA's sixteen named
+barriers.
 
 ### The register tensor step
 
@@ -187,8 +188,10 @@ bytes without a conflict.
 
 ### A solver warp's order
 
-It waits for the unit's sums as a whole warp, joins its sequence's slices an octet a lane (a row's gain octets into a
-second set of eight registers), and releases the slot before it solves. Every bias is asked for before any is used. A
+It is parked on the slot's named barrier until the unit's sums land (a polled barrier's sixteen warps took most of
+the SM's issues and its load port from the projectors), joins its sequence's slices an octet a lane (a row's gain
+octets into a second set of eight registers), and releases the slot before it solves. A warp whose sequence the call
+does not have releases the slot and takes nothing. Every bias is asked for before any is used. A
 row's totals (its largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers
 its lanes of logits and the lanes that store its scales; a logit past the width is absent from every total and its digit
 is zero. A lane stores eight digits into the token's line, every lane zeros into the tile's other 63 lines, and lane

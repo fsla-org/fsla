@@ -8,6 +8,8 @@
 
 #include <cstdint>
 
+#include "common/atoms/address.cuh"
+#include "common/smem_layout.cuh"
 #include "produce/blackwell/launch.cuh"
 
 namespace fsla::produce::blackwell {
@@ -32,8 +34,8 @@ struct DecodeForm {
   //: FIXED by two octets of values a unit, and by a unit a row or a run of value octets.
   static constexpr int kValueOctets = 2, kValueColumns = kValueOctets * kOctet;
   static constexpr int kMaxUnits = Layout::kMaxRows + Layout::kTileColumns / kValueColumns;
-  //: FIXED by the barriers the controls tile declares for the ring, and by the solve codes, a unit of values none.
-  static constexpr int kMinRing = 2, kMaxRing = 8;
+  //: FIXED by the sixteen named barriers, two a slot beside the CTA's own, and by the solve codes, a unit of values none.
+  static constexpr int kMinRing = 2, kMaxRing = 7;
   static constexpr std::uint8_t kValues = 3;
   //: FIXED by a routing tile's 64 tokens of 16-byte lines, sixteen digits a block.
   static constexpr int kTileTokens = 64, kBlockDigits = 16, kLineBytes = 16;
@@ -101,5 +103,30 @@ struct ArgumentsOf<1> {
 template <int Residues, int Decode>
 cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned blocks,
                        cudaStream_t stream);
+
+//: A slot's two hand-offs, named barriers of the whole CTA: its sums ready for the solvers, and released by them.
+struct DecodeEdge {
+  __host__ __device__ static constexpr int ready(int slot) { return 1 + 2 * slot; }
+
+  __host__ __device__ static constexpr int released(int slot) { return 2 + 2 * slot; }
+};
+
+struct DecodeSums;
+
+template <class Bt>
+struct DecodeStorage {
+  using Tiles = SmemLayout<Bt, 1, Rest<DecodeSums, std::uint8_t>>;
+
+  static constexpr int kSumsBytes = static_cast<int>(Tiles::template kCount<DecodeSums>);
+  static_assert(Tiles::kOwnBytes + Tiles::kBytes == Tiles::kBudget);
+  static_assert(kSumsBytes
+                >= DecodeForm::kMinRing * DecodeForm::kMaxOctets * DecodeForm::kBlockBytes);
+
+  // RUN-TIME TILE DecodeSums: TENANTS each ring slot's blocks of a row's partial sums, a block a slice and octet;
+  // DECIDED BY the call's widest unit and its slices; NOT COMPILE TIME BECAUSE the widths, the read terms and the gains are the call's.
+  __device__ static ops::SmemAddr slot(const DecodeArguments& args, int at) {
+    return ops::smem_addr(Tiles::template get<DecodeSums>() + at * args.slot_bytes);
+  }
+};
 
 }  // namespace fsla::produce::blackwell

@@ -18,7 +18,6 @@
 #include "common/atoms/warp.cuh"
 #include "common/select.cuh"
 #include "produce/blackwell/decode.cuh"
-#include "produce/blackwell/decode_storage.cuh"
 #include "produce/blackwell/solve.cuh"
 
 namespace fsla::produce::blackwell {
@@ -361,18 +360,21 @@ struct DecodeSolve {
     });
   }
 
-  //: A solver warp's unit for its sequence: the sums taken out of the slot, which is then released, and the solve.
+  //: A solver warp's unit for its sequence: the sums taken out of the slot, which is then released, and the solve. A
+  //: warp whose sequence the call does not have releases the slot and takes nothing.
   __device__ __forceinline__ static void run(const DecodeArguments& args, const DecodeUnit& unit,
                                              const DecodePlace& place, ops::SmemAddr slot,
-                                             Exchange& edge, int member, int lane) {
+                                             int released, int member, int lane) {
     const int sequence = place.sequence + member;
     //: What the warp branches on is voted, so the branch is the whole warp's.
-    const bool held = ops::lane_any(sequence < args.batch);
+    if (!ops::lane_any(sequence < args.batch)) {
+      ops::rendezvous_arrive(released, F::kThreads);
+      return;
+    }
     float sums[F::kOctet], gains[F::kOctet];
-    join(unit, slot, lane, member, held && lane < unit.logits, sums);
-    join(unit, slot, unit.logits + lane, member, held && unit.logits + lane < unit.octets, gains);
-    ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
-    if (!held) return;
+    join(unit, slot, lane, member, lane < unit.logits, sums);
+    join(unit, slot, unit.logits + lane, member, unit.logits + lane < unit.octets, gains);
+    ops::rendezvous_arrive(released, F::kThreads);
     if (ops::lane_any(unit.kind == F::kValues)) {
       values(args, unit, place, sequence, lane, sums);
     } else {
@@ -391,40 +393,30 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   const int warp = ops::warp_uniform(thread / F::kLanes);
   const int lane = thread % F::kLanes;
   const DecodePlace place = DecodePlace::of(args, block);
-  auto& edges = *S::Tiles::template get<DecodeControls>();
-  if (thread < F::kMaxRing) {
-    ops::mbar_init(ops::smem_addr(&edges.slot[thread].ready), F::kProjectors);
-    ops::mbar_init(ops::smem_addr(&edges.slot[thread].released), F::kSequences);
-  }
-  ops::rendezvous();
-
+  //: A slot's hand-offs are named barriers: a waiting warp is parked, and issues nothing until its unit's sums land.
   int at = 0;
-  unsigned turn = 0;
+  bool reused = false;
   if (warp >= F::kProjectors) {
     ops::registers_down<F::kSolverRegisters>();
 #pragma unroll 1
     for (int i = 0; i < place.units; ++i) {
-      auto& edge = edges.slot[at];
-      ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), turn & 1u);
-      DecodeSolve<Bt>::run(args, args.unit[place.first + i], place, S::slot(args, at), edge,
-                           warp - F::kProjectors, lane);
+      ops::rendezvous_group(DecodeEdge::ready(at), F::kThreads);
+      DecodeSolve<Bt>::run(args, args.unit[place.first + i], place, S::slot(args, at),
+                           DecodeEdge::released(at), warp - F::kProjectors, lane);
       at = at + 1 == args.ring ? 0 : at + 1;
-      turn += at == 0;
     }
   } else {
     ops::registers_up<F::kProjectorRegisters>();
 #pragma unroll 1
     for (int i = 0; i < place.units; ++i) {
-      auto& edge = edges.slot[at];
       //: A slot's next row waits for the solvers of the row before it there.
-      if (turn != 0) ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (turn - 1) & 1u);
+      if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kThreads);
       DecodeProject<Bt>::run(args, args.unit[place.first + i], place, S::slot(args, at), warp,
                              lane);
       ops::publish_fence();
-      ops::warp_sync();
-      ops::mbar_arrive_if(ops::smem_addr(&edge.ready), lane == 0);
+      ops::rendezvous_arrive(DecodeEdge::ready(at), F::kThreads);
       at = at + 1 == args.ring ? 0 : at + 1;
-      turn += at == 0;
+      reused = reused || at == 0;
     }
   }
 }
