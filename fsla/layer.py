@@ -422,14 +422,15 @@ class FSLA(nn.Module):
 
     def _segment_context(self, x: torch.Tensor) -> SegmentContext:
         """What a handle is told of this call: the levels' digits, each side's maskable levels (a read level any read term of
-        which can make zeros), the batch, the heads per sequence and terms per head, the value width and the device."""
+        which can make zeros), the batch, the heads per sequence and terms per head, the value width, the device and the
+        length."""
         topology = self.routing.topology
         masked = tuple(sum(1 << level for level in range(topology.D) if topology.can_zero(side, level))
                        for side in ("read", "write"))
         #: the ALIGNED widths: a step's bytes are its data's (docs/specs/state/format.md#two-topologies)
         return SegmentContext(widths=tuple(self.routing.topology.padded_widths), masked=masked, batch=x.shape[0],
                               write_heads=self.num_heads, read_terms=self.read_terms, value_width=self.op_d_v,
-                              device=x.device)
+                              device=x.device, length=x.shape[1])
 
     def _segment_plan(self, x: torch.Tensor) -> SegmentPlan:
         """The plan of this call: one op call with no segments, or where a handle returns no policy; else the plan under the
