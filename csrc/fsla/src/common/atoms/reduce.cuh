@@ -113,5 +113,13 @@ __device__ __forceinline__ void fan_in_add(float* p, float x) {
   asm volatile("red.global.add.f32 [%0], %1;" ::"l"(p), "f"(x) : "memory");
 }
 
+__device__ __forceinline__ void fan_in_count_if(std::uint64_t* p, std::uint64_t x, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n@p red.global.add.u64 [%0], %1;\n}\n" ::"l"(
+          __cvta_generic_to_global(p)),
+      "l"(x), "r"(static_cast<int>(live))
+      : "memory");
+}
+
 }  // namespace ops
 }  // namespace fsla

@@ -17,7 +17,9 @@ side and H_w for the write side.
 <a id="tile-major"></a>THE ROWS ARE TILE-MAJOR: a level-side's `data` is u8 `[B, P, ceil(T / 64), ceil(width / 16), 64, 16]`, `width` the level's ALIGNED
 width ([two topologies](../state/format.md#two-topologies): the bundle's `aligned_topology`, its `topology` the logical) -- a (sequence,
 plane)'s 64-token tiles one after another, each tile its 16-digit blocks, each block its 64 tokens' 16 bytes, a token a line.
-A stream's last tile is whole, its tokens past `T` zero rows; a row's digits past the level's logical width are zero. THE
+A stream's last tile is whole, its tokens past `T` zero rows; a row's digits past the level's logical width are zero.
+<a id="decode-tile"></a>A [decode call](../kernels/producer.md#decode-mode)'s bundle is the exception: its one token's line of
+each block is written, and the tile's other 63 lines are not, whatever they hold. THE
 <a id="scales-layout"></a>SCALES ARE PLANE-MAJOR, fp32 `[B, P, T]`. A token-major view (`RouteFactors.rows(level, side)`) is a copy for the references.
 <a id="layout-follows-consumers"></a>The order of a plane's bytes follows its consumers' access: the values stay token-major.
 
@@ -34,3 +36,6 @@ Blake (2026-12-15): "ok lets use read_terms".
 
 Blake (2026-11-28), on a level's public form: the layout follows the consumers' access ("The layout should follow the
 optimal access patterns", 2026-11-13); the scales' layout is a free axis, the fastest where no consumer is slower.
+
+Blake (2026-12-21), on a decode call leaving its routing tile's other 63 lines unwritten, where writing their zeros was
+1.4 of the launch's 9.2 microseconds: "2 a is fine".

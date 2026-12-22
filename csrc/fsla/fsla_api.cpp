@@ -16,6 +16,7 @@
 
 #include "carry/api.cuh"
 #include "carry_plan/api.cuh"
+#include "produce/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
 #include "common/select.cuh"
@@ -52,8 +53,15 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "carry_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, int[] widths, "
       "int read_terms, int writers, int tokens, int channels, int[] descriptor) -> ()");
 
+  m.def(
+      "produce(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
+      "Tensor[] digits, Tensor[] scales, Tensor[] masks, Tensor(a!) values, Tensor(b!) density, "
+      "Tensor(c!) counts, Tensor[] lo, Tensor(d!)? gains, int[] widths, int[] codes, "
+      "int[] gain_slots, int[] descriptor, str profile) -> ()");
+
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
+  m.def("fsla_produce_arms() -> int[][]");
   m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_intra_arms() -> int[][]");
   m.def(
@@ -79,6 +87,8 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));
+  m.impl("produce", TORCH_BOX(&fsla::produce::run));
+  m.impl("fsla_produce_arms", TORCH_BOX(&fsla::produce::arms));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_intra_arms", TORCH_BOX(&fsla::intra::arms));
   m.impl("intra", TORCH_BOX(&fsla::intra::run));

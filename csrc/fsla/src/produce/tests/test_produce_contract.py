@@ -1,10 +1,12 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE PRODUCER'S CONTRACT AT ITS CALL FACTS (docs/specs/kernels/producer.md), on a card: a context no descriptor allows is
-refused by name, a ValueError before the launch. The launch against the fp64 composition is its oracle
-(`csrc/fsla/src/produce/tests/oracle_pair.py`).
+refused by name, a ValueError before the launch; a call of one CTA writes rows, masks and a density that agree with one
+another; a CTA's run of several pairs of token blocks writes each pair as a call of that pair alone does; and a head
+block's slice of the weights runs as those heads of the whole call do. The launch
+against the fp64 composition is its oracle (`csrc/fsla/src/produce/tests/oracle_pair.py`).
 
-Symbols: ``H_w`` write heads, ``d_v`` value channels."""
+Symbols: ``G`` read terms, ``H_w`` write heads, ``d_v`` value channels."""
 from __future__ import annotations
 
 import dataclasses
@@ -34,3 +36,263 @@ def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_
     weights = dataclasses.replace(weights, v_W=weights.v_W[:v_rows])
     with torch.no_grad(), pytest.raises(ValueError, match=words):
         launch(x, routing, weights)
+
+
+@pytest.mark.parametrize("tokens", [40, 200])
+def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_those_rows(tokens):
+    """One write head of one sequence is one CTA, of one token block (40 tokens) or two (200). Every row's largest digit
+    is 255; a level that can make zeros has its mask, a bit set exactly where the row's digit is not zero, a tied term's
+    the write side's own tensor; the density is that of the masks. The routing takes an entmax 1.5, a sparsemax and a
+    softmax solve, a tied level, widths that are no multiple of 16, and a gain a term."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.masks import density_of_masks
+    from fsla.routing.types import entmax, softmax, tied
+
+    routing = fsla.Routing(topology=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=(fsla.RoutingTerm((softmax(), entmax(2))), fsla.RoutingTerm((tied(), entmax(1.5)))),
+                           bias=True)
+    torch.manual_seed(11)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=1, d_v=32).cuda().eval()
+    x = torch.randn(1, tokens, 64, device="cuda").bfloat16()
+    with torch.no_grad():
+        made = launch(x, routing, layer._weights(x))
+    routes, masks, terms = made.routes, made.masks, len(routing.read)
+    assert made.values.shape == (1, tokens, 1, 32) and bool(torch.isfinite(made.values.float()).all())
+    for row in range(terms + 1):
+        side = "write" if row == terms else "read"
+        for level in range(2):
+            rows = routes.rows(level, side)
+            rows = rows[:, :, row:row + 1] if side == "read" else rows
+            assert bool((rows.amax(dim=-1) == 255).all()), (row, level)
+            if masks.entry(row, level) is not None:
+                assert torch.equal(masks.live(routes, row, level), rows != 0), (row, level)
+    assert masks.entry(terms, 0) is not None and masks.entry(terms, 1) is None
+    assert masks.entry(1, 0) is masks.entry(terms, 0)
+    assert torch.equal(made.density, density_of_masks(routes, masks))
+
+
+def test_a_run_of_several_pairs_writes_each_pair_as_a_call_of_that_pair_alone():
+    """A token's rows, scales, values and mask bits are a function of its own hidden state, so a pair of token blocks is
+    written bit for bit as a call of that pair alone writes it, wherever the pair sits in its CTA's run. Two sequences of
+    sixteen heads over 2,900 tokens are 32 CTAs a run, each a run of three pairs on a card of more than 128 SMs, the
+    sequence's last pair one live block of 84 tokens."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax, tied
+
+    tokens, pair = 2900, 256
+    routing = fsla.Routing(topology=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=(fsla.RoutingTerm((softmax(), entmax(2))), fsla.RoutingTerm((tied(), entmax(1.5)))),
+                           bias=True)
+    torch.manual_seed(13)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=16, d_v=32).cuda().eval()
+    x = torch.randn(2, tokens, 64, device="cuda").bfloat16()
+    with torch.no_grad():
+        weights = layer._weights(x)
+        whole = launch(x, routing, weights)
+        for first in (0, pair, 2 * pair, 5 * pair, 11 * pair):
+            last = min(first + pair, tokens)
+            alone = launch(x[:, first:last].contiguous(), routing, weights)
+            assert torch.equal(whole.values[:, first:last], alone.values), first
+            for side in ("read", "write"):
+                for level in range(2):
+                    assert torch.equal(whole.routes.rows(level, side)[:, first:last], alone.routes.rows(level, side)), \
+                        (first, side, level)
+                for mine, its in zip(whole.routes.scales(side), alone.routes.scales(side), strict=True):
+                    assert torch.equal(mine[..., first:last], its), (first, side)
+            for row in range(len(routing.read) + 1):
+                for level in range(2):
+                    if whole.masks.entry(row, level) is not None:
+                        assert torch.equal(whole.masks.live(whole.routes, row, level)[:, first:last],
+                                           alone.masks.live(alone.routes, row, level)), (first, row, level)
+
+
+_ALT, _DENSE = "alt", "dense"
+#: (batch, write heads, read terms, widths, routing, tokens, hidden): the centre of the measurement sweep and one
+#: shape an axis value
+_SWEEP = [
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 1024),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 4096),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 65536, 8192),
+    (1, 4, 4, (256, 256), _ALT, 65536, 2048),
+    (1, 4, 4, (32, 64, 32), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _DENSE, 65536, 2048),
+    (1, 4, 4, (32, 32, 32, 32), _ALT, 65536, 2048),
+    (1, 4, 4, (32, 32, 32, 32), _DENSE, 65536, 2048),
+    (1, 4, 1, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 2, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 8, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 16, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (4, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (16, 4, 4, (16, 16, 16, 16), _ALT, 65536, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 4096, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 8192, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 16384, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 32768, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 131072, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 262144, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 524288, 2048),
+    (1, 4, 4, (16, 16, 16, 16), _ALT, 1048576, 2048),
+]
+
+
+@pytest.mark.parametrize(("batch", "heads", "terms", "widths", "kind", "tokens", "hidden"), _SWEEP)
+def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms, widths, kind, tokens, hidden):
+    """The launch runs on each shape the measurement sweep times, and its first and last tokens' rows are unit-max."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    depth = len(widths)
+    write = tuple(softmax() if kind == _DENSE or level % 2 else entmax(1.5) for level in range(depth))
+    read = tuple(softmax() if kind == _DENSE or level % 2 == 0 else entmax(1.5) for level in range(depth))
+    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm(write),
+                           read=tuple(fsla.RoutingTerm(read) for _ in range(terms)))
+    torch.manual_seed(17)
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=64).cuda().bfloat16().eval()
+    x = torch.randn(batch, tokens, hidden, device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        made = launch(x, routing, layer._weights(x))
+        torch.cuda.synchronize()
+    for block in (*made.routes.write, *made.routes.read):
+        rows = block.data.reshape(batch, -1, block.data.shape[2], block.data.shape[3], 64, 16)
+        first, last = rows[:, :, 0, :, 0, :], rows[:, :, (tokens - 1) // 64, :, (tokens - 1) % 64, :]
+        assert bool((first.amax(dim=(-1, -2)) == 255).all()) and bool((last.amax(dim=(-1, -2)) == 255).all())
+
+
+def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_call():
+    """A segmented prefill hands the producer a head block's rows of each weight (`FSLA._block_weights`). A write head's
+    rows are a function of its own weights, so heads 1 and 2 of three write every plane bit for bit as the call of
+    their slice does; the slice's biases start off a 16-byte boundary (five gains and 155 routing columns a head)."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    first, last = 1, 3
+    routing = fsla.Routing(topology=(11, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+                           read=tuple(fsla.RoutingTerm((softmax(), entmax(1.5))) for _ in range(4)), bias=True)
+    torch.manual_seed(23)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=3, d_v=32).cuda().eval()
+    with torch.no_grad():
+        layer.route_bias.normal_(std=0.5)
+        layer.gain_bias.normal_(std=0.5)
+        x = torch.randn(1, 300, 64, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        block = dataclasses.replace(weights, route_W=weights.route_W[first:last], v_W=weights.v_W[first * 32 : last * 32],
+                                    route_bias=weights.route_bias[first:last], gain_bias=weights.gain_bias[first:last])
+        assert block.gain_bias.data_ptr() % 16 != 0 or block.route_bias.data_ptr() % 16 != 0
+        whole, part = launch(x, routing, weights), launch(x, routing, block)
+    terms = len(routing.read)
+    assert torch.equal(whole.values[:, :, first:last], part.values)
+    for level in range(2):
+        assert torch.equal(whole.routes.rows(level, "write")[:, :, first:last], part.routes.rows(level, "write"))
+        assert torch.equal(whole.routes.rows(level, "read")[:, :, first * terms : last * terms],
+                           part.routes.rows(level, "read"))
+    for mine, its in zip(whole.routes.scales("write"), part.routes.scales("write"), strict=True):
+        assert torch.equal(mine[:, first:last], its)
+    for mine, its in zip(whole.routes.scales("read"), part.routes.scales("read"), strict=True):
+        assert torch.equal(mine[:, first * terms : last * terms], its)
+
+
+def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
+    """A layer of the declared routing with drawn biases, and its routing."""
+    import fsla
+
+    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm(write),
+                           read=tuple(fsla.RoutingTerm(term) for term in read), bias=True)
+    torch.manual_seed(seed)
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=d_v).cuda().eval()
+    with torch.no_grad():
+        layer.route_bias.normal_(std=0.5)
+        layer.gain_bias.normal_(std=0.5)
+    return layer, routing
+
+
+def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
+    """A decode call (docs/specs/kernels/producer.md#decode-mode) is the decode form's
+    (docs/specs/kernels/producer/blackwell.md#the-decode-form): its rows are the one-token prefill call's within a digit,
+    its scales and values within their roundings, and it makes no mask and no density. Widths that are no multiple of
+    8, every solve, tied levels and a hidden width that is no multiple of 64."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = _decode_layer(
+        (12, 100, 20), (entmax(1.5), softmax(), entmax(2.0)),
+        ((tied(), entmax(1.5), softmax()), (softmax(), tied(), entmax(1.5))), hidden=72, heads=3, d_v=16, seed=31)
+    with torch.no_grad():
+        x = torch.randn(5, 1, 72, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        made, token = launch(x, routing, weights, decode=True), launch(x, routing, weights)
+    assert made.masks is None and made.density is None
+    for level in range(3):
+        for side in ("write", "read"):
+            mine, its = made.routes.rows(level, side).int(), token.routes.rows(level, side).int()
+            assert int((mine - its).abs().max()) <= 1 and bool((mine.amax(dim=-1) == 255).all())
+    for side in ("write", "read"):
+        for mine, its in zip(made.routes.scales(side), token.routes.scales(side), strict=True):
+            assert bool(((mine - its).abs() <= 1e-4 * its.abs()).all())
+    mine, its = made.values.float(), token.values.float()
+    assert bool(((mine - its).abs() <= its.abs() / 64 + 1e-3).all())
+
+
+@pytest.mark.parametrize("width", [256, 12])
+def test_a_decode_call_of_many_sequences_writes_each_as_the_call_of_that_sequence_alone(width):
+    """A CTA holds up to 16 sequences, a row of the tensor step each, and a sequence's sums do not depend on its row:
+    19 sequences, two groups, each bit for bit its own call. A 256-wide row tied by 16 read terms with their gains is the
+    widest unit, 35 octets; a 12-wide one stores 17 scales from three lanes where its logits fill two."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    layer, routing = _decode_layer((width,), (entmax(1.5),), tuple((tied(),) for _ in range(16)),
+                                   hidden=40, heads=2, d_v=8, seed=37)
+    with torch.no_grad():
+        x = torch.randn(19, 1, 40, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        whole = launch(x, routing, weights, decode=True)
+        for sequence in (0, 7, 15, 16, 18):
+            alone = launch(x[sequence : sequence + 1].contiguous(), routing, weights, decode=True)
+            assert torch.equal(whole.values[sequence : sequence + 1], alone.values)
+            for side in ("write", "read"):
+                assert torch.equal(whole.routes.rows(0, side)[sequence : sequence + 1], alone.routes.rows(0, side))
+                assert torch.equal(whole.routes.scales(side)[0][sequence : sequence + 1], alone.routes.scales(side)[0])
+    write, read = whole.routes.scales("write")[0], whole.routes.scales("read")[0]
+    assert bool(torch.isfinite(read).all()) and bool((read > 0).all()) and bool((write > 0).all())
+    tied_rows = whole.routes.rows(0, "write")[:, :, :, None].expand(19, 1, 2, 16, width)
+    assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), tied_rows)
+
+
+def test_a_decode_call_of_two_ctas_laps_its_ring_and_writes_unit_max_rows():
+    """One sequence and one write head of one 256-wide row and its values are two CTAs. The row with its tied term's
+    gain is 33 octets, three passes, and a hidden width of seven stages is two copies a pass where a copy holds five:
+    six copies through a ring of two, the last of each pass part full. Every row's largest digit is 255, the tied
+    term's digits are the write's, and each scale is finite and positive."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    layer, routing = _decode_layer((256,), (entmax(1.5),), ((tied(),),), hidden=448, heads=1, d_v=8, seed=43)
+    with torch.no_grad():
+        x = torch.randn(1, 1, 448, device="cuda").bfloat16()
+        made = launch(x, routing, layer._weights(x), decode=True)
+    write, read = made.routes.rows(0, "write"), made.routes.rows(0, "read")
+    assert bool((write.amax(dim=-1) == 255).all()) and torch.equal(read.view_as(write), write)
+    for side in ("write", "read"):
+        scale = made.routes.scales(side)[0]
+        assert bool(torch.isfinite(scale).all()) and bool((scale > 0).all())
+    assert bool(torch.isfinite(made.values.float()).all())
+
+
+def test_a_decode_call_of_another_length_is_refused_by_name():
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    layer, routing = _decode_layer((16, 16), (entmax(1.5), softmax()), ((softmax(), entmax(1.5)),),
+                                   hidden=64, heads=1, d_v=8, seed=41)
+    x = torch.randn(1, 2, 64, device="cuda").bfloat16()
+    with torch.no_grad(), pytest.raises(ValueError, match="a decode call of the producer is one token a sequence, got 2"):
+        launch(x, routing, layer._weights(x), decode=True)

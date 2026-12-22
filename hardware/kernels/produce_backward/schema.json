@@ -104,6 +104,13 @@
       "unit": "0 or 1",
       "read": "CALL",
       "doc": "1 when some read entry is tied to its write level, copied rather than solved"
+    },
+    {
+      "name": "mode",
+      "type": "int",
+      "unit": "the call's mode (0: prefill, 1: decode)",
+      "read": "CALL",
+      "doc": "the entry the caller took (fsla/ops/produce.py `produce_prefill`, `produce_decode`): a prefill call makes the masks and their density; a decode call is one token a sequence and makes neither (docs/specs/kernels/producer.md#decode-mode)"
     }
   ]
 }

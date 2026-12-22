@@ -10,7 +10,7 @@ primitive per consumer that computes the bundle from them, and the masks beside 
 It is the whole job -- the projection, every level's solve, the gains (folded into each term's first scale), the
 quantization into unit-max tile-major rows and the raw bf16 values -- because every step reads the same declaration, and
 it is one call so that one fused kernel stands behind it (docs/specs/interface/bundle.md): on CUDA with no gradient, the
-producer kernel's one launch (:func:`launch`, not built: it refuses by name). The torch composition is the reference --
+producer kernel's one launch (:func:`launch`). The torch composition is the reference --
 fp64, the host -- and, until the native backward has the kernel write the levels a gradient reads, the path a gradient
 takes. The bundles it returns are the ones the ops take; a caller with its own levels builds them with
 :meth:`RouteFactors.from_levels` (the same format utilities) and hands its bf16 values as they are.
@@ -30,8 +30,9 @@ import torch.nn.functional as F
 from einops import rearrange
 
 from fsla.engine.facts.operands import requires_backward
-from fsla.ops._ext import device_index, not_built
+from fsla.ops._ext import device_index, extension
 from fsla.ops.descriptor import Descriptor, call_facts, descriptor
+from fsla.routing import quant
 from fsla.routing.entmax.production import production_routing_levels
 from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks, aligned_words, density_of_masks, pack_tokens
@@ -101,7 +102,7 @@ def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) 
     kernel's one launch on CUDA with no gradient (:func:`launch`), the composition's otherwise."""
     layout = _admitted(x, routing, weights)
     if _fused(x, weights):
-        made = launch(x, routing, weights)
+        made = launch(x, routing, weights, decode=True)
         return made.routes, made.values
     routes, v, _read, _write, _support = _composition(x, routing, layout, weights)
     return routes, v
@@ -144,13 +145,14 @@ def _code(entry) -> int:
 
 @dataclass(frozen=True)
 class Produced:
-    """Every plane one launch writes: the bundle, the raw values, the masks and their density, and with ``lo`` the lo
-    plane a level-side and the gains ``[B, H_w, gain_columns, T]`` the backward reads (``None`` without)."""
+    """Every plane one launch writes: the bundle, the raw values, the masks and their density (``None`` of a decode
+    call, which makes neither), and with ``lo`` the lo plane a level-side and the gains ``[B, H_w, gain_columns, T]`` the
+    backward reads (``None`` without)."""
 
     routes: RouteFactors
     values: torch.Tensor
-    masks: Masks
-    density: torch.Tensor
+    masks: Masks | None
+    density: torch.Tensor | None
     lo: tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]] | None
     gain: torch.Tensor | None
 
@@ -158,15 +160,19 @@ class Produced:
 #: THE PRODUCER'S PROFILES, each a registry of ``hardware/kernels/``: the forward (no lo plane) and the backward profile
 #: (the training forward, which writes the lo plane and the gain a gradient reads)
 FORWARD, BACKWARD = "produce", "produce_backward"
+#: THE CALL'S MODE, a fact of its descriptor (docs/specs/kernels/producer.md#decode-mode): a prefill call, and a decode
+#: call, one token a sequence with no mask and no density
+PREFILL_MODE, DECODE_MODE = 0, 1
 
 
 def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: int, hidden: int, d_v: int, tokens: int,
-                        batch_terms: int, write: list[int], read: list[int]) -> dict[str, int]:
+                        batch_terms: int, write: list[int], read: list[int], mode: int = PREFILL_MODE,
+                        ) -> dict[str, int]:
     """THE PRODUCER'S CALL FACTS (the schema of ``hardware/kernels/produce``) from the call's run-time context: the levels,
     each level's LOGICAL width (1 to 256, any width; 0 beyond the depth), the read terms per write head, the write heads, the
-    hidden width, the value width, the tokens, the batch-heads and the solves the routing's codes use. A context no
-    descriptor of the producer allows is refused here, by name (the planner refuses the rest against the registry's
-    contract)."""
+    hidden width, the value width, the tokens, the batch-heads, the solves the routing's codes use and the call's mode. A
+    context no descriptor of the producer allows is refused here, by name (the planner refuses the rest against the
+    registry's contract)."""
     levels = len(widths)
     if not 1 <= levels <= _MAX_LEVELS:
         raise ValueError(f"the producer takes 1 to {_MAX_LEVELS} levels, got {levels}")
@@ -182,8 +188,11 @@ def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: i
     if tokens < 1 or write_heads < 1 or batch_terms < 1:
         raise ValueError(f"the producer takes a token, a write head and a batch-head or more, got tokens {tokens}, "
                          f"write heads {write_heads}, batch terms {batch_terms}")
+    if mode == DECODE_MODE and tokens != 1:
+        raise ValueError(f"a decode call of the producer is one token a sequence, got {tokens}")
     codes = [*write, *read]
-    facts = {"levels": levels, "read_terms": read_terms, "write_heads": write_heads, "hidden": hidden, "d_v": d_v,
+    facts = {"mode": mode, "levels": levels, "read_terms": read_terms, "write_heads": write_heads, "hidden": hidden,
+             "d_v": d_v,
              "tokens": tokens, "batch_terms": batch_terms, "solve_softmax": int(0 in codes),
              "solve_entmax_15": int(1 in codes),
              "solve_entmax_2": int(2 in codes), "copy_tied": int(_TIED in read)}
@@ -198,11 +207,14 @@ def _produce_descriptor(profile: str, device: int, call: tuple[tuple[str, int], 
 
 
 def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracle tier's until the backward reads it
-        x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False) -> Descriptor:
+        x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False,
+        decode: bool = False) -> Descriptor:
     """THE CALL'S DESCRIPTOR: the forward's (``produce``), or the backward profile's (``produce_backward``) with ``lo``, the
     training forward whose gradient is on, built from the call's run-time context (the logical level widths, ``G``, ``H_w``,
-    the hidden width, ``d_v``, the tokens, the batch-heads and the routing's solves) and refused, by name, when no
-    descriptor of that profile allows it. Memoized by the call and the device."""
+    the hidden width, ``d_v``, the tokens, the batch-heads, the routing's solves and the call's mode, ``decode`` a decode
+    call's) and refused, by name, when no descriptor of that profile allows it. Memoized by the call and the device."""
+    if lo and decode:
+        raise ValueError("a decode call of the producer writes no lo plane")
     layout = routing.layout()
     topology = layout.topology
     H_w, d_v = _geometry(x, weights)
@@ -210,19 +222,82 @@ def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracl
     read_terms = layout.read_terms
     write = [_code(a) for a in topology.write]
     read = [_code(entry) for term in layout.terms for entry in term]
-    facts = producer_call_facts(tuple(topology.widths), read_terms, H_w, hidden, d_v, T, B * H_w * read_terms, write, read)
+    facts = producer_call_facts(tuple(topology.widths), read_terms, H_w, hidden, d_v, T, B * H_w * read_terms, write, read,
+                                DECODE_MODE if decode else PREFILL_MODE)
     return _produce_descriptor(BACKWARD if lo else FORWARD, device_index(x.device), tuple(sorted(facts.items())))
 
 
 def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle tier's until the backward reads it
-    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False
+    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, decode: bool = False
 ) -> Produced:
     """THE FUSED PRODUCER, one launch: ``x [B, T, hidden]`` and the weights in, every plane the call's bundle is a view of
     out, the lo plane and the gain with ``lo`` (the training forward's variant). A routing the kernel does not solve, or a
-    shape outside its plan, is refused by name. Its kernel is not built: a call its descriptor admits is refused by name
-    (:class:`fsla.ops._ext.KernelNotBuilt`)."""
-    producer_descriptor(x, routing, weights, lo=lo)
-    not_built("produce")
+    shape outside its plan, is refused by name. The operands are handed as the kernel reads them: ``x`` and the weights in
+    bf16, the two biases in fp32, each contiguous; a level's write plane and then its read plane of
+    rows, scales and masks, a mask of no element where the level-side has none; the counts the density is made from, which
+    the launch zeroes (docs/specs/kernels/producer/blackwell.md). A DECODE CALL (``decode``) is one token a sequence and
+    makes the bundle and the values alone: its masks and its density are ``None``
+    (docs/specs/kernels/producer.md#decode-mode)."""
+    made = producer_descriptor(x, routing, weights, lo=lo, decode=decode)
+    layout = routing.layout()
+    topology = layout.topology
+    B, T, _ = x.shape
+    H_w, d_v = _geometry(x, weights)
+    G, D = layout.read_terms, topology.D
+    aligned, device = topology.padded_widths, x.device
+    codes = [_code(a) for a in topology.write] + [_code(entry) for term in layout.terms for entry in term]
+    zeros, words = mask_rows(topology), -(-T // 32)
+    tied = tuple(tuple(type(entry) is Tied for entry in term) for term in layout.terms)
+
+    def sides(make):
+        """A level's write plane and then its read plane, level by level."""
+        return [make(level, read) for level in range(D) for read in (False, True)]
+
+    def rows_of(dtype):
+        return sides(lambda level, read: torch.empty(
+            quant.tile_shape(B, H_w * (G if read else 1), T, aligned[level]), dtype=dtype, device=device))
+
+    def mask_of(level: int, read: bool) -> torch.Tensor:
+        """The level's write mask, or its read terms' masks as one tensor; no element where none of them has one."""
+        if decode:
+            shape = (0,)
+        elif read:
+            held = any(zeros[g][level] and not tied[g][level] for g in range(G))
+            shape = (G, B, H_w, words, aligned[level]) if held else (0,)
+        else:
+            shape = (B, H_w, words, aligned[level]) if zeros[G][level] else (0,)
+        return torch.empty(shape, dtype=torch.int32, device=device)
+
+    digits = rows_of(quant.ROWS.dtype)
+    scales = sides(lambda level, read: torch.empty((B, H_w * (G if read else 1), T), dtype=torch.float32, device=device))
+    masks = sides(mask_of)
+    values = torch.empty((B, T, H_w, d_v), dtype=torch.bfloat16, device=device)
+    #: a count a projected row (the write's levels and each read term's untied ones), then the launch's join
+    counted = 0 if decode else 1 + sum(code != _TIED for code in codes)
+    density = torch.empty((0,) if decode else (1 + G, D), dtype=torch.uint8, device=device)
+    counts = torch.empty(counted, dtype=torch.int64, device=device)
+    residues = rows_of(quant.ROWS.dtype) if lo else []
+    gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
+    bias = weights.route_bias
+    extension().produce(
+        x.to(torch.bfloat16).contiguous(), weights.route_W.to(torch.bfloat16).contiguous(),
+        None if bias is None else bias.to(torch.float32).contiguous(), weights.gain_bias.to(torch.float32).contiguous(),
+        weights.v_W.to(torch.bfloat16).contiguous(), digits, scales, masks, values, density, counts, residues, gain,
+        list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
+        list(made.words), made.kernel)
+
+    def blocks(read: bool) -> tuple[quant.ScaledBlock, ...]:
+        return tuple(quant.ScaledBlock(digits[2 * level + read], scales[2 * level + read], quant.ROWS, aligned[level])
+                     for level in range(D))
+
+    if decode:
+        return Produced(RouteFactors(topology, blocks(True), blocks(False)), values, None, None, None, None)
+    write_masks = tuple(masks[2 * level] if zeros[G][level] else None for level in range(D))
+    read_masks = tuple(tuple(write_masks[level] if tied[g][level] else masks[2 * level + 1][g] if zeros[g][level] else None
+                             for level in range(D)) for g in range(G))
+    lo_planes = (tuple(residues[1::2]), tuple(residues[0::2])) if lo else None
+    return Produced(RouteFactors(topology, blocks(True), blocks(False)), values, Masks(PREFILL, read_masks, write_masks),
+                    density, lo_planes, gain)
 
 
 def _geometry(x: torch.Tensor, weights: ProducerWeights) -> tuple[int, int]:

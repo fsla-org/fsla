@@ -1,0 +1,11 @@
+{"python": "3.11"}
+{"pinned_at": "a52dd344984f", "reviewed": true, "sha256": "e4da4baeacf49296", "target": "docs/specs/interface/bundle.md#decode-tile"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "4d179aa4727b37b8", "target": "docs/specs/interface/density.md#rows"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "19383d276749b9b8", "target": "docs/specs/interface/masks.md#mask-bit"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "4c49c0d90288e924", "target": "docs/specs/interface/masks.md#no-mask-dense"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "37636ee8b6f9207d", "target": "docs/specs/interface/routing.md#tied-copies"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer.md"}
+{"pinned_at": "6a67c678b89a", "reviewed": true, "sha256": "4671ba0229e714f5", "target": "docs/specs/kernels/producer.md#aligned"}
+{"pinned_at": "6a67c678b89a", "reviewed": true, "sha256": "9dc937226621750c", "target": "docs/specs/kernels/producer.md#decode-mode"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "f2af4c41897b940b", "target": "docs/specs/kernels/producer.md#the-solve"}
+{"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}

@@ -5,8 +5,8 @@ docs/specs/interface/descriptors.md): the producer builds its descriptor from it
 (`produce`), or the backward profile's (`produce_backward`) with a gradient on -- and refuses by name a context no
 descriptor allows; the planner checks the descriptor and picks its matcher's arm (`lo` 0 for the forward, 1 for the
 backward profile), refusing operands of another form. No device: the Python builder's refusals, the planner (`plan_tool
---kernel produce|produce_backward`) on a call by hand -- the registry holds no descriptor of either profile, so it refuses
-every call -- and the planner's refusals read off its source. The producer's kernel is not built.
+--kernel produce|produce_backward`) on a call by hand, which the registry's descriptors of each profile admit, and the
+planner's refusals read off its source.
 
 Symbols: ``G`` read terms per write head, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -61,22 +61,30 @@ def test_the_call_facts_state_the_logical_widths_the_depth_and_the_solves():
     ({"d_v": 3}, "the producer's value channels are even and at most 256, got 3"),
     ({"d_v": 258}, "the producer's value channels are even and at most 256, got 258"),
     ({"tokens": 0}, "the producer takes a token, a write head and a batch-head or more"),
+    ({"tokens": 2, "mode": 1}, "a decode call of the producer is one token a sequence, got 2"),
 ])
 def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
     with pytest.raises(ValueError, match=text):
         _facts(**override)
 
 
-@pytest.mark.parametrize("profile", ["produce", "produce_backward"])
-def test_the_empty_contract_refuses_every_call_by_name(profile):
-    """The registry holds no descriptor of either profile: the planner refuses the device part's device, naming the
-    profile's contract."""
+@pytest.mark.parametrize(("profile", "residues"), [("produce", 0), ("produce_backward", 1)])
+def test_the_contract_admits_each_profile_and_names_its_arm(profile, residues):
+    """The contract holds each profile's descriptors: the planner admits the call and names the arm its
+    matcher picks, without the lo plane for the forward and with it for the backward profile."""
     run = _plan(profile, _facts())
-    assert run.returncode == 1 and f"FSLA's {profile} contract" in run.stderr, run.stderr
+    assert run.returncode == 0 and f"arm: residues={residues} decode=0" in run.stdout, run.stderr
+
+
+def test_a_decode_call_is_the_forwards_descriptor_in_its_decode_mode_and_takes_the_decode_arm():
+    """One descriptor serves both entries: its mode fact sends a decode call, one token a sequence, to the decode arm
+    (docs/specs/kernels/producer.md#decode-mode)."""
+    run = _plan("produce", _facts(tokens=1, mode=1))
+    assert run.returncode == 0 and "arm: residues=0 decode=1" in run.stdout, run.stderr
 
 
 def test_the_planner_checks_the_descriptor_and_picks_its_matchers_arm():
-    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d).lo" in ENV
+    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d)" in ENV
 
 
 @pytest.mark.parametrize("text", [

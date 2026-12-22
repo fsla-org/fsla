@@ -29,6 +29,13 @@ __device__ __forceinline__ float exp2_approx(float x) {
   return d;
 }
 
+//: THE BASE-2 LOGARITHM ON THE SPECIAL-FUNCTION UNIT (`lg2.approx.ftz.f32`, one `MUFU`) -- see docs/guides/atoms.md
+__device__ __forceinline__ float log2_approx(float x) {
+  float d;
+  asm("lg2.approx.ftz.f32 %0, %1;" : "=f"(d) : "f"(x));
+  return d;
+}
+
 //: THE RECIPROCAL'S APPROXIMATION IN DOUBLE (`rcp.approx.ftz.f64`, one `MUFU`, about 23 bits): a Newton step's seed, no slow path
 //: -- see docs/guides/atoms.md
 __device__ __forceinline__ double rcp_approx_f64(double x) {

@@ -17,6 +17,7 @@ SUBJECTS = {
     "carry_plan": ("carry", False, False),
     "intra": ("carry", False, False),
     "produce": ("layer", False, False),
+    "produce_decode": ("layer", False, False),
     "layer_prefill": ("layer", False, False),
     "layer_prefill_stateful": ("layer", False, False),
     "layer_op": ("layer", False, False),

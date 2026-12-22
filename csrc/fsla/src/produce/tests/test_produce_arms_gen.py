@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PRODUCER'S MATCHER OVER ITS TWO PROFILES (`csrc/fsla/src/common/plan/produce_arms.h`, `arms_gen.cpp --family produce`,
 docs/specs/interface/descriptors.md): its arms are what the matcher reaches over its forward profile's descriptors
-(`hardware/kernels/produce`, `lo` 0) and its backward profile's (`hardware/kernels/produce_backward`, `lo` 1, the training
-forward that writes the lo plane), one family over two registries, the rows the build writes for it. The registry holds no
-descriptor of either profile, so the contract is empty and reaches no arm."""
+(`hardware/kernels/produce`, `residues` 0) and its backward profile's (`hardware/kernels/produce_backward`, `residues` 1, the
+training forward that writes the lo plane), one family over two registries, the rows the build writes for it. The built
+contract holds each profile's descriptors and reaches both arms."""
 from __future__ import annotations
 
 import json
@@ -32,12 +32,12 @@ def _run(tmp_path: Path, *kernels: str):
                           timeout=120), out
 
 
-def test_the_empty_contract_reaches_no_arm_and_the_graph_holds_none(tmp_path):
+def test_the_built_contract_reaches_both_arms_and_so_does_the_trees_own(tmp_path):
     run, out = _run(tmp_path, "produce", "produce_backward")
     assert run.returncode == 0, run.stderr
-    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == []
+    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == [[0, 0], [0, 1], [1, 0]]
     graph = json.loads((ROOT / "csrc" / "fsla" / "produce_plan" / "produce_arm_rows.json").read_text())
-    assert graph == {"family": "produce", "key": ["lo"], "arms": []}
+    assert graph == {"family": "produce", "key": ["residues", "decode"], "arms": [[0, 0], [0, 1], [1, 0]]}
 
 
 def test_the_family_reads_each_of_its_profiles_once_and_no_other_kernels(tmp_path):

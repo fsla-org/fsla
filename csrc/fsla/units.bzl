@@ -18,6 +18,7 @@ HAND_UNITS = [
     "src/common/plan/environment.cu",
     "src/common/select.cu",
     "src/intra/intra.cu",
+    "src/produce/produce.cu",
 ]
 
 #: THE UNITS THE BUILD'S SCOPE DECIDES (`--//:distributed`, docs/guides/build-graph.md#arms): the hand units that read the contract
@@ -29,4 +30,5 @@ SCOPED_UNITS = [
     "src/carry_plan/dispatch.cu",
     "src/common/plan/environment.cu",
     "src/intra/intra.cu",
+    "src/produce/produce.cu",
 ]

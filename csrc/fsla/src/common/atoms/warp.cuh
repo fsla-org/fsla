@@ -48,6 +48,12 @@ __device__ __forceinline__ int opaque(int v) {
   return out;
 }
 
+__device__ __forceinline__ float opaque(float v) {
+  float out;
+  asm volatile("mov.f32 %0, %1;" : "=f"(out) : "f"(v));
+  return out;
+}
+
 //: FIXED by the ISA (a vote's word holds a warp's 32 lanes): THE LOCKSTEP UNIT'S WIDTH, deliberately not the MMA unit's -- see docs/guides/atoms.md
 constexpr int kBallotLanes = 32;
 

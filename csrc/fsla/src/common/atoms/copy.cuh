@@ -182,5 +182,27 @@ __device__ __forceinline__ void stage_box_3d(SmemAddr dst, const void* map, int 
       : "memory");
 }
 
+//: The 3-d tensor copy from one lane, the warp converged around it.
+__device__ __forceinline__ void stage_box_3d_if(SmemAddr dst, const void* map, int c0, int c1,
+                                                int c2, SmemAddr bar, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %6, 0;\n"
+      "@p cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes"
+      " [%0], [%1, {%2, %3, %4}], [%5];\n}\n" ::"r"(dst),
+      "l"(map), "r"(c0), "r"(c1), "r"(c2), "r"(bar), "r"(static_cast<int>(live))
+      : "memory");
+}
+
+//: The 4-d tensor copy from one lane, the warp converged around it.
+__device__ __forceinline__ void stage_box_4d_if(SmemAddr dst, const void* map, int c0, int c1,
+                                                int c2, int c3, SmemAddr bar, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %7, 0;\n"
+      "@p cp.async.bulk.tensor.4d.shared::cluster.global.mbarrier::complete_tx::bytes"
+      " [%0], [%1, {%2, %3, %4, %5}], [%6];\n}\n" ::"r"(dst),
+      "l"(map), "r"(c0), "r"(c1), "r"(c2), "r"(c3), "r"(bar), "r"(static_cast<int>(live))
+      : "memory");
+}
+
 }  // namespace ops
 }  // namespace fsla

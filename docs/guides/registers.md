@@ -50,7 +50,10 @@ pointers and sizes) is formed there and not held.
 ## Moving registers between roles
 
 `setmaxnreg` moves registers between a CTA's warpgroups: one count a whole warpgroup, first in the role's branch, each
-role's whole body in its own branch (whatever follows a join is compiled at the lower count). The counts sum to what the
+role's whole body in its own branch (whatever follows a join is compiled at the lower count). The first role branch laid
+out is compiled at the entry's count whatever count it raises itself to, so a role that raises its count is laid out after
+one that lowers its own (the producer's solver warps used no register past the entry's 168 until their branch came second).
+The counts sum to what the
 kernel enters with, which goes by whole warpgroups. `setmaxnreg` is ignored in a kernel that states no register count at
 entry: its `__launch_bounds__` states one, as the build's `-maxrregcount` does. Two counts inside one warpgroup compile
 clean and hang the CTA on the device. A trade costs a couple of hundred cycles a warp, once; a state folded before a trade

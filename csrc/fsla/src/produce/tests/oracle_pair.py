@@ -11,7 +11,10 @@ rebuilt level within 1e-3 of the row's max (PRODUCE_LO_LEVELS), an exact zero re
 1e-3 (PRODUCE_GAIN). The launch's own identities hold its subject, which fails the arm where one does not (they compare
 the launch with itself, so no reference slot holds them): a padded token or digit holds no nonzero byte, a mask bit is
 set exactly where its stored digit is nonzero, the density is the masks' own, the lo plane's aligned pad rebuilds to
-exactly zero, and a second launch writes the same bytes.
+exactly zero, and a second launch writes the same bytes. THE DECODE CALL
+(docs/specs/kernels/producer.md#decode-mode) is held on the same cell: its tokens as so many sequences of one token, each
+plane a ``decode.`` slot under the same rules against the same composition, a token's planes being its own whatever call
+makes them.
 
 A cell is a central LAYER cell: the layer is built as its construction is seeded -- ``torch.manual_seed(seed)``
 immediately before `fsla.FSLA` over the cell's routing with a projection bias, the biases then drawn ``N(0, 0.5)`` --
@@ -139,15 +142,51 @@ def want_planes(ref, v_ref, levels) -> dict:
     return want
 
 
+def as_tokens(plane: torch.Tensor, batch: int, *, plane_major: bool = False) -> torch.Tensor:
+    """A decode call's plane of ``batch x T`` sequences of one token as the prefill call's of ``batch`` sequences: a
+    token-major ``[B T, 1, ...]`` as ``[B, T, ...]``, a plane-major ``[B T, P, 1]`` as ``[B, P, T]``."""
+    if plane_major:
+        return plane.reshape(batch, -1, plane.shape[1]).transpose(1, 2).contiguous()
+    return plane.reshape(batch, -1, *plane.shape[2:])
+
+
+def decode_planes(made, again, batch: int) -> dict:
+    """A decode call's planes as ``decode.`` slots in the prefill call's shapes, its identities asserted: it makes no
+    mask and no density, a level's digits past its width are zero in its token's line (the tile's other lines are not
+    written, docs/specs/interface/bundle.md#decode-tile), and a second launch writes the same bytes there."""
+    assert made.masks is None and made.density is None, "a decode call makes no mask and no density"
+    routes, out = made.routes, {}
+    dequantized = dict(zip(("read", "write"), routes.dequantized(), strict=True))
+    for side in ("read", "write"):
+        for level in range(routes.topology.D):
+            got, twin = routes.side(side)[level], again.routes.side(side)[level]
+            out[f"decode.{side}.{level}.scale"] = as_tokens(got.scale, batch, plane_major=True)
+            out[f"decode.{side}.{level}.digits"] = as_tokens(got.rows(), batch)
+            out[f"decode.{side}.{level}.levels"] = as_tokens(dequantized[side][level], batch)
+            token = got.data[..., 0, :]
+            assert int((token != 0).sum()) == int((got.rows() != 0).sum()), \
+                f"decode {side} level {level}: a digit past the level's width is not zero"
+            assert torch.equal(token, twin.data[..., 0, :]) and torch.equal(got.scale, twin.scale), \
+                "a second decode launch writes the same"
+    out["decode.values"] = as_tokens(made.values, batch)
+    assert torch.equal(made.values, again.values), "a second decode launch writes the same"
+    return out
+
+
 def subject(call: Call) -> dict[str, torch.Tensor]:
-    """Three launches -- the forward, the forward again, the forward with the lo plane -- every plane a slot, and the
-    launch's identities asserted (`planes`; each fails the arm)."""
+    """Five launches -- the forward, the forward again, the forward with the lo plane, and the decode call of the cell's
+    tokens twice -- every plane a slot, and the launches' identities asserted (`planes`, `decode_planes`; each fails the
+    arm)."""
     x, declared, weights = call.x, call.layer.routing, call.weights
     with torch.no_grad():
         made = launch(x, declared, weights)
         again = launch(x, declared, weights)
         lo_made = launch(x, declared, weights, lo=True)
+        tokens = x.reshape(-1, 1, x.shape[-1]).contiguous()
+        decoded = launch(tokens, declared, weights, decode=True)
+        decoded_again = launch(tokens, declared, weights, decode=True)
     out = planes(made, again)
+    out.update(decode_planes(decoded, decoded_again, x.shape[0]))
     for side, lo_planes in zip(("read", "write"), lo_made.lo, strict=True):
         for level, lo in enumerate(lo_planes):
             rebuilt = _rebuilt(lo_made.routes.side(side)[level], lo)
@@ -162,6 +201,7 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     """The composition's planes (`want_planes`), the exact levels and the exact gain."""
     want = want_planes(call.ref, call.v_ref, call.levels)
+    want.update({f"decode.{name}": plane for name, plane in want.items()})
     for side, exacts in zip(("read", "write"), call.levels, strict=True):
         for level, exact in enumerate(exacts):
             want[f"lo.{side}.{level}"] = exact.double()
@@ -179,6 +219,9 @@ SLOTS = {
     **{f"{side}.{level}.{kind}": rule for side in ("read", "write") for level in range(MAX_LEVELS)
        for kind, rule in (("scale", PRODUCE_SCALE), ("digits", PRODUCE_DIGIT), ("levels", PRODUCE_LEVELS))},
     "values": PRODUCE_VALUES,
+    **{f"decode.{side}.{level}.{kind}": rule for side in ("read", "write") for level in range(MAX_LEVELS)
+       for kind, rule in (("scale", PRODUCE_SCALE), ("digits", PRODUCE_DIGIT), ("levels", PRODUCE_LEVELS))},
+    "decode.values": PRODUCE_VALUES,
     **{f"lo.{side}.{level}": PRODUCE_LO_LEVELS for side in ("read", "write") for level in range(MAX_LEVELS)},
     "gain": PRODUCE_GAIN,
 }

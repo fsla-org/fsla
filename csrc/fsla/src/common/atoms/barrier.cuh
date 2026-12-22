@@ -213,6 +213,14 @@ __device__ __forceinline__ void mbar_expect_bytes(SmemAddr a, ByteCount bytes) {
       : "memory");
 }
 
+__device__ __forceinline__ void mbar_expect_bytes_if(SmemAddr a, ByteCount bytes, bool live) {
+  asm volatile(
+      "{\n.reg .b64 st;\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n"
+      "@p mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" ::"r"(a),
+      "r"(bytes.value), "r"(static_cast<int>(live))
+      : "memory");
+}
+
 //: Two warps meet and agree on a further batch before publishing their counts.
 __device__ __forceinline__ bool pair_pending(int id, bool more) {
   unsigned result;

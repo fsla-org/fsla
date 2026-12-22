@@ -67,6 +67,7 @@ _LAUNCHLESS = {
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
+    "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
     "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a policy's maxima and the device's "
     "window (common/plan/segments.h); no device work",
@@ -183,7 +184,6 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
 
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("produce")
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the live half needs the device")
 def test_this_device_is_tabulated_and_the_gate_admits_it():
     """The positive direction: the check ran, said yes, and a launch followed.

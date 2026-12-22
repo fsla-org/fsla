@@ -49,4 +49,24 @@ inline void encode_map_3d(void* out, CUtensorMapDataType type, int element, void
   STD_TORCH_CHECK(r == CUDA_SUCCESS, "cuTensorMapEncodeTiled refused a map: ", static_cast<int>(r));
 }
 
+//: A 4-D MAP of the tensor at `base`: dims `dims` (the first fastest) of `element` bytes, each later dim `strides` bytes apart, in
+//: boxes `boxes`, past every edge zeros, into `out`: a view of the caller's tensor, a dim cut in two or a dim of one added
+inline void encode_map_4d(void* out, CUtensorMapDataType type, void* base,
+                          const std::int64_t (&dims)[4], const std::int64_t (&strides)[3],
+                          const int (&boxes)[4], CUtensorMapSwizzle swizzle) {
+  cuuint64_t extent[4], apart[3];
+  cuuint32_t box[4];
+  for (int i = 0; i < 4; ++i) {
+    extent[i] = static_cast<cuuint64_t>(dims[i]);
+    box[i] = static_cast<cuuint32_t>(boxes[i]);
+    if (i < 3) apart[i] = static_cast<cuuint64_t>(strides[i]);
+  }
+  const cuuint32_t steps[4] = {1, 1, 1, 1};
+  const CUresult r =
+      tensor_map_encoder()(static_cast<CUtensorMap*>(out), type, 4, base, extent, apart, box, steps,
+                           CU_TENSOR_MAP_INTERLEAVE_NONE, swizzle,
+                           CU_TENSOR_MAP_L2_PROMOTION_L2_128B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  STD_TORCH_CHECK(r == CUDA_SUCCESS, "cuTensorMapEncodeTiled refused a map: ", static_cast<int>(r));
+}
+
 }  // namespace fsla

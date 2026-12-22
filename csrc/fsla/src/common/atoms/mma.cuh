@@ -1,6 +1,7 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Single-CTA tensor-memory A and shared-memory B (docs/guides/blackwell/carry.md).
+// Single-CTA tensor steps: A in tensor memory or shared memory, B in shared memory (docs/guides/blackwell/carry.md,
+// docs/guides/blackwell/producer.md).
 #pragma once
 
 #include "common/atoms/tensor.cuh"
@@ -21,6 +22,20 @@ struct MatrixDescriptor {
     return {line | (leading << 16) | (static_cast<std::uint64_t>(stride) << 32) | (1ull << 46)
             | (kMode << 61)};
   }
+
+  //: A K-major operand under the 128-byte swizzle, a line a row's 64 BF16 elements; a step's 16 are two 16-byte lines.
+  __host__ __device__ static constexpr MatrixDescriptor k(unsigned line) {
+    //: FIXED by the swizzle's period of eight 128-byte lines.
+    constexpr std::uint64_t kPeriodLines = 8 * 128 / 16;
+    return {line | (1u << 16) | (kPeriodLines << 32) | (1ull << 46) | (2ull << 61)};
+  }
+
+  //: A K-major operand of 16-byte lines: a step's first eight elements a row, its last eight `leading` lines on.
+  __host__ __device__ static constexpr MatrixDescriptor k_planes(unsigned line, unsigned leading) {
+    //: FIXED by a core matrix's eight 16-byte lines.
+    constexpr std::uint64_t kCoreLines = 8;
+    return {line | (leading << 16) | (kCoreLines << 32) | (1ull << 46)};
+  }
 };
 
 struct TensorInstruction {
@@ -31,6 +46,11 @@ struct TensorInstruction {
     static_assert(N % 8 == 0);
     return {(1u << 4) | (1u << 7) | (1u << 10) | (1u << 16) | ((N >> 3) << 17)
             | ((rows >> 4) << 24)};
+  }
+
+  __host__ __device__ static constexpr TensorInstruction bf16_shared(unsigned columns,
+                                                                     unsigned rows) {
+    return {(1u << 4) | (1u << 7) | (1u << 10) | ((columns >> 3) << 17) | ((rows >> 4) << 24)};
   }
 
   //: The same with B K-major: a row's digits lie side by side.
@@ -61,6 +81,19 @@ __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, Mat
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
         "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(issuer)), "r"(count),
         "n"(Offset)
+      : "memory");
+}
+
+//: Both operands from shared memory, from the elected lane.
+__device__ __forceinline__ void tensor_mma_shared(TensorAddress d, MatrixDescriptor a,
+                                                  MatrixDescriptor b, TensorInstruction instruction,
+                                                  bool add, bool issuer) {
+  asm volatile(
+      "{ .reg .pred p, active; setp.ne.u32 p, %4, 0; setp.ne.u32 active, %5, 0; "
+      "@active tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p; }"
+      :
+      : "r"(d.value), "l"(a.value), "l"(b.value), "r"(instruction.value), "r"(int(add)),
+        "r"(int(issuer))
       : "memory");
 }
 
@@ -98,6 +131,17 @@ __device__ __forceinline__ void commit_tensor(SmemAddr completion, bool issuer) 
       :
       : "r"(completion), "r"(int(issuer))
       : "memory");
+}
+
+//: A REGISTER TENSOR STEP of 16 rows by 8 columns over 16 of K, BF16 operands and FP32 sums: `a` a lane's two rows'
+//: low and high K words, row by row, `b` its column's, `d` its four sums. The step takes both rows' low K before
+//: their high K, which this orders -- see docs/guides/atoms.md
+//: @burst
+__device__ __forceinline__ void register_mma(float* d, uint4 a, uint2 b) {
+  asm("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a.x), "r"(a.z), "r"(a.y), "r"(a.w), "r"(b.x), "r"(b.y));
 }
 
 }  // namespace fsla::ops

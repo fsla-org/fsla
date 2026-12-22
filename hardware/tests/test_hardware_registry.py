@@ -69,6 +69,7 @@ PRODUCE_CALL = (
     "solve_entmax_15",
     "solve_entmax_2",
     "copy_tied",
+    "mode",
 )
 
 
@@ -165,7 +166,8 @@ def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
 
 def test_the_device_point_is_the_part_with_each_range_at_its_upper_end():
     assert registry.device_point() == dict(
-        cc=1000, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=148
+        cc=1000, regs_per_sm=65536, smem_per_sm=233472, smem_per_cta_optin=232448, max_threads_per_sm=2048, sm_count=148,
+        l2_bytes=132644864,
     )
 
 
@@ -352,12 +354,12 @@ def test_ranges_and_sets_expand_without_crossing(tree):
 
 
 def test_a_part_lacking_a_schema_fact_is_refused_by_name(tree):
-    """The device table gains `l2_bytes` with the first reviewed device part that carries it, never before; the refusal
-    is tested on a table with an extra device fact the parts do not state."""
+    """The device table gains a fact with the first reviewed device part that carries it, never before; the refusal is
+    tested on a table with an extra device fact the parts do not state."""
     data = json.loads((tree / "schema.json").read_text())
-    data["facts"].append({"name": "l2_bytes", "type": "int", "unit": "bytes", "read": "DEVICE", "doc": "a test"})
+    data["facts"].append({"name": "hbm_bytes", "type": "int", "unit": "bytes", "read": "DEVICE", "doc": "a test"})
     _write(tree / "schema.json", data)
-    with pytest.raises(registry.RegistryError, match=r"states no value for \['l2_bytes'\]"):
+    with pytest.raises(registry.RegistryError, match=r"states no value for \['hbm_bytes'\]"):
         registry.contexts("decode", tree)
 
 

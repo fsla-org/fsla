@@ -10,6 +10,7 @@ load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_h
 load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
+load("//csrc/fsla/src/produce/blackwell:arms.bzl", "PRODUCE_KERNEL", "PRODUCE_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
 
@@ -165,8 +166,18 @@ kernel_arms(
 
 kernel_arms(
     name = "produce",
+    arms_file = ":produce_arm_plan",
     built_archs = BUILT_ARCHS,
-    impls = [],
+    impls = ["blackwell"],
+    includer = "produce/produce.cu and the producer's arm units",
+    kernel = PRODUCE_KERNEL,
+    key = PRODUCE_KEY,
+    unit = json.encode({
+        "arm_header": "produce/blackwell/produce_arm.cuh",
+        "define": "FSLA_PRODUCE_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
 )
 
 kernel_arms(

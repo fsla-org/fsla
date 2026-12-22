@@ -135,10 +135,10 @@ struct ArmFamily<family::Produce> {
   using Arm = ProduceArm;
   using Reach = ProduceReach;
 
-  static constexpr std::array<const char*, 1> fields = {"lo"};
+  static constexpr std::array<const char*, 2> fields = {"residues", "decode"};
   static constexpr const char* matcher = "csrc/fsla/src/common/plan/produce_arms.h";
 
-  static constexpr std::array<int, 1> key(const Arm& a) { return {a.lo}; }
+  static constexpr std::array<int, 2> key(const Arm& a) { return {a.residues, a.decode}; }
 
   template <typename Facts>
   static constexpr Reach reach(const Facts& d) {

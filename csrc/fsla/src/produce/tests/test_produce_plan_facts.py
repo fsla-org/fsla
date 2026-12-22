@@ -1,5 +1,4 @@
-"""THE PRODUCER'S CALL FACTS (fsla/ops/produce.py): the call refuses an activation the kernel does not solve, by name. The
-producer's kernel is not built, so no kernel header binds the solve's codes.
+"""THE PRODUCER'S CALL FACTS (fsla/ops/produce.py): the call refuses an activation the kernel does not solve, by name.
 
 Symbols: none.
 """
