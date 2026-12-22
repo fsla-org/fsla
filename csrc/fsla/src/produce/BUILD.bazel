@@ -229,6 +229,7 @@ kernel_sanitize(
     name = "sanitize",
     tests = [
         "csrc/fsla/src/produce/tests/test_produce_contract.py::test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_those_rows",
+        "csrc/fsla/src/produce/tests/test_produce_contract.py::test_a_decode_call_of_two_ctas_laps_its_ring_and_writes_unit_max_rows",
     ],
 )
 

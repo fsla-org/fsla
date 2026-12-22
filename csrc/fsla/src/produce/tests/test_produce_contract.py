@@ -267,6 +267,26 @@ def test_a_decode_call_of_many_sequences_writes_each_as_the_call_of_that_sequenc
     assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), tied_rows)
 
 
+def test_a_decode_call_of_two_ctas_laps_its_ring_and_writes_unit_max_rows():
+    """One sequence and one write head of one 256-wide row and its values are two CTAs. The row with its tied term's
+    gain is 33 octets, three passes, and a hidden width of seven stages is two copies a pass where a copy holds five:
+    six copies through a ring of two, the last of each pass part full. Every row's largest digit is 255, the tied
+    term's digits are the write's, and each scale is finite and positive."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    layer, routing = _decode_layer((256,), (entmax(1.5),), ((tied(),),), hidden=448, heads=1, d_v=8, seed=43)
+    with torch.no_grad():
+        x = torch.randn(1, 1, 448, device="cuda").bfloat16()
+        made = launch(x, routing, layer._weights(x), decode=True)
+    write, read = made.routes.rows(0, "write"), made.routes.rows(0, "read")
+    assert bool((write.amax(dim=-1) == 255).all()) and torch.equal(read.view_as(write), write)
+    for side in ("write", "read"):
+        scale = made.routes.scales(side)[0]
+        assert bool(torch.isfinite(scale).all()) and bool((scale > 0).all())
+    assert bool(torch.isfinite(made.values.float()).all())
+
+
 def test_a_decode_call_of_another_length_is_refused_by_name():
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax, softmax
