@@ -3,7 +3,7 @@
 """The prefill call's one plain function, its fast-fail, and the context it runs over.
 
 ONE SEGMENT in, its readout out: the planning launch, the carry and the intra over the segment's masks, then the readout
-``y = num / (den + eps / r)`` in bf16 (`fsla.ops.readout`). The stateless and stateful calls are one function.
+``y = num / (den + eps)`` in bf16 (`fsla.ops.readout`). The stateless and stateful calls are one function.
 Segmentation is the LAYER's (docs/specs/interface/engine.md): this call runs whatever segment it is handed, against
 whatever state it is handed. The call carries only its inputs: :func:`descriptor_of` builds its descriptor from them and
 :func:`run_prefill` builds the workspace that passes between its steps.
@@ -95,10 +95,11 @@ def validate_context(ctx: PrefillContext) -> None:
 
     THE MASKS' RULE: THE DENSE FLAG IS THE DENSITY BYTE 255 -- a (head, level) at 255 is computed with every digit live
     and its mask is never read -- so a ``Masks`` bundle's entry for such a (head, level) may be ABSENT (``None``). An
-    absent entry's byte is 255: its supplier's duty, as a mask's guarantee is. The library's producer and helpers leave
-    the mask absent and state the 255 where the (head, level)'s activation cannot make exact zeros (softmax); one that
-    can make zeros (entmax, an opaque level) always gets its mask. The call validates no value of the masks or the
-    density and reads nothing back to the host. """
+    absent entry's byte is its LOGICAL width's share of the ALIGNED width (docs/specs/interface/density.md): 255 where
+    they are one, 191 for a logical width of 24 padded to 32. It is its supplier's duty, as a mask's guarantee is. The
+    library's producer and helpers leave the mask absent and state that byte where the (head, level)'s activation
+    cannot make exact zeros (softmax); one that can make zeros (entmax, an opaque level) always gets its mask. The call
+    validates no value of the masks or the density and reads nothing back to the host. """
     from fsla._state import FSLAState
     from fsla.routing.factors import RouteFactors
 
