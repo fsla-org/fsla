@@ -53,7 +53,7 @@ device_test(
         "//fsla:_state",
         "//fsla:interface",
         "//hardware:registry",
-        "//measure:cells/__init__.py",
+        "//measure/cells:init",
         "//measure:entries.bzl",
         "//measure:subjects.py",
         "//tests:descriptors.py",

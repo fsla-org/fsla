@@ -192,7 +192,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   names its units on two lists: `deps`, the units that read neither the contract (`plan/<kernel>/contract.h`) nor a selection
   header, taken through a transition that resets the flag (`bazel/private/common.bzl`'s `tree_transition`), so both libraries
   link the one action's object; and `scoped_deps`, the units that read one -- a family's dispatch unit, the planner's environment
-  unit (`csrc/fsla/units.bzl`'s `SCOPED_UNITS`) -- with each family's arm set, made once a scope, and the
+  unit -- with each family's arm set, made once a scope, and the
   stamped arms' operators (`//csrc/fsla:trace_registration`), which the tree's own library alone links. An arm is compiled once,
   from every descriptor's rows; under the flag `<family>_arm_set` hands the link THE PART of each directory its own rows name
   (`bazel/cuda.bzl`'s `arm_subset`, `bazel/arm_subset.py`: the files of those arms, under the names the tree's library gave
