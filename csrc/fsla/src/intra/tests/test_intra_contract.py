@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE INTRA'S CALL CONTRACT (docs/specs/kernels/intra.md#same-plane), on a card: the intra ADDS into the planes it is
 given, never overwrites them -- a slot is one item's, added once, so a launch into planes of ones is bit for bit a
-launch into zeros plus one (the same fp32 add of the same sum). The intra against the fp64 within-window term is its
-oracle (`csrc/fsla/src/intra/tests/oracle_pair.py`)."""
+launch into zeros plus one (the same fp32 add of the same sum) -- and a call past what its grid holds is refused by name
+before any launch (`hardware/kernels/prefill/parts/call.json`'s `batch_terms`). The intra against the fp64 within-window
+term is its oracle (`csrc/fsla/src/intra/tests/oracle_pair.py`)."""
 from __future__ import annotations
 
 import dataclasses
@@ -48,3 +49,25 @@ def test_the_intra_adds_into_the_planes_it_is_given(cell, tokens):
     num1, den1 = _run(spec, 1.0)
     assert torch.equal(num1, num0 + 1.0)
     assert torch.equal(den1, den0 + 1.0)
+
+
+@pytest.mark.parametrize(("batch", "heads", "named"), ((65_536, 1, "sequences"), (1, 65_536, "write heads")))
+def test_a_call_past_the_grids_axes_is_refused_by_name(batch, heads, named):
+    """One more sequence, or write head, than a grid's axis holds: every operand is the call's own shape, so the refusal
+    is the axis's alone, and the planes are as they were."""
+    from fsla.ops._ext import extension
+    from fsla.routing.types import Topology
+    from tests.descriptors import prefill_descriptor
+
+    T, width, d_v = 64, 16, 8
+    descriptor = prefill_descriptor(Topology.opaque((width,), read_terms=1), d_v=d_v, decay=False, tokens=T,
+                                    batch_terms=batch * heads, stateful=False, serving="intra")
+    rows = torch.zeros((batch, heads, 1, 1, T, width), dtype=torch.uint8, device="cuda")
+    factors = torch.ones((batch, heads, T), device="cuda")
+    values = torch.zeros((batch, T, heads, d_v), dtype=torch.bfloat16, device="cuda")
+    num = torch.ones((batch, heads, T, d_v), device="cuda")
+    den = torch.ones((batch, heads, T), device="cuda")
+    with pytest.raises(RuntimeError, match=f"intra takes 1 to 65535 {named}, got 65536"):
+        extension().intra(num, den, [rows], [rows], factors, factors, values, list(descriptor.words), False)
+    torch.cuda.synchronize()
+    assert bool((num == 1).all()) and bool((den == 1).all())
