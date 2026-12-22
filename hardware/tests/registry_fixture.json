@@ -228,7 +228,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth1"
+   "depth1",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_d1"
@@ -237,7 +238,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth2"
+   "depth2",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_d2"
@@ -246,7 +248,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth3"
+   "depth3",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_d3"
@@ -255,7 +258,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth4"
+   "depth4",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_d4"
@@ -264,7 +268,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth1"
+   "depth1",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_backward_d1"
@@ -273,7 +278,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth2"
+   "depth2",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_backward_d2"
@@ -282,7 +288,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth3"
+   "depth3",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_backward_d3"
@@ -291,7 +298,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth4"
+   "depth4",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_produce_backward_d4"

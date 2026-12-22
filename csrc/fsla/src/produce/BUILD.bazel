@@ -49,6 +49,12 @@ kernel_checks(
     allow = [
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit", where = {"decode": [0]}),
         allow(
+            "clock_read",
+            26,
+            "The stamped decode arm's own stamps: a warp's two launch marks, a mark a read of each clock, and the phases, waits, arrivals and issues of its role over a tile's first units.",
+            where = {"stamp": [1]},
+        ),
+        allow(
             "loop_convergence",
             2,
             "A solver warp's unit holds one reconvergence region, opened at its branch out for a sequence the call does not have, a vote's branch: the assembler keeps a branch on the lane's index inside it.",
@@ -215,6 +221,18 @@ kernel_time(
     arm = "produce_decode",
     cells = PRODUCE_DECODE_CELLS,
     requires = [":check.passed"],
+)
+
+#: The decode call's launch placed in its timed window: each cell's replay traced apart from the timed ones, the
+#: kernel's own start and end on the device and the window's time outside them.
+device_session(
+    name = "time_decode_breakdown",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce_decode", cell) for cell in PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5]],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+    trace = ["cuda"],
 )
 
 kernel_inspect(

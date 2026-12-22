@@ -291,7 +291,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       to.level[level] = args.level[level];
       to.aligned[level] = args.aligned[level];
     }
-    //: The copies: where the hidden width is whole stages a copy is an odd count of them, as many as leave two
+    //: The copies: where the hidden width is whole stages a copy is 4 more than a multiple of 8 of them (the count
+    //: that keeps a projector's loads free of bank conflicts, docs/guides/blackwell/producer.md), as many as leave two
     //: copies in flight, through the operands' view with the hidden width cut into stages; any other width takes a
     //: stage a copy through the operands as they are.
     const I64 stage = Layout::kStageK;
@@ -300,10 +301,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     to.stages = Layout::stages(static_cast<int>(hidden));
     build_switch(card, [&](auto build) {
       const I64 room = blackwell::DecodeStorage<decltype(build)>::kStageRoom;
-      I64 stride =
-          wide ? std::min<I64>(to.stages, room / (F::kWideRing * lines * Layout::kLineBytes)) : 1;
-      stride -= stride % 2 == 0;
-      STD_TORCH_CHECK(stride >= 1, "the producer's decode stages do not fit the card");
+      const I64 fit = room / (F::kWideRing * lines * Layout::kLineBytes);
+      STD_TORCH_CHECK(fit >= F::kStrideTurn, "the producer's decode stages do not fit the card");
+      //: The most stages of that count that fit, and no more of it than the hidden width has.
+      const auto turned = [](I64 most) { return most - (most - F::kStrideTurn) % F::kStridePhase; };
+      const I64 stride = wide ? std::min(turned(fit), turned(to.stages + F::kStridePhase - 1)) : 1;
       to.stride = static_cast<int>(stride);
       to.stage_bytes = static_cast<int>(stride * lines * Layout::kLineBytes);
       to.ring = static_cast<int>(std::min<I64>(F::kMaxRing, room / to.stage_bytes));
@@ -347,10 +349,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                 <= std::numeric_limits<std::uint32_t>::max()
             && batch * heads * channels <= std::numeric_limits<std::int32_t>::max(),
         "a plane of the producer's decode call passes a 32-bit index");
-    arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
+    arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
       using Row = decltype(key);
       if constexpr (Row::values[1] != 0) {
-        FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+        FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1], Row::values[2]>(
             to, static_cast<unsigned>(ctas), stream)));
       }
     });
@@ -417,13 +419,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   });
   //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
-  arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
+  arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
     using Row = decltype(key);
     STD_TORCH_CHECK(
         (Row::values[0] != 0) == with_lo,
         "the lo plane and the gains are handed to the profile that writes them, and to no other");
     if constexpr (Row::values[1] == 0) {
-      FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+      FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1], Row::values[2]>(
           args, static_cast<unsigned>(args.ctas), stream)));
     }
   });

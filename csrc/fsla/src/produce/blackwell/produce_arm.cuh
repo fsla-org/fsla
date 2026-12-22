@@ -107,23 +107,25 @@ struct ArmShape {
       Decode != 0 ? DecodeStorage<Bt>::Tiles::kBytes : Storage<Bt>::Tiles::kBytes;
 };
 
-template <int kCc, int Residues, int Decode>
+template <int kCc, int Residues, int Decode, int Stamp>
 __global__ __launch_bounds__(Decode != 0 ? DecodeForm::kThreads : kThreads, 1) void produce_kernel(
     const __grid_constant__ typename ArgumentsOf<Decode>::Type args) {
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   const int thread = static_cast<int>(threadIdx.x);
   if constexpr (Decode != 0) {
-    decode_cta<Bt>(args, thread, blockIdx.x);
+    DecodeCursor<Stamp> stamps;
+    stamps.open(blockIdx, gridDim, blockDim, threadIdx);
+    decode_cta<Bt, Stamp>(args, thread, blockIdx.x, stamps);
   } else {
     prefill_cta<Bt, Residues>(args, thread, blockIdx.x);
   }
 }
 
-template <int Residues, int Decode>
+template <int Residues, int Decode, int Stamp>
 cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned blocks,
                        cudaStream_t stream) {
   using Shape = ArmShape<arch::BuildTag<arch::Build{arch::kArch}>, Decode>;
-  constexpr auto kernel = produce_kernel<arch::kArch, Residues, Decode>;
+  constexpr auto kernel = produce_kernel<arch::kArch, Residues, Decode, Stamp>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                            static_cast<int>(Shape::kBytes));
   if (status != cudaSuccess) return status;
@@ -132,11 +134,17 @@ cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned 
   config.blockDim = dim3(Shape::kThreads);
   config.dynamicSmemBytes = Shape::kBytes;
   config.stream = stream;
+  //: A stamped arm's rows are bound on its stream before it, and say whether its site launches it now.
+  if constexpr (Stamp > 0) {
+    if (!stamp_rows::bind(stream, "produce_kernel", config.gridDim, Shape::kThreads,
+                          DecodeStamps::kCap))
+      return cudaSuccess;
+  }
   return cudaLaunchKernelEx(&config, kernel, args);
 }
 
 }  // namespace fsla::produce::blackwell
 
-#define FSLA_PRODUCE_ARM_DEFINE(Index, Residues, Decode)                                        \
-  template cudaError_t fsla::produce::blackwell::launch_arm<Residues, Decode>(                  \
+#define FSLA_PRODUCE_ARM_DEFINE(Index, Residues, Decode, Stamp)                                 \
+  template cudaError_t fsla::produce::blackwell::launch_arm<Residues, Decode, Stamp>(           \
       const fsla::produce::blackwell::ArgumentsOf<Decode>::Type&, unsigned, cudaStream_t);

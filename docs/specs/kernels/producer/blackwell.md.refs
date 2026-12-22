@@ -8,4 +8,5 @@
 {"pinned_at": "6a67c678b89a", "reviewed": true, "sha256": "4671ba0229e714f5", "target": "docs/specs/kernels/producer.md#aligned"}
 {"pinned_at": "6a67c678b89a", "reviewed": true, "sha256": "9dc937226621750c", "target": "docs/specs/kernels/producer.md#decode-mode"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "f2af4c41897b940b", "target": "docs/specs/kernels/producer.md#the-solve"}
+{"pinned_at": "8e778e3e57e2", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}

@@ -183,11 +183,18 @@ at least one. No CTA waits on another, and none joins another.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Projection | BF16, FP32 sums | 16 sequences | An octet | 16 of hidden | Hidden states in registers | Weights in registers | Registers |
 
-**Hand-offs.** Supply to projectors: a copy landed. Projectors to supply: a copy released. Each is a transaction
-barrier. Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each of these is a named
+**Hand-offs.** At entry the supply makes the copies' barriers and every other warp waits for that at a named barrier;
+the supply waits for no warp, and its tile's first copies are issued before it takes its registers. Supply to
+projectors: a copy landed. Projectors to supply: a copy released. Each is a transaction barrier. Projectors to solvers: a row's sums full. Solvers to projectors: the row's slot free. Each of these is a named
 barrier of every warp but the supply's, so a waiting warp is parked and issues nothing.
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
+
+**Stamps.** The decode arm is compiled unstamped and at the [stamp level](../../measurement/stamps.md) coarse, which a
+call at detail also takes; every other call of the producer runs its unstamped arm. A stamped warp marks its launch's
+two edges and, over its tile's first four units, its role's phases: the supply a unit's first copies as it issues
+them, a projector its wait for each of them and its arrival with the unit's sums, a solver its wait for those sums. In
+the stamped arm warps 4–19 take 80 registers, the rest the CTA has.
 
 **Shared memory.** The copies' barriers are a fixed tile. The rest is one run-time tile: the two slots of row sums,
 then the ring of copies. The launch function decides a copy's stages and the ring's copies from the call's hidden width
@@ -195,7 +202,9 @@ and its widest pass.
 
 **Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps,
 and a pass's copies fall as a copy's stages rise. A hidden width that is no multiple of 64 takes a copy a stage.
-Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves.
+Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves. The launch cuts a head's tiles
+for a call that has the card to itself: sequences that arrive together at one layer are served as one call, a batch the
+caller forms, whatever their context lengths.
 
 ### Architecture features
 
@@ -317,3 +326,9 @@ Blake (2026-12-21), on an entmax 1.5 or sparsemax row swept until its count of l
 place of a fixed count, after a row of plateaus left four sweeps 13% off its scale: "you are basically saying we hold the
 support nad just sweep until the new sweep setp is same as last support?"; told yes, capped at the contract's 16: "ok as
 long as it can be cheap."
+
+Blake (2026-12-22), on one decode call holding a CTA on every SM, so calls on separate streams run one after another:
+"i think its reasonable to say you just need to batch yourself."
+
+Blake (2026-12-22), on a stamped arm of the decode form, to place the time of a call that its counters do not: "ok to
+stamp thigns if you need to btw".

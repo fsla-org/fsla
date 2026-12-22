@@ -70,6 +70,7 @@ PRODUCE_CALL = (
     "solve_entmax_2",
     "copy_tied",
     "mode",
+    "stamp",
 )
 
 

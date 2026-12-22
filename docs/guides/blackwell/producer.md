@@ -161,7 +161,7 @@ What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form
 the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
 PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
 and then its gains'. It sizes the copies from the hidden width and the call's widest pass: where the hidden width is a
-multiple of 64 a copy is an odd count of stages, the most that leave `kWideRing` copies in the operands tile; any other
+multiple of 64 a copy is 4 past a multiple of 8 stages, the most that leave `kWideRing` copies in the operands tile; any other
 width takes a stage a copy, and the ring is as many copies as fit, eight at most.
 
 ### The copies
@@ -174,11 +174,22 @@ The maps are four-dimension views of the caller's tensors (`encode_map_4d`). The
 stages, a stage's stride 128 bytes, so one box brings several stages of each of its lines and lands them as 128-byte
 lines under the 128-byte swizzle, a row's stages on consecutive lines. The driver takes a view only where each stride
 is a multiple of the one before it, which a row of the hidden width is only when the width is a multiple of 64; the
-PLAIN view, the tensor as it is with a box one stage, serves every other width. A wide copy's count of stages is odd: a
-row's line of a stage is that many lines a row on, so the eight rows a load reads sit at eight places of the swizzle and
-the load has no bank conflict.
+PLAIN view, the tensor as it is with a box one stage, serves every other width.
+
+THE PROJECTOR'S LOAD AND THE BANKS ([bank conflicts](../bank-conflicts.md#the-bank-model)). A load is 16 bytes a lane,
+so it is served eight lanes at a time, and eight lanes are two rows' four pieces. A row's piece `c` of a line lies at
+piece `c XOR (line mod 8)`, and a row's line of a stage is the copy's stage count past the row before it. Where that
+count is 4 past a multiple of 8 the two rows' lines differ by 4 modulo 8, so their pieces lie in different halves of a
+line: eight places, one wavefront, four a load, which is the least 512 bytes take. An odd count leaves the two rows on
+the same four places three stages in four: seven wavefronts a load. The plain view's one stage a copy is that case.
 
 A copy's rows are the group's sixteen sequences' hidden states, then the pass's columns.
+
+THE ENTRY. The supply warp makes the copies' barriers, arrives on the entry's named barrier and issues its tile's first
+unit's copies at once, before it takes its registers. Every other warp waits at that barrier for the supply's arrival and
+then moves its registers, so the first copies are in flight under the CTA's set-up. At the sweep's centre the first copy
+is issued half a microsecond after a CTA's first instruction and lands two microseconds after that; the later copies have
+landed when the projectors reach them.
 
 ### The register tensor step
 
@@ -192,8 +203,12 @@ the instruction itself.
 ### The projector's order
 
 Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits for a copy on the copy's
-transaction barrier and walks its stages: a stage's operands are loaded while the stage before is stepped, so a shared
-load is a trip ahead of its steps. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
+transaction barrier and walks its stages two at a time with two sets of operands, each loaded again after its steps. As
+compiled, a trip is its eight steps an octet and then both sets' loads, and a step's hidden states are four words gathered
+from two 16-byte loads by register moves, sixteen a stage. Neither sets a stage's time: with every step replaced by an add
+a stage takes as long, about 100 cycles a warp at the sweep's centre, so shared memory's reads bound the projection. Each
+of the three warps reads the group's hidden states again for every stage. A group of
+eight sequences or fewer loads only its first eight rows of hidden states. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
 which is the warp's share of the twelve that fill the tensor pipe. After a copy's last stage the warp arrives on the
 copy's release. At the pass's end a lane adds each octet's chains and stores its two sequences' sums, 8 bytes each, into
 the octet's block of the unit's slot.
@@ -220,3 +235,24 @@ warp branches on is voted across it.
 A projector thread holds two stages of operands, a stage four 16-byte chunks of hidden states and two an octet, and at
 most six chains of four sums. A solver thread holds a row's eight logits, its eight values, eight gains and the biases
 of its octet, and is at its 72: one more held value spills.
+
+### The stamps
+
+The stamped decode arm (`produce_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
+cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce/blackwell/decode_stamps.h`
+states the sites, their names in a record and the warps' roles. `DecodeCursor` is the cursor at the arm's level, every
+call of it nothing in the unstamped arm.
+
+| Warp | Stamped | Record's name |
+| --- | --- | --- |
+| Every warp | Its first instruction and its last, a mark each on both clocks | `launch.begin`, `launch.end` |
+| Every warp | The entry: the barriers' set-up and the CTA's rendezvous | `phase.entry` |
+| Supply | The first four copies of a unit's first pass, each as it is issued | `phase.supply`, `op.copies.issue` |
+| Projector | A unit's projection, the wait for each of a pass's first four copies inside it, and its arrival with the sums | `phase.project`, `barrier.copy.wait`, `barrier.sums.arrive` |
+| Solver | Its wait for a unit's sums, then its solve and stores | `barrier.sums.wait`, `phase.solve` |
+
+Between a unit's work and the next a warp's phase is `await`. Units past a tile's fourth and copies past a pass's
+fourth stamp nothing, so a row holds a tile of any length. A solver's wait is at a named barrier, and a clock read does not wait for one: the stamp that ends
+the wait follows `warpline::after_wait()`. The three projector warps' arrivals are the release of a unit's sums, and a
+copy's landing is what a projector's wait for it ends on. The stamped arm's solver threads take 80 registers, the eight
+more holding the cursor beside a row.
