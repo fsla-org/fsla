@@ -86,6 +86,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const I64 levels = static_cast<I64>(widths.size());
   STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
                   "the producer takes one to four levels and a solve code a side and level");
+  for (const I64 width : widths)
+    STD_TORCH_CHECK(width >= 1 && width <= Layout::kTileColumns,
+                    "the producer's level width is 1 to 256, got ", width);
   const I64 sides = static_cast<I64>(codes.size()) / levels, terms = sides - 1;
   STD_TORCH_CHECK(
       terms >= 1 && terms <= Layout::kMaxTerms && static_cast<I64>(gain_slots.size()) == sides,
