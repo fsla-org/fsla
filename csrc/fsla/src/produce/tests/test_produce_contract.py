@@ -217,7 +217,8 @@ def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
 def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
     """A decode call (docs/specs/kernels/producer.md#decode-mode) is the decode form's
     (docs/specs/kernels/producer/blackwell.md#the-decode-form): its rows are the one-token prefill call's within a digit,
-    its scales and values within their roundings, and it makes no mask and no density. Widths that are no multiple of 8, every solve, tied levels and a hidden width that is no multiple of 32."""
+    its scales and values within their roundings, and it makes no mask and no density. Widths that are no multiple of
+    8, every solve, tied levels and a hidden width that is no multiple of 64."""
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax, softmax, tied
 
@@ -262,8 +263,8 @@ def test_a_decode_call_of_many_sequences_writes_each_as_the_call_of_that_sequenc
                 assert torch.equal(whole.routes.scales(side)[0][sequence : sequence + 1], alone.routes.scales(side)[0])
     write, read = whole.routes.scales("write")[0], whole.routes.scales("read")[0]
     assert bool(torch.isfinite(read).all()) and bool((read > 0).all()) and bool((write > 0).all())
-    assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), whole.routes.rows(0, "write")[:, :, :, None].expand(
-        19, 1, 2, 16, width))
+    tied_rows = whole.routes.rows(0, "write")[:, :, :, None].expand(19, 1, 2, 16, width)
+    assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), tied_rows)
 
 
 def test_a_decode_call_of_another_length_is_refused_by_name():

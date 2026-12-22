@@ -197,6 +197,7 @@ struct DecodeProject {
         left -= live;
         ring.advance(args);
       }
+
       static_for<Count>([&](auto i) {
         constexpr int kAt = decltype(i)::value;
         float total[4];
