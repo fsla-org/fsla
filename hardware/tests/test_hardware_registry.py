@@ -69,6 +69,7 @@ PRODUCE_CALL = (
     "solve_entmax_15",
     "solve_entmax_2",
     "copy_tied",
+    "mode",
 )
 
 

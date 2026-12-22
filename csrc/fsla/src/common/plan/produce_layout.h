@@ -14,6 +14,9 @@
 
 namespace fsla::plan {
 
+//: FIXED by the schema's mode codes (hardware/kernels/produce/schema.json): a prefill call, and a decode call.
+inline constexpr int kProducePrefill = 0, kProduceDecode = 1;
+
 //: A projected row of a head, in the projection's order: a level of the write or an untied level of a read term.
 struct ProduceRow {
   std::uint16_t width;   //: its logical width, its columns of the projection

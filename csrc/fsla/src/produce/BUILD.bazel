@@ -47,16 +47,36 @@ kernel_checks(
     name = "check",
     kernel = "produce",
     allow = [
-        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit", where = {"decode": [0]}),
+        allow(
+            "step_global",
+            24,
+            "The decode form holds a register tensor step's operands in registers as the caller holds them and loads them from global memory, 16 bytes a thread: a trip's loads are the next trip's operands, twelve a half of the trip.",
+            where = {"decode": [1]},
+        ),
+        allow(
+            "loop_convergence",
+            2,
+            "A solver warp's unit holds one reconvergence region, opened at its branch out for a sequence the call does not have, a vote's branch: the assembler keeps a branch on the lane's index inside it.",
+            where = {"decode": [1]},
+        ),
+        allow(
+            "load_in_trip",
+            1,
+            "A projector pass asks for its first two chunks of operands at its start: a thread's registers hold one pass's four chains, so the pass before it cannot ask for them.",
+            where = {"decode": [1]},
+        ),
         allow(
             "loop_convergence",
             8,
             "A row's count of live digits is one lane's add of a warp-uniform value, which the assembler makes a vote and its first lane's add inside a convergence region: once a held row and once a row swept in tensor memory. The values' stores of a 16-channel chunk share the token's predicate, which the assembler makes a branch around them: once in each of the sweep's two chunk bodies.",
+            where = {"decode": [0]},
         ),
         allow(
             "tensor_load_in_trip",
             4,
             "A sweep of tensor memory keeps one 16-word chunk in flight: a trip loads the chunk after next, waits and consumes the one its first half loaded. The gains' two chunks are read after their one wait.",
+            where = {"decode": [0]},
         ),
     ],
     sources = [":sources", "//csrc/fsla/src/produce/blackwell:sources"],

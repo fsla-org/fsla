@@ -13,6 +13,8 @@
 #include "plan/produce_layout.h"
 
 #include "common/arm_switch.cuh"
+#include "produce/blackwell/decode.cuh"
+#include "produce/blackwell/decode_storage.cuh"
 #include "produce/blackwell/launch.cuh"
 #include "produce/blackwell/storage.cuh"
 #include "produce_selection.inc"
@@ -133,8 +135,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     gain_count += slot >= 0;
   }
   const auto planned = plan::produce_profile_arm(profile, descriptor, device, call);
-  const int arm = planned.residues;
-  const bool with_lo = !lo.empty();
+  const bool with_lo = !lo.empty(), decode = planned.mode == plan::kProduceDecode;
+  STD_TORCH_CHECK(!decode || (tokens == 1 && !with_lo),
+                  "a decode call of the producer is one token a sequence and writes no lo plane");
 
   operand(x, device, Dtype::BFloat16, {batch, tokens, hidden}, "the producer's hidden states");
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
@@ -147,8 +150,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
             alignof(float));
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
-  operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
-  operand(counts, device, Dtype::Long, {rows + 1}, "the producer's counts");
+  if (decode) {
+    STD_TORCH_CHECK(density.numel() == 0 && counts.numel() == 0,
+                    "a decode call of the producer makes no density and takes no counts");
+  } else {
+    operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
+    operand(counts, device, Dtype::Long, {rows + 1}, "the producer's counts");
+  }
   const I64 tiles = (tokens + kRowTokens - 1) / kRowTokens;
   const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
   STD_TORCH_CHECK(
@@ -171,6 +179,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       planes.digits[read] = digits[2 * level + read].mutable_data_ptr<std::uint8_t>();
       planes.scale[read] = scales[2 * level + read].mutable_data_ptr<float>();
       const auto& mask = masks[2 * level + read];
+      STD_TORCH_CHECK(!decode || mask.numel() == 0, "a decode call of the producer makes no mask");
       if (mask.numel() != 0) {
         if (read) {
           operand(mask, device, Dtype::Int, {terms, batch, heads, words, width},
@@ -190,12 +199,112 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   }
   for (int row = 0; row < rows; ++row) {
     const auto& target = args.target[row];
-    STD_TORCH_CHECK(!target.masked || args.level[target.level].mask[target.side != 0] != nullptr,
-                    "a level that can make zeros takes its mask");
+    STD_TORCH_CHECK(
+        decode || !target.masked || args.level[target.level].mask[target.side != 0] != nullptr,
+        "a level that can make zeros takes its mask");
   }
   if (with_lo)
     operand(*gains, device, Dtype::Float, {batch, heads, gain_count, tokens},
             "the producer's gains");
+
+  const auto stream = current_stream(device);
+  if (decode) {
+    //: A decode call: its head's rows and value octets as units, cut into tiles a CTA each.
+    using F = blackwell::DecodeForm;
+    blackwell::DecodeArguments to{};
+    int units = 0, source = 0, widest = 0;
+    const auto shaped = [&](blackwell::DecodeUnit& unit) {
+      unit.slices = static_cast<std::uint8_t>(blackwell::decode_slices(unit.octets));
+      //: A row's totals reach its lanes of logits and the lanes that store its outputs' scales.
+      unit.reach = static_cast<std::uint8_t>(blackwell::decode_reach(
+          std::max<int>(unit.logits, Layout::rounded(unit.outputs, F::kOctet) / F::kOctet)));
+      unit.wrap = blackwell::Divisor::of(unit.octets);
+      const I64 chunks = (hidden + F::kChunk - 1) / F::kChunk;
+      unit.span = static_cast<int>((chunks + unit.slices - 1) / unit.slices);
+      widest = std::max(widest, unit.cells());
+    };
+    for (int row = 0; row < rows; ++row) {
+      const auto& target = args.target[row];
+      auto& unit = to.unit[units++];
+      unit.source = static_cast<std::uint16_t>(source);
+      unit.width = static_cast<std::uint16_t>(row_widths[row]);
+      unit.kind = target.code;
+      unit.level = target.level;
+      //: The row's planes: its own side's, then each read term's tied to it.
+      unit.side[unit.outputs++] = target.side;
+      for (int term = 0; term < static_cast<int>(terms); ++term)
+        if ((target.tied >> term) & 1u)
+          unit.side[unit.outputs++] = static_cast<std::uint8_t>(1 + term);
+      for (int output = 0; output < unit.outputs; ++output) {
+        unit.gain[output] = target.level == 0 ? args.gain_slot[unit.side[output]] : std::int8_t{-1};
+        unit.gained |= unit.gain[output] >= 0;
+      }
+      unit.logits =
+          static_cast<std::uint8_t>(Layout::rounded(row_widths[row], F::kOctet) / F::kOctet);
+      unit.octets = static_cast<std::uint8_t>(
+          unit.logits + (unit.gained ? Layout::rounded(unit.outputs, F::kOctet) / F::kOctet : 0));
+      shaped(unit);
+      source += row_widths[row];
+    }
+    for (int channel = 0; channel < channels; channel += F::kValueColumns) {
+      auto& unit = to.unit[units++];
+      unit.source = static_cast<std::uint16_t>(channel);
+      unit.width = static_cast<std::uint16_t>(std::min<I64>(F::kValueColumns, channels - channel));
+      unit.kind = F::kValues;
+      unit.logits = unit.octets =
+          static_cast<std::uint8_t>(Layout::rounded(unit.width, F::kOctet) / F::kOctet);
+      shaped(unit);
+    }
+    const I64 groups = (batch + F::kSequences - 1) / F::kSequences;
+    const I64 cut = blackwell::decode_tiles(planned.sm_count, groups * heads, units);
+    for (I64 tile = 0; tile <= cut; ++tile)
+      to.first[tile] = static_cast<std::uint8_t>(tile * units / cut);
+    const I64 ctas = groups * heads * cut;
+    STD_TORCH_CHECK(ctas <= std::numeric_limits<int>::max(),
+                    "the producer's grid exceeds the device X dimension");
+    for (I64 level = 0; level < levels; ++level) {
+      to.level[level] = args.level[level];
+      to.aligned[level] = args.aligned[level];
+    }
+    to.hidden_states = static_cast<const __nv_bfloat16*>(x.const_data_ptr());
+    to.route_weights = static_cast<const __nv_bfloat16*>(route_W.const_data_ptr());
+    to.value_weights = static_cast<const __nv_bfloat16*>(v_W.const_data_ptr());
+    to.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
+    to.gain_bias = gain_bias.const_data_ptr<float>();
+    to.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
+    to.per_tiles = blackwell::Divisor::of(static_cast<unsigned>(cut));
+    to.per_heads = blackwell::Divisor::of(static_cast<unsigned>(heads));
+    to.batch = static_cast<int>(batch);
+    to.heads = static_cast<int>(heads);
+    to.hidden = static_cast<int>(hidden);
+    to.channels = static_cast<int>(channels);
+    to.terms = static_cast<int>(terms);
+    to.routing_columns = static_cast<int>(routing);
+    to.gain_columns = gain_count;
+    to.slot_bytes = widest * F::kBlockBytes;
+    //: An operand's element and a plane's line are indexed in 32 bits.
+    const I64 planes = batch * heads * terms;
+    STD_TORCH_CHECK(
+        std::max({batch * hidden, heads * (routing + gain_count + channels) * hidden,
+                  planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1)
+                      * kRowTokens})
+            <= std::numeric_limits<std::uint32_t>::max(),
+        "an operand or a plane of the producer's decode call passes a 32-bit index");
+    build_switch(card, [&](auto build) {
+      const int ring = std::min<int>(
+          F::kMaxRing, blackwell::DecodeStorage<decltype(build)>::kSumsBytes / to.slot_bytes);
+      STD_TORCH_CHECK(ring >= F::kMinRing, "the producer's row sums do not fit the card");
+      to.ring = ring;
+    });
+    arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
+      using Row = decltype(key);
+      if constexpr (Row::values[1] != 0) {
+        FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+            to, static_cast<unsigned>(ctas), stream)));
+      }
+    });
+    return;
+  }
 
   args.layout = Layout::cut(row_widths, rows, gain_count, static_cast<int>(channels));
   args.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
@@ -240,7 +349,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
   encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
 
-  const auto stream = current_stream(device);
   build_switch(card, [&](auto build) {
     using Bt = decltype(build);
     const int ring =
@@ -258,12 +366,15 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   });
   //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
-  arm_switch<ProduceArmSet>({arm}, [&](auto key) {
+  arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
     using Row = decltype(key);
     STD_TORCH_CHECK(
         (Row::values[0] != 0) == with_lo,
         "the lo plane and the gains are handed to the profile that writes them, and to no other");
-    FSLA_CUDA_CHECK(blackwell::launch<Row::values[0]>(args, stream));
+    if constexpr (Row::values[1] == 0) {
+      FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1]>(
+          args, static_cast<unsigned>(args.ctas), stream)));
+    }
   });
 }
 

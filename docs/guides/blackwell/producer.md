@@ -149,3 +149,54 @@ Each component's line is stated here before its code: who executes it, how often
 | Solver, a sparsemax row of w logits | The same | w / 2 for the max; eight sweeps of five a logit, each closed by a reciprocal; three a logit to quantize; the pack, the ballot, the count and the stores as entmax 1.5's: 801 at w = 16 |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and two 16-byte stores, a 16 channels |
 | Solver, the density | One lane a solver warp, a row that can make zeros | One integer reduction |
+
+## The decode form
+
+What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form) rests on, as
+`csrc/fsla/src/produce/blackwell/decode_arm.cuh` builds it.
+
+### The launch's decisions
+
+`produce.cu` turns the head into UNITS, a row each and the values two octets at a time, and cuts them into tiles
+(`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's SLICES are the fewest powers of two that give it 16 chains
+(`decode_slices`, eight at most), and a slice's span is its 32s of the hidden width. The ring is as many slots of the
+call's widest unit as fit the sums tile, eight at most.
+
+### The register tensor step
+
+A lane is `(g, t)`, `g` its index over 4 and `t` its index modulo 4. It holds the hidden states of sequences `g` and
+`g + 8` and the weights of the octet's column `g`, at K pairs `2t` and `2t + 8`, and the sums of those two sequences at
+columns `2t` and `2t + 1`. K is summed over, so its order is free: a lane's one 16-byte load of the eight hidden elements
+at `S + 8t` feeds two steps, its first two words and then its last two, for both operands alike. A CHUNK is those 32 of
+the hidden width. `ops::register_mma` takes a sequence's low and high K words together and orders them for the
+instruction itself.
+
+### The projector's order
+
+A CELL is an octet's slice, one chain. A pass holds four cells; warp `w` takes the passes `w`, `w + 4`, and so on.
+A trip of a pass steps two chunks of each cell and asks for the two chunks after them, so a load is a trip ahead of its
+steps; the pass's first two chunks are asked for at its start. A chunk past the slice's span or the hidden width, a
+sequence past the call's and a column past the unit's load nothing and hold zeros, and their steps add zero. At the
+pass's end a lane stores its two sequences' sums, 8 bytes each, into the cell's block of the unit's slot.
+
+### A slot
+
+A unit's slot is a block a slice and octet, `[slice][octet]`, each 16 sequences of 8 sums. A block's stride is 528
+bytes: the 16 past its 512 turn each next block's banks by four words, so a solver's lanes, an octet each, load 16
+bytes without a conflict.
+
+### A solver warp's order
+
+It waits for the unit's sums as a whole warp, joins its sequence's slices an octet a lane (a row's gain octets into a
+second set of eight registers), and releases the slot before it solves. Every bias is asked for before any is used. A
+row's totals (its largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers
+its lanes of logits and the lanes that store its scales; a logit past the width is absent from every total and its digit
+is zero. A lane stores eight digits into the token's line, every lane zeros into the tile's other 63 lines, and lane
+`e / 8` the scale of output `e` with its gain. What the warp branches on is voted across it.
+
+### Registers
+
+A projector thread holds four cells: 16 sums, two chunks of three operands each (96), and its operands' addresses. A
+solver thread holds a row's eight logits, its eight values, eight gains and the biases and planes of its eight outputs,
+and is at its 72: one more held value spills.
+

@@ -2,37 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // THE PRODUCER'S MATCHER (docs/specs/interface/descriptors.md): its arm's `lo` from the profile a call's descriptor is of, the
 // forward's (hardware/kernels/produce) without the lo plane and the backward profile's (hardware/kernels/produce_backward),
-// whose training forward writes it; every other fact the producer reads is run time.
+// whose training forward writes it, and its form from the forward descriptor's mode, a decode call's or every other
+// call's (docs/specs/kernels/producer.md#decode-mode); every other fact the producer reads is run time.
 #pragma once
 
 #include <string>
+#include <tuple>
 
 #include "plan/produce/facts.h"
 #include "plan/produce_backward/facts.h"
+#include "plan/produce_layout.h"
 #include "plan/rules.h"
 
 namespace fsla::plan {
 
-//: the key of `produce_kernel<Build, residues>`
+//: the key of `produce_kernel<Build, residues, decode>`
 struct ProduceArm {
-  int residues;
+  int residues, decode;
 
   constexpr bool operator==(const ProduceArm&) const = default;
 
-  constexpr bool operator<(const ProduceArm& o) const { return residues < o.residues; }
+  constexpr bool operator<(const ProduceArm& o) const {
+    return std::tie(residues, decode) < std::tie(o.residues, o.decode);
+  }
 };
 
 using ProduceReach = Reach<ProduceArm, 2>;
 
-constexpr ProduceReach produce_reach(const produce::Facts&) {
+constexpr ProduceReach produce_reach(const produce::Facts& d) {
   ProduceReach r;
-  r.arm({0});
+  fork(
+      eq(produce::Reader::mode(d), kProduceDecode), [&] { r.arm({0, 1}); }, [&] { r.arm({0, 0}); });
   return r;
 }
 
 constexpr ProduceReach produce_reach(const produce_backward::Facts&) {
   ProduceReach r;
-  r.arm({1});
+  r.arm({1, 0});
   return r;
 }
 

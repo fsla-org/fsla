@@ -4,6 +4,6 @@
 {"pinned_at": "78449e720d41", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}
 {"pinned_at": "170a54053135", "reviewed": true, "sha256": "00153951854d1b75", "target": "docs/specs/state/format.md#two-topologies"}
-{"pinned_at": "4df87c370665", "reviewed": true, "sha256": "1eb6f2d1d0cb05cf", "target": "fsla/ops/produce.py::launch"}
+{"pinned_at": "b00bb7d9379b", "reviewed": true, "sha256": "c59b8fd017bb8946", "target": "fsla/ops/produce.py::launch"}
 {"pinned_at": "dd3ebbcb3668", "reviewed": true, "sha256": "b579b1f90bfccae7", "target": "fsla/ops/produce.py::produce_prefill"}
 {"pinned_at": "e220dcc03b6c", "reviewed": true, "sha256": "e367720fd48219a3", "target": "tests/oracle/tolerances.py::PRODUCE_LEVELS"}

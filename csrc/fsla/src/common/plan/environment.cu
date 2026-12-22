@@ -187,7 +187,8 @@ ProduceProfile profile_arm(const std::vector<std::int64_t>& words, int device,
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
   same_fact(R::copy_tied(d), call.tied, "tied copy");
-  return {produce_arm(d).residues, R::l2_bytes(d).lo, R::sm_count(d).lo};
+  const auto arm = produce_arm(d);
+  return {arm.residues, arm.decode, R::mode(d).lo, R::l2_bytes(d).lo, R::sm_count(d).lo};
 }
 
 CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,

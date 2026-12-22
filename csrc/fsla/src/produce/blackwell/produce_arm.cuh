@@ -13,6 +13,7 @@
 #include "common/atoms/registers.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
+#include "produce/blackwell/decode_arm.cuh"
 #include "produce/blackwell/issue.cuh"
 #include "produce/blackwell/launch.cuh"
 #include "produce/blackwell/solver.cuh"
@@ -51,18 +52,16 @@ __device__ __forceinline__ void write_density(const Arguments& args) {
   }
 }
 
-template <int kCc, int Residues>
-__global__ __launch_bounds__(kThreads, 1) void produce_kernel(
-    const __grid_constant__ Arguments args) {
-  using Bt = arch::BuildTag<arch::Build{kCc}>;
+//: The CTA of every call but a decode call.
+template <class Bt, int Residues>
+__device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, unsigned block) {
   using S = Storage<Bt>;
   using Tiles = typename S::Tiles;
 
   //: @region entry
-  const int thread = static_cast<int>(threadIdx.x);
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
   const int lane = thread % ops::kBallotLanes;
-  const Run run = Run::of(args, blockIdx.x);
+  const Run run = Run::of(args, block);
   auto& edges = *Tiles::template get<Controls>();
   auto& operands = *Tiles::template get<Operands>();
   const bool issues = warp == kIssuer, supplies = warp == kSupply;
@@ -100,24 +99,44 @@ __global__ __launch_bounds__(kThreads, 1) void produce_kernel(
   if (thread == 0 && static_cast<std::uint64_t>(joined) + 1 == args.ctas) write_density(args);
 }
 
-template <int Residues>
-cudaError_t launch(const Arguments& args, cudaStream_t stream) {
-  using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
-  using Tiles = typename Storage<Bt>::Tiles;
-  constexpr auto kernel = produce_kernel<arch::kArch, Residues>;
+//: The threads of an arm's CTA and its shared memory: the decode form's, or the form of every other call.
+template <class Bt, int Decode>
+struct ArmShape {
+  static constexpr int kThreads = Decode != 0 ? DecodeForm::kThreads : blackwell::kThreads;
+  static constexpr std::int64_t kBytes =
+      Decode != 0 ? DecodeStorage<Bt>::Tiles::kBytes : Storage<Bt>::Tiles::kBytes;
+};
+
+template <int kCc, int Residues, int Decode>
+__global__ __launch_bounds__(Decode != 0 ? DecodeForm::kThreads : kThreads, 1) void produce_kernel(
+    const __grid_constant__ typename ArgumentsOf<Decode>::Type args) {
+  using Bt = arch::BuildTag<arch::Build{kCc}>;
+  const int thread = static_cast<int>(threadIdx.x);
+  if constexpr (Decode != 0) {
+    decode_cta<Bt>(args, thread, blockIdx.x);
+  } else {
+    prefill_cta<Bt, Residues>(args, thread, blockIdx.x);
+  }
+}
+
+template <int Residues, int Decode>
+cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned blocks,
+                       cudaStream_t stream) {
+  using Shape = ArmShape<arch::BuildTag<arch::Build{arch::kArch}>, Decode>;
+  constexpr auto kernel = produce_kernel<arch::kArch, Residues, Decode>;
   const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                           static_cast<int>(Tiles::kBytes));
+                                           static_cast<int>(Shape::kBytes));
   if (status != cudaSuccess) return status;
   cudaLaunchConfig_t config{};
-  config.gridDim = dim3(Run::blocks(args));
-  config.blockDim = dim3(kThreads);
-  config.dynamicSmemBytes = Tiles::kBytes;
+  config.gridDim = dim3(blocks);
+  config.blockDim = dim3(Shape::kThreads);
+  config.dynamicSmemBytes = Shape::kBytes;
   config.stream = stream;
   return cudaLaunchKernelEx(&config, kernel, args);
 }
 
 }  // namespace fsla::produce::blackwell
 
-#define FSLA_PRODUCE_ARM_DEFINE(Index, Residues)                                 \
-  template cudaError_t fsla::produce::blackwell::launch<Residues>(               \
-      const fsla::produce::blackwell::Arguments&, cudaStream_t);
+#define FSLA_PRODUCE_ARM_DEFINE(Index, Residues, Decode)                                        \
+  template cudaError_t fsla::produce::blackwell::launch_arm<Residues, Decode>(                  \
+      const fsla::produce::blackwell::ArgumentsOf<Decode>::Type&, unsigned, cudaStream_t);

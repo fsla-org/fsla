@@ -35,9 +35,9 @@ def _run(tmp_path: Path, *kernels: str):
 def test_the_built_contract_reaches_both_arms_and_so_does_the_trees_own(tmp_path):
     run, out = _run(tmp_path, "produce", "produce_backward")
     assert run.returncode == 0, run.stderr
-    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == [[0], [1]]
+    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == [[0, 0], [0, 1], [1, 0]]
     graph = json.loads((ROOT / "csrc" / "fsla" / "produce_plan" / "produce_arm_rows.json").read_text())
-    assert graph == {"family": "produce", "key": ["residues"], "arms": [[0], [1]]}
+    assert graph == {"family": "produce", "key": ["residues", "decode"], "arms": [[0, 0], [0, 1], [1, 0]]}
 
 
 def test_the_family_reads_each_of_its_profiles_once_and_no_other_kernels(tmp_path):

@@ -198,3 +198,84 @@ def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_cal
         assert torch.equal(mine[:, first:last], its)
     for mine, its in zip(whole.routes.scales("read"), part.routes.scales("read"), strict=True):
         assert torch.equal(mine[:, first * terms : last * terms], its)
+
+
+def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
+    """A layer of the declared routing with drawn biases, and its routing."""
+    import fsla
+
+    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm(write),
+                           read=tuple(fsla.RoutingTerm(term) for term in read), bias=True)
+    torch.manual_seed(seed)
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=d_v).cuda().eval()
+    with torch.no_grad():
+        layer.route_bias.normal_(std=0.5)
+        layer.gain_bias.normal_(std=0.5)
+    return layer, routing
+
+
+def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
+    """A decode call (docs/specs/kernels/producer.md#decode-mode) is the decode form's
+    (docs/specs/kernels/producer/blackwell.md#the-decode-form): its rows are the one-token prefill call's within a digit,
+    its scales and values within their roundings, a routing tile's other tokens zeros, and it makes no mask and no
+    density. Widths that are no multiple of 8, every solve, tied levels and a hidden width that is no multiple of 32."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = _decode_layer(
+        (12, 100, 20), (entmax(1.5), softmax(), entmax(2.0)),
+        ((tied(), entmax(1.5), softmax()), (softmax(), tied(), entmax(1.5))), hidden=72, heads=3, d_v=16, seed=31)
+    with torch.no_grad():
+        x = torch.randn(5, 1, 72, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        made, token = launch(x, routing, weights, decode=True), launch(x, routing, weights)
+    assert made.masks is None and made.density is None
+    for level in range(3):
+        for side in ("write", "read"):
+            mine, its = made.routes.rows(level, side).int(), token.routes.rows(level, side).int()
+            assert int((mine - its).abs().max()) <= 1 and bool((mine.amax(dim=-1) == 255).all())
+    for blocks in (made.routes.write, made.routes.read):
+        for block in blocks:
+            assert int(block.data[..., 1:, :].count_nonzero()) == 0
+    for side in ("write", "read"):
+        for mine, its in zip(made.routes.scales(side), token.routes.scales(side), strict=True):
+            assert bool(((mine - its).abs() <= 1e-4 * its.abs()).all())
+    mine, its = made.values.float(), token.values.float()
+    assert bool(((mine - its).abs() <= its.abs() / 64 + 1e-3).all())
+
+
+@pytest.mark.parametrize("width", [256, 12])
+def test_a_decode_call_of_many_sequences_writes_each_as_the_call_of_that_sequence_alone(width):
+    """A CTA holds up to 16 sequences, a row of the tensor step each, and a sequence's sums do not depend on its row:
+    19 sequences, two groups, each bit for bit its own call. A 256-wide row tied by 16 read terms with their gains is the
+    widest unit, 35 octets; a 12-wide one stores 17 scales from three lanes where its logits fill two."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    layer, routing = _decode_layer((width,), (entmax(1.5),), tuple((tied(),) for _ in range(16)),
+                                   hidden=40, heads=2, d_v=8, seed=37)
+    with torch.no_grad():
+        x = torch.randn(19, 1, 40, device="cuda").bfloat16()
+        weights = layer._weights(x)
+        whole = launch(x, routing, weights, decode=True)
+        for sequence in (0, 7, 15, 16, 18):
+            alone = launch(x[sequence : sequence + 1].contiguous(), routing, weights, decode=True)
+            assert torch.equal(whole.values[sequence : sequence + 1], alone.values)
+            for side in ("write", "read"):
+                assert torch.equal(whole.routes.rows(0, side)[sequence : sequence + 1], alone.routes.rows(0, side))
+                assert torch.equal(whole.routes.scales(side)[0][sequence : sequence + 1], alone.routes.scales(side)[0])
+    write, read = whole.routes.scales("write")[0], whole.routes.scales("read")[0]
+    assert bool(torch.isfinite(read).all()) and bool((read > 0).all()) and bool((write > 0).all())
+    assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), whole.routes.rows(0, "write")[:, :, :, None].expand(
+        19, 1, 2, 16, width))
+
+
+def test_a_decode_call_of_another_length_is_refused_by_name():
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    layer, routing = _decode_layer((16, 16), (entmax(1.5), softmax()), ((softmax(), entmax(1.5)),),
+                                   hidden=64, heads=1, d_v=8, seed=41)
+    x = torch.randn(1, 2, 64, device="cuda").bfloat16()
+    with torch.no_grad(), pytest.raises(ValueError, match="a decode call of the producer is one token a sequence, got 2"):
+        launch(x, routing, layer._weights(x), decode=True)

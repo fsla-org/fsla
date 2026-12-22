@@ -61,6 +61,7 @@ def test_the_call_facts_state_the_logical_widths_the_depth_and_the_solves():
     ({"d_v": 3}, "the producer's value channels are even and at most 256, got 3"),
     ({"d_v": 258}, "the producer's value channels are even and at most 256, got 258"),
     ({"tokens": 0}, "the producer takes a token, a write head and a batch-head or more"),
+    ({"tokens": 2, "mode": 1}, "a decode call of the producer is one token a sequence, got 2"),
 ])
 def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
     with pytest.raises(ValueError, match=text):
@@ -72,11 +73,18 @@ def test_the_contract_admits_each_profile_and_names_its_arm(profile, residues):
     """The contract holds each profile's descriptors: the planner admits the call and names the arm its
     matcher picks, without the lo plane for the forward and with it for the backward profile."""
     run = _plan(profile, _facts())
-    assert run.returncode == 0 and f"arm: residues={residues}" in run.stdout, run.stderr
+    assert run.returncode == 0 and f"arm: residues={residues} decode=0" in run.stdout, run.stderr
+
+
+def test_a_decode_call_is_the_forwards_descriptor_in_its_decode_mode_and_takes_the_decode_arm():
+    """One descriptor serves both entries: its mode fact sends a decode call, one token a sequence, to the decode arm
+    (docs/specs/kernels/producer.md#decode-mode)."""
+    run = _plan("produce", _facts(tokens=1, mode=1))
+    assert run.returncode == 0 and "arm: residues=0 decode=1" in run.stdout, run.stderr
 
 
 def test_the_planner_checks_the_descriptor_and_picks_its_matchers_arm():
-    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d).residues" in ENV
+    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d)" in ENV
 
 
 @pytest.mark.parametrize("text", [

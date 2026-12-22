@@ -79,7 +79,4 @@ struct Arguments {
   int routing_columns, stages, ring, blocks, pairs, head_group;
 };
 
-template <int Residues>
-cudaError_t launch(const Arguments& args, cudaStream_t stream);
-
 }  // namespace fsla::produce::blackwell

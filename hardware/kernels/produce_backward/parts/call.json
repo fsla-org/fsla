@@ -71,6 +71,10 @@
         "hi": 1
       },
       "declared_by": "produce.cu: a tied read entry is its write level's copy (code -1)"
+    },
+    "mode": {
+      "value": 0,
+      "declared_by": "produce.cu: a prefill call, which makes the masks and their density"
     }
   }
 }
