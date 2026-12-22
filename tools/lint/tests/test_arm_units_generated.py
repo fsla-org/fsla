@@ -50,5 +50,16 @@ def test_a_family_with_an_arm_list_but_a_hand_instantiated_unit_is_refused(tmp_p
     assert found and not any("has no arm list" in f for f in found)
 
 
+def test_arm_launches_participate_in_the_calls_passes(tmp_path):
+    root = tree(tmp_path, HOST_HALF, arm_list=True)
+    arm = root / "csrc/fsla/src/fam/hopper/fam_arm.cuh"
+    for raw in ("cudaLaunchKernelEx\n(&config, kernel, args)", "cuLaunchKernel(f)", "f<<<1, 1>>>()"):
+        arm.write_text(KERNEL + raw)
+        found = lint_standards.check_arm_units_are_generated(root)
+        assert any("fam_arm.cuh:" in f and "stamp_rows::launch_kernel" in f for f in found)
+    arm.write_text(KERNEL + '// cudaLaunchKernelEx\nstamp_rows::launch_kernel<0>(config, kernel, "fam", args);')
+    assert lint_standards.check_arm_units_are_generated(root) == []
+
+
 def test_the_shipped_tree_passes():
     assert lint_standards.check_arm_units_are_generated() == []
