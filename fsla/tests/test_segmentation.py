@@ -345,13 +345,13 @@ def _step(tokens, limit, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2
 
 
 @pytest.mark.parametrize("tokens", [1, 31, 32, 33, 63, 64, 65, W - 1, W, W + 1])
-@pytest.mark.parametrize("read_terms", [1, 3, 8])
+@pytest.mark.parametrize("read_terms", [1, 3, 16])
 def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, read_terms):
     step = _step(tokens, 1, read_terms=read_terms)
     unmasked = _step(tokens, 1, read_terms=read_terms, masks=(0, 0))
     masks = 6 * (16 * read_terms + 128) * ((tokens + 31) // 32) * 4
     assert step["workspace"] == unmasked["workspace"] + masks
-    assert unmasked["workspace"] == 256
+    assert unmasked["workspace"] == 384
     rows = (tokens + 63) // 64 * 64
     inputs = 6 * ((read_terms + 1) * (rows * 144 + tokens * 3 * 4) + tokens * 40 * 2)
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
@@ -370,7 +370,7 @@ def test_memory_limit_at_and_one_byte_short_of_a_step(windows, heads):
 
 
 @pytest.mark.parametrize("suffix", ["7,2,64,1,1,16", "2,2,64,2,0,16", "2,2,64,0,0,48",
-                                    "18,2,64,1,1,16", "2,2,64,1,1,16,16,16,16,16"])
+                                    "34,2,64,1,1,16", "2,2,64,1,1,16,16,16,16,16"])
 def test_step_refuses_invalid_groups_masks_and_aligned_widths(suffix):
     run = subprocess.run([str(TOOL), "--step", f"1024,1024,1,{suffix}"],
                          capture_output=True, text=True, timeout=60)

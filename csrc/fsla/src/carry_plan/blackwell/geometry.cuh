@@ -20,6 +20,10 @@ using Shape = std::uint32_t;
 
 //: FIXED by the four levels sharing a warp of 32 lanes
 inline constexpr int kPrefixes = ops::kBallotLanes / plan::kCarryMaxLevels;
+//: A lane holds one level of kLaneTerms read terms, kWarpTerms apart.
+inline constexpr int kWarpTerms = ops::kBallotLanes / plan::kCarryMaxLevels;
+inline constexpr int kLaneTerms = plan::kMaxReadTerms / kWarpTerms;
+static_assert(kLaneTerms * kWarpTerms == plan::kMaxReadTerms);
 //: FIXED by the initial 16-digit batch line
 inline constexpr int kSeedBits = 4;
 
@@ -159,18 +163,27 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   constexpr plan::CarryLayout layout{Depth, Share};
   constexpr int kLevels = plan::kCarryMaxLevels;
 
-  const int row = lane / kLevels, level = lane % kLevels;
+  const int level = lane % kLevels;
   const int read_terms = args.read_terms;
-  const bool live_term = row < read_terms && level < Depth;
   const bool writer = lane < Depth;
-  const int read_byte = live_term ? args.density[row * Depth + level] : 0;
+  const auto term = [&](int i) { return lane / kLevels + i * kWarpTerms; };
+  const auto live = [&](int row) { return row < read_terms && level < Depth; };
+  int read_byte[kLaneTerms];
+  static_for<kLaneTerms>([&](auto i) {
+    const int row = term(i);
+    read_byte[i] = live(row) ? args.density[row * Depth + level] : 0;
+  });
   const int write_byte = writer ? args.density[read_terms * Depth + level] : 0;
-  const int r = live_term ? (args.masks[row][level].words ? read_byte + 1 : 256) : 0;
+  int sum = 0;
+  static_for<kLaneTerms>([&](auto i) {
+    const int row = term(i);
+    const int r = live(row) ? (args.masks[row][level].words ? read_byte[i] + 1 : 256) : 0;
+    if (live(row)) table.fill(row * kLevels + level, r);
+    sum += r;
+  });
   const int w = args.masks[read_terms][level].words ? write_byte + 1 : 256;
-  if (live_term) table.fill(lane, r);
   if (writer) table.fill(Probability::kWriter + level, w);
   constexpr int kLanes = ops::kBallotLanes;
-  int sum = r;
 #pragma unroll
   for (int step = kLevels; step < kLanes; step *= 2) sum += ops::lane_xor(sum, step);
 
@@ -197,7 +210,8 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     const bool legal = axis < Depth && exponent(box, grow) < limit;
     const Shape next = box + (static_cast<Shape>(legal) << (8 * grow));
     const auto candidate = choices.evaluate(next, min(bits + 1, target));
-    const int gain = legal ? __float_as_int(policy.gain(best, candidate)) : -1;
+    //: A gain is nonnegative, so an axis at its limit takes -1 with no branch in the loop.
+    const int gain = __float_as_int(policy.gain(best, candidate)) | (static_cast<int>(legal) - 1);
     const int most = ops::lane_max(gain);
     const int winner = ops::lowest_set_raw(ops::lane_ballot(gain == most));
     box = ops::lane_broadcast(next, winner);
@@ -228,7 +242,10 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     out.read.lines = t;
     out.rings = rings;
   }
-  if (live_term) out.range_base[row][level] = args.masks[row][level].digit_base;
+  static_for<kLaneTerms>([&](auto i) {
+    const int row = term(i);
+    if (live(row)) out.range_base[row][level] = args.masks[row][level].digit_base;
+  });
   if (writer) out.range_base[read_terms][level] = args.masks[read_terms][level].digit_base;
 }
 

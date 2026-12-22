@@ -196,7 +196,8 @@ CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<i
   const auto shape = carry_shape(widths, masked, batch_terms, writers);
   STD_TORCH_CHECK(shape.levels,
                   "carry_plan takes one to four aligned widths (powers of two from 16 to 256), "
-                  "two level masks and one to eight read terms per head");
+                  "two level masks and 1 to ",
+                  kMaxReadTerms, " read terms per head");
   return shape;
 }
 

@@ -25,8 +25,8 @@ before either one runs. The fold's oracle, `carry:fold_oracle`, includes plannin
 ## Call workspace
 
 The [segment policy](../../specs/interface/segments.md#memory-handle) and allocator use the same worst-case
-layout in `common/plan/carry_plan.h`. The first 256 bytes hold the box, traversals, ring allocation and range
-bases for up to eight terms and one writer at four levels. Each base counts digits from the end of the record.
+layout in `common/plan/carry_plan.h`. The first 384 bytes hold the box, traversals, ring allocation and range
+bases for up to 16 terms and one writer at four levels. Each base counts digits from the end of the record.
 Multiply it by the number of write batch-heads, ceil(T/32) and four to get a byte offset. Each reserved level
 holds its full aligned width in digits, so its start is a multiple of 64 bytes even for one token.
 
@@ -74,12 +74,12 @@ then chooses the largest nonnegative benefit, with the first matching group brea
 In `select_geometry`, each round doubles the box until it reaches the cluster volume. Score tile
 prefixes only up to one CTA's volume. Keep the winning visits as the next round's baseline.
 
-Transpose the density data once. The 32 lanes own the eight terms by four levels, with the first four
-lanes also staging writer data. Issue the density loads before building the traversal keys. For each
+Transpose the density data once. Each of the 32 lanes owns one level of two terms, eight terms apart,
+with the first four lanes also staging writer data. Issue the density loads before building the traversal keys. For each
 density entry store q at each of the nine powers of two in a named shared tile. Use a nine-word row
 stride. Concurrent row writes at one power visit distinct banks. When scoring, each instruction reads
 one row, so equal addresses broadcast and different powers occupy distinct banks. The warp rendezvous
-precedes any read of another lane's data. This costs at most 1,296 bytes a CTA.
+precedes any read of another lane's data. This costs at most 2,448 bytes a CTA.
 
 Pack log extents as bytes. Each side needs one PRMT to visit levels in density order, one subtraction
 and clamp per level to spend the prefix, and one PRMT to restore declared order. For the write and each term issue D
