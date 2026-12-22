@@ -105,7 +105,7 @@ struct Scale {
 
   __device__ __forceinline__ void run() const {
     const auto& fit = args.fit;
-    const int plane = (walk.batch * args.heads + walk.head) * args.read_terms;
+    const int plane = walk.plane * args.read_terms;
     unsigned pair = 0;
     Ring values{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {

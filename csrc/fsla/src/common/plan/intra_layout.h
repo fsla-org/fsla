@@ -71,8 +71,6 @@ struct IntraLayout {
   //: FIXED by the prefill descriptor schema: a level's digits
   static constexpr int kMaxWidth = 256;
   static constexpr int kMaxSteps = kMaxWidth / kSliceDigits;
-  //: FIXED by CUDA: the most CTAs on a grid's second axis, a call's write heads, and on its third, its sequences
-  static constexpr int kGridMost = 65535;
 
   //: A call whose every level has 16 digits has its write rows widened to BF16 in their stage: this many times the bytes.
   FSLA_INTRA_LAYOUT_FN static constexpr int widened(int widest) {

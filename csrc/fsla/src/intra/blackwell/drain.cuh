@@ -175,7 +175,7 @@ struct Drain {
   //: a read block's tiles are one run, and one thread asks for it.
   __device__ __forceinline__ void ask(const Following& to) const {
     const unsigned tiles = args.tokens / Layout::kWriteTile;
-    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + to.term;
+    const unsigned plane = walk.plane * args.read_terms + to.term;
     const int first = to.read * Layout::kReadBlock;
     const int held =
         walk.held - first < Layout::kReadBlock ? Layout::kWriteTile : Layout::kReadBlock;
@@ -194,7 +194,7 @@ struct Drain {
 
   //: The first batch of the group a tile pair hands over to, loaded while that pair still computes.
   __device__ __forceinline__ void bring(Batch& held, const Following& to) const {
-    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + to.term;
+    const unsigned plane = walk.plane * args.read_terms + to.term;
     const Levels all = levels();
     Cursor first{0, 0, 0, 0, all.width0};
     load(held, first, all, to.in_hand, to.in_hand * args.fit.term_slices, plane, row(to.read));
@@ -207,7 +207,7 @@ struct Drain {
                                        Place place) const {
     const bool brought = held.head.slice >= 0;
     if (from >= past) return;
-    const unsigned plane = (walk.batch * args.heads + walk.head) * args.read_terms + at.term;
+    const unsigned plane = walk.plane * args.read_terms + at.term;
     const int line = row(at.read);
     const Levels all = levels();
     Cursor next{0, 0, 0, 0, all.width0};
@@ -303,8 +303,7 @@ struct Drain {
   //: The mass is loaded and reduced first, which frees its registers; then the row, and the accumulator.
   __device__ __forceinline__ void accumulator(unsigned block, int read, Row& held) const {
     const int base = S::layout().accumulator();
-    const int plane = walk.batch * args.heads + walk.head;
-    const int at = plane * args.tokens + row(read);
+    const int at = walk.plane * args.tokens + row(read);
     held.live = token(read) < walk.held;
     held.out =
         args.num + std::uint64_t{static_cast<unsigned>(at)} * static_cast<unsigned>(args.channels);

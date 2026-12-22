@@ -19,8 +19,7 @@ struct Supply {
   //: A write stage: each of its levels' rows of the write tile, as the bundle stores them, one bulk copy a level.
   __device__ __forceinline__ void write() const {
     const auto& fit = args.fit;
-    const unsigned plane = walk.batch * args.heads + walk.head;
-    const unsigned row = plane * (args.tokens / Layout::kWriteTile) + walk.tile;
+    const unsigned row = walk.plane * (args.tokens / Layout::kWriteTile) + walk.tile;
     Ring ring{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
 #pragma unroll 1
@@ -53,9 +52,10 @@ struct Supply {
     constexpr unsigned kFactors = Layout::kWriteTile * sizeof(float);
     constexpr unsigned kCopied = S::kLayout.values_copied();
     constexpr int kSlices = S::kLayout.value_slices();
-    const int plane = walk.batch * args.heads + walk.head;
-    const float* const factors = args.write_factor + (plane * args.tokens + walk.token);
-    const int line = walk.batch * args.tokens + walk.token;
+    const float* const factors = args.write_factor + (walk.plane * args.tokens + walk.token);
+    //: the values alone hold a sequence's heads a token at a time
+    const int head = walk.plane % args.heads;
+    const int line = walk.plane / args.heads * args.tokens + walk.token;
     //: the tile pair's first write stage: its barrier is the values' too
     Ring ring{}, write{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
@@ -70,7 +70,7 @@ struct Supply {
       for (int slice = 0; slice < kSlices; ++slice)
         if (lead)
           ops::stage_box_3d(to + slice * Layout::kSliceBytes, args.values_map,
-                            slice * Layout::kSliceChannels, walk.head, line + token, full);
+                            slice * Layout::kSliceChannels, head, line + token, full);
       if (lead) ops::stage_bulk(to + S::kLayout.factors(), factors + token, {kFactors}, full);
       ring.advance(fit.depth);
 #pragma unroll 1

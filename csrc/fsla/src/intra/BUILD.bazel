@@ -116,6 +116,7 @@ kernel_checks(
     name = "check",
     kernel = "intra",
     allow = [
+        allow("expansion_integer_division", 4, "a CTA divides its place by run-time counts once: its write plane at each warpgroup's entry, its head in the values' lane"),
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
     ],
     sources = [":sources", "//csrc/fsla/src/intra/blackwell:sources"],
