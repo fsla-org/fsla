@@ -1,0 +1,4 @@
+{"python": "3.11"}
+{"pinned_at": "afd8f1bcb771", "reviewed": true, "sha256": "16b1a285b7dd14b1", "target": "docs/guides/blackwell/intra.md#tensor-memory"}
+{"pinned_at": "b0e7660d8d3b", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/intra/blackwell.md"}
+{"pinned_at": "ce025ea092bc", "reviewed": true, "sha256": "6ad7daeaad6346ff", "target": "docs/specs/kernels/intra/blackwell.md#registers"}

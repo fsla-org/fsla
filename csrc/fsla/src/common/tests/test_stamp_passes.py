@@ -153,7 +153,6 @@ def test_the_composed_call_binds_every_launchs_rows_before_its_first_launch(monk
     assert any(entry[0] == "op" for entry in stream), "the recorder sees the call's torch operations"
 
 
-@pytest.mark.requires_kernel("intra", "readout")
 def test_a_launch_bound_outside_its_calls_passes_puts_a_copy_between_two_launches(monkeypatch, probe):
     """THE CHECK HAS TEETH: the carry's op and the intra's made one after the other, not in the composed call's passes, are two
     calls: the carry's two launches bound before its first, the intra bound just before it, so its copy sits between the

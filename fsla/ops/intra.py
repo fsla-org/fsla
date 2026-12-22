@@ -11,16 +11,18 @@ the stored width (``d_v`` to its 32-channel group) inside the CTA, a ``d_v`` off
 docs/specs/interface/two-contracts.md) and launches the arm the intra's matcher picks from the call's descriptor. It reads
 no mask, no density and no state. It consumes the same precomputed writer and read factors as carry.
 
-THE KERNEL IS NOT BUILT: :func:`intra` refuses every call by name (:class:`fsla.ops._ext.KernelNotBuilt`), and :func:`arms`
-names none.
+Its Blackwell implementation is docs/specs/kernels/intra/blackwell.md. :func:`arms` names the arms this binary carries.
 
 Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
 """
 from __future__ import annotations
 
+from functools import partial
+
 import torch
 
-from fsla.ops._ext import not_built
+from fsla.ops._ext import call_passes, extension
+from fsla.ops.carry import scale_products
 
 #: THE KERNEL'S SHAPE LAW (docs/specs/kernels/intra.md#contract): the levels, a level's widths, the value width's granule
 #: (its edges' 8-channel piece; its tile the stored width, the state's 32-channel group) and its most.
@@ -30,7 +32,8 @@ MAX_LEVEL_WIDTH = 256
 VALUE_GRANULE = 8
 MAX_VALUE_WIDTH = 128
 
-__all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH", "VALUE_GRANULE", "arms", "intra", "reads"]
+__all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH", "VALUE_GRANULE", "arms",
+           "bind_intra", "intra", "reads"]
 
 
 def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
@@ -42,7 +45,19 @@ def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, de
     launches it dependent on the stream's last launch, the prefill's carry (:func:`fsla.ops.prefill.prefill`): it starts
     once every
     carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it."""
-    not_built("intra")
+    launch = bind_intra(routes, values, num, den, descriptor, dependent=dependent, products=products)
+    for _ in call_passes(descriptor):
+        launch()
+
+
+def bind_intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
+               dependent: bool = False, products=None):
+    """The launch of the intra's arm over the call's operands, bound: the levels' read and write rows, the prepared
+    writer and read products (``products``, else made here as the carry's are), the values and the planes."""
+    read = [block.data for block in routes.read]
+    write = [block.data for block in routes.write]
+    writer, reader = scale_products(routes) if products is None else products
+    return partial(extension().intra, num, den, read, write, writer, reader, values, list(descriptor.words), dependent)
 
 
 def reads(widths, d_v: int) -> bool:
@@ -54,5 +69,5 @@ def reads(widths, d_v: int) -> bool:
 
 
 def arms() -> list[list[int]]:
-    """The arms this binary carries, the family's rows ``(channels, window)``: none, its kernel is not built."""
-    return []
+    """The arms this binary carries, a row an arm in the order of the family's key (csrc/fsla/src/intra/blackwell/arms.bzl)."""
+    return [list(row) for row in extension().fsla_intra_arms()]

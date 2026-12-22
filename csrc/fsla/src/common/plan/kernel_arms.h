@@ -5,6 +5,7 @@
 // (`arms_gen.cpp`) serves every matcher through it; a kernel's implementation brings its own (`<kernel>/<family>/`).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -30,6 +31,11 @@ struct Carry {
 
 struct CarryPlan {
   static constexpr std::string_view name = "carry_plan";
+  using Kernels = std::tuple<prefill::Kernel>;
+};
+
+struct Intra {
+  static constexpr std::string_view name = "intra";
   using Kernels = std::tuple<prefill::Kernel>;
 };
 
@@ -82,6 +88,46 @@ struct ArmFamily<family::Carry> : CarryMatcher {};
 
 template <>
 struct ArmFamily<family::CarryPlan> : CarryMatcher {};
+
+//: THE INTRA: its arm is the stored value width, the depth and the widest level's digits at the prefill's window
+template <>
+struct ArmFamily<family::Intra> {
+  using Arm = IntraArm;
+  using Reach = IntraReach;
+  using Facts = prefill::Facts;
+  using Read = prefill::Reader;
+
+  static constexpr std::array<const char*, 5> fields = {"channels", "depth", "widest", "window",
+                                                        "stamp"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_arms.h";
+
+  static constexpr std::array<int, 5> key(const Arm& a) {
+    return {a.channels, a.depth, a.widest, a.window, a.stamp};
+  }
+
+  static constexpr Reach reach(const Facts& d) { return intra_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return intra_arm(d); }
+
+  static std::string read(const Facts& d) {
+    return "d_v=" + spell_interval(Read::d_v(d)) + " width_bits="
+           + spell_interval(Read::width_bits_1(d)) + "," + spell_interval(Read::width_bits_2(d))
+           + "," + spell_interval(Read::width_bits_3(d)) + ","
+           + spell_interval(Read::width_bits_4(d)) + " stamp=" + spell_interval(Read::stamp(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    const int group = kIntraWidths[0];
+    const int channels = static_cast<int>((Read::d_v(d).lo + group - 1) / group) * group;
+    int depth = 0, digits = 0;
+    for (const auto& bits : {Read::width_bits_1(d), Read::width_bits_2(d), Read::width_bits_3(d),
+                             Read::width_bits_4(d)}) {
+      depth += bits.lo > 0;
+      digits = std::max(digits, bits.lo > 0 ? 1 << bits.lo : 0);
+    }
+    return arm(d) == IntraArm{channels, depth, digits, prefill_window(d), 0};
+  }
+};
 
 //: THE PRODUCER: its forward profile's descriptors and its backward profile's, each a `Facts` of its own
 template <>

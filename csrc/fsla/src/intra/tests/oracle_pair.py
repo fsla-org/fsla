@@ -33,6 +33,9 @@ from tests.oracle.tolerances import INTRA_DEN, INTRA_NUM
 
 #: the text the op's entry refuses a form outside the intra's contract by
 REFUSAL = "is not built|outside FSLA's prefill contract"
+#: a routing tile's tokens, and the text the entry refuses a call of part of one by
+ROW_TOKENS = 64
+REFUSAL_ROW_TILES = "intra takes whole 64-token row tiles"
 
 
 @dataclass(frozen=True)
@@ -78,8 +81,11 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
 
 
 def serves(cell) -> str | None:
-    """The intra's contract (`fsla.ops.intra.reads`): its form, or the text its refusal matches."""
-    return None if intra_ops.reads(cell.routing.topology, cell.dv) else REFUSAL
+    """The intra's contract: its form (`fsla.ops.intra.reads`) and a call of whole 64-token row tiles; any other is
+    refused by name."""
+    if not intra_ops.reads(cell.routing.topology, cell.dv):
+        return REFUSAL
+    return None if cell.tokens % ROW_TOKENS == 0 else REFUSAL_ROW_TILES
 
 
 intra = Pair(

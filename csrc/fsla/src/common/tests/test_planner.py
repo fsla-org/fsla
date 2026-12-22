@@ -51,10 +51,10 @@ def test_an_empty_decode_contract_refuses_the_device_by_name():
     assert run.returncode == 1 and "FSLA's decode contract" in run.stderr, run.stderr
 
 
-@pytest.mark.parametrize("serving", ["", "intra", "readout"])
+@pytest.mark.parametrize("serving", ["", "readout"])
 def test_the_whole_prefill_and_its_unavailable_kernels_are_owed(serving):
     run = _plan("prefill", "d_v=64,levels=2,decay=0", serving)
-    assert run.returncode == 1 and "intra, readout" in run.stderr, run.stderr
+    assert run.returncode == 1 and "serve it yet: readout" in run.stderr, run.stderr
 
 
 @pytest.mark.parametrize("levels", range(1, 5))
@@ -76,6 +76,13 @@ def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
 def test_channel_groups_do_not_broaden_the_value_width_contract(dv):
     run = _plan("prefill", f"levels=2,d_v={dv},decay=0", "carry")
     assert run.returncode == 1 and "d_v" in run.stderr, run.stderr
+
+
+@pytest.mark.parametrize("levels", range(1, 5))
+@pytest.mark.parametrize("dv", range(8, 129, 8))
+def test_the_intra_serves_every_depth_and_value_width_of_the_contract(levels, dv):
+    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,tokens=1024", "intra")
+    assert run.returncode == 0 and "descriptor:" in run.stdout, run.stderr
 
 
 def test_wrong_device_is_refused_even_for_an_individual_carry_call():

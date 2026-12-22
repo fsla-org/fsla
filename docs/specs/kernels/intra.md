@@ -10,7 +10,7 @@ applies-to:
 ## What
 
 The causal term inside a window over the bundle: per tile pair each level's Gram accumulates exactly over its u8 digits
-(<a id="exact-grams"></a>integer u8 MMAs on Hopper and B200 at the full INT8 rate; the form chosen per card where the primitive is defined), the
+(<a id="exact-grams"></a>integer u8 MMAs at the full INT8 rate, or, in a call whose every level has 16 digits, BF16 MMAs over digits widened exactly; the form chosen per card where the primitive is defined), the
 levels multiply in fp32, and the value product follows in bf16 against fp32 sums. The `[W x W]` matrix is never
 materialized. It reads no state. Its ruled form:
 
@@ -24,7 +24,7 @@ materialized. It reads no state. Its ruled form:
   serially (the intra after the carry): the overlap is built and free, so what it buys is not measured. The intra launched
   alone (its oracle and its perf row) is launched without `dependent`.
 - <a id="whole-width"></a>THE WHOLE VALUE WIDTH IN ONE CTA: up to 128 channels as one or two 64-channel slices, never carved across CTAs, so the
-  level products are computed once; the value step's N is the call's channels rounded up to the granule of 8.
+  level products are computed once; the value step's N is the arm's stored width plus eight mass columns.
 - <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. The contiguous numerator is `[B, H_w, T, d_v]`
   and the mass is `[B, H_w, T]`. Each token and write head has one numerator and one mass.
   Both kernels weight partials before reduction. Intra adds at most one contribution per term and output slot.
@@ -39,8 +39,8 @@ every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-
 and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
 ([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include
 each term's read scale product once, before the shared addition. An ARM
-is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), and the window (`csrc/fsla/src/intra/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
-call's prefill descriptor ([descriptors](../interface/descriptors.md)); the depth, the widths and `G` are run time.
+is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), the depth, the digits of the widest level (16 to 256) and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
+call's prefill descriptor ([descriptors](../interface/descriptors.md)); the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
@@ -78,6 +78,9 @@ recurrence ([tolerances](#tolerances)).
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
 Blake (2026-12-15): "Per-cell read_terms".
+
+Blake (2026-12-19), on the value step's N as the arm's stored width plus eight mass columns, this page changed where
+following the value width at run time buys no cell that is timed: "in fine to change docs if it buys things"; "2 ok".
 
 Blake (2026-12-15): "Yes, one vector per write head" and "per head for simplicity, knowing we may be able to optimize later".
 

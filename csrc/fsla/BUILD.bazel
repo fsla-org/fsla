@@ -9,6 +9,7 @@ load("//hardware:contract.bzl", "registry_header")
 load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test")
 load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
+load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
 load("//csrc/fsla/src/produce/blackwell:arms.bzl", "PRODUCE_KERNEL", "PRODUCE_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
@@ -181,8 +182,18 @@ kernel_arms(
 
 kernel_arms(
     name = "intra",
+    arms_file = ":intra_arm_plan",
     built_archs = BUILT_ARCHS,
-    impls = [],
+    impls = ["blackwell"],
+    includer = "intra/intra.cu and the intra arm units",
+    kernel = INTRA_KERNEL,
+    key = INTRA_KEY,
+    unit = json.encode({
+        "arm_header": "intra/blackwell/intra_arm.cuh",
+        "define": "FSLA_INTRA_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
 )
 
 kernel_arms(

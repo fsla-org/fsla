@@ -17,6 +17,7 @@ HAND_UNITS = [
     "src/common/build_stamp.cu",
     "src/common/plan/environment.cu",
     "src/common/select.cu",
+    "src/intra/intra.cu",
     "src/produce/produce.cu",
 ]
 
@@ -28,5 +29,6 @@ SCOPED_UNITS = [
     "src/carry/carry.cu",
     "src/carry_plan/dispatch.cu",
     "src/common/plan/environment.cu",
+    "src/intra/intra.cu",
     "src/produce/produce.cu",
 ]

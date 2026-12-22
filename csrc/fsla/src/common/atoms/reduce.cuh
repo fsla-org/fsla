@@ -51,6 +51,15 @@ __device__ __forceinline__ void red_global_add_v2_f32_if(float* p, float x, floa
       : "memory");
 }
 
+//: FOUR ADJACENT fp32 GLOBAL REDUCTIONS IN ONE, unguarded: a lane with nothing to add adds zeros to a live row
+__device__ __forceinline__ void red_global_add_v4_f32(float* p, float x, float y, float z,
+                                                      float w) {
+  asm volatile(
+      "red.global.add.noftz.v4.f32 [%0], {%1, %2, %3, %4};\n" ::"l"(__cvta_generic_to_global(p)),
+      "f"(x), "f"(y), "f"(z), "f"(w)
+      : "memory");
+}
+
 //: A COUNTER'S TAKE BY A WARP'S LEAD, every lane adding -- see docs/guides/atoms.md
 __device__ __forceinline__ int atom_global_add_lead(int* p, int v, bool lead) {
   int old;

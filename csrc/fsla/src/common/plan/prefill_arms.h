@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "plan/carry_layout.h"
+#include "plan/intra_layout.h"
 #include "plan/prefill/facts.h"
 #include "plan/rules.h"
 
@@ -115,6 +116,80 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
     call.widths[i] = 1 << widths[i].lo;
     call.total_bits += static_cast<int>(widths[i].lo);
   }
+  return call;
+}
+
+//: THE INTRA'S ARM (docs/specs/kernels/intra/blackwell.md): the stored value width, a value's 32-channel groups, the
+//: depth, the digits of the widest level, the prefill's window and the stamp level
+struct IntraArm {
+  int channels, depth, widest, window, stamp;
+
+  constexpr bool operator==(const IntraArm&) const = default;
+
+  constexpr bool operator<(const IntraArm& b) const {
+    return std::tie(channels, depth, widest, window, stamp)
+           < std::tie(b.channels, b.depth, b.widest, b.window, b.stamp);
+  }
+};
+
+inline constexpr int kIntraWidths[] = {32, 64, 96, 128};
+//: FIXED by the schema's widths: the widest level's bits, 16 to 256 digits
+inline constexpr int kIntraWidestBits[] = {4, 5, 6, 7, 8};
+using IntraReach = Reach<IntraArm, 20>;
+
+//: The intra carries no stamps: a stamped call runs its unstamped arm.
+constexpr IntraReach intra_reach(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  IntraReach out;
+  const auto hole = [&] { out.hole(); };
+  const Interval bits[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
+                           R::width_bits_4(d)};
+  int depth = 0;
+  Interval widest{0, 0};
+  for (const auto& level : bits) {
+    if (!level.hi) continue;
+    if (!level.lo) return hole(), out;
+    ++depth;
+    widest = {level.lo > widest.lo ? level.lo : widest.lo,
+              level.hi > widest.hi ? level.hi : widest.hi};
+  }
+  ladder(R::d_v(d), 1, kIntraWidths, 4, hole, [&](std::size_t index) {
+    const int window = prefill_window(d);
+    if (!window || !depth) return hole();
+    fork(
+        in(R::stamp(d), 0, kStampLevels - 1),
+        [&] {
+          ladder(widest, 4, kIntraWidestBits, 5, hole, [&](std::size_t rung) {
+            out.arm({kIntraWidths[index], depth, 1 << kIntraWidestBits[rung], window, 0});
+          });
+        },
+        hole);
+  });
+  return out;
+}
+
+constexpr IntraArm intra_arm(const prefill::Facts& d) { return intra_reach(d).one(); }
+
+//: A point descriptor's intra call: its arm, the caller's value width, its tokens, its read term planes and
+//: its levels' aligned widths in the bundle's order.
+struct IntraCall {
+  IntraArm arm;
+  int channels, tokens, batch_terms, levels;
+  int widths[IntraLayout::kMaxLevels];
+};
+
+constexpr IntraCall intra_call(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  const Interval bits[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
+                           R::width_bits_4(d)};
+  IntraCall call{intra_arm(d),
+                 static_cast<int>(R::d_v(d).lo),
+                 static_cast<int>(R::tokens(d).lo),
+                 static_cast<int>(R::batch_terms(d).lo),
+                 0,
+                 {}};
+  for (const auto& level : bits)
+    if (level.lo) call.widths[call.levels++] = 1 << level.lo;
   return call;
 }
 

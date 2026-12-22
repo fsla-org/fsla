@@ -36,6 +36,8 @@ CARRY_TIMING_CELLS = [
     "carry-dense-256x256-T65536-s36208",
     "carry-alt-k4-16x16-T1024-s59245",
     "carry-alt-k4-16x16x16-T256-s18771",
+    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
 ] + sorted([
     name
     for name, cell in CELLS.items()
