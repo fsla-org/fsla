@@ -22,7 +22,7 @@
         "lo": 1,
         "hi": 536870911
       },
-      "declared_by": "declared as wide as decode's (docs/specs/interface/op.md); the carry's and the intra's grids take 1 to 65535 sequences and write heads, refused past them by name"
+      "declared_by": "declared as wide as decode's (docs/specs/interface/op.md); the carry's and the intra's grids lay the sequences and the write heads on their one axis"
     },
     "stateful": {
       "value": {

@@ -42,7 +42,7 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   const int warp = ops::warp_uniform(thread / ops::kBallotLanes);
   const int lane = thread % ops::kBallotLanes;
   const bool first = lane == 0;
-  const int place = blockIdx.x, head = blockIdx.y, batch = blockIdx.z;
+  const int block = blockIdx.x;
   auto& edges = *Tiles::template get<Controls>();
   if (warp == kIssuer) ops::reserve_tensor<Layout::kColumns>(ops::smem_addr(&edges.tensor_base));
   init_handoffs(edges, thread, args.fit.pair_stages);
@@ -61,20 +61,20 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
     //: @region scale
     take_registers<kScaleRegisters>();
     //: each warpgroup forms its walk at its own register count: one formed at entry has no home in the least of them
-    const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
+    const Walk walk = Walk::open<Window>(args.tokens, block).uniform();
     Scale<S, Channels, Depth, Widest>{
         edges, args, walk, warp % kLaneQuarters, warp / kLaneQuarters, lane, first, base}
         .run();
   } else if (warp < kIssuer) {
     //: @region drain
     take_registers<kDrainRegisters<Channels>>();
-    const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
+    const Walk walk = Walk::open<Window>(args.tokens, block).uniform();
     const int row = warp % kLaneQuarters * ops::kBallotLanes + lane;
     Drain<S, Channels, Depth, Widest>{edges, args, walk, static_cast<unsigned>(row), first, base}
         .run();
   } else {
     take_registers<kIssueRegisters<Channels>>();
-    const Walk walk = Walk::open<Window>(args.tokens, place, head, batch).uniform();
+    const Walk walk = Walk::open<Window>(args.tokens, block).uniform();
     if (warp == kIssuer) {
       //: @region issue
       Issue<S, Channels, Depth, Widest>{edges, args, ops::elect_issuer(), base}.run(walk);
@@ -130,9 +130,8 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
   attribute.val.programmaticStreamSerializationAllowed = dependent;
 
   cudaLaunchConfig_t config{};
-  //: a CTA a pair of read blocks of a window, of a write head, of a batch
-  config.gridDim = dim3(Window / (2 * Layout::kReadBlock) * (1 + (args.tokens - 1) / Window),
-                        args.heads, static_cast<unsigned>(batch));
+  config.gridDim =
+      dim3(static_cast<unsigned>(Walk::places<Window>(args.tokens) * args.heads * batch));
   config.blockDim = dim3(kThreads);
   config.dynamicSmemBytes = Tiles::kBytes;
   config.stream = stream;

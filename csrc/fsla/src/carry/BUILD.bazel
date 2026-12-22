@@ -27,6 +27,7 @@ CELLS = [
     "carry-alt-k2-16x16x16x16-T65536-h4-s7507",
     "carry-alt-k2-16x16x16x16-T65536-q2-h4-s7524",
     "carry-alt-k2-16x16x16x16-T65536-q8-h4-s7525",
+    "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
     "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
     "carry-alt-k2-16x16x16x16-T65536-q4-h16-s7526",
     "carry-alt-k2-16x16x16x16-T65536-q4-h64-s7527",
@@ -128,7 +129,7 @@ kernel_time(
     requires = [":check.passed"],
 )
 
-# A climb's working session: the old timing cell and dense cell, the paper's centre and its dense twin.
+# A climb's working session: the old timing cell and dense cell, the paper's centre at 4 and 16 read terms and its dense twin.
 kernel_time(
     name = "fold_time_few",
     visibility = ["//:__subpackages__"],
@@ -136,6 +137,7 @@ kernel_time(
     cells = [
         "carry-alt-k4-256x256-T65536-s6276",
         "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+        "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
         "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
         "carry-dense-256x256-T65536-s36208",
     ],

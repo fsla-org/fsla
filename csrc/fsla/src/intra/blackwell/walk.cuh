@@ -33,11 +33,12 @@ struct Ring {
 };
 
 //: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token; the two
-//: blocks' numbers and the window's tokens; its first token and tile on the call's axis; the write head and batch.
+//: blocks' numbers and the window's tokens; its first token and tile on the call's axis; the write plane, a
+//: sequence's heads together.
 struct Walk {
   int tiles[2];
   int sooner, later, held;
-  int token, tile, head, batch;
+  int token, tile, plane;
 
   __host__ __device__ constexpr int blocks() const { return (tiles[0] > 0) + (tiles[1] > 0); }
 
@@ -45,20 +46,28 @@ struct Walk {
     return fit.groups * (tiles[0] + tiles[1]);
   }
 
+  //: The CTAs of one write head: its windows' pairs of read blocks.
   template <int Window>
-  __host__ __device__ static constexpr Walk open(int tokens, int place, int head, int batch) {
+  __host__ __device__ static constexpr int places(int tokens) {
+    return Window / (2 * Layout::kReadBlock) * (1 + (tokens - 1) / Window);
+  }
+
+  //: The grid is one axis: a write plane's CTAs together.
+  template <int Window>
+  __host__ __device__ static constexpr Walk open(int tokens, int block) {
     constexpr int kPairs = Window / (2 * Layout::kReadBlock);
+    const int plane = block / places<Window>(tokens), place = block % places<Window>(tokens);
     const int pair = place % kPairs, window = place / kPairs;
     const int left = tokens - window * Window;
     const int held = left < Window ? left : Window;
     const int tiles = (held + Layout::kWriteTile - 1) / Layout::kWriteTile;
-    const int block[2] = {pair, Window / Layout::kReadBlock - 1 - pair};
-    Walk out{
-        {},   block[0], block[1], held, window * Window, window * (Window / Layout::kWriteTile),
-        head, batch};
+    const int reads[2] = {pair, Window / Layout::kReadBlock - 1 - pair};
+    Walk out{{},   reads[0],        reads[1],
+             held, window * Window, window * (Window / Layout::kWriteTile),
+             plane};
     for (int b = 0; b < 2; ++b) {
-      const int reach = 2 * block[b] + 2;
-      out.tiles[b] = block[b] * Layout::kReadBlock < held ? (reach < tiles ? reach : tiles) : 0;
+      const int reach = 2 * reads[b] + 2;
+      out.tiles[b] = reads[b] * Layout::kReadBlock < held ? (reach < tiles ? reach : tiles) : 0;
     }
     return out;
   }
@@ -71,8 +80,7 @@ struct Walk {
             ops::warp_uniform(held),
             ops::warp_uniform(token),
             ops::warp_uniform(tile),
-            ops::warp_uniform(head),
-            ops::warp_uniform(batch)};
+            ops::warp_uniform(plane)};
   }
 
   //: After a group's last tile pair comes its block's next group, or the later block's first group.

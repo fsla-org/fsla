@@ -125,7 +125,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   const I64 writers = batch * heads;
   STD_TORCH_CHECK(term_planes % heads == 0 && term_planes / heads >= 1
                       && term_planes / heads <= plan::kMaxReadTerms,
-                  "carry needs one to eight read terms per head");
+                  "carry needs 1 to ", plan::kMaxReadTerms, " read terms per head");
   operand(values, device, Dtype::BFloat16, {batch, call.tokens, heads, call.channels},
           "carry values");
   const auto rows = writers * call.tokens;

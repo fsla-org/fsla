@@ -22,9 +22,26 @@ call's descriptor, which reads the card's window:
   `prefill`, write the output's block; stateless blocks carry a fresh state, stateful ones run on a view of the caller's
   plane, updated in place;
 - <a id="below-window"></a>a token maximum below one window is refused where the sequence must be split, and a sequence shorter than a
-  window is one step with nothing padded; <a id="memory-handle"></a>`max_memory` bounds the workspace at its
-  worst case and the step's projected inputs including the prepared scale products, functions of the call's shape alone, tokens first, then write heads, and
-  refuses, naming the bytes, where no segmentation serves it.
+  window is one step with nothing padded;
+- <a id="memory-handle"></a>`max_memory` bounds the workspace at its worst case and the step's projected inputs including the
+  prepared scale products, functions of the call's shape alone (`SegmentContext.length` included), and cuts HEADS FIRST, then
+  tokens, refusing, naming the bytes, where no segmentation serves it. A head block is independent, nothing passes between
+  blocks; a token boundary stores the whole state and reads it back and adds a launch. In order: (1) the whole call, where its
+  one step fits; (2) head blocks of the whole length -- whole sequences a block, else a range of one sequence's write heads --
+  the largest block that fits and still fills the card; (3) where even the smallest block that fills the card does not fit the
+  whole length, that block, in token steps of the most whole windows that fit; (4) only where one window of that block does not
+  fit (one sequence's heads alone do not), a block below the fill bound, the largest that fits one window, in steps of one window;
+- <a id="fill-bound"></a>THE FILL BOUND: a head block fills the card when the carry's grid, `write heads x blocks_per_writer`
+  CTAs (`CarryCall::blocks_per_writer` in `csrc/fsla/src/common/plan/prefill_arms.h`, the carry's launch grid), is at least the
+  card's SM count, one CTA an SM. `blocks_per_writer` is a function of the call's aligned widths (the sum of their log2, the
+  state's leaf bits) and the value width (the arm's share and its slices), both in `SegmentContext`; the SM count is the device
+  fact the planner reads from the device with the window. A block holds at least `ceil(SMs / blocks_per_writer)` write heads. A
+  rule from the call's structure and the card's facts, no measured threshold
+  ([no fuzzy threshold](../../rules/kernels/no-fuzzy-threshold.md)). Where all the call's write heads do not reach it, nothing
+  is cut by heads. A cut's last block holds the rest, as the last token step does;
+- <a id="default-policy"></a>THE DEFAULT, `SegmentPolicy(max_tokens=65_536)`, is unchanged: a token maximum is the caller's bound on a
+  step's tokens, which no head block can serve, and a policy states maxima without the card's bytes, so the choice among cuts is
+  the memory handle's; where a policy states both maxima, both hold.
 
 ## Why
 
@@ -36,3 +53,6 @@ is write heads, and all read heads must live for any write head? we wont split i
 thats also part of the memory usage"; "will refuse if there is no form of segmentation that exists that can serve it".
 
 Blake (2026-11-26), on a maximum below one window: "oh that makes sence, sure we can not allow such a case".
+
+Blake (2026-12-21): "batch and heads first, while each block still has enough heads to fill the GPU; tokens only once a single
+sequence's heads alone don't fit".

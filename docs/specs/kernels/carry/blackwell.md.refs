@@ -1,7 +1,7 @@
 {"python": "3.11"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/guides/blackwell/carry.md"}
 {"pinned_at": "e40373b6a34a", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/roles.md"}
-{"pinned_at": "a0c08397246d", "reviewed": true, "sha256": "a10d3abe8a2aa3bc", "target": "docs/specs/interface/segments.md#plan-once"}
+{"pinned_at": "68589c4397c6", "reviewed": true, "sha256": "2eecfb889da8df96", "target": "docs/specs/interface/segments.md#plan-once"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
 {"pinned_at": "170a54053135", "reviewed": true, "sha256": "028ef80db250bd4b", "target": "docs/specs/state/format.md#stored-width"}

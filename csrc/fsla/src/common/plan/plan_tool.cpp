@@ -115,23 +115,44 @@ void print_segments(const std::string& text) {
   }
 }
 
+//: THE SHAPE of `--step` and `--cut`: the carry shape and its value width, the same arguments each
+fsla::plan::StepShape step_shape(const std::vector<std::int64_t>& v, std::size_t widths_at) {
+  const std::vector<std::int64_t> widths(v.begin() + widths_at, v.end()),
+      masks(v.begin() + 6, v.begin() + 8);
+  const auto carry = fsla::plan::carry_shape(widths, masks, v[3], v[4]);
+  if (!carry.levels) refuse("invalid carry shape");
+  return {carry, v[4], v[5]};
+}
+
 void print_step(const std::string& text) {
   const auto v = parse_numbers(text);
   if (v.size() < 9 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[1] > INT32_MAX || v[2] < 1
       || v[5] < 1 || v[5] > 128 || v[5] % 8)
     refuse(
         "--step takes tokens,window,limit,batch_terms,writers,channels,read_mask,write_mask,widths...");
-  const std::vector<std::int64_t> widths(v.begin() + 8, v.end()),
-      masks(v.begin() + 6, v.begin() + 8);
-  const auto carry = fsla::plan::carry_shape(widths, masks, v[3], v[4]);
-  if (!carry.levels) refuse("invalid carry shape");
-  const fsla::plan::StepShape step{carry, v[4], v[5]};
+  const auto step = step_shape(v, 8);
   const auto size = step.bytes(v[4], v[0]);
   if (!size.workspace) refuse("step exceeds int64 bytes");
-  const auto policy = step.policy(v[2], static_cast<int>(v[1]));
-  std::printf("{\"workspace\":%lld,\"inputs\":%lld,\"tokens\":%lld,\"heads\":%lld}\n",
-              static_cast<long long>(size.workspace), static_cast<long long>(size.inputs),
-              static_cast<long long>(policy.tokens), static_cast<long long>(policy.heads));
+  std::printf("{\"workspace\":%lld,\"inputs\":%lld}\n", static_cast<long long>(size.workspace),
+              static_cast<long long>(size.inputs));
+}
+
+//: THE HEADS-FIRST POLICY under a byte limit: the cut, its fill bound and the carry's CTAs a write head
+void print_cut(const std::string& text) {
+  const auto v = parse_numbers(text);
+  if (v.size() < 11 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[1] > INT32_MAX || v[2] < 1
+      || v[5] < 1 || v[5] > 128 || v[5] % 8 || v[8] < 1 || v[4] % v[8] || v[9] < 1)
+    refuse(
+        "--cut takes length,window,limit,batch_terms,writers,channels,read_mask,write_mask,batch,sms,"
+        "widths...");
+  const auto step = step_shape(v, 10);
+  const std::vector<std::int64_t> widths(v.begin() + 10, v.end());
+  const fsla::plan::HeadCut cut{v[8], fsla::plan::width_bits(widths), v[9]};
+  const auto policy = step.policy(v[2], static_cast<int>(v[1]), v[0], cut);
+  std::printf("{\"served\":%d,\"tokens\":%lld,\"heads\":%lld,\"fill\":%lld,\"ctas\":%lld}\n",
+              policy.served ? 1 : 0, static_cast<long long>(policy.tokens),
+              static_cast<long long>(policy.heads), static_cast<long long>(step.fill_heads(cut)),
+              static_cast<long long>(step.ctas_per_head(cut.total_bits)));
 }
 
 }  // namespace
@@ -139,6 +160,10 @@ void print_step(const std::string& text) {
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--step") {
     print_step(argv[2]);
+    return 0;
+  }
+  if (argc == 3 && std::string(argv[1]) == "--cut") {
+    print_cut(argv[2]);
     return 0;
   }
   if (argc == 3 && std::string(argv[1]) == "--segments") {

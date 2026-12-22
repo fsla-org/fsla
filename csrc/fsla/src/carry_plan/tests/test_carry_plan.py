@@ -116,9 +116,15 @@ def test_opposing_batch_axes_and_grid_stride():
 
 
 @pytest.mark.cuda
-def test_absent_planes_and_the_ninth_density_row():
-    _check((16, 32, 64, 256), 32, 1, [[0, h, 1, 255] for h in range(9)],
-           absent={(2, 0), (3, 1), (7, 2), (8, 3)})
+@pytest.mark.parametrize("read_terms", [8, 9, 16])
+def test_absent_planes_and_the_density_row_after_the_last_term(read_terms):
+    """The write's row follows the terms', on either side of the eight terms a warp's lanes hold one a lane."""
+    _check((16, 32, 64, 256), 32, 1, [[0, h, 1, 255] for h in range(read_terms + 1)],
+           absent={(2, 0), (3, 1), (7, 2), (read_terms, 3)})
+
+
+@pytest.mark.cuda
+def test_every_plane_absent():
     _check((16, 16), 40, 1, [[0, 0]] * 2, absent={(0, 0), (0, 1), (1, 0), (1, 1)})
 
 
