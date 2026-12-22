@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// The decode form's CTA: four projector warps and a solver warp a sequence, a ring of row sums between them
+// The decode form's CTA: a supply lane, three projector warps and a solver warp a sequence, slots of row sums between them
 // (docs/specs/kernels/producer/blackwell.md#the-decode-form, docs/guides/blackwell/producer.md).
 #pragma once
 
@@ -409,14 +409,15 @@ struct DecodeSolve {
     //: The row's planes: its token's line of each block, eight digits a lane. A decode call writes no other line.
     const auto& level = args.level[unit.level];
     const int blocks = args.aligned[unit.level] / F::kBlockDigits;
-    const unsigned tile = F::kTileTokens * F::kLineBytes;
+    //: FIXED by a tile's bytes in the 8-byte words a lane stores: the index is formed in words, which the launch bounds.
+    const unsigned tile = F::kTileTokens * F::kLineBytes / 8;
 #pragma unroll 1
     for (int output = 0; output < unit.outputs; ++output) {
       const int side = unit.side[output];
       const unsigned index =
           plane(args, sequence, place.head, side) * static_cast<unsigned>(blocks);
       auto* rows = level.digits[side != 0];
-      ops::store_global_u64_if(ops::gather_wide(rows, (index + lane / 2) * tile / 8 + lane % 2, 8u),
+      ops::store_global_u64_if(ops::gather_wide(rows, (index + lane / 2) * tile + lane % 2, 8u),
                                uint2{digits[0], digits[1]}, lane < 2 * blocks);
     }
     //: Its scale in each plane, a first level's times its side's gain: the lane that holds a gain's slot forms it and

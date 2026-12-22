@@ -336,11 +336,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     to.terms = static_cast<int>(terms);
     to.routing_columns = static_cast<int>(routing);
     to.gain_columns = gain_count;
-    //: A plane's line is indexed in 32 bits.
+    //: A plane's 8-byte word and a value's channel are indexed in 32 bits, the channel in a signed one.
     const I64 planes = batch * heads * terms;
+    const I64 words = F::kTileTokens * F::kLineBytes / 8;
     STD_TORCH_CHECK(
-        planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1) * kRowTokens
-            <= std::numeric_limits<std::uint32_t>::max(),
+        planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1) * words
+                <= std::numeric_limits<std::uint32_t>::max()
+            && batch * heads * channels <= std::numeric_limits<std::int32_t>::max(),
         "a plane of the producer's decode call passes a 32-bit index");
     arm_switch<ProduceArmSet>({planned.residues, planned.decode}, [&](auto key) {
       using Row = decltype(key);
