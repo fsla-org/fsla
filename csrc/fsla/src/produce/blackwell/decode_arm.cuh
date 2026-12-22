@@ -111,11 +111,14 @@ struct DecodeProject {
     uint4 weights[Count][2];
   };
 
-  //: Lane (g, t) holds sequences g and g + 8 and each octet's column g. A row's line of a stage is `stride` lines
-  //: a row on, so with an odd stride the eight rows of a load sit in eight places of the swizzle.
+  //: Lane (g, t) holds sequences g and g + 8 and each octet's column g. A load is served eight lanes at a time, two
+  //: rows' four pieces: a row's line of a stage is `stride` lines a row on, and a stride 4 past a multiple of 8 puts
+  //: the two rows' pieces in different halves of a line, eight places. `high` is whether the group has a sequence
+  //: past its eighth.
   template <int Count>
   __device__ __forceinline__ static Operands<Count> load(ops::SmemAddr base, unsigned stride,
-                                                         int stage, int first, int lane) {
+                                                         int stage, int first, int lane,
+                                                         bool high) {
     const unsigned row = static_cast<unsigned>(lane / 4), piece = static_cast<unsigned>(lane % 4);
     const unsigned line = stride * row + static_cast<unsigned>(stage);
     //: FIXED by the 128-byte swizzle: a line's 16-byte chunk c lies at chunk c XOR the line's index modulo 8.
@@ -125,9 +128,12 @@ struct DecodeProject {
     const ops::SmemAddr low = base + line * Layout::kLineBytes;
     Operands<Count> out;
     out.state[0] = ops::load_shared_v4(low + near);
-    out.state[1] = ops::load_shared_v4(low + octet + near);
     out.state[2] = ops::load_shared_v4(low + far);
-    out.state[3] = ops::load_shared_v4(low + octet + far);
+    out.state[1] = out.state[3] = uint4{};
+    if (high) {
+      out.state[1] = ops::load_shared_v4(low + octet + near);
+      out.state[3] = ops::load_shared_v4(low + octet + far);
+    }
     static_for<Count>([&](auto i) {
       constexpr int kAt = decltype(i)::value;
       const ops::SmemAddr at =
@@ -160,12 +166,13 @@ struct DecodeProject {
     });
   }
 
-  //: A pass of a warp's `Count` octets: each copy's stages as it lands, a stage's operands loaded while the stage
-  //: before is stepped, then the octets' sums into the unit's slot.
+  //: A pass of a warp's `Count` octets: each copy's stages as it lands, two sets of operands in turn, each loaded while
+  //: the other is stepped, then the octets' sums into the unit's slot.
   template <int Count>
   __device__ __forceinline__ static void pass(const DecodeArguments& args,
                                               DecodeControlBlock& edges, ops::SmemAddr slot,
-                                              int octet, int first, int lane, DecodeRing& ring) {
+                                              int octet, int first, int lane, bool high,
+                                              DecodeRing& ring) {
     if constexpr (Count == 0) {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
@@ -185,14 +192,18 @@ struct DecodeProject {
         ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
         const ops::SmemAddr base = S::stage(args, ring.at);
         const int live = left < args.stride ? left : args.stride;
-        Operands<Count> held = load<Count>(base, stride, 0, first, lane);
+        Operands<Count> even = load<Count>(base, stride, 0, first, lane, high);
+        Operands<Count> odd = load<Count>(base, stride, live > 1 ? 1 : 0, first, lane, high);
+        int stage = 0;
 #pragma unroll 1
-        for (int stage = 0; stage < live; ++stage) {
-          const Operands<Count> next =
-              load<Count>(base, stride, stage + 1 < live ? stage + 1 : stage, first, lane);
-          steps<Count, kChains>(held, sums);
-          held = next;
+        for (; stage + 2 <= live; stage += 2) {
+          steps<Count, kChains>(even, sums);
+          even = load<Count>(base, stride, stage + 2 < live ? stage + 2 : stage, first, lane, high);
+          steps<Count, kChains>(odd, sums);
+          odd = load<Count>(base, stride, stage + 3 < live ? stage + 3 : stage + 1, first, lane,
+                            high);
         }
+        if (stage < live) steps<Count, kChains>(even, sums);
         ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
         left -= live;
         ring.advance(args);
@@ -221,22 +232,22 @@ struct DecodeProject {
   //: A projector warp's passes of a unit: of a pass's twelve octets it takes every third from its own index.
   __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
                                              const DecodeUnit& unit, ops::SmemAddr slot, int warp,
-                                             int lane, DecodeRing& ring) {
+                                             int lane, bool high, DecodeRing& ring) {
 #pragma unroll 1
     for (int index = 0; index < unit.passes; ++index) {
       const int octet = index * F::kPassOctets;
       const int left = unit.octets - octet - warp;
       const int mine = left <= 0 ? 0 : (left + F::kProjectors - 1) / F::kProjectors;
       if (mine >= 4) {
-        pass<4>(args, edges, slot, octet, warp, lane, ring);
+        pass<4>(args, edges, slot, octet, warp, lane, high, ring);
       } else if (mine == 3) {
-        pass<3>(args, edges, slot, octet, warp, lane, ring);
+        pass<3>(args, edges, slot, octet, warp, lane, high, ring);
       } else if (mine == 2) {
-        pass<2>(args, edges, slot, octet, warp, lane, ring);
+        pass<2>(args, edges, slot, octet, warp, lane, high, ring);
       } else if (mine == 1) {
-        pass<1>(args, edges, slot, octet, warp, lane, ring);
+        pass<1>(args, edges, slot, octet, warp, lane, high, ring);
       } else {
-        pass<0>(args, edges, slot, octet, warp, lane, ring);
+        pass<0>(args, edges, slot, octet, warp, lane, high, ring);
       }
     }
   }
@@ -511,7 +522,7 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
         //: A slot's next unit waits for the solvers of the unit before it there.
         if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
         DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
-                               ring);
+                               args.batch - place.sequence > F::kOctet, ring);
         ops::publish_fence();
         ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
         at = at + 1 == F::kSlots ? 0 : at + 1;

@@ -217,6 +217,18 @@ kernel_time(
     requires = [":check.passed"],
 )
 
+#: The decode call's launch placed in its timed window: each cell's replay traced apart from the timed ones, the
+#: kernel's own start and end on the device and the window's time outside them.
+device_session(
+    name = "time_decode_breakdown",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("produce_decode", cell) for cell in PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5]],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+    trace = ["cuda"],
+)
+
 kernel_inspect(
     name = "inspect_decode",
     visibility = ["//:__subpackages__"],

@@ -161,7 +161,7 @@ What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form
 the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
 PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
 and then its gains'. It sizes the copies from the hidden width and the call's widest pass: where the hidden width is a
-multiple of 64 a copy is an odd count of stages, the most that leave `kWideRing` copies in the operands tile; any other
+multiple of 64 a copy is 4 past a multiple of 8 stages, the most that leave `kWideRing` copies in the operands tile; any other
 width takes a stage a copy, and the ring is as many copies as fit, eight at most.
 
 ### The copies
@@ -174,9 +174,14 @@ The maps are four-dimension views of the caller's tensors (`encode_map_4d`). The
 stages, a stage's stride 128 bytes, so one box brings several stages of each of its lines and lands them as 128-byte
 lines under the 128-byte swizzle, a row's stages on consecutive lines. The driver takes a view only where each stride
 is a multiple of the one before it, which a row of the hidden width is only when the width is a multiple of 64; the
-PLAIN view, the tensor as it is with a box one stage, serves every other width. A wide copy's count of stages is odd: a
-row's line of a stage is that many lines a row on, so the eight rows a load reads sit at eight places of the swizzle and
-the load has no bank conflict.
+PLAIN view, the tensor as it is with a box one stage, serves every other width.
+
+THE PROJECTOR'S LOAD AND THE BANKS ([bank conflicts](../bank-conflicts.md#the-bank-model)). A load is 16 bytes a lane,
+so it is served eight lanes at a time, and eight lanes are two rows' four pieces. A row's piece `c` of a line lies at
+piece `c XOR (line mod 8)`, and a row's line of a stage is the copy's stage count past the row before it. Where that
+count is 4 past a multiple of 8 the two rows' lines differ by 4 modulo 8, so their pieces lie in different halves of a
+line: eight places, one wavefront, four a load, which is the least 512 bytes take. An odd count leaves the two rows on
+the same four places three stages in four: seven wavefronts a load. The plain view's one stage a copy is that case.
 
 A copy's rows are the group's sixteen sequences' hidden states, then the pass's columns.
 
@@ -192,8 +197,9 @@ the instruction itself.
 ### The projector's order
 
 Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits for a copy on the copy's
-transaction barrier and walks its stages: a stage's operands are loaded while the stage before is stepped, so a shared
-load is a trip ahead of its steps. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
+transaction barrier and walks its stages two at a time with two sets of operands: each set is loaded again while the other
+is stepped, so a shared load is half a trip ahead of its steps and no operand is moved between registers. A group of
+eight sequences or fewer loads only its first eight rows of hidden states. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
 which is the warp's share of the twelve that fill the tensor pipe. After a copy's last stage the warp arrives on the
 copy's release. At the pass's end a lane adds each octet's chains and stores its two sequences' sums, 8 bytes each, into
 the octet's block of the unit's slot.

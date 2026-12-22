@@ -195,7 +195,9 @@ and its widest pass.
 
 **Cost as it scales.** A CTA's projection is its tile's octets times a sixteenth of the hidden width in tensor steps,
 and a pass's copies fall as a copy's stages rise. A hidden width that is no multiple of 64 takes a copy a stage.
-Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves.
+Sequences past 16 take further CTAs, and CTAs past the card's SMs take further waves. The launch cuts a head's tiles
+for a call that has the card to itself: sequences that arrive together at one layer are served as one call, a batch the
+caller forms, whatever their context lengths.
 
 ### Architecture features
 
@@ -317,3 +319,6 @@ Blake (2026-12-21), on an entmax 1.5 or sparsemax row swept until its count of l
 place of a fixed count, after a row of plateaus left four sweeps 13% off its scale: "you are basically saying we hold the
 support nad just sweep until the new sweep setp is same as last support?"; told yes, capped at the contract's 16: "ok as
 long as it can be cheap."
+
+Blake (2026-12-22), on one decode call holding a CTA on every SM, so calls on separate streams run one after another:
+"i think its reasonable to say you just need to batch yourself."

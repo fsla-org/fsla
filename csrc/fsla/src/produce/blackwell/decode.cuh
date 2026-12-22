@@ -42,6 +42,9 @@ struct DecodeForm {
   static constexpr int kStateLines = kSequences, kStageLines = kStateLines + kPassOctets * kOctet;
   //: FIXED by the controls tile's barriers, the copies in flight where a copy is many stages, and two slots of sums.
   static constexpr int kMaxRing = 8, kWideRing = 2, kSlots = 2;
+  //: FIXED by a 16-byte load's phase of eight lanes, two rows of four pieces: a row is this many lines past the row
+  //: before it, modulo eight, where the two rows' pieces lie in different halves of a line.
+  static constexpr int kStridePhase = 8, kStrideTurn = 4;
   static constexpr int kSlotBytes = kMaxOctets * kBlockBytes;
   static constexpr std::uint8_t kValues = 3;
   //: FIXED by a routing tile's 64 tokens of 16-byte lines, sixteen digits a block.
