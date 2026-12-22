@@ -89,6 +89,12 @@ __device__ __forceinline__ void* gather_wide(void* base, uint32_t index, uint32_
   return p;
 }
 
+//: A LOADED VALUE CONSUMED FROM HERE ON: what reads it follows the loads and waits written above -- see docs/guides/ilp.md#held-operands
+__device__ __forceinline__ uint32_t taken_here(uint32_t v) {
+  asm volatile("" : "+r"(v) : : "memory");
+  return v;
+}
+
 //: A BASE THE COMPILER MUST KEEP RATHER THAN RE-DERIVE.  The value is unchanged; -- see docs/guides/atoms.md
 template <class T>
 __device__ __forceinline__ T* pin_address(T* p) {

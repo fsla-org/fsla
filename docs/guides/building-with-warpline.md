@@ -64,3 +64,8 @@ stream's counts against the irreducible work ([floors](floors.md#how-a-run-becom
 The first pass follows the design and the rules; each change after it is read against the floor and the irreducible work:
 which stream binds, which phase idles it, which counts exceed the work the cell requires. A change is kept when the run moves toward the
 floor at both ends of the regime, and the climb ends at the floor.
+
+A step of the climb is timed, and profiled where its counts are needed; it is not put through the oracle. The oracle's
+arms and the sanitizer run once, as one batch, when the climb ends, and each step keeps its own change so a failing arm
+can be traced to it. Blake (2026-12-19): "We don't need to run the oracles every time if we are just hill climbing just
+time and we can find correctness at the end as one batch pass".

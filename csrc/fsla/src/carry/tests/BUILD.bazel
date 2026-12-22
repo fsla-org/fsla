@@ -61,6 +61,7 @@ device_test(
     name = "test_carry_contract_device",
     file = "test_carry_contract",
     data = [
+        ":oracle_pair",
         "//:library",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",

@@ -1,6 +1,6 @@
 ---
 id: kernels/carry/blackwell
-spec: One Blackwell CTA owns a box for the call, publishes one immutable window image and uses tcgen05 for fold and register MMA for readout.
+spec: A Blackwell CTA folds each window's writers into its own leaves and channel slice, keeping the FP32 state in tensor memory across windows.
 applies-to:
   - "fsla/ops/carry.py"
   - "csrc/fsla/src/carry/blackwell/**"
@@ -8,79 +8,65 @@ guide: docs/guides/blackwell/carry.md
 ---
 ## What
 
-The [carry contract](../carry.md) fixes the inter-window recurrence and state format. On `sm_100a` a CTA occupies one SM.
-The [planner](../carry_plan/blackwell.md) assigns every leaf and channel to exactly one CTA. Across windows that CTA
-retains FP32 state in tensor memory (TMEM). Its state volume at share 32 is at most 1,024 leaves, at share 64 at most
-512. When a head needs two channel slices only slice zero owns mass and adds the denominator. Every slice uses the
-caller's value stride. Only live channel groups move between the CTA and global values or output. State entry and exit
-use the [stored width and level order](../../state/format.md#stored-width), including an in-place update.
+The fold adds each writer's weighted value and mass to the state defined by the [carry contract](../carry.md).
+On `sm_100a` one CTA occupies an SM and owns the same leaves and channel slice for the entire call. It accumulates
+in FP32 in tensor memory (TMEM). All read terms share this one fold.
+
+The [planner](../carry_plan/blackwell.md) partitions a cluster box into CTA fold boxes in fold order and
+into read boxes in read order. For a single CTA all three boxes coincide. A fold box holds at most 1,024 leaves
+at a channel share of 32 or 512 leaves at a share of 64. Each slice addresses values with the caller's stride.
+Only slice zero loads and stores the leaf's mass.
 
 ### Roles
 
-| CTA warps | Owned work |
-| --- | --- |
-| 0–3, 13–15 | Seven independent readers list token batches, fetch routing and term scales, contract against the image and reduce from registers to joint planes. |
-| 4–7 | Two writer pairs enumerate disjoint destinations and supply token indices and gathered values. |
-| 8–11 | Load persistent state only with an entry, store only with an exit, publish its BF16 image and fetch and expand fold operands. |
-| 12 | One issuing thread orders fold steps by destination and commits completion. |
+| CTA warps | Role | Work and constraint |
+| --- | --- | --- |
+| 0 and 6 | Listers | Scan disjoint groups of execution tiles. Each builds token lists at the pace of its own masks. |
+| 1, 2, 4 and 5 | Copiers | Gather values, factors and routing digits. Each waits for reuse of its own slots. |
+| 3 | Spare | Participates in CTA setup and teardown. |
+| 7 | Issuer | One elected lane issues tensor updates in burst order. |
+| 8–15 | Expanders | Two warps per TMEM lane quarter enter the state and form coefficients. The first warp of each pair writes the exit state. |
 
-The four fold producers stage disjoint 16-row fragments of a common TMEM operand. One issuer orders all
-updates to the same state rows. Readout streams the BF16 image from shared memory and keeps a full
-16-row result across the channel share in registers. The [schedule](../../../guides/blackwell/carry.md)
-gives the fragments, register lifetimes and memory map.
+The [roles](../../../rules/kernels/roles.md) share one order for the updates. A burst contains writers for
+one execution tile. The copiers and expanders can prepare different bursts concurrently. The issuer waits
+for the expanders responsible for the destination rows of each burst. The
+[schedule](../../../guides/blackwell/carry.md) gives the memory map and synchronization details.
 
 ### Window boundaries
 
-For window w the image holds the state after window w−1, or the entry state for the first window (zero on a fresh call). Publication waits
-for the previous fold to finish and for the last read MMA to release the previous image. The whole image becomes
-visible before the first readout step or state mutation of w. Fold and readout then proceed independently.
+Entry decodes the supplied state or starts from zero. The first tensor update waits for all state rows to be
+initialized. Each window adds to the preceding window's result in place. A tile with no writers keeps its state.
+After the last update completes, the CTA encodes the result if the caller supplied an exit buffer. Entry and
+exit can use the same buffer.
 
-Supply may run ahead across windows. A fold producer must be able to return to publication without
-waiting for space or input from a later window. Empty streams signal their end explicitly. The image is reusable
-after the fold completion and all seven readout releases. State exit waits for the final fold. All
-outstanding consumers finish before the CTA releases its storage.
-
-Across [segment boundaries](../../interface/segments.md#plan-once) only the page-format state persists. A CTA
-addresses the supplied head-block view from its own base. The next invocation may choose a different box,
-tile order or ring capacity. It decodes the same stored level order and does not depend on a prior CTA index.
-No slot, barrier generation or image survives a launch. Whole-window cuts preserve pair membership. The
-additional state-store rounding at each cut belongs in the segmented comparison.
+Across [segment boundaries](../../interface/segments.md#plan-once) only the page-format state persists.
+Each launch maps its own fold order to the [stored width and level order](../../state/format.md#stored-width).
+A whole-window cut preserves pair membership. The segmented comparison includes the extra rounding at the cut.
 
 ### Batches and lifetimes
 
-Each writer pair lists up to four adjacent tiles in one aligned 64-row destination. A header
-publishes their individual counts, shared destination and reserved value and index slots.
-Both warps participate even with empty lists. A producer can fetch routing and the precomputed writer
-factor once the indices are visible. The issuer also waits for gathered values and the staged A
-fragment. A slot stays reserved until the last use by every M block. Each A stage has its own release.
-Readers own independent (tile, term) jobs and private lists. With fewer jobs than readers,
-split each job into disjoint ranges of mask words. Each reader releases the image after its last use.
+Each active lister publishes batches of token indices and burst descriptions. Its last batch marks the end of
+the window even when empty. The copiers, expanders and issuer visit those batches in lister order.
+The lister can reuse a batch once all of them have finished reading it.
+
+A copier owns the entire gather for a burst. The participating expanders wait for the copies and for permission
+to overwrite the coefficient rows. Each fills its rows in every slab the tile spans. The issuer releases the
+burst's storage after the final tensor access across all those slabs.
 
 ### Tensor steps
 
-Both sides use single-CTA BF16 tensor steps with FP32 accumulators, K = 16 and N equal to the internal channel share
-plus eight. The factor is rounded to BF16, then multiplied by exact digit bytes in packed BF16 pairs. The same
-rounded coefficients feed all value and mass columns. Write scales belong to the factors. Each reader applies the prepared term
-product to its fp32 partials before adding to the joint output for that token and write head.
-Neither the box nor the state is replicated across terms.
+Each single-CTA BF16 tensor step adds up to 16 writers to a 128-row slab of FP32 state. The issuer disables
+rows outside the tile. A larger tile uses the same writer list for each of its slabs. A short final step
+contributes zero for unused writer positions.
 
-| Side | M | K | B in shared memory | FP32 destination |
-| --- | --- | --- | --- | --- |
-| Fold | Leaves | Writers | Gathered values and a shared tile of ones | Persistent state in TMEM |
-| Readout | Token and term pairs | Leaves | Immutable BF16 image, mass beside channels | Warp registers |
-
-For fold use M = 64 through 64 leaves and disable updates to unrelated state rows. Use M = 128 per complete 128-leaf
-slab of a larger tile with a common writer list. All steps into the same destination retain its shape and address.
-Readout contracts up to 16 (token, term) pairs per warp, in K16 steps over the tile. The accumulator
-starts at zero for each stripe. The warp adds its live rows once after the last K step. Unused K positions
-contribute zero on both sides. All active entries inside a listed tile execute densely.
-
-A single fold issuer waits for the shared operand and the gathered values. The stage becomes reusable
-after the last tensor access to that operand. The writer payload becomes reusable after the last slab.
-Readout progresses independently after publication. An exhausted stream cannot block another.
+The batch level comes first in fold order. The expander multiplies the prepared writer factor by the
+other levels' digit bytes in FP32. It rounds the result to BF16 and multiplies by the batch-level bytes
+in packed BF16 pairs. The same rounded coefficients multiply the gathered values and a column of ones.
+The destination has eight columns beyond the channel share, with mass in the first.
 
 ### Irreducible work
 
+The table counts the full carry contract, including the logical read cost.
 Each cell has one write head and 64 channels. Unless marked, it has one term per read and starts with fresh state.
 The depth-four cells read a carried state. The four-term cell shares one fold across terms.
 The labels below give the routing, aligned widths, token count T and seed. A byte count charges each array once in
@@ -116,9 +102,24 @@ each required direction. These are logical HBM payloads before cache effects and
 
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".
 
-Blake (2026-12-15) requested the smaller CTA. "Ok let's try the 12 warp CTA, but first work backwards from the ideal SASS and figure out how we actually use those extra registers to pipeline supply and readout and get the instruction count down"
+Blake (2026-12-18), on the form: readout on tcgen05, the cluster exchanging the image, roles by chain and one image in
+place: "this is the design we landed on".
 
-Blake (2026-12-15) chose the two engines. "Major simplification: fold always goes through tcgen05, readout always uses registers"
+Blake (2026-12-18), on one body: "isnt the real diff between dense and 'sparse' jsut that the execution tile is the same
+for readout and fold, or more generally its based on how much transfer is needed between the two layouts. so in theory you
+can always use a cluster, just don tneed to transfer if the tile is the same right"; and "I am expecintg that the kenrel is
+generic to cluster size, its just like we have cluster box, per cta box, execution tile".
+
+Blake (2026-12-19), on the partial block going back before its rows are reduced: "release before reduciton ok".
+
+Blake (2026-12-18), on one phase at a time with every worker serving the running phase: "yes thats what i wanted in the
+first palce".
+
+Blake (2026-12-18), on the capture, the image stores and the reductions riding in the workers: "since its regular work, it
+can merge under our rule. it was actually wrong to split it".
+
+Blake (2026-12-18), on what one phase alone uses: "anything that is only used for one phsae can be used by the other";
+"its ok to intiialyl just have things be simple, if we actually need more space we can handle it".
 
 Blake (2026-12-15): "per head for simplicity, knowing we may be able to optimize later".
 

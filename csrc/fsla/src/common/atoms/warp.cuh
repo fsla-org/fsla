@@ -129,6 +129,22 @@ __device__ __forceinline__ int lane_prefix_incl(int x) {
   return x;
 }
 
+//: THE LANES' TOTAL AND THIS LANE'S PLACE IN IT BY BALLOTS, a ballot a bit of `x`, `x` under 2^`kBits`: the ballots wait on nothing of each other and take no part of the shared-memory pipe a shuffle queues in
+template <int kBits>
+__device__ __forceinline__ void lane_place(uint32_t lane, uint32_t x, uint32_t& before,
+                                           uint32_t& all) {
+  //: From the lane's number: the hardware's own mask register answers in some hundred cycles.
+  const uint32_t below = (1u << lane) - 1u;
+  before = 0;
+  all = 0;
+#pragma unroll
+  for (int b = 0; b < kBits; ++b) {
+    const uint32_t lanes = lane_ballot((x >> b) & 1u);
+    before += static_cast<uint32_t>(bit_count(lanes & below)) << b;
+    all += static_cast<uint32_t>(bit_count(lanes)) << b;
+  }
+}
+
 //: THE SAME OF `K` VALUES AT ONCE, a level of the exchange across all of them before the next (docs/guides/ilp.md#a-loop-a-level)
 template <int N, int K>
 __device__ __forceinline__ void lane_prefix_incl_each(int (&x)[K]) {

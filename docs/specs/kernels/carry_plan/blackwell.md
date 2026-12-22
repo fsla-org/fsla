@@ -74,14 +74,23 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    respective predicted visits. Minimize F × (2d + 2sL) for fold and R × (4(d+1) + 2sL) for readout. These
    compare bytes gathered or reduced plus BF16 operands generated across slices. This is a reuse heuristic.
    Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
-4. **Divide storage.** Reserve the image, mass tile, metadata, private reader lists, writer lists and
-   the fold packet pairs first. Use one writer stream for a single fold tile, two otherwise.
-   Retain two generations per stream. Choose the largest power of two from one to eight 16-token
-   value strips per generation that fits every active stream. Each generation can cover up to four
-   separate lists. Each list has at most two strips. Split a destination if its lists cannot all fit.
-   All admissible geometries must fit the arm's minimum layout before the arm can serve a descriptor.
+4. **Divide storage.** Reserve controls, headers, index arrays, packets, publication offsets, the image,
+   batch lists and fixed staging space. Include alignment padding and the tile of ones in
+   `CarryLayout::fixed_bytes`. Budget one writer for a single fold tile and two otherwise.
+   `partition` chooses the largest power of two up to `kMaxUnits` strips per header that fits
+   `kHeaders` headers for every active writer. Each strip holds 16 token values across the channel share.
+   The fold pools the strips. Each burst slot needs two strips and room for its factors and digits.
+   `Sync::make` limits the slot count to the largest power of two up to `kBurstSlots` that fits both
+   allocations, including any remaining bytes that `Staging::spare` makes available to the tile.
+   Every admissible geometry must fit the arm's minimum layout.
 
-Publish the box extents, both tile shapes and traversals, range locations and ring configuration. Every offset is
+Publish the extents of the cluster box, of a CTA's fold box and of its read box
+([the three boxes](../carry/blackwell.md)), both tile shapes and traversals, range locations and ring configuration.
+The box the selection grows is the cluster's: step 2 runs until the volume is V times the cluster's CTAs, a number
+the host's launch gives the planner, each side's tile still scored within a CTA's volume V. A CTA's fold box is the
+first V leaves of the cluster box in the fold side's order, and its read box the first V in the read side's. With one
+CTA a cluster the three boxes are one and nothing is transferred. The carry's launch chooses the cluster, the largest
+that runs in the unclustered launch's waves on the device, and gives the planner and its own launch the same one. Every offset is
 relative to a declared allocation. The record fixes capacities for the call. Actual listed rows determine each
 reservation. A long list continues through successive batches, including when every token qualifies.
 

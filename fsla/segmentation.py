@@ -176,7 +176,8 @@ class _MaxMemory:
 
 
 def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
-    """Worst-case workspace and projected inputs including scale products for a step of all heads, including a partial last window."""
+    """Worst-case workspace and projected inputs including scale products for a step of all heads, including a partial
+    last window."""
     from fsla.ops._ext import extension
 
     _positive("tokens", tokens)
@@ -191,7 +192,8 @@ def max_tokens(tokens: int) -> SegmentPolicy:
 
 def max_memory(limit_bytes: int) -> SegmentHandle:
     """A handle that allows a step whose bytes are at most ``limit_bytes``: the op's workspace at its worst case (the
-    planning launch's record and range words at a region's most ranges) and the step's projected inputs and scale products (:func:`step_bytes`).
+    planning launch's record and range words at a region's most ranges) and the step's projected inputs and scale
+    products (:func:`step_bytes`).
     Tokens first: the most whole windows whose step of every head fits; only where one window of every head does not
     fit, one window of the most write heads that fit. The state, the same however the call is cut, and the call's output,
     assembled whole, are beside it. Where one window of one write head does not fit, the call is refused."""
