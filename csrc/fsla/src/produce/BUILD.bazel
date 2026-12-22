@@ -61,12 +61,6 @@ kernel_checks(
             where = {"decode": [1]},
         ),
         allow(
-            "load_in_trip",
-            1,
-            "A projector pass asks for its first two chunks of operands at its start: a thread's registers hold one pass's four chains, so the pass before it cannot ask for them.",
-            where = {"decode": [1]},
-        ),
-        allow(
             "loop_convergence",
             8,
             "A row's count of live digits is one lane's add of a warp-uniform value, which the assembler makes a vote and its first lane's add inside a convergence region: once a held row and once a row swept in tensor memory. The values' stores of a 16-channel chunk share the token's predicate, which the assembler makes a branch around them: once in each of the sweep's two chunk bodies.",

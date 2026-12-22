@@ -132,14 +132,13 @@ __device__ __forceinline__ uint4 load_vec16(const void* p) {
   return *reinterpret_cast<const uint4*>(p);
 }
 
-//: THE SAME where `live`: no address is read where it is false, and the quantum is zeros
-__device__ __forceinline__ uint4 load_vec16_if(const void* p, bool live) {
-  uint4 v{0u, 0u, 0u, 0u};
-  asm volatile(
-      "{\n.reg .pred p;\nsetp.ne.b32 p, %5, 0;\n@p ld.global.v4.u32 {%0,%1,%2,%3}, [%4];\n}\n"
-      : "+r"(v.x), "+r"(v.y), "+r"(v.z), "+r"(v.w)
-      : "l"(p), "r"(static_cast<int>(live))
-      : "memory");
+//: THE SAME, ASKED FOR WHERE THIS IS WRITTEN and waited where a word of it is first used
+__device__ __forceinline__ uint4 load_vec16_here(const void* p) {
+  uint4 v;
+  asm volatile("ld.global.v4.u32 {%0,%1,%2,%3}, [%4];\n"
+               : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
+               : "l"(p)
+               : "memory");
   return v;
 }
 
