@@ -1,8 +1,9 @@
 """THE ORACLE TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture, and the fp64 oracle's own CPU checks; each tagged `oracle` (`bazel test --gpu_work //... --test_tag_filters=oracle`)."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "cpu_test", "dir_device_test")
+load("@fsla_cells//:cells.bzl", "CELLS")
+load("//bazel:defs.bzl", "arm", "comparison", "relation", "results_store", "tree_part")
+load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "dir_device_test")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -57,6 +58,22 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
         "//tests:descriptors.py",
+    ],
+    "test_chunked_recurrence": [
+        "//fsla/ops:_ext",
+        "//fsla/ops:constants",
+        "//fsla/ops:naive",
+        "//fsla/ops:produce",
+        "//fsla/routing:core",
+        "//fsla/routing:decay",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//tests/oracle:chunked.py",
+        "//tests/oracle:reference.py",
+        "//tests:conftest.py",
     ],
     "test_oracle_masks": [
         "//fsla/ops:_ext",
@@ -222,6 +239,13 @@ dir_device_test(
 )
 
 cpu_test(
+    name = "test_chunked_recurrence",
+    tier = "oracle",
+    data = DATA["test_chunked_recurrence"],
+    timeout = "long",
+)
+
+cpu_test(
     name = "test_oracle_grouped",
     tier = "oracle",
     data = DATA["test_oracle_grouped"],
@@ -247,6 +271,62 @@ dir_device_test(
     dir = "oracle",
     data = DATA["test_prefill_backward_reference"],
     timeout = "long",
+)
+
+#: THE FORWARD ERROR (tests/oracle/forward.py): each cell's input through three matched paths, run once -- A the fp64 producer's floating
+#: operands through the fp64 recurrence, B the actual producer's bundle dequantized through the same recurrence, C the same bundle
+#: through the op (chained: as chained calls of a window each) -- and the relations between them. B against C is the prefill's own check
+#: under its rules, judged; A against B (the producer's rounding) and A against the op (the total forward error) are measured. Until
+#: the op is built, C and chained record their refusal, and every relation that uses them reports missing coverage. Its results, one file a
+#: cell, are what `store_forward` stores: `bazel build //tests/oracle:forward.results` on a device, then `bazel run
+#: //tests/oracle:store_forward` from a committed tree.
+_FORWARD_REFUSAL = "not built|owed to the carry_plan"
+
+comparison(
+    name = "forward",
+    tier = "oracle",
+    size = "small",
+    needs = DEVICE_NEEDS,
+    registry = CELLS.keys(),
+    cell_source = "tests.oracle.forward:cells",
+    prepare = "tests.oracle.forward:prepare",
+    paths = {
+        "A": "tests.oracle.forward:fp64_producer_fp64_recurrence",
+        "B": "tests.oracle.forward:gpu_producer_fp64_recurrence",
+        "C": "tests.oracle.forward:gpu_op",
+        "chained": "tests.oracle.forward:gpu_op_chained",
+    },
+    relations = [
+        relation("B", "C", rules = "tests.oracle.forward:PREFILL_RULES", fields = ["y", "state"]),
+        relation("A", "B", measure = True, fields = ["y", "mass", "state_values", "state_mass"]),
+        relation("A", "C", measure = True, fields = ["y", "state_values", "state_mass"]),
+        relation("A", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
+        relation("B", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
+    ],
+    arms = [
+        arm("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 3600),
+        arm("layer-alt-entmax1.5-16x16x16-T8256-q4-h4-g4-s7605", refuses = {"C": _FORWARD_REFUSAL, "chained": _FORWARD_REFUSAL}, timeout_s = 1200),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
+        arm("carry-dense-64x64-T12288-carried-s7601", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
+        arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
+        arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
+    ],
+    data = [
+        "//:library",
+        "@warpline//:facts_files",
+        "//hardware/kernels/prefill/tests:oracle_pair",
+        "//measure:cells/layer.py",
+        "//tests/oracle:chunked.py",
+        "//tests/oracle:forward.py",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE FORWARD ERROR'S RECORD: every cell's result file, stored at this label with the commit it was measured at (docs/rules/measurement/records.md)
+results_store(
+    name = "store_forward",
+    src = ":forward.results",
+    visibility = ["//:__subpackages__"],
 )
 
 #: this package's part of the tree the checks read

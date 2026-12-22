@@ -182,7 +182,7 @@ instrument(
     ] + [
         "//csrc/fsla/src/readout:oracle.batch%d" % i for i in range(4)
     ] + [
-        "//hardware/kernels/prefill/tests:oracle.batch%d" % i for i in range(2)
+        "//hardware/kernels/prefill/tests:oracle.batch%d" % i for i in range(3)
     ],
     tool = "oracle_tier.py",
 )
