@@ -15,7 +15,7 @@ bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "82dbb9e151118c7486b2c32c9a29a46ce57d2f2a",
+    commit = "8fa1164c9875154034dde259814d98c6285c5866",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -71,9 +71,9 @@ environment.cuda_toolkit(
 #: reads (the rates, a kernel's stored runs) is the file at this pin, fixed content by the archive's digest
 environment.data(
     name = "fsla_data",
-    commit = "408038476313997d885c1f13fd9bdd2e5a02d183",
+    commit = "04ec2ddb9a138a7a6f3c8b0998ce6784927d74ba",
     remote = "https://github.com/fsla-org/fsla-results",
-    sha256 = "bc70dcf1243d595ca25b13d52c5e6cdd346fc84b2b8a24c3f918b966725af269",
+    sha256 = "c53d58d10e8f63e9830355d62f5a8259407513a6ff08b7a1cf21409a2518e0de",
 )
 #: every central cell's description as a target (`@fsla_cells//:<cell>`), which a timing entry takes (docs/guides/measurement.md)
 environment.cells(

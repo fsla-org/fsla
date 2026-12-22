@@ -70,6 +70,10 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[2] > 0 && call.batch_terms % dims[0] == 0,
                   "intra values need [batch, tokens, write heads, d_v]");
   const auto batch = dims[0], heads = dims[2], term_planes = call.batch_terms / batch;
+  STD_TORCH_CHECK(batch <= Layout::kGridMost, "intra takes 1 to ", Layout::kGridMost,
+                  " sequences, got ", batch);
+  STD_TORCH_CHECK(heads <= Layout::kGridMost, "intra takes 1 to ", Layout::kGridMost,
+                  " write heads, got ", heads);
   STD_TORCH_CHECK(term_planes % heads == 0 && term_planes >= heads,
                   "intra needs a whole number of read terms per head");
   STD_TORCH_CHECK(batch * term_planes * call.tokens <= std::numeric_limits<int>::max(),
