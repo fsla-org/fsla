@@ -17,6 +17,7 @@ import fsla
 from fsla.ops.carry import bind_fold, output_planes, scale_products
 from fsla.ops.naive import naive_fsla
 from fsla.ops.produce import _composition, produce_decode
+from fsla.ops.state_format import bytes_equal
 from fsla.ops.window import window_of
 from tests.descriptors import call_descriptor
 from tests.integration.graph_edges import driver_version, inspect_graph
@@ -77,7 +78,8 @@ def test_controlled_projection_and_reference_chain(sparse):
         assert torch.count_nonzero(y)
         assert_slots_close(op_state, state, rule=DECODE_STATE, what="control state")
         assert_slots_close(-op[..., :45].flatten(2), y.flip(-1)[..., :90], rule=DECODE_Y, what="control projection")
-    assert torch.equal(state[..., -1].sum(-1), torch.full((1, 2), len(tokens), dtype=torch.float64))
+    expected_mass = torch.full((1, 2), len(tokens), dtype=torch.float64)
+    torch.testing.assert_close(state[..., -1].sum(-1), expected_mass, rtol=0, atol=0)
 
 
 @torch.no_grad()
@@ -200,8 +202,8 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
             direct = call(eager)
             graph.replay()
             assert addresses == (output.data_ptr(), state._plane.data_ptr())
-            assert torch.equal(state._plane, eager._plane)
-            assert not torch.equal(before, state._plane)
+            assert bytes_equal(state._plane, eager._plane)
+            assert not bytes_equal(before, state._plane)
             step = {"index": index, "reset": index == 0}
             evidence["steps"].append(step)
             for label, got, result in (("eager", direct, eager), ("replay", output, state)):

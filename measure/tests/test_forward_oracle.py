@@ -111,6 +111,7 @@ def test_logical_output_map_and_stored_operands_are_independent_references(terms
 def test_boundaries_and_metadata(monkeypatch, case, batch):
     import fsla.layer
 
+    monkeypatch.setattr("fsla.segmentation.step_bytes", lambda context, tokens: (384, 1024))
     events = []
     monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(engine, "scratch", lambda *a: None)
@@ -148,13 +149,21 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
 
         monkeypatch.setattr(layer, "_project", output_map)
         events.clear()
-        launch = SUBJECTS[name].build(fx)
+        launch, built = facts.prepare(SUBJECTS[name], fx)
         launches.append(launch)
-        built = facts.describe(SUBJECTS[name], fx, launch)
         json.dumps(built)
         prefix = {"continued": 3, "populated": 4}.get(case, 0)
         steps = 1 if case in ("empty", "populated") else 4
         assert (built["context"], built["tokens"], built["segments"]) == (prefix, steps, [steps])
+        assert (built["prefix_plan"] is not None) == bool(prefix)
+        if prefix:
+            assert built["prefix_plan"]["segments"] == [prefix]
+            assert built["prefix_plan"]["working_memory_bytes"] > 0
+        if built["scope"] != "op" and steps > 1:
+            assert built["strategy"] in ("HeadFirst", "Unsegmented")
+            assert built["working_memory_bytes"] > 0
+        else:
+            assert built["strategy"] is None and built["working_memory_bytes"] is None
         assert built["prefix_source"] == ("production" if prefix else ("none" if case == "stateless" else "empty"))
         assert built["retained"] == (case != "stateless")
         assert built["state_bytes"] == built["logical_state_bytes"] + built["state_padding_bytes"]
@@ -191,11 +200,57 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
     torch.testing.assert_close(actual["full"], actual["projected"][..., :spec.dv].flatten(2) @ weight.T)
 
 
+@pytest.mark.parametrize("arm", ["layer_prefill_continued", "forward_prefill_continued"])
+def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkeypatch, arm):
+    import fsla
+
+    fx = _fixture("continued", batch=2)
+    spec = fx["cell"]
+    calls = []
+
+    def select(context):
+        calls.append((context.length, context.output, context.stateful))
+        if context.length == spec.context or len(calls) > 3:
+            return fsla.Unsegmented()
+        return fsla.TokenFirst(max_tokens=2, max_heads=1)
+
+    def simulated_plan(length, policy, batch, heads, window):
+        if policy.max_tokens is None:
+            return facts.SegmentPlan.whole(length, batch, heads)
+        return facts.SegmentPlan(length, batch, heads, steps=2, tokens=2, block_sequences=1, block_heads=1)
+
+    def prefill(routes, v, masks, density, *, state=None, decay=None):
+        state._plane.add_(1)
+        return v, state
+
+    layer = fsla.FSLA(fx["layer"].routing, hidden_size=spec.hidden_size, num_heads=spec.H, d_v=spec.dv,
+                      execution=select).bfloat16().eval()
+    layer.load_state_dict(fx["layer"].state_dict())
+    fx["layer"] = layer
+    monkeypatch.setattr("fsla.layer.prefill", prefill)
+    monkeypatch.setattr("fsla.segmentation._plan", simulated_plan)
+    monkeypatch.setattr("fsla.segmentation.step_bytes", lambda context, tokens: (384, 1024))
+    launch, info = facts.prepare(SUBJECTS[arm], fx)
+    assert calls == [(spec.context, "projected", True), (spec.tokens, info["scope"], True)]
+    assert info["prefix_plan"]["strategy"] == "Unsegmented"
+    assert info["strategy"] == "TokenFirst" and info["strategy_limits"] == {"max_tokens": 2, "max_heads": 1}
+    assert info["segments"] == [2, 2] and len(info["head_blocks"]) == 4
+    assert all(row["samples"] == spec.tokens * spec.B for row in info["support"])
+    assert info["working_memory_bytes"] > 0
+    assert info["prefix_plan"]["working_memory_bytes"] > 0
+    launch.call()
+    launch.reset()
+    assert len(calls) == 3 and torch.equal(launch.plane, launch.snapshot)
+    with pytest.raises(ValueError, match="execution changed"):
+        launch.call()
+    assert len(calls) == 4
+
+
 def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
     fx = _fixture("empty")
     fx["cell"] = dataclasses.replace(fx["cell"], tokens=1)
     layer = fx["layer"]
-    monkeypatch.setattr(layer, "_prefill", lambda x, state, decay: (x[..., :96], state))
+    monkeypatch.setattr(layer, "_prefill", lambda x, state, decay, *, output: (x, state))
     monkeypatch.setattr(layer, "_step", lambda x, state: x)
     monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(engine, "scratch", lambda *a: None)
@@ -245,9 +300,8 @@ def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
     monkeypatch.setattr(fsla, "decode_step", execute)
     monkeypatch.setattr(engine, "step", prepared)
     fx = {"cell": spec, "device": "cpu"}
-    launch = SUBJECTS[name].build(fx)
+    launch, built = facts.prepare(SUBJECTS[name], fx)
     before = launch.plane.clone()
-    built = facts.describe(SUBJECTS[name], fx, launch)
     assert built["prefix_source"] == ("synthetic" if carried else "empty")
     assert bool(built["fixture_bytes"]["snapshot"]) == carried
     assert torch.equal(launch.plane, before)

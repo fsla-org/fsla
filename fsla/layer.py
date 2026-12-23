@@ -170,7 +170,7 @@ def _unpack_continuation(continuation):
 
 
 class _Unset:
-    """Omission is distinct from the explicit legacy choice segments=None."""
+    """Omission is distinct from the explicit choice segments=None."""
 
 
 _UNSET = _Unset()

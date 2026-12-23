@@ -16,7 +16,7 @@ from fsla._state import stored_width
 from fsla.ops.prefill import op_value_width
 from fsla.ops.state_format import page_layout
 from fsla.routing.types import Topology
-from fsla.segmentation import SegmentPlan
+from fsla.segmentation import SegmentPlan, _observe_execution
 
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"
@@ -151,9 +151,12 @@ def _layer_support(layer, x, plan, decode: bool) -> Support:
     return support
 
 
-def _plan(plan) -> dict:
+def _plan(plan, record=None) -> dict:
     bounds, blocks = plan.bounds(), plan.blocks()
-    return {"segments": [end - start for start, end in bounds], "segment_count": len(bounds),
+    return {"strategy": type(record.strategy).__name__ if record else None,
+            "strategy_limits": dataclasses.asdict(record.strategy) if record else None,
+            "working_memory_bytes": record.working_memory_bytes if record else None,
+            "segments": [end - start for start, end in bounds], "segment_count": len(bounds),
             "segment_bounds": bounds, "head_blocks": [dataclasses.asdict(block) for block in blocks],
             "split_owner": "layer" if len(bounds) > 1 or len(blocks) > 1 else "none"}
 
@@ -171,8 +174,27 @@ def _sequence(name: str, boundary: str, decode: bool) -> list[str]:
     return steps
 
 
+def _consistent(call, expected):
+    """A selector that changes its choice at warmup or graph capture invalidates the measured configuration."""
+    def run():
+        with _observe_execution() as observed:
+            output = call()
+        if observed != [expected]:
+            raise ValueError("prefill execution changed since the benchmark recorded its plan")
+        return output
+
+    return run
+
+
+def prepare(subject, fx: dict) -> tuple:
+    """Record the setup prefix separately from the measured boundary. Neither needs a second selection."""
+    with _observe_execution() as prefixes:
+        launch = subject.build(fx)
+    return _describe(subject, fx, launch, prefixes)
+
+
 @torch.no_grad()
-def describe(subject, fx: dict, launch) -> dict:
+def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     """Validate the measured boundary once and restore its entry bytes before the stopwatch takes ownership."""
     spec, name, boundary = fx["cell"], subject.name, scope(subject)
     layer = fx["layer"] if spec.kind == "layer" else None
@@ -187,9 +209,11 @@ def describe(subject, fx: dict, launch) -> dict:
     full = boundary == "full"
     backend = "decode" if decode else "prefill"
     width = op_value_width(spec.dv) if layer is not None else spec.dv
+    observed = []
     if boundary in ("projected", "full", "op"):
         try:
-            output = launch.call()
+            with _observe_execution() as observed:
+                output = launch.call()
             if name == "prefill":
                 output = output[0]
             expected = (spec.B, tokens, spec.hidden_size) if full else (spec.B, tokens, spec.H, width)
@@ -202,12 +226,15 @@ def describe(subject, fx: dict, launch) -> dict:
             if launch.reset is not None:
                 launch.reset()
 
-    plan = SegmentPlan.whole(tokens, spec.B, spec.H)
-    prefix = None
-    if context:
-        prefix = _plan(layer._segment_plan(fx["x"][:, :context]))
-    if projected and not decode:
-        plan = layer._segment_plan(launch.inputs[0])
+    if len(prefixes) != int(context > 0) or len(observed) != int(projected and not decode):
+        raise ValueError(f"{name} recorded {len(prefixes)} prefixes and {len(observed)} timed prefills")
+    prefix = _plan(prefixes[0].plan, prefixes[0]) if prefixes else None
+    record = observed[0] if observed else None
+    plan = record.plan if record else SegmentPlan.whole(tokens, spec.B, spec.H)
+    if record:
+        if record.context.output != boundary or record.context.stateful != retained or plan.length != tokens:
+            raise ValueError(f"{name} prefill context disagrees with requested boundary")
+        launch = dataclasses.replace(launch, call=_consistent(launch.call, record))
     support = None
     if projected:
         support = _layer_support(layer, launch.inputs[0], plan, decode)
@@ -232,7 +259,7 @@ def describe(subject, fx: dict, launch) -> dict:
         groups = page_layout(stored_width(width)).groups
         logical = spec.B * spec.H * spec.routing.N * (3 * spec.dv + 4 + groups)
     workload = ("decode" if decode else "continued" if context else "retaining" if retained else "stateless")
-    return {
+    return launch, {
         "workload": workload, "decode": decode, "bias": layer.routing.bias if layer is not None else None,
         "scope": boundary, "context": context, "tokens": tokens, "total_tokens": context + tokens, "batch": spec.B,
         "dtype": spec.dtype, "hidden": spec.hidden_size if layer is not None else None, "heads": spec.H, "d_v": spec.dv,
@@ -243,7 +270,7 @@ def describe(subject, fx: dict, launch) -> dict:
         "output_projection": full, "input_projection": holds_layer, "prefix_source": source,
         "retained": retained, "state_bytes": memory["state"], "fixture_bytes": memory,
         "logical_state_bytes": logical, "state_padding_bytes": memory["state"] - logical,
-        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **_plan(plan),
+        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **_plan(plan, record),
         "support": None if support is None else support.report(spec.routing.D),
         "stages": _sequence(name, boundary, decode), "oracle": oracle_requirement(subject, spec),
     }

@@ -185,7 +185,7 @@ class _MaxMemory:
     limit_bytes: int
 
     def __call__(self, context: SegmentContext) -> SegmentPolicy | ExecutionStrategy:
-        """The layer uses its complete memory model. Legacy SegmentContext exposes only step sizing."""
+        """The layer uses its complete memory model. A SegmentContext alone exposes only step sizing."""
         from fsla.ops._ext import extension
 
         if isinstance(context, ExecutionContext):

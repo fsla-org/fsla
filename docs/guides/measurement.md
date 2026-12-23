@@ -123,8 +123,9 @@ kernels; a KERNEL runs its own launches and nothing around them. Every subject s
 
 The `scope` in each new result distinguishes the precise boundary within its historical level. Compare the same
 scope, causal workload and retention. The op receives ready operands. A projected call starts from hidden inputs
-and stops before the output map. A full call also assembles the heads and projects once to hidden width. At layer
-scope the normal layer segment policy and head blocking apply to the complete call.
+and stops before the output map. A full call includes head assembly and one output projection per token.
+Token-first execution projects each completed range. Head-first execution projects the assembled prompt.
+Time every head block, token range, intermediate transfer and output assembly in the same call.
 
 | Workload | Public op | Projected | Full |
 | --- | --- | --- | --- |
@@ -143,7 +144,15 @@ A synthetic decode cell supplies the ready operands for `decode_public` and the 
 On carry cells `prefill` and `prefill_stateful` take a drawn bundle. These controls have no production prefix.
 Kernel and prepared subjects report their stages. The provider records the original cell, timed and prefix plans,
 support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
-Each read term has its own product. The separate eager allocator peak includes live fixtures. Count only the
+Each read term has its own product.
+
+The layer fixture (`measure/cells/layer.py`'s `Fixture`) creates its inputs on demand.
+The timing provider observes the layer's actual prefill selection during setup. It records the strategy, its
+limits, the resolved token ranges and head blocks, and the modeled `working_memory_bytes` at the measured
+boundary. For a populated prefix its independent selection is in `prefix_plan`. Decode and public op calls
+make no prefill selection for the timed tokens. Their strategy and layer working-memory estimates are null.
+During warmup and capture the same selection must recur for the recorded input. Each call selects once and
+graph replays reuse the captured calls. The separate eager allocator peak includes live fixtures. Count only the
 retained plane as recurrent state, excluding any reset snapshot.
 
 Every numerical entry identifies its required independent FP64 test. The target is a coverage requirement only.
