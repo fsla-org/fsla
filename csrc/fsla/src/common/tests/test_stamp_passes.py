@@ -37,6 +37,7 @@ class Probe:
     """The library's host half of the binding, a line a question (`tests/integration/fixtures/stamp_passes_probe.cpp`)."""
 
     def __init__(self):
+        self.visits: list[str] = []
         self.run = subprocess.Popen([str(PROBE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
 
     def ask(self, line: str) -> str:
@@ -70,9 +71,9 @@ class Stamped:
     def fsla_trace_reset(self) -> None:
         self.probe.ask("reset")
 
-    def sites(self, sites) -> None:
+    def sites(self, sites, cap=8) -> None:
         for kernel, blocks, unit in sites:
-            cap = 0 if kernel == "intra_kernel" else 8
+            self.probe.visits.append(kernel)
             _site, copy, launch, first = self.probe.ask(f"site {kernel} {blocks} 4 {cap} {unit}").split()
             self.stream += [("copy", kernel, int(first))] * int(copy) + [("launch", kernel, int(first))] * int(launch)
 
@@ -80,10 +81,10 @@ class Stamped:
         self.sites(CARRY)
 
     def intra(self, *_operands) -> None:
-        self.sites(INTRA)
+        self.sites(INTRA, cap=0)
 
     def readout(self, *_operands) -> None:
-        self.sites(READOUT)
+        self.sites(READOUT, cap=0)
 
 
 class Operations(TorchDispatchMode):
@@ -138,7 +139,7 @@ def between_launches(stream: list) -> list:
 
 
 def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe):
-    """Stand in for the unfinished carry read and readout. Intra selects an unstamped arm."""
+    """Stand in for the unfinished carry read. Intra and readout use their unstamped arms."""
     from fsla.ops.carry import output_planes
     from fsla.ops.prefill import prefill
 
@@ -152,14 +153,15 @@ def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch
         return planes
 
     monkeypatch.setattr("fsla.ops.prefill.carry", carry)
-    monkeypatch.setattr("fsla.ops.prefill.readout", ext.readout)
     with Operations(stream):
         prefill(launch)
     launches = [entry for entry in stream if entry[0] == "launch"]
     copies = [entry for entry in stream if entry[0] == "copy"]
-    assert [kernel for _, kernel, _ in launches] == ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
-    assert launches[2][2] == -1
-    assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches if k != "intra_kernel"]
+    order = ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
+    assert probe.visits == order * 2
+    assert [kernel for _, kernel, _ in launches] == order
+    assert [row for _, _, row in launches[2:]] == [-1, -1]
+    assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches[:2]]
     assert stream.index(copies[-1]) < stream.index(launches[0])
     assert between_launches(stream) == []
     assert any(entry[0] == "op" for entry in stream)
@@ -178,6 +180,20 @@ def test_standalone_intra_launches_once_without_rows(monkeypatch, probe):
     assert stream == [("launch", "intra_kernel", -1)]
 
 
+def test_standalone_readout_launches_once_without_rows(monkeypatch, probe):
+    from fsla.ops.carry import output_planes
+    from fsla.ops.readout import readout
+
+    launch = _launch()
+    ops = launch.operands
+    stream = _stamped(monkeypatch, probe)
+    probe.ask("reset")
+    num, den = output_planes(ops.routes, ops.values)
+    readout(num, den, torch.empty_like(ops.values), launch.descriptor)
+    assert probe.visits == ["readout_kernel"] * 2
+    assert stream == [("launch", "readout_kernel", -1)]
+
+
 def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeypatch, probe):
     from fsla.ops._ext import call_passes
 
@@ -193,7 +209,7 @@ def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeyp
 
     assert call_passes(descriptor, run) == 5
     assert [kind for kind, _, _ in stream] == ["copy", "copy", "launch", "launch", "launch"]
-    ext.readout()
+    ext.sites(CARRY[:1])
     assert [kind for kind, _, _ in stream[-2:]] == ["copy", "launch"]
 
 
@@ -220,8 +236,8 @@ def test_failed_pass_discards_the_recording_and_restores_live_launches(monkeypat
     with pytest.raises(RuntimeError, match="no stamp rows bound"):
         ext.carry()
     probe.ask("bind 1000000")
-    call_passes(descriptor, ext.readout)
-    assert stream[-2:] == [("copy", "readout_kernel", 0), ("launch", "readout_kernel", 0)]
+    call_passes(descriptor, lambda: ext.sites(CARRY[:1]))
+    assert stream[-2:] == [("copy", "carry_plan_kernel", 0), ("launch", "carry_plan_kernel", 0)]
 
 
 def test_a_call_at_the_stamp_level_none_runs_once(monkeypatch):
