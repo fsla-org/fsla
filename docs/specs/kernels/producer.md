@@ -26,6 +26,13 @@ digits, scales, values and mask bits, and zero residues and gains when present. 
 digits over the physical extent. An absent mask keeps the declared dense ratio. A standalone call keeps its
 input length by default.
 
+Softmax, sparsemax and entmax 1.5 are invariant to a common shift of a row. Before adding a
+routing bias to a projection, the producer subtracts that logical row's largest bias for the
+same head. This preserves contributions smaller than the FP32 spacing at a large common bias.
+Tied read levels use the write row. Gains and values are outside this shift. The PyTorch
+composition treats the shift as constant for differentiation and the FP64 reference uses the
+original biases.
+
 Each enabled gain occupies one column of the same projection. The producer applies softplus to
 that column plus its own bias and multiplies the term's first-level scale by the result. It selects
 digits and support before applying any gain, including on tied levels. The floating levels used

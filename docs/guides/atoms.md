@@ -59,9 +59,15 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   subroutine whose calling convention spills a register-full body. `ex2.approx.ftz.f32` gives `2^x` within two ulps,
   `2^-inf = 0`. `rcp.approx.ftz.f32`, `rcp.approx.ftz.f64` and `rsqrt.approx.ftz.f64` are one special-function
   instruction each with no slow path: a double's approximations seed Newton steps (the carry's carve, which runs the same
-  text on the host, where the division and the root are the library's). `rcp_rn_normal` is the approximation and one Newton
-  step in two fused multiply-adds, the IEEE reciprocal's fast path: rounded to nearest wherever the reciprocal is normal, the
-  range its caller states (the prefill's readout, whose denominator is at least the readout's eps).
+  text on the host, where the division and the root are the library's).
+- `rcp_rn_positive` takes a positive normal FP32 denominator. Readout and decode add eps before calling it.
+  Below `2^126` the approximation and two fused multiply-adds give the rounded reciprocal. At and above that
+  threshold the same step on `x / 8` gives a normal result even at the largest finite input. Truncating that result
+  divided by eight gives a candidate `q` on the grid of step `2^-149`. If the first rounding crossed a grid point
+  upward, that point is already nearest. Otherwise `q` is the lower neighbor. Advance one step exactly when
+  `1 - x*q > x * 2^-150`. The fused residual is exact near this midpoint because the product of the two
+  significands has at most 47 bits and the subtraction cancels the leading bits. An exact tie would require
+  `x * (2k + 1) = 2^150` for a positive integer `k`, impossible for a binary float `x` because of the odd factor.
 - A SUM PAST A BOUND (`sum_past_least`, `sum_past_greatest`) is one compare and its adds in one `asm`, each add predicated
   in the instruction on the compare: a value's count, sum, square and running extreme cost no select and no branch.
 - A TRANSPOSED MATRIX LOAD (`load_matrix_x2_transposed`, `ldmatrix ... x2.trans ... b16`) is one collective load of the whole

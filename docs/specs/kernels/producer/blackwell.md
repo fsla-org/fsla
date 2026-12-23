@@ -19,7 +19,10 @@ the tile's weights.
 
 The raw launch checks the byte ranges of the contiguous operands before clearing counters or
 launching either form. Every nonempty output must be disjoint from all inputs and other outputs.
-Read-only inputs can share storage. Disjoint views of the same allocation are valid.
+Read-only inputs can share storage. Decode's routing and gain bias reads extend back to the
+16-byte boundary of each map's origin. No output may occupy that prefix. The read ends at
+the logical end of the slice. Prefill reads only the declared bias elements. Disjoint byte
+ranges within one allocation are valid.
 The digit, scale, mask and optional residual lists each hold a write plane and then a read plane
 per level. The solve codes follow side order, with the write first and each read term in turn.
 
@@ -57,9 +60,9 @@ time, and within a stage the pair's live blocks.
    and fill zeros past the hidden width and sequence length, including an absent final block. A tile can
    take routing weights, value weights or both. Its biases form the weight slice of one further step
    against a block of ones written at entry.
-   The prefill supply warp loads the routing biases a tile ahead and splits each FP32 number into three
-   BF16 pieces. This conversion is why it uses registers before shared memory. The prefill solvers add
-   the gain biases to the gain sums.
+   The prefill supply warp loads the routing biases a tile ahead. It subtracts each logical row's
+   maximum bias and splits each centered FP32 number into three BF16 pieces before writing shared
+   memory. The prefill solvers add the gain biases to the gain sums.
 2. **Project.** The issuer steps each live block's hidden-state slice against the stage's weight slice into that
    block's accumulator, and commits the stage. The first hidden step overwrites the accumulator. The rest
    accumulate. Each live block adds the routing bias once, after its last hidden step, so a large common
@@ -183,7 +186,9 @@ at least one. No CTA waits on another, and none joins another.
    cover those boxes too. Value columns have no bias.
 2. **Project.** A projector warp steps its octets of a pass a stage at a time. It loads a stage's operands from shared
    memory into registers, 16 bytes a thread a load, and an octet's steps are chains of register tensor steps.
-   Each projector adds the FP32 bias to each column after summing the chains, before storing the result.
+   Each projector uses the same maximum routing bias for the entire logical row across all passes.
+   It subtracts that maximum from each routing bias and adds the difference after summing the chains.
+   Gain columns receive their original FP32 biases.
 3. **Hand over.** The projectors store a row's sums in shared memory, one of two slots. A slot is reusable once every
    sequence's solver has read it.
 4. **Solve.** A solver warp takes its sequence's already biased sums, an octet a lane, and solves the row across its

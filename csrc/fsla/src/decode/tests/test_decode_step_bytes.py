@@ -112,6 +112,24 @@ def test_stamp_rows_require_an_aligned_pair():
         ops.fsla_trace_reset()
 
 
+@pytest.mark.parametrize("exponent", [125, 126, 127])
+@pytest.mark.parametrize("width", [32, 128])
+def test_large_joint_mass_preserves_the_quotient(exponent, width):
+    """A single matching leaf has equal numerator and mass on both decode join paths."""
+    import fsla
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+
+    topology = Topology.opaque((16,))
+    row = torch.zeros((1, 1, 1, 16), device="cuda")
+    row[..., 0] = 1
+    routes = RouteFactors.from_levels(topology, (row * 2.0**(exponent - 63),), (row * 2.0**63,))
+    values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
+    y, _ = fsla.decode_step(routes, values, state)
+    torch.testing.assert_close(y, values, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("exponent", [0, -30, 30])
 @pytest.mark.parametrize("width", [32, 96, 128])
 def test_digit_scaling_preserves_small_coefficients(exponent, width):
@@ -171,6 +189,37 @@ def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
         assert torch.equal(full[..., -1], low[..., -1])
         assert not torch.count_nonzero(full[..., width:-1])
         assert torch.count_nonzero(wide[..., 64:])
+
+
+@pytest.mark.parametrize("width", [32, 64, 96, 128])
+@pytest.mark.parametrize("ctas", [1, 4])
+def test_read_only_negative_endpoint(width, ctas):
+    """The first two pages contribute to the read. Only the third page receives a write."""
+    import fsla
+    from fsla.ops import decode as bodies
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+
+    topology = Topology.opaque((64,))
+    row = torch.zeros((1, 1, 1, 64), device="cuda")
+    row[..., :32] = 1
+    weight = (2 - 2.0**-22) * 2.0**63
+    routes = RouteFactors.from_levels(topology, (torch.zeros_like(row),), (row * weight,))
+    values = torch.full((1, 1, 1, width), -2.0**64, dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
+    fsla.decode_step(routes, values, state)
+    before = state._plane.clone()
+    assert torch.all(state.materialize()[..., :32, :-1] == -weight * 2.0**64)
+
+    other = torch.zeros_like(row)
+    other[..., 32] = 1
+    read = RouteFactors.from_levels(topology, (row * 2.0**-64,), (other,))
+    launch, _ = _launch(read, torch.zeros_like(values), state)
+    y = bodies.step(launch, ctas=ctas)
+    assert torch.equal(state._plane[:, :2], before[:, :2])
+    assert not torch.equal(state._plane[:, 2], before[:, 2])
+    # The 32 equal deposits have joint mass near 32, so adding eps leaves the BF16 quotient unchanged.
+    assert torch.equal(y, values)
 
 
 def test_a_leaf_not_written_keeps_its_bytes():

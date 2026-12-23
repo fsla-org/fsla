@@ -57,11 +57,13 @@ struct OperandRanges {
   Range ranges[5 + 4 + 4 * 2 * Layout::kMaxLevels];
   int used = 0;
 
-  void add(const Tensor& tensor, bool writable) {
+  void add(const Tensor& tensor, bool writable, std::size_t alignment = 1) {
     const auto elements = tensor.numel();
     if (elements == 0) return;
-    const Range next{reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()),
-                     static_cast<std::size_t>(elements) * tensor.element_size()};
+    const auto address = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
+    const auto prefix = address % alignment;
+    const Range next{address - prefix,
+                     static_cast<std::size_t>(elements) * tensor.element_size() + prefix};
     if (writable) {
       for (int i = 0; i < used; ++i) {
         const auto& other = ranges[i];
@@ -258,8 +260,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   OperandRanges storage;
   storage.add(x, false);
   storage.add(route_W, false);
-  if (route_bias) storage.add(*route_bias, false);
-  storage.add(gain_bias, false);
+  //: Decode's bias maps read the leading floats back to the aligned origin. Prefill uses scalar reads.
+  const auto bias_alignment =
+      planned.mode == plan::kProduceDecode ? alignof(uint4) : alignof(float);
+  if (route_bias) storage.add(*route_bias, false, bias_alignment);
+  storage.add(gain_bias, false, bias_alignment);
   storage.add(v_W, false);
   storage.add(values, true);
   storage.add(density, true);
@@ -356,10 +361,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     to.stages = Layout::stages(static_cast<int>(hidden));
     //: A head slice starts on any float. The map starts on the preceding 16-byte boundary and each
     //: box includes its leading floats. A box past the end receives the map's zero fill.
-    const auto bias_map = [](CUtensorMap* map, const Tensor& bias, int columns, int& start,
-                             int& bytes) {
+    const auto bias_map = [bias_alignment](CUtensorMap* map, const Tensor& bias, int columns,
+                                           int& start, int& bytes) {
       const auto address = reinterpret_cast<std::uintptr_t>(bias.const_data_ptr());
-      const auto skip = address % alignof(uint4);
+      const auto skip = address % bias_alignment;
       start = static_cast<int>(skip / sizeof(float));
       bytes =
           (Layout::rounded(columns, F::kOctet) + F::kBiasGroup) * static_cast<int>(sizeof(float));
@@ -374,6 +379,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                     dims, strides, boxes, CU_TENSOR_MAP_SWIZZLE_NONE);
     };
     if (route_bias) {
+      to.route_bias = route_bias->const_data_ptr<float>();
       const int width = *std::max_element(row_widths, row_widths + rows);
       bias_map(&to.maps.route_bias, *route_bias, std::min(width, F::kPassOctets * F::kOctet),
                to.route_start, to.route_bytes);

@@ -264,12 +264,15 @@ struct Walk {
     const auto tail =
         state_page::tail_of(word, static_cast<int>(channel / state_page::kChannelGroup));
     const float scale = state_page::pow2(tail.e);
+    //: A zero low byte can turn a negative mantissa into -2^23, which
+    //: overflows FP32 at exponent 105. Full mantissas already meet this bound.
+    const auto mantissa = [&](int c) {
+      return static_cast<float>(max(state_page::mantissa8(hi, lo, c), -state_page::kMantissaMax));
+    };
     float v[8];
     static_for<4>([&](auto i) {
       constexpr int k = 2 * decltype(i)::value;
-      const float a = static_cast<float>(state_page::mantissa8(hi, lo, k));
-      const float b = static_cast<float>(state_page::mantissa8(hi, lo, k + 1));
-      const float2 pair = ops::scale_f32x2(a, b, scale);
+      const float2 pair = ops::scale_f32x2(mantissa(k), mantissa(k + 1), scale);
       v[k] = pair.x;
       v[k + 1] = pair.y;
     });

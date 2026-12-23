@@ -370,8 +370,18 @@ def route_logits(x: torch.Tensor, routing: Routing, weights: ProducerWeights):
     needs the logits the producer computes reads this step rather than reconstructing it.
     """
     dtype = projection_dtype(x)
+    layout = routing.layout()
+    bias = weights.route_bias
+    if bias is not None and dtype != torch.float64:
+        # The packed rows are the write levels then each untied read level. Remove each
+        # common offset in FP32 before conversion. Its derivative is immaterial to the
+        # shift-invariant solve, so preserve the original bias gradient directly.
+        widths = (*layout.widths, *(layout.widths[level] for g in range(layout.read_terms)
+                                    for level in range(layout.D) if layout.read_columns(g, level) is not None))
+        rows = bias.float().split(widths, dim=-1)
+        bias = torch.cat([row - row.detach().amax(dim=-1, keepdim=True) for row in rows], dim=-1)
     return router_logits(
-        x, weights.route_W, routing.layout(), route_bias=weights.route_bias, projection_dtype=dtype,
+        x, weights.route_W, layout, route_bias=bias, projection_dtype=dtype,
         token_major=dtype is torch.bfloat16)
 
 

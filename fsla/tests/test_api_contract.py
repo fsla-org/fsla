@@ -204,16 +204,38 @@ def test_prefill_accepts_multiple_terms():
     _admitted(_grouped(4, 2), torch.randn(2, 6, 2, 8, dtype=torch.float64))
 
 
-def test_the_factory_refuses_an_entry_its_form_does_not_hold():
-    """docs/specs/interface/operands.md: a routing form is nonnegative and finite, and the factory refuses what its form does
-    not hold -- a negative or non-finite routing level."""
+@pytest.mark.parametrize("planted", [-1e-3, -(2.0 ** -151), float("nan"), float("inf"), 2.0 ** 130])
+def test_the_factory_refuses_an_entry_its_form_does_not_hold(planted):
+    """Check the sign even when fp32 would round to negative zero, and reject overflow into the fp32 scale."""
     topology = _factors(_routes()).topology
     good = tuple(torch.rand(1, 2, 2, w, dtype=torch.float64) for w in topology.widths)
-    for planted in (-1e-3, float("nan"), float("inf")):
-        bad = (good[0].clone(),) + good[1:]
-        bad[0][0, 0, 0, 0] = planted
-        with pytest.raises(ValueError, match="form holds nonnegative, finite entries"):
-            RouteFactors.from_levels(topology, good, bad)
+    bad = (good[0].clone(),) + good[1:]
+    bad[0][0, 0, 0, 0] = planted
+    with pytest.raises(ValueError, match="form holds nonnegative, finite entries"):
+        RouteFactors.from_levels(topology, good, bad)
+    with pytest.raises(ValueError, match="form holds nonnegative, finite entries"):
+        quant.ROWS.quantize(bad[0])
+
+
+def test_tiny_positive_rows_keep_their_maximum_digit_beside_zero_rows():
+    """Check the stored bytes directly so a shared quantization error cannot hide in the reference."""
+    from fsla.routing.types import Topology
+
+    maxima = torch.tensor([0., 2.0 ** -126, 2.0 ** -110, 2.0 ** -100, 1e-30, 1., 2.0 ** 110])
+    level = maxima.view(1, -1, 1, 1) * torch.tensor([1., 0.5, 0.])
+    bundle = RouteFactors.from_levels(Topology.opaque((3,)), (level,), (level,))
+    expected = torch.tensor([[0, 0, 0]] + [[255, 128, 0]] * (len(maxima) - 1), dtype=torch.uint8)
+    for block in (bundle.read[0], bundle.write[0]):
+        assert torch.equal(block.scale[0, 0], maxima)
+        assert torch.equal(block.data[0, 0, 0, 0, :len(maxima), :3], expected)
+
+
+def test_the_form_checks_low_precision_signs_even_without_a_native_comparison():
+    row = torch.tensor([0., 0.5, 1.], dtype=torch.float8_e4m3fn).view(1, 1, 1, 3)
+    data, _ = quant.ROWS.quantize(row)
+    assert data[0, 0, 0, 0, 0, :3].tolist() == [0, 128, 255]
+    with pytest.raises(ValueError, match="form holds nonnegative, finite entries"):
+        quant.ROWS.quantize((-row.float()).to(row.dtype))
 
 
 def test_a_zero_digit_is_a_zero_at_every_level():

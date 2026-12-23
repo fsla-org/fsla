@@ -187,8 +187,8 @@ struct DecodeProject {
   __device__ __forceinline__ static void pass(const DecodeArguments& args,
                                               DecodeControlBlock& edges, ops::SmemAddr slot,
                                               const DecodeUnit& unit, int head, int octet,
-                                              int first, int lane, bool high, DecodeRing& ring,
-                                              Stamps& stamps, bool marked) {
+                                              int first, int lane, bool high, float origin,
+                                              DecodeRing& ring, Stamps& stamps, bool marked) {
     if constexpr (Count == 0) {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
@@ -271,10 +271,13 @@ struct DecodeProject {
               [&](auto c) { total[kOf] += sums[kAt][decltype(c)::value + 1][kOf]; });
         });
         if (unit.kind != F::kValues) {
-          total[0] += __uint_as_float(bias[kAt].x);
-          total[1] += __uint_as_float(bias[kAt].y);
-          total[2] += __uint_as_float(bias[kAt].x);
-          total[3] += __uint_as_float(bias[kAt].y);
+          const float shift = octet + first + F::kProjectors * kAt < unit.logits ? origin : 0.0f;
+          const float x = __uint_as_float(bias[kAt].x) - shift;
+          const float y = __uint_as_float(bias[kAt].y) - shift;
+          total[0] += x;
+          total[1] += y;
+          total[2] += x;
+          total[3] += y;
         }
         //: A lane's sums of its column pair for the first eight sequences, then for the last eight.
         const ops::SmemAddr block =
@@ -293,25 +296,44 @@ struct DecodeProject {
                                              const DecodeUnit& unit, ops::SmemAddr slot, int head,
                                              int warp, int lane, bool high, DecodeRing& ring,
                                              Stamps& stamps, bool marked) {
+    //: A row may span several bias boxes. Each projector uses the same maximum across all its passes.
+    float origin = 0.0f;
+    if (args.route_bias != nullptr && unit.kind != F::kValues) {
+      const auto* bias = reinterpret_cast<const unsigned*>(args.route_bias)
+                         + head * args.routing_columns + unit.source;
+      constexpr int kGroups = Layout::kTileColumns / F::kLanes;
+      float part[kGroups];
+      static_for<kGroups>([&](auto i) {
+        constexpr int kAt = decltype(i)::value;
+        const int column = kAt * F::kLanes + lane;
+        const bool valid = column < unit.width;
+        part[kAt] = __uint_as_float(ops::load_global_u32_if(bias + (valid ? column : 0), valid,
+                                                            __float_as_uint(-INFINITY)));
+      });
+      origin = -INFINITY;
+      static_for<kGroups>([&](auto i) { origin = fmaxf(origin, part[decltype(i)::value]); });
+#pragma unroll
+      for (int d = F::kLanes / 2; d > 0; d /= 2) origin = fmaxf(origin, ops::lane_xor(origin, d));
+    }
 #pragma unroll 1
     for (int index = 0; index < unit.passes; ++index) {
       const int octet = index * F::kPassOctets;
       const int left = unit.octets - octet - warp;
       const int mine = left <= 0 ? 0 : (left + F::kProjectors - 1) / F::kProjectors;
       if (mine >= 4) {
-        pass<4>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+        pass<4>(args, edges, slot, unit, head, octet, warp, lane, high, origin, ring, stamps,
                 marked && index == 0);
       } else if (mine == 3) {
-        pass<3>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+        pass<3>(args, edges, slot, unit, head, octet, warp, lane, high, origin, ring, stamps,
                 marked && index == 0);
       } else if (mine == 2) {
-        pass<2>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+        pass<2>(args, edges, slot, unit, head, octet, warp, lane, high, origin, ring, stamps,
                 marked && index == 0);
       } else if (mine == 1) {
-        pass<1>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+        pass<1>(args, edges, slot, unit, head, octet, warp, lane, high, origin, ring, stamps,
                 marked && index == 0);
       } else {
-        pass<0>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+        pass<0>(args, edges, slot, unit, head, octet, warp, lane, high, origin, ring, stamps,
                 marked && index == 0);
       }
     }

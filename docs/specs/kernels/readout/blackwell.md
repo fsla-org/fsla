@@ -66,7 +66,8 @@ leaves SMs idle. At a `d_v` under 16 a store covers part of a 32-byte sector, wh
 ### Architecture features
 
 - Bulk copies from global to shared memory, completing a transaction barrier by their bytes.
-- The reciprocal's approximation, corrected to nearest by one step of fused multiply-adds.
+- The reciprocal's approximation, corrected to nearest with fused multiply-adds. For a denominator at least
+  `2^126`, readout and decode scale the input and use the original denominator for rounding, including subnormal results.
 - Packed FP32 to BF16 rounding, and 16-byte stores from registers.
 
 ### Irreducible work
