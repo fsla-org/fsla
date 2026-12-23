@@ -10,6 +10,7 @@ import fsla
 from fsla.ops import readout as readout_ops
 from fsla.routing.types import Topology
 from tests.descriptors import prefill_descriptor
+from tests.oracle.readout import model
 
 pytestmark = pytest.mark.cuda
 
@@ -39,7 +40,7 @@ def test_large_joint_mass_preserves_the_quotient():
     num[..., 4::8, 0] *= 257 / 256
     y = torch.full((1, 64, 1, 8), float("nan"), dtype=torch.bfloat16, device="cuda")
     readout_ops.readout(num.cuda(), den.cuda(), y, _call(1, 1, 64, 8))
-    expected = readout_ops.model(num, den)
+    expected = model(num, den)
     assert torch.equal(expected[0, :6, 0], factors.bfloat16().expand(6, -1))
     assert torch.equal(y.cpu(), expected)
 
@@ -60,4 +61,4 @@ def test_token_major_output(batch, heads, tokens, width):
     num[:, :, 0] = 0
     y = torch.full((batch, tokens, heads, width), float("nan"), dtype=torch.bfloat16, device="cuda")
     readout_ops.readout(num.cuda(), den.cuda(), y, descriptor)
-    assert torch.equal(y.cpu(), readout_ops.model(num, den))
+    assert torch.equal(y.cpu(), model(num, den))

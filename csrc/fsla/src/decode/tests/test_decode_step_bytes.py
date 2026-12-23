@@ -61,19 +61,19 @@ def _step(name):
 
 
 def _launch(routes, values, state):
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
 
-    descriptor, held, plane = engine.prepare(routes, values, state)
-    return engine.build_launch(descriptor, routes, values, plane, held), held
+    descriptor, held, plane = decode_ops.prepare(routes, values, state)
+    return decode_ops.build_launch(descriptor, routes, values, plane, held), held
 
 
 def test_raw_decode_rejects_overlapping_views_before_writing():
     from fsla.ops._ext import extension
     from fsla.ops.constants import READOUT_EPS
-    from fsla.ops.state_format import bytes_equal
+    from fsla.state_format import bytes_equal
 
     launch, held = _launch(*_step("decode-dense-16x16-carried-h2-s7203"))
-    inputs = launch.operands
+    inputs = launch
     entry = inputs.state_plane.clone()
     arena = torch.zeros_like(held.joint)
     counter = arena.view(torch.int32).flatten()[4:4 + held.arrivals.numel()]
@@ -135,7 +135,7 @@ def test_large_joint_mass_preserves_the_quotient(exponent, width):
 def test_digit_scaling_preserves_small_coefficients(exponent, width):
     """Four matching one-hot levels give unit joint mass even when one coefficient is tiny."""
     import fsla
-    from fsla.ops.naive import naive_fsla
+    from fsla.oracle.naive import naive_fsla
     from fsla.routing.factors import RouteFactors
     from fsla.routing.types import Topology
 
@@ -158,7 +158,7 @@ def test_digit_scaling_preserves_small_coefficients(exponent, width):
 def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
     """Each 32-channel exponent belongs to its own group. Decode the same leaves in two narrower states."""
     import fsla
-    from fsla.ops.state_format import decode_pages
+    from fsla.state_format import decode_pages
     from measure.cells import by_name
     from measure.cells.decode import seed, step
 
@@ -196,7 +196,7 @@ def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
 def test_read_only_negative_endpoint(width, ctas):
     """The first two pages contribute to the read. Only the third page receives a write."""
     import fsla
-    from fsla.ops import decode as bodies
+    from fsla.ops import decode as decode_ops
     from fsla.routing.factors import RouteFactors
     from fsla.routing.types import Topology
 
@@ -215,7 +215,7 @@ def test_read_only_negative_endpoint(width, ctas):
     other[..., 32] = 1
     read = RouteFactors.from_levels(topology, (row * 2.0**-64,), (other,))
     launch, _ = _launch(read, torch.zeros_like(values), state)
-    y = bodies.step(launch, ctas=ctas)
+    y = decode_ops.step(launch, ctas=ctas)
     assert torch.equal(state._plane[:, :2], before[:, :2])
     assert not torch.equal(state._plane[:, 2], before[:, 2])
     # The 32 equal deposits have joint mass near 32, so adding eps leaves the BF16 quotient unchanged.
@@ -225,7 +225,7 @@ def test_read_only_negative_endpoint(width, ctas):
 def test_a_leaf_not_written_keeps_its_bytes():
     """The step stores only the leaves the write side touches: every other leaf's bytes are the entry's, exactly."""
     import fsla
-    from fsla.ops.state_format import decode_pages
+    from fsla.state_format import decode_pages
 
     routes, values, state = _step("decode-alt-k4-64x64-carried-h2-s7202")
     before = state._entry(routes, d_v=64).clone()
@@ -243,8 +243,8 @@ def test_a_leaf_not_written_keeps_its_bytes():
 def test_the_state_is_the_same_bytes_under_every_cta_count(name):
     """A leaf has one depositing lane group whatever CTAs visit its head, so the plane is byte-identical."""
     import fsla
-    from fsla.ops import decode as bodies
-    from fsla.ops.state_format import bytes_equal
+    from fsla.ops import decode as decode_ops
+    from fsla.state_format import bytes_equal
 
     planes = []
     for ctas in (None, 1, 3, 7, 200):
@@ -253,7 +253,7 @@ def test_the_state_is_the_same_bytes_under_every_cta_count(name):
             fsla.decode_step(routes, values, state)
         else:
             launch, _ = _launch(routes, values, state)
-            bodies.step(launch, ctas=ctas)
+            decode_ops.step(launch, ctas=ctas)
         planes.append(state._entry(routes, d_v=64).clone())
     for plane in planes[1:]:
         assert bytes_equal(plane, planes[0])
@@ -278,21 +278,21 @@ def test_joint_rows_and_arrivals_are_reusable_after_each_step(name):
 @pytest.mark.parametrize("width", [24, 64, 72, 96, 104, 128])
 def test_repeated_visits_and_split_heads(width):
     """Exercise slot reuse and both ways of finishing a head from the same entry bytes."""
-    from fsla.ops import decode as bodies
+    from fsla.ops import decode as decode_ops
     from measure.cells import by_name
     from measure.cells.decode import step
 
     cell = replace(by_name("decode-dense-16x16-carried-h2-s7203"), dv=width)
     routes, values, state = step(cell)
     launch, held = _launch(routes, values, state)
-    plane = launch.operands.state_plane
+    plane = launch.state_plane
     entry = plane.clone()
     # One CTA visits both whole heads. With three CTAs the middle CTA crosses the head boundary.
-    whole = bodies.step(launch, ctas=1)
+    whole = decode_ops.step(launch, ctas=1)
     expected = plane.clone()
     for _ in range(2):
         plane.copy_(entry)
-        split = bodies.step(launch, ctas=3)
+        split = decode_ops.step(launch, ctas=3)
         assert torch.equal(plane, expected)
         torch.testing.assert_close(split, whole)
         assert not torch.count_nonzero(held.joint)
@@ -302,22 +302,22 @@ def test_repeated_visits_and_split_heads(width):
 @pytest.mark.parametrize("width", [24, 64, 72, 96, 104, 128])
 def test_walk_with_one_piece_in_the_last_batch(width):
     """A final batch of one piece must still retire both pending copies."""
-    from fsla.ops import decode as bodies
+    from fsla.ops import decode as decode_ops
     from measure.cells import by_name
     from measure.cells.decode import step
 
     cell = replace(by_name("decode-dense-16x16x16x16-q4-carried-h4-s7433"), dv=width)
     routes, values, state = step(cell)
     launch, _ = _launch(routes, values, state)
-    plane = launch.operands.state_plane
+    plane = launch.state_plane
     entry = plane.clone()
     # 128 CTAs per head give each of the 16 warps exactly 32 leaves, a full batch.
-    bodies.step(launch, ctas=128 * cell.B * cell.H)
+    decode_ops.step(launch, ctas=128 * cell.B * cell.H)
     expected = plane.clone()
     plane.copy_(entry)
     # Choose a cut where some warps have one extra piece and others still have a full batch.
     per_head = 121 if width > 64 else 114
-    bodies.step(launch, ctas=per_head * cell.B * cell.H)
+    decode_ops.step(launch, ctas=per_head * cell.B * cell.H)
     assert torch.equal(plane, expected)
 
 

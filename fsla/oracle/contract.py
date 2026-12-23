@@ -3,7 +3,7 @@
 """The oracle's input contract: everything `naive_fsla` refuses, and why.
 
 The oracle is read, not just run. It is the definition every Tier 1 gate is
-anchored to, so `fsla/ops/naive.py` reads like the mathematics and its shape and
+anchored to, so `fsla/oracle/naive.py` reads like the mathematics and its shape and
 domain checks -- none of them math, all of them a boundary -- live here, called
 in one line. The domain is nonnegative, finite levels: no level need sum to 1
 (docs/specs/interface/operands.md), and the op is defined on their products

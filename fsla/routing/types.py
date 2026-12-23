@@ -102,7 +102,7 @@ def softmax() -> SoftmaxActivation:
     return SoftmaxActivation()
 
 
-#: The activations the shipped producer solves (`fsla.routing.entmax.production`).
+#: The activations the shipped producer solves (`fsla.routing.composition`).
 RoutingActivation: TypeAlias = SoftmaxActivation | EntmaxActivation
 
 # ``Activation`` is the spec-facing alias for this union. Same type.

@@ -1,43 +1,20 @@
-"""The `entmax` (DeepSPIN, PyPI) version pin -- checkable without a build.
-
-Mirrors `test_vendored_pin.py`'s shape for the CUTLASS pin, adapted for a pip-installed
-reference rather than a vendored subtree: `fsla/routing/entmax/pin.py::gate()` refuses
-an installed `entmax` whose version or on-disk bytes drift from
-`fsla/routing/entmax/PIN.json`, and this file checks the three claims the pin makes:
-
-1. the recorded digest describes the package that is actually installed;
-2. a version mismatch is refused, named on both sides;
-3. a digest mismatch under the SAME version string is refused too -- the reason both
-   checks exist rather than the version alone (an editable or re-published install can
-   carry one version string over different bytes).
-
-`gate()` already ran once, successfully, when this test file imported
-`fsla.routing.entmax.reference` (directly or transitively) -- so a version drift on
-THIS box would already have failed collection before reaching these tests. That is the
-gate doing its job, not a reason to skip checking it; the tests below drive `gate()`
-and `pin.py`'s helpers directly, with a planted wrong version, so the refusal itself is
-exercised rather than assumed from the fact that collection succeeded.
-
-It is a test, not a lint: it EXECUTES real code (`pin.gate()`, monkeypatched refusal
-shapes) rather than reading files -- a check that executes the code under test is a
-test (docs/guides/testing.md), and a lint's run holds no built `fsla`.
-"""
+"""The oracle checks the installed entmax version and source digest before importing the solver."""
 from __future__ import annotations
 
 import pytest
 
-from fsla.routing.entmax import pin
+from tests.oracle import entmax_pin as pin
 
 
 def test_pin_records_every_field_the_gate_relies_on():
     recorded = pin.load_pin()
     for key in ("name", "upstream", "version", "package_sha256", "file_count"):
-        assert recorded.get(key), f"PIN.json is missing `{key}`"
+        assert recorded.get(key), f"entmax_pin.json is missing `{key}`"
     assert recorded["distribution"] == "PyPI"
 
 
 def test_installed_entmax_matches_its_pin():
-    """The green path: what `gate()` runs on every import of `reference.py` today."""
+    """The installed reference must match the pin before the oracle can run."""
     recorded = pin.load_pin()
     root = pin.installed_package_root()
     here, count = pin.package_sha256(root)
@@ -58,7 +35,7 @@ def test_a_version_drift_is_refused_and_both_versions_are_named(monkeypatch):
         pin.gate()
     assert ratified in str(excinfo.value), (
         "the refusal names the drifted version but not the ratified one -- a reader "
-        "would have to open PIN.json to know what to roll back to")
+        "would have to open entmax_pin.json to know what to roll back to")
 
 
 def test_a_digest_drift_under_the_same_version_is_refused(monkeypatch, tmp_path):

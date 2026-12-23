@@ -16,8 +16,8 @@ from fsla._state import stored_width
 from fsla.execution.prefill import block_weights
 from fsla.execution.strategies import SegmentPlan, _observe_execution
 from fsla.ops.prefill import op_value_width
-from fsla.ops.state_format import page_layout
 from fsla.routing.types import Topology
+from fsla.state_format import page_layout
 
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"

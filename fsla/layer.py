@@ -11,16 +11,17 @@ import torch
 import torch.nn as nn
 
 from fsla._state import DenseState, dense_state
-from fsla.engine.decode_step import run_step
 from fsla.execution.context import ExecutionContext, context_of
 from fsla.execution.prefill import Prefill
 from fsla.execution.strategies import ExecutionStrategy, _select, default_execution
-from fsla.interface import BackwardNotImplemented, requires_backward
+from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
-from fsla.ops.produce import ProducerWeights, produce_decode, produce_prefill
+from fsla.ops.produce import produce_decode, produce_prefill
+from fsla.ops.validation import BackwardNotImplemented
 from fsla.projections import Projection
 from fsla.routing.decay import validate_decay_source
 from fsla.routing.producer import Routing, _init_packed_router
+from fsla.routing.projection import ProducerWeights
 from fsla.routing.side_gain import init_side_gain_bias
 
 if TYPE_CHECKING:
@@ -172,8 +173,6 @@ class FSLA(nn.Module):
             raise ValueError(f"unknown output boundary {output!r}")
         decay = None if self.decay is None else self.decay()
         routes, values = produce_decode(x, self.routing, self._weights(x))
-        if requires_backward(values, *routes.tensors(), *(() if decay is None else decay.dials)):
-            raise BackwardNotImplemented("FSLA decode has no reverse pass. Run under torch.no_grad().")
         out, _ = run_step(routes, values, state, decay=decay, dependent=True)
         return self.o_proj.project(out.flatten(2), x.dtype) if output == "full" else out
 

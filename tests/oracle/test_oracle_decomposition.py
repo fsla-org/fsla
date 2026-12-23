@@ -14,8 +14,8 @@ import pytest
 import torch
 from fsla_devtools.compare import allowances, assert_slots_close
 
-from fsla.ops.naive import naive_fsla
 from fsla.ops.window import window_of
+from fsla.oracle.naive import naive_fsla
 from measure.cells import by_name, carry_cells, realize
 from measure.subjects import bundle_of
 from tests.oracle import reference
@@ -49,7 +49,7 @@ def test_the_decomposition_is_exact():
 
 
 def _oracle(routes, values):
-    """`fsla.ops.naive.naive_fsla` on the bundle's own operands: ``(y, state)``."""
+    """`fsla.oracle.naive.naive_fsla` on the bundle's own operands: ``(y, state)``."""
     read, write = routes.dequantized()
     return naive_fsla(values.double(), tuple(x.double() for x in read), tuple(x.double() for x in write), routes.topology,
                       None, output_final_state=True)

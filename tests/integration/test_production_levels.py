@@ -1,44 +1,4 @@
-"""Gates for the dense per-level production routing solve (the producer path).
-
-`fsla.routing.entmax.production.production_routing_levels` is
-what `fsla/routing/producer.py` calls. It has two lowerings of one semantics -- a DEVICE
-lowering at CUDA bf16 and the identical sorted closed form in torch on CPU/fp64 -- and
-both are gated here against the ONE canonical ground truth this branch authorizes for
-the routing primitive: the fp64 oracle in `routing/reference.py`
-(`entmax/reference.py:entmax`), which no runtime path touches. The oracle is a closed
-form at both alphas this file tests (`entmax15` at 1.5, `sparsemax` at 2.0 -- the third
-party's own exact forms, inverted algebraically for `tau`) -- there is no bisection
-anywhere in this file's ground truth.
-
-**THE STANDALONE DEVICE LOWERING IS DELETED**: the fused producer is the one forward on CUDA, and the torch lowering
-below (CPU, fp64) is gated against the oracle.
-
-Support is checked for **exact** set equality, never by threshold: entmax support is a
-discrete object (sparsity comes from entmax, not from a floor), so "the same zeros" is a hard
-assertion and only the amplitudes carry a tolerance. Two scopes are deliberately
-excluded from that hard assertion, and neither is a tolerance in disguise:
-
-* **softmax sides.** A dense activation has no support; its "zeros" are fp underflow
-  and differ between fp32 and fp64 by construction. Exact support is asserted for
-  exactly the zero-capable sides (`Topology.can_zero`).
-* **the exact-tie fixture**, which is not gated against the oracle at all. Where a
-  logit sits exactly on the threshold, an oracle comparison is a comparison of TWO
-  INDEPENDENT closed forms -- production's fp32 sorted solve and the oracle's fp64
-  `entmax_tau` -- at an exact equality, each free to land on either side of the same
-  strict `z_i > tau` boundary. They are not obligated to agree there, and measured
-  directly they do not always (alpha=1.5, level 0 of a mixed-per-level shape disagrees). One
-  extra support member at that boundary moves `den` in `s*(dp - num/den)`, so the
-  GRADIENT effect of a boundary disagreement is O(1) even though the two sides'
-  amplitudes are close -- so nothing about that fixture can be gated on the oracle
-  without gating one boundary comparison against a second one that has no obligation
-  to agree with it. It is instead gated on the two PRODUCTION lowerings against each
-  other -- the SAME closed form computed by two different code paths (the fused
-  CUDA/CUB kernels vs the pure-torch lowering), both handed the SAME fp32
-  inputs -- which must therefore agree on support exactly
-  (`test_the_two_lowerings_agree_on_exact_ties`); its gradient is held, as on every fixture, against the operator's
-form at the kernel's own stored values (`ENTMAX_GRADIENTS_FROM_STORED`).
-"""
-
+"""Torch routing and its gradients compared with independently pinned FP64 values and support."""
 from __future__ import annotations
 
 import pytest
@@ -46,18 +6,14 @@ import torch
 from conftest import fuse_gain_columns, layout_of, produce_routing, raw_side_gain
 from fsla_devtools.compare import Cell, assert_slots_close
 
-import fsla.ops.produce as production_path
-from fsla.ops.produce import ProducerWeights, route_logits
-from fsla.routing.entmax.production import production_routing_levels
+from fsla.routing import composition
+from fsla.routing.composition import route_logits, routing_levels
 from fsla.routing.producer import Routing, RoutingTerm
-from fsla.routing.projection import RouterLayout
-from fsla.routing.reference import routing_factor_levels as oracle_factor_levels
+from fsla.routing.projection import ProducerWeights, RouterLayout
 from fsla.routing.types import Topology, entmax, softmax, tied
-from tests.oracle.stored_vjp import gradient_from_stored
+from tests.oracle.routing import routing_factor_levels as oracle_factor_levels
 from tests.oracle.tolerances import (
     ENTMAX_GRADIENTS,
-    ENTMAX_GRADIENTS_FROM_STORED,
-    ENTMAX_STORED_VALUES,
     ENTMAX_VALUES,
     PROJECTION_LOGITS,
     STORED_LEVELS,
@@ -151,62 +107,20 @@ def _stress_logits(layout: RouterLayout, kind: str, *, device, seed: int) -> tor
 
 
 def _assert_levels_match(actual, expected, *, gradient=False, stored=False, extra_atol=0.0):
-    """Per slot under the output kind's clauses (`fsla_devtools.compare.assert_slots_close`). ``extra_atol`` is a DERIVED term
-    the caller states, carried to the rule by its cell (`fsla_devtools.compare.Cell`), never a loosened constant. A bf16
-    ``actual`` that is not a ``stored`` level is the CUDA solve's own stored form: it is held to the reference's value
-    ROUNDED TO bf16, within one bf16 unit in the last place. A bf16 gradient is never held here:
-    `_assert_gradients_from_stored` holds it."""
-    if actual.dtype is torch.bfloat16 and not stored:
-        assert not gradient, "a bf16 gradient is held by `_assert_gradients_from_stored`"
-        rule = ENTMAX_STORED_VALUES
-        expected = expected.to(torch.bfloat16)
-    else:
-        rule = STORED_LEVELS if stored else ENTMAX_GRADIENTS if gradient else ENTMAX_VALUES
+    """Compare each slot under the rule for its precision and source."""
+    rule = STORED_LEVELS if stored else ENTMAX_GRADIENTS if gradient else ENTMAX_VALUES
     assert_slots_close(actual, expected, rule=rule, what=f"the levels ({rule.name})", cell=Cell(upstream_atol=extra_atol))
-
-
-def _assert_gradients_from_stored(layout, got, stored, cotangents, *, unrounded, label, capsys=None):
-    """THE GRADIENTS INTO THE LOGITS, from the kernel's backward against the reference evaluated at the SAME stored values.
-
-    ``got`` is the backward's gradient into the logits plane; ``stored`` the forward's own ``(reads, writes)``
-    (bf16, what the backward reads), and
-    ``cotangents`` the incoming gradients, ``(*reads, *writes)``. Every solve (`tests/oracle/stored_vjp.py`: softmax
-    and entmax) is held per slot to the gradient the operator's fp64 form gives at those
-    stored values (`ENTMAX_GRADIENTS_FROM_STORED`). The error against ``unrounded``, the gradient at
-    the unrounded values, is REPORTED over every span, never gated (nothing when ``unrounded`` is None).
-    """
-    D = layout.D
-    reads, writes = ([level.detach() for level in side] for side in stored)
-    reference, covered = gradient_from_stored(layout, reads, writes, cotangents[:D], cotangents[D:])
-    for span in covered:
-        assert_slots_close(got[..., span], reference[..., span], rule=ENTMAX_GRADIENTS_FROM_STORED,
-                           what=f"{label}: the logits' gradient over {span}")
-    if unrounded is None:
-        return
-    worst = float((got.double() - unrounded.double()).abs().max())
-    scale = float(unrounded.double().abs().max())
-    line = (f"\n  UNROUNDED GRADIENT ERROR {label}: worst {worst:.3e} against the gradient at the unrounded values "
-            f"(its largest slot {scale:.3e})")
-    if capsys is None:
-        print(line)
-    else:
-        with capsys.disabled():
-            print(line)
 
 
 def _assert_support_identical(actual: torch.Tensor, expected: torch.Tensor, label: str) -> None:
     assert torch.equal(actual != 0, expected != 0), f"{label}: support sets differ"
 
 
-def _check_against_oracle(layout: RouterLayout, logits, *, label: str, exact_support: bool = True, capsys=None):
-    cuda = logits.is_cuda
-    if cuda:
-        #: the CUDA solve takes bf16 logits; the oracle is handed the SAME values, widened (exact)
-        logits = logits.bfloat16()
+def _check_against_oracle(layout: RouterLayout, logits, *, label: str):
     production = logits.detach().clone().requires_grad_()
     oracle = logits.detach().clone().to(torch.float64).requires_grad_()
 
-    reads, writes, _support = production_routing_levels(production, layout)
+    reads, writes = routing_levels(production, layout)
     oracle_reads, oracle_writes = oracle_factor_levels(oracle, layout)
 
     assert len(reads) == len(writes) == layout.D
@@ -214,10 +128,10 @@ def _check_against_oracle(layout: RouterLayout, logits, *, label: str, exact_sup
     for level in range(layout.D):
         assert reads[level].shape == (S * layout.read_terms, T, layout.widths[level])
         assert writes[level].shape == (S, T, layout.widths[level])
-        if exact_support and topology.can_zero("read", level):
+        if topology.can_zero("read", level):
             _assert_support_identical(
                 reads[level], oracle_reads[level], f"{label} read level {level}")
-        if exact_support and topology.can_zero("write", level):
+        if topology.can_zero("write", level):
             _assert_support_identical(
                 writes[level], oracle_writes[level], f"{label} write level {level}")
         _assert_levels_match(reads[level], oracle_reads[level])
@@ -228,9 +142,6 @@ def _check_against_oracle(layout: RouterLayout, logits, *, label: str, exact_sup
         torch.randn(level.shape, device=level.device, dtype=torch.float32, generator=generator)
         for level in (*reads, *writes)
     ]
-    if cuda:
-        #: the cotangents a bf16 level takes are bf16: both sides are handed the same rounded values
-        cotangents = [cotangent.bfloat16().float() for cotangent in cotangents]
     loss = sum(
         (level * cotangent).sum()
         for level, cotangent in zip((*reads, *writes), cotangents))
@@ -239,11 +150,6 @@ def _check_against_oracle(layout: RouterLayout, logits, *, label: str, exact_sup
         for level, cotangent in zip((*oracle_reads, *oracle_writes), cotangents))
     (production_vjp,) = torch.autograd.grad(loss, production)
     (oracle_vjp,) = torch.autograd.grad(oracle_loss, oracle)
-    if cuda:
-        _assert_gradients_from_stored(layout, production_vjp, (reads, writes),
-                                      cotangents, unrounded=oracle_vjp,
-                                      label=label, capsys=capsys)
-        return
     _assert_levels_match(production_vjp, oracle_vjp, gradient=True)
 
 
@@ -254,17 +160,14 @@ def _tied(alpha):
 
 @pytest.mark.parametrize("alpha", [1.5, 2.0])
 def test_tied_routing_read_factor_is_the_write_factor_on_both_lowerings(alpha):
-    """A tied read entry's read factor IS its write factor -- the same tensor, not merely
-    numerically equal -- on the fp64 oracle lowering and on the torch production lowering at one read term
-    (`_ProductionLevelsFn` always allocates read/write as distinct autograd outputs, even for a tied level, so
-    identity does not survive there)."""
+    """A single tied read uses its write tensor in both torch and the independent reference."""
     generator = torch.Generator().manual_seed(4242)
     logits = torch.randn(2, 10, 6, dtype=torch.float64, generator=generator)
 
     oracle_reads, oracle_writes = oracle_factor_levels(logits, _tied(alpha))
     assert oracle_reads[0] is oracle_writes[0]  # the read factor IS the write factor
 
-    prod_reads, prod_writes, _support = production_routing_levels(logits.to(torch.float32), _tied(alpha))
+    prod_reads, prod_writes = routing_levels(logits.to(torch.float32), _tied(alpha))
     assert prod_reads[0] is prod_writes[0]
 
 
@@ -284,7 +187,7 @@ def _forbid_every_reference_entry_point(monkeypatch) -> None:
     solve happens to call today. Patching only ``entmax_tau`` proves the solve does not
     reach that one function; it says nothing about ``entmax`` or ``entmax_forward``, and
     a caller that reached either of those would have passed the narrower guard."""
-    import fsla.routing.entmax.reference as entmax_reference
+    import tests.oracle.entmax as entmax_reference
 
     def _forbidden(*args, **kwargs):
         raise AssertionError("production routing called the fp64 reference")
@@ -294,34 +197,20 @@ def _forbid_every_reference_entry_point(monkeypatch) -> None:
 
 
 def test_the_solve_never_reaches_the_reference_cpu(monkeypatch):
-    """No runtime path may fall back to the oracle -- the port's whole point (CPU half).
-
-    Split from the CUDA half (adversarial review NOTE): the torch lowering needs no GPU,
-    so this must run on a CPU-only runner instead of being skipped along with the CUDA
-    half under one `@_CUDA`-marked test.
-    """
+    """Exercise the torch solve with the oracle unavailable."""
     _forbid_every_reference_entry_point(monkeypatch)
     layout = _routings(1.5)["mixed_per_level"]
     logits = _stress_logits(layout, "random", device="cpu", seed=31).requires_grad_()
 
-    cpu_reads, cpu_writes, _support = production_routing_levels(logits, layout)
+    cpu_reads, cpu_writes = routing_levels(logits, layout)
     sum(level.sum() for level in (*cpu_reads, *cpu_writes)).backward()
     assert logits.grad is not None
-
-
-# ---------------------------------------------------------------------------
-# End-to-end: the V3 producer on the production path against the V3 producer on
-# the fp64 oracle path. Same producer, same conditioning arithmetic, only the
-# routing solve swapped -- so any difference is the port's.
-# ---------------------------------------------------------------------------
 
 
 def _producer_topology(alpha: float) -> Topology:
     return Topology(widths=(4, 3), write=(entmax(alpha), softmax()), read=((tied(), softmax()),))
 
 
-#: the fixtures' value width; the topology carries none, so these gates state theirs -- one the producer kernel's value
-#: job takes (32, 64, 128 or 256 channels a head), since these gates run it.
 _D_V = 32
 
 
@@ -437,10 +326,8 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
 
     logits = _production_logits(topology, production_params)
     production = _run_producer(production_params, topology)
-    #: The solve is patched WHERE THE PRODUCER RESOLVES IT -- `fsla.ops.produce`
-    #: binds the name at import -- so the oracle arm really runs the reference solve.
-    monkeypatch.setattr(
-        production_path, "production_routing_levels", lambda *args, **kwargs: (*oracle_factor_levels(*args, **kwargs), None))
+    # Only the FP64 composition uses the independent solver.
+    monkeypatch.setattr(composition, "routing_levels", oracle_factor_levels)
     oracle = _run_producer(oracle_params, topology)
 
     #: THE ENVELOPE RE-DERIVES with the projection's operand class, it is not widened.
@@ -493,31 +380,16 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
               f"and a wholly fp64 one")
 
 
-# ---------------------------------------------------------------------------
-# V9 (compliance-audit) -- gate gaps named by adversarial review, closed here.
-# ---------------------------------------------------------------------------
-
-
 def test_production_imports_nothing_from_the_reference_package():
-    """The STRONGER, STATIC claim, checked directly rather than inferred from a
-    monkeypatch. `fsla/routing/entmax/reference.py` and this module's own docstring say production
-    "imports nothing" from the reference package -- a claim about the IMPORT GRAPH,
-    stronger than and independent of `test_the_solve_never_reaches_the_reference_*`
-    above (those prove the three entry points are never CALLED at runtime; a module
-    can import a name and still never call it). This is the trivially checkable form
-    the adversarial review found asserted nowhere: read `production.py` as an AST and
-    confirm no import statement names `fsla.routing.entmax.reference` or
-    `fsla.routing.reference` (the oracle-facing module of the same shape), by module
-    or by symbol.
-    """
+    """Runtime routing must be independent of the test oracle."""
     import ast
     import inspect
 
-    import fsla.routing.entmax.production as production_module
+    import fsla.routing.composition as production_module
 
     source = inspect.getsource(production_module)
     tree = ast.parse(source, filename=production_module.__file__)
-    forbidden_modules = {"fsla.routing.entmax.reference", "fsla.routing.reference"}
+    forbidden_modules = {"tests.oracle.entmax", "tests.oracle.routing"}
     offending: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -527,25 +399,13 @@ def test_production_imports_nothing_from_the_reference_package():
         elif isinstance(node, ast.ImportFrom) and node.module in forbidden_modules:
             offending.append(node.module)
     assert not offending, (
-        f"production.py imports from the reference package: {offending} -- the "
-        "producer's own contract (module docstring, fsla/routing/entmax/reference.py) is that it "
+        f"composition.py imports from the reference package: {offending} -- the "
+        "producer's own contract (module docstring, tests/oracle/entmax.py) is that it "
         "imports nothing from it")
 
 
 def test_the_package_imports_no_triton_and_declares_none():
-    """P73 the RECEIPT, as a static fact about the tree rather than a claim in a doc.
-
-    `docs/guides/building.md` says the dependencies are "`torch` and `einops`. Not
-    `transformers`, not `fla`, not `triton` -- the kernels are CUDA." That sentence
-    was FALSE for every level whose two sides were two solves, from the module that owned
-    the four Triton kernels this stage ported, since deleted.
-
-    Checked two ways, because they can fail independently: the IMPORT GRAPH (an AST
-    walk over every module under `fsla/`, so a `triton` reachable at runtime cannot
-    hide behind a lazy import inside a function -- `ast.walk` sees those too), and the
-    DECLARATION (`pyproject.toml`'s `dependencies`, so a dependency nothing imports
-    cannot linger either).
-    """
+    """The wheel runs with the declared CUDA plugin and the Python dependencies."""
     import ast
     import pathlib
 
@@ -570,5 +430,3 @@ def test_the_package_imports_no_triton_and_declares_none():
     declared = text.split("dependencies    = ", 1)[1].split("\n", 1)[0]
     assert "triton" not in declared, (
         f"pyproject.toml still declares a triton dependency: {declared}")
-
-

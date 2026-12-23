@@ -62,7 +62,7 @@ def test_the_declared_properties_are_the_ones_the_maps_actually_have():
     """The table is only worth reading if it is true. Checked against the reference
     implementations, not against the docstrings that describe them."""
     logits = torch.tensor([[3.0, 0.5, -2.0, -4.0]], dtype=torch.float64)
-    from fsla.routing.entmax.reference import entmax as entmax_reference
+    from tests.oracle.entmax import entmax as entmax_reference
 
     dense = torch.softmax(logits, dim=-1)
     assert (dense > 0).all(), "softmax declares exact_zeros=False"
@@ -175,14 +175,14 @@ def test_mass_decay_accepts_every_ratified_activation():
 
 def test_two_exact_zero_sides_of_a_level_are_two_solves_untied_and_one_solve_tied():
     """Stated against the `exact_zeros` column: an untied read that makes zeros over a write that does is its own solve
-    with its own support words and its own columns of the projection; a tied one has neither."""
+    with its own mask storage and projection columns. A tied term shares both."""
     untied = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
                           read=(fsla.RoutingTerm((entmax(1.5),)),)).layout()
-    assert (untied.write_support_offsets, untied.read_support_offsets) == ((0,), (0,))
+    assert untied.has_read_mask_storage(0)
     assert untied.read_columns(0, 0) == slice(4, 8) and untied.packed_router_width == 8
     shared = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
                           read=(fsla.RoutingTerm((tied(),)),)).layout()
-    assert (shared.write_support_offsets, shared.read_support_offsets) == ((0,), (-1,))
+    assert not shared.has_read_mask_storage(0)
     assert shared.read_columns(0, 0) is None and shared.packed_router_width == 4
 
 
@@ -195,9 +195,7 @@ _ALLOWED_TO_NAME_ACTIVATIONS = {
     # The producer and the reference lower a tag to a kernel/solve; that dispatch IS
     # a mapping from tag to implementation and cannot be a column.
     "routing/producer.py",
-    "routing/reference.py",
-    "routing/entmax/production.py",
-    "routing/entmax/reference.py",
+    "routing/composition.py",
     # The layer names activations where it validates the decay source against them.
     "layer.py",
 }

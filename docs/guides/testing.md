@@ -94,7 +94,7 @@ linear-attention loop is held by review of the lines it is written in and by the
 
 ### Changing the oracle: the dual-run protocol
 
-`fsla/ops/naive.py` and the routing references are the oracle pair, so a change to them is not reviewed by reading the
+`fsla/oracle/naive.py` and the routing references are the oracle pair, so a change to them is not reviewed by reading the
 diff -- the question is never "is this code reasonable" but "does it compute the same function". Both versions are RUN:
 
 ```bash
@@ -129,7 +129,14 @@ demonstrate its claimed regime fails rather than passes vacuously. The oracle ti
 along the sequence grows as `sqrt(T)`, so a short fixture under-charges it, and the multi-window cells carry it.
 
 <a id="whole-call-gates"></a>
-THE WHOLE-CALL GATES run on those cells: a test that needs a kernel absent from the library carries `@pytest.mark.requires_kernel("intra")` (each kernel its path waits on: `"produce"`, `"carry_plan"`, `"carry"`, `"intra"`, `"readout"`, `"decode"`) and `tests/conftest.py` makes it a STRICT XFAIL on `fsla.ops._ext.KernelNotBuilt`, the reason naming the kernel. It always runs: the refusal is the expected failure (reported xfailed, counted by kernel in the run's `owed (carry: a, ...)` summary line, never a pass); a pass is a strict XPASS, a failure, so the markers come off in the commit that builds the kernel; any other exception, a refusal naming another kernel included, is a failure. The Blackwell prefill descriptors at depths one through four wait on intra and readout. The tests for carry and its planner can request those same descriptors for their individual kernels (`tests/descriptors.py`'s `call_descriptor(..., serving="carry")`). A call is owed this way when its kernel's registry holds it as an owed descriptor naming the kernel (`hardware/kernels/<kernel>/descriptors/owed`, refused by `fsla.ops._ext.owed_descriptor`), or when its kernel is not built: the op refuses by name (`fsla.ops._ext.not_built`) at its launch. The Blackwell planning launch and carry have device tests. The carry also has a comparison on each central oracle cell. The other kernels are owed: each kernel's pair beside it and the op's (`hardware/kernels/prefill/tests/oracle_pair.py`), every arm owed by its declaration with the refusal it fails by, and the integration tier's layer tests; a test that reads a kernel's source text goes with the kernel. Operands for a kernel under test come from the reference producer (`tests/conftest.py`'s `reference_produce`, the torch composition), never the producer kernel. THE TOLERANCES OF THOSE KERNELS ARE DERIVED from each kernel's arithmetic, a share of each slot's operand magnitude (`tests/oracle/tolerances.py`'s `CARRY_NUM`, `CARRY_DEN`, `CARRY_STATE` (the carry's, [derived](../specs/kernels/carry.md#oracle-rule)), `INTRA_NUM`, `INTRA_DEN`, `PREFILL_READOUT`, `PREFILL_STATE`), and each kernel's own measurement on the hardware it lands on (`--oracle-margins`) tightens them; the composed prefill's `PREFILL_READOUT` and `PREFILL_STATE` are ruled ([the intra's tolerances](../specs/kernels/intra.md#tolerances)). The carry's verdict per cell against the fp64 inter term (a `diff_verdict` in `measure/BUILD.bazel`) is declared once its clauses are measured and not before.
+A whole-call test names the kernels it requires in `@pytest.mark.requires_kernel`.
+The test runs under a strict expected failure. Only `fsla.ops._ext.KernelNotBuilt` naming a required
+kernel qualifies. A different error or an unexpected pass fails the test. The summary counts missing
+coverage by kernel. Individual kernel tests can request a descriptor scoped to their kernel.
+An owed descriptor refuses only the affected launches through `fsla.ops._ext.owed_descriptor`.
+The full prefill depends on carry read. Separate planning, carry fold, intra and readout tests
+exercise the available work. The [intra tolerances](../specs/kernels/intra.md#tolerances)
+also define the checks on the composed prefill.
 
 <a id="oracle-arms"></a>
 A KERNEL'S ORACLE ARMS are declared beside it (`bazel/oracle.bzl`'s `kernel_oracle`, over fsla-devtools' `comparison`):
@@ -270,20 +277,10 @@ A document nothing checks is a document that drifts. These run in the gate (`baz
 
 ## The host-structure gates
 
-The engine's host steps are host-only, so their battery is too.
-
-**`csrc/fsla/src/decode/tests/test_decode_scratch.py`** runs with no CUDA and no extension. It holds the one cache a call keeps, the decode step's
-per-sequence scratch: one build a key `(descriptor, BH, device)`, no sharing between two live sequences, the weakness itself (a dropped
-sequence drops its buffers), the refusal of a second scratch for one state, and the TRANSIENTS-ONLY discipline (the build runs against a
-state that raises on any attribute read). The step's capture property (no host read of a device value, no allocation a step) is stated in
-[`docs/specs/interface/engine.md`](../specs/interface/engine.md).
-
-**`fsla/engine/tests/test_facts_rules.py`** holds the RULE layer: every rule fed plain values and asserted on its
-decision. The
-run table is derived over all eight liveness bytes against every row of
-[`docs/specs/interface/engine.md`](../specs/interface/engine.md), whose row lines are matched against the
-rule. It must pass under `CUDA_VISIBLE_DEVICES=""`, and it asserts that the battery never resolved the compiled
-extension.
+The decode scratch checks in `csrc/fsla/src/decode/tests/test_decode_scratch.py` use CPU fixtures to
+verify reuse by descriptor, independence across sequences and release when the state dies. The
+[operation contract](../specs/interface/calls.md) also specifies capture ownership. Device tests check
+graph replay and stream ordering.
 
 ## Running it
 

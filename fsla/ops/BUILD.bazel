@@ -17,17 +17,7 @@ filegroup(
     name = "_ext",
     srcs = [
         "_ext.py",
-        "//fsla/engine/rules:core",
         "//fsla:init",
-        ":init",
-    ],
-)
-
-filegroup(
-    name = "_oracle_contract",
-    srcs = [
-        "_oracle_contract.py",
-        "//fsla/routing:core",
         ":init",
     ],
 )
@@ -64,11 +54,14 @@ filegroup(
     name = "decode",
     srcs = [
         "decode.py",
-        "//fsla/engine:core",
-        "//fsla:interface",
+        "//fsla:_state",
         ":_ext",
         ":constants",
+        ":descriptor",
         ":init",
+        ":prefill",
+        ":trace",
+        ":validation",
     ],
 )
 
@@ -92,26 +85,22 @@ filegroup(
 )
 
 filegroup(
-    name = "naive",
-    srcs = [
-        "naive.py",
-        "//fsla/routing:core",
-        ":_oracle_contract",
-        ":constants",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "prefill",
     srcs = [
         "prefill.py",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:types",
+        "//fsla:_state",
         ":_ext",
         ":carry",
         ":carry_plan",
+        ":descriptor",
         ":init",
         ":intra",
         ":readout",
+        ":trace",
+        ":validation",
     ],
 )
 
@@ -119,18 +108,18 @@ filegroup(
     name = "produce",
     srcs = [
         "produce.py",
-        "//fsla/engine/facts:operands",
-        "//fsla/routing/entmax:production",
-        "//fsla/routing:core",
+        "//fsla/routing:composition",
         "//fsla/routing:factors",
+        "//fsla/routing:init",
         "//fsla/routing:masks",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
         "//fsla/routing:quant",
-        "//fsla/routing:side_gain",
+        "//fsla/routing:types",
         ":_ext",
         ":descriptor",
         ":init",
+        ":validation",
     ],
 )
 
@@ -145,10 +134,18 @@ filegroup(
 )
 
 filegroup(
-    name = "state_format",
+    name = "trace",
     srcs = [
-        "state_format.py",
-        "//fsla/engine:core",
+        "trace.py",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "validation",
+    srcs = [
+        "validation.py",
+        "//fsla/routing:factors",
         ":init",
     ],
 )

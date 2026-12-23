@@ -1,56 +1,11 @@
-# CANONICAL fp64 reference for the entmax/sparsemax routing primitive.
-#
-# THE REFERENCE IS THE THIRD PARTY'S. `entmax` (PyPI, DeepSPIN) is written by the
-# authors of the papers this primitive comes from -- Peters, Niculae & Martins 2019,
-# "Sparse Sequence-to-Sequence Models" for the forward, Blondel et al. 2019 for the
-# backward -- and this module is the thin, audited adapter between their function and
-# the shapes this repository speaks.
-#
-# WHY THIS IS A REFERENCE AND OUR PREVIOUS ONE WAS ONLY A SECOND OPINION. The
-# matching-the-naive rule says a gate that compares an implementation against code we
-# also wrote proves self-consistency and nothing else. The hand-rolled version this
-# replaces was 189 lines of our own numerics -- an 80-step bisection with a
-# hand-proved bracket, a second sort-based algorithm existing only to cross-check the
-# first, and a hand-derived analytic VJP -- all correct, and all ours. Reference code
-# we did not write is the strongest available answer, and here it is also the more
-# exact one: `entmax15` and `sparsemax` are CLOSED FORMS (sort/topk), not iterations,
-# so the threshold is solved rather than approached.
-#
-# MEASURED before the swap (workflows/refactor/p07_audit.md section 3.2, fp64, over
-# shapes (64,16) (8,256) (128,3) x logit scales 0.5/3/30): our forward agreed with
-# theirs to 1.42e-14, our analytic VJP to 6.66e-16 at alpha=1.5 and BIT-IDENTICALLY at
-# alpha=2, with 0 support-set mismatches in any cell. Their bisection lands within
-# 1e-15 of their own exact path; our 80-step one landed 1.42e-14 away. So this swap
-# tightens the reference while removing our authorship from it.
-#
-# PURE TORCH, and that is a contract, not an observation: the wheel is pure python
-# with torch as its only dependency. Third-party CUDA is refused as a reference on the
-# standing rule -- a reference must be readable, not fast.
-#
-# THE THREE STAGES the rest of the repository is written against are unchanged, and
-# are recovered from the third party's output rather than recomputed:
-#   Stage 1 - the threshold tau(z, alpha)   -- inverted from p, exactly (see entmax_tau)
-#   Stage 2 - support = {i : p_i > 0}       -- read off p
-#   Stage 3 - the values p                  -- theirs
-#
-# NOT ON THE PRODUCTION IMPORT PATH. `fsla/routing/entmax/production.py` is FSLA's own
-# Triton producer and imports nothing from here; `tests/integration/test_production_levels.py`
-# asserts that by making this module's entry points raise if production reaches them,
-# and separately greps that production imports nothing from this module at all.
-#
-# PINNED (`PIN.json`, `pin.py`). Every figure above is a property of (this adapter,
-# entmax 1.3), and `requirements.in`'s `entmax==1.3` is only the coarse half of naming
-# that: it stops the resolver from installing a different release, but not an editable
-# or re-published install that keeps the version string over different bytes.
-# `pin.gate()` runs at import time, below, and refuses BOTH kinds of drift -- the ONLY
-# guard on either, because the dual-run protocol imports the same installed package on
-# both its OLD and NEW sides and cannot see a bump itself.
-
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Independent FP64 entmax and sparsemax reference with a verified distribution pin."""
 from __future__ import annotations
 
 import torch
 
-from fsla.routing.entmax import pin as _pin
+from tests.oracle import entmax_pin as _pin
 
 _pin.gate()
 

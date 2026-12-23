@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE CROWN JEWELS AS DIFF SIDES: what a comparison of two checkouts runs, one cell at a time.
 
-The oracle pair -- `fsla/ops/naive.py` and the routing references it composes with -- is what every Tier 1 gate is
+The oracle pair -- `fsla/oracle/naive.py` and the routing references it composes with -- is what every Tier 1 gate is
 anchored to, and a change to it cannot be reviewed by reading the diff: the question is never "is the new code
 reasonable" but "does it compute the same function". So both versions are RUN, over the central cells, and compared
 (`fsla_devtools.diff`; each surface a `diff_side` of `measure/entries.bzl`).
@@ -60,7 +60,7 @@ def _flatten(**named) -> dict:
 
 def producer(record: dict, **_params) -> dict:
     """The routing reference on one producer cell: the solve, its support, and the VJP through the public entry."""
-    from fsla.routing.entmax.reference import entmax, entmax_forward
+    from tests.oracle.entmax import entmax, entmax_forward
 
     cell = build_cell(record)
     alpha = producer_cells.alpha(cell)
@@ -79,7 +79,7 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
     The cell's own draw is the input -- the same record the kernel's own oracle gate runs on -- upcast to fp64,
     because what is being compared here is the REFERENCE's arithmetic and not a kernel's rounding.
     """
-    from fsla.ops.naive import naive_fsla
+    from fsla.oracle.naive import naive_fsla
     from fsla.routing.types import LeafMassDecay, Topology
 
     cell = build_cell(record)
@@ -130,4 +130,3 @@ def carry_reference(record: dict, **_params) -> dict:
 
 
 __all__ = ["NO_GRAD", "carry_kernel", "carry_reference", "oracle", "producer"]
-

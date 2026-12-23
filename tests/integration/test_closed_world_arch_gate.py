@@ -91,7 +91,6 @@ _LAUNCHLESS = {
     "fsla_trace_play": "a held call's second pass: each launch on its rows (common/stamp_rows.cuh); no device work",
     "fsla_trace_reset": "drains and discards a recording (common/stamp_rows.cuh), launches no kernel",
     "fsla_trace_done": "checks a held call's second pass made every launch (common/stamp_rows.cuh); no device work",
-    "device_card": "admits the device's card (the closed-world checks, common/select.cu) and reads it; no device work",
 }
 
 
@@ -194,7 +193,8 @@ def test_this_device_is_tabulated_and_the_gate_admits_it():
     because the entry is where the call site is. The producer's one launch is that entry.
     """
     from fsla import Routing, RoutingTerm
-    from fsla.ops.produce import ProducerWeights, produce_prefill
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.projection import ProducerWeights
     from fsla.routing.types import softmax
     #: refuses by name where no device part of the registry states this device's architecture: the part is then the one to add
     registry.device_arch(*torch.cuda.get_device_capability())

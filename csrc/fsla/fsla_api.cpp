@@ -11,7 +11,6 @@
 
 #include <cstdint>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "carry/api.cuh"
@@ -20,7 +19,6 @@
 #include "produce/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
-#include "common/select.cuh"
 #include "common/torch_seam.cuh"
 #include "intra/api.cuh"
 #include "readout/api.cuh"
@@ -29,20 +27,7 @@
 using fsla::check_arch_table;
 using fsla::Tensor;
 
-namespace {
-
-//: A DEVICE'S CARD (`common/select.cuh`): its compute capability and its family's name (`kFamilyNames`, generated from the one
-//: list the `Family` enum is)
-std::tuple<int64_t, std::string> device_card_op(int64_t device) {
-  const fsla::Card& c = fsla::card_of(static_cast<int>(device));
-  return {c.cc, fsla::arch::kFamilyNames[static_cast<int>(c.traits.family)]};
-}
-
-}  // namespace
-
 STABLE_TORCH_LIBRARY(fsla, m) {
-  // ---- the device's card and the stamps -------------------
-  m.def("device_card(int device) -> (int, str)");
   m.def("csrc_build_stamp() -> int");
 
   m.def(
@@ -90,7 +75,6 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 }
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
-  m.impl("device_card", TORCH_BOX(&device_card_op));
   m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));

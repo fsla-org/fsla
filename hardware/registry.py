@@ -858,8 +858,7 @@ def arch_header(archs: list[Architecture]) -> str:
     out += ["  return Caps{};", "}", "",
             "//: THE ARCHITECTURE FAMILIES -- see docs/specs/platform/hardware-facts.md",
             "enum class Family : int { " + ", ".join(_camel_k(f) for f in families) + " };",
-            "//: the families' names, in `Family`'s order: the one source the host's readers (`device_card`) take a name from",
-            "constexpr const char* kFamilyNames[] = {" + ", ".join(f'"{f}"' for f in families) + "};", "",
+
             "//: THE BUILT ARCHITECTURES' COMPUTE CAPABILITIES, a device part's each, in the registry's order: the host pass",
             "//: compiles at the first",
             "constexpr int kBuiltCc[] = {" + ", ".join(str(a.cc) for a in archs) + "};", "",
@@ -881,4 +880,3 @@ def arch_header(archs: list[Architecture]) -> str:
 
 def _camel(name: str) -> str:
     return "".join(p.capitalize() for p in name.split("_"))
-

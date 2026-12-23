@@ -51,9 +51,9 @@ def _factors(layer, **kwargs) -> RouteFactors:
 
 
 def _validate(routes, v) -> None:
-    """One walk of the engine's fast-fail over `(routes, v)`: the prefill call's `validate_context`, which is where
+    """One walk of prefill validation over `(routes, v)`: the prefill call's `validate_context`, which is where
     the bundle contract is gated, before any fact is found."""
-    from fsla.engine.prefill_call import validate_context
+    from fsla.ops.prefill import validate_context
 
     validate_context(_context(routes, v))
 
@@ -61,7 +61,7 @@ def _validate(routes, v) -> None:
 def _context(routes, values):
     """The call's context: the bundle's own bits as the PREFILL-layout masks (validation reads the masks' shapes) (a non-bundle
     is the type refusal's, which speaks before the masks are read)."""
-    from fsla.engine.prefill_call import PrefillContext
+    from fsla.ops.prefill import PrefillContext
 
     if not isinstance(routes, RouteFactors) or not isinstance(values, torch.Tensor):
         return PrefillContext(routes=routes, values=values, masks=None, density=None)
@@ -70,14 +70,14 @@ def _context(routes, values):
 
 
 def _admitted(routes, v) -> None:
-    """The engine's validation ACCEPTED this call: everything about the bundle passed and `validate_context` returned (a
+    """Prefill accepts the operands: everything about the bundle passed and `validate_context` returned (a
     prefill is refused by name where its descriptor is made, not here)."""
     with torch.no_grad():
         _validate(routes, v)
 
 
 def _oracle(routes, v):
-    from fsla.ops.naive import naive_fsla
+    from fsla.oracle.naive import naive_fsla
 
     _, write = routes.dequantized()
     y, _ = naive_fsla(v, routes.dequantized()[0], write, routes.topology, None)
@@ -270,7 +270,7 @@ def test_the_op_refuses_anything_that_is_not_a_bundle():
 def test_the_op_takes_the_values_raw_and_refuses_a_block_in_their_place():
     """The value stream is v_proj's output as it is (docs/specs/interface/operands.md): a floating ``[B, T, H_w, d_v]`` tensor
     is admitted, and a routing level's block in its place is refused by name."""
-    from fsla.engine.prefill_call import validate_context
+    from fsla.ops.prefill import validate_context
 
     factors = _factors(_routes())
     v = torch.randn(2, 6, 2, 8, dtype=torch.float64)
@@ -463,7 +463,7 @@ def test_public_call_signatures():
 
 @pytest.mark.parametrize("decode", [False, True])
 def test_training_mode_refuses_before_production_even_without_gradients(monkeypatch, decode):
-    from fsla.engine.types import BackwardNotImplemented
+    from fsla.ops.validation import BackwardNotImplemented
 
     layer = _routes().train()
     monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("producer reached"))
@@ -475,7 +475,7 @@ def test_training_mode_refuses_before_production_even_without_gradients(monkeypa
 
 def test_the_layer_prefill_path_refuses_before_any_kernel_runs():
     """Eval still checks gradient reachability and the device independently."""
-    from fsla.engine.types import BackwardNotImplemented
+    from fsla.ops.validation import BackwardNotImplemented
 
     layer = _routes().double().eval()
     with pytest.raises(BackwardNotImplemented, match="has no reverse pass"):
@@ -532,13 +532,10 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
             # Everything the CUDA prefill path resolves, imported by name.
             "import fsla;"
             "from fsla.layer import FSLA;"
-            "from fsla.interface import prefill;"
-            "from fsla.engine.facts.call import refuse_backward;"
-            "from fsla.engine.rules.envelope import envelope;"
-            "from fsla.engine.prefill_call import PrefillContext, run_prefill;"
+            "from fsla.ops.validation import refuse_backward;"
             "from fsla.ops.prefill import prefill;"
             "from fsla.ops.decode import step;"
-            "from fsla.ops.state_format import MMA_K_QUANTUM, decode_pages, encode_pages;"
+            "from fsla.state_format import MMA_K_QUANTUM, decode_pages, encode_pages;"
             # Nothing may have come from the checkout's `measure/` or `tests/` tree (by path: the
             # environment itself may sit under a directory of either name, a test's runfiles).
             f"trees = {tuple(str(r / d) for r in {root, pathlib.Path(__file__).parents[2]} for d in ('measure', 'tests'))!r};"
@@ -582,4 +579,3 @@ def test_the_token_major_rows_are_the_whole_tiles_conversion_trimmed_and_read_on
         first = max(tokens - tile * quant.TILE_TOKENS, 0)
         lines[:, tile, first:] = 0xAB
     assert torch.equal(quant.token_major(past, tokens, width), rows)
-

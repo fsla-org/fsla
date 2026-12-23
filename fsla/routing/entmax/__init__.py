@@ -1,1 +1,0 @@
-"""Internal entmax routing primitives."""

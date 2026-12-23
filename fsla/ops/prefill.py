@@ -1,43 +1,24 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PREFILL COMPOSITION: one segment's kernels over the bundle and the readout that joins them.
-
-THE KERNELS ARE ONE OPERATOR on one window grid: the carry computes every pair whose write fell in a strictly earlier
-window than its read, the intra every pair inside one window. Together they are the whole recurrence, no pair counted
-twice and none dropped (`tests/oracle/test_oracle_decomposition.py` states it in fp64).
-
-THE CALL'S LAUNCHES, in order on the caller's stream, nothing between them (:func:`prefill`):
-
-1. THE PLANNING LAUNCH (:mod:`fsla.ops.carry_plan`): the plan's record and the range words into the call's workspace; 2.
-THE CARRY (:func:`fsla.ops.carry.carry`), dependent on it (programmatic dependent launch,
-docs/specs/kernels/planning-launch.md): from the state the call enters with, its sums reduced into the planes and its
-state stored at exit; 3. THE INTRA (:func:`fsla.ops.intra.intra`), dependent on the carry, stream-style
-(docs/specs/kernels/intra.md#own-kernel): every carry CTA lets it launch at its entry, so it starts once the carry's
-CTAs have, on the SMs the carry leaves, and its sums are reduced into the same fp32 planes (the same format,
-docs/specs/kernels/intra.md#same-plane). It reads nothing the carry writes; 4. THE READOUT
-(:func:`fsla.ops.readout.readout`, docs/specs/kernels/intra.md#readout), after both in the stream's order: ``y`` in bf16
-from the planes.
-
-The planes and the workspace are zeroed and ``y`` made before the first launch. A stamped call (its descriptor's stamp
-level above none) runs the launches' host halves twice (:func:`fsla.ops._ext.call_passes`): every launch's stamp rows
-are bound before the first launch, so nothing sits between them there either.
-
-Carry and intra share scale products prepared once before planning. Both add weighted partials
-to the same planes. The finish normalizes once per write head.
-
-Symbols, each at first use: ``B`` batch, ``T`` tokens, ``H`` term planes, ``H_w`` write heads, ``d_v`` value channels.
-"""
+"""Validation, descriptors and ordered kernel launches for one prefill segment."""
 from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
 
 import torch
 
+from fsla._state import FSLAState
 from fsla.ops._ext import call_passes
 from fsla.ops.carry import carry, scale_products
 from fsla.ops.carry_plan import plan_workspace, present_masks
 from fsla.ops.intra import intra
 from fsla.ops.readout import readout
-
-__all__ = ["MAX_VALUE_WIDTH", "VALUE_PIECE", "op_value_width", "prefill"]
+from fsla.ops.trace import span
+from fsla.ops.validation import BackwardNotImplemented, operands_of, refuse_backward
+from fsla.routing.factors import RouteFactors
+from fsla.routing.masks import PREFILL, Masks
+from fsla.routing.types import DecayConfig
 
 #: THE OP'S VALUE-WIDTH LAW (docs/specs/interface/two-contracts.md#unaligned-edge): ``d_v`` a whole number of its kernels'
 #: 8-channel pieces (a value line's 16 bytes at stride ``d_v``), up to 128; any other is refused by name
@@ -50,34 +31,156 @@ def op_value_width(d_v: int) -> int:
     return -(-int(d_v) // VALUE_PIECE) * VALUE_PIECE
 
 
-def prefill(launch) -> torch.Tensor:
-    """``launch`` is the :class:`fsla.engine.plan.PrefillLaunch`. ``y``: bf16 ``[B, T, H_w, d_v]`` at the values'
-    width, the readout of the carry's and the intra's sums reduced into the same planes: the planning launch and the
-    carry dependent on it (from ``state_in``, stored into ``state_out``), the intra dependent on the carry, then the
-    readout."""
-    ops = launch.operands
-    routes = ops.routes
-    y = torch.empty((routes.batch, routes.tokens, routes.write_heads, ops.values.shape[-1]), dtype=torch.bfloat16,
-                    device=ops.values.device)
-    products = scale_products(routes)
+@dataclass(frozen=True, slots=True)
+class PrefillContext:
+    """One logical segment and its optional continuation. Measurements can request a stamp level."""
 
-    def run():
-        num, den = carry(routes, ops.values, ops.masks, ops.density, launch.descriptor, state_in=ops.state_in,
-                         state_out=ops.state_out, workspace=launch.workspace.buffer, products=products)
-        intra(routes, ops.values, num, den, launch.descriptor, dependent=True, products=products)
-        readout(num, den, y, launch.descriptor)
-        return y
-
-    return call_passes(launch.descriptor, run)
+    routes: Any
+    values: Any
+    masks: Any
+    density: Any
+    decay: Any = None
+    state: Any = None
+    stamp: int = 0
 
 
-def _build_workspace(descriptor, routes, masks) -> torch.Tensor:
-    """THE WORKSPACE of a prefill call, laid out by the prefill launch function (``common/plan/carry_plan.h``): one CUDA
-    uint8 buffer, zeroed, of the size the layout states for the call's levels, its masked level-sides, its batch-heads
-    and its tokens -- the planning launch's record and range words, which the carry reads. It is the op's own and
-    internal to the call; the intra needs none. ``descriptor`` is the call's; the buffer is on the rows' device."""
-    del descriptor
+def descriptor_of(ctx: PrefillContext, serving: str = ""):
+    """Resolve one call, or a specific kernel when measuring a partial composition."""
+    from fsla._state import level_order
+    from fsla.ops._ext import device_index
+    from fsla.ops.descriptor import _prefill_descriptor
+
+    routes = ctx.routes
+    order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
+    return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), ctx.decay is not None,
+                               routes.tokens, routes.batch * routes.term_planes, ctx.state is not None, order,
+                               device_index(routes.device), ctx.stamp, serving)
+
+
+def validate_context(ctx: PrefillContext) -> None:
+    """Validate the structural contract without reading masks or density back from the GPU."""
+    routes, values, decay = ctx.routes, ctx.values, ctx.decay
+    if type(routes) is not RouteFactors:
+        raise TypeError(
+            "prefill's first argument must be a RouteFactors bundle, got "
+            f"{type(routes).__name__}. The routing sides are the feature-mapped (q, k) pair; "
+            "a layer builds one with its producer, and RouteFactors.from_levels builds one from any levels -- "
+            "its invariants are checked either way.")
+    if not isinstance(values, torch.Tensor) or values.ndim != 4 or not values.dtype.is_floating_point:
+        raise TypeError(
+            "prefill's second argument is the values RAW, v_proj's floating [B, T, H_w, d_v] output as it is (bf16 on "
+            f"the kernels; docs/specs/interface/operands.md), got {getattr(values, 'dtype', type(values).__name__)} "
+            f"{tuple(getattr(values, 'shape', ()))}")
+    expected = (routes.batch, routes.tokens, routes.write_heads)
+    if tuple(values.shape[:3]) != expected:
+        raise ValueError(
+            f"values must be [B, T, H_w, d_v] with [B, T, H_w]={expected} (a write head's) to match the routing "
+            f"bundle, got {tuple(values.shape)}")
+    if values.device != routes.device:
+        raise ValueError(f"values are on {values.device} but the routing bundle is on {routes.device}")
+    _check_value_width(int(values.shape[-1]))
+    if decay is not None:
+        decay.validate_against(routes.topology)
+    if ctx.state is not None and not isinstance(ctx.state, FSLAState):
+        raise TypeError(
+            "prefill's `state` argument is a fsla.FSLAState (fsla.dense_state(...), or a layer's new_state), got "
+            f"{type(ctx.state).__name__}. A raw tensor is not one: the state owns its own "
+            "plane and the shape it is bound to.")
+    if type(ctx.masks) is not Masks:
+        raise TypeError(f"prefill's `masks` is a fsla.routing.masks.Masks, got {type(ctx.masks).__name__}; the producer "
+                        "emits it beside the bundle (docs/specs/interface/masks.md)")
+    if ctx.masks.consumer != PREFILL:
+        raise ValueError(f"prefill takes the {PREFILL!r}-layout masks, got {ctx.masks.consumer!r}")
+    ctx.masks.check(routes)
+    _check_density(ctx.density, routes)
+    refuse_backward(routes, values, decay, operation="prefill")
+
+
+def _check_value_width(d_v: int) -> None:
+    """THE OP'S VALUE-WIDTH LAW (`fsla.ops.prefill.VALUE_PIECE`, docs/specs/interface/two-contracts.md#unaligned-edge): a
+    ``d_v`` of whole 8-channel pieces up to 128; the op pads nothing, so a caller of another width pads its own values."""
+    if d_v % VALUE_PIECE or not VALUE_PIECE <= d_v <= MAX_VALUE_WIDTH:
+        raise ValueError(
+            f"prefill takes a value width d_v that is a multiple of {VALUE_PIECE} up to {MAX_VALUE_WIDTH} (its kernels "
+            f"read the values and write y at stride d_v in {VALUE_PIECE}-channel pieces), got d_v={d_v}; a caller of "
+            f"another width pads its values with zero channels to fsla.ops.prefill.op_value_width(d_v) and reads y's "
+            f"first d_v channels "
+            f"(fsla.FSLA does this in its producer)")
+
+
+def _check_density(density, routes) -> None:
+    """The density's type, shape, uint8 dtype and device against the rows, and nothing about its values: every byte is a
+    valid density."""
+    shape = (routes.read_terms + 1, routes.topology.D)
+    if not isinstance(density, torch.Tensor):
+        raise TypeError(f"prefill's `density` is a uint8 torch.Tensor [1 + G, D], got {type(density).__name__}; build it with "
+                        "fsla.masks_and_density or fsla.density_of_masks (docs/specs/interface/masks.md)")
+    if tuple(density.shape) != shape:
+        raise ValueError(
+            f"prefill's `density` is [1 + G, D]={shape} (rows 0 .. G - 1 the read terms, row G the write side, an "
+            f"entry a level), got {tuple(density.shape)}"
+        )
+    if density.dtype is not torch.uint8:
+        raise ValueError(
+            f"prefill's `density` is a uint8 tensor (a byte b is the share (b + 1) / 256 of a level's digits; 255 is every "
+            f"digit live), got {density.dtype}"
+        )
+    if density.device != routes.device:
+        raise ValueError(f"prefill's `density` is on {density.device} but the rows are on {routes.device}")
+
+
+def _build_workspace(routes, masks) -> torch.Tensor:
+    """Allocate the planning record and range words for the active mask levels."""
     _tensors, _slots, masked = present_masks(masks)
     widths = [int(w) for w in routes.aligned_topology.widths]  # the data format the kernel reads
     heads = (routes.batch * routes.term_planes, routes.batch * routes.write_heads)
     return plan_workspace(widths, masked, heads, routes.tokens, routes.device)
+
+
+def prefill(
+    routes: RouteFactors,
+    values: torch.Tensor,
+    masks: Masks,
+    density: torch.Tensor,
+    *,
+    state: FSLAState | None = None,
+    decay: DecayConfig = None,
+) -> tuple[torch.Tensor, FSLAState | None]:
+    """Run a single segment and return its output and the caller's state, updated in place."""
+    ctx = PrefillContext(routes, values, masks, density, decay=decay, state=state)
+    validate_context(ctx)
+    descriptor = descriptor_of(ctx)
+    y = _PrefillNode.apply(ctx, descriptor, *operands_of(routes, values, decay), density)
+    return y, state
+
+
+class _PrefillNode(torch.autograd.Function):
+    """Expose every tensor to autograd and refuse a reverse pass if validation is bypassed."""
+
+    @staticmethod
+    def forward(_node, ctx, descriptor, *_operands):
+        with span("backing"):
+            plane = None if ctx.state is None else ctx.state._entry(ctx.routes, d_v=ctx.values.shape[-1])
+        workspace = _build_workspace(ctx.routes, ctx.masks)
+        with span("launch"):
+            return _launch(ctx, descriptor, workspace, plane)
+
+    @staticmethod
+    def backward(_node, *_grads):
+        raise BackwardNotImplemented("FSLA prefill has no reverse pass.")
+
+
+def _launch(ctx, descriptor, workspace, plane):
+    """Prepare shared operands once before binding the ordered carry, intra and readout launches."""
+    routes, values = ctx.routes, ctx.values.contiguous()
+    y = torch.empty_like(values, dtype=torch.bfloat16)
+    products = scale_products(routes)
+
+    def run():
+        num, den = carry(routes, values, ctx.masks, ctx.density, descriptor, state_in=plane,
+                         state_out=plane, workspace=workspace, products=products)
+        intra(routes, values, num, den, descriptor, dependent=True, products=products)
+        readout(num, den, y, descriptor)
+        return y
+
+    return call_passes(descriptor, run)

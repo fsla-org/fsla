@@ -26,8 +26,8 @@ from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.execution.context import context_of
-from fsla.ops.naive import naive_fsla
 from fsla.ops.window import window_of
+from fsla.oracle.naive import naive_fsla
 from fsla.routing.quant import ScaledBlock, tile_major
 from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
@@ -294,7 +294,7 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
         return torch.cuda.memory_stats(x.device)["requested_bytes.all.current"]
 
     def allocations(routes, values, masks, density, *, state=None, decay=None):
-        workspace = _build_workspace(None, routes, masks)
+        workspace = _build_workspace(routes, masks)
         products = scale_products(routes)
         joint = output_planes(routes, values)
         y = torch.empty_like(values)

@@ -1,10 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""What the OPERATION consumes, and whether it must be differentiable.
-
-Two facts about one call's operands, read before any decision folds them: the flat
-operand list, and the grad bit the call class carries (docs/specs/interface/engine.md).
-"""
+"""Autograd checks shared by the producer, prefill and decode."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -13,6 +9,10 @@ import torch
 
 if TYPE_CHECKING:
     from fsla.routing.factors import RouteFactors
+
+
+class BackwardNotImplemented(NotImplementedError):
+    """A forward-only operation received differentiable inputs."""
 
 
 def operands_of(routes: RouteFactors, values: torch.Tensor, decay: Any = None) -> tuple:
@@ -42,3 +42,10 @@ def _any_requires_grad(obj: Any) -> bool:
     if isinstance(obj, (tuple, list)):
         return any(_any_requires_grad(item) for item in obj)
     return False
+
+
+def refuse_backward(routes, values, decay=None, *, operation: str) -> None:
+    """Check every gradient anchor before entering a forward-only operation."""
+    if requires_backward(*operands_of(routes, values, decay)):
+        raise BackwardNotImplemented(
+            f"FSLA {operation} has no reverse pass. Use torch.no_grad() or freeze the operands.")

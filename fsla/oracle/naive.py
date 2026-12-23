@@ -33,8 +33,8 @@ from __future__ import annotations
 
 import torch
 
-from fsla.ops._oracle_contract import initial_cache, validate_inputs, validate_levels
 from fsla.ops.constants import READOUT_EPS
+from fsla.oracle.contract import initial_cache, validate_inputs, validate_levels
 from fsla.routing.types import DecayConfig, Topology
 
 

@@ -40,11 +40,10 @@ filegroup(
     name = "prefill",
     srcs = [
         "prefill.py",
-        "//fsla/engine/facts:call",
-        "//fsla/ops:produce",
+        "//fsla/ops:prefill",
         "//fsla/routing:producer",
+        "//fsla/routing:projection",
         "//fsla:_state",
-        "//fsla:interface",
         ":core",
         ":init",
     ],

@@ -3,7 +3,7 @@ id: interface/continuation
 spec: Each level of the stack carries exactly the recurrences it introduced: the op the state, the layer a LayerContinuation.
 applies-to:
   - "fsla/layer.py"
-  - "fsla/interface.py"
+  - "fsla/ops/prefill.py"
 ---
 ## What
 

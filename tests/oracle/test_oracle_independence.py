@@ -1,6 +1,6 @@
 """THE ORACLE'S ADDRESS MAP IS ITS OWN, AND THIS IS WHERE THAT STOPS BEING A CLAIM.
 
-Every Tier 1 gate compares the kernel against `fsla/ops/naive.py`. The kernel's leaf
+Every Tier 1 gate compares the kernel against `fsla/oracle/naive.py`. The kernel's leaf
 addressing comes from `Topology.radix_strides`; the oracle used to import the same
 property, so a wrong stride convention would have been invisible to every one of
 those gates -- oracle and kernel wrong together, agreeing perfectly. That is the
@@ -25,7 +25,7 @@ import itertools
 import pytest
 import torch
 
-from fsla.ops.naive import _leaf_capacity, _radix_strides, naive_fsla
+from fsla.oracle.naive import _leaf_capacity, _radix_strides, naive_fsla
 from fsla.routing.types import Topology
 from tests.oracle.cells import with_gain
 from tests.oracle.draws import _topology
@@ -138,7 +138,7 @@ def test_a_perturbed_oracle_derivation_does_move_the_oracle(monkeypatch):
     """The other direction, which is what makes the test above non-vacuous: the
     oracle's outputs DO depend on its own strides, so "unchanged" was a fact about
     the source of the map and not about the map being ignored."""
-    import fsla.ops.naive as naive
+    import fsla.oracle.naive as naive
 
     topology = _topology((2, 3, 4))
     before = _oracle_outputs(topology)

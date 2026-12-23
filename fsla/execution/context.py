@@ -60,7 +60,7 @@ def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> Execut
     fmt = format_of(layer.routing.topology, batch_heads=1, d_v=layer.op_d_v)
     props = torch.cuda.get_device_properties(x.device) if x.is_cuda else None
     shared = sum(width for i, width in enumerate(widths)
-                 if masked[0] & (1 << i) and layout.read_support_offsets[i] < 0)
+                 if masked[0] & (1 << i) and not layout.has_read_mask_storage(i))
     rows = (1 + layer.read_terms) * len(widths) - sum(
         len(layout.tied_terms(i)) for i in range(len(widths)))
     return ExecutionContext(

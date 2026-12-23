@@ -150,9 +150,9 @@ def test_stamped_fold_owns_its_rows_until_reset():
     """Reject overlapping and misaligned binds and stream changes. A failed pass leaves ordinary launches live."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops._ext import extension
     from fsla.ops.carry import fold
+    from fsla.ops.prefill import PrefillContext, descriptor_of
 
     bundle = _bundle((16, 16), 64)
     descriptor = descriptor_of(PrefillContext(*bundle, stamp=1), serving="carry")

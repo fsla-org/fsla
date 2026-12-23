@@ -48,9 +48,9 @@ def test_the_intra_adds_into_the_planes_it_is_given(cell, tokens):
 
 def test_only_the_play_pass_adds_to_the_planes():
     """The internal stamped descriptor reaches the same unstamped intra arm as the ordinary descriptor."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops import intra as intra_ops
     from fsla.ops.carry import output_planes
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
     from measure.subjects import bundle_of
 

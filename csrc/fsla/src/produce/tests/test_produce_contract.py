@@ -398,7 +398,8 @@ def test_decode_biases_follow_each_pass_and_its_gain_octets(width, biased):
     """Seventeen gains start in a mixed pass or on the next boundary. A different gain per term
     and a peak on the last routing column distinguish both sides of the split from a repeated box."""
     import fsla
-    from fsla.ops.produce import _composition, launch
+    from fsla.ops.produce import launch
+    from fsla.routing.composition import compose
     from fsla.routing.types import softmax, tied
     from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
 
@@ -416,7 +417,7 @@ def test_decode_biases_follow_each_pass_and_its_gain_octets(width, biased):
         wide = type(weights)(route_W=weights.route_W.double(),
                              route_bias=weights.route_bias.double() if biased else None,
                              gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
-        ref = _composition(x.double(), layer.routing, layer.routing.layout(), wide)[0]
+        ref = compose(x.double(), layer.routing, layer.routing.layout(), wide)[0]
         made = launch(x, routing, weights, decode=True)
     for side in ("read", "write"):
         got, want = made.routes.side(side)[0], ref.side(side)[0]
@@ -631,7 +632,8 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, 
     """Compare one-token prefill and decode with the fp64 composition under the scale and digit
     tolerances. Use zero weights for bias-only cases and all-one inputs for specified weights."""
     import fsla
-    from fsla.ops.produce import _composition, launch
+    from fsla.ops.produce import launch
+    from fsla.routing.composition import compose
     from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
 
     torch.manual_seed(47)
@@ -650,7 +652,7 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, 
         weights = layer._weights(x)
         wide = type(weights)(route_W=weights.route_W.double(), route_bias=weights.route_bias.double(),
                              gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
-        ref = _composition(x.double(), layer.routing, layer.routing.layout(), wide)[0]
+        ref = compose(x.double(), layer.routing, layer.routing.layout(), wide)[0]
         for form, made in (("prefill", launch(x, routing, weights)), ("decode", launch(x, routing, weights, decode=True))):
             for side in ("read", "write"):
                 for level in range(ref.topology.D):

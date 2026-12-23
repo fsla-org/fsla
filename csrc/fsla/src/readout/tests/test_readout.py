@@ -9,7 +9,7 @@ import torch
 import fsla
 from fsla.ops.carry import output_planes, scale_products
 from fsla.ops.constants import READOUT_EPS
-from fsla.ops.readout import model
+from tests.oracle.readout import model
 
 B, T, H, DV = 2, 96, 2, 64
 #: one bf16 rounding of the result (half its unit in the last place, 2^-8 of it), over the fp32 operations' few ulps

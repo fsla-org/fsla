@@ -180,8 +180,8 @@ def carry_fold_op(fx) -> Launch:
 
 def _fold(fx, *, kernel: bool) -> Launch:
     import fsla
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import bind_fold, output_planes, plan_workspace, present_masks, scale_products
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
     from measure.cells.decode import seed
 
@@ -233,8 +233,8 @@ def carry_plan(fx) -> Launch:
     """THE CARRY'S PLANNING LAUNCH on this cell's bundle (`fsla.ops.carry_plan.plan_carry`,
     docs/specs/kernels/planning-launch.md), as the carry's call shape hands it -- the batch-heads of each side, the tokens and
     the value width; a shape outside the launch's contract is refused by name."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry_plan import bind_plan
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
 
     spec = fx["cell"]
@@ -255,9 +255,9 @@ def intra(fx) -> Launch:
     added into planes made once and zeroed between calls, as the carry's are, so a call is the intra's launch alone; the
     values and the planes at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused
     by name."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import output_planes, scale_products
     from fsla.ops.intra import bind_intra
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
@@ -280,8 +280,8 @@ def intra(fx) -> Launch:
 
 def readout(fx) -> Launch:
     """The final normalization alone, with fixed joint rows and the output allocated outside the timer."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import output_planes
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from fsla.ops.readout import bind_readout
     from measure.cells import realize
 
@@ -422,12 +422,12 @@ def _public_decode(routes, values, state) -> Callable:
 
 def decode_public(fx) -> Launch:
     """The public step over the synthetic one-token cell. Retain the sequence so its scratch is reused."""
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
     from measure.cells.decode import step
 
     spec = fx["cell"]
     routes, values, state = step(spec, device=fx.get("device", "cuda"))
-    _, held, plane = engine.prepare(routes, values, state)
+    _, held, plane = decode_ops.prepare(routes, values, state)
     return _live(_public_decode(routes, values, state), (routes, values), plane,
                  populated=spec.state == "carried", scratch=(held,))
 
@@ -441,17 +441,17 @@ def decode_step(fx) -> Launch:
     here (`measure.cells.decode.step`): the cell's operands, its state, and the sequence's scratch, which its first step
     would otherwise allocate and zero inside the timed call and every later step of a sequence reuses.
     """
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
     from measure.cells.decode import step
 
     routes, values, state = step(fx["cell"], device=fx.get("device", "cuda"))
-    engine.validate_context(routes, values, state, None)
-    descriptor, held, plane = engine.prepare(routes, values, state, stamp=stamp_level(fx))
-    launch = engine.build_launch(descriptor, routes, values, plane, held)
+    decode_ops.validate_context(routes, values, state, None)
+    descriptor, held, plane = decode_ops.prepare(routes, values, state, stamp=stamp_level(fx))
+    launch = decode_ops.build_launch(descriptor, routes, values, plane, held)
 
     def run():
         with torch.no_grad():
-            return engine.step(launch)
+            return decode_ops.step(launch)
 
     return _live(run, (routes, values), plane, populated=fx["cell"].state == "carried", scratch=(held,))
 
@@ -462,7 +462,7 @@ def _bytes(plane) -> int:
 
 def _layer_decode(fx, *, scope: str, populated: bool) -> Launch:
     """One token at the same input offset for all scopes. Production prefill seeds a populated state once."""
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
     from fsla.ops.produce import produce_decode
 
     spec, layer = fx["cell"], fx["layer"]
@@ -472,7 +472,7 @@ def _layer_decode(fx, *, scope: str, populated: bool) -> Launch:
         if populated:
             layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, output="projected")
         routes, values = produce_decode(token, layer.routing, layer._weights(token))
-    _, held, plane = engine.prepare(routes, values, state)
+    _, held, plane = decode_ops.prepare(routes, values, state)
     if scope == "op":
         run = _public_decode(routes, values, state)
         inputs = (routes, values)

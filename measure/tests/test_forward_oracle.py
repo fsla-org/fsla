@@ -16,8 +16,10 @@ import pytest
 import torch
 from fsla_devtools.compare import Cell, assert_slots_close
 
-from fsla.engine import decode_step as engine
-from fsla.ops.produce import ProducerWeights, _admitted, _composition
+from fsla.ops import decode as decode_ops
+from fsla.ops.produce import _admitted
+from fsla.routing.composition import compose
+from fsla.routing.projection import ProducerWeights
 from measure import forward_facts as facts
 from measure.cells import by_name
 from measure.cells.layer import build
@@ -67,7 +69,7 @@ def _floating(layer, x):
     weights = ProducerWeights(w.route_W.double(), None if w.route_bias is None else w.route_bias.double(),
                               w.gain_bias.double(), w.v_W.double())
     x = x.double()
-    _, v, read, write, _ = _composition(x, layer.routing, _admitted(x, layer.routing, weights), weights)
+    _, v, read, write = compose(x, layer.routing, _admitted(x, layer.routing, weights), weights)
     return v, read, write
 
 
@@ -116,8 +118,8 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
 
     monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     events = []
-    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
-    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+    monkeypatch.setattr(decode_ops, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(decode_ops, "scratch", lambda *a: None)
 
     def observe(route, v, state, kind):
         #: Each real token in this fixture has positive first-channel values. A layer prefill may add zero tile rows.
@@ -252,8 +254,8 @@ def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
     layer = fx["layer"]
     monkeypatch.setattr(layer, "_prefill", lambda x, state, *, output: (x, state))
     monkeypatch.setattr(layer, "_decode", lambda x, state, *, output: x)
-    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
-    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+    monkeypatch.setattr(decode_ops, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(decode_ops, "scratch", lambda *a: None)
     for name, backend in (("forward_prefill", "prefill"), ("forward_decode_empty", "decode")):
         launch = SUBJECTS[name].build(fx)
         launch.call()
@@ -283,8 +285,8 @@ def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
     import fsla
 
     spec = dataclasses.replace(by_name(draw), state="carried" if carried else "fresh")
-    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
-    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+    monkeypatch.setattr(decode_ops, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(decode_ops, "scratch", lambda *a: None)
     calls = []
 
     def execute(routes, values, state):
@@ -294,11 +296,11 @@ def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
 
     def prepared(launch):
         calls.append("prepared")
-        launch.operands.state_plane.add_(1)
-        return launch.operands.v
+        launch.state_plane.add_(1)
+        return launch.v
 
     monkeypatch.setattr(fsla, "decode_step", execute)
-    monkeypatch.setattr(engine, "step", prepared)
+    monkeypatch.setattr(decode_ops, "step", prepared)
     fx = {"cell": spec, "device": "cpu"}
     launch, built = facts.prepare(SUBJECTS[name], fx)
     before = launch.plane.clone()

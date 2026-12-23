@@ -11,8 +11,7 @@ from __future__ import annotations
 
 from fsla._state import level_order
 from fsla.ops._ext import device_index
-from fsla.ops.descriptor import Descriptor
-from fsla.ops.produce import _prefill_descriptor
+from fsla.ops.descriptor import Descriptor, _prefill_descriptor
 
 
 def prefill_descriptor(topology, *, d_v: int, decay: bool, tokens: int, batch_terms: int, stateful: bool,
@@ -27,9 +26,9 @@ def prefill_descriptor(topology, *, d_v: int, decay: bool, tokens: int, batch_te
 
 def call_descriptor(routes, values, state=None, *, serving: str = "") -> Descriptor:
     """The prefill's descriptor of a call over ``routes`` and ``values`` (``state`` the :class:`~fsla.FSLAState` it hands in
-    and out, or None), made as the call makes it (`fsla.engine.prefill_call.descriptor_of`): what a test hands a prefill
+    and out, or None), made as the call makes it (`fsla.ops.prefill.descriptor_of`): what a test hands a prefill
     kernel's op, whose matcher picks its arm from it. ``serving`` is that kernel (`carry`, `intra`, `readout`): a call inside a
     descriptor owed to other kernels alone is held for it; the empty default is the op's own call."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops.prefill import PrefillContext, descriptor_of
 
     return descriptor_of(PrefillContext(routes=routes, values=values, masks=None, density=None, state=state), serving)

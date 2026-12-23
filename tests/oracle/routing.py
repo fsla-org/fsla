@@ -4,39 +4,16 @@ from __future__ import annotations
 
 import torch
 
-from fsla.routing.entmax.reference import entmax, entmax_forward
 from fsla.routing.projection import RouterLayout
 from fsla.routing.types import EntmaxActivation, RoutingActivation, SoftmaxActivation
+from tests.oracle.entmax import entmax
 
 
-def _pack_token_support(support: torch.Tensor) -> torch.Tensor:
-    """Pack semantic ``[..., L, branch]`` support into signed uint32-bit words."""
-    tokens, branches = support.shape[-2:]
-    n_words = (tokens + 31) // 32
-    padding = n_words * 32 - tokens
-    if padding:
-        tail = torch.zeros(
-            (*support.shape[:-2], padding, branches), dtype=torch.bool, device=support.device)
-        support = torch.cat((support, tail), dim=-2)
-    bits = (1 << torch.arange(32, device=support.device, dtype=torch.int64)).view(
-        *((1,) * (support.ndim - 2)), 1, 32, 1)
-    return (support.to(torch.int64).reshape(*support.shape[:-2], n_words, 32, branches) * bits).sum(
-        dim=-2).to(torch.int32).contiguous()
-
-
-def _activation_factors(
-    logits: torch.Tensor,
-    activation: RoutingActivation,
-    *,
-    mask: torch.Tensor | None,
-) -> tuple[torch.Tensor, torch.Tensor | None]:
+def _activation_factors(logits: torch.Tensor, activation: RoutingActivation) -> torch.Tensor:
     if isinstance(activation, SoftmaxActivation):
-        masked = logits if mask is None else logits.masked_fill(~mask, float("-inf"))
-        return torch.softmax(masked, dim=-1), None
+        return torch.softmax(logits, dim=-1)
     if isinstance(activation, EntmaxActivation):
-        values = entmax(logits, activation.alpha, dim=-1, mask=mask)
-        _, support, _ = entmax_forward(logits, activation.alpha, dim=-1, mask=mask)
-        return values, _pack_token_support(support)
+        return entmax(logits, activation.alpha)
     raise TypeError(f"activation must be a routing activation, got {activation!r}")
 
 
@@ -57,13 +34,13 @@ def routing_factor_levels(
     reads, writes = [], []
 
     for index in range(layout.D):
-        write_factor, _ = _activation_factors(
-            logits[..., layout.write_columns(index)], layout.topology.write[index], mask=None)
+        write_factor = _activation_factors(
+            logits[..., layout.write_columns(index)], layout.topology.write[index])
         terms = []
         for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)
             terms.append(write_factor if columns is None
-                         else _activation_factors(logits[..., columns], entries[index], mask=None)[0])
+                         else _activation_factors(logits[..., columns], entries[index]))
         reads.append(terms[0] if len(terms) == 1 else torch.stack(terms, dim=1).flatten(0, 1))
         writes.append(write_factor)
 

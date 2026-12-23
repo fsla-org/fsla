@@ -65,21 +65,21 @@ def test_a_decode_cell_has_prepared_and_public_steps(binary):
 def test_decode_timing_uses_the_requested_descriptor_and_resets_the_plane(monkeypatch, level):
     import torch
 
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
 
     routes, values, state = object(), object(), object()
     plane = torch.zeros(4, dtype=torch.uint8)
     selected = []
     monkeypatch.setattr("measure.cells.decode.step", lambda cell, device: (routes, values, state))
-    monkeypatch.setattr(engine, "validate_context", lambda *args: None)
-    monkeypatch.setattr(engine, "prepare", lambda *args, stamp: (stamp, None, plane))
-    monkeypatch.setattr(engine, "build_launch", lambda descriptor, *args: descriptor)
+    monkeypatch.setattr(decode_ops, "validate_context", lambda *args: None)
+    monkeypatch.setattr(decode_ops, "prepare", lambda *args, stamp: (stamp, None, plane))
+    monkeypatch.setattr(decode_ops, "build_launch", lambda descriptor, *args: descriptor)
 
     def execute(descriptor):
         selected.append(descriptor)
         plane.fill_(1)
 
-    monkeypatch.setattr(engine, "step", execute)
+    monkeypatch.setattr(decode_ops, "step", execute)
     launch = SUBJECTS["decode_step"].build({"cell": by_name(DECODE_CELL), "stamp_level": level})
     assert not selected
     launch.call()
@@ -243,7 +243,7 @@ def test_fold_timing_boundaries(monkeypatch, arm, mode):
     monkeypatch.setattr("measure.cells.decode.seed", lambda s, x: s._plane.fill_(1))
     monkeypatch.setattr(cells, "realize", lambda _spec: draw)
     descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
-    monkeypatch.setattr("fsla.engine.prefill_call.descriptor_of", lambda *_a, **_kw: descriptor)
+    monkeypatch.setattr("fsla.ops.prefill.descriptor_of", lambda *_a, **_kw: descriptor)
     state = torch.zeros(8, dtype=torch.uint8)
     monkeypatch.setattr(fsla, "dense_state", lambda *_a, **_kw: SimpleNamespace(_plane=state))
     workspace = torch.zeros(256, dtype=torch.uint8)

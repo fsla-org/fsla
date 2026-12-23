@@ -15,10 +15,11 @@ from fsla_devtools.timing.stopwatch import Replay
 
 import fsla
 from fsla.ops.carry import bind_fold, output_planes, scale_products
-from fsla.ops.naive import naive_fsla
-from fsla.ops.produce import _composition, produce_decode
-from fsla.ops.state_format import bytes_equal
+from fsla.ops.produce import produce_decode
 from fsla.ops.window import window_of
+from fsla.oracle.naive import naive_fsla
+from fsla.routing.composition import compose
+from fsla.state_format import bytes_equal
 from tests.descriptors import call_descriptor
 from tests.integration.graph_edges import driver_version, inspect_graph
 from tests.integration.stream_discipline import production_allocations
@@ -54,7 +55,7 @@ def _fixture(width, sparse, device):
 def _oracle(layer, x, before, allowance, scope, operands=None):
     if operands is None:
         x64 = x.double()
-        _, v, read, write, _ = _composition(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
+        _, v, read, write = compose(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
     else:
         routes, v = operands
         read, write = routes.dequantized()
@@ -85,7 +86,7 @@ def test_controlled_projection_and_reference_chain(sparse):
 
 @torch.no_grad()
 def test_only_layer_decode_requests_dependent_launch(monkeypatch):
-    from fsla.engine import decode_step
+    from fsla.ops import decode as decode_ops
 
     layer, tokens = _fixture(64, False, "cpu")
     x = tokens[0]
@@ -97,7 +98,7 @@ def test_only_layer_decode_requests_dependent_launch(monkeypatch):
         requested.append(dependent)
         return values, target
 
-    monkeypatch.setattr(decode_step, "run_step", record)
+    monkeypatch.setattr(decode_ops, "run_step", record)
     monkeypatch.setattr("fsla.layer.run_step", record)
     fsla.decode_step(*produce_decode(x, layer.routing, layer._weights(x)), state)
     layer._decode(x, state, output="projected")
@@ -337,7 +338,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
     else:
         visits = (("produce",) + body) * (layer.num_heads * (-(-length // window)))
         x64 = x.double()
-        routes, v, read, write, _ = _composition(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
+        routes, v, read, write = compose(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
     _check_graph(graph, visits, timed, evidence, full=scope == "full")
     selected = len(selections)
     ref = recurrence(v, read, write, routes.topology.widths, entry=initial)

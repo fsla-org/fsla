@@ -9,11 +9,10 @@ from dataclasses import dataclass
 import torch
 
 from fsla._state import dense_state, format_of
-from fsla.engine.facts.call import refuse_backward
 from fsla.execution.strategies import HeadBlock, TokenFirst, _Execution
-from fsla.interface import prefill
-from fsla.ops.produce import ProducerWeights
+from fsla.ops.prefill import prefill
 from fsla.routing.producer import Routing
+from fsla.routing.projection import ProducerWeights
 
 
 def block_weights(weights: ProducerWeights, block: HeadBlock, width: int) -> ProducerWeights:
@@ -101,6 +100,5 @@ class Prefill:
 
     def _step(self, x: torch.Tensor, weights: ProducerWeights, state):
         routes, values, masks, density = self.produce(x, weights, whole_tiles=True)
-        refuse_backward(routes, values)
         out, _ = prefill(routes, values, masks, density, state=state)
         return out if out.shape[1] == x.shape[1] else out[:, :x.shape[1]]

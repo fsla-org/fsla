@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""The profiler range of one step of a call (docs/specs/interface/engine.md)."""
+"""The profiler range of one step of a call (docs/specs/interface/calls.md)."""
 from __future__ import annotations
 
 from collections.abc import Iterator

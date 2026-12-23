@@ -171,7 +171,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   type each code spells in the pattern a kernel's `:check` holds its units to. <a id="not-built"></a>A KERNEL WITH NO
   IMPLEMENTATION states `impls = []` and takes no key, no rows, no unit and no kernel: its selection header names no arm, its table
   no row, its directory holds its tests and its oracle's declarations alone (`csrc/fsla/src.bzl`'s `HEADER_DIRS` does not name
-  it), and its op refuses by name (`fsla.ops._ext.not_built`). For an implemented kernel `kernel_arms` makes, over its one rows
+  it), and its op raises `fsla.ops._ext.KernelNotBuilt`. For an implemented kernel `kernel_arms` makes, over its one rows
   file (the selection header and table written by `bazel/arm_emit.py`): one target a built architecture
   (`<kernel>_arms_sm_<arch>`) holding a unit per arm (`<kernel>_arm_<i>`, from a generated source that defines the arm under its
   own selection guard); the selection header of the build (`<kernel>_selection.inc`: every row of the list, which is the arms the
@@ -412,7 +412,7 @@ Each directory of `fsla/` has its own BUILD file, and each module a target in it
 the targets of the modules it imports, direct imports only), so a test names the modules it imports and an edit reruns the tests
 that import the module, itself or through another. A package's `__init__.py` is a target too (`:init`, its package's files
 run first): a module depends on its package's, and a cycle of modules through the `__init__` is one target, `:core`. `fsla/__init__.py`
-imports nothing when it loads and gives each public name when it is first asked for (PEP 562: asking for `prefill` imports `fsla/interface.py`), which
+imports nothing when it loads and gives each public name when it is first asked for (PEP 562: asking for `prefill` imports `fsla/ops/prefill.py`), which
 keeps the package's root out of every module's imports; the table is its `_EXPORTS`, and the imports under `TYPE_CHECKING` are the type
 checkers' view and what a doc's citation of a public name follows to its definition. The BUILD files are written from the imports
 (fsla-devtools' `py_targets`: `bazel run //tools:py_targets_check.write`) and `//tools:py_targets_check` (its `py_targets_test`) fails when one differs. `//fsla:package` is every module, for what carries or

@@ -62,11 +62,11 @@ from typing import TYPE_CHECKING
 _EXPORTS = {
     "FSLAState": "fsla._state",
     "dense_state": "fsla._state",
-    "decode_step": "fsla.engine.decode_step",
-    "prefill": "fsla.interface",
+    "decode_step": "fsla.ops.decode",
+    "prefill": "fsla.ops.prefill",
     "FSLA": "fsla.layer",
     "LayerContinuation": "fsla.layer",
-    "naive_fsla": "fsla.ops.naive",
+    "naive_fsla": "fsla.oracle.naive",
     "ConstantDecay": "fsla.routing.decay",
     "DecaySource": "fsla.routing.decay",
     "LearnedDecay": "fsla.routing.decay",
@@ -97,7 +97,6 @@ _EXPORTS = {
 
 if TYPE_CHECKING:
     from fsla._state import FSLAState, dense_state
-    from fsla.engine.decode_step import decode_step
     from fsla.execution.context import ExecutionContext
     from fsla.execution.strategies import (
         ExecutionStrategy,
@@ -109,9 +108,10 @@ if TYPE_CHECKING:
         max_memory,
         max_tokens,
     )
-    from fsla.interface import prefill
     from fsla.layer import FSLA, LayerContinuation
-    from fsla.ops.naive import naive_fsla
+    from fsla.ops.decode import decode_step
+    from fsla.ops.prefill import prefill
+    from fsla.oracle.naive import naive_fsla
     from fsla.routing.decay import ConstantDecay, DecaySource, LearnedDecay
     from fsla.routing.factors import RouteFactors
     from fsla.routing.masks import Masks, density_of_masks, masks_and_density
@@ -136,8 +136,8 @@ def __dir__():
 
 
 __all__ = [
-    # the ops — the prefill, the single autograd boundary (fsla/interface.py), and the decode step
-    # (fsla/engine/decode_step.py)
+    # the ops — the prefill, the single autograd boundary (fsla/ops/prefill.py), and the decode step
+    # (fsla/ops/decode.py)
     "prefill",
     "decode_step",
     # the feature map: the bundle (the whole producer contract) and the shipped producer

@@ -27,9 +27,9 @@ from dataclasses import dataclass
 
 import torch
 
-from fsla.engine.types import MMA_K_QUANTUM
 from fsla.routing.topology import MAX_BRANCH_WIDTH
 from fsla.routing.topology import padded_level_width as aligned_width
+from fsla.state_format import MMA_K_QUANTUM
 
 __all__ = ["DenseState", "FSLAState", "StateFormat", "aligned_width", "dense_state", "format_of", "level_order",
            "stored_width"]
@@ -40,7 +40,7 @@ PAGE_RECTANGLE_BITS = MMA_K_QUANTUM.bit_length() - 1
 
 #: THE STATE FORMAT (ruled 2026-09-28; its layout ruled 2026-12-02): a leaf-channel is an s24 at its (leaf, 32-channel
 #: group)'s s8 power-of-two exponent, its s16 hi in the leaf's mirrored record beside the exponents and the fp32 mass, its
-#: u8 lo in the atom's lo plane (`fsla.ops.state_format.page_layout`, docs/specs/state/format.md#value-layout).
+#: u8 lo in the atom's lo plane (`fsla.state_format.page_layout`, docs/specs/state/format.md#value-layout).
 STATE_DTYPE = "s24 at an s8 group exponent, fp32 mass: mirrored records, then a lo plane"
 
 #: The ALIGNED width's floor: a level's stored width ``B_l`` is its logical width's aligned width, the next power of two at
@@ -152,8 +152,8 @@ class StateFormat:
 
     @property
     def page_bytes(self) -> int:
-        """One page's bytes: the int8 state page (`fsla.ops.state_format.page_layout`)."""
-        from fsla.ops.state_format import page_layout
+        """One page's bytes: the int8 state page (`fsla.state_format.page_layout`)."""
+        from fsla.state_format import page_layout
 
         return page_layout(self.DV).bytes
 
@@ -186,14 +186,14 @@ def dense_state(routing, *, batch: int, write_heads: int, d_v: int, device) -> D
     """THE CONSTRUCTOR: a dense state of ``batch`` sequences' ``write_heads`` write heads over ``routing`` (a
     :class:`fsla.Routing`, or its :class:`~fsla.routing.types.Topology`), with G terms per read, at
     value width ``d_v``, on ``device``; its plane allocated and zeroed here."""
-    from fsla.engine.facts.planes import dense_plane
 
     topology = getattr(routing, "topology", routing)
     for name, value in (("batch", batch), ("write_heads", write_heads)):
         if type(value) is not int or value < 1:
             raise ValueError(f"a state's {name} is a positive exact int, got {value!r}")
     fmt = format_of(topology, batch_heads=batch * write_heads, d_v=d_v)
-    plane = dense_plane(batch * write_heads, fmt.atoms_per_bh, fmt.page_bytes, device=torch.device(device))
+    plane = torch.zeros((batch * write_heads, fmt.atoms_per_bh, fmt.page_bytes), dtype=torch.uint8,
+                        device=torch.device(device))
     return DenseState(fmt, (batch, write_heads, fmt.leaves, d_v + 1), plane)
 
 
@@ -201,7 +201,7 @@ class FSLAState(ABC):
     """THE STATE INTERFACE: one sequence's carried state, mutated in place and handed back.
 
     What a caller may ask is the public half; the underscored half is the seam the ops take the plane in through
-    (`fsla/engine/prefill_call.py`, `fsla/engine/decode_step.py`). An implementation owns its storage and the
+    (`fsla/ops/prefill.py`, `fsla/ops/decode.py`). An implementation owns its storage and the
     parameters that storage takes.
     """
 
@@ -275,7 +275,7 @@ class DenseState(FSLAState):
         permutation is undone here and in the oracle alone, and each level's digits at or past its logical width -- stored,
         never routed, zero -- are dropped here, as the channels past ``d_v`` are. ORACLE AND BRIDGE ONLY: it rejoins every
         page on the host."""
-        from fsla.ops.state_format import decode_pages
+        from fsla.state_format import decode_pages
 
         B, H, _, cols = self._shape
         fmt = self._format

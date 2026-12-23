@@ -3,7 +3,7 @@
 """The decode step's per-sequence scratch, WITHOUT a device.
 
 The scratch is held one per sequence, weak on the state, keyed by the step's descriptor, and sized by the call alone
-(docs/specs/interface/engine.md). Host-only properties, held that way: no CUDA, no extension.
+(docs/specs/interface/calls.md). Host-only properties, held that way: no CUDA, no extension.
 """
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ import gc
 import pytest
 import torch
 
-from fsla.engine import decode_step
-from fsla.ops import decode as bodies
+from fsla.ops import decode as decode_ops
 
 
 class _Sequence:
@@ -36,12 +35,12 @@ def builds(monkeypatch):
         calls.append(args)
         return object()
 
-    monkeypatch.setattr(bodies.DecodeScratch, "build", staticmethod(build))
+    monkeypatch.setattr(decode_ops.DecodeScratch, "build", staticmethod(build))
     return calls
 
 
 def _held(sequence, key):
-    return decode_step.scratch(sequence, key, 4, 64, "cpu")
+    return decode_ops.scratch(sequence, key, 4, 64, "cpu")
 
 
 def test_a_scratch_is_built_once_per_key(builds):
@@ -62,16 +61,16 @@ def test_a_dropped_sequence_drops_its_scratch(builds):
     """The weakness is required: a table keyed on dead sequences leaks the device allocations a server must free."""
     sequence = _Sequence()
     _held(sequence, "d64")
-    before = len(decode_step._SCRATCH)
+    before = len(decode_ops._SCRATCH)
     del sequence
     gc.collect()
-    assert len(decode_step._SCRATCH) == before - 1, "the scratch outlived the sequence that owned it"
+    assert len(decode_ops._SCRATCH) == before - 1, "the scratch outlived the sequence that owned it"
 
 
 def test_the_scratch_reads_the_state_as_a_key_and_never_as_an_input():
     """The held scratch is rebuildable transients and nothing else: built against a state that raises on any read."""
-    held = decode_step.scratch(_Poison(), "d64", 4, 64, "cpu")
-    assert tuple(held.joint.shape) == (4, 64 + bodies.ROW_PAD) and held.joint.dtype == torch.float32
+    held = decode_ops.scratch(_Poison(), "d64", 4, 64, "cpu")
+    assert tuple(held.joint.shape) == (4, 64 + decode_ops.ROW_PAD) and held.joint.dtype == torch.float32
     assert held.arrivals.dtype == torch.int32 and held.arrivals.tolist() == [0] * 4 and not held.joint.any()
 
 
@@ -82,13 +81,13 @@ def test_a_cold_capture_never_registers_scratch_and_a_warm_capture_reuses_it(mon
     monkeypatch.setattr(torch.cuda, "device", lambda device: nullcontext())
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: capturing)
     capturing = True
-    cold = decode_step.scratch(state, "descriptor", 2, 32, "cuda")
-    assert state not in decode_step._SCRATCH
+    cold = decode_ops.scratch(state, "descriptor", 2, 32, "cuda")
+    assert state not in decode_ops._SCRATCH
     capturing = False
-    eager = decode_step.scratch(state, "descriptor", 2, 32, "cuda")
+    eager = decode_ops.scratch(state, "descriptor", 2, 32, "cuda")
     assert eager is not cold
     capturing = True
-    assert decode_step.scratch(state, "descriptor", 2, 32, "cuda") is eager
-    decode_step.scratch(state, "another", 2, 32, "cuda")
-    assert decode_step._SCRATCH[state] == {"descriptor": eager}
+    assert decode_ops.scratch(state, "descriptor", 2, 32, "cuda") is eager
+    decode_ops.scratch(state, "another", 2, 32, "cuda")
+    assert decode_ops._SCRATCH[state] == {"descriptor": eager}
     assert len(builds) == 3

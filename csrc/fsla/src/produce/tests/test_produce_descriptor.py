@@ -80,7 +80,9 @@ def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
     term = RoutingTerm((softmax(),))
     routing = Routing(topology=(16,), write=term, read=(term,))
     x = torch.empty(1, 1, 64)
-    weights = produce.ProducerWeights(torch.empty(1, 34, 64), None, torch.empty(1, 2), torch.empty(8, 64))
+    from fsla.routing.projection import ProducerWeights
+
+    weights = ProducerWeights(torch.empty(1, 34, 64), None, torch.empty(1, 2), torch.empty(8, 64))
     calls = []
 
     def describe(*, kernel, device, **facts):

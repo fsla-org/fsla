@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import torch
 
-from fsla.engine.types import MMA_K_QUANTUM
+MMA_K_QUANTUM = 16
 
 #: a channel group's channels; a record's tail bytes, and where its mass and its exponents sit in it (state_page.cuh)
 CHANNEL_GROUP = 32
@@ -141,40 +141,6 @@ def decode_pages(  #: reserved: hi_only mirrors the decode walk's read-only load
     return out.reshape(*stored.shape[:-1], MMA_K_QUANTUM, d_v + 1)
 
 
-def to_split_planes(logical: torch.Tensor) -> torch.Tensor:
-    """A logical ``[..., 16, cols]`` fp32 page block in the STORED split-plane form.
-
-    THE PAGE IS ``[16 x DV hi][16 x DV lo][16 mass hi][16 mass lo]``:
-    the same fp32 bits, re-laid out so a value row's hi plane is one 128 B line at
-    ``DV = 64`` and an atom a call only READS moves half the bytes. The container stays
-    fp32 because the LOGICAL element is fp32 -- ``hi || lo`` is the word exactly -- and
-    the state's descriptor is what declares the layout (docs/specs/state/format.md).
-    """
-    _refuse_ragged(logical)
-    _refuse_dtype(logical)
-    pages = logical.reshape(-1, MMA_K_QUANTUM, logical.shape[-1]).contiguous()
-    d_v = logical.shape[-1] - 1
-    words = pages.view(torch.int32)
-    hi, lo = (words >> 16).to(torch.int16), words.to(torch.int16)
-    out = torch.empty_like(pages)
-    stored = out.view(torch.int16).reshape(pages.shape[0], -1)
-    rows = MMA_K_QUANTUM * d_v
-    stored[:, :rows] = hi[:, :, :d_v].reshape(-1, rows)
-    stored[:, rows:2 * rows] = lo[:, :, :d_v].reshape(-1, rows)
-    stored[:, 2 * rows:2 * rows + MMA_K_QUANTUM] = hi[:, :, d_v]
-    stored[:, 2 * rows + MMA_K_QUANTUM:] = lo[:, :, d_v]
-    return out.reshape(logical.shape)
-
-
-def _refuse_dtype(state: torch.Tensor) -> None:
-    """The stored form is 32-bit words; a wider or narrower element is not a page."""
-    if state.dtype is not torch.float32:
-        raise ValueError(
-            f"a state page is fp32 words split into bf16 planes, so the pack and the "
-            f"gather run on float32; got {state.dtype}. Convert AFTER the gather, never "
-            f"before it (docs/specs/state/page.md)")
-
-
 def _refuse_ragged(state: torch.Tensor) -> None:
     """Refuse a state whose leaf axis is not a whole number of pages.
 
@@ -193,34 +159,8 @@ def _refuse_ragged(state: torch.Tensor) -> None:
 
 
 def bytes_equal(a: torch.Tensor, b: torch.Tensor) -> bool:
-    """Byte identity of two STORED page blocks -- the split format's own comparison.
-
-    ``torch.equal`` is a FLOAT comparison, and a stored page is not a float: its 32-bit
-    words are two neighbouring elements' halves, so a page pair that is byte-identical
-    can contain a word whose float reading is NaN and compare UNEQUAL. A claim about stored pages is about bytes, so it is
-    asserted on the integer view -- which is also strictly stronger than the fp32 ``torch.equal`` it replaces.
-    """
-    return a.shape == b.shape and torch.equal(a.contiguous().view(torch.int32),
-                                              b.contiguous().view(torch.int32))
-
-
-def from_split_planes(stored: torch.Tensor) -> torch.Tensor:
-    """The hi||lo GATHER: stored pages back as the logical ``[..., 16, cols]`` fp32.
-
-    The inverse of :func:`to_split_planes`, and exactly what ``materialize()`` is.
-    """
-    _refuse_dtype(stored)
-    pages = stored.reshape(-1, MMA_K_QUANTUM, stored.shape[-1]).contiguous()
-    d_v = stored.shape[-1] - 1
-    halves = pages.view(torch.int16).reshape(pages.shape[0], -1).to(torch.int32) & 0xFFFF
-    rows = MMA_K_QUANTUM * d_v
-    words = torch.empty((pages.shape[0], MMA_K_QUANTUM, d_v + 1), dtype=torch.int32,
-                        device=pages.device)
-    words[:, :, :d_v] = ((halves[:, :rows] << 16)
-                         | halves[:, rows:2 * rows]).reshape(-1, MMA_K_QUANTUM, d_v)
-    words[:, :, d_v] = ((halves[:, 2 * rows:2 * rows + MMA_K_QUANTUM] << 16)
-                        | halves[:, 2 * rows + MMA_K_QUANTUM:])
-    return words.view(torch.float32).reshape(stored.shape)
+    """Compare the exact bytes of two stored state blocks."""
+    return a.shape == b.shape and torch.equal(a.contiguous().view(torch.uint8), b.contiguous().view(torch.uint8))
 
 
 __all__ = [
@@ -229,7 +169,5 @@ __all__ = [
     "bytes_equal",
     "decode_pages",
     "encode_pages",
-    "from_split_planes",
     "page_layout",
-    "to_split_planes",
 ]
