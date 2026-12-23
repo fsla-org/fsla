@@ -147,7 +147,7 @@ def test_a_value_width_off_the_piece_is_refused_by_name():
 
 
 def test_stamped_fold_owns_its_rows_until_reset():
-    """Reject overlapping binds and stream changes. A failed pass leaves ordinary launches live."""
+    """Reject overlapping and misaligned binds and stream changes. A failed pass leaves ordinary launches live."""
     from concurrent.futures import ThreadPoolExecutor
 
     from fsla.engine.prefill_call import PrefillContext, descriptor_of
@@ -163,8 +163,14 @@ def test_stamped_fold_owns_its_rows_until_reset():
         with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(RuntimeError, match="another thread"):
             pool.submit(ops.fsla_trace_bind, rows).result()
         fold(*bundle, descriptor)
-        records = [line.split() for line in ops.fsla_trace_launches().splitlines()]
+        launches = ops.fsla_trace_launches()
+        records = [line.split() for line in launches.splitlines()]
         assert [record[0] for record in records] == ["carry_plan_kernel", "carry_kernel"]
+        shifted = torch.zeros(17, dtype=torch.int32, device="cuda")[1:].view(-1, 2)
+        assert shifted.is_contiguous() and shifted.data_ptr() % 8 == 4
+        with pytest.raises(RuntimeError, match="8-byte aligned"):
+            ops.fsla_trace_bind(shifted)
+        assert ops.fsla_trace_launches() == launches
         stream = torch.cuda.Stream()
         stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream), pytest.raises(RuntimeError, match="bound device and stream"):
