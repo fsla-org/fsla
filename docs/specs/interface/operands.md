@@ -21,8 +21,8 @@ applies-to:
    Tied levels share the solve and digits. Their scales include their respective gains independently.
    Consumers and the fp64 recurrence receive weighted operands without any gain argument. A caller supplying
    levels directly includes the desired magnitudes in those levels before quantization. Callers must keep
-   intermediate scale products, including digit normalization, within the [fp32 range](../precision/formats.md#scale-range).
-   The factory checks individual entries and does not check these products.
+   both scale products (including digit normalization) and intermediate weighted scores within the
+   [fp32 range](../precision/formats.md#scale-range). The factory checks only individual entries.
 5. A consumer that needs a scale-free quantity (the decay's shares) computes it from the rows itself. <a id="term-factor"></a>THE
    TERM FACTOR r_g is the product of one token's read scales for term g. Prefill forms r_g once per token and term
    and a writer factor once per token and head (including the digits' unit). Carry and intra apply r_g once to
