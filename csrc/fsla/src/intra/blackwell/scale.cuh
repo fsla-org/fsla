@@ -109,13 +109,12 @@ struct Scale {
       //: a read token past the window's tokens takes its tile's row a tile back: loaded, never reduced
       const int token = at.read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
       const int row = walk.token + (token < walk.held ? token : token - Layout::kWriteTile);
-      const float* read = args.read_factor + ((plane + at.term) * args.tokens + row);
+      const float* const read = args.read_factor + ((plane + at.term) * args.tokens + row);
       float sum[kHalf];
 #pragma unroll 1
       for (int n = 0; n < at.in_hand; ++n) {
         //: issued ahead of the term's commits, used after its last level
-        const float prepared = *read;
-        read += args.tokens;
+        const float prepared = read[n * args.tokens];
         float weight[kHalf];
         term(weight, pair);
         const float factor = prepared * args.unit;
