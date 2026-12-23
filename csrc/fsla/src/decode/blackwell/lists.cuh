@@ -53,8 +53,7 @@ template <int Channels, int Depth, int Stamp>
 struct Lists {
   using Cursor = warpline::Cursor<stamps::kCapacity>;
 
-  //: FIXED by the spec: a lane holds eight channels of one leaf, so a warp's piece is 256 leaf-channels.
-  static constexpr int kPieceBits = Channels == plan::kDecodeWidths[0] ? 3 : 2;
+  static constexpr int kPieceBits = Piece<Channels>::kBits;
   //: A mask word holds one bit per byte of the chunk above the count of earlier live digits.
   static constexpr int kMaskShift = kChunkBytes;
   static constexpr unsigned kBefore = (1u << kMaskShift) - 1u, kMask = ~kBefore;
@@ -120,9 +119,10 @@ struct Lists {
       const unsigned lane = ops::taken_here(thread % kLanes);
       const void* row = ops::gather_wide(
           args.values, head, args.channels * static_cast<unsigned>(sizeof(__nv_bfloat16)));
-      ops::stage_run_lanes<sizeof(std::uint32_t)>(
-          ops::taken_here(tables) + args.at.values + lane * sizeof(std::uint32_t),
-          ops::gather_wide(row, lane, sizeof(std::uint32_t)), lane < args.channels / 2);
+      constexpr unsigned kBytes = Channels > plan::kDecodeWidths[1] ? 8 : 4;
+      ops::stage_run_lanes<kBytes>(ops::taken_here(tables) + args.at.values + lane * kBytes,
+                                   ops::gather_wide(row, lane, kBytes),
+                                   lane < args.channels / (kBytes / sizeof(__nv_bfloat16)));
     }
     ops::stage_commit();
 

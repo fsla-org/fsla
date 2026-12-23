@@ -149,7 +149,7 @@ Every fact of every kernel's contract, value by value, is [`docs/specs/platform/
 <!-- BEGIN GENERATED: tools/supported.py -->
 | Kernel | Card | Depth | Level width | Value width (d_v) | Activations | Toolchain | Status |
 |---|---|---|---|---|---|---|---|
-| `decode` | B200 (`sm_100a`) | 1 to 4 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64 | -- | CUDA 13.5 | built |
+| `decode` | B200 (`sm_100a`) | 1 to 4 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | -- | CUDA 13.5 | built |
 | `prefill` | -- | -- | -- | -- | -- | -- | not built |
 | `produce` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 <!-- END GENERATED: tools/supported.py -->

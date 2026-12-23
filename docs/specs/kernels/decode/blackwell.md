@@ -9,7 +9,8 @@ applies-to:
 
 The [decode contract](../decode.md) fixes the step, its operands and its output. On `sm_100a` a CTA occupies one SM. A SET is
 the leaves one product of the token holds: the write's, or one read term's. A PIECE is the leaves a warp takes at once,
-consecutive in one set: four at a stored width of 64 channels, eight at 32, so a lane holds eight channels of one leaf. A
+consecutive in one set: eight at a stored width of 32 channels, four at 64 and two at 96 or 128. A lane handles eight channels.
+At 96, the last four lanes of each half warp skip state traffic. The page stays 96 channels wide. A
 VISIT is one CTA's share of one write head.
 
 ### Ownership
@@ -55,7 +56,7 @@ This keeps the unit from rounding a small scale product to zero before the digit
 ### A visit
 
 1. **Stage the token.** The warps copy the head's write digits, its `G` terms' digits, their scales and the value row into shared
-   memory. A lane copies 16 bytes of digits or four bytes of scales or values. The layer's producer can release
+   memory. A lane copies 16 bytes of digits or four bytes of scales or a value copy of four bytes through 64 channels and eight bytes above. The layer's producer can release
    the decode grid at entry. A dependent decode waits for that grid before copying the token. A CTA's next visit
    is staged under the walk of the one before it.
 2. **List.** A lane tests the bytes it staged. The warps write each set's live digits a level, their counts, and each digit's
@@ -68,6 +69,8 @@ This keeps the unit from rounding a small scale product to zero before the digit
    coefficient, to its eight running channel sums and its mass. The leaf is then rounded once to its group's quantum and its
    record and lo line stored back from registers. A leaf that is only read takes its hi line and tail alone.
 5. **Join the warps.** The warps' sums meet in shared memory and are reduced to one numerator row and one mass.
+   At 96 and 128 channels the finishing warp reduces the mass separately. Its first lane owns the mass
+   contribution and broadcasts the inverse so all 32 lanes can serve value columns.
 6. **Finish.** A head that lies in one visit is finished from those sums. Otherwise the CTA adds them into the head's one global
    row by FP32 reductions and then counts itself in. The last CTA to arrive loads the row, clears it and the count for the next
    step, and finishes. The finish is the [readout's](../intra.md#readout) arithmetic: eps added once to the mass, one quotient,
@@ -98,7 +101,7 @@ For `S = 1 + G` sets and `B` digits summed across the levels, each visit holds d
 `S B` bytes each, masks of `4 (B / 16) round_up(S, 2)` bytes, `4 B` bytes of digit words, counts and scales of
 `16 S` bytes each, `2 d_v` bytes of values, `4 S` bytes of containment words and `16 (S + 1)` bytes of
 records. The two tables share one run-time tile with the rings. At four levels of 256 digits, 16 terms and
-64 channels the tables occupy 89,120 bytes together.
+128 channels the tables occupy 89,376 bytes together.
 
 ### Cost as it scales
 
@@ -109,7 +112,7 @@ the step ends with the largest. No path depends on a density, and no capacity on
 
 ### Arms
 
-An arm is the stored width, 32 or 64 channels, the depth, 1 to 4, and the stamp level. The level widths, the state's
+An arm is the stored width, 32, 64, 96 or 128 channels, the depth, 1 to 4, and the stamp level. The level widths, the state's
 level order, `G`, `d_v` and the number of write heads are run time.
 
 ### Stamps

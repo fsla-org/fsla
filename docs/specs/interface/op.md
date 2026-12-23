@@ -27,7 +27,7 @@ dial, which is what changes the mathematics. Each call builds its own descriptor
 ([descriptors](descriptors.md)); <a id="state-argument"></a>the state is its own argument, in and out. There is no plan object, no configuration
 argument and no statistics argument.
 
-Direct `decode_step` calls take `d_v` in multiples of eight from 8 through 64. The caller supplies the same
+Direct `decode_step` calls take `d_v` in multiples of eight from 8 through 128. The caller supplies the same
 width for the values and state. The layer arranges any padding in the projection weights so its producer
 writes that width directly.
 

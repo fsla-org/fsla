@@ -6,6 +6,8 @@ After the last CTA finishes, another token can use the same joint rows and arriv
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 import torch
 
@@ -111,7 +113,8 @@ def test_stamp_rows_require_an_aligned_pair():
 
 
 @pytest.mark.parametrize("exponent", [0, -30, 30])
-def test_digit_scaling_preserves_small_coefficients(exponent):
+@pytest.mark.parametrize("width", [32, 96, 128])
+def test_digit_scaling_preserves_small_coefficients(exponent, width):
     """Four matching one-hot levels give unit joint mass even when one coefficient is tiny."""
     import fsla
     from fsla.ops.naive import naive_fsla
@@ -122,8 +125,8 @@ def test_digit_scaling_preserves_small_coefficients(exponent):
     row = torch.zeros((1, 1, 1, 16), device="cuda")
     row[..., 0] = 1
     routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4)
-    values = torch.ones((1, 1, 1, 32), dtype=torch.bfloat16, device="cuda")
-    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=32, device=values.device)
+    values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
     read, write = routes.dequantized()
     expected, after = naive_fsla(values.double(), tuple(r.double() for r in read), tuple(w.double() for w in write),
                                  topology, None, output_final_state=True)
@@ -131,6 +134,43 @@ def test_digit_scaling_preserves_small_coefficients(exponent):
     actual = state.materialize()
     torch.testing.assert_close(actual[..., -1], after[..., -1].float(), rtol=1e-6, atol=0)
     torch.testing.assert_close(y, expected.bfloat16(), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("width", range(72, 129, 8))
+def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
+    """Each 32-channel exponent belongs to its own group. Decode the same leaves in two narrower states."""
+    import fsla
+    from fsla.ops.state_format import decode_pages
+    from measure.cells import by_name
+    from measure.cells.decode import seed, step
+
+    # Several overlapping read and write sets, with different scales for each group.
+    cell = replace(by_name("decode-w.k3.k5-r.k7.k2-64x64-q4-carried-o10-h2-s7225"), dv=width)
+    routes, values, state = step(cell)
+    device = values.device
+    entry = state.materialize()
+
+    def narrow(start, end):
+        part = fsla.dense_state(routes.topology, batch=cell.B, write_heads=cell.H, d_v=end - start, device=device)
+        seed(part, torch.cat((entry[..., start:end], entry[..., -1:]), dim=-1))
+        return part
+
+    states = (state, narrow(0, 64), narrow(64, width))
+    scale = torch.exp2((torch.arange(width, device=device) // 32 * 5).float()).bfloat16()
+
+    def pages(state):
+        return decode_pages(state._plane, state.format.DV)
+
+    for token in (values * scale, -values * scale * 0.25):
+        wide, first, last = [fsla.decode_step(routes, v.contiguous(), state)[0]
+                             for v, state in zip((token, token[..., :64], token[..., 64:]), states, strict=True)]
+        torch.testing.assert_close(wide, torch.cat((first, last), dim=-1))
+        full, low, high = map(pages, states)
+        assert torch.equal(full[..., :64], low[..., :-1])
+        assert torch.equal(full[..., 64:], high)
+        assert torch.equal(full[..., -1], low[..., -1])
+        assert not torch.count_nonzero(full[..., width:-1])
+        assert torch.count_nonzero(wide[..., 64:])
 
 
 def test_a_leaf_not_written_keeps_its_bytes():
@@ -186,11 +226,9 @@ def test_joint_rows_and_arrivals_are_reusable_after_each_step(name):
         assert not torch.count_nonzero(held.joint)
 
 
-@pytest.mark.parametrize("width", [24, 64])
+@pytest.mark.parametrize("width", [24, 64, 72, 96, 104, 128])
 def test_repeated_visits_and_split_heads(width):
     """Exercise slot reuse and both ways of finishing a head from the same entry bytes."""
-    from dataclasses import replace
-
     from fsla.ops import decode as bodies
     from measure.cells import by_name
     from measure.cells.decode import step
@@ -212,11 +250,9 @@ def test_repeated_visits_and_split_heads(width):
         assert not torch.count_nonzero(held.arrivals)
 
 
-@pytest.mark.parametrize("width", [24, 64])
+@pytest.mark.parametrize("width", [24, 64, 72, 96, 104, 128])
 def test_walk_with_one_piece_in_the_last_batch(width):
     """A final batch of one piece must still retire both pending copies."""
-    from dataclasses import replace
-
     from fsla.ops import decode as bodies
     from measure.cells import by_name
     from measure.cells.decode import step
@@ -230,15 +266,16 @@ def test_walk_with_one_piece_in_the_last_batch(width):
     bodies.step(launch, ctas=128 * cell.B * cell.H)
     expected = plane.clone()
     plane.copy_(entry)
-    # With 114 CTAs per head, each gets 143 or 144 four-leaf pieces, or 71 or 72 eight-leaf
-    # pieces. Some warps now have one extra piece and the rest still have a full batch.
-    bodies.step(launch, ctas=114 * cell.B * cell.H)
+    # Choose a cut where some warps have one extra piece and others still have a full batch.
+    per_head = 121 if width > 64 else 114
+    bodies.step(launch, ctas=per_head * cell.B * cell.H)
     assert torch.equal(plane, expected)
 
 
 @pytest.mark.parametrize("projected", [False, True], ids=["step", "layer"])
+@pytest.mark.parametrize("width", [45, 71, 101, 128])
 @torch.no_grad()
-def test_decode_graph_replays_a_chain(projected):
+def test_decode_graph_replays_a_chain(projected, width):
     """Every replay consumes a new token and the state from the previous replay."""
     import fsla
     from fsla.ops.produce import produce_decode
@@ -246,7 +283,7 @@ def test_decode_graph_replays_a_chain(projected):
     torch.manual_seed(7433)
     routing = fsla.Routing(topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
-    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=45).cuda().eval()
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
     tokens = torch.randn(6, 1, 1, 256, device="cuda", dtype=torch.bfloat16)
     replay = layer.new_state(1, tokens.device)
     eager = layer.new_state(1, tokens.device)

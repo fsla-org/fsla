@@ -15,6 +15,17 @@ using Layout = plan::DecodeLayout;
 
 //: FIXED by the family spec's one role of sixteen warps (docs/specs/kernels/decode/blackwell.md#roles).
 inline constexpr int kWarps = 16, kLanes = 32, kThreads = kWarps * kLanes;
+
+//: A lane handles eight channels. The smallest power-of-two group that fits the page
+//: keeps the warp's pieces aligned even when only twelve lanes hold channels.
+template <int Channels>
+struct Piece {
+  static constexpr int kBits = Channels == plan::kDecodeWidths[0]   ? 3
+                               : Channels == plan::kDecodeWidths[1] ? 2
+                                                                    : 1;
+  static constexpr unsigned kGroup = kLanes >> kBits;
+};
+
 //: FIXED by the tile-major routing contract: a chunk is 16 digits of one token's row, and a plane's next chunk a line on.
 inline constexpr int kChunkBits = 4, kChunkBytes = 1 << kChunkBits, kLineBytes = 1024;
 //: The warp that turns counts into shares, clear of the warps short tables take from either end.

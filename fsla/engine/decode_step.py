@@ -117,7 +117,7 @@ def validate_context(routes, values, state, decay) -> None:
 def decode_step(routes, values, state, *, decay=None):
     """Advance the state in place and return the token output and the same state.
 
-    Values are raw bf16 ``[B, 1, H_w, d_v]`` with ``d_v`` a multiple of 8 through 64. The state must
+    Values are raw bf16 ``[B, 1, H_w, d_v]`` with ``d_v`` a multiple of 8 through 128. The state must
     match the routing, batch, write heads and value width. A decay is refused by name.
     """
     return run_step(routes, values, state, decay=decay, dependent=False)

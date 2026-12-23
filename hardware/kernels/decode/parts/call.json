@@ -3,8 +3,8 @@
   "doc": "Decode takes whole eight-channel value pieces. Each listed width is one alternative. The layer rounds its logical width up before the producer writes values. The depth and level widths come from the depth part.",
   "facts": {
     "d_v": {
-      "value": [8, 16, 24, 32, 40, 48, 56, 64],
-      "declared_by": "docs/specs/interface/two-contracts.md#unaligned-edge specifies multiples of eight through 64 for decode"
+      "value": [8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128],
+      "declared_by": "docs/specs/interface/two-contracts.md#unaligned-edge specifies multiples of eight through 128 for decode"
     },
     "batch_heads": {
       "value": {

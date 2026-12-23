@@ -212,7 +212,7 @@ def test_a_descriptor_composes_exactly_one_device_part(tree):
 def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads(tree):
     lines = registry.contexts_text("decode", registry.contexts("decode", tree)).splitlines()
     assert lines.pop(0) == "# contract: full" and lines.pop(0) == "# kernel: decode"
-    assert len(lines) == 4 * 8 * 5
+    assert len(lines) == 4 * 16 * 5
     cells = lines[0].split("\t")
     assert cells[0] == "hopper_decode_d1 d_v=8 read_terms=1"
     assert (
@@ -244,8 +244,8 @@ def test_the_facts_header_names_each_kernels_call_facts_in_its_schemas_order():
 def test_the_contract_header_holds_each_context_and_the_kernels_definition(tree):
     text = registry.contract_header("decode", registry.contexts("decode", tree), registry.owed("decode", tree),
                                     registry.facts("decode", tree))
-    assert text.count("out.push_back({\"hopper_decode_d") == 4 * 8 * 5
-    for width in range(8, 65, 8):
+    assert text.count("out.push_back({\"hopper_decode_d") == 4 * 16 * 5
+    for width in range(8, 129, 8):
         assert text.count(f'f.assign("d_v", Interval{{{width}, {width}}});') == 4 * 5
     assert "f.assign(\"sm_count\", Interval{114, 132});" in text
     assert "f.assign(\"tensor\", EnumSet{7});" in text

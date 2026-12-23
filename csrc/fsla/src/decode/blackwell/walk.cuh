@@ -30,7 +30,7 @@ struct Walk {
     float factor;
   };
 
-  //: Lane s holds set s for this warp. Each length is at most 2^30 even when the starts wrap.
+  //: Lane s holds set s for this warp. Each length is at most 2^31 even when the starts wrap.
   //: Containment removes work only after taking the warp's position in the original deal.
   __device__ __forceinline__ static Deal deal(const Arguments& args, ops::SmemAddr table,
                                               unsigned lane, unsigned warp) {
@@ -85,14 +85,21 @@ struct Walk {
     const unsigned rank = begin + min(piece, count - 1u);
     //: Each byte counts ends at or before that piece. A set contributes one
     //: to every byte from its end on. At most 32 terms can reach a byte.
-    static_assert(kGroup == 4 || kGroup == 8);
     constexpr unsigned kOnes = 0x01010101u;
     const unsigned end = max(mine.end, begin) - begin;
     const unsigned suffix = kOnes << (8u * (end & 3u));
-    const unsigned lo = ops::lane_sum(end < 4u ? suffix : 0u);
-    unsigned hi = 0;
-    if constexpr (kGroup == 8) hi = ops::lane_sum(end < 4u ? kOnes : end < 8u ? suffix : 0u);
-    const int set = static_cast<int>(ops::prmt(lo, hi, rank - begin) & 255u);
+    const auto counts_at = [&](unsigned first) {
+      return ops::lane_sum(end < first ? kOnes : end < first + 4u ? suffix : 0u);
+    };
+    const unsigned offset = rank - begin;
+    unsigned lo = counts_at(0), hi = 0;
+    if constexpr (kGroup >= 8) hi = counts_at(4);
+    if constexpr (kGroup == 16) {
+      const unsigned third = counts_at(8), fourth = counts_at(12);
+      lo = offset < 8 ? lo : third;
+      hi = offset < 8 ? hi : fourth;
+    }
+    const int set = static_cast<int>(ops::prmt(lo, hi, kGroup == 16 ? offset & 7u : offset) & 255u);
 
     const unsigned counts = ops::lane_broadcast(mine.counts, set);
     const unsigned at =
@@ -207,9 +214,10 @@ struct Walk {
     const unsigned sets = ops::lane_broadcast(leaf.sets, from);
     const Record r{leaf.bases, from, lane % kGroup * 8u};
     ops::stage_run_if<8>(slot + kHi + kLo + 8u * lane, r.tail(), sets != 0 && r.channel == 0);
-    ops::stage_tile_if(slot + 16u * lane, r.hi(), sets != 0);
+    ops::stage_tile_if(slot + 16u * lane, r.hi(), sets != 0 && r.channel < Channels);
     if (ops::lane_any((sets & 1u) != 0))
-      ops::stage_run_if<8>(slot + kHi + 8u * lane, r.lo(), (sets & 1u) != 0);
+      ops::stage_run_if<8>(slot + kHi + 8u * lane, r.lo(),
+                           (sets & 1u) != 0 && r.channel < Channels);
   }
 
   __device__ __forceinline__ static void store(Record r, bool live, float mass,
@@ -220,7 +228,9 @@ struct Walk {
     top = fmaxf(top, ops::lane_xor(top, 2));
     const int exponent = state_page::group_exponent(top);
     unsigned packed = static_cast<unsigned>(exponent) & 255u;
-    if constexpr (Channels == plan::kDecodeWidths[1]) packed |= ops::lane_xor(packed, 4) << 8;
+    //: One exponent byte per four lanes. The 96-channel group's fourth byte stays zero.
+    if constexpr (kGroup >= 8) packed |= ops::lane_xor(packed, 4) << 8;
+    if constexpr (kGroup == 16) packed |= ops::lane_xor(packed, 8) << 16;
     int m[8];
     static_for<8>([&](auto i) {
       constexpr int k = decltype(i)::value;
@@ -278,7 +288,7 @@ struct Walk {
       constexpr int k = decltype(i)::value;
       sums.value[k] = fmaf(read, v[k], sums.value[k]);
     });
-    if (deposit) store(Record{leaf.bases, from, channel}, write, mass, v);
+    if (deposit) store(Record{leaf.bases, from, channel}, write && channel < Channels, mass, v);
   }
 
   __device__ __forceinline__ static Sums run(const Arguments& args, ops::SmemAddr table,

@@ -19,7 +19,7 @@ fails if it drifts): change the contract, not the table.
 
 | Compute capability | GPUs | d_v | levels | batch_heads | read_terms | width_bits_1 | width_bits_2 | width_bits_3 | width_bits_4 | stored_level_1 | stored_level_2 | stored_level_3 | stored_level_4 | stamp | Toolchain | Assembler | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `sm_100a` | B200 | 8, 16, 24, 32, 40, 48, 56, 64 | 1, 2, 3, 4 | 1..536870911 | 1, 2, 4, 8, 16 | 4..8 | 0, 4..8 | 0, 4..8 | 0, 4..8 | 1, 1..2, 1..3, 1..4 | 0, 1..2, 1..3, 1..4 | 0, 1..3, 1..4 | 0, 1..4 | 0 | `cu13` | ptxas 13.5.37 | built |
+| `sm_100a` | B200 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | 1, 2, 3, 4 | 1..536870911 | 1, 2, 4, 8, 16 | 4..8 | 0, 4..8 | 0, 4..8 | 0, 4..8 | 1, 1..2, 1..3, 1..4 | 0, 1..2, 1..3, 1..4 | 0, 1..3, 1..4 | 0, 1..4 | 0 | `cu13` | ptxas 13.5.37 | built |
 
 **`produce`**
 

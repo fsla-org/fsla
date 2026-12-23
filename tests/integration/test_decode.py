@@ -20,13 +20,14 @@ from tests.integration.stream_discipline import (
 
 
 @pytest.mark.cuda
+@pytest.mark.parametrize("width", [45, 65, 96, 97, 128])
 @torch.no_grad()
-def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step():
+def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
     """The layer chains producer and decode. The reference orders them on the stream and projects the logical channels."""
     torch.manual_seed(7430)
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
-    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=45).cuda().eval()
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
     prefix = torch.randn(1, 256, 256, device="cuda", dtype=torch.bfloat16)
     state = layer.new_state(1, prefix.device)
     routes, values, masks, density = layer._produce(prefix)

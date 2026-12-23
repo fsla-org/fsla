@@ -30,7 +30,8 @@ inline constexpr int kTurns = 2;
 constexpr std::int64_t most_tables(int depth) {
   int bits[Layout::kMaxLevels]{};
   for (int at = 0; at < depth; ++at) bits[at] = Layout::kMostBits;
-  return Tables::of(Placement::of(bits, depth), 1 + Layout::kMostTerms, plan::kDecodeWidths[1])
+  return Tables::of(Placement::of(bits, depth), 1 + Layout::kMostTerms,
+                    plan::kDecodeWidths[plan::kDecodeWidthCount - 1])
       .bytes;
 }
 
@@ -38,7 +39,8 @@ template <int kCc, int Channels, int Depth, int Stamp>
 __global__ __launch_bounds__(kThreads, 1) void decode_kernel(
     const __grid_constant__ Arguments args) {
   static_assert(Depth >= 1 && Depth <= Layout::kMaxLevels);
-  static_assert(Channels == plan::kDecodeWidths[0] || Channels == plan::kDecodeWidths[1]);
+  static_assert(Channels % plan::kDecodeWidths[0] == 0 && Channels >= plan::kDecodeWidths[0]
+                && Channels <= plan::kDecodeWidths[plan::kDecodeWidthCount - 1]);
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   using W = Walk<Channels, Depth, Stamp>;
   static_assert(kTurns * most_tables(Depth) + W::kSums + kWarps * W::kRing
