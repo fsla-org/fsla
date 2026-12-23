@@ -40,7 +40,9 @@ then the enabled gains in write and read-term order. Its shape is `[H_w, columns
 `gain_bias`. A gain is `softplus(logit + bias)` per token and head. The optional `gain_bias_init`
 sets a common positive starting value at zero logits. Without it the initial bias is zero.
 The projection reads a cast copy of `route_W` when no gradient flows, remade when the parameter's
-version, storage, device or dtype moves (`fsla/_inference_copy.py`).
+version, storage, device or dtype moves (`fsla/_inference_copy.py`). A cached projection weight is
+published with an event after its cast and any padding. Another stream waits for that event and
+records its use of the storage. A copy created during graph capture stays private to the graph.
 
 PRODUCTION LIVES IN THE FRAMEWORK: a new kind of production is added as its activation's registry row, its solve in the
 producer, its reference and its oracle; there is no duck-typed producer and the layer takes no callable feature map. A level

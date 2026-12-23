@@ -30,11 +30,10 @@ def _run(spec, fill: float):
     return num, den
 
 
-#: one tile pair; then whole windows, each stage of every ring used again: four terms in one group, and a group a term;
-#: then slices through the swap slots (a cell, and the tokens it is run at where they are not its own)
 ONE_TILE = "carry-alt-k4-16x16-T64-s45259"
+#: One tile pair, whole windows with four terms in one group or a group per term, then swaps across both drain passes.
 CELLS = ((ONE_TILE, 0), ("carry-alt-k2-16x16x16x16-T65536-q4-s30517", 4096),
-         ("carry-alt-k4-256x256-T1024-q4-s63104", 4096), (SWAPPED, 1024))
+         ("carry-alt-k4-256x256-T1024-q4-s63104", 4096), SWAPPED)
 
 
 @pytest.mark.parametrize(("cell", "tokens"), CELLS)
@@ -68,3 +67,25 @@ def test_only_the_play_pass_adds_to_the_planes():
     intra_ops.intra(routes, values, actual_num, actual_den, stamped)
     assert torch.equal(actual_num, num)
     assert torch.equal(actual_den, den)
+
+
+def test_writes_cannot_overlap_inputs_or_each_other():
+    """Even aligned, contiguous views with different base pointers can overlap."""
+    from fsla.ops import intra as intra_ops
+    from fsla.ops.carry import output_planes, scale_products
+    from measure.cells import realize
+    from measure.subjects import bundle_of
+    from tests.descriptors import call_descriptor
+
+    spec = shaped(ONE_TILE, 0)
+    routes, values, _masks, _density = bundle_of(spec, realize(spec))
+    descriptor = call_descriptor(routes, values, serving="intra")
+    num, den = output_planes(routes, values)
+    products = scale_products(routes)
+    with pytest.raises(RuntimeError, match="intra den overlaps intra writer factor"):
+        intra_ops.intra(routes, values, num, products[0], descriptor, products=products)
+    with pytest.raises(RuntimeError, match="intra num overlaps intra den"):
+        intra_ops.intra(routes, values, num, num.flatten()[-den.numel():].view_as(den), descriptor)
+    with pytest.raises(RuntimeError, match="intra den overlaps intra values"):
+        intra_ops.intra(routes, values, num, values.view(torch.float32).flatten()[-den.numel():].view_as(den),
+                        descriptor)

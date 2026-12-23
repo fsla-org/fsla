@@ -53,7 +53,7 @@ struct Walk {
       factor *= ops::load_shared_f32_if(table + args.at.scales + 16u * lane + 4u * kLevel,
                                         lane < args.sets);
     });
-    return {end, bias, last, rec.w, factor * args.unit};
+    return {end, bias, last, rec.w, factor};
   }
 
   //: Form the three bases once in the lane that enumerates the leaf. They stay
@@ -158,14 +158,18 @@ struct Walk {
 #pragma unroll 1
     while (ops::lane_any(bits != 0)) {
       const int set = ops::lowest_set_raw(bits ? bits : 1u);
-      float product = ops::lane_broadcast(factor, set);
+      const float scale = ops::lane_broadcast(factor, set);
+      //: Four bytes multiply exactly in u32. Normalize before applying the scale
+      //: so the digit unit alone cannot underflow a representable coefficient.
+      static_assert(Layout::kMaxLevels * sizeof(std::uint8_t) <= sizeof(unsigned));
+      unsigned digits = 1;
       static_for<Depth>([&](auto i) {
         constexpr int k = decltype(i)::value;
         const unsigned index =
             args.sets * args.place.digit_base[k] + (static_cast<unsigned>(set) << args.bits[k]);
-        product *=
-            static_cast<float>(ops::load_shared_u8(table + args.at.rows + index + leaf.digit[k]));
+        digits *= ops::load_shared_u8(table + args.at.rows + index + leaf.digit[k]);
       });
+      const float product = (static_cast<float>(digits) * args.unit) * scale;
       if (bits & 1u) out.write = product;
       if (set != 0) out.read += product;
       bits &= bits - 1u;

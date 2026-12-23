@@ -21,6 +21,14 @@ applies-to:
 | the joint read | each term's scale product times its numerator and mass | fp32 across the G terms of a write head |
 | the output | one quotient per write head with eps added once to the joint mass, written in bf16 | fp32 through the division |
 
+<a id="scale-range"></a>**Scale range.** Prefill folds the u8 normalization into the writer factor once per token
+and head to avoid repeating it for every token pair. Scale products and normalization use fp32. Even with finite
+inputs and a representable final weight, intermediate products can overflow or underflow on the first token.
+
+For example, take four levels with matching one-hot rows, each with read scale 2³⁰ and write scale 2⁻³⁰.
+The exact pair weight is one. Both scale products, 2¹²⁰ and 2⁻¹²⁰, fit in fp32, but the writer factor
+2⁻¹²⁰ × 255⁻⁴ rounds to zero before the kernel applies the digits. Extreme scales can produce zeros or NaNs.
+
 A u8 byte is exact in bf16. The [joint readout rule](../kernels/intra.md#tolerances) charges the weighted sum
 on both planes before division and one final narrowing. THE OUTPUT LINE IS FP32: a CTA's partials and its adds across CTAs are fp32, with no
 per-channel bound, no state-carried maximum and no line choice on the device; an f16 line is taken only if a measurement

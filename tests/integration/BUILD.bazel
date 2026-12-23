@@ -180,6 +180,7 @@ dir_device_test(
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
         "//fsla/ops:decode",
+        "//tests/integration:stream_discipline.py",
     ],
     timeout = "short",
 )

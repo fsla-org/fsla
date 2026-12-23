@@ -76,9 +76,13 @@ void trace_bind_op(Tensor& rows) {
                   fsla::shape(rows.sizes()));
   STD_TORCH_CHECK(fsla::stamp_rows::bound().pass == fsla::stamp_rows::Pass::kLive,
                   "cannot replace stamp rows during a held call");
+  //: Warpline writes both words of each entry in one st.v2.u32, even for a sliced tensor.
+  auto* data = rows.mutable_data_ptr();
+  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(data) % sizeof(warpline::Entry) == 0,
+                  "stamp entries require an 8-byte aligned base");
   const auto device = rows.get_device_index();
   const auto stream = fsla::current_stream(device);
-  auto* entries = reinterpret_cast<warpline::Entry*>(rows.mutable_data_ptr());
+  auto* entries = static_cast<warpline::Entry*>(data);
   const auto capacity = rows.size(0);
   trace_reset_op();
   recording().emplace(rows);

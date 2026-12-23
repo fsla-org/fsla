@@ -65,6 +65,74 @@ def _launch(routes, values, state):
     return engine.build_launch(descriptor, routes, values, plane, held), held
 
 
+def test_raw_decode_rejects_overlapping_views_before_writing():
+    from fsla.ops._ext import extension
+    from fsla.ops.constants import READOUT_EPS
+    from fsla.ops.state_format import bytes_equal
+
+    launch, held = _launch(*_step("decode-dense-16x16-carried-h2-s7203"))
+    inputs = launch.operands
+    entry = inputs.state_plane.clone()
+    arena = torch.zeros_like(held.joint)
+    counter = arena.view(torch.int32).flatten()[4:4 + held.arrivals.numel()]
+    out = torch.empty_like(inputs.v)
+
+    def run(output, joint, arrivals):
+        extension().decode(output, inputs.state_plane, joint, arrivals, list(inputs.read), list(inputs.write),
+                           list(inputs.read_scale), list(inputs.write_scale), inputs.v, READOUT_EPS, 7,
+                           list(launch.descriptor.words), False)
+
+    with pytest.raises(RuntimeError, match="arrivals overlaps decode joint"):
+        run(out, arena, counter)
+    with pytest.raises(RuntimeError, match="output overlaps decode values"):
+        run(inputs.v, held.joint, held.arrivals)
+    with pytest.raises(RuntimeError, match="state overlaps decode output"):
+        run(inputs.state_plane.flatten().view(torch.bfloat16)[:out.numel()].view_as(out), held.joint, held.arrivals)
+    assert bytes_equal(inputs.state_plane, entry)
+    assert not torch.count_nonzero(arena)
+
+    # Adjacent buffers in a single allocation are disjoint.
+    storage = torch.zeros(held.joint.numel() + held.arrivals.numel(), device=out.device, dtype=torch.float32)
+    run(out, storage[:held.joint.numel()].view_as(held.joint), storage[held.joint.numel():].view(torch.int32))
+    assert not torch.count_nonzero(storage)
+
+
+def test_stamp_rows_require_an_aligned_pair():
+    from fsla.ops._ext import extension
+
+    ops = extension()
+    storage = torch.zeros(257, dtype=torch.int32, device="cuda")
+    try:
+        with pytest.raises(RuntimeError, match="8-byte aligned"):
+            ops.fsla_trace_bind(storage[1:].view(-1, 2))
+        ops.fsla_trace_bind(storage[:-1].view(-1, 2))
+    finally:
+        ops.fsla_trace_reset()
+
+
+@pytest.mark.parametrize("exponent", [0, -30, 30])
+def test_digit_scaling_preserves_small_coefficients(exponent):
+    """Four matching one-hot levels give unit joint mass even when one coefficient is tiny."""
+    import fsla
+    from fsla.ops.naive import naive_fsla
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+
+    topology = Topology.opaque((16,) * 4)
+    row = torch.zeros((1, 1, 1, 16), device="cuda")
+    row[..., 0] = 1
+    routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4)
+    values = torch.ones((1, 1, 1, 32), dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=32, device=values.device)
+    read, write = routes.dequantized()
+    expected, after = naive_fsla(values.double(), tuple(r.double() for r in read), tuple(w.double() for w in write),
+                                 topology, None, output_final_state=True)
+    y, _ = fsla.decode_step(routes, values, state)
+    actual = state.materialize()
+    torch.testing.assert_close(actual[..., -1], after[..., -1].float(), rtol=1e-6, atol=0)
+    torch.testing.assert_close(y, expected.bfloat16(), rtol=0, atol=0)
+
+
 def test_a_leaf_not_written_keeps_its_bytes():
     """The step stores only the leaves the write side touches: every other leaf's bytes are the entry's, exactly."""
     import fsla
