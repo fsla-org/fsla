@@ -89,6 +89,7 @@ _LAUNCHLESS = {
     "work",
     "fsla_trace_hold": "a held call's first pass: rows bound, none launched (common/stamp_rows.cuh); no device work",
     "fsla_trace_play": "a held call's second pass: each launch on its rows (common/stamp_rows.cuh); no device work",
+    "fsla_trace_reset": "drains and discards a recording (common/stamp_rows.cuh), launches no kernel",
     "fsla_trace_done": "checks a held call's second pass made every launch (common/stamp_rows.cuh); no device work",
     "device_card": "admits the device's card (the closed-world checks, common/select.cu) and reads it; no device work",
 }

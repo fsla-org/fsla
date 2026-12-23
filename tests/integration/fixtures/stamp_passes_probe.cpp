@@ -6,6 +6,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "common/stamp_rows.cuh"
@@ -25,7 +26,7 @@ int main() {
         long long capacity = 0;
         in >> capacity;
         entries.assign(static_cast<std::size_t>(capacity), warpline::Entry{});
-        rows::bind_rows(entries.data(), capacity);
+        rows::bind_rows(entries.data(), capacity, nullptr, -1);
         std::printf("bound\n");
       } else if (op == "hold") {
         std::printf("hold %d\n", rows::hold() ? 1 : 0);
@@ -35,15 +36,24 @@ int main() {
       } else if (op == "done") {
         rows::done();
         std::printf("done\n");
+      } else if (op == "reset") {
+        rows::reset();
+        std::printf("reset\n");
+      } else if (op == "thread") {
+        std::thread([] {
+          const auto site = rows::launch_site<0>("intra_kernel", 1, 1, 0, nullptr);
+          std::printf("thread %d %d\n", site.launch, rows::bound().entries == nullptr);
+        }).join();
       } else if (op == "site") {
         //: `site KERNEL BLOCKS WARPS CAP UNIT`: whether the site copies its rows' base onto its stream, launches, and its first row
         std::string kernel;
         long long blocks = 0, warps = 0;
         unsigned cap = 0, unit = 0;
         in >> kernel >> blocks >> warps >> cap >> unit;
-        const rows::Site site = rows::reach(kernel.c_str(), blocks, warps, cap, &units[unit % 16]);
+        const auto launch = cap ? rows::launch_site<1> : rows::launch_site<0>;
+        const rows::Site site = launch(kernel.c_str(), blocks, warps, cap, &units[unit % 16]);
         std::printf("site %d %d %lld\n", site.copy ? 1 : 0, site.launch ? 1 : 0,
-                    static_cast<long long>(site.base - entries.data()));
+                    site.base ? static_cast<long long>(site.base - entries.data()) : -1LL);
       } else {
         std::printf("refused unknown op %s\n", op.c_str());
       }

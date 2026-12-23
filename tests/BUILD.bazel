@@ -239,6 +239,7 @@ cc_binary(
     name = "stamp_passes_probe",
     srcs = ["//tests/integration/fixtures:stamp_passes_probe.cpp"],
     copts = ["-std=c++20"],
+    linkopts = ["-pthread"],
     deps = [
         "//bazel:cuda_headers",
         "//csrc/fsla:headers",
