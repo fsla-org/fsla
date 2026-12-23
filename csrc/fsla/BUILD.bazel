@@ -11,6 +11,7 @@ load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
 load("//csrc/fsla/src/produce/blackwell:arms.bzl", "PRODUCE_KERNEL", "PRODUCE_KEY")
+load("//csrc/fsla/src/readout/blackwell:arms.bzl", "READOUT_KERNEL", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
 
@@ -198,8 +199,18 @@ kernel_arms(
 
 kernel_arms(
     name = "readout",
+    arms_file = ":readout_arm_plan",
     built_archs = BUILT_ARCHS,
-    impls = [],
+    impls = ["blackwell"],
+    includer = "readout/readout.cu and the readout arm units",
+    kernel = READOUT_KERNEL,
+    key = READOUT_KEY,
+    unit = json.encode({
+        "arm_header": "readout/blackwell/readout_arm.cuh",
+        "define": "FSLA_READOUT_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
 )
 
 kernel_arms(

@@ -43,8 +43,8 @@ def binary(monkeypatch):
 def test_a_cells_arms_are_the_subjects_it_takes(binary):
     names = set(provider.arms(by_name("carry-alt-k4-256x256-T1024-s26361")))
     assert all(name in SUBJECTS for name in names)
-    #: the op's prefill, the carry's planning launch and the intra are offered on every carry cell the intra reads
-    assert {"prefill", "carry_plan", "intra"} <= names
+    #: the prefill and its individual launches are offered on every carry cell the intra reads
+    assert {"prefill", "carry_plan", "intra", "readout"} <= names
 
 
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):

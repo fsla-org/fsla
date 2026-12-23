@@ -58,8 +58,8 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   `fsla.ops._ext.call_passes(descriptor, launch)`. An ordinary call runs once without trace operators. The outermost
   traced call owns two passes on its host thread. Nested calls participate in the current pass. During
   `fsla_trace_hold` only stamped arms bind rows and **no arm launches**. During `fsla_trace_play` every arm launches
-  once in order, with no row copies between launches. For example, a stamped carry, an unstamped intra and a stamped
-  readout issue two copies followed by three launches. Intra consumes no position in the stamped list. Replay checks
+  once in order, with no row copies between launches. In prefill the planning launch and carry bind their rows
+  before all four launches. Intra and readout consume no positions in the stamped list. Replay checks
   each stamped unit, kernel, grid size, warp count and capacity. A repeated stamped unit would overwrite its own base
   and is refused. `fsla_trace_done` checks the count before returning the play result. An exception in either pass
   calls `fsla_trace_reset` to discard the incomplete recording and restore live execution before propagating the error;
@@ -72,7 +72,7 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   `fsla_trace_launches()` (one `kernel first blocks warps cap` line each, `first` in entries) and writes a launch's record with
   `fsla_trace_write(host_entries, launch, name, plain, recorded)`. The entries a call needs are the sum over its launches of
   `blocks * warps * (kHead + cap)` (`measure/provider.py`'s `_stamped`, a stamped entry's `ready`). A stamped entry's build binds scratch rows first (`measure/provider.py`'s `_bind_scratch`): a subject's build calls its launch once, and a stamped arm refuses a launch with no rows bound. <a id="across-launches"></a>A call of several launches (the prefill's
-  planning launch, carry and intra) is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
+  stamped planning launch and carry) is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
   first launch's begin, and each launch's time under the one before it -- what a launch's own record cannot say, its nanosecond axis
   starting at its earliest tie. A kernel's regions are named for the record by the `declare` hook of
   `stamp_rows::write_record` (warpline's `rec.name`, `barrier`, `operation`): a kernel that stamps its edges alone declares none.
