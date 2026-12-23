@@ -32,14 +32,24 @@ constexpr int kRowTokens = 64, kDigits = 16, kDigitMost = 255, kRowPad = 4;
 //: What a 32-bit index reaches, and the CTAs whose products with one another it holds.
 constexpr I64 kAddressed = I64{1} << 32, kMostCtas = I64{1} << 16;
 
-void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+struct Operand {
+  std::uintptr_t begin, end;
+  const char* name;
+
+  void disjoint(const Operand& other) const {
+    STD_TORCH_CHECK(end <= other.begin || other.end <= begin, name, " overlaps ", other.name);
+  }
+};
+
+Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
   check_operand(tensor, dtype, device, name);
   const auto dims = tensor.sizes();
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
-  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignof(uint4) == 0,
-                  name, " requires a 16-byte aligned base");
+  const auto begin = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
+  STD_TORCH_CHECK(begin % alignof(uint4) == 0, name, " requires a 16-byte aligned base");
+  return {begin, begin + tensor.numel() * tensor.element_size(), name};
 }
 
 //: Each warp's share of a token's rows: a level's write, then its read terms, as many of them a warp as its lanes have chunks for.
@@ -129,12 +139,20 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
   const I64 batch = dims[0], heads = dims[2], planes = heads * call.read_terms;
   const state_page::Geometry page{static_cast<unsigned>(call.arm.channels)};
   const I64 atoms = I64{1} << (call.total_bits - plan::DecodeLayout::kAtomBits);
-  operand(values, device, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode values");
-  operand(out, device, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode output");
-  operand(state, device, Dtype::Byte, {call.heads, atoms, page.atom()}, "decode state");
-  operand(joint, device, Dtype::Float, {call.heads, call.arm.channels + kRowPad},
-          "decode joint row");
-  operand(arrivals, device, Dtype::Int, {call.heads}, "decode arrivals");
+  //: Read-only inputs can share storage. Each writable view needs its own byte range.
+  const std::array outputs{
+      operand(out, device, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode output"),
+      operand(state, device, Dtype::Byte, {call.heads, atoms, page.atom()}, "decode state"),
+      operand(joint, device, Dtype::Float, {call.heads, call.arm.channels + kRowPad},
+              "decode joint row"),
+      operand(arrivals, device, Dtype::Int, {call.heads}, "decode arrivals")};
+  for (std::size_t i = 0; i < outputs.size(); ++i)
+    for (std::size_t j = 0; j < i; ++j) outputs[i].disjoint(outputs[j]);
+  const auto input = [&](const Tensor& t, Dtype type, Shape shape, const char* name) {
+    const auto range = operand(t, device, type, shape, name);
+    for (const auto& output : outputs) output.disjoint(range);
+  };
+  input(values, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode values");
 
   blackwell::Arguments args{};
   args.place = blackwell::Placement::of(call.bits, static_cast<int>(depth));
@@ -143,12 +161,11 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
   for (std::size_t at = 0; at < depth; ++at) {
     const int level = call.level[at];
     const I64 blocks = (I64{1} << call.bits[at]) / kDigits;
-    operand(write[level], device, Dtype::Byte, {batch, heads, 1, blocks, kRowTokens, kDigits},
-            "decode write");
-    operand(read[level], device, Dtype::Byte, {batch, planes, 1, blocks, kRowTokens, kDigits},
-            "decode read");
-    operand(write_scale[level], device, Dtype::Float, {batch, heads, 1}, "decode write scale");
-    operand(read_scale[level], device, Dtype::Float, {batch, planes, 1}, "decode read scale");
+    input(write[level], Dtype::Byte, {batch, heads, 1, blocks, kRowTokens, kDigits},
+          "decode write");
+    input(read[level], Dtype::Byte, {batch, planes, 1, blocks, kRowTokens, kDigits}, "decode read");
+    input(write_scale[level], Dtype::Float, {batch, heads, 1}, "decode write scale");
+    input(read_scale[level], Dtype::Float, {batch, planes, 1}, "decode read scale");
     STD_TORCH_CHECK(batch * planes * blocks <= kAddressed,
                     "decode addresses a level's rows with 32 bits: ", batch * planes * blocks,
                     " lines pass them");

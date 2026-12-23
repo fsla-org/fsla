@@ -101,6 +101,13 @@ def step(  #: reserved: ``ctas`` is a gate's forced CTA count (None: the launch'
     """THE STEP, in ONE launch, in place on ``launch.operands.state_plane``: ``y`` bf16 ``[B, 1, H_w, d_v]`` over the write
     heads (docs/specs/kernels/decode.md)."""
     operands, scratch = launch.operands, launch.workspace.scratch
+    # The caller orders consecutive steps. A continuation can be dropped as soon
+    # as this step is enqueued, even if its buffers were allocated on another stream.
+    if operands.state_plane.is_cuda:
+        stream = torch.cuda.current_stream(operands.state_plane.device)
+        operands.state_plane.record_stream(stream)
+        scratch.joint.record_stream(stream)
+        scratch.arrivals.record_stream(stream)
     y = torch.empty_like(operands.v)
     run = partial(extension().decode, y, operands.state_plane, scratch.joint, scratch.arrivals, list(operands.read),
                   list(operands.write), list(operands.read_scale), list(operands.write_scale), operands.v, eps, ctas or 0,

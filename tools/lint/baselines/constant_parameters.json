@@ -3,12 +3,6 @@
  "findings": [
   {
    "path": "fsla/layer.py",
-   "message": "forward(..., attention_mask=) is only ever None -- across every call in this tree, nothing moves it",
-   "line_sha256": "7f344b4b34f30beb",
-   "count": 1
-  },
-  {
-   "path": "fsla/layer.py",
    "message": "forward(..., continuation=) is only ever None -- across every call in this tree, nothing moves it",
    "line_sha256": "7f344b4b34f30beb",
    "count": 1

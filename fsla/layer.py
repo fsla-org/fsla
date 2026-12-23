@@ -282,9 +282,7 @@ class FSLA(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        attention_mask: torch.Tensor | None = None,
         continuation: LayerContinuation | None = None,
-        **kwargs,
     ) -> tuple[torch.Tensor, LayerContinuation]:
         """``(y, LayerContinuation)`` -- ALWAYS the container. CONTINUATION IS LAYERED.
 
@@ -293,19 +291,6 @@ class FSLA(nn.Module):
         :class:`~fsla.FSLAState` or the retired ``(state, conv_rings)`` tuple is
         refused by name (docs/specs/interface/continuation.md).
         """
-        if attention_mask is not None and attention_mask.dim() != 2:
-            raise ValueError(
-                "attention_mask must be a [batch, seq_len] 0-1 padding matrix; "
-                "[batch, seq_len, seq_len] masks are not supported.")
-        for key in kwargs:
-            # READ WHAT YOU SUPPORT, RAISE ON THE REST. A swallowed keyword is a knob
-            # that silently does nothing, which is how a caller comes to believe a model
-            # was configured a way it never was.
-            raise TypeError(
-                f"FSLA.forward got an unsupported keyword {key!r}. Variable-length packing "
-                "(`cu_seqlens`) and attention-probability outputs are not implemented; FSLA "
-                "has no attention matrix to return.")
-
         state = _unpack_continuation(continuation)
         x = hidden_states
         B, L, _ = x.shape

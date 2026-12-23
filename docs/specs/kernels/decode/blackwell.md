@@ -42,6 +42,9 @@ A leaf has one write coefficient and one read coefficient, both FP32. The write'
 digits' unit `255^-D` and the leaf's bytes. The read's is the [recurrence's](../../semantics/recurrence.md) `R`: each term's
 [factor](../../interface/operands.md#term-factor) times its unit and its bytes, summed over the terms that hold the leaf. The
 state is read once with that sum, so a head has one numerator and one mass whatever `G` is.
+For each product the warp multiplies up to four digit bytes exactly in an unsigned 32-bit word.
+It converts that product to FP32 and applies the digit unit before multiplying by the scale product.
+This keeps the unit from rounding a small scale product to zero before the digits restore its magnitude.
 
 ### Roles
 

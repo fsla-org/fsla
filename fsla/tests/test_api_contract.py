@@ -480,6 +480,9 @@ def test_the_calls_carry_only_their_inputs_and_no_plan_object_exists():
     step = inspect.signature(fsla.decode_step).parameters
     assert list(step) == ["routes", "values", "state", "decay"]
     assert step["decay"].kind is inspect.Parameter.KEYWORD_ONLY and step["decay"].default is None
+    forward = inspect.signature(fsla.FSLA.forward).parameters
+    assert list(forward) == ["self", "hidden_states", "continuation"]
+    assert forward["continuation"].default is None
     for gone in (
         "Descriptor",
         "descriptor",
@@ -523,6 +526,8 @@ def test_an_unsupported_forward_keyword_raises_rather_than_being_swallowed():
     """PLANTED VIOLATION: the HF-compat keyword the layer used to accept and ignore."""
     layer = _routes().double().eval()
     x = torch.randn(2, 6, 32, dtype=torch.float64)
+    with pytest.raises(TypeError, match="attention_mask"):
+        layer(x, attention_mask=torch.ones(2, 6))
     with pytest.raises(TypeError, match="output_attentions"):
         layer(x, output_attentions=True)
     with pytest.raises(TypeError, match="cu_seqlens"):

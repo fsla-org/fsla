@@ -25,6 +25,11 @@ A written leaf also needs its lo line ([`format.md`](../state/format.md#value-la
 in place. The Blackwell implementation reads each eight-byte tail independently because a different CTA can
 write the other tail of the pair.
 
+The output, state, joint rows and arrival counts each occupy a separate byte range, disjoint from
+all input rows, scales and values. Read-only inputs may alias. A caller handing a sequence to another
+stream orders its steps. The step records use of the state plane and both scratch buffers on the
+consuming stream so they survive a release of the sequence while the step is in flight.
+
 ### <a id="its-cells"></a>Its cells
 
 The step is measured and priced on DECODE CELLS, a cell kind of their own in fsla-devtools' registry (`decode.json`):
