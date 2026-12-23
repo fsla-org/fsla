@@ -34,7 +34,7 @@ __all__ = ["MAX_VALUE_WIDTH", "DecodeScratch", "arms", "fold_levels", "guard_no_
 
 
 #: The widest stored value row served by the decode arms.
-MAX_VALUE_WIDTH = 64
+MAX_VALUE_WIDTH = 128
 
 
 #: a joint row's columns past its channels: the mass, then the pad that keeps a row whole in the kernel's four-wide adds

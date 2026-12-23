@@ -28,7 +28,7 @@ def binary(monkeypatch):
     """A binary carrying every decode arm (the intra reads its widths by rule)."""
     import fsla.ops.decode as decode
 
-    tables = SimpleNamespace(decode=[(channels, depth, level) for channels in (32, 64)
+    tables = SimpleNamespace(decode=[(channels, depth, level) for channels in (32, 64, 96, 128)
                                      for depth in (1, 2, 3, 4) for level in ((0, 1) if depth in (2, 4) else (0,))])
     declared_decode = tuple(tables.decode)
     monkeypatch.setattr(decode, "arms", lambda: tuple(tables.decode))
@@ -295,17 +295,19 @@ def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch
 
 
 @pytest.mark.cuda
-def test_decode_stamp_rows(monkeypatch, tmp_path):
+@pytest.mark.parametrize("width", [32, 64, 96, 128])
+def test_decode_stamp_rows(monkeypatch, tmp_path, width):
     """Each rep gets one launch record with both joins per warp on a single-visit decode cell."""
     import json
     from collections import defaultdict
+    from dataclasses import replace
 
     from fsla_devtools.timing.reps import run_reps
 
     monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     monkeypatch.setenv("WARPLINE_RECORD_DIR", str(tmp_path))
-    cell = by_name("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433")
+    cell = replace(by_name("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433"), dv=width)
     timed = provider.timed(cell, {"arm": "decode_step", "stamp_level": 1})
     run_reps(timed, reps=2, warmup=1, out=str(tmp_path))
     records = sorted(tmp_path.glob("*.record.json"))

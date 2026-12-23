@@ -61,7 +61,7 @@ def _start(record):
     return record[0] + (record[1] << 32)
 
 
-@pytest.mark.parametrize("piece", [4, 8])
+@pytest.mark.parametrize("piece", [2, 4, 8])
 def test_dense_and_empty_sets_are_distinct_at_full_width(piece):
     full = [256] * 4
     rows = list(_records([full] * 17, piece, 0, 1, 1))
@@ -118,13 +118,13 @@ def test_across_visits_every_touched_leaf_has_one_owner(seed):
         for cta in range(head * ctas // heads, ((head + 1) * ctas - 1) // heads + 1):
             left = max(0, cta * heads - head * ctas)
             right = min(ctas, (cta + 1) * heads - head * ctas)
-            for owner, leaf in _owned(rows, 4 if seed % 2 else 8, left, right, ctas):
+            for owner, leaf in _owned(rows, (2, 4, 8)[seed % 3], left, right, ctas):
                 assert leaf not in got
                 got[leaf] = owner
         assert got == expected
 
 
-@pytest.mark.parametrize("piece", [4, 8])
+@pytest.mark.parametrize("piece", [2, 4, 8])
 def test_warp_deal_keeps_skipped_positions_and_crosses_the_low_word(piece):
     """Compare Walk::deal's first and last ranks with the unbounded positions in a visit."""
     mask = (1 << 32) - 1
@@ -168,16 +168,18 @@ def test_live_radix_reciprocal_is_exact_at_digit_boundaries():
                 assert (q, index - q * n) == divmod(index, n)
 
 
-@pytest.mark.parametrize("channels", [32, 64])
+@pytest.mark.parametrize("channels", [32, 64, 96, 128])
 def test_round_trip_of_the_walk_slots(channels):
     """A warp reuses four slots, with two newer copy groups outstanding at each read."""
-    group = channels // 8
+    group = 16 if channels > 64 else channels // 8
     ring = {}
     for issue in range(15):
         if issue < 13:
             slot = issue % 4 * 1024
             for lane in range(32):
                 owner, part = divmod(lane, group)
+                if part * 8 >= channels:
+                    continue
                 for offset, width, plane in ((0, 16, "hi"), (512, 8, "lo"), (768, 8, "tail")):
                     for byte in range(width):
                         address = slot + offset + lane * width + byte
@@ -187,7 +189,7 @@ def test_round_trip_of_the_walk_slots(channels):
             continue
         take = issue - 2
         base = take % 4 * 1024
-        for leaf in range(256 // channels):
+        for leaf in range(32 // group):
             for channel in range(channels):
                 part, c = divmod(channel, 8)
                 lane = leaf * group + part

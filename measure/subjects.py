@@ -339,7 +339,7 @@ def produce_decode(fx) -> Launch:
     from fsla.ops.produce import launch
 
     layer = fx["layer"]
-    token = fx["x"][:, :1].contiguous()
+    token = fx["x"][:, :1].clone(memory_format=torch.contiguous_format)
     level = stamp_level(fx)
 
     def run():
@@ -414,7 +414,7 @@ def layer_decode(fx) -> Launch:
     from fsla.ops.produce import produce_decode
 
     spec, layer = fx["cell"], fx["layer"]
-    token = fx["x"][:, spec.tokens:spec.tokens + 1].contiguous()
+    token = fx["x"][:, spec.tokens:spec.tokens + 1].clone(memory_format=torch.contiguous_format)
     with torch.no_grad():
         routes, values = produce_decode(token, layer.routing, layer._weights(token))
     state = layer.new_state(spec.B, token.device)
@@ -436,7 +436,7 @@ def layer_decode_populated(fx) -> Launch:
     from fsla.ops.produce import produce_decode
 
     spec, layer = fx["cell"], fx["layer"]
-    token = fx["x"][:, spec.tokens:spec.tokens + 1].contiguous()
+    token = fx["x"][:, spec.tokens:spec.tokens + 1].clone(memory_format=torch.contiguous_format)
     state = layer.new_state(spec.B, token.device)
     with torch.no_grad():
         layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, None)
@@ -458,7 +458,7 @@ def layer_prefill_continued(fx) -> Launch:
     op, the output projection outside; the state's bytes are recorded beside the time."""
     spec, layer = fx["cell"], fx["layer"]
     x = fx["x"]
-    new = x[:, spec.context:spec.context + spec.tokens].contiguous()
+    new = x[:, spec.context:spec.context + spec.tokens].clone(memory_format=torch.contiguous_format)
     state = layer.new_state(spec.B, x.device)
     with torch.no_grad():
         layer._prefill(x[:, :spec.context].contiguous(), state, None)

@@ -20,6 +20,8 @@ the tile's weights.
 The raw launch checks the byte ranges of the contiguous operands before clearing counters or
 launching either form. Every nonempty output must be disjoint from all inputs and other outputs.
 Read-only inputs can share storage. Disjoint views of the same allocation are valid.
+The digit, scale, mask and optional residual lists each hold a write plane and then a read plane
+per level. The solve codes follow side order, with the write first and each read term in turn.
 
 ### Ownership
 

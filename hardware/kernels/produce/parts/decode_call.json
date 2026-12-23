@@ -1,6 +1,6 @@
 {
   "name": "decode_call",
-  "doc": "the producer's forward in its decode mode: one token a sequence, the bundle and the values, no mask and no density (fsla/ops/produce.py `launch`, `decode` true): the facts that do not depend on the depth, as the `call` part's but its tokens and its mode",
+  "doc": "Decode produces the bundle and values for one token per sequence. It omits masks, density and residuals.",
   "facts": {
     "read_terms": {
       "value": {
@@ -72,6 +72,10 @@
     "mode": {
       "value": 1,
       "declared_by": "produce.cu: a decode call, which makes no mask and no density"
+    },
+    "residues": {
+      "value": 0,
+      "declared_by": "fsla/ops/produce.py rejects decode with lo=True."
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "call",
-  "doc": "the producer's forward: the bundle, the values, the masks and their density, no lo plane (fsla/ops/produce.py `launch`, `lo` false): the facts that do not depend on the depth. The depth and the levels' widths are a depth part's (depth1 .. depth4)",
+  "doc": "Prefill produces the bundle, values, masks and density. The training forward can also save residuals and gains. The depth part supplies the logical widths.",
   "facts": {
     "read_terms": {
       "value": {
@@ -75,6 +75,13 @@
     "mode": {
       "value": 0,
       "declared_by": "produce.cu: a prefill call, which makes the masks and their density"
+    },
+    "residues": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "fsla/ops/produce.py selects whether to save residuals and gains with the lo keyword."
     }
   }
 }

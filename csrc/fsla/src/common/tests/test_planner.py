@@ -46,13 +46,13 @@ def _plan(kernel: str, call: str, serving: str = "", device=None):
     )
 
 
-@pytest.mark.parametrize("dv", range(8, 65, 8))
+@pytest.mark.parametrize("dv", range(8, 129, 8))
 def test_decode_accepts_whole_value_pieces(dv):
     run = _plan("decode", f"d_v={dv},levels=2")
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.parametrize("dv", [1, 2, 3, 7, 10, 13, 33, 63, 65, 72])
+@pytest.mark.parametrize("dv", [1, 2, 3, 7, 10, 13, 33, 63, 65, 95, 97, 127, 129, 136])
 def test_decode_rejects_widths_outside_the_contract(dv):
     run = _plan("decode", f"d_v={dv},levels=2")
     assert run.returncode == 1 and "d_v" in run.stderr, run.stderr

@@ -23,11 +23,11 @@ from fsla.routing.quant import tile_shape
 from tests.conftest import reference_produce
 
 
-@pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 72])
+@pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 95, 97, 127, 129, 136])
 def test_direct_decode_refuses_unsupported_widths_before_dispatch(d_v):
     values = torch.empty(1, 1, 2, d_v, dtype=torch.bfloat16)
     routes = SimpleNamespace(tokens=1, batch=1, write_heads=2, device=values.device)
-    with pytest.raises(ValueError, match=rf"multiple of 8 up to 64.*d_v={d_v}\b"):
+    with pytest.raises(ValueError, match=rf"multiple of 8 up to 128.*d_v={d_v}\b"):
         fsla.decode_step(routes, values, None)
 
 
@@ -41,7 +41,7 @@ def _layer_step(logical):
     return layer, routes, values.to(torch.bfloat16)
 
 
-@pytest.mark.parametrize("logical, width", [(1, 8), (13, 16), (24, 24), (32, 32), (33, 40), (48, 48), (56, 56), (63, 64)])
+@pytest.mark.parametrize("logical, width", [(width - pad, width) for width in range(8, 129, 8) for pad in (0, 7)])
 def test_decode_accepts_the_layer_producers_padded_values_and_state(logical, width):
     layer, routes, values = _layer_step(logical)
     state = layer.new_state(1, values.device)

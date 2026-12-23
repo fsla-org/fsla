@@ -31,10 +31,12 @@ struct DecodeLayout {
   static constexpr int kMostBits = 8, kMostTerms = 16;
 };
 
-inline constexpr int kDecodeWidths[] = {32, 64};
+inline constexpr int kDecodeWidths[] = {32, 64, 96, 128};
+inline constexpr int kDecodeWidthCount = sizeof(kDecodeWidths) / sizeof(kDecodeWidths[0]);
 //: FIXED by the decode descriptors. Plain arms use level zero and measurement arms use level one.
 inline constexpr int kDecodeStampLevels = 2;
-using DecodeReach = Reach<DecodeArm, 2 * DecodeLayout::kMaxLevels * kDecodeStampLevels>;
+using DecodeReach =
+    Reach<DecodeArm, kDecodeWidthCount * DecodeLayout::kMaxLevels * kDecodeStampLevels>;
 
 constexpr DecodeReach decode_reach(const decode::Facts& d) {
   using R = decode::Reader;
@@ -46,7 +48,7 @@ constexpr DecodeReach decode_reach(const decode::Facts& d) {
     if (eq(R::levels(d), depth) == Truth::kNo) continue;
     for (int stamp = 0; stamp < kDecodeStampLevels; ++stamp) {
       if (eq(R::stamp(d), stamp) == Truth::kNo) continue;
-      ladder(R::d_v(d), 1, kDecodeWidths, 2, hole,
+      ladder(R::d_v(d), 1, kDecodeWidths, kDecodeWidthCount, hole,
              [&](std::size_t rung) { out.arm({kDecodeWidths[rung], depth, stamp}); });
     }
   }

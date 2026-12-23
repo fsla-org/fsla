@@ -280,3 +280,25 @@ def test_the_stateful_op_prefill_runs_from_the_cells_state_and_its_reset_restore
             assert torch.equal(plane, held)
         assert len(calls) == 4 and all(k == {"state": state} for _, k in calls)
         assert all(a == (routes, values, "masks", "density") for a, _ in calls)
+
+
+@pytest.mark.parametrize("batch", [1, 2])
+@pytest.mark.parametrize("subject,start,count", [
+    (subjects.produce_decode, 0, 1), (subjects.layer_decode, TOKENS, 1),
+    (subjects.layer_decode_populated, TOKENS, 1), (subjects.layer_prefill_continued, 3, TOKENS),
+])
+def test_timed_slice_owns_only_the_selected_tokens(fixture, batch, subject, start, count):
+    fx, _, _ = fixture
+    fx["cell"] = SimpleNamespace(B=batch, tokens=TOKENS, context=3)
+    x = torch.arange(batch * (TOKENS + 3) * 8).reshape(batch, TOKENS + 3, 8).bfloat16()
+    fx["x"] = x
+    state = State()
+    state.plane = state._plane = torch.zeros(4)
+    fx["layer"].new_state = lambda batch, device: state
+    launch = subject(fx)
+    held = inspect.getclosurevars(launch.call).nonlocals
+    assert all(t is not fx for t in held.values())
+    (timed,) = [t for t in held.values() if torch.is_tensor(t)]
+    assert torch.equal(timed, x[:, start:start + count])
+    assert timed.is_contiguous() and timed.untyped_storage().nbytes() == timed.nbytes
+    assert timed.untyped_storage().data_ptr() != x.untyped_storage().data_ptr()

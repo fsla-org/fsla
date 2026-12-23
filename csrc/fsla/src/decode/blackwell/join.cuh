@@ -11,14 +11,16 @@ namespace fsla::decode::blackwell {
 //: @region join
 template <int Channels>
 struct Join {
-  //: Each lane publishes one vector and one word. Eight adjacent vector lanes cover 32 banks.
-  static constexpr unsigned kGroup = Channels / 8, kMass = Channels / 4,
-                            kRow = kLanes * sizeof(Sums);
+  //: Two half-warp groups need all vector lanes. Keep their masses side by
+  //: side in the first warp's spare words, one word per contributing warp.
+  static constexpr bool kSeparate = Piece<Channels>::kGroup == kLanes / 2;
+  static constexpr unsigned kGroup = Piece<Channels>::kGroup, kColumns = Channels / 4,
+                            kMassLane = kSeparate ? 0 : kColumns, kRow = kLanes * sizeof(Sums);
   static constexpr unsigned kJoint = (Channels + 4) * sizeof(float);
 
   __device__ __forceinline__ static void publish(ops::SmemAddr rows, unsigned thread, Sums sums) {
     //: Groups hold distinct leaves. XOR partners always hold the same channels.
-    static_for<Channels == plan::kDecodeWidths[1] ? 2 : 3>([&](auto i) {
+    static_for<Piece<Channels>::kBits>([&](auto i) {
       constexpr int kDistance = static_cast<int>(kGroup) << decltype(i)::value;
       static_for<8>([&](auto j) {
         constexpr int k = decltype(j)::value;
@@ -33,7 +35,11 @@ struct Join {
     ops::store_shared_vec16(row + lane * 16u,
                             make_uint4(__float_as_uint(part(0)), __float_as_uint(part(1)),
                                        __float_as_uint(part(2)), __float_as_uint(part(3))));
-    ops::store_shared_f32(row + kLanes * 16u + lane * 4u, lane == 0 ? sums.mass : 0.0f);
+    if constexpr (kSeparate) {
+      ops::store_shared_f32_if(rows + kLanes * 16u + (thread / kLanes) * 4u, sums.mass, lane == 0);
+    } else {
+      ops::store_shared_f32(row + kLanes * 16u + lane * 4u, lane == 0 ? sums.mass : 0.0f);
+    }
     ops::rendezvous();
   }
 
@@ -63,10 +69,20 @@ struct Join {
   __device__ __forceinline__ static void finish(const Arguments& args, Stretch visit,
                                                 ops::SmemAddr rows, unsigned lane) {
     //: Surplus lanes add zero to valid columns to keep the reduction converged.
-    const bool live = lane <= kMass;
-    const unsigned fragment = lane < kMass ? 2u * (lane % kGroup) + lane / kGroup : kMass;
-    const unsigned column = (live ? fragment : lane % kMass) * 16u;
-    float4 v = reduce(rows + (lane == kMass ? kLanes : lane) * 16u);
+    const unsigned part = 2u * (lane % kGroup) + lane / kGroup;
+    const unsigned fragment = kSeparate || lane < kColumns ? part : kColumns;
+    const bool live = kSeparate ? fragment < kColumns : lane <= kColumns;
+    const unsigned column = (live ? fragment : lane % kColumns) * 16u;
+    float mass = 0.0f;
+    if constexpr (kSeparate) {
+      mass = ops::load_shared_f32_if(rows + kLanes * 16u + lane * 4u, lane < kWarps);
+    }
+    float4 v = reduce(rows + (!kSeparate && lane == kMassLane ? kLanes : lane) * 16u);
+    if constexpr (kSeparate) {
+#pragma unroll
+      for (int delta = 1; delta < kWarps; delta <<= 1) mass += ops::lane_xor(mass, delta);
+    }
+
     const unsigned right = args.ctas - visit.to(args);
     if (ops::lane_any(visit.from != 0 || right != 0)) {
       const unsigned peers = others(args, visit.from) + others(args, right);
@@ -75,6 +91,12 @@ struct Join {
       int* count = args.arrivals + visit.head;
       ops::red_global_add_v4_f32(p, live ? v.x : 0.0f, live ? v.y : 0.0f, live ? v.z : 0.0f,
                                  live ? v.w : 0.0f);
+      auto* total = static_cast<float*>(joint) + Channels;
+      if constexpr (kSeparate) {
+        //: Only the first lane contributes mass. Other lanes add zero to
+        //: their own columns so the reduction stays warp-uniform.
+        ops::red_global_add_f32(lane == kMassLane ? total : p, lane == kMassLane ? mass : 0.0f);
+      }
       //: The leader releases every contributing lane's reductions. Its acquire reaches
       //: all lanes before the last arrival reads the row. Earlier arrivals never wait.
       ops::warp_sync();
@@ -83,15 +105,22 @@ struct Join {
       if (!ops::lane_any(old == static_cast<int>(peers))) return;
       unsigned words[4];
       ops::load_global_words<4>(p, words);
+      if constexpr (kSeparate) {
+        mass = __uint_as_float(ops::load_global_u32(reinterpret_cast<const unsigned*>(total)));
+      }
       ops::warp_sync();
-      ops::store_global_u128_if(p, make_uint4(0u, 0u, 0u, 0u), lane <= kMass);
+      ops::store_global_u128_if(p, make_uint4(0u, 0u, 0u, 0u), live);
+      //: The first and last lanes clear the two scalar words together.
+      if constexpr (kSeparate) ops::store_global_u32_if(total, 0u, lane == kLanes - 1);
       ops::store_global_u32_if(count, 0u, lane == 0);
       v = make_float4(__uint_as_float(words[0]), __uint_as_float(words[1]),
                       __uint_as_float(words[2]), __uint_as_float(words[3]));
     }
+
     float inverse = 0.0f;
-    if (lane == kMass) inverse = fsla::joint_inverse(v.x, args.eps);
-    inverse = ops::lane_broadcast(inverse, kMass);
+    if (kSeparate || lane == kMassLane)
+      inverse = fsla::joint_inverse(kSeparate ? mass : v.x, args.eps);
+    inverse = ops::lane_broadcast(inverse, kMassLane);
     const uint2 pairs = make_uint2(fsla::joint_quotients(v.x, v.y, inverse),
                                    fsla::joint_quotients(v.z, v.w, inverse));
     void* out = ops::gather_wide(args.out, visit.head, args.channels * 2u);

@@ -19,7 +19,6 @@
 #include "plan/prefill_arms.h"
 #include "plan/produce/contract.h"
 #include "plan/produce_arms.h"
-#include "plan/produce_backward/contract.h"
 
 namespace fsla::plan {
 
@@ -53,7 +52,7 @@ struct Decode {
 
 struct Produce {
   static constexpr std::string_view name = "produce";
-  using Kernels = std::tuple<produce::Kernel, produce_backward::Kernel>;
+  using Kernels = std::tuple<produce::Kernel>;
 };
 
 }  // namespace family
@@ -194,9 +193,10 @@ struct ArmFamily<family::Decode> {
   }
 };
 
-//: THE PRODUCER: its forward profile's descriptors and its backward profile's, each a `Facts` of its own
+//: The producer uses one contract for both forward forms and decode.
 template <>
 struct ArmFamily<family::Produce> {
+  using Facts = produce::Facts;
   using Arm = ProduceArm;
   using Reach = ProduceReach;
 
@@ -205,26 +205,14 @@ struct ArmFamily<family::Produce> {
 
   static constexpr std::array<int, 3> key(const Arm& a) { return {a.residues, a.decode, a.stamp}; }
 
-  template <typename Facts>
-  static constexpr Reach reach(const Facts& d) {
-    return produce_reach(d);
-  }
+  static constexpr Reach reach(const Facts& d) { return produce_reach(d); }
 
-  template <typename Facts>
-  static constexpr Arm arm(const Facts& d) {
-    return produce_arm(d);
-  }
+  static constexpr Arm arm(const Facts& d) { return produce_arm(d); }
 
-  template <typename Facts>
-  static std::string read(const Facts& d) {
-    return produce_facts_read<typename Facts::Read>(d);
-  }
+  static std::string read(const Facts& d) { return produce_facts_read(d); }
 
   //: the producer's launch is its op's (`produce.cu`), not the planner's: no launch function here to hold the point to
-  template <typename Facts>
-  static bool launch_reflects(const Facts&) {
-    return true;
-  }
+  static bool launch_reflects(const Facts&) { return true; }
 };
 
 }  // namespace fsla::plan

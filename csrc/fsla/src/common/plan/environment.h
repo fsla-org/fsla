@@ -33,20 +33,16 @@ struct ProduceCall {
   std::vector<std::int64_t> widths;
   std::int64_t read_terms, write_heads, hidden, d_v, tokens, batch_terms;
   bool solves[3];
-  bool tied;
+  bool tied, residues;
 };
 
-//: what the producer's launch takes of a profile's descriptor: its matcher's arm, the card's L2 and its SMs
-struct ProduceProfile {
+//: The producer's compiled key, call mode and device facts for sizing the launch.
+struct ProduceSelection {
   int residues, decode, stamp;
-  std::int64_t mode;
-  std::int64_t l2_bytes;
-  std::int64_t sm_count;
+  std::int64_t mode, l2_bytes, sm_count;
 };
 
-//: a profile's descriptor, refused unless it is the call's form
-ProduceProfile produce_profile_arm(const std::string& profile,
-                                   const std::vector<std::int64_t>& words, int device,
-                                   const ProduceCall& call);
+ProduceSelection select_produce(const std::vector<std::int64_t>& words, int device,
+                                const ProduceCall& call);
 
 }  // namespace fsla::plan

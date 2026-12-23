@@ -113,6 +113,13 @@
       "doc": "the entry the caller took (fsla/ops/produce.py `produce_prefill`, `produce_decode`): a prefill call makes the masks and their density; a decode call is one token a sequence and makes neither (docs/specs/kernels/producer.md#decode-mode)"
     },
     {
+      "name": "residues",
+      "type": "int",
+      "unit": "0 or 1",
+      "read": "CALL",
+      "doc": "1 when the training forward saves the low-order residual planes and gains for the gradient (fsla/ops/produce.py `lo`). Decode always uses 0."
+    },
+    {
       "name": "stamp",
       "type": "int",
       "unit": "0 none, 1 coarse, 2 detail",

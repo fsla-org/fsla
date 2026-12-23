@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import cache
 
+import torch
 import torch.nn as nn
 
 from fsla.routing.projection import RouterLayout
@@ -113,7 +114,7 @@ def _solved(activation, owner: str) -> None:
                         f"tied(); got {activation!r}")
 
 
-def _init_packed_router(W: nn.Parameter) -> None:
+def _init_packed_router(W: torch.Tensor) -> None:
     """Init ``[H, packed_router_width, hidden]`` like an ``nn.Linear(hidden, cols)``'s weight, a head's slice its own.
 
     ``kaiming_uniform_(a=sqrt(5))`` on ``[out, hidden]`` draws ``U(-1/sqrt(hidden), +1/sqrt(hidden))`` per element -- the bound
@@ -122,4 +123,4 @@ def _init_packed_router(W: nn.Parameter) -> None:
     column.
     """
     H, cols, hidden = W.shape
-    nn.init.kaiming_uniform_(W.data.view(H * cols, hidden), a=5 ** 0.5)
+    nn.init.kaiming_uniform_(W.view(H * cols, hidden), a=5 ** 0.5)
