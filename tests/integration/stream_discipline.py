@@ -33,10 +33,23 @@ import subprocess
 import sys
 import textwrap
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import torch
 
+from tests.conftest import _ORIGINAL_EMPTY, _ORIGINAL_EMPTY_LIKE, _ORIGINAL_NEW_EMPTY
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@contextmanager
+def production_allocations():
+    """The poison fixture fills every new floating tensor, including decode's output between producer and step.
+    Retain that guard for the eager checks, but capture the actual graph without those test-only launches.
+    """
+    with (patch("torch.empty", _ORIGINAL_EMPTY), patch("torch.empty_like", _ORIGINAL_EMPTY_LIKE),
+          patch("torch.Tensor.new_empty", _ORIGINAL_NEW_EMPTY)):
+        yield
 
 
 class OrderingSpy:

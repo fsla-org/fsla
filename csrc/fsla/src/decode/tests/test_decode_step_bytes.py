@@ -322,7 +322,7 @@ def test_walk_with_one_piece_in_the_last_batch(width):
 
 
 @pytest.mark.parametrize("projected", [False, True], ids=["step", "layer"])
-@pytest.mark.parametrize("width", [45, 71, 101, 128])
+@pytest.mark.parametrize("width", [45, 64, 71, 101, 128])
 @torch.no_grad()
 def test_decode_graph_replays_a_chain(projected, width):
     """Every replay consumes a new token and the state from the previous replay."""
@@ -352,7 +352,7 @@ def test_decode_graph_replays_a_chain(projected, width):
         def call():
             return fsla.decode_step(routes, values, replay)[0]
 
-    # Warm the scratch, weight copies and descriptors before capture, then restore the empty plane.
+    # Warm the scratch and descriptors before capture, then restore the empty plane.
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):

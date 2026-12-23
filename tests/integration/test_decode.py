@@ -110,6 +110,7 @@ def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
         from fsla.engine import decode_step
         from fsla.ops.produce import produce_decode
         from fsla.ops.state_format import bytes_equal
+        from tests.integration.stream_discipline import allocator_pressure
 
         term = fsla.RoutingTerm((fsla.softmax(),) * 2)
         routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
@@ -129,7 +130,14 @@ def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
             assert state in decode_step._SCRATCH
             assert bytes_equal(state._plane, reference._plane)
             state._plane.zero_()
-            graph.replay()
+            origin = torch.cuda.current_stream()
+            consumer = torch.cuda.Stream()
+            consumer.wait_stream(origin)
+            with torch.cuda.stream(consumer):
+                torch.cuda._sleep(5_000_000)
+                graph.replay()
+            allocator_pressure()
+            origin.wait_stream(consumer)
             torch.testing.assert_close(captured, expected)
             assert bytes_equal(state._plane, reference._plane)
         print("OK")

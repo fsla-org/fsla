@@ -37,7 +37,8 @@ struct Arguments {
 };
 
 template <int Depth, int Share, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, cudaStream_t stream);
+cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, bool dependent,
+                   cudaStream_t stream);
 
 //: The clusters of a size the device holds at once, by the driver's own count.
 template <int Depth, int Share, int Window, int Stamp>

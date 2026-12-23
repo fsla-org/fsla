@@ -1,0 +1,401 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Graph edges, state and outputs on the same launch paths, bare and in the standard stopwatch."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+import torch
+from fsla_devtools.compare import Cell, assert_slots_close
+from fsla_devtools.timing.stopwatch import Replay
+
+import fsla
+from fsla.ops.carry import bind_fold, output_planes, scale_products
+from fsla.ops.naive import naive_fsla
+from fsla.ops.produce import _composition, produce_decode
+from fsla.ops.window import window_of
+from tests.descriptors import call_descriptor
+from tests.integration.graph_edges import driver_version, inspect_graph
+from tests.integration.stream_discipline import production_allocations
+from tests.oracle.cells import carry_rule_cells, prefill_readout_cell, prefill_state_cell, stored_step
+from tests.oracle.chunked import recurrence
+from tests.oracle.tolerances import CARRY_STATE, DECODE_STATE, DECODE_Y, PREFILL_READOUT, PREFILL_STATE
+
+
+def _fixture(width, sparse, device):
+    """One-hot or uniform rows and signed permutations make routing and projection exact at their storage seams."""
+    activation = fsla.entmax(1.5) if sparse else fsla.softmax()
+    term = fsla.RoutingTerm((activation, activation), gain=False)
+    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,) * (2 if sparse else 1))
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).to(device).eval()
+    layer.route_W.zero_()
+    if sparse:
+        layer.route_W[:, ::16, 0] = 4
+        layer.route_W[:, 1::16, 1] = 4
+    layer.v_proj.weight.zero_()
+    layer.o_proj.weight.zero_()
+    i = torch.arange(2 * width, device=device)
+    column = i + (i // width) * (layer.op_d_v - width)
+    layer.v_proj.weight[column, i] = 1
+    layer.o_proj.weight[255 - i, column] = -1
+    tokens = torch.arange(4 * 256, device=device).view(4, 1, 1, 256).remainder(13).sub(6).bfloat16()
+    tokens[..., :2] = 0
+    tokens[::2, ..., 0] = 1
+    tokens[1::2, ..., 1] = 1
+    return layer, tokens
+
+
+def _oracle(layer, x, before, allowance, scope, operands=None):
+    if operands is None:
+        x64 = x.double()
+        _, v, read, write, _ = _composition(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
+    else:
+        routes, v = operands
+        read, write = routes.dequantized()
+    topology = layer.routing.topology
+    y, after = naive_fsla(v.double(), read, write, topology, None, initial_state=before, output_final_state=True)
+    state, allowance = stored_step(after, before, topology.D, allowance)
+    if scope == "full":
+        y = y[..., :layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
+    return y, state, allowance
+
+
+@pytest.mark.parametrize("sparse", [True, False])
+@torch.no_grad()
+def test_controlled_projection_and_reference_chain(sparse):
+    layer, tokens = _fixture(45, sparse, "cpu")
+    state, allowance = torch.zeros(1, 2, 256, 49, dtype=torch.float64), None
+    for x in tokens:
+        operands = produce_decode(x, layer.routing, layer._weights(x))
+        op, op_state, _ = _oracle(layer, x, state, allowance, "op", operands)
+        y, state, allowance = _oracle(layer, x, state, allowance, "full")
+        assert y.dtype == state.dtype == torch.float64
+        assert torch.count_nonzero(y)
+        assert_slots_close(op_state, state, rule=DECODE_STATE, what="control state")
+        assert_slots_close(-op[..., :45].flatten(2), y.flip(-1)[..., :90], rule=DECODE_Y, what="control projection")
+    assert torch.equal(state[..., -1].sum(-1), torch.full((1, 2), len(tokens), dtype=torch.float64))
+
+
+@torch.no_grad()
+def test_only_layer_decode_requests_dependent_launch(monkeypatch):
+    from fsla.engine import decode_step
+
+    layer, tokens = _fixture(64, False, "cpu")
+    x = tokens[0]
+    state = object()
+    requested = []
+
+    def record(routes, values, target, *, decay, dependent):
+        assert target is state
+        requested.append(dependent)
+        return values, target
+
+    monkeypatch.setattr(decode_step, "run_step", record)
+    monkeypatch.setattr("fsla.layer.run_step", record)
+    fsla.decode_step(*produce_decode(x, layer.routing, layer._weights(x)), state)
+    layer._decode(x, state)
+    layer(x, continuation=fsla.LayerContinuation(state=state))
+    assert requested == [False, True, True]
+
+
+@production_allocations()
+def _capture(call, reset, timed):
+    if timed:
+        return Replay(call, reset).graph
+    call()
+    if reset:
+        reset()
+    graph = torch.cuda.CUDAGraph(keep_graph=True)
+    with torch.cuda.graph(graph):
+        call()
+    graph.instantiate()
+    return graph
+
+
+@pytest.fixture
+def evidence(request):
+    """Keep the graph and observations even when an assertion fails."""
+    row = {"case": request.node.nodeid, "driver": driver_version(), "toolkit": torch.version.cuda,
+           "device": torch.cuda.get_device_name(), "overlap": None, "steps": []}
+    yield row
+    outputs = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+    if outputs:
+        path = Path(outputs) / f"{request.node.name}.json"
+        path.write_text(json.dumps(row, indent=2) + "\n")
+
+
+def _check_graph(graph, visits, timed, evidence, *, full=False):
+    observed = inspect_graph(graph)
+    evidence.update(graph=asdict(observed), order=observed.order(), expected_visits=visits, stopwatch=timed,
+                    captured=False)
+    try:
+        observed.check(visits, timed=timed, projected_out=full)
+    except AssertionError as error:
+        evidence["edge_failure"] = str(error)
+        raise
+    evidence["captured"] = True
+
+
+def _errors(got, ref):
+    diff = got.double() - ref
+    return {"max_abs": diff.abs().max().item(), "squared": diff.square().sum().item(),
+            "reference_sq": ref.square().sum().item(), "nonfinite": (~got.isfinite()).sum().item()}
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize(("width", "sparse"), [(45, True), (64, False), (71, True), (101, False), (128, True)])
+@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
+@torch.no_grad()
+def test_decode_graph(scope, width, sparse, timed, evidence):
+    layer, tokens = _fixture(width, sparse, "cuda")
+    token = tokens[0].clone()
+    state = layer.new_state(1, token.device)
+    eager = state.clone()
+    entry = state._plane.clone()
+    operands = produce_decode(token, layer.routing, layer._weights(token)) if scope == "op" else None
+
+    def call(target):
+        if scope == "op":
+            y, updated = fsla.decode_step(*operands, target)
+        elif scope == "projected":
+            return layer._decode(token, target)
+        else:
+            y, continuation = layer(token, continuation=fsla.LayerContinuation(state=target))
+            updated = continuation.state
+        assert updated is target
+        return y
+
+    def launch():
+        nonlocal output
+        output = call(state)
+
+    output = None
+    graph = _capture(launch, lambda: state._plane.copy_(entry), timed)
+    addresses = output.data_ptr(), state._plane.data_ptr()
+    visits = ("decode",) if scope == "op" else ("produce", "decode")
+    _check_graph(graph, visits, timed, evidence, full=scope == "full")
+    evidence["configured"] = {"dependent": scope != "op", "test": "test_only_layer_decode_requests_dependent_launch"}
+    if scope == "full":
+        assert layer.last_execution_backend == "decode"
+    # Repeat the first token alone from a clean state, then consume the chain with no intervening reset.
+    for sequence in (tokens[:1], tokens):
+        for target in (state, eager):
+            target._plane.copy_(entry)
+        reference = torch.zeros(state.shape, device=token.device, dtype=torch.float64)
+        allowance = None
+        for index, x in enumerate(sequence):
+            token.copy_(x)
+            if operands is not None:
+                routes, v = produce_decode(token, layer.routing, layer._weights(token))
+                for a, b in zip(operands[0].tensors(), routes.tensors(), strict=True):
+                    a.copy_(b)
+                operands[1].copy_(v)
+            y, reference, allowance = _oracle(layer, x, reference, allowance, scope, operands)
+            before = state._plane.clone()
+            direct = call(eager)
+            graph.replay()
+            assert addresses == (output.data_ptr(), state._plane.data_ptr())
+            assert torch.equal(state._plane, eager._plane)
+            assert not torch.equal(before, state._plane)
+            step = {"index": index, "reset": index == 0}
+            evidence["steps"].append(step)
+            for label, got, result in (("eager", direct, eager), ("replay", output, state)):
+                logical = result.materialize()
+                step[label] = {"y": _errors(got, y), "state": _errors(logical, reference)}
+                assert_slots_close(got, y, rule=DECODE_Y, what=label + " y")
+                assert_slots_close(logical, reference, rule=DECODE_STATE, what=label + " state",
+                                   cell=Cell(upstream_atol=allowance))
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("prepared", [False, True], ids=["op", "kernel"])
+@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
+@torch.no_grad()
+def test_fold_graph(prepared, timed, evidence):
+    layer, tokens = _fixture(64, False, "cuda")
+    x = tokens[0].repeat(1, 64, 1)
+    routes, values, masks, density = layer._produce(x)
+    state = layer.new_state(1, x.device)
+    descriptor = call_descriptor(routes, values, state, serving="carry")
+    plan = call_descriptor(routes, values, state, serving="carry_plan") if prepared else None
+    products = scale_products(routes)
+    fold = bind_fold(routes, values, masks, density, descriptor, *output_planes(routes, values),
+                     None, state._plane, plan_descriptor=plan, products=products)
+
+    def launch():
+        if not prepared:
+            scale_products(routes, out=products)
+        fold()
+
+    read, write = routes.dequantized()
+    _, reference = naive_fsla(values, read, write, routes.topology, None, output_final_state=True)
+    cell = carry_rule_cells(routes, values, reference)[2]
+    evidence["configured"] = {"dependent": not prepared, "planned": prepared}
+    launch()
+    eager = state.materialize()
+    graph = _capture(launch, state._plane.zero_, timed)
+    _check_graph(graph, ("carry",) if prepared else ("carry_plan", "carry"), timed, evidence)
+    for label in ("eager", "replay", "reset"):
+        if label != "eager":
+            state._plane.zero_()
+            graph.replay()
+        logical = eager if label == "eager" else state.materialize()
+        evidence["steps"].append({label: _errors(logical, reference)})
+        assert_slots_close(logical, reference, rule=CARRY_STATE, what=label + " state", cell=cell)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("intervening", [False, True])
+@torch.no_grad()
+def test_public_step_after_producer_is_an_ordinary_launch(intervening):
+    """A producer on the stream does not turn a ready-input op into a layer decode."""
+    layer, tokens = _fixture(64, False, "cuda")
+    x = tokens[0]
+    state = layer.new_state(1, x.device)
+
+    def call():
+        routes, v = produce_decode(x, layer.routing, layer._weights(x))
+        if intervening:
+            v.neg_()
+        return fsla.decode_step(routes, v, state)
+
+    graph = _capture(call, state._plane.zero_, False)
+    observed = inspect_graph(graph)
+    order = observed.order()
+    producers = [j for j, i in enumerate(order) if observed.nodes[i].family == "produce"]
+    decoders = [j for j, i in enumerate(order) if observed.nodes[i].family == "decode"]
+    assert len(producers) == len(decoders) == 1
+    assert decoders[0] - producers[0] == 1 + int(intervening)
+    assert all((e.dependency, e.from_port, e.to_port) == (0, 0, 0) for e in observed.edges)
+    with pytest.raises(AssertionError):
+        observed.check(("produce", "decode"), timed=False)
+
+
+@pytest.mark.cuda
+@pytest.mark.requires_kernel("prefill", "carry")
+@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("mode", ["stateless", "retaining", "continued"])
+@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
+@torch.no_grad()
+def test_prefill_graph(scope, mode, timed, evidence):
+    """The continuing layer splits both heads and tokens. The op always consumes a single ready bundle."""
+    layer, tokens = _fixture(64, False, "cuda")
+    window = window_of()
+    if scope != "op" and mode == "continued":
+        layer.segments = fsla.SegmentPolicy(max_tokens=window, max_heads=1)
+    length = {"stateless": 64, "retaining": 2 * window, "continued": 2 * window + 17}[mode]
+    if scope == "op" and mode == "continued":
+        length = window + 64
+    x = tokens[:, 0].transpose(0, 1).repeat(1, (length + 3) // 4, 1)[:, :length].contiguous()
+    state = None if mode == "stateless" else layer.new_state(1, x.device)
+    if mode == "continued":
+        layer._prefill(x[:, :64], state, None)
+    entry = None if state is None else state._plane.clone()
+    initial = None if state is None else state.materialize().double()
+    eager = None if state is None else state.clone()
+    operands = layer._produce(x) if scope == "op" else None
+
+    def call(target):
+        if scope == "op":
+            y, after = fsla.prefill(*operands, state=target)
+        elif scope == "projected":
+            y, after = layer._prefill(x, target, None)
+        else:
+            continuation = None if target is None else fsla.LayerContinuation(state=target)
+            y, updated = layer(x, continuation=continuation)
+            after = updated.state
+        assert after is target
+        return y
+
+    def launch():
+        nonlocal output
+        output = call(state)
+
+    def reset():
+        if state is not None:
+            state._plane.copy_(entry)
+
+    direct = call(eager)
+    output = None
+    graph = _capture(launch, reset, timed)
+    body = ("carry_plan", "carry", "intra", "readout")
+    if scope == "op":
+        routes, v, _, _ = operands
+        read, write = routes.dequantized()
+        visits = body
+    else:
+        plan = layer._segment_plan(x)
+        visits = (("produce",) + body) * (len(plan.blocks()) * plan.steps)
+        x64 = x.double()
+        routes, v, read, write, _ = _composition(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
+    _check_graph(graph, visits, timed, evidence, full=scope == "full")
+    ref = recurrence(v, read, write, routes.topology.widths, entry=initial)
+    y = ref.y()
+    cell = prefill_readout_cell(routes, v, y, initial)
+    state_cell = prefill_state_cell(routes, v, ref.state, initial)
+    for label in ("eager", "replay", "reset"):
+        if label != "eager":
+            reset()
+            graph.replay()
+        got = direct if label == "eager" else output
+        if scope == "full":
+            # Invert the fixture's signed permutation to grade the result in the readout's logical slots.
+            assert got.shape == x.shape and not got[..., :128].count_nonzero()
+            got = -got.flip(-1)[..., :128].reshape(y.shape)
+        stats = {"y": _errors(got, y)}
+        evidence["steps"].append({label: stats})
+        assert_slots_close(got, y, rule=PREFILL_READOUT, what=label + " prefill", cell=cell)
+        if state is not None:
+            logical = (eager if label == "eager" else state).materialize()
+            stats["state"] = _errors(logical, ref.state)
+            assert_slots_close(logical, ref.state, rule=PREFILL_STATE, what=label + " state", cell=state_cell)
+
+
+_CARRY = "carry-alt-k4-16x16-T1024-s59245"
+_LAYER = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
+_SUBJECTS = (
+    ("produce", _LAYER, ("produce",)),
+    ("produce_decode", _LAYER, ("produce",)),
+    ("decode_step", "decode-alt-k4-64x64-q2-dv32-s7102", ("decode",)),
+    ("carry_plan", _CARRY, ("carry_plan",)),
+    ("carry_fold", _CARRY, ("carry",)),
+    ("carry_fold_op", _CARRY, ("carry_plan", "carry")),
+    ("intra", _CARRY, ("intra",)),
+    ("readout", _CARRY, ("readout",)),
+)
+
+
+def test_diagnostic_cases_name_registered_subjects():
+    from measure.cells import by_name
+    from measure.subjects import applicable
+
+    for arm, name, _ in _SUBJECTS:
+        assert arm in applicable(by_name(name))
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize(("arm", "name", "visits"), _SUBJECTS, ids=[arm for arm, _, _ in _SUBJECTS])
+@pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
+@torch.no_grad()
+def test_registered_launch_graph(arm, name, visits, timed, evidence):
+    """Capture each real builder's launch with its prepared storage. Per-kernel oracle tests grade the numbers."""
+    from measure.cells import by_name
+    from measure.cells.layer import build
+    from measure.subjects import SUBJECTS
+
+    cell = by_name(name)
+    fixture = build(cell) if cell.kind == "layer" else {"cell": cell}
+    launch = SUBJECTS[arm].build(fixture)
+    graph = _capture(launch.call, launch.reset, timed)
+    evidence["cell"] = name
+    _check_graph(graph, visits, timed, evidence)
+    for _ in range(2):
+        if launch.reset:
+            launch.reset()
+        graph.replay()
+    torch.cuda.synchronize()

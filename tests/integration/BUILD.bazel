@@ -166,9 +166,58 @@ DATA = {
 }
 
 cpu_test(
+    name = "test_graph_edges",
+    data = [
+        "//:pyproject.toml",
+        "//tests/integration:graph_edges.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+    ],
+)
+
+cpu_test(
     name = "test_layer",
     data = DATA["test_layer"],
     timeout = "moderate",
+)
+
+_GRAPH_DATA = DATA["test_layer_segments"] + [
+    "//:pyproject.toml",
+    "//fsla/engine:core",
+    "//fsla/engine:decode_step",
+    "//fsla/engine:prefill_call",
+    "//fsla/ops:decode",
+    "//fsla/routing/entmax:init",
+    "//fsla/routing/entmax:production",
+    "//fsla/routing/entmax:reference",
+    "//fsla/routing:reference",
+    "//fsla/ops:carry_plan",
+    "//fsla/ops:intra",
+    "//fsla/ops:readout",
+    "//fsla/routing:factors",
+    "//measure:__init__.py",
+    "//measure/cells:init",
+    "//measure/cells:decode",
+    "//measure/cells:layer",
+    "//measure:entries.bzl",
+    "//measure:subjects.py",
+    "//tests/integration:graph_edges.py",
+    "//tests/integration:stream_discipline.py",
+    "//tests/oracle:chunked.py",
+]
+
+cpu_test(
+    name = "test_forward_graphs",
+    data = _GRAPH_DATA,
+)
+
+device_test(
+    name = "test_forward_graphs_device",
+    file = "test_forward_graphs",
+    data = _GRAPH_DATA + [
+        "//:library",
+        "@warpline//:facts_files",
+    ],
 )
 
 dir_device_test(
