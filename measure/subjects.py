@@ -266,6 +266,26 @@ def intra(fx) -> Launch:
     return Launch(call=launch, reset=reset)
 
 
+def readout(fx) -> Launch:
+    """The final normalization alone, with fixed joint rows and the output allocated outside the timer."""
+    from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops.carry import output_planes
+    from fsla.ops.readout import bind_readout
+    from measure.cells import realize
+
+    routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
+    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                        stamp=stamp_level(fx)), serving="readout")
+    num, den = output_planes(routes, values)
+    generator = torch.Generator(device=values.device).manual_seed(fx["cell"].seed)
+    num.normal_(generator=generator)
+    den.uniform_(generator=generator)
+    y = torch.empty_like(values, memory_format=torch.contiguous_format)
+    launch = bind_readout(num, den, y, call)
+    launch()
+    return Launch(call=launch)
+
+
 # ------------------------------------------------------------------ layer cells
 
 def layer_prefill(fx) -> Launch:
@@ -488,6 +508,7 @@ SUBJECTS = {
     "carry_plan": _subject("carry_plan", carry_plan, level="kernel", stamp="csrc_build_stamp"),
     #: the intra: every within-window pair added into zeroed planes
     "intra": _subject("intra", intra, level="kernel", stamp="csrc_build_stamp"),
+    "readout": _subject("readout", readout, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's one launch: the projection, the solves, the format, the masks and the values
     "produce": _subject("produce", produce, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's decode call on the cell's first token a sequence

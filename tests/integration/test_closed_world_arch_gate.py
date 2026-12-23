@@ -66,6 +66,7 @@ _LAUNCHLESS = {
     "fsla_call_facts": "names a kernel's call facts; no device work",
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
+    "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
