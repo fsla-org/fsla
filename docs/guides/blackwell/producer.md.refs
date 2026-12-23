@@ -5,5 +5,5 @@
 {"pinned_at": "68589c4397c6", "reviewed": true, "sha256": "bef8d546cfc9eb2a", "target": "docs/guides/bank-conflicts.md#the-bank-model"}
 {"pinned_at": "d3c0ff706382", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer/blackwell.md"}
 {"pinned_at": "78449e720d41", "reviewed": true, "sha256": "b47a19fd8437632e", "target": "docs/specs/kernels/producer/blackwell.md#registers"}
-{"pinned_at": "0524208acd91", "reviewed": true, "sha256": "ac2c99dbcc30cabd", "target": "docs/specs/kernels/producer/blackwell.md#the-decode-form"}
+{"pinned_at": "a0526179f868", "reviewed": true, "sha256": "770a3b145a874e56", "target": "docs/specs/kernels/producer/blackwell.md#the-decode-form"}
 {"pinned_at": "8e778e3e57e2", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}

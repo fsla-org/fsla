@@ -172,3 +172,30 @@ def test_the_levels_are_stored_as_their_solve_produced_them_at_fp64():
     excess = ((leaf_out - leaf_raw).abs() - bound).clamp_min(0)
     assert float(excess.max()) == 0.0, (
         f"the write leaves are not the gain times the solve's: worst excess {float(excess.max()):.3e}")
+
+
+def test_sparse_projection_preserves_a_sub_ulp_signal_before_biased_addition():
+    """A uniform bias of 1024 would erase 3/65536 in absolute FP32 logits. Compare the
+    host composition with the unshifted FP64 calculation including the bias gradient."""
+    from fsla.ops.produce import ProducerWeights, _composition
+    from fsla.routing.producer import Routing, RoutingTerm
+
+    routing = Routing(topology=(256,), write=RoutingTerm((entmax(2.0),), gain=False),
+                      read=(RoutingTerm((tied_entry(),), gain=False),), bias=True)
+
+    def solve(dtype):
+        x = torch.ones(1, 1, 512, dtype=dtype)
+        weight = torch.zeros(1, 256, 512, dtype=dtype)
+        weight[0, 0, 0] = 3 / 65536
+        bias = torch.full((1, 256), 1024.0, dtype=dtype, requires_grad=True)
+        weights = ProducerWeights(weight, bias, torch.empty(1, 0, dtype=dtype), torch.zeros(8, 512, dtype=dtype))
+        routes, _, _, write, _ = _composition(x, routing, routing.layout(), weights)
+        gradient, = torch.autograd.grad(write[0][0, 0, 0, 0], bias)
+        return routes.write[0], gradient
+
+    got, grad = solve(torch.float32)
+    want, reference_grad = solve(torch.float64)
+    assert want.rows().flatten()[:4].tolist() == [255, 252, 252, 252]
+    assert torch.equal(got.data, want.data)
+    torch.testing.assert_close(got.scale.double(), want.scale.double(), rtol=1e-6, atol=0)
+    torch.testing.assert_close(grad.double(), reference_grad, rtol=1e-6, atol=0)

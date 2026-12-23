@@ -48,6 +48,26 @@ struct Supply {
         const unsigned at = lane * kLaneLines + decltype(k)::value - first;
         value[decltype(k)::value] = ops::load_global_u32(bias + (at < columns ? at : 0u));
       });
+      //: A lane's eight columns can straddle several logical rows. Reduce and shift each row
+      //: separately, excluding gain columns, values and the tile's padding.
+#pragma unroll 1
+      for (int r = tile.first_row; r < tile.first_row + tile.rows; ++r) {
+        const auto& row = args.layout.row[r];
+        float top = -INFINITY;
+        static_for<kLaneLines>([&](auto k) {
+          constexpr int i = decltype(k)::value;
+          const unsigned at = lane * kLaneLines + i;
+          if (at - row.column < row.width) top = fmaxf(top, __uint_as_float(value[i]));
+        });
+#pragma unroll
+        for (int d = ops::kBallotLanes / 2; d > 0; d /= 2) top = fmaxf(top, ops::lane_xor(top, d));
+        static_for<kLaneLines>([&](auto k) {
+          constexpr int i = decltype(k)::value;
+          const unsigned at = lane * kLaneLines + i;
+          if (at - row.column < row.width)
+            value[i] = __float_as_uint(__uint_as_float(value[i]) - top);
+        });
+      }
     }
 
     //: FIXED by a BF16 element's 16 bits of a packed pair.
@@ -105,7 +125,10 @@ struct Supply {
         const auto& tile = args.layout.tile[c];
         auto& lines = edges.bias[g & 1];
         if (g >= 2) ops::mbar_wait_suspended(ops::smem_addr(&lines.released), ((g >> 1) - 1) & 1);
-        bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[g & 1]), lane);
+        //: A run stays on one head. With one or two tiles each buffer keeps its tile's lines
+        //: across pairs. Without routing bias both buffers keep zeros.
+        if (g < 2 || (args.route_bias != nullptr && args.layout.tiles > 2))
+          bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[g & 1]), lane);
         ops::async_fence();
         ops::warp_sync();
         ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
