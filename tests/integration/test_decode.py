@@ -11,7 +11,6 @@ from fsla.ops.carry import fold
 from fsla.ops.produce import produce_decode
 from fsla.ops.state_format import bytes_equal
 from tests.integration.stream_discipline import (
-    OrderingSpy,
     allocator_pressure,
     assert_capture_rejoins,
     assert_recorded_on,
@@ -43,42 +42,9 @@ def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
         factors, v = produce_decode(token, routing, layer._weights(token))
         y, _ = fsla.decode_step(factors, v, serial)
         logical = y[..., :layer.d_v].flatten(2)
-        expected = torch.nn.functional.linear(logical, layer.o_proj.weight.bfloat16())
+        expected = torch.nn.functional.linear(logical, layer.state_dict()["o_proj.weight"])
         torch.testing.assert_close(actual, expected)
         assert bytes_equal(state._plane, serial._plane)
-
-
-@pytest.mark.cuda
-@torch.no_grad()
-def test_inference_copy_waits_for_the_cast_and_padding(monkeypatch):
-    """A second sequence can see the cache entry while the first stream is still forming it."""
-    from fsla._inference_copy import InferenceCopy
-
-    source = torch.randn(256, 45, device="cuda")
-    expected = torch.nn.functional.pad(source.bfloat16(), (0, 3))
-    cache = InferenceCopy(lambda w: torch.nn.functional.pad(w, (0, 3)))
-    writer, reader = torch.cuda.Stream(), torch.cuda.Stream()
-    writer.wait_stream(torch.cuda.current_stream())
-    reader.wait_stream(torch.cuda.current_stream())
-    order = OrderingSpy()
-    order.watch(monkeypatch, torch.cuda.Stream, "record_event")
-    order.watch(monkeypatch, torch.cuda.Stream, "wait_event")
-    order.watch(monkeypatch, torch.Tensor, "clone")
-    with record_stream_spy(monkeypatch) as recorded:
-        with torch.cuda.stream(writer):
-            torch.cuda._sleep(5_000_000)
-            first = cache(source, torch.bfloat16)
-        with torch.cuda.stream(reader):
-            second = cache(source, torch.bfloat16)
-            actual = second.clone()
-    order.assert_between("record_event", "wait_event", "clone")
-    assert second is first
-    assert_recorded_on(recorded, [id(second)], reader, what="padded weight")
-    del cache, first, second
-    with torch.cuda.stream(writer):
-        allocator_pressure()
-    torch.cuda.current_stream().wait_stream(reader)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
 @pytest.mark.cuda
@@ -138,17 +104,46 @@ def test_decode_handoff_keeps_hidden_allocations_alive(monkeypatch):
 
 
 @pytest.mark.cuda
-def test_cold_weight_capture_does_not_publish_graph_storage():
+def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
     assert_capture_rejoins("""
-        from fsla._inference_copy import InferenceCopy
-        cache = InferenceCopy()
-        w = torch.ones(256, device="cuda")
-        graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(graph):
-            captured = cache(w, torch.bfloat16)
-        eager = cache(w, torch.bfloat16)
-        assert eager is not captured
-        graph.replay()
-        torch.testing.assert_close(captured, eager)
+        import fsla
+        from fsla.engine import decode_step
+        from fsla.ops.produce import produce_decode
+        from fsla.ops.state_format import bytes_equal
+
+        term = fsla.RoutingTerm((fsla.softmax(),) * 2)
+        routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+        layer = fsla.FSLA(routing, hidden_size=256, num_heads=1, d_v=32).cuda().eval()
+        token = torch.randn(1, 1, 256, device="cuda", dtype=torch.bfloat16)
+        with torch.no_grad():
+            routes, values = produce_decode(token, routing, layer._weights(token))
+            reference = layer.new_state(1, token.device)
+            state = layer.new_state(1, token.device)
+            expected, _ = fsla.decode_step(routes, values, reference)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                captured, _ = fsla.decode_step(routes, values, state)
+            assert state not in decode_step._SCRATCH
+            eager, _ = fsla.decode_step(routes, values, state)
+            torch.testing.assert_close(eager, expected)
+            assert state in decode_step._SCRATCH
+            assert bytes_equal(state._plane, reference._plane)
+            state._plane.zero_()
+            graph.replay()
+            torch.testing.assert_close(captured, expected)
+            assert bytes_equal(state._plane, reference._plane)
         print("OK")
     """)
+
+
+@pytest.mark.cuda
+@torch.no_grad()
+def test_output_projection_uses_bf16_under_cuda_fp16_autocast():
+    term = fsla.RoutingTerm((fsla.softmax(),) * 2)
+    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=1, d_v=32).cuda().eval()
+    layer.o_proj.weight.fill_(1)
+    x = torch.full((1, 1, 32), 4096.0, device="cuda", dtype=torch.bfloat16)
+    with torch.autocast("cuda", dtype=torch.float16):
+        y = layer._project(x, torch.float32)
+    assert y.dtype == torch.float32 and torch.equal(y, torch.full_like(y, 131072.0))

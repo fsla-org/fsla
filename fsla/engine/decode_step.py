@@ -32,14 +32,18 @@ def descriptor_of(routes, values, state, *, stamp=0):
 
 
 def scratch(state, descriptor, write_heads: int, channels: int, device):
-    """The per-sequence buffers, held WEAKLY against the state that owns them: being held is what hoists the allocation and
-    the one-time zeroing of the joint rows above any captured region (docs/specs/kernels/decode.md). The state is
-    the table's KEY and never an input: what is held is a function of the call alone."""
-    held = _SCRATCH.setdefault(state, {})
-    if descriptor not in held:
-        with span("scratch"):
-            held[descriptor] = bodies.DecodeScratch.build(write_heads, channels, device)
-    return held[descriptor]
+    """Reuse eager scratch. Zeroing captured on a cold miss executes only on replay, so it stays private."""
+    held = _SCRATCH.get(state)
+    if held is not None and descriptor in held:
+        return held[descriptor]
+    with span("scratch"):
+        made = bodies.DecodeScratch.build(write_heads, channels, device)
+    if torch.device(device).type == "cuda":
+        with torch.cuda.device(device):
+            if torch.cuda.is_current_stream_capturing():
+                return made
+    _SCRATCH.setdefault(state, {})[descriptor] = made
+    return made
 
 
 def backing(state, routes, values):

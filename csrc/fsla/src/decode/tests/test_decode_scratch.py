@@ -73,3 +73,22 @@ def test_the_scratch_reads_the_state_as_a_key_and_never_as_an_input():
     held = decode_step.scratch(_Poison(), "d64", 4, 64, "cpu")
     assert tuple(held.joint.shape) == (4, 64 + bodies.ROW_PAD) and held.joint.dtype == torch.float32
     assert held.arrivals.dtype == torch.int32 and held.arrivals.tolist() == [0] * 4 and not held.joint.any()
+
+
+def test_a_cold_capture_never_registers_scratch_and_a_warm_capture_reuses_it(monkeypatch, builds):
+    from contextlib import nullcontext
+
+    state = _Sequence()
+    monkeypatch.setattr(torch.cuda, "device", lambda device: nullcontext())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: capturing)
+    capturing = True
+    cold = decode_step.scratch(state, "descriptor", 2, 32, "cuda")
+    assert state not in decode_step._SCRATCH
+    capturing = False
+    eager = decode_step.scratch(state, "descriptor", 2, 32, "cuda")
+    assert eager is not cold
+    capturing = True
+    assert decode_step.scratch(state, "descriptor", 2, 32, "cuda") is eager
+    decode_step.scratch(state, "another", 2, 32, "cuda")
+    assert decode_step._SCRATCH[state] == {"descriptor": eager}
+    assert len(builds) == 3

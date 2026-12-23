@@ -9,15 +9,21 @@ applies-to:
 `forward(hidden_states, continuation=None) -> (y, LayerContinuation)`. `num_heads` are the WRITE heads `H_w` (the
 state's, the values', the decay's, `route_W`'s and `v_proj`'s). Each head has `G = len(routing.read)` terms. For each head
 the producer supplies G terms of a single read. The op sums their contributions before normalization, so `o_proj`
-takes `num_heads * d_v` inputs in write-head order. `d_v` defaults to 64 and is any width from 1: the op takes whole
-8-channel pieces, so the producer writes the values at `d_v` rounded up to 8 and `o_proj`'s weight is read padded per head with zero columns to match, so `y` feeds it uncopied
+takes `num_heads * d_v` logical inputs in write-head order. `d_v` defaults to 64 and can be any width from 1.
+The layer stores the weights of `v_proj` and `o_proj` at `op_d_v` per head, rounded up to 8. Zero rows in the
+value projection and zero columns in the output projection let both use the op's physical width directly
 ([two contracts](two-contracts.md#unaligned-edge)).
+
+Initialization draws the logical linear weights with their logical fan-in. Checkpoints keep the names
+`v_proj.weight` and `o_proj.weight` and the logical width `num_heads * d_v`. Saving strips each head's padding.
+Loading restores it, including when assigning parameters. Native projections use contiguous bf16 weights and
+fp32 biases. Device moves preserve these dtypes and an explicit double-precision conversion serves the reference.
 
 The routing projection includes one trailing column for each enabled gain, in write then read-term order.
 Each `RoutingTerm` controls its own gain. The layer has no global gain flag.
 
 `v_proj` and `o_proj` are bf16 GEMMs with cuBLAS's fp32 compute type; `v_proj`'s bf16 output is the value operand as it is,
-narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it with no cast pass. `FSLA._step(x, state)`
+narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. `FSLA._step(x, state)`
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
 `layer.last_execution_backend` names the arm the last forward took (`'prefill'` or `'decode'`).

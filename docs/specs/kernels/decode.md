@@ -39,7 +39,8 @@ empty state, or `carried`, a drawn one). An implementation's spec states each de
 ([families](families.md#the-irreducible-work)), and its
 timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
 `measure/cells/decode.py`), and `:time` covers the two 256 × 256 cells and the sparse and dense four-level cells listed in
-the implementation spec. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves), not the step's.
+the implementation spec. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves). The producer and layer subjects copy the timed token or continuation suffix into
+independent contiguous storage during setup so the launch closure can release the original sequence.
 
 ## Why
 

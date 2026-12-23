@@ -32,8 +32,7 @@ on that width. Both ops reject partial pieces before dispatch. A direct caller t
 same multiple of eight for both and keeps only the logical channels of the output.
 THE LAYER (`fsla.FSLA`) takes any `d_v`: its producer writes the values at `d_v` rounded up to 8 (`op_d_v`), the zero
 channels made by zero rows of the value projection in the same GEMM, no copy of the values; its state is the op's, at
-`op_d_v`; the output projection's weight is read padded per head with zero columns to `op_d_v` (a cached no-grad copy at inference,
-built in the graph in training: gradients reach only the real columns), so the op's `y` feeds it as it stands, no copy.
+`op_d_v`. Each head of the output projection stores zero columns up to `op_d_v`, so the op's `y` feeds it directly.
 
 For prefill the layer chooses the logical token range and requests whole 64-token output tiles from the
 producer. The op sees that physical length on every operand. The layer discards the unused output suffix.

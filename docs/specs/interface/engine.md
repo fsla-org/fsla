@@ -21,6 +21,12 @@ operand. The decode step is capturable in a CUDA graph; <a id="scratch"></a>the 
 `WeakKeyDictionary` keyed on the state, rebuildable transients only, built from the descriptor and the call's extents and
 never from the sequence.
 
+Persistent storage requiring device initialization must be initialized before graph capture or remain private to the captured graph. A capture must never publish storage to an eager execution path whose correctness depends on an initialization that has not executed.
+
+Prepare decode scratch before capture to reuse the joint rows and arrival counters. If a capture encounters a
+new state or descriptor, it owns the scratch it allocates and records its zeroing. The next eager call allocates
+and initializes its own scratch even if the graph has yet to replay.
+
 ## Why
 
 Blake (approved 2026-12-01): "A call is one function: it refuses everything up front, then runs its steps in order, storing

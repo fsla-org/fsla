@@ -13,14 +13,6 @@ filegroup(
 )
 
 filegroup(
-    name = "_inference_copy",
-    srcs = [
-        "_inference_copy.py",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "_state",
     srcs = [
         "_state.py",
@@ -59,7 +51,6 @@ filegroup(
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:side_gain",
-        ":_inference_copy",
         ":_state",
         ":init",
         ":interface",
@@ -118,7 +109,6 @@ filegroup(
         "//fsla/routing:quant",
         "//fsla/routing:reference",
         "//fsla/routing:side_gain",
-        "//fsla:_inference_copy",
         "//fsla:_state",
         "//fsla:init",
         "//fsla:interface",

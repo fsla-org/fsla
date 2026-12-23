@@ -4,7 +4,7 @@
 `fsla.layer`): `fsla.prefill` takes a `d_v` of whole 8-channel pieces up to 128 and never pads it -- the descriptor, the
 values the kernels read and the readout they write are all the caller's `d_v` -- and refuses any other `d_v` by name. The
 layer takes any `d_v`: its producer writes the values at `d_v` rounded up to 8 (zero channels from zero rows of the value
-projection, the same GEMM), and it reads the op's `y` back as a view of its first `d_v` channels.
+projection, the same GEMM), and the output projection reads the padded `y` directly.
 
 No device: the call runs on CPU operands up to its launch, whose stand-in records what the kernels are handed and hands
 back the readout of planes of its own (or the fp64 oracle's readout of the handed operands), and the descriptor is
@@ -134,7 +134,7 @@ def test_the_layers_producer_writes_the_values_at_the_next_piece_with_zero_chann
     x = torch.randn(B, T, 32)
     with torch.no_grad():
         _routes, values, _masks, _density = layer._produce(x)
-        plain = torch.nn.functional.linear(x.bfloat16(), layer.v_proj.weight.bfloat16()).reshape(B, T, H, d_v)
+        plain = torch.nn.functional.linear(x.bfloat16(), layer.state_dict()["v_proj.weight"]).reshape(B, T, H, d_v)
     assert layer.op_d_v == op_value_width(d_v) == -(-d_v // 8) * 8
     assert tuple(values.shape) == (B, T, H, layer.op_d_v)
     assert torch.equal(values[..., :d_v], plain) and not values[..., d_v:].any()
@@ -185,22 +185,22 @@ def test_the_layer_feeds_the_padded_y_to_o_proj_with_no_copy_and_equals_the_orac
     (operand,) = [o for o in projected if o.shape[-1] == layer.num_heads * layer.op_d_v]
     assert operand.untyped_storage().data_ptr() == outputs[-1].untyped_storage().data_ptr()
     with torch.no_grad():
-        plain = real(y[..., :d_v].reshape(B, T, layer.num_heads * d_v), layer.o_proj.weight.bfloat16()).to(x.dtype)
+        plain = real(y[..., :d_v].reshape(B, T, layer.num_heads * d_v), layer.state_dict()["o_proj.weight"]).to(x.dtype)
     assert torch.equal(out, plain)
 
 
 @pytest.mark.parametrize("d_v", LAYER_WIDTHS)
 def test_o_proj_gradients_reach_only_the_real_columns_and_equal_the_unpadded_projections(d_v):
-    """THE WEIGHT'S GRAD: the padded weight is built in the graph, so ``o_proj.weight.grad`` has the weight's own shape
-    (the pad columns take no parameter) and equals the grad of the unpadded projection of ``y[..., :d_v]``."""
+    """The stored columns receive the logical gradient followed by zeros in each head."""
     layer = _layer(d_v)
     heads, width = layer.num_heads, layer.op_d_v
     y = torch.randn(B, T, heads, width).bfloat16()
     y[..., d_v:] = 0
     out = layer._project(y.reshape(B, T, heads * width), torch.float32)
     out.sum().backward()
-    got = layer.o_proj.weight.grad.clone()
-    layer.o_proj.weight.grad = None
-    plain = torch.nn.functional.linear(y[..., :d_v].reshape(B, T, heads * d_v), layer.o_proj.weight.bfloat16())
+    got = layer.o_proj.weight.grad.view(layer.hidden_size, heads, width)
+    weight = layer.state_dict()["o_proj.weight"].detach().requires_grad_()
+    plain = torch.nn.functional.linear(y[..., :d_v].reshape(B, T, heads * d_v), weight)
     plain.float().sum().backward()
-    assert got.shape == layer.o_proj.weight.shape and torch.equal(got, layer.o_proj.weight.grad)
+    assert torch.equal(got[..., :d_v], weight.grad.view(layer.hidden_size, heads, d_v))
+    assert not got[..., d_v:].any()

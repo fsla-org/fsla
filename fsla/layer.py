@@ -46,7 +46,6 @@ from typing import TYPE_CHECKING
 import torch
 import torch.nn as nn
 
-from fsla._inference_copy import InferenceCopy, reads_copy
 from fsla._state import DenseState, dense_state
 from fsla.engine.decode_step import run_step
 from fsla.engine.facts.call import refuse_backward
@@ -60,7 +59,6 @@ from fsla.ops.produce import (
     ProducerWeights,
     produce_decode,
     produce_prefill,
-    projection_dtype,
 )
 from fsla.routing.decay import validate_decay_source
 from fsla.routing.producer import Routing, _init_packed_router
@@ -82,28 +80,53 @@ if TYPE_CHECKING:
 __all__ = ["FSLA", "LayerContinuation"]
 
 
-def _value_rows(heads: int, d_v: int, width: int):
-    """The value projection's rows as the producer reads them: each head's ``d_v`` rows and ``width - d_v`` zero rows after
-    them, so the producer's one GEMM writes each head's values at ``width`` with exact zero channels past ``d_v`` -- in
-    the same pass, no copy of the values (the weight itself where ``width`` is ``d_v``)."""
-    def rows(W: torch.Tensor) -> torch.Tensor:
-        if width == d_v:
-            return W
-        per_head = W.reshape(heads, d_v, W.shape[-1])
-        return nn.functional.pad(per_head, (0, 0, 0, width - d_v)).reshape(heads * width, W.shape[-1])
-    return rows
+class _Projection(nn.Linear):
+    """A linear with one padded axis in storage and logical per-head widths in checkpoints."""
 
+    def __init__(self, hidden: int, heads: int, width: int, stored: int, *, value: bool) -> None:
+        self.heads, self.width, self.stored = heads, width, stored
+        self.axis = 0 if value else 1
+        self.logical_shape = (heads * width, hidden) if value else (hidden, heads * width)
+        shape = (heads * stored, hidden) if value else (hidden, heads * stored)
+        super().__init__(shape[1], shape[0], bias=False, dtype=torch.bfloat16)
 
-def _output_columns(heads: int, d_v: int, width: int):
-    """The output projection's weight as the layer reads it: each write head's ``d_v`` columns and ``width - d_v`` zero
-    columns after them, so the op's ``y`` (``width`` a head) is the GEMM's operand as it stands -- no copy of ``y``, and the
-    zero columns meet the zero channels (the weight itself where ``width`` is ``d_v``)."""
-    def columns(W: torch.Tensor) -> torch.Tensor:
-        if width == d_v:
-            return W
-        per_head = W.reshape(W.shape[0], heads, d_v)
-        return nn.functional.pad(per_head, (0, width - d_v)).reshape(W.shape[0], heads * width)
-    return columns
+    def _channels(self, weight: torch.Tensor, width: int) -> torch.Tensor:
+        return weight.unflatten(self.axis, (self.heads, width)).narrow(self.axis + 1, 0, self.width)
+
+    def _store(self, source: torch.Tensor, target: torch.Tensor) -> None:
+        if self.width != self.stored:
+            target.zero_()
+        self._channels(target, self.stored).copy_(self._channels(source, self.width))
+
+    @torch.no_grad()
+    def reset_parameters(self) -> None:
+        """Draw exactly the logical Linear, including its fan-in and random-number consumption."""
+        logical = self.weight.new_empty(self.logical_shape, dtype=torch.float32)
+        nn.init.kaiming_uniform_(logical, a=5 ** 0.5)
+        self._store(logical, self.weight)
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        if self.width != self.stored:
+            key = prefix + "weight"
+            logical = self._channels(destination[key], self.stored)
+            destination[key] = logical.clone(memory_format=torch.contiguous_format).view(self.logical_shape)
+
+    @torch.no_grad()
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        key = prefix + "weight"
+        source = state_dict.get(key)
+        if isinstance(source, torch.Tensor):
+            if tuple(source.shape) != self.logical_shape:
+                error_msgs.append(f"size mismatch for {key}: expected {self.logical_shape}, got {tuple(source.shape)}")
+                return
+            if self.width != self.stored:
+                packed = source.new_empty(self.weight.shape, dtype=self.weight.dtype)
+                self._store(source, packed)
+                state_dict[key] = packed
+            elif local_metadata.get("assign_to_params_buffers"):
+                state_dict[key] = source.to(self.weight.dtype).contiguous()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
 
 @dataclass(frozen=True)
@@ -153,8 +176,8 @@ class FSLA(nn.Module):
         d_v: per-head value width, any from 1. It sizes ``v_proj`` and ``o_proj``; the default is the width the chunk
             matrix is built at. The op takes a whole number of 8-channel pieces, so the producer writes the values at
             ``d_v`` rounded up to 8 (``op_d_v``: zero channels from zero rows of the value projection, in the same pass)
-            and ``o_proj``'s weight is read padded per head with zero columns to ``op_d_v``, so the op's ``y`` feeds it as it
-            stands; the layer's state is the op's, at ``op_d_v``.
+            and ``o_proj`` stores zero columns up to ``op_d_v`` in each head, so the op's ``y`` feeds it as it stands.
+            The layer's state is the op's, at ``op_d_v``.
         decay: a decay source (:mod:`fsla.routing.decay`), or ``None`` for a
             non-decaying recurrence. Validated against the topology at construction.
         layer_idx: index into the recurrent cache.
@@ -210,29 +233,20 @@ class FSLA(nn.Module):
         self.segments = segments
 
         #: Gain columns follow the routing logits in write then read-term order.
-        self.route_W = nn.Parameter(torch.empty(num_heads, columns, hidden_size))
-        _init_packed_router(self.route_W)
+        route = torch.empty(num_heads, columns, hidden_size, dtype=torch.float32)
+        _init_packed_router(route)
+        self.route_W = nn.Parameter(route.bfloat16())
+        del route
         #: ONE BIAS A COLUMN: `route_bias` the routing columns' alone, `gain_bias` the gain columns' only bias
         if routing.bias:
-            self.route_bias = nn.Parameter(torch.zeros(num_heads, columns - routing.gain_columns))
+            self.route_bias = nn.Parameter(torch.zeros(num_heads, columns - routing.gain_columns, dtype=torch.float32))
         else:
             self.register_parameter("route_bias", None)
         gain_bias = 0.0 if routing.gain_bias_init is None else init_side_gain_bias(routing.gain_bias_init)
-        self.gain_bias = nn.Parameter(torch.full((num_heads, routing.gain_columns), gain_bias))
+        self.gain_bias = nn.Parameter(torch.full((num_heads, routing.gain_columns), gain_bias, dtype=torch.float32))
         self.value_dim = num_heads * d_v
-        self.v_proj = nn.Linear(hidden_size, self.value_dim, bias=False)
-        self.o_proj = nn.Linear(self.value_dim, hidden_size, bias=False)
-        #: the weights' copies for a step no gradient flows through (fsla/_inference_copy.py).
-        self._route_copy = InferenceCopy()
-        #: the two biases as the producer's launch reads them, fp32
-        self._route_bias_copy = InferenceCopy()
-        self._gain_bias_copy = InferenceCopy()
-        #: the value projection's rows as the producer reads them, each head's padded with zero rows to `op_d_v`
-        self._value_rows = _value_rows(num_heads, d_v, self.op_d_v)
-        self._v_copy = InferenceCopy(self._value_rows)
-        #: the output projection's columns as the layer reads them, each write head's padded with zero columns to `op_d_v`
-        self._output_columns = _output_columns(self.num_heads, d_v, self.op_d_v)
-        self._o_copy = InferenceCopy(self._output_columns)
+        self.v_proj = _Projection(hidden_size, num_heads, d_v, self.op_d_v, value=True)
+        self.o_proj = _Projection(hidden_size, num_heads, d_v, self.op_d_v, value=False)
 
         #: Which kernel the last forward took. A plain attribute, not a buffer:
         #: diagnostic state must not enter a state_dict and must not be cast by
@@ -240,6 +254,33 @@ class FSLA(nn.Module):
         #: cannot spy on the call it is timing, and wall-clock cannot tell two arms
         #: apart.
         self.last_execution_backend: str | None = None
+
+    def _apply(self, fn, recurse=True):
+        """Keep the native mixed precision on moves and casts. Explicit double precision serves the reference."""
+        native = {}
+        for param in (self.route_W, self.v_proj.weight, self.o_proj.weight, self.route_bias, self.gain_bias):
+            if param is not None:
+                dtype = torch.float32 if param is self.route_bias or param is self.gain_bias else torch.bfloat16
+                native[id(param)] = dtype
+                if param.grad is not None:
+                    native[id(param.grad)] = dtype
+
+        def move(tensor):
+            result = fn(tensor)
+            dtype = native.get(id(tensor))
+            if dtype is None or result.dtype in (dtype, torch.float64):
+                return result
+            return tensor.to(device=result.device, dtype=dtype)
+
+        return super()._apply(move, recurse=recurse)
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        if local_metadata.get("assign_to_params_buffers"):
+            for name in ("route_W", "route_bias", "gain_bias"):
+                parameter, source = getattr(self, name), state_dict.get(prefix + name)
+                if parameter is not None and isinstance(source, torch.Tensor):
+                    state_dict[prefix + name] = source.to(parameter.dtype).contiguous()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
     # --- accessors ----------------------------------------------------------
 
@@ -327,10 +368,12 @@ class FSLA(nn.Module):
 
     def _project(self, out: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
         """The output projection, bf16 operands, in the caller's dtype: ``out`` is the op's ``y`` at ``op_d_v`` a head,
-        read as it stands against the weight's zero-padded columns (``_output_columns``)."""
-        W = self.o_proj.weight
-        W = self._o_copy(W, torch.bfloat16) if reads_copy(W) else self._output_columns(W.to(torch.bfloat16))
-        return nn.functional.linear(out.to(torch.bfloat16), W).to(dtype)
+        read as it stands against the weight's zero-padded columns."""
+        weight = self.o_proj.weight
+        if weight.dtype != torch.bfloat16:
+            weight = weight.bfloat16()
+        with torch.autocast(out.device.type, enabled=False):
+            return nn.functional.linear(out.bfloat16(), weight).to(dtype)
 
     def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
         """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads
@@ -339,17 +382,11 @@ class FSLA(nn.Module):
         return produce_prefill(x, self.routing, self._weights(x) if weights is None else weights, whole_tiles=whole_tiles)
 
     def _weights(self, x: torch.Tensor) -> ProducerWeights:
-        """The layer's weights as the producer reads them: the reused copies when no gradient flows."""
-        dtype = projection_dtype(x)
-        route_W = self._route_copy(self.route_W, dtype) if reads_copy(self.route_W) else self.route_W.to(dtype)
-        v_W = self.v_proj.weight
-        v_W = self._v_copy(v_W, torch.bfloat16) if reads_copy(v_W) else self._value_rows(v_W.to(torch.bfloat16))
-        route_bias, gain_bias = self.route_bias, self.gain_bias
-        if route_bias is not None and reads_copy(route_bias):
-            route_bias = self._route_bias_copy(route_bias, torch.float32)
-        if reads_copy(gain_bias):
-            gain_bias = self._gain_bias_copy(gain_bias, torch.float32)
-        return ProducerWeights(route_W=route_W, route_bias=route_bias, gain_bias=gain_bias, v_W=v_W)
+        """The producer reads the parameters directly. The fp64 reference widens them when requested."""
+        route, value = self.route_W, self.v_proj.weight
+        if x.dtype == torch.float64:
+            route, value = route.double(), value.double()
+        return ProducerWeights(route_W=route, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=value)
 
     def _prefill(self, x: torch.Tensor, state, decay):
         """THE PREFILL (docs/specs/interface/segments.md). A call the plan does not cut is one op call: the producer's one call

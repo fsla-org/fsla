@@ -294,11 +294,9 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     density = torch.empty((0,) if decode else (1 + G, D), dtype=torch.uint8, device=device)
     counts = torch.empty(counted, dtype=torch.int64, device=device)
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
-    bias = weights.route_bias
     extension().produce(
-        x.to(torch.bfloat16).contiguous(), weights.route_W.to(torch.bfloat16).contiguous(),
-        None if bias is None else bias.to(torch.float32).contiguous(), weights.gain_bias.to(torch.float32).contiguous(),
-        weights.v_W.to(torch.bfloat16).contiguous(), digits, scales, masks, values, density, counts, residues, gain,
+        x.to(torch.bfloat16).contiguous(), weights.route_W, weights.route_bias, weights.gain_bias,
+        weights.v_W, digits, scales, masks, values, density, counts, residues, gain,
         list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
         list(made.words))
 
