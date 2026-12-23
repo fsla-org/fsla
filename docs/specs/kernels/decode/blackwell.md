@@ -68,6 +68,7 @@ This keeps the unit from rounding a small scale product to zero before the digit
 4. **Update, then read.** A written leaf is decoded to FP32 and its deposit added. The lane adds the leaf, times its read
    coefficient, to its eight running channel sums and its mass. The leaf is then rounded once to its group's quantum and its
    record and lo line stored back from registers. A leaf that is only read takes its hi line and tail alone.
+   The walk clamps each reconstructed mantissa to the [page format's lower bound](../../state/page.md) before scaling.
 5. **Join the warps.** The warps' sums meet in shared memory and are reduced to one numerator row and one mass.
    At 96 and 128 channels the finishing warp reduces the mass separately. Its first lane owns the mass
    contribution and broadcasts the inverse so all 32 lanes can serve value columns.
