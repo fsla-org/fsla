@@ -60,7 +60,6 @@ struct Widen {
       for (; level < past; ++level) widen(rows + args.level[level].lines * S::kLineBytes);
       if (level == Depth) level = 0;
       ops::async_fence();
-      ops::warp_sync();
       arrive(ready(edges, Handoffs::kWidened + ring.index), lead);
       ring.advance(fit.depth * fit.pair_stages);
     }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE INTRA'S ROLES TOGETHER (docs/guides/blackwell/intra.md#hand-offs), on a card: a launch returns on every shape of
 the nest -- one tile pair, half a window, a whole window with both read blocks, two write stages a tile pair, four
-terms over a whole window (a group a term, a row reduced between the drain's two passes), slices through the swap slots
+terms over a whole window (a group a term, a row reduced between the drain's two passes), swapped slices across both passes
 and four terms of four 16-digit levels in one group over a whole window -- and its sums are the fp64
 within-window term's, slot by slot under the intra's rule. The oracle's arms grade every cell
 (`csrc/fsla/src/intra/tests/oracle_pair.py`); these are the kernel's first run of a change."""
@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.cuda]
 CELLS = (("carry-alt-k4-16x16-T64-s45259", 0), ("carry-alt-k4-256x256-T1024-s26361", 0),
          ("carry-alt-k4-256x256-T4096-s39032", 0), ("carry-alt-k2-16x16x16x16-T2048-carried-s41239", 0),
          ("carry-alt-k4-256x256-T1024-q4-s63104", 4096), ("carry-alt-k2-16x16x16x16-T65536-q4-s30517", 4096),
-         (SWAPPED, 512))
+         SWAPPED)
 
 
 def _reference(read, write, values, widths, window):

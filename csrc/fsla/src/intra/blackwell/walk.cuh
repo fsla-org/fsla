@@ -132,7 +132,9 @@ __device__ __forceinline__ Signal& released(Handoffs& edges, unsigned index) {
   return edges.edge[index].released;
 }
 
+//: The leader publishes the whole warp's work after every lane has fenced its accesses.
 __device__ __forceinline__ void arrive(Signal& signal, bool lead) {
+  ops::warp_sync();
   if (lead) ops::mbar_arrive(ops::smem_addr(&signal));
 }
 

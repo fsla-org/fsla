@@ -34,7 +34,9 @@ materialized. It reads no state. Its ruled form:
 - A CONSTANT COST IS LAWFUL, and the masks are a suggestion: the intra reads no mask and no density for its sums.
 
 <a id="contract"></a>THE KERNEL'S CONTRACT (`fsla.ops.intra.intra`): it adds into planes its caller holds (the
-carry's, or zeroed ones), from the bundle's tile-major rows, the prepared writer and read products and the raw values. It takes depth 1 to 4,
+carry's, or zeroed ones), from the bundle's tile-major rows, the prepared writer and read products and the raw values.
+Each output plane must be disjoint from the other plane and every input. The entry rejects overlapping byte ranges
+before launch. The intra has no stamp rows, so on a stamped call it adds only in the play pass. It takes depth 1 to 4,
 every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-channel pieces up to 128 -- its values read
 and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
 ([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include

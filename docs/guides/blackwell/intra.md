@@ -176,6 +176,7 @@ of the factors.
 
 Every barrier is a transaction barrier in the controls tile. A waiter counts its own uses of a barrier to know the phase it
 waits for. Each asynchronous write has both edges: the release is its issue edge, the full or stored barrier its completion.
+For a warp's arrival, each lane fences its accesses, then the warp synchronizes before its leader signals the barrier.
 
 | Barrier | Completes on | Waited on by |
 | --- | --- | --- |

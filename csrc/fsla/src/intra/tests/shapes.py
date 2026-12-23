@@ -7,14 +7,16 @@ import dataclasses
 
 #: three levels of 256 digits at 128 channels: one term's read slices alone pass tensor memory's room, so some are swapped
 #: (docs/specs/kernels/intra/blackwell.md#shared-memory)
-SWAPPED = "three 256-digit levels, two terms, 128 channels"
+_SWAPPED = "three 256-digit levels, two terms, 128 channels"
+#: In a 4,096-token window, the CTA that pairs blocks 15 and 16 drains both. Only 64 rows of block 16 are live.
+SWAPPED = (_SWAPPED, 2112)
 
 
 def shaped(cell: str, tokens: int):
     """The spec of ``cell``, at ``tokens`` where they are not the cell's own (0)."""
     from measure.cells import by_name
 
-    if cell != SWAPPED:
+    if cell != _SWAPPED:
         spec = by_name(cell)
         return dataclasses.replace(spec, tokens=tokens) if tokens else spec
     spec = by_name("carry-alt-k4-256x256-T1024-q4-s63104")

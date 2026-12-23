@@ -40,14 +40,24 @@ namespace {
 using I64 = std::int64_t;
 using Layout = plan::IntraLayout;
 
-void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+struct Operand {
+  std::uintptr_t begin, end;
+  const char* name;
+
+  void disjoint(const Operand& other) const {
+    STD_TORCH_CHECK(end <= other.begin || other.end <= begin, name, " overlaps ", other.name);
+  }
+};
+
+Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
   check_operand(tensor, dtype, device, name);
   const auto dims = tensor.sizes();
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
-  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignof(uint4) == 0,
-                  name, " requires a 16-byte aligned base");
+  const auto begin = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
+  STD_TORCH_CHECK(begin % alignof(uint4) == 0, name, " requires a 16-byte aligned base");
+  return {begin, begin + tensor.numel() * tensor.element_size(), name};
 }
 
 }  // namespace
@@ -83,13 +93,18 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   args.levels = levels;
   //: the read digits' unit, rounded once; the writer factor carries the write digits'
   args.unit = static_cast<float>(std::pow(Layout::kDigitMost, -levels));
-  operand(values, device, Dtype::BFloat16, {batch, call.tokens, heads, call.channels},
-          "intra values");
-  operand(write_factor, device, Dtype::Float, {batch, heads, call.tokens}, "intra writer factor");
-  operand(read_factor, device, Dtype::Float, {batch, term_planes, call.tokens},
-          "intra term factor");
-  operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "intra num");
-  operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "intra den");
+  const auto numerator =
+      operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "intra num");
+  const auto mass = operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "intra den");
+  numerator.disjoint(mass);
+  const auto input = [&](const Tensor& tensor, Dtype dtype, Shape expected, const char* name) {
+    const auto range = operand(tensor, device, dtype, expected, name);
+    numerator.disjoint(range);
+    mass.disjoint(range);
+  };
+  input(values, Dtype::BFloat16, {batch, call.tokens, heads, call.channels}, "intra values");
+  input(write_factor, Dtype::Float, {batch, heads, call.tokens}, "intra writer factor");
+  input(read_factor, Dtype::Float, {batch, term_planes, call.tokens}, "intra term factor");
   //: a box is one head's 64-channel slice of a write tile, zeros past the value width
   encode_map_3d(args.values_map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
                 const_cast<void*>(values.const_data_ptr()), call.channels, heads,
@@ -104,11 +119,11 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   for (int i = 0; i < levels; ++i) {
     const int blocks = call.widths[i] / Layout::kBlockDigits;
     args.widths[i] = call.widths[i];
-    operand(read[i], device, Dtype::Byte,
-            {batch, term_planes, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits},
-            "intra read");
-    operand(write[i], device, Dtype::Byte,
-            {batch, heads, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits}, "intra write");
+    input(read[i], Dtype::Byte,
+          {batch, term_planes, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits},
+          "intra read");
+    input(write[i], Dtype::Byte,
+          {batch, heads, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits}, "intra write");
     args.read[i] = read[i].const_data_ptr<std::uint8_t>();
     args.write[i] = write[i].const_data_ptr<std::uint8_t>();
   }
