@@ -24,24 +24,25 @@ before either one runs. The fold's oracle, `carry:fold_oracle`, includes plannin
 
 ## Call workspace
 
-The [segment policy](../../specs/interface/segments.md#memory-handle) and allocator use the same worst-case
-layout in `common/plan/carry_plan.h`. The first 384 bytes hold the box, traversals, ring allocation and range
-bases for up to 16 terms and one writer at four levels. Each base counts digits from the end of the record.
-Multiply it by the number of write batch-heads, ceil(T/32) and four to get a byte offset. Each reserved level
-holds its full aligned width in digits, so its start is a multiple of 64 bytes even for one token.
+The [segment policy](../../specs/interface/segments.md#memory-handle) cuts the logical sequence on window
+boundaries. For a step of L real tokens the layer requests T = 64 × ceil(L/64) positions from the producer.
+The planner and allocator use T for every operand and for the workspace, including the final partial window.
+For example, 40 real tokens require 64 positions and two mask words per masked digit.
+
+The worst-case layout in `common/plan/carry_plan.h` starts with a 384-byte record for the box, traversals,
+ring allocation and range bases for up to 16 terms and one writer at four levels. Each base counts digits
+from the end of the record. Multiply it by the number of write batch-heads, T/32 and four to get a byte
+offset. Each level reserves its full aligned width and starts on a 64-byte boundary.
 
 For each write batch-head and its G terms, charge M masked digits, counting the union of read levels G times.
-Reserve 4M × ceil(T/32) bytes after the record. Count the same number again for the projected masks. A tied mask
-can use less. For total aligned width B, depth D and actual value width d, the remaining projected bytes are
+Reserve 4M × (T/32) bytes after the record. Charge the same number for projected masks. A tied mask can use
+less. For total aligned width B, depth D and the op's value width d, the routing rows, scales and values take
 
-    (G + 1) × (64 × ceil(T/64) × B + 4TD) + 2Td
+    (G + 1) × T × (B + 4D) + 2Td bytes.
 
-Also charge 4T bytes per writer for the prepared writer product and 4TG for the read products
-when D exceeds one. A one-level read aliases its contiguous scale. The factor arrays and digit
-planes are head-major. The two zeroed sums are also head-major with consecutive token rows.
-
-Only the routing rows use whole 64-token tiles. The layer chooses whole windows for cuts. The allocator sizes
-the actual last stretch, including its partial word. No per-CTA memory is charged to this global budget.
+Also charge 4T bytes per writer for the prepared writer product and 4TG for the read products when D
+exceeds one. A one-level read aliases its contiguous scale. The factor arrays and digit planes are head-major.
+The two zeroed sums are also head-major with consecutive token rows. This global budget excludes per-CTA memory.
 
 ## Cooperative planner
 

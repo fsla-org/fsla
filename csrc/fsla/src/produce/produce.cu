@@ -29,7 +29,7 @@ namespace {
 using I64 = std::int64_t;
 using blackwell::Layout;
 //: FIXED by the tile-major routing contract and the token-packed masks.
-constexpr int kRowTokens = 64, kDigits = 16, kWordTokens = 32;
+constexpr int kRowTokens = Layout::kRowTokens, kDigits = 16, kWordTokens = 32;
 constexpr int kTied = -1;
 
 //: An operand's base is aligned to what reads it: 16 bytes for a plane's lines and a tile copy's source, an element
@@ -82,7 +82,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
                   "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
                   "[H d_v, hidden]");
-  const I64 batch = x.size(0), tokens = x.size(1), hidden = x.size(2), heads = route_W.size(0);
+  const I64 batch = x.size(0), input_tokens = x.size(1), hidden = x.size(2),
+            heads = route_W.size(0);
   const I64 levels = static_cast<I64>(widths.size());
   STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
                   "the producer takes one to four levels and a solve code a side and level");
@@ -101,9 +102,15 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   blackwell::Arguments args{};
-  plan::ProduceCall call{
-      widths, terms, heads, hidden, channels, tokens, batch * heads * terms, {false, false, false},
-      false};
+  plan::ProduceCall call{widths,
+                         terms,
+                         heads,
+                         hidden,
+                         channels,
+                         input_tokens,
+                         batch * heads * terms,
+                         {false, false, false},
+                         false};
   int row_widths[Layout::kMaxRows];
   int rows = 0, gain_count = 0;
   I64 routing = 0;
@@ -138,10 +145,18 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   }
   const auto planned = plan::produce_profile_arm(profile, descriptor, device, call);
   const bool with_lo = !lo.empty(), decode = planned.mode == plan::kProduceDecode;
-  STD_TORCH_CHECK(!decode || (tokens == 1 && !with_lo),
+  STD_TORCH_CHECK(!decode || (input_tokens == 1 && !with_lo),
                   "a decode call of the producer is one token a sequence and writes no lo plane");
 
-  operand(x, device, Dtype::BFloat16, {batch, tokens, hidden}, "the producer's hidden states");
+  //: The descriptor and hidden map describe the input. Output planes share the requested stride.
+  const I64 tokens = values.dim() == 4 ? values.size(1) : 0;
+  STD_TORCH_CHECK(
+      tokens == input_tokens
+          || (!decode && tokens == Layout::tiled_tokens(input_tokens)
+              && tokens <= std::numeric_limits<std::int32_t>::max()),
+      "the producer's output length must match the input or fill its last prefill tile");
+  operand(x, device, Dtype::BFloat16, {batch, input_tokens, hidden},
+          "the producer's hidden states");
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
           "the producer's routing weights");
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
@@ -311,7 +326,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       to.ring = static_cast<int>(std::min<I64>(F::kMaxRing, room / to.stage_bytes));
     });
     to.copies = (to.stages + to.stride - 1) / to.stride;
-    to.view = wide ? F::kWide : F::kPlain;
     to.step[0] = wide ? 0 : static_cast<int>(stage);
     to.step[1] = wide ? to.stride : 0;
     const I64 element = sizeof(__nv_bfloat16), row = hidden * element;
@@ -323,11 +337,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                     const_cast<void*>(tensor.const_data_ptr()), dims, strides, boxes,
                     CU_TENSOR_MAP_SWIZZLE_128B);
     };
-    encode(&to.maps.states[to.view], x, 1, batch, F::kSequences);
+    encode(&to.maps.states, x, 1, batch, F::kSequences);
     for (int box = 0; box < F::kBoxes; ++box) {
-      encode(&to.maps.weights[to.view][Layout::kRouting][box], route_W, heads, routing + gain_count,
-             F::kOctet << box);
-      encode(&to.maps.weights[to.view][Layout::kValues][box], v_W, heads, channels,
+      encode(&to.maps.weights[Layout::kRouting * F::kBoxes + box], route_W, heads,
+             routing + gain_count, F::kOctet << box);
+      encode(&to.maps.weights[Layout::kValues * F::kBoxes + box], v_W, heads, channels,
              F::kOctet << box);
     }
     to.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
@@ -369,6 +383,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.batch = static_cast<int>(batch);
   args.heads = static_cast<int>(heads);
   args.tokens = static_cast<int>(tokens);
+  args.input_tokens = static_cast<int>(input_tokens);
   args.hidden = static_cast<int>(hidden);
   args.channels = static_cast<int>(channels);
   args.terms = static_cast<int>(terms);
@@ -397,7 +412,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                              <= std::numeric_limits<std::uint32_t>::max(),
                   "a plane of the producer's call passes a 32-bit index");
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
-                const_cast<void*>(x.const_data_ptr()), hidden, tokens, batch, Layout::kStageK,
+                const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
                 Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
   encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
   encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
