@@ -45,6 +45,35 @@ void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, cons
                   " requires a base aligned to ", alignment, " bytes");
 }
 
+//: Contiguous views can start inside another operand, even across dtypes. Read-only inputs may
+//: share storage. Each output must be disjoint from all inputs and every earlier output.
+struct OperandRanges {
+  struct Range {
+    std::uintptr_t start;
+    std::size_t bytes;
+  };
+
+  //: FIXED by five inputs, values, density, counts, gains and four pairs of planes per level.
+  Range ranges[5 + 4 + 4 * 2 * Layout::kMaxLevels];
+  int used = 0;
+
+  void add(const Tensor& tensor, bool writable) {
+    const auto elements = tensor.numel();
+    if (elements == 0) return;
+    const Range next{reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()),
+                     static_cast<std::size_t>(elements) * tensor.element_size()};
+    if (writable) {
+      for (int i = 0; i < used; ++i) {
+        const auto& other = ranges[i];
+        const bool apart = next.start < other.start ? other.start - next.start >= next.bytes
+                                                    : next.start - other.start >= other.bytes;
+        STD_TORCH_CHECK(apart, "producer writable storage overlaps another operand");
+      }
+    }
+    ranges[used++] = next;
+  }
+};
+
 //: A level's aligned width: the next power of two at or above 16.
 int aligned(I64 width) {
   int out = kDigits;
@@ -223,6 +252,19 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   if (with_lo)
     operand(*gains, device, Dtype::Float, {batch, heads, gain_count, tokens},
             "the producer's gains");
+
+  OperandRanges storage;
+  storage.add(x, false);
+  storage.add(route_W, false);
+  if (route_bias) storage.add(*route_bias, false);
+  storage.add(gain_bias, false);
+  storage.add(v_W, false);
+  storage.add(values, true);
+  storage.add(density, true);
+  storage.add(counts, true);
+  if (gains) storage.add(*gains, true);
+  for (const auto* planes : {&digits, &scales, &masks, &lo})
+    for (const auto& plane : *planes) storage.add(plane, true);
 
   const auto stream = current_stream(device);
   if (decode) {

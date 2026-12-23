@@ -40,10 +40,10 @@ struct Supply {
         source = tile.run[k].source;
       }
     }
-    const auto* bias =
-        reinterpret_cast<const unsigned*>(args.route_bias) + head * args.routing_columns + source;
     unsigned value[kLaneLines] = {};
     if (args.route_bias != nullptr && columns != 0) {
+      const auto* bias =
+          reinterpret_cast<const unsigned*>(args.route_bias) + head * args.routing_columns + source;
       static_for<kLaneLines>([&](auto k) {
         const unsigned at = lane * kLaneLines + decltype(k)::value - first;
         value[decltype(k)::value] = ops::load_global_u32(bias + (at < columns ? at : 0u));

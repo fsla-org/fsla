@@ -121,6 +121,8 @@ struct Solver {
       at = Token::of(args, place, warp, lane);
       live = block < place.live;
       if (ops::lane_all(live)) take(args, place, at, quarter, tile, c, held);
+      //: Every lane must finish its tensor fence before lane zero releases the quarter.
+      ops::warp_sync();
       ops::mbar_arrive_if(ops::smem_addr(&accumulator.released), lane == 0);
       next = tile.first_row;
       end = tile.first_row + tile.rows;

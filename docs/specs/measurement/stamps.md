@@ -68,7 +68,8 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   Rebinding during a held call is refused. Reset, rebind and thread exit drain queued work on that stream before
   releasing the tensor and copy sources. Ordinary calls on other threads remain independent;
 - <a id="trace-operators"></a>THE TRACE OPERATORS (`fsla_trace_*`, `csrc/fsla/trace_api.cpp`) are a registration unit of their
-  own, linked by the tree's own library alone: where no stamped arm is linked, none exists. A run binds `fsla_trace_bind(entries)` (a CUDA int32 `[entries, 2]` tensor, zeroed), lists the launches since with
+  own, linked by the tree's own library alone: where no stamped arm is linked, none exists. A run binds `fsla_trace_bind(entries)`
+  (a zeroed, contiguous CUDA int32 `[entries, 2]` tensor with an 8-byte aligned base), lists the launches since with
   `fsla_trace_launches()` (one `kernel first blocks warps cap` line each, `first` in entries) and writes a launch's record with
   `fsla_trace_write(host_entries, launch, name, plain, recorded)`. The entries a call needs are the sum over its launches of
   `blocks * warps * (kHead + cap)` (`measure/provider.py`'s `_stamped`, a stamped entry's `ready`). A stamped entry's build binds scratch rows first (`measure/provider.py`'s `_bind_scratch`): a subject's build calls its launch once, and a stamped arm refuses a launch with no rows bound. <a id="across-launches"></a>A call of several launches (the prefill's
