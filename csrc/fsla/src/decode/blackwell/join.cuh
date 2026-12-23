@@ -117,10 +117,9 @@ struct Join {
                       __uint_as_float(words[2]), __uint_as_float(words[3]));
     }
 
-    float inverse = 0.0f;
-    if (kSeparate || lane == kMassLane)
-      inverse = fsla::joint_inverse(kSeparate ? mass : v.x, args.eps);
-    inverse = ops::lane_broadcast(inverse, kMassLane);
+    //: All lanes take the same reciprocal path, including when the inverse is subnormal.
+    const float joint_mass = ops::lane_broadcast(kSeparate ? mass : v.x, kMassLane);
+    const float inverse = fsla::joint_inverse(joint_mass, args.eps);
     const uint2 pairs = make_uint2(fsla::joint_quotients(v.x, v.y, inverse),
                                    fsla::joint_quotients(v.z, v.w, inverse));
     void* out = ops::gather_wide(args.out, visit.head, args.channels * 2u);

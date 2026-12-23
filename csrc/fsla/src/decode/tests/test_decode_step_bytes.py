@@ -112,6 +112,24 @@ def test_stamp_rows_require_an_aligned_pair():
         ops.fsla_trace_reset()
 
 
+@pytest.mark.parametrize("exponent", [125, 126, 127])
+@pytest.mark.parametrize("width", [32, 128])
+def test_large_joint_mass_preserves_the_quotient(exponent, width):
+    """A single matching leaf has equal numerator and mass on both decode join paths."""
+    import fsla
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+
+    topology = Topology.opaque((16,))
+    row = torch.zeros((1, 1, 1, 16), device="cuda")
+    row[..., 0] = 1
+    routes = RouteFactors.from_levels(topology, (row * 2.0**(exponent - 63),), (row * 2.0**63,))
+    values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
+    y, _ = fsla.decode_step(routes, values, state)
+    torch.testing.assert_close(y, values, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("exponent", [0, -30, 30])
 @pytest.mark.parametrize("width", [32, 96, 128])
 def test_digit_scaling_preserves_small_coefficients(exponent, width):

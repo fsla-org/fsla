@@ -33,7 +33,7 @@ The lanes then meet at `ops::warp_sync()` before the elected lane issues both co
 | --- | --- | --- |
 | A run's two bulk copies | All lanes fenced and synchronized after the last loads from this slot | Five runs, behind the one being worked on |
 | A trip's loads: two of 16 bytes a lane from the numerators, one word from the masses | The slot's barrier, once a run | One trip: a trip's loads are issued before the trip before it is worked on |
-| The inverse: eps added, the reciprocal's approximation, two fused multiply-adds | The mass's load | Nothing: the numerators' multiplies follow it |
+| The inverse: eps added, then `rcp_rn_positive` with scaling for a denominator at least `2^126` | The mass's load | Nothing: the numerators' multiplies follow it |
 | Eight multiplies, four roundings to BF16 pairs | The inverse | Nothing |
 | One 16-byte store a lane into the output | The pairs | Never waited for |
 
