@@ -34,6 +34,7 @@ exports_files(
     [
         "__init__.py",
         "entries.bzl",
+        "forward_facts.py",
         "provider.py",
         "subjects.py",
     ],

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from fsla_devtools.cells import cell, facts
 
+from measure.forward_facts import oracle_requirement
 from measure.subjects import SUBJECTS
 from tests.oracle import sides
 
@@ -33,6 +34,10 @@ def evaluate() -> tuple[dict, list[dict], list[dict]]:
 def test_every_subject_is_one_entry_on_every_cell_of_its_kind_it_takes():
     _namespace, entries, _sides = evaluate()
     declared = {(json.loads(e["params"])["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}
+    for arm, name in declared:
+        plan = oracle_requirement(SUBJECTS[arm], cell(name))
+        assert plan["target"] and plan["status"] == "unverified"
+        assert (plan["subject"], plan["cell"]) == (arm, name)
     for name, subject in SUBJECTS.items():
         wanted = {c for c, f in facts().items() if f["kind"] == subject.kind
                   and (not subject.decodes or f["decode_steps"] > 0) and (f["context"] > 0) == subject.continues}
