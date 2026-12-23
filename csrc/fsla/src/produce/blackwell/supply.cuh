@@ -67,8 +67,8 @@ struct Supply {
   }
 
   //: @region supply_slot
-  //: A slot's copies: each live block's slice of the hidden states, then the tile's weight copies as the launch
-  //: listed them.
+  //: A slot's copies: each live block's slice of the hidden states, then each weight run largest box first,
+  //: walking the launch list backwards.
   __device__ __forceinline__ static void slot(const Arguments& args, const plan::ProduceTile& tile,
                                               const Place& at, ops::SmemAddr slot,
                                               ops::SmemAddr full, int stage, unsigned bytes,
@@ -80,7 +80,7 @@ struct Supply {
     const ops::SmemAddr weights = slot + args.blocks * S::kBlockBytes;
     const CUtensorMap* maps = &args.maps.weights[0][0];
 #pragma unroll 1
-    for (int c = 0; c < tile.copies; ++c) {
+    for (int c = tile.copies - 1; c >= 0; --c) {
       const unsigned word = tile.copy[c];
       ops::stage_box_3d_if(weights + (word & Layout::kCopyField) * Layout::kLineBytes,
                            maps + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), k,

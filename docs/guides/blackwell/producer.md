@@ -48,13 +48,15 @@ The launch sizes the hidden-state box for the number of blocks in a step. The se
 the layout the issuer reads. The map ends at the true sequence length. In an odd final pair, the
 second block is zero-filled and has no tensor steps. The ready barrier counts the full box even then.
 
-The stages tile is the one run-time tile. A slot's lines are K-major under the 128-byte swizzle: a line is one token's, or
-one column's, 64 elements of the hidden width. A tensor map's box is fixed and a swizzled box lands on a swizzle period of
-eight lines, so a run of a tile's weights (its gains, its rows, its values) is copied in boxes of 8 << k lines, six maps a
-weights tensor, and each run starts on a line that is a multiple of 8. The launch lists a tile's weight copies once, ten
-at most, and the supply lane walks that list a stage; the lines a box reads past its run are columns the
-solvers never read. The bias step's operands are plain K-major 16-byte lines, a step's last eight elements a block of zeros
-both share.
+The stages tile is the one run-time tile. In a slot's K-major layout under the 128-byte swizzle,
+a line holds 64 elements of one token or one weight column. Each run starts on a multiple of eight lines
+to respect the swizzle period. The launch uses six fixed tensor maps per weight tensor for boxes of
+8 << k lines. It lists up to ten weight copies per tile, in increasing box size within each run.
+
+At every stage the supply lane walks the list backwards to issue each run's largest box first.
+The boxes write disjoint lines and all count toward the same ready barrier. The solvers ignore
+columns a box reads past its run. The bias step uses plain K-major 16-byte lines. Both operands
+share a block of zeros for the last eight elements of the step.
 
 ## The stage graph
 
