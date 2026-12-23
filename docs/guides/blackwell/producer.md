@@ -66,8 +66,8 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | --- | --- | --- | --- | --- |
 | A slot's tile copies | Supply lane | The slot's release | Every slot the issuer does not hold | The slot full, on the copies' bytes |
 | A tile's bias lines: eight 4-byte global loads a lane, each split into three BF16 pieces, then eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
-| A block's bias step of a tile | Issuer | The lines ready; the block's accumulator's release | None | After the second block's, the lines' release |
-| A stage's steps, block by block | Issuer | The slot full | None: the supply is ahead | The stage's commit, the slot's release. A block's last step of a tile hands its accumulator over |
+| A block's bias step | Issuer | The bias lines ready and the last hidden step issued | None | The block's hand-over. The lines are released after both blocks |
+| A stage's steps, block by block | Issuer | The slot full and, for the first stage, the block's accumulator released | The supply is ahead | The stage's commit releases the slot |
 | The hand-over: the rows left in place and the values swept, then a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | A sweep's next chunk; then all eleven loads of a thread's chunks, and one wait | The accumulator's release |
 | A row left in place: its loads, its solve, its stores | The same warps | Its own loads | The next chunk's load | Nothing of its own |
 | The held rows: solve, quantize, stores | Solver warps | The accumulator's hand-over | A chunk's logits on two to four chains; nothing on memory | Nothing |
@@ -75,12 +75,17 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 
 ### The issuer's order
 
-For a tile the issuer waits for its bias lines, then walks its stages. In the tile's first stage it takes each block in
-turn: it waits for the block's accumulator to be released, issues the bias step, which overwrites the accumulator, and then
-the stage's four steps. In every later stage it issues four steps a block. A stage ends with one commit, the slot's
-release. A block's last step of a tile is followed by a commit of its own, the accumulator's hand-over, so the first block's rows are being taken
-while the second block's last steps run, and the next tile's first steps into the first block run while the second block's
-rows are taken.
+The issuer waits for a tile's bias lines, then walks its stages. Each stage contributes four
+steps per live block. At the first stage the issuer waits for each block's previous accumulator
+release before writing that block. Its first hidden step overwrites the accumulator. All later
+steps add to it.
+
+In the last stage the issuer adds each block's bias step after the full dot product. A large
+common bias added earlier can round away small contributions from each stage before they sum.
+The issuer commits the block's hand-over immediately after its bias step so the first block's
+solvers can start while the second block finishes. It commits the bias lines' release only after
+both blocks, including when the first and last stages coincide. Each stage ends with a commit
+releasing its operand slot.
 
 ### A solver warp's order
 
@@ -89,7 +94,9 @@ holds, which are the tile before's, one after another as soon as it holds them, 
 hand-over. At a head's first hand-over the gain columns
 come first: each thread forms its token's gains and holds them for the head. It then sweeps the rows left in place and the
 values where they are, a chunk in flight ahead, issues the eleven loads of its chunks as one burst, waits once, masks the
-tail of a held row that ends inside a chunk, and arrives on the accumulator's release. The held words of the tile before
+tail of a held row that ends inside a chunk, and fences its tensor reads. The warp synchronizes
+after the fences and before lane zero signals the accumulator's release. An absent block still
+synchronizes and signals, without reading the accumulator. The held words of the tile before
 are dead through the sweeps, so the sweeps' chunks and the held words never share the registers. The CTA's last group has
 no tile after it and is solved after its last step.
 
@@ -131,12 +138,13 @@ waiter is ever a lap behind its barrier.
 | --- | --- | --- |
 | A slot full, a ring's depth of them | The lane's arrival and its copies' bytes | The issuer, before the slot's first step |
 | A slot released | The stage's commit | The supply lane |
-| Bias lines ready, two | Warp 9's arrival after its lanes' fences | The issuer, before the tile's first bias step |
-| Bias lines released | The commit after the second block's bias step | Warp 9 |
+| Bias lines ready, two | Warp 9's arrival after its lanes' fences | The issuer, before the tile's first stage |
+| Bias lines released | The commit after the last stage's bias steps | Warp 9 |
 | An accumulator handed over, two | The commit after the block's last step of a tile | The block's four solver warps |
-| An accumulator released | Four arrivals, a solver warp each after its loads have landed and its rows in place are stored | The issuer, before the block's next bias step |
+| An accumulator released | Four arrivals, one per solver warp after its warp barrier | The issuer, before the next tile's first hidden step for that block |
 
-A stage's commits are two; a tile's first stage adds one, its last adds two.
+The issuer commits one operand slot release per stage. The last stage also commits the two
+accumulator hand-overs and the bias lines' release, even when the second block is absent.
 
 The order of every wait and arrival is replayed outside the kernel under random interleavings, each tenant's contents
 tagged, before a role's body changes it.
@@ -161,8 +169,8 @@ Each component's line is stated here before its code: who executes it, how often
 | --- | --- | --- |
 | Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one copy for all hidden-state rows in the slot and one per weight box |
 | Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 4-byte loads, their splits and eight 16-byte stores a lane; a fence; one arrival |
-| Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; one commit. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
-| Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |
+| Issuer, a stage | One elected lane of warp 8, once a stage | One slot wait, four hidden steps per live block and a slot commit. The first stage waits for each reused accumulator. The last adds a bias step per live block, commits both hand-overs and releases the bias lines |
+| Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, a tensor fence, a warp barrier and one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
 | Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
 | Solver, a sparsemax row of w logits | The same | The same centering, sum, count, vote, reciprocal, packing and stores. The threshold uses the sum alone and the normalized excess gives the digit directly. |
