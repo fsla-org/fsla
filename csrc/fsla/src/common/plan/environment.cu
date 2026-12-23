@@ -176,7 +176,7 @@ StepShape checked_step(const std::vector<int64_t>& widths, const std::vector<int
   constexpr int max_channels = 2 * CarryLayout::kWide;
   STD_TORCH_CHECK(channels > 0 && channels <= max_channels && channels % 8 == 0,
                   "step value width must be a multiple of 8 from 8 to 128, got ", channels);
-  return {checked_shape(widths, masked, batch_terms, writers), writers, channels};
+  return {checked_shape(widths, masked, batch_terms, writers), channels};
 }
 
 }  // namespace
@@ -204,29 +204,8 @@ std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths
   const auto step = checked_step(widths, masked, batch_terms, writers, channels);
   const auto bytes = step.bytes(writers, tokens);
   STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
-  const HeadCut cut{1, width_bits(widths), device_facts(static_cast<int>(device)).sms};
-  return {bytes.workspace, bytes.inputs, step.fill_heads(cut)};
-}
-
-std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,
-                                      std::vector<int64_t> masked, int64_t batch_terms,
-                                      int64_t writers, int64_t channels, int64_t batch,
-                                      int64_t length, int64_t limit) {
-  STD_TORCH_CHECK(limit > 0, "max_memory requires a positive byte limit");
-  STD_TORCH_CHECK(
-      length >= 1 && batch >= 1 && writers % batch == 0,
-      "a step policy takes a length of a token or more and write heads of whole sequences");
-  const int window = static_cast<int>(fsla_prefill_window(device));
-  const auto step = checked_step(widths, masked, batch_terms, writers, channels);
-  const HeadCut cut{batch, width_bits(widths), device_facts(static_cast<int>(device)).sms};
-  const auto policy = step.policy(limit, window, length, cut);
-  if (!policy.served) {
-    const auto minimum = step.bytes(1, length < window ? length : window);
-    STD_TORCH_CHECK(false, "max_memory limit of ", limit, " bytes cannot hold ",
-                    length < window ? "one sequence" : "one window",
-                    " of one write head, requiring ", minimum.workspace + minimum.inputs, " bytes");
-  }
-  return {policy.tokens, policy.heads};
+  const auto sms = device_facts(static_cast<int>(device)).sms;
+  return {bytes.workspace, bytes.inputs, step.fill_heads(width_bits(widths), sms)};
 }
 
 std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,

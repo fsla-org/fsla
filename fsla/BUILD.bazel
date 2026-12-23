@@ -65,7 +65,6 @@ filegroup(
     srcs = [
         "segmentation.py",
         "//fsla/ops:_ext",
-        "//fsla/ops:window",
         "//fsla/routing:quant",
         ":init",
     ],

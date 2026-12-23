@@ -66,17 +66,12 @@ from fsla.routing.producer import Routing, _init_packed_router
 from fsla.routing.side_gain import init_side_gain_bias
 from fsla.routing.types import LeafMassDecay
 from fsla.segmentation import (
-    DEFAULT_SEGMENTS,
     ExecutionContext,
     ExecutionStrategy,
     HeadBlock,
-    SegmentContext,
-    SegmentHandle,
-    SegmentPlan,
-    SegmentPolicy,
     TokenFirst,
-    _legacy_choice,
     _select,
+    default_execution,
 )
 
 if TYPE_CHECKING:
@@ -169,13 +164,6 @@ def _unpack_continuation(continuation):
     return continuation.state
 
 
-class _Unset:
-    """Omission is distinct from the explicit choice segments=None."""
-
-
-_UNSET = _Unset()
-
-
 class FSLA(nn.Module):
     """Factored sparse linear attention.
 
@@ -196,12 +184,7 @@ class FSLA(nn.Module):
         execution: a selector from immutable `ExecutionContext` to one library `ExecutionStrategy`.
             Each prefill chooses once. A one-token call with a continuation bypasses selection.
             `fsla.max_memory(limit_bytes)` selects by peak working bytes excluding parameters and public I/O.
-        segments: a :class:`~fsla.SegmentPolicy` (the most tokens and write heads a step may hold; :func:`fsla.max_tokens`
-            makes one), a segment handle (:func:`fsla.max_memory`, or any function from a
-            :class:`~fsla.segmentation.SegmentContext` to a policy or ``None``), or ``None`` (one prefill is one op call).
-            The default is 64 windows a step of every head, ``SegmentPolicy(max_tokens=65_536)``. The layer's, not the op's:
-            the plan of a call is made once (:func:`fsla.segment_plan`), and the layer loops over its head blocks and, in
-            each, its token steps, carrying the block's state (docs/specs/interface/segments.md).
+        The default selects head-first execution with at most 65,536 tokens per step.
     """
 
     def __init__(
@@ -213,8 +196,7 @@ class FSLA(nn.Module):
         d_v: int = 64,
         decay=None,
         layer_idx: int | None = None,
-        segments: SegmentPolicy | SegmentHandle | None | _Unset = _UNSET,
-        execution: Callable[[ExecutionContext], ExecutionStrategy] | _Unset = _UNSET,
+        execution: Callable[[ExecutionContext], ExecutionStrategy] = default_execution,
     ) -> None:
         super().__init__()
         if not isinstance(routing, Routing):
@@ -224,18 +206,9 @@ class FSLA(nn.Module):
                 "callable feature map is not taken (docs/specs/interface/bundle.md).")
         if type(d_v) is not int or d_v < 1:
             raise ValueError(f"d_v must be a positive exact int, got {d_v!r}")
-        if execution is not _UNSET and segments is not _UNSET:
-            raise TypeError("choose either execution or segments")
-        if execution is not _UNSET and not callable(execution):
+        if not callable(execution):
             raise TypeError("execution must be a callable returning an ExecutionStrategy")
-        self.execution = None if execution is _UNSET else execution
-        if segments is _UNSET:
-            segments = DEFAULT_SEGMENTS if execution is _UNSET else None
-        if segments is not None and type(segments) is not SegmentPolicy and not callable(segments):
-            raise TypeError(
-                f"segments is a fsla.SegmentPolicy, a segment handle (fsla.max_memory, a function of the call's context "
-                f"returning a policy or None), or None; got {type(segments).__name__}"
-            )
+        self.execution = execution
         for name, value in (("hidden_size", hidden_size), ("num_heads", num_heads)):
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive exact int, got {value!r}")
@@ -253,7 +226,6 @@ class FSLA(nn.Module):
         self.routing = routing
         self.decay = decay
         self.layer_idx = layer_idx
-        self.segments = segments
 
         #: Gain columns follow the routing logits in write then read-term order.
         route = torch.empty(num_heads, columns, hidden_size, dtype=torch.float32)
@@ -503,34 +475,25 @@ class FSLA(nn.Module):
             return decay
         return LeafMassDecay(dials=tuple(dial[first:last] for dial in decay.dials))
 
-    def _segment_context(self, x: torch.Tensor) -> SegmentContext:
-        """What a handle is told of this call: the levels' digits, each side's maskable levels (a read level any read term of
-        which can make zeros), the batch, the heads per sequence and terms per head, the value width, the device and the
-        length."""
-        topology = self.routing.topology
-        masked = tuple(sum(1 << level for level in range(topology.D) if topology.can_zero(side, level))
-                       for side in ("read", "write"))
-        #: the ALIGNED widths: a step's bytes are its data's (docs/specs/state/format.md#two-topologies)
-        return SegmentContext(widths=tuple(self.routing.topology.padded_widths), masked=masked, batch=x.shape[0],
-                              write_heads=self.num_heads, read_terms=self.read_terms, value_width=self.op_d_v,
-                              device=x.device, length=x.shape[1])
-
     def _execution_context(self, x: torch.Tensor, *, stateful: bool, output: str) -> ExecutionContext:
         """Read only declaration, tensor metadata and device properties."""
         from fsla.ops._ext import device_index
         from fsla.ops.window import _window_of
 
-        context = self._segment_context(x)
+        topology = self.routing.topology
+        widths = tuple(topology.padded_widths)
+        masked = tuple(sum(1 << level for level in range(topology.D) if topology.can_zero(side, level))
+                       for side in ("read", "write"))
         layout = self.routing.layout()
         fmt = format_of(self.routing.topology, batch_heads=1, d_v=self.op_d_v)
         props = torch.cuda.get_device_properties(x.device) if x.is_cuda else None
-        shared = sum(width for i, width in enumerate(context.widths)
-                     if context.masked[0] & (1 << i) and layout.read_support_offsets[i] < 0)
-        rows = (1 + self.read_terms) * len(context.widths) - sum(
-            len(layout.tied_terms(i)) for i in range(len(context.widths)))
+        shared = sum(width for i, width in enumerate(widths)
+                     if masked[0] & (1 << i) and layout.read_support_offsets[i] < 0)
+        rows = (1 + self.read_terms) * len(widths) - sum(
+            len(layout.tied_terms(i)) for i in range(len(widths)))
         return ExecutionContext(
-            widths=context.widths, masked=context.masked, batch=context.batch, write_heads=context.write_heads,
-            read_terms=context.read_terms, value_width=context.value_width, device=context.device, length=context.length,
+            widths=widths, masked=masked, batch=x.shape[0], write_heads=self.num_heads,
+            read_terms=self.read_terms, value_width=self.op_d_v, device=x.device, length=x.shape[1],
             logical_widths=tuple(self.routing.topology.widths), hidden_width=self.hidden_size,
             logical_value_width=self.d_v, stored_value_width=fmt.DV, state_bytes_per_head=fmt.atoms_per_bh * fmt.page_bytes,
             input_dtype=x.dtype, output_dtype=x.dtype if output == "full" else torch.bfloat16,
@@ -542,14 +505,7 @@ class FSLA(nn.Module):
 
     def _execution(self, x, stateful, output):
         context = self._execution_context(x, stateful=stateful, output=output)
-        selector = self.execution
-        if selector is None:
-            return _select(context, lambda c: _legacy_choice(self.segments, c))
-        return _select(context, selector)
-
-    def _segment_plan(self, x: torch.Tensor) -> SegmentPlan:
-        """Compatibility inspection for a stateless forward. The executor resolves each invocation independently."""
-        return self._execution(x, False, "full").plan
+        return _select(context, self.execution)
 
     # --- state accounting (zoology's Hybrid.state_size reads these) ----------
 

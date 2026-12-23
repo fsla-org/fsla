@@ -472,8 +472,8 @@ def test_the_layer_takes_the_declaration_and_its_widths_and_nothing_spelled_out(
     signature = inspect.signature(fsla.FSLA.__init__)
     assert list(signature.parameters) == [
         "self", "routing", "hidden_size", "num_heads",
-        "d_v", "decay", "layer_idx", "segments", "execution"]
-    for name in ("hidden_size", "num_heads", "d_v", "decay", "layer_idx", "segments", "execution"):
+        "d_v", "decay", "layer_idx", "execution"]
+    for name in ("hidden_size", "num_heads", "d_v", "decay", "layer_idx", "execution"):
         assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 

@@ -44,9 +44,7 @@ and the op decides how it runs, inside the call.
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
 | execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `Unsegmented`, `default_execution`,
-`InfeasibleStrategy` | STABLE |
-| segmentation | `SegmentPolicy(max_tokens, max_heads)`, `max_tokens(n)`, `max_memory(bytes)`, `segment_plan(length, policy, *,
-batch, heads)` | STABLE |
+`InfeasibleStrategy`, `max_tokens(n)`, `max_memory(bytes)` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
@@ -93,10 +91,8 @@ _EXPORTS = {
     "TokenFirst": "fsla.segmentation",
     "InfeasibleStrategy": "fsla.segmentation",
     "default_execution": "fsla.segmentation",
-    "SegmentPolicy": "fsla.segmentation",
     "max_memory": "fsla.segmentation",
     "max_tokens": "fsla.segmentation",
-    "segment_plan": "fsla.segmentation",
 }
 
 if TYPE_CHECKING:
@@ -116,13 +112,11 @@ if TYPE_CHECKING:
         ExecutionStrategy,
         HeadFirst,
         InfeasibleStrategy,
-        SegmentPolicy,
         TokenFirst,
         Unsegmented,
         default_execution,
         max_memory,
         max_tokens,
-        segment_plan,
     )
 
 
@@ -166,7 +160,7 @@ __all__ = [
     # the stateful surface — a fixed-size recurrent state, NOT a KV cache
     "dense_state",
     "FSLAState",
-    # segmentation: the policy a layer is given, its makers, and the one function that plans a call (fsla/segmentation.py)
+    # Prefill execution
     "ExecutionContext",
     "ExecutionStrategy",
     "Unsegmented",
@@ -174,10 +168,8 @@ __all__ = [
     "TokenFirst",
     "InfeasibleStrategy",
     "default_execution",
-    "SegmentPolicy",
     "max_tokens",
     "max_memory",
-    "segment_plan",
     # oracle — ships in the wheel; it is the definition (docs/guides/testing.md)
     "naive_fsla",
     # configuration

@@ -1,6 +1,6 @@
 ---
 id: interface/segments
-spec: Segmentation is the layer's: a segment policy bounds a step's tokens and write heads, the plan takes whole windows, and the op runs one segment unaware of it.
+spec: The layer selects one execution strategy per prefill and splits only at whole windows.
 applies-to:
   - "fsla/segmentation.py"
   - "fsla/layer.py"
@@ -38,20 +38,18 @@ planner takes the largest whole number of windows under that limit whenever a sp
 `InfeasibleStrategy`. Every step prices and requests whole 64-token tiles. A partial tail contributes no
 extra values or mass, and only the logical output slice is returned.
 
-### Selectors and compatibility
+### Selectors
 
-<a id="default-policy"></a>`default_execution` keeps the head-first order with 65,536 tokens per step.
-<a id="policy"></a>`max_tokens(n)` is both a selector and the existing `SegmentPolicy(max_tokens=n)`.
-<a id="handles"></a>`segments=` accepts that policy, a legacy handle receiving `fsla.segmentation.SegmentContext`
-and returning a policy or `None`, or explicit `None` for one unsegmented call. `execution=` and `segments=`
-are mutually exclusive. The layer adapts either form of `max_memory` to its complete working memory model.
-Calling the helper directly with an old context retains the earlier step-only calculation.
+<a id="default-policy"></a>`default_execution` selects head-first order with at most 65,536 tokens per step.
+<a id="policy"></a>`execution=fsla.max_tokens(n)` selects `HeadFirst(max_tokens=n)`.
+<a id="handles"></a>Use `execution=lambda _: fsla.Unsegmented()` for one call or supply a selector
+that chooses a strategy from the context. `execution=fsla.max_memory(limit_bytes)` applies the layer's
+working storage model to each candidate.
 
 ### Working storage
 
 <a id="memory-handle"></a>`strategy.working_memory_bytes(context)` models the peak simultaneously live
-internal tensor storage for fused inference. A budget that previously covered only a step's operands
-and workspace may now be refused. Parameters and public inputs and outputs, including an in-place
+internal tensor storage for fused inference. Parameters and public inputs and outputs, including an in-place
 continuation, are excluded. A projected call's assembled vectors are public output. A full call counts
 them as working storage. Track retained state and allocator peaks separately.
 

@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""Layer execution, including the compatibility policy and the shared block and token planner.
+"""Layer execution and its shared block and token planner.
 
     layer = fsla.FSLA(routing, hidden_size=2048, num_heads=4, execution=fsla.max_memory(512 * 2**20))
     layer = fsla.FSLA(routing, hidden_size=2048, num_heads=4, execution=lambda c: fsla.TokenFirst(65_536))
@@ -11,10 +11,9 @@ planner preserves whole windows at every split. See docs/specs/interface/segment
 """
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import torch
@@ -25,16 +24,12 @@ __all__ = [
     "HeadBlock",
     "HeadFirst",
     "InfeasibleStrategy",
-    "SegmentContext",
-    "SegmentHandle",
     "SegmentPlan",
-    "SegmentPolicy",
     "TokenFirst",
     "Unsegmented",
     "default_execution",
     "max_memory",
     "max_tokens",
-    "segment_plan",
     "step_bytes",
 ]
 
@@ -43,51 +38,6 @@ def _positive(name: str, value) -> int:
     if type(value) is not int or value < 1:
         raise ValueError(f"{name} is a positive exact int, got {value!r}")
     return value
-
-
-@dataclass(frozen=True, slots=True)
-class SegmentPolicy:
-    """THE MOST A STEP MAY HOLD: ``max_tokens`` tokens and ``max_heads`` WRITE heads (the state's owners; a step takes
-    all terms of each read), each a positive exact int or ``None``,
-    no limit on that axis."""
-
-    max_tokens: int | None = None
-    max_heads: int | None = None
-
-    def __call__(self, context: ExecutionContext) -> ExecutionStrategy:
-        return HeadFirst(max_heads=self.max_heads, max_tokens=self.max_tokens)
-
-    def __post_init__(self) -> None:
-        for name in ("max_tokens", "max_heads"):
-            value = getattr(self, name)
-            if value is not None:
-                _positive(name, value)
-
-
-#: THE LAYER'S POLICY when it is given none: 64 windows a step of every head, revisited when the prefill is first timed
-DEFAULT_SEGMENTS = SegmentPolicy(max_tokens=65_536)
-
-
-@dataclass(frozen=True, slots=True)
-class SegmentContext:
-    """WHAT A HANDLE IS TOLD of a call, none of it data: the digits of each level (its ALIGNED width, the data format a step
-    holds: docs/specs/state/format.md#two-topologies), which levels each side can hold a
-    mask on (a bit a level, the read side first: a level-side whose activation cannot make exact zeros has none), the
-    batch, the write heads per sequence and terms per read, the values' channels a head, the device and the sequence's
-    length in tokens."""
-
-    widths: tuple[int, ...]
-    masked: tuple[int, int]
-    batch: int
-    write_heads: int
-    read_terms: int
-    value_width: int
-    device: torch.device
-    length: int
-
-
-#: A SEGMENT HANDLE: the call's context in, the policy of its steps out (``None``: no limit, one op call)
-SegmentHandle = Callable[[SegmentContext], "SegmentPolicy | None"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,38 +88,21 @@ class SegmentPlan:
         ]
 
 
-def segment_plan(length: int, policy: SegmentPolicy, *, batch: int, heads: int) -> SegmentPlan:
-    """THE PLAN, made once a call: ``length`` tokens of ``batch`` sequences of ``heads`` write heads under ``policy``.
-
-    The planner's answer (``fsla_segment_plan``, ``csrc/fsla/src/common/plan/segments.h``) on the current device's window
-    (:func:`fsla.ops.window.window_of`). Heads: where the head maximum holds one sequence's write heads a block is the most
-    whole sequences under it, else the most of one sequence's write heads, the last block of a sequence holding the rest.
-    Tokens: a sequence no longer than the token maximum is one step; a longer one is cut into steps of the largest whole
-    number of the card's windows under it, the last step shorter; where the maximum is below one window no cut exists, and
-    the planner refuses the plan, naming the window. A call no maximum cuts is one op call and asks no card."""
-    for name, value in (("length", length), ("batch", batch), ("heads", heads)):
-        _positive(name, value)
-    if type(policy) is not SegmentPolicy:
-        raise TypeError(f"a segment plan is made under a fsla.SegmentPolicy, got {type(policy).__name__}")
-    return _plan(length, policy, batch, heads, None)
-
-
-def _plan(length, policy, batch, heads, window):
-    whole_tokens = policy.max_tokens is None or length <= policy.max_tokens
-    whole_heads = policy.max_heads is None or batch * heads <= policy.max_heads
+def _plan(length, strategy: HeadFirst | TokenFirst, batch, heads, window):
+    whole_tokens = strategy.max_tokens is None or length <= strategy.max_tokens
+    whole_heads = strategy.max_heads is None or batch * heads <= strategy.max_heads
     if whole_tokens and whole_heads:
         return SegmentPlan.whole(length, batch, heads)
     from fsla.ops._ext import extension
-    from fsla.ops.window import window_of
 
     steps, tokens, sequences, block_heads = extension().fsla_segment_plan(
-        length, 0 if whole_tokens else policy.max_tokens, 0 if whole_heads else policy.max_heads,
-        batch, heads, window or window_of())
+        length, 0 if whole_tokens else strategy.max_tokens, 0 if whole_heads else strategy.max_heads,
+        batch, heads, window)
     return SegmentPlan(length=length, batch=batch, heads=heads, steps=int(steps), tokens=int(tokens),
                        block_sequences=int(sequences), block_heads=int(block_heads))
 
 
-def _step_shape(context: SegmentContext):
+def _step_shape(context: ExecutionContext):
     """The step's aligned level widths, mask unions and batch-head counts at the planner boundary."""
     from fsla.ops._ext import device_index
 
@@ -184,18 +117,19 @@ def _step_shape(context: SegmentContext):
 class _MaxMemory:
     limit_bytes: int
 
-    def __call__(self, context: SegmentContext) -> SegmentPolicy | ExecutionStrategy:
-        """The layer uses its complete memory model. A SegmentContext alone exposes only step sizing."""
-        from fsla.ops._ext import extension
-
-        if isinstance(context, ExecutionContext):
-            return _under_budget(context, self.limit_bytes)
-        tokens, heads = extension().fsla_step_policy(
-            *_step_shape(context), context.batch, _positive("length", context.length), self.limit_bytes)
-        return SegmentPolicy(max_tokens=tokens or None, max_heads=heads or None)
+    def __call__(self, context: ExecutionContext) -> ExecutionStrategy:
+        return _under_budget(context, self.limit_bytes)
 
 
-def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
+@dataclass(frozen=True, slots=True)
+class _MaxTokens:
+    tokens: int
+
+    def __call__(self, context: ExecutionContext) -> HeadFirst:
+        return HeadFirst(max_tokens=self.tokens)
+
+
+def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
     """Worst-case workspace and projected inputs including scale products for a step of all heads, including a partial
     last window. The planner prices the complete 64-token tiles the layer requests for ``tokens`` logical tokens."""
     from fsla.ops._ext import extension
@@ -205,9 +139,9 @@ def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
     return workspace, inputs
 
 
-def max_tokens(tokens: int) -> SegmentPolicy:
-    """The policy of at most ``tokens`` tokens a step, every head."""
-    return SegmentPolicy(max_tokens=tokens)
+def max_tokens(tokens: int) -> _MaxTokens:
+    """Select head-first execution with at most ``tokens`` tokens per step."""
+    return _MaxTokens(_positive("max_tokens", tokens))
 
 
 def max_memory(limit_bytes: int) -> _MaxMemory:
@@ -220,13 +154,21 @@ class InfeasibleStrategy(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionContext(SegmentContext):
+class ExecutionContext:
     """Immutable prefill facts. Widths are aligned in `widths` and unpadded in `logical_widths`.
 
     `value_width` is the op's channel count, between the layer's logical count and the state's stored width.
     `output` is `full` or `projected`. No field retains an operand or requires a tensor value.
     """
 
+    widths: tuple[int, ...]
+    masked: tuple[int, int]
+    batch: int
+    write_heads: int
+    read_terms: int
+    value_width: int
+    device: torch.device
+    length: int
     logical_widths: tuple[int, ...]
     hidden_width: int
     logical_value_width: int
@@ -267,7 +209,10 @@ class HeadFirst(ExecutionStrategy):
     max_tokens: int | None = None
 
     def __post_init__(self):
-        SegmentPolicy(self.max_tokens, self.max_heads)
+        if self.max_tokens is not None:
+            _positive("max_tokens", self.max_tokens)
+        if self.max_heads is not None:
+            _positive("max_heads", self.max_heads)
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,12 +224,13 @@ class TokenFirst(ExecutionStrategy):
 
     def __post_init__(self):
         _positive("max_tokens", self.max_tokens)
-        SegmentPolicy(self.max_tokens, self.max_heads)
+        if self.max_heads is not None:
+            _positive("max_heads", self.max_heads)
 
 
 def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     """The established head-first traversal with a logical maximum of 65,536 tokens per range."""
-    return DEFAULT_SEGMENTS(context)
+    return HeadFirst(max_tokens=65_536)
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,14 +261,13 @@ def _observe_execution():
 def _resolve(context: ExecutionContext, strategy: ExecutionStrategy) -> _Execution:
     if context.length < 1 or context.batch < 1 or context.write_heads < 1:
         raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
-    if type(strategy) is Unsegmented:
-        policy = SegmentPolicy()
-    elif type(strategy) in (HeadFirst, TokenFirst):
-        policy = SegmentPolicy(strategy.max_tokens, strategy.max_heads)
-    else:
-        raise TypeError("execution must return a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
     try:
-        plan = _plan(context.length, policy, context.batch, context.write_heads, context.window)
+        if type(strategy) is Unsegmented:
+            plan = SegmentPlan.whole(context.length, context.batch, context.write_heads)
+        elif type(strategy) in (HeadFirst, TokenFirst):
+            plan = _plan(context.length, strategy, context.batch, context.write_heads, context.window)
+        else:
+            raise TypeError("execution must return a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
     except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
         raise InfeasibleStrategy(str(exc)) from exc
     if _physical(plan.tokens) >= 2 ** 31:
@@ -410,7 +355,6 @@ def _peak(execution: _Execution) -> tuple[int, str]:
 def _fill_heads(context: ExecutionContext) -> int:
     from fsla.ops._ext import extension
 
-    # Ask StepShape for the same fill bound used by the native step policy.
     try:
         return int(extension().fsla_step_bytes(*_step_shape(context), 1)[2])
     except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
@@ -471,16 +415,3 @@ def _under_budget(context: ExecutionContext, limit: int) -> ExecutionStrategy:
     size, stage = minimum
     raise InfeasibleStrategy(f"max_memory limit of {limit} bytes cannot hold the smallest plan, requiring {size} bytes "
                              f"at {stage}")
-
-
-def _legacy_choice(policy, context: ExecutionContext) -> ExecutionStrategy:
-    if policy is None:
-        return Unsegmented()
-    if isinstance(policy, (SegmentPolicy, _MaxMemory)):
-        return policy(context)
-    bound = policy(SegmentContext(**{f.name: getattr(context, f.name) for f in fields(SegmentContext)}))
-    if bound is None:
-        return Unsegmented()
-    if type(bound) is not SegmentPolicy:
-        raise TypeError(f"a segment handle returns a fsla.SegmentPolicy or None, got {type(bound).__name__}")
-    return bound(context)

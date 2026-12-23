@@ -71,7 +71,7 @@ _LAUNCHLESS = {
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
-    "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a policy's maxima and the device's "
+    "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a strategy's bounds and the device's "
     "window (common/plan/segments.h); no device work",
     "carry_plan_bytes": "a host derivation over the call's shape and the device's window (the planning launch's workspace "
     "layout, common/plan/carry_plan.h); launches nothing",
@@ -79,8 +79,6 @@ _LAUNCHLESS = {
     "no device work",
     "fsla_step_bytes": "a host derivation over a step's shape and the device's window (common/plan/segments.h); "
     "no device work",
-    "fsla_step_policy": "a host derivation over a step's shape and length, a byte limit and the device's window and SM "
-    "count (common/plan/segments.h); no device work",
     "carry_build_stamp": "returns a compiled-in stamp",
     "intra_build_stamp": "returns a compiled-in stamp",
     "csrc_build_stamp": "returns a compiled-in stamp",

@@ -1,6 +1,6 @@
 ---
 id: interface/layer
-spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, segments, execution)` owns the projections, refuses training mode, and always returns its continuation.
+spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, execution)` owns the projections, refuses training mode, and always returns its continuation.
 applies-to:
   - "fsla/layer.py"
 ---
@@ -31,8 +31,7 @@ projection -- capturable in a CUDA graph. `self.training` refuses, independently
 ### Prefill execution
 
 `execution` selects a [traversal](segments.md) from the call's immutable metadata before the first projection.
-The existing `segments` argument adapts old policies and handles. Giving both arguments is an error, including
-an explicit `segments=None`. A token with a live state continues to bypass prefill selection.
+A token with a live state bypasses prefill selection.
 
 ```python
 def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:

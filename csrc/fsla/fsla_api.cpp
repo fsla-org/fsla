@@ -85,9 +85,6 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int tokens) -> int[]");
   m.def(
-      "fsla_step_policy(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int batch, "
-      "int length, int limit) -> int[]");
-  m.def(
       "fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, "
       "int window) -> int[]");
 }
@@ -112,7 +109,6 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_prefill_window", TORCH_BOX(&fsla::plan::fsla_prefill_window));
   m.impl("carry_plan_bytes", TORCH_BOX(&fsla::plan::carry_plan_bytes));
   m.impl("fsla_step_bytes", TORCH_BOX(&fsla::plan::fsla_step_bytes));
-  m.impl("fsla_step_policy", TORCH_BOX(&fsla::plan::fsla_step_policy));
   m.impl("fsla_segment_plan", TORCH_BOX(&fsla::plan::fsla_segment_plan));
 
   m.impl("csrc_build_stamp", TORCH_BOX(&fsla::csrc_build_stamp));

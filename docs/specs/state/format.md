@@ -32,7 +32,7 @@ addressed over the aligned widths; a digit past a logical width is never routed,
 an unrouted leaf has no mass. READS AT THE LOGICAL WIDTHS are the user's and the references': `RouteFactors.rows` and
 `.dequantized`, `Masks.live`, the oracle, `FSLAState.shape` and `materialize()` (the stored-but-unused digits dropped, as
 the channels past `d_v` are), and a decay's dials; the density byte counts the logical digits over the aligned width ([density](../interface/density.md#logical-width)).
-Every kernel read, its descriptor and the planner's step bytes (`SegmentContext.widths`) are at the aligned widths.
+Every kernel read, its descriptor and the planner's step bytes (`ExecutionContext.widths`) are at the aligned widths.
 Decode's walk is a mixed radix over the touched digits' counts, never the widths, and a digit past the logical width is a
 zero byte its ballot never touches. `d_v` is untouched by this: true at every interface, padded only inside the CTA.
 

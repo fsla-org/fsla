@@ -1,7 +1,7 @@
 """THE OP ON ONE SEGMENT, AND THE LAYER'S SEGMENTS.
 
 `fsla.prefill` runs the prefill call over the segment it is handed, building its own descriptor and workspace, and
-continues the state it is handed; the layer cuts a call into the head blocks and token steps of its segment policy's
+continues the state it is handed; the layer cuts a call into the head blocks and token steps of its strategy's
 plan, so its projections are bounded with the op. Graded here: the op against the fp64 oracle per slot, and a segmented
 call against the whole call, over token steps (short first segments among them), head blocks of whole sequences and of a
 range of one sequence's heads, stateless and on views of the caller's state, and the refusal of a plan no split can serve
@@ -175,22 +175,22 @@ def store_rounding(states) -> torch.Tensor:
 #: the policies a call of 2 sequences of 4 heads is cut by: token steps, whole sequences a block, a range of one sequence's
 #: heads a block, and both axes at once
 _POLICIES = [
-    lambda w: fsla.max_tokens(2 * w),
-    lambda w: fsla.SegmentPolicy(max_heads=4),
-    lambda w: fsla.SegmentPolicy(max_heads=3),
-    lambda w: fsla.SegmentPolicy(max_tokens=w, max_heads=1),
+    lambda w: fsla.HeadFirst(max_tokens=2 * w),
+    lambda w: fsla.HeadFirst(max_heads=4),
+    lambda w: fsla.HeadFirst(max_heads=3),
+    lambda w: fsla.HeadFirst(max_tokens=w, max_heads=1),
 ]
 
 
 @pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("policy", _POLICIES)
 def test_a_segmented_layer_matches_the_whole_call(policy):
-    layer = _layer(heads=4, segments=None).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
     x = torch.randn(2, 4 * window_of(), 64, device="cuda")
     with torch.no_grad():
         whole, whole_cont = layer(x)
     assert whole_cont.state is None
-    layer.segments = policy(window_of())
+    layer.execution = lambda context: policy(context.window)
     with torch.no_grad():
         segmented, cont = layer(x)
     assert cont.state is None, "a stateless call hands no state back, however it is cut"
@@ -203,15 +203,15 @@ def test_a_segmented_layer_matches_the_whole_call(policy):
 def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     """Head blocks run on views of the caller's state, bound to the whole call first, so the segmented call's state is the
     whole call's; a continuation after it, on the whole state, is the whole call's continuation."""
-    layer = _layer(heads=4, segments=None).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
     x, more = torch.randn(2, 4 * window_of(), 64, device="cuda"), torch.randn(2, window_of(), 64, device="cuda")
     with torch.no_grad():
         _, whole = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         y_whole, whole = layer(more, continuation=whole)
-        layer.segments = policy(window_of())
-        plan = layer._segment_plan(x)
+        layer.execution = lambda context: policy(context.window)
+        plan = layer._execution(x, True, "full").plan
         _, segmented = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
-        layer.segments = None
+        layer.execution = lambda _: fsla.Unsegmented()
         y_segmented, segmented = layer(more, continuation=segmented)
         #: the states the segmented call stores between its token steps, as the whole call over each step's prefix stores them
         steps = [layer(x[:, :k * plan.tokens], continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))[1]
@@ -226,18 +226,18 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
 
 @pytest.mark.requires_kernel("prefill", "carry")
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
-    layer = _layer(heads=4, segments=None).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")
     context = layer._execution_context(x, stateful=False, output="full")
     # The dense intermediate state is larger than the one-head whole-prompt estimate.
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert fsla.HeadFirst(1, window_of()).working_memory_bytes(context) > limit
-    layer.segments = fsla.max_memory(limit)
-    plan = layer._segment_plan(x)
+    layer.execution = fsla.max_memory(limit)
+    plan = layer._execution(x, False, "full").plan
     assert (plan.steps, plan.block_sequences, plan.block_heads) == (1, 1, 1)
     with torch.no_grad():
         segmented, _ = layer(x)
-        layer.segments = None
+        layer.execution = lambda _: fsla.Unsegmented()
         whole, _ = layer(x)
     torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
 
@@ -248,26 +248,27 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
 
     layer = _layer(heads=4).cuda().eval()
     x = torch.empty(1, 17, 64, device="cuda")
-    one = dataclasses.replace(layer._segment_context(x), write_heads=1)
+    one = dataclasses.replace(layer._execution_context(x, stateful=False, output="full"), write_heads=1)
     assert step_bytes(one, 17) == step_bytes(one, 64)
     context = layer._execution_context(x, stateful=False, output="full")
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert limit > sum(step_bytes(one, 64))
-    layer.segments = fsla.max_memory(limit)
-    plan = layer._segment_plan(x)
+    layer.execution = fsla.max_memory(limit)
+    plan = layer._execution(x, False, "full").plan
     assert plan.bounds() == [(0, 17)] and plan.block_heads == 1 and len(plan.blocks()) == 4
-    layer.segments = fsla.max_memory(limit - 1)
+    layer.execution = fsla.max_memory(limit - 1)
     with pytest.raises(RuntimeError, match=rf"requiring {limit} bytes"):
-        layer._segment_plan(x)
+        layer._execution(x, False, "full")
 
 
 def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_sequence_must_be_split():
     """A split sits on a window boundary, so a sequence longer than a maximum that is below one window has no plan: the planner
     refuses it, naming the window, before the producer or any kernel. A sequence no longer than the maximum is one step."""
-    layer = _layer(segments=fsla.SegmentPolicy(max_tokens=window_of() - 1, max_heads=1)).cuda().eval()
+    layer = _layer(execution=lambda c: fsla.HeadFirst(max_tokens=c.window - 1, max_heads=1)).cuda().eval()
     with torch.no_grad(), pytest.raises(RuntimeError, match=rf"the window is {window_of()} tokens"):
         layer(torch.randn(2, 3 * window_of(), 64, device="cuda"))
-    assert layer._segment_plan(torch.empty(2, window_of() - 1, 64, device="cuda")).steps == 1
+    short = torch.empty(2, window_of() - 1, 64, device="cuda")
+    assert layer._execution(short, False, "full").plan.steps == 1
 
 
 @pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])

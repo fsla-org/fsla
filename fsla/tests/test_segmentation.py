@@ -1,15 +1,9 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""SEGMENTATION (docs/specs/interface/segments.md): the policy, the plan of a call over its
-head blocks and token steps, the memory handle's policy, and the layer's loop over the plan.
+"""Check execution strategies, block and token plans, working storage and layer traversal.
 
-The plan is the planner's (`csrc/fsla/src/common/plan/segments.h`): on the host `plan_tool --segments` prints it for a window
-given by hand, no GPU; on a card `fsla.segment_plan` asks the library at the card's window,
-selected by the prefill matcher. A policy states the most tokens and the
-most write heads a step may hold; the plan takes the largest whole number of windows under the first, and whole
-sequences, or a range of one sequence's write heads, under the second. The layer's loop is pinned on the host with a
-stand-in for the op (the prefill's kernels are the card's): the producer's per-head weights sliced against a whole-heads
-produce in fp64, the output assembled block by block, and each block's state a view that lands in the caller's plane.
+Host tests use plan_tool at a specified window. Device tests use the prefill matcher's window.
+See docs/specs/interface/segments.md.
 """
 from __future__ import annotations
 
@@ -26,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import fsla  # noqa: E402
-from fsla.segmentation import HeadBlock, SegmentPlan, SegmentPolicy  # noqa: E402
+from fsla.segmentation import HeadBlock, SegmentPlan  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 W = 1024
@@ -123,38 +117,30 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
         assert plan.bounds()[-1][1] == length and 0 < plan.last <= plan.tokens <= (tokens or length)
 
 
-# --- the policy and the plan's Python face ----------------------------------------
-
-def test_a_call_no_maximum_cuts_is_one_op_call_and_asks_no_card():
-    for policy in (SegmentPolicy(), SegmentPolicy(max_tokens=500, max_heads=8), fsla.max_tokens(300)):
-        assert fsla.segment_plan(300, policy, batch=2, heads=4) == SegmentPlan.whole(300, 2, 4)
-
-
-@pytest.mark.parametrize(
-    "call",
-    [
-        lambda: SegmentPolicy(max_tokens=0),
-        lambda: SegmentPolicy(max_heads=True),
-        lambda: SegmentPolicy(max_heads=2.0),
-        lambda: fsla.max_tokens(0),
-        lambda: fsla.max_memory(-1),
-        lambda: fsla.segment_plan(0, SegmentPolicy(), batch=1, heads=1),
-        lambda: fsla.segment_plan(8, SegmentPolicy(), batch=0, heads=1),
-        lambda: fsla.segment_plan(8, SegmentPolicy(), batch=1, heads=1.0),
-    ],
-)
-def test_a_maximum_a_length_a_batch_heads_and_a_limit_are_positive_exact_ints(call):
-    with pytest.raises(ValueError, match="positive exact int"):
-        call()
-
-
-def test_the_policy_is_frozen_and_the_token_maker_is_a_policy():
-    policy = fsla.max_tokens(5_000)
-    assert policy == SegmentPolicy(max_tokens=5_000) and policy.max_heads is None and "SegmentPolicy" in fsla.__all__
+def test_execution_is_the_only_selector_and_the_default_is_bounded_head_first():
+    layer = _host_layer()
+    assert layer.execution is fsla.default_execution
+    assert not hasattr(layer, "segments")
+    for name in ("SegmentPolicy", "segment_plan"):
+        assert name not in fsla.__all__ and not hasattr(fsla, name)
+    with pytest.raises(TypeError, match="segments"):
+        fsla.FSLA(_routing(), hidden_size=32, num_heads=2, segments=None)
+    record = layer._execution(torch.empty(2, 300, 32), False, "full")
+    assert record.strategy == fsla.HeadFirst(max_tokens=65_536)
+    assert record.plan == SegmentPlan.whole(300, 2, 4)
+    layer.execution = fsla.max_tokens(300)
+    record = layer._execution(torch.empty(2, 300, 32), False, "full")
+    assert record.strategy == fsla.HeadFirst(max_tokens=300)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        policy.max_tokens = 1  # type: ignore[misc]
-    with pytest.raises(TypeError, match="SegmentPolicy"):
-        fsla.segment_plan(8, 8, batch=1, heads=1)  # type: ignore[arg-type]
+        record.strategy.max_tokens = 1
+
+
+@pytest.mark.parametrize("invalid", [0, -1, True, 1.5])
+def test_execution_limits_are_positive_exact_ints(invalid):
+    for make in (fsla.max_tokens, fsla.max_memory, fsla.TokenFirst, fsla.HeadFirst,
+                 lambda n: fsla.TokenFirst(64, max_heads=n), lambda n: fsla.HeadFirst(max_tokens=n)):
+        with pytest.raises(ValueError, match="positive exact int"):
+            make(invalid)
 
 
 def _routing(sparse: tuple[str | None, str | None] = ("write", "read"), widths: tuple[int, int] = (256, 256),
@@ -172,27 +158,6 @@ def _block_tensors(routes, values):
     raw values ``[B, T, H_w, d_v]``."""
     return [*(b.data for b in routes.read), *(b.data for b in routes.write), *routes.scales("read"), *routes.scales("write"),
             values]
-
-
-def test_the_layer_takes_a_policy_a_handle_or_none_and_its_default_is_64_windows_of_every_head():
-    assert fsla.FSLA(_routing(), hidden_size=64, num_heads=2).segments == SegmentPolicy(max_tokens=65_536)
-    with pytest.raises(TypeError, match="SegmentPolicy"):
-        fsla.FSLA(_routing(), hidden_size=64, num_heads=2, segments=4096)
-    layer = fsla.FSLA(_routing(), hidden_size=64, num_heads=2, segments=lambda context: 4096)
-    with pytest.raises(TypeError, match="returns a fsla.SegmentPolicy or None"):
-        layer._segment_plan(torch.randn(1, 8, 64))
-
-
-def test_a_handle_is_told_the_calls_context():
-    told = []
-    layer = fsla.FSLA(_routing(), hidden_size=64, num_heads=2, segments=lambda context: told.append(context))
-    x = torch.randn(3, 8, 64)
-    assert layer._segment_plan(x) == SegmentPlan.whole(8, 3, 2)
-    (context,) = told
-    assert (context.batch, context.write_heads, context.read_terms, context.device, context.length) == (
-        3, 2, layer.read_terms, x.device, 8)
-    assert context.value_width == layer.op_d_v and context.widths == tuple(layer.routing.topology.padded_widths)
-    assert len(context.masked) == 2
 
 
 # --- the layer's loop, on the host with a stand-in for the op --------------------------
@@ -338,8 +303,8 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     assert bool((state._plane == (5 if carrying else 0) + plan.steps).all())
 
 
-def _step(tokens, limit, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2), channels=40):
-    values = (tokens, W, limit, heads * read_terms, heads, channels, *masks, *widths)
+def _step(tokens, sms, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2), channels=40):
+    values = (tokens, sms, heads * read_terms, heads, channels, *masks, *widths)
     run = subprocess.run([str(TOOL), "--step", ",".join(map(str, values))],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
@@ -359,34 +324,6 @@ def test_step_bound_counts_the_physical_tokens_of_every_plane(tokens, read_terms
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 
 
-def _cut(length, limit, *, batch=4, heads=8, sms=40, channels=40, widths=(16, 128), read_terms=1, masks=(0, 0)):
-    """The memory handle's cut of a call at a limit: ``served``, ``tokens`` and ``heads`` (0: no maximum), the fill bound
-    ``fill`` and the carry's ``ctas`` a write head."""
-    values = (length, W, limit, batch * heads * read_terms, batch * heads, channels, *masks, batch, sms, *widths)
-    run = subprocess.run([str(TOOL), "--cut", ",".join(map(str, values))], capture_output=True, text=True, timeout=60)
-    assert run.returncode == 0, run.stderr
-    return json.loads(run.stdout)
-
-
-def _cost(count, tokens, **shape):
-    size = _step(tokens, 1, heads=count, read_terms=1, masks=(0, 0), **shape)
-    return size["workspace"] + size["inputs"]
-
-
-def _took(cut):
-    return cut["tokens"], cut["heads"]
-
-
-def test_a_short_step_fits_the_byte_limit_at_its_tile_boundary_even_below_the_fill_bound():
-    one = _cost(1, 64)
-    assert _cost(1, 1) == _cost(1, 40) == one < _cost(1, 65)
-    assert _took(_cut(40, _cost(32, 64))) == (0, 0)
-    assert _took(_cut(40, _cost(32, 64) - 1)) == (0, 24)
-    assert _took(_cut(40, one)) == (0, 1)
-    assert not _cut(40, one - 1)["served"]
-    assert not _cut(65, one)["served"]
-
-
 @pytest.mark.parametrize("length", [1, 32, 40, 64, 65, 129])
 def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(monkeypatch, length):
     """Include masked and dense levels, a padded value width and two sequences."""
@@ -400,7 +337,7 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
         assert routes.tokens == physical and values.shape == (2, physical, 3, 40)
         masks.check(routes)
         planes = [*_block_tensors(routes, values), *masks.tensors(), *scale_products(routes)]
-        context = layer._segment_context(x)
+        context = layer._execution_context(x, stateful=False, output="projected")
         step = _step(length, 1, widths=context.widths, masks=context.masked, read_terms=context.read_terms)
         assert sum(t.numel() * t.element_size() for t in planes) == step["inputs"]
         assert not values[:, length:].any()
@@ -419,106 +356,38 @@ def test_the_fill_bound_is_the_cards_sms_over_the_carrys_ctas_a_write_head():
     leaves (the share is the narrow one up to its width, else the wide one) times the value slices."""
     for widths, channels, ctas in [((16, 128), 40, 4), ((16, 128), 32, 2), ((256,), 128, 2), ((16, 16), 8, 1)]:
         for sms in (1, 40, 148, 1000):
-            cut = _cut(2048, 1 << 40, widths=widths, channels=channels, sms=sms)
+            cut = _step(2048, sms, widths=widths, channels=channels, masks=(0, 0))
             assert cut["ctas"] == ctas and cut["fill"] == -(-sms // ctas)
-
-
-def test_a_call_that_fits_is_one_step_and_a_call_that_does_not_cuts_whole_sequences_first():
-    assert _took(_cut(2048, _cost(32, 2048))) == (0, 0)
-    assert _took(_cut(2048, _cost(24, 2048))) == (0, 24), "three of four sequences a block"
-    assert _took(_cut(2048, _cost(16, 2048))) == (0, 16), "two sequences, the smallest block that fills the card"
-
-
-def test_head_ranges_come_after_whole_sequences_and_tokens_only_after_the_smallest_block_that_fills_the_card():
-    assert _cut(2048, 1, sms=40)["fill"] == 10
-    assert _took(_cut(2048, _cost(16, 2048) - 1)) == (W, 16), "the filling block, in windows"
-    assert _took(_cut(5000, _cost(16, 3 * W))) == (3 * W, 16), "the most whole windows of it that fit"
-    #: one window of the filling block does not fit: below the fill bound, whole sequences, then a range of one's heads
-    assert _took(_cut(2048, _cost(8, W))) == (W, 8)
-    assert _took(_cut(2048, _cost(5, W))) == (W, 5)
-    assert not _cut(2048, _cost(1, W) - 1)["served"], "one window of one write head is the least"
-    #: one sequence: a range of its heads down to the fill bound, 3 write heads on 12 SMs at 4 CTAs a head
-    one = dict(batch=1, heads=8, sms=12)
-    assert _cut(2048, 1, **one)["fill"] == 3
-    assert _took(_cut(2048, _cost(5, 2048), **one)) == (0, 5), "a range of the one sequence's heads"
-    assert _took(_cut(2048, _cost(3, 2048) - 1, **one)) == (W, 3), "tokens past the fill bound"
-
-
-def test_a_card_the_calls_heads_cannot_fill_is_cut_by_tokens_not_heads():
-    cut = _cut(2048, _cost(32, W), sms=4000)
-    assert cut["fill"] == 1000 and _took(cut) == (W, 0)
-
-
-def test_no_block_is_below_the_fill_bound_unless_one_window_of_the_filling_block_does_not_fit():
-    fill, smallest = 10, 16
-    seen = set()
-    least, most = _cost(1, W), _cost(32, 4 * W)
-    for limit in [*range(least - 1, most, (most - least) // 97), most]:
-        cut = _cut(4 * W, limit)
-        if not cut["served"]:
-            assert limit < least
-            continue
-        block = cut["heads"] or 32
-        seen.add((block, cut["tokens"]))
-        if cut["tokens"] == 0:
-            assert block >= fill, "a call cut by heads alone holds the fill bound"
-        elif block < fill:
-            assert cut["tokens"] == W and limit < _cost(smallest, W), "below the bound only past a window of it"
-        else:
-            assert block == smallest, "tokens only at the smallest block that fills the card"
-        assert _cost(block, cut["tokens"] or 4 * W) <= limit, "the step fits"
-    assert {block for block, _ in seen} >= {32, 24, 16}, "the sweep reaches every whole-sequence cut"
-
-
-def test_every_cut_the_memory_handle_makes_is_a_plan_that_covers_each_write_head_and_token_once():
-    batch, heads = 4, 8
-    limits = [_cost(n, t) for n in (1, 5, 8, 16, 24, 32) for t in (W, 2 * W, 4 * W)]
-    cuts = [(length, limit, _cut(length, limit)) for length in (W, 2_500, 4 * W) for limit in limits]
-    cuts = [(length, limit, cut) for length, limit, cut in cuts if cut["served"]]
-    plans = _planned([(length, cut["tokens"], cut["heads"], batch, heads) for length, _, cut in cuts])
-    for (length, _, cut), plan in zip(cuts, plans, strict=True):
-        assert plan.steps >= 1, "a cut is served by a plan"
-        covered = [(b, h) for block in plan.blocks()
-                   for b in range(*block.batch) for h in range(*block.heads)]
-        assert covered == [(b, h) for b in range(batch) for h in range(heads)]
-        assert plan.bounds()[0][0] == 0 and plan.bounds()[-1][1] == length
-        assert all(end - start == plan.tokens for start, end in plan.bounds()[:-1])
-        assert plan.tokens % W == 0 or plan.steps == 1
 
 
 @pytest.mark.parametrize("suffix", ["7,2,64,1,1,16", "2,2,64,2,0,16", "2,2,64,0,0,48",
                                     "34,2,64,1,1,16", "2,2,64,1,1,16,16,16,16,16"])
 def test_step_refuses_invalid_groups_masks_and_aligned_widths(suffix):
-    run = subprocess.run([str(TOOL), "--step", f"1024,1024,1,{suffix}"],
+    run = subprocess.run([str(TOOL), "--step", f"1024,1,{suffix}"],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 1 and "invalid carry shape" in run.stderr
 
 
 def test_step_refuses_a_size_that_would_wrap_its_byte_count():
-    run = subprocess.run([str(TOOL), "--step", "2147483647,1024,1,4000000000,500000000,128,15,15,256,256,256,256"],
+    run = subprocess.run([str(TOOL), "--step", "2147483647,1,4000000000,500000000,128,15,15,256,256,256,256"],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 1 and "int64 bytes" in run.stderr
 
 
-def test_memory_handle_forwards_the_budget_and_all_read_terms(monkeypatch):
-    from fsla.segmentation import SegmentContext, step_bytes
+def test_step_sizing_forwards_all_read_terms(monkeypatch):
+    from fsla.segmentation import step_bytes
 
     class Planner:
         @staticmethod
-        def fsla_step_policy(*args):
-            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 2, 777, 1234567)
-            return [W, 3]
-
-        @staticmethod
         def fsla_step_bytes(*args):
-            assert args == (1, [16, 128], [1, 2], 18, 6, 40, 33)
-            return [111, 222]
+            assert args == (1, [16, 32], [2, 1], 18, 6, 64, 33)
+            return [111, 222, 1]
 
+    layer = _host_layer(heads=3, read_terms=3)
+    context = layer._execution_context(torch.empty(2, 777, 32), stateful=False, output="full")
     monkeypatch.setattr("fsla.ops._ext.extension", Planner)
     monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
-    context = SegmentContext((16, 128), (1, 2), 2, 3, 3, 40, torch.device("cuda:1"), 777)
-    assert fsla.max_memory(1234567)(context) == SegmentPolicy(max_tokens=W, max_heads=3)
-    assert step_bytes(context, 33) == (111, 222)
+    assert step_bytes(dataclasses.replace(context, device=torch.device("cuda:1")), 33) == (111, 222)
 
 
 # --- on a card --------------------------------------------------------------------
@@ -529,15 +398,21 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
     from fsla.ops.window import window_of
 
     window = window_of()
+
+    def plan_for(length, strategy, batch, heads):
+        layer = _host_layer(heads=heads).cuda()
+        layer.execution = lambda _: strategy
+        return layer._execution(torch.empty(batch, length, 32, device="cuda"), False, "full").plan
+
     scale = lambda n: None if n is None else n * window // W  # noqa: E731
     for length, maximum, steps, tokens, _ in CASES:
-        plan = fsla.segment_plan(scale(length), SegmentPolicy(max_tokens=scale(maximum), max_heads=3), batch=2, heads=4)
+        plan = plan_for(scale(length), fsla.HeadFirst(max_tokens=scale(maximum), max_heads=3), batch=2, heads=4)
         assert (plan.steps, plan.tokens, plan.block_sequences, plan.block_heads) == (steps, scale(tokens), 1, 3)
     for batch, heads, most, blocks in HEAD_CASES:
-        plan = fsla.segment_plan(300, SegmentPolicy(max_heads=most), batch=batch, heads=heads)
+        plan = plan_for(300, fsla.HeadFirst(max_heads=most), batch=batch, heads=heads)
         assert [(b.batch, b.heads) for b in plan.blocks()] == blocks
     with pytest.raises(RuntimeError, match=rf"the window is {window} tokens") as refused:
-        fsla.segment_plan(3 * window, SegmentPolicy(max_tokens=window - 1), batch=1, heads=1)
+        plan_for(3 * window, fsla.HeadFirst(max_tokens=window - 1), batch=1, heads=1)
     assert f"maximum of {window - 1}" in str(refused.value)
 
 
@@ -545,8 +420,8 @@ def _host_planner(monkeypatch, *, window=64, fill=2):
     """Call the production plan_tool at a chosen window instead of asking a GPU."""
     import fsla.segmentation as seg
 
-    def plan(length, policy, batch, heads, _window):
-        made, = _planned([(length, policy.max_tokens, policy.max_heads, batch, heads)], window=window)
+    def plan(length, strategy, batch, heads, _window):
+        made, = _planned([(length, strategy.max_tokens, strategy.max_heads, batch, heads)], window=window)
         if made.steps == 0:
             raise RuntimeError(f"the window is {window} tokens")
         return made
@@ -618,10 +493,8 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     assert y.shape == (3, 129, 2, 64)
 
 
-def test_migration_and_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
+def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     _host_planner(monkeypatch)
-    with pytest.raises(TypeError, match="either"):
-        fsla.FSLA(_routing(), hidden_size=32, num_heads=2, segments=None, execution=fsla.default_execution)
     with pytest.raises(TypeError, match="callable"):
         fsla.FSLA(_routing(), hidden_size=32, num_heads=2, execution=fsla.Unsegmented())
     layer = _host_layer()
@@ -629,7 +502,8 @@ def test_migration_and_rejected_choices_precede_any_projection_or_mutation(monke
     state = layer.new_state(1, "cpu")
     state._plane.fill_(7)
     monkeypatch.setattr(layer, "_produce", lambda *args, **kwargs: pytest.fail("producer ran"))
-    for choice, error in [(None, TypeError), (SegmentPolicy(), TypeError), (fsla.TokenFirst(63), fsla.InfeasibleStrategy)]:
+    for choice, error in [(None, TypeError), (fsla.ExecutionStrategy(), TypeError),
+                          (fsla.TokenFirst(63), fsla.InfeasibleStrategy)]:
         layer.execution = lambda context, choice=choice: choice
         with pytest.raises(error):
             layer(x, fsla.LayerContinuation(state))
@@ -642,11 +516,6 @@ def test_migration_and_rejected_choices_precede_any_projection_or_mutation(monke
         layer(x[:, :0])
     with pytest.raises(dataclasses.FrozenInstanceError):
         layer._execution_context(x, stateful=False, output="full").length = 1
-    for invalid in [0, -1, True, 1.5]:
-        with pytest.raises(ValueError):
-            fsla.TokenFirst(invalid)
-        with pytest.raises(ValueError):
-            fsla.HeadFirst(invalid)
 
 
 def test_live_decode_never_calls_the_execution_selector(monkeypatch):
