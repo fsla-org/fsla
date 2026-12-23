@@ -16,6 +16,7 @@
 
 #include "carry/api.cuh"
 #include "carry_plan/api.cuh"
+#include "decode/api.cuh"
 #include "produce/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
@@ -70,6 +71,11 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "intra(Tensor(a!) num, Tensor(b!) den, Tensor[] read, Tensor[] write, Tensor write_factor, "
       "Tensor read_factor, Tensor values, int[] descriptor, bool dependent) -> ()");
+  m.def("fsla_decode_arms() -> int[][]");
+  m.def(
+      "decode(Tensor(a!) out, Tensor(b!) state, Tensor(c!) joint, Tensor(d!) arrivals, Tensor[] read, "
+      "Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, Tensor values, float eps, int ctas, "
+      "int[] descriptor, bool dependent) -> ()");
   m.def("fsla_call_facts(str kernel) -> str");
   m.def("fsla_descriptor(str kernel, int device, int[] call, str serving) -> int[]");
   m.def("fsla_owed_kernels(str kernel, int device, int[] call, str serving) -> str");
@@ -96,6 +102,8 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_intra_arms", TORCH_BOX(&fsla::intra::arms));
   m.impl("intra", TORCH_BOX(&fsla::intra::run));
+  m.impl("fsla_decode_arms", TORCH_BOX(&fsla::decode::arms));
+  m.impl("decode", TORCH_BOX(&fsla::decode::run));
   m.impl("fsla_readout_arms", TORCH_BOX(&fsla::readout::arms));
   m.impl("readout", TORCH_BOX(&fsla::readout::run));
   m.impl("fsla_call_facts", TORCH_BOX(&fsla::plan::fsla_call_facts));

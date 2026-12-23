@@ -12,6 +12,8 @@
 #include <string_view>
 #include <tuple>
 
+#include "plan/decode/contract.h"
+#include "plan/decode_arms.h"
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
 #include "plan/prefill_arms.h"
@@ -42,6 +44,11 @@ struct Intra {
 struct Readout {
   static constexpr std::string_view name = "readout";
   using Kernels = std::tuple<prefill::Kernel>;
+};
+
+struct Decode {
+  static constexpr std::string_view name = "decode";
+  using Kernels = std::tuple<decode::Kernel>;
 };
 
 struct Produce {
@@ -154,6 +161,36 @@ struct ArmFamily<family::Readout> {
   }
 
   static bool launch_reflects(const Facts& d) { return readout_call(d).arm == ReadoutArm{0}; }
+};
+
+//: THE DECODE STEP: its arm is the stored value width, depth and stamp level
+template <>
+struct ArmFamily<family::Decode> {
+  using Arm = DecodeArm;
+  using Reach = DecodeReach;
+  using Facts = decode::Facts;
+  using Read = decode::Reader;
+
+  static constexpr std::array<const char*, 3> fields = {"channels", "depth", "stamp"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/decode_arms.h";
+
+  static constexpr std::array<int, 3> key(const Arm& a) { return {a.channels, a.depth, a.stamp}; }
+
+  static constexpr Reach reach(const Facts& d) { return decode_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return decode_arm(d); }
+
+  static std::string read(const Facts& d) {
+    return "levels=" + spell_interval(Read::levels(d)) + " d_v=" + spell_interval(Read::d_v(d))
+           + " stamp=" + spell_interval(Read::stamp(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    const int group = kDecodeWidths[0];
+    const int channels = static_cast<int>((Read::d_v(d).lo + group - 1) / group) * group;
+    return arm(d) == DecodeArm{channels, static_cast<int>(Read::levels(d).lo),
+                               static_cast<int>(Read::stamp(d).lo)};
+  }
 };
 
 //: THE PRODUCER: its forward profile's descriptors and its backward profile's, each a `Facts` of its own

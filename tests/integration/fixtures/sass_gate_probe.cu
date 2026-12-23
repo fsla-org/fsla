@@ -1,5 +1,19 @@
 // tests/integration/fixtures/sass_gate_probe.cu -- the probe kernels of tests/integration/test_sass_gate.py, compiled by the graph's CUDA rule
 // (tests/BUILD.bazel); not part of the extension.
+#include "common/atoms/clock.cuh"
+
+__global__ void clock_after_probe(long long* times, const long long* marks) {
+  const unsigned lane = threadIdx.x;
+  times[lane] = fsla::ops::cycles_after(marks[lane]);
+}
+
+__global__ void clock_after_shared_probe(long long* times, const long long* marks) {
+  extern __shared__ volatile long long row[];
+  const unsigned lane = threadIdx.x;
+  row[lane] = marks[lane];
+  times[lane] = fsla::ops::cycles_after(row[lane]);
+}
+
 __global__ void clean_probe(float* y, const float* x) { y[threadIdx.x] = 2.0f * x[threadIdx.x]; }
 
 __global__ void local_probe(float* y, const int* i) {

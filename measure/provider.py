@@ -122,7 +122,7 @@ def arms(data, stamp_level: int = 0) -> dict:
     for subject in SUBJECTS.values():
         if stamp_level and subject.level != "kernel" and not subject.stamps_call:
             continue
-        if subject.name in applicable(data) and _kernel_carried(subject.name, data):
+        if subject.name in applicable(data) and _kernel_carried(subject.name, data, stamp_level):
             out[subject.name] = partial(_build, subject.name, data, stamp_level)
     return out
 
@@ -195,16 +195,16 @@ def _refuse_a_partial_binary() -> None:
                                "hand-assembled build) measures a subset of the tree; rebuild it (`bazel run //:library`)")
 
 
-def _kernel_carried(subject: str, spec) -> bool:
+def _kernel_carried(subject: str, spec, stamp_level: int = 0) -> bool:
     """Whether this binary carries the kernel `subject` launches at the cell's shape (the cell's own facts are
     `measure.subjects.applicable`'s)."""
     from fsla.ops import decode
     from measure.subjects import SUBJECTS
 
-    if SUBJECTS[subject].stamp == "fsla_decode_build_stamp":
-        rows = decode.arms()
-        padded = [dv for dv, _d, _g in rows if dv >= spec.dv]
-        return bool(padded) and (min(padded), spec.routing.D, spec.group) in rows
+    if SUBJECTS[subject].kind == "decode" or SUBJECTS[subject].decodes:
+        rows = {tuple(row) for row in decode.arms()}
+        padded = [channels for channels, _depth, _stamp in rows if channels >= spec.dv]
+        return bool(padded) and (min(padded), spec.routing.D, stamp_level) in rows
     return True
 
 

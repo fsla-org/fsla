@@ -3,6 +3,7 @@ id: kernels/decode/blackwell
 spec: One wave of Blackwell CTAs divides the call's write heads evenly; sixteen identical warps a CTA list the touched leaves, stage their records through shared memory, deposit and read each leaf once with one joint coefficient, and join in one sum a head.
 applies-to:
   - "fsla/ops/decode.py"
+  - "csrc/fsla/src/decode/blackwell/**"
 ---
 ## What
 
@@ -18,8 +19,15 @@ lie on a line, a unit each, and the line is cut into as many equal stretches as 
 fewer heads than CTAs a CTA has one visit, or two where its stretch crosses the end of a head. With more it has several, whole
 heads but for the first and the last. The cut is arithmetic on the CTA's index: no CTA asks for work and none waits on another.
 
-Within a head every set is cut at the visit's two fractions, in whole pieces, so each CTA of a head has the same share of the
-written leaves and of each term's. A leaf's one depositor does not depend on the number of CTAs.
+A set of `p` pieces contributes the half-open interval `[floor(p a / n), floor(p b / n))` to a visit from
+`a / n` to `b / n` of the head, where `n` is the grid size. Neighbours meet at the same exact integer cut.
+Equal spans differ by at most one piece. A leaf has one depositor at every grid size.
+
+The visit concatenates the shares in set order, including contained sets that the walk skips. Each 16-byte
+record gives the 64-bit starting position in that sequence, the first piece and the last live group of the final
+piece packed in one word, and the four level counts minus one in bytes. The next start delimits the share.
+An empty share has no payload to read. One final record gives the total. A dense set can have 2^32 leaves
+and all 17 sets together can list more than 2^32 pieces.
 
 ### The touched set
 
@@ -44,12 +52,15 @@ state is read once with that sum, so a head has one numerator and one mass whate
 ### A visit
 
 1. **Stage the token.** The warps copy the head's write digits, its `G` terms' digits, their scales and the value row into shared
-   memory, 16 bytes a lane. A CTA's next visit is staged under the walk of the one before it.
+   memory. A lane copies 16 bytes of digits or four bytes of scales or values. The layer's producer can release
+   the decode grid at entry. A dependent decode waits for that grid before copying the token. A CTA's next visit
+   is staged under the walk of the one before it.
 2. **List.** A lane tests the bytes it staged. The warps write each set's live digits a level, their counts, and each digit's
    word of sets. The counts give every set's pieces, and the visit's share of them.
 3. **Walk.** The visit's pieces are dealt evenly to the warps. For a piece the warp forms its leaves' addresses and
-   coefficients, and copies their [read windows](../../state/format.md#value-layout) into a slot of its own, and their lo lines
-   where the set is the write's. It works on its oldest landed piece while the later ones are in flight.
+   coefficients. A lane stages 16 bytes of the [hi line](../../state/format.md#value-layout) and, on a write,
+   eight bytes of the lo line. The first lane of each leaf copies its eight-byte tail and broadcasts it after the wait.
+   Each slot belongs to one warp. It works on its oldest landed piece while the later ones are in flight.
 4. **Update, then read.** A written leaf is decoded to FP32 and its deposit added. The lane adds the leaf, times its read
    coefficient, to its eight running channel sums and its mass. The leaf is then rounded once to its group's quantum and its
    record and lo line stored back from registers. A leaf that is only read takes its hi line and tail alone.
@@ -63,7 +74,8 @@ There is no tensor step. A head's read is one vector, so a step would hold one l
 
 ### Hand-offs
 
-- The token staged and listed: one CTA rendezvous before a visit's first piece.
+- Each staging warp waits for its own copies. One CTA rendezvous publishes the masks and counts. A second
+  publishes the lists, containment words and shares before the walk.
 - A piece landed: the warp's own copies, waited for by that warp alone.
 - A slot free: the warp's own last read of it.
 - A visit's sums: one CTA rendezvous between the last piece and the join.
@@ -75,12 +87,15 @@ The CTA has 512 threads, so a thread may hold 128 registers. Its running sums ar
 
 | Tenant | Size | Decided by |
 | --- | --- | --- |
-| Two visits' tables: digits, lists, words of sets, scales, values | `2 (ΣB (2 (1 + G) + 4) + 4 D (1 + G) + 2 d_v)` bytes | The call's widths, depth and `G` |
+| Two visits' tables | Twice the sum below, rounding every array up to 16 bytes | The call's widths, depth, value width and `G` |
 | The warps' sums | 18,432 bytes | Compile time |
-| The walkers' slots, a ring a warp | The rest | The room left |
+| The walkers' slots, a ring a warp | 65,536 bytes | Four slots per warp, 32 bytes per lane per slot |
 
-The tables and the rings share one run-time tile. At the contract's widest shape, four levels of 256 digits and 16 terms, the
-tables take about 78 KB, and a warp's ring still holds at least nine pieces at 64 channels.
+For `S = 1 + G` sets and `B` digits summed across the levels, each visit holds digit rows and lists of
+`S B` bytes each, masks of `4 (B / 16) round_up(S, 2)` bytes, `4 B` bytes of digit words, counts and scales of
+`16 S` bytes each, `2 d_v` bytes of values, `4 S` bytes of containment words and `16 (S + 1)` bytes of
+records. The two tables share one run-time tile with the rings. At four levels of 256 digits, 16 terms and
+64 channels the tables occupy 89,120 bytes together.
 
 ### Cost as it scales
 
@@ -91,8 +106,18 @@ the step ends with the largest. No path depends on a density, and no capacity on
 
 ### Arms
 
-An arm is the stored width, 32 or 64 channels, and the depth, 1 to 4. The level widths, the state's level order, `G`, `d_v` and
-the number of write heads are run time.
+An arm is the stored width, 32 or 64 channels, the depth, 1 to 4, and the stamp level. The level widths, the state's
+level order, `G`, `d_v` and the number of write heads are run time.
+
+### Stamps
+
+Distributed arms have stamp level zero. Internal descriptors at depths two and four also select level one.
+Each warp marks the launch edges on both clocks. Its `mask_join` and `list_join` phases begin immediately before
+the corresponding CTA rendezvous. These marks identify the last arriving warp. A phase includes any wait
+at its opening barrier, so its duration cannot isolate the cost of that wait.
+
+The row holds two visits, enough for the timing cells. Check for dropped entries before interpreting a record.
+Compare a stamped arm with its plain twin to measure the cost of recording.
 
 ### Architecture features
 
@@ -121,7 +146,7 @@ are at the cell's declared live digits. Leaves are a head's, the rest is the cal
 - Read and not written: at one term the 1,024 less the 4 × 4 digits both sides hold. At four, the expected union less the
   1/64 of it that is written.
 - Bytes read, a head: the token's `(1 + G)(ΣB + 4D) + 2 d_v`, a written leaf's record and lo line, 200 bytes, and a read-only
-  leaf's record, 136. A read window's mate tail and the unused part of a sector are execution costs.
+  leaf's record, 136. The unused part of a sector is an execution cost.
 - Bytes written, a head: 200 a written leaf and the output's `2 d_v`.
 - Multiply-adds: 65 a written leaf for its deposit and 65 a distinct read leaf, since the recurrence sums the terms'
   coefficients before it reads the state. Forming the coefficients and the s24 conversions are execution costs.

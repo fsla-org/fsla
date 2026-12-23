@@ -171,6 +171,19 @@ cpu_test(
 )
 
 dir_device_test(
+    name = "test_decode",
+    dir = "integration",
+    data = DATA["test_layer_segments"] + [
+        "//:pyproject.toml",
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:decode",
+    ],
+    timeout = "short",
+)
+
+dir_device_test(
     name = "test_layer_segments",
     dir = "integration",
     data = DATA["test_layer_segments"],

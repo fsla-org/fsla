@@ -33,6 +33,7 @@ DECODE_CALL = (
     "stored_level_2",
     "stored_level_3",
     "stored_level_4",
+    "stamp",
 )
 PREFILL_CALL = (
     "d_v",
@@ -201,12 +202,12 @@ def test_a_descriptor_composes_exactly_one_device_part(tree):
 def test_the_contexts_text_is_a_line_a_context_the_matchers_tool_reads(tree):
     lines = registry.contexts_text("decode", registry.contexts("decode", tree)).splitlines()
     assert lines.pop(0) == "# contract: full" and lines.pop(0) == "# kernel: decode"
-    assert len(lines) == 20
+    assert len(lines) == 4 * 8 * 5
     cells = lines[0].split("\t")
-    assert cells[0] == "hopper_decode_d1 read_terms=1"
+    assert cells[0] == "hopper_decode_d1 d_v=8 read_terms=1"
     assert (
         "cc=900:900" in cells
-        and "d_v=2:64" in cells
+        and "d_v=8:8" in cells
         and "sm_count=114:132" in cells
         and "tensor={hmma_bf16_f32,hmma_f16_f32,imma_u8_s8_k32}" in cells
     )
@@ -233,8 +234,10 @@ def test_the_facts_header_names_each_kernels_call_facts_in_its_schemas_order():
 def test_the_contract_header_holds_each_context_and_the_kernels_definition(tree):
     text = registry.contract_header("decode", registry.contexts("decode", tree), registry.owed("decode", tree),
                                     registry.facts("decode", tree))
-    assert text.count("out.push_back({\"hopper_decode_d") == 20
-    assert "f.assign(\"d_v\", Interval{2, 64});" in text and "f.assign(\"sm_count\", Interval{114, 132});" in text
+    assert text.count("out.push_back({\"hopper_decode_d") == 4 * 8 * 5
+    for width in range(8, 65, 8):
+        assert text.count(f'f.assign("d_v", Interval{{{width}, {width}}});') == 4 * 5
+    assert "f.assign(\"sm_count\", Interval{114, 132});" in text
     assert "f.assign(\"tensor\", EnumSet{7});" in text
     assert "struct Kernel {" in text and 'name = "decode"' in text and "OwedContext" in text
     assert "prefill" not in text.replace("fsla::plan::decode", "")
@@ -243,7 +246,7 @@ def test_the_contract_header_holds_each_context_and_the_kernels_definition(tree)
 def test_two_contexts_identical_in_every_fact_are_refused(tree):
     _write(
         _decode(tree, "descriptors", "twin.json"),
-        {"name": "twin", "gpus": "H100", "compose": ["device/hopper_sm90a", "call", "depth1"]},
+        {"name": "twin", "gpus": "H100", "compose": ["device/hopper_sm90a", "call", "depth1", "unstamped"]},
     )
     with pytest.raises(registry.RegistryError, match="identical in every fact"):
         registry.contexts("decode", tree)
@@ -528,7 +531,7 @@ def test_an_owed_descriptor_reachable_from_the_full_contract_is_refused(tree):
     holds) is refused naming both."""
     _write(_decode(tree, "descriptors", "owed", "hopper_decode_d1_again.json"),
            {"name": "hopper_decode_d1_again", "owed": ["decode"], "gpus": "H100",
-            "compose": ["device/hopper_sm90a", "call", "depth1"]})
+            "compose": ["device/hopper_sm90a", "call", "depth1", "unstamped"]})
     with pytest.raises(
         registry.RegistryError,
         match=r"owed descriptor hopper_decode_d1_again: .*reachable from the full contract's 'hopper_decode_d1",

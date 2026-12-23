@@ -341,10 +341,11 @@ int with_family(const std::string& family, Run run) {
   using namespace fsla::plan;
   if (family == family::Carry::name) return run(family::Carry{});
   if (family == family::CarryPlan::name) return run(family::CarryPlan{});
+  if (family == family::Decode::name) return run(family::Decode{});
   if (family == family::Intra::name) return run(family::Intra{});
   if (family == family::Readout::name) return run(family::Readout{});
   if (family == family::Produce::name) return run(family::Produce{});
-  refuse("no matcher '" + family + "': expected carry, carry_plan, intra, produce or readout");
+  refuse("no matcher '" + family + "': expected carry, carry_plan, decode, intra, produce or readout");
 }
 
 }  // namespace

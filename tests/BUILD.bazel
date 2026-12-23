@@ -55,7 +55,7 @@ cuda_unit(
     name = "sass_gate_probe",
     srcs = ["//tests/integration/fixtures:sass_gate_probe.cu"],
     archs = _PROBE_ARCHS,
-    copts = _PROBE_COPTS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
     deps = ["//csrc/fsla:headers"],
 )
 

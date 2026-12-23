@@ -450,8 +450,8 @@ def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
 
 @cache
 def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ...],
-                       batch_heads: int, device: int) -> Descriptor:
-    return descriptor(kernel="decode", device=device, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
+                       batch_heads: int, device: int, stamp: int = 0) -> Descriptor:
+    return descriptor(kernel="decode", device=device, stamp=stamp, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
                       **level_facts("decode", topology, tuple(topology.widths)), **order_facts("decode", order))
 
 

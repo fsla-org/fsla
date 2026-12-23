@@ -7,7 +7,7 @@ applies-to:
 ---
 ## What
 
-At `T = 1` every tiling decision is degenerate. <a id="arm"></a>An arm's key is its implementation's
+<a id="arm"></a>The build generates one compilation unit per arm. Each implementation declares its key
 (`csrc/fsla/src/decode/<family>/arms.bzl`, [families](families.md)); the widths, the state's level order and the operand storage
 types are run-time addressing. Its operands are read from the bundle's own views by the step itself; <a id="no-masks"></a>it
 takes no mask and no density: the step ballots its digits. One wave of resident CTAs divides the call's write heads
@@ -20,8 +20,10 @@ walks the touched pages update-then-read. The deposit lands once before the row 
 once and a head keeps one numerator and one mass whatever `G` is. Global atomics join them across the head's CTAs. Once all
 contributions have arrived, the write head's finish applies the [readout's arithmetic](intra.md#readout) within the step: it
 adds eps once to the mass and writes one bf16 vector per write head. A zero factor contributes nothing and an all-zero read
-returns zero. A read-only leaf pulls its record alone (its read window: its hi line and its pair's tails,
-[`format.md`](../state/format.md#value-layout)), a written one its lo line too. The step updates the state's plane in place. No family's implementation is built.
+returns zero. A read-only leaf needs its hi line and its own tail.
+A written leaf also needs its lo line ([`format.md`](../state/format.md#value-layout)). The step updates the state
+in place. The Blackwell implementation reads each eight-byte tail independently because a different CTA can
+write the other tail of the pair.
 
 ### <a id="its-cells"></a>Its cells
 
@@ -31,8 +33,8 @@ depth, its write heads and the `G` read terms a write head, its value width -- a
 empty state, or `carried`, a drawn one). An implementation's spec states each decode cell's irreducible work
 ([families](families.md#the-irreducible-work)), and its
 timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
-`measure/cells/decode.py`), and its `:time` and `:floor`, declared next to it when it is rebuilt, are on
-`decode-alt-k4-256x256-carried-h4-s7106`. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves), not the step's.
+`measure/cells/decode.py`), and `:time` covers the two 256 × 256 cells and the sparse and dense four-level cells listed in
+the implementation spec. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves), not the step's.
 
 ## Why
 

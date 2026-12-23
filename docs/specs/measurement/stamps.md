@@ -6,7 +6,7 @@ applies-to:
 ---
 ## What
 
-A kernel's STAMP LEVEL is a fact of its call's descriptor (`stamp`, a call fact of the prefill's schema: 0 none, 1 coarse,
+A kernel's STAMP LEVEL is a fact of its call's descriptor (`stamp`, a call fact of the prefill and decode schemas: 0 none, 1 coarse,
 2 detail), which each kernel's matcher maps to an arm: the kernel takes the level as a template argument
 (a key field of its arm, `stamp`), so a stamped kernel and an unstamped one are arms of one source and no build
 switch exists. THE OP HANDS ITS ONE DESCRIPTOR TO EVERY KERNEL OF THE CALL, and each kernel states the levels it is

@@ -17,6 +17,7 @@ HAND_UNITS = [
     "src/common/build_stamp.cu",
     "src/common/plan/environment.cu",
     "src/common/select.cu",
+    "src/decode/decode.cu",
     "src/intra/intra.cu",
     "src/produce/produce.cu",
     "src/readout/readout.cu",

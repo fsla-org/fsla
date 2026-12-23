@@ -1,8 +1,7 @@
 """fsla's runner (measure/provider.py): it reads central cells, offers
 the arms this binary carries at the cell's shape, and refuses a cell by a fact -- an iteration build of a declared arm
 family, a cell of another kind -- and offers the composed `prefill` where the intra reads the cell; a layer arm's fixture
-builds only the parts the arm reads. No GPU: nothing here builds an arm, and the binary's
-arm tables are planted (the decode family's, and the declared tables the graph generates)."""
+builds only the parts the arm reads. Host tests supply the arm tables. Device tests check the launches and stamped rows."""
 from __future__ import annotations
 
 import sys
@@ -29,7 +28,8 @@ def binary(monkeypatch):
     """A binary carrying every decode arm (the intra reads its widths by rule)."""
     import fsla.ops.decode as decode
 
-    tables = SimpleNamespace(decode=[(dv, d, g) for dv in (32, 64) for d in (1, 2, 3, 4) for g in (1, 2, 4, 8)])
+    tables = SimpleNamespace(decode=[(channels, depth, level) for channels in (32, 64)
+                                     for depth in (1, 2, 3, 4) for level in ((0, 1) if depth in (2, 4) else (0,))])
     declared_decode = tuple(tables.decode)
     monkeypatch.setattr(decode, "arms", lambda: tuple(tables.decode))
     monkeypatch.setattr(provider, "_carried", lambda family: tuple(tables.decode))
@@ -60,6 +60,33 @@ def test_a_decode_cells_arm_is_the_decode_step(binary):
     assert set(provider.arms(by_name(DECODE_CELL))) == {"decode_step"}
 
 
+@pytest.mark.parametrize("level", [0, 1])
+def test_decode_timing_uses_the_requested_descriptor_and_resets_the_plane(monkeypatch, level):
+    import torch
+
+    from fsla.engine import decode_step as engine
+
+    routes, values, state = object(), object(), object()
+    plane = torch.ones(4, dtype=torch.uint8)
+    selected = []
+    monkeypatch.setattr("measure.cells.decode.step", lambda cell, device: (routes, values, state))
+    monkeypatch.setattr(engine, "validate_context", lambda *args: None)
+    monkeypatch.setattr(engine, "prepare", lambda *args, stamp: (stamp, None, plane))
+    monkeypatch.setattr(engine, "build_launch", lambda descriptor, *args: descriptor)
+
+    def execute(descriptor):
+        selected.append(descriptor)
+        plane.zero_()
+
+    monkeypatch.setattr(engine, "step", execute)
+    launch = SUBJECTS["decode_step"].build({"cell": by_name(DECODE_CELL), "stamp_level": level})
+    assert not selected
+    launch.call()
+    assert selected == [level] and not plane.any()
+    launch.reset()
+    assert plane.all()
+
+
 def test_an_arm_is_offered_only_where_the_binary_carries_its_kernel(binary):
     assert "decode_step" in provider.arms(by_name(DECODE_CELL))
     binary.decode = []
@@ -78,7 +105,8 @@ def test_a_binary_built_under_a_narrowed_contract_is_refused_though_its_own_tabl
 
 
 def test_stamped_entries_require_kernel_or_whole_call_binding(binary):
-    assert not provider.arms(by_name(DECODE_CELL), stamp_level=1)
+    assert set(provider.arms(by_name(DECODE_CELL), stamp_level=1)) == {"decode_step"}
+    assert not provider.arms(by_name(DECODE_CELL), stamp_level=2)
     cell = by_name("carry-alt-k4-256x256-T1024-s26361")
     stamped = set(provider.arms(cell, stamp_level=1))
     assert {"carry", "carry_plan", "carry_op", "carry_fold", "carry_fold_op"} <= stamped <= set(provider.arms(cell))
@@ -264,6 +292,35 @@ def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch
     assert timed.reset is launch.reset
     assert timed.outside_allocator is launch.outside_allocator
     assert timed.built["subject"] == arm
+
+
+@pytest.mark.cuda
+def test_decode_stamp_rows(monkeypatch, tmp_path):
+    """Each rep gets one launch record with both joins per warp on a single-visit decode cell."""
+    import json
+    from collections import defaultdict
+
+    from fsla_devtools.timing.reps import run_reps
+
+    monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
+    monkeypatch.setenv("WARPLINE_RECORD_DIR", str(tmp_path))
+    cell = by_name("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433")
+    timed = provider.timed(cell, {"arm": "decode_step", "stamp_level": 1})
+    run_reps(timed, reps=2, warmup=1, out=str(tmp_path))
+    records = sorted(tmp_path.glob("*.record.json"))
+    assert [path.name for path in records] == ["rep000.launch0.record.json", "rep001.launch0.record.json"]
+    for record in records:
+        data = json.loads(record.read_text())
+        assert data["source"]["kernel"] == "decode_kernel"
+        assert not data["dropped"]
+        rows = defaultdict(list)
+        for lane, event, *_ in data["stamps"]:
+            rows[lane].append(data["names"][str(event)])
+        assert rows and set(rows) == {lane["id"] for lane in data["lanes"]}
+        for events in rows.values():
+            assert events == ["launch.begin", "phase.mask_join.begin", "phase.mask_join.end",
+                              "phase.list_join.begin", "phase.list_join.end", "launch.end"]
 
 
 @pytest.mark.cuda

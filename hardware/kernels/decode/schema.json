@@ -19,7 +19,7 @@
       "type": "int",
       "unit": "batch times write heads",
       "read": "CALL",
-      "doc": "B times H_w, the write heads the step visits: the extent its queue and grid are sized by"
+      "doc": "B times H_w counts the write heads whose joint rows and arrival counts the step uses"
     },
     {
       "name": "read_terms",
@@ -83,6 +83,13 @@
       "unit": "a declared level, from 1 (0: the call has no such position)",
       "read": "CALL",
       "doc": "the declared level the state stores at position 4 from the outermost: the state's level order (fsla/_state.py level_order, docs/specs/state/format.md), the runtime field a kernel addresses the state's pages through; 0 beyond the call's `levels`"
+    },
+    {
+      "name": "stamp",
+      "type": "int",
+      "unit": "0 none, 1 coarse, 2 detail",
+      "read": "CALL",
+      "doc": "the stamp level of the call's kernels (docs/specs/measurement/stamps.md): 0 none, the level every distributed descriptor states; 1 coarse, a kernel's launch edges and its phases; 2 detail, the finer marks a kernel declares for its climb. A level above none is an internal descriptor's alone"
     }
   ]
 }
