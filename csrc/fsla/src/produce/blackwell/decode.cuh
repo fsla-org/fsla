@@ -77,6 +77,7 @@ struct DecodeArguments {
   Planes level[Layout::kMaxLevels];
   //: A bias map's first float of head zero, and its box size in bytes.
   int route_start, gain_start, route_bytes, gain_bytes, gain_offset, bias_bytes;
+  const float* route_bias;
   __nv_bfloat16* values;
   Divisor per_tiles, per_heads;
   std::uint16_t aligned[Layout::kMaxLevels];

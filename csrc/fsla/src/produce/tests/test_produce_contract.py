@@ -72,16 +72,16 @@ def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_tho
     assert torch.equal(made.density, density_of_masks(routes, masks))
 
 
-@pytest.mark.parametrize("biased", [False, True])
-def test_prefill_reuses_bias_lines_only_after_the_last_stage(biased):
-    """Five 129-wide rows occupy five tiles, wrapping both sets of bias lines. The first run
-    spans two pairs on B200 and the last pair has 17 live tokens. Each head and side has its
-    own winning column, changed by the bias when present."""
+@pytest.mark.parametrize("sides, biased", [(5, False), (5, True), (2, True)])
+def test_prefill_reuses_bias_lines_only_after_the_last_stage(sides, biased):
+    """Each 129-wide row occupies a tile. Five tiles wrap both buffers and two reuse them
+    across pairs. The first run spans two pairs on B200 and the last pair has 17 live tokens.
+    Each head and side has its own winning column, changed by the bias when present."""
     import fsla
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax
 
-    heads, sides, width = 4, 5, 129
+    heads, width = 4, 129
     term = fsla.RoutingTerm((entmax(2.0),), gain=False)
     routing = fsla.Routing(topology=(width,), write=term, read=(term,) * (sides - 1), bias=biased)
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=heads, d_v=8).cuda().eval()
@@ -551,6 +551,43 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
             assert bool((counts == 73).all()) and bool((buffer == 1).all())
 
 
+@pytest.mark.parametrize("operand", ["route", "gain"])
+@pytest.mark.parametrize("decode, first", [(True, 1), (True, 2), (True, 3), (True, 4), (False, 1)])
+def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
+    """With one head the two untied rows and values have separate decode CTAs.
+    The second scale precedes a logical bias slice. Only decode reads the aligned prefix."""
+    from fsla.ops._ext import extension
+    from fsla.ops.produce import producer_descriptor
+    from fsla.routing.types import softmax
+
+    layer, routing = _decode_layer((16,), (softmax(),), ((softmax(),),), hidden=64, heads=1, d_v=8, seed=37)
+    x = torch.zeros(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+    width = 32 if operand == "route" else 2
+    shared = torch.zeros(first + width, device="cuda")
+    shared[0] = 73
+    bias = shared[first:].view(1, width)
+    scales = [torch.full((1, 1, 1), 73.0, device="cuda"), shared[:1].view(1, 1, 1)]
+    digits = [torch.full((1, 1, 1, 1, 64, 16), 73, device="cuda", dtype=torch.uint8) for _ in range(2)]
+    masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
+    values = torch.full((1, 1, 1, 8), 73, device="cuda", dtype=torch.bfloat16)
+    density = torch.empty(0 if decode else (2, 1), device="cuda", dtype=torch.uint8)
+    counts = torch.empty(0 if decode else 3, device="cuda", dtype=torch.int64)
+    with torch.no_grad():
+        weights = layer._weights(x)
+        desc = producer_descriptor(x, routing, weights, decode=decode)
+        args = (x, weights.route_W, bias if operand == "route" else weights.route_bias,
+                bias if operand == "gain" else weights.gain_bias, weights.v_W,
+                digits, scales, masks, values, density, counts, [], None, [16], [0, 0], [0, 1], list(desc.words))
+        if decode and first < 4:
+            with pytest.raises(RuntimeError, match="overlap"):
+                extension().produce(*args)
+            assert all(bool((out == 73).all()) for out in (*scales, *digits, values))
+        else:
+            extension().produce(*args)
+            assert 0 < shared[0].item() < 1
+        assert not bias.any()
+
+
 @pytest.mark.parametrize("saved, planes, gains", [
     (False, 2, True), (False, 2, False), (False, 0, True),
     (True, 0, False), (True, 0, True), (True, 1, True), (True, 3, True), (True, 2, False),
@@ -691,6 +728,50 @@ def test_a_common_bias_preserves_small_contributions_across_hidden_stages(width,
     weight[0, 0, ::64] = 0.125
     assert not _held_to_the_composition(routing, route_bias=torch.full((width,), shift),
                                         hidden=512, route_weight=weight)
+
+
+def test_each_packed_row_removes_its_own_bias_and_keeps_the_gains():
+    """Opposite shifts on adjacent rows straddle lane and chunk boundaries. Tied levels
+    share a projection row but use separate first-level gains."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    sparse = entmax(2.0)
+    layer, routing = _decode_layer((13, 35), (sparse, sparse), ((tied(), sparse), (sparse, tied())),
+                                   hidden=64, heads=2, d_v=8, seed=43)
+    x = torch.ones(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        layer.route_W.zero_()
+        layer.route_W[:, [0, 13, 48, 83], 0] = 3 / 65536
+        weights = layer._weights(x)
+        bias = torch.cat([torch.full((width,), offset, device="cuda") for width, offset in
+                          [(13, 4096.0), (35, -2048.0), (35, 1024.0), (13, -4096.0)]])
+        shifted = dataclasses.replace(weights, route_bias=torch.stack((bias, -bias)))
+        plain = dataclasses.replace(weights, route_bias=torch.zeros_like(shifted.route_bias))
+        for decode in (False, True):
+            ref = launch(x, routing, plain, lo=not decode, decode=decode)
+            got = launch(x, routing, shifted, lo=not decode, decode=decode)
+            for side in ("write", "read"):
+                for level in range(2):
+                    assert torch.equal(got.routes.rows(level, side), ref.routes.rows(level, side))
+                    assert torch.equal(got.routes.scales(side)[level], ref.routes.scales(side)[level])
+            if not decode:
+                assert torch.equal(got.gain, ref.gain)
+
+
+@pytest.mark.parametrize("shift", [0.0, 1024.0, -2048.0])
+def test_small_projection_beside_a_common_bias(shift):
+    """A projection smaller than the bias spacing must survive across all three decode passes."""
+    import fsla
+    from fsla.routing.types import entmax, tied
+
+    write = fsla.RoutingTerm((entmax(2.0),), gain=False)
+    read = fsla.RoutingTerm((tied(),), gain=False)
+    routing = fsla.Routing(topology=(256,), write=write, read=(read,), bias=True)
+    weight = torch.zeros(1, 256, 512)
+    weight[0, 0, 0] = 3 / 65536
+    misses = _held_to_the_composition(routing, route_bias=torch.full((256,), shift), hidden=512, route_weight=weight)
+    assert not misses, "\n".join(misses)
 
 
 def test_a_gain_far_below_zero_keeps_its_small_value():

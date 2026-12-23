@@ -39,7 +39,7 @@ A lane is a token of a block. Columns are 32-bit.
 | --- | --- | --- |
 | Controls | Every barrier below and the tensor memory base | At entry |
 | Ones | 128 lines of 16 bytes, three BF16 ones and five zeros: the first eight elements of the bias step's A operand | At entry |
-| Bias lines, two | 256 lines of 16 bytes, a column's FP32 bias as three BF16 pieces that sum to it exactly and five zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
+| Bias lines, two | 256 lines of 16 bytes, a column's centered FP32 bias as three BF16 pieces and five zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
 | Zeros | 256 lines of 16 bytes: the last eight elements of both operands of the bias step | At entry |
 | Stages | The ring's slots: one hidden-state box of 128 or 256 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
 
@@ -65,7 +65,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | Work | Role | Waits on | In flight ahead of use | Its completion hands off |
 | --- | --- | --- | --- | --- |
 | A slot's tile copies | Supply lane | The slot's release | Every slot the issuer does not hold | The slot full, on the copies' bytes |
-| A tile's bias lines: eight 4-byte global loads a lane, each split into three BF16 pieces, then eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
+| A tile's bias lines: eight 4-byte global loads per lane, row centering, BF16 splits and eight 16-byte shared stores | Warp 9, every lane | The lines' release | A tile ahead of the bias step | The lines ready |
 | A block's bias step | Issuer | The bias lines ready and the last hidden step issued | None | The block's hand-over. The lines are released after both blocks |
 | A stage's steps, block by block | Issuer | The slot full and, for the first stage, the block's accumulator released | The supply is ahead | The stage's commit releases the slot |
 | The hand-over: the rows left in place and the values swept, then a block's held rows loaded | The block's four solver warps | The accumulator's hand-over | A sweep's next chunk; then all eleven loads of a thread's chunks, and one wait | The accumulator's release |
@@ -123,8 +123,15 @@ the maximum. Within a sweep a chunk's sixteen logits run on two to four chains.
 
 ### The supply warp's order
 
-For each tile, warp 9 first writes the tile's bias lines: it waits for the lines' release, each lane loads its columns'
-biases and stores them, every lane fences, and one lane arrives. Then, a stage at a time, its elected lane waits for the
+Warp 9 waits for the tile's bias lines to be released. Each lane loads eight bias words.
+For each logical row in the tile, lanes select their columns of that row and reduce the maximum
+across the warp. Each lane subtracts it only from that row's columns before the BF16 split.
+An eight-column group can cross a row boundary. Padding, gains and values take no part.
+The warp stores the lines, fences and signals readiness. A run has a single write head,
+so the bias rows repeat for every token pair. With one or two tiles, each buffer retains the same
+tile after its first use. Without routing bias both buffers retain zeros for any tile count. The
+warp skips rebuilding those lines but still waits for release, fences and signals readiness on
+every visit. Its elected lane then waits for the
 slot's release, states the bytes the slot's barrier expects and issues the slot's copies. The order runs on across a
 tile's end and across a pair's: every role counts its run's tiles pair after pair, so a hand-off never restarts.
 
@@ -168,7 +175,7 @@ Each component's line is stated here before its code: who executes it, how often
 | Component | Executes | A trip |
 | --- | --- | --- |
 | Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one copy for all hidden-state rows in the slot and one per weight box |
-| Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 4-byte loads, their splits and eight 16-byte stores a lane; a fence; one arrival |
+| Supply, the bias lines | Warp 9's lanes, once a tile | One wait, a fence and one arrival. Rebuilding the lines takes eight loads per lane when biased, a maximum per biased row, the splits and eight 16-byte stores per lane |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One slot wait, four hidden steps per live block and a slot commit. The first stage waits for each reused accumulator. The last adds a bias step per live block, commits both hand-overs and releases the bias lines |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, a tensor fence, a warp barrier and one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
@@ -249,7 +256,9 @@ requested float. The projector skips up to three leading floats, including any f
 of a sliced weight tensor. A box may extend into the next row or head. Only the requested columns
 contribute to a solve and the map fills zeros past the slice. The boxes have no swizzle. The four lanes
 of a group read consecutive pairs, one word at a time because the first column can be odd. Other
-groups read the same words.
+groups read the same words. The raw binding includes the leading floats of both maps
+when it checks read ranges against writable operands. No trailing padding is added to a read
+range because the map zero-fills past the logical end.
 
 THE ENTRY. The supply warp initializes the copy barriers and arrives at the named entry barrier. The other
 warps wait there. While the solver warps lower their register counts, supply issues the first pass's copies up
@@ -282,9 +291,15 @@ Each warp with work reads the group's hidden states for every stage. A group of 
 the first eight rows. An octet's four steps a stage go to as many chains as give the warp four (`chains`), its share
 of the twelve that fill the tensor pipe. After the last stage every reading lane fences
 its shared reads against the next asynchronous copy. The warp synchronizes before lane zero releases the slot.
-A warp with no octets participates in the wait and release without reading. At the pass's end a lane adds each
-octet's chains, adds the same bias pair to both sequences and stores the two sums per sequence, 8 bytes
-each, into the octet's block of the unit's slot. Values skip the bias addition.
+A warp with no octets participates in the wait and release without reading the slot. At the end of
+a pass each lane sums its chains, adds the same centered routing bias or original gain bias to both
+sequences, and stores two sums per sequence in the slot. Values skip the bias addition.
+
+For a biased routing unit each projector warp loads the row's FP32 biases once before its
+first pass. Consecutive lanes read consecutive columns in groups of 32, with out-of-row
+loads disabled. The warp reduces the maximum over the whole row, including later passes.
+One register holds this common offset across passes. The octet index selects whether to
+subtract it from the staged pair. Gain octets keep their original biases even in a mixed pass.
 
 ### A slot
 
@@ -307,7 +322,7 @@ warp branches on is voted across it.
 ### Registers
 
 A projector thread holds two stages of operands, a stage four 16-byte chunks of hidden states and two an octet, and at
-most six chains of four sums. It also holds two bias words per octet, at most eight. A solver thread holds a
+most six chains of four sums. It also holds two bias words per octet, at most eight, and a row offset. A solver thread holds a
 row's eight logits, its eight values and eight gains.
 
 ### The stamps
