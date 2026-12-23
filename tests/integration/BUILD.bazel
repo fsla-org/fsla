@@ -71,7 +71,6 @@ DATA = {
         "//fsla:init",
         "//fsla:interface",
         "//fsla:layer",
-        "//fsla:segmentation",
         "//tests:descriptors.py",
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",

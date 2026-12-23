@@ -25,6 +25,7 @@ import torch
 from fsla_devtools.compare import assert_slots_close
 
 import fsla
+from fsla.execution.context import context_of
 from fsla.ops.naive import naive_fsla
 from fsla.ops.window import window_of
 from fsla.routing.quant import ScaledBlock, tile_major
@@ -63,13 +64,13 @@ def test_only_real_tokens_contribute_to_the_carry_fold(monkeypatch, tokens):
     from fsla.ops.carry import fold
     from tests.descriptors import call_descriptor
 
-    def fold_step(routes, values, masks, density, *, state, decay):
+    def fold_step(routes, values, masks, density, *, state):
         assert routes.tokens == (tokens + 63) // 64 * 64
         descriptor = call_descriptor(routes, values, state, serving="carry")
         fold(routes, values, masks, density, descriptor, state_in=state._plane, state_out=state._plane)
         return values, state
 
-    monkeypatch.setattr("fsla.layer.prefill", fold_step)
+    monkeypatch.setattr("fsla.execution.prefill.prefill", fold_step)
     term = fsla.RoutingTerm((fsla.entmax(2.0), fsla.entmax(2.0)), gain=False)
     routing = fsla.Routing(topology=(16, 16), write=term, read=(term,), bias=True)
     layer = fsla.FSLA(routing, hidden_size=64, num_heads=1, d_v=64).cuda().eval()
@@ -81,7 +82,7 @@ def test_only_real_tokens_contribute_to_the_carry_fold(monkeypatch, tokens):
         layer.v_proj.weight[:, 0] = 1
         x = torch.ones(1, tokens, 64, device="cuda", dtype=torch.bfloat16)
         state = layer.new_state(1, x.device)
-        out, after = layer._prefill(x, state, None)
+        out, after = layer._prefill(x, state, output="projected")
     assert after is state and out.shape == (1, tokens, 1, 64)
     leaves = state.materialize()
     assert not leaves[:, :, 1:].any()
@@ -228,7 +229,7 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
     layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")
-    context = layer._execution_context(x, stateful=False, output="full")
+    context = context_of(layer, x, stateful=False, output="full")
     # The dense intermediate state is larger than the one-head whole-prompt estimate.
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert fsla.HeadFirst(1, window_of()).working_memory_bytes(context) > limit
@@ -244,13 +245,13 @@ def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state()
 
 def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     """A short step needs one tile of one head at minimum, even when the card could run more heads."""
-    from fsla.segmentation import step_bytes
+    from fsla.execution.memory import step_bytes
 
     layer = _layer(heads=4).cuda().eval()
     x = torch.empty(1, 17, 64, device="cuda")
-    one = dataclasses.replace(layer._execution_context(x, stateful=False, output="full"), write_heads=1)
+    one = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), write_heads=1)
     assert step_bytes(one, 17) == step_bytes(one, 64)
-    context = layer._execution_context(x, stateful=False, output="full")
+    context = context_of(layer, x, stateful=False, output="full")
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert limit > sum(step_bytes(one, 64))
     layer.execution = fsla.max_memory(limit)
@@ -284,7 +285,7 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     strategy = order(max_heads=1, max_tokens=window)
     layer = _layer(execution=lambda _: strategy).cuda().eval()
     x = torch.randn(2, window + 17, 64, device="cuda", dtype=torch.bfloat16)
-    context = layer._execution_context(x, stateful=retained, output=output)
+    context = context_of(layer, x, stateful=retained, output=output)
     budget = strategy.working_memory_bytes(context)
     state = layer.new_state(x.shape[0], x.device) if retained else None
     observed = []
@@ -301,12 +302,12 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
         assert workspace.nbytes and density.nbytes and len(products) == len(joint) == 2
         return y, state
 
-    monkeypatch.setattr("fsla.layer.prefill", allocations)
+    monkeypatch.setattr("fsla.execution.prefill.prefill", allocations)
     initial = requested()
-    layer._prefill(x, state, None, output=output)
+    layer._prefill(x, state, output=output)
     initial = requested()
     observed.clear()
-    result, _ = layer._prefill(x, state, None, output=output)
+    result, _ = layer._prefill(x, state, output=output)
     # The full head-first projection is made after the last prefill. The other paths preallocate their public output.
     public = 0 if output == "full" and order is fsla.HeadFirst else result.nbytes
     assert max(observed) - public == budget

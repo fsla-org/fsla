@@ -1,0 +1,57 @@
+"""THE `fsla/execution` MODULES, a target each (a cycle of them through the package's `__init__` is `core`): a target holds the module's file and its direct imports' targets (its own package's `__init__` counted: python runs it first; docs/guides/build-graph.md#python)."""
+
+load("@fsla_devtools//bazel:defs.bzl", "tree_part")
+load("@devtools_tree//:tree.bzl", "TRACKED")
+
+package(default_visibility = ["//:__subpackages__"])
+
+filegroup(
+    name = "init",
+    srcs = [
+        "__init__.py",
+        "//fsla:init",
+    ],
+)
+
+filegroup(
+    name = "context",
+    srcs = [
+        "context.py",
+        "//fsla/ops:_ext",
+        "//fsla/ops:window",
+        "//fsla:_state",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "core",
+    srcs = [
+        "memory.py",
+        "strategies.py",
+        "//fsla/ops:_ext",
+        "//fsla/routing:quant",
+        ":context",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "prefill",
+    srcs = [
+        "prefill.py",
+        "//fsla/engine/facts:call",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla:_state",
+        "//fsla:interface",
+        ":core",
+        ":init",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

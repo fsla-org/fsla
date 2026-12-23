@@ -84,31 +84,22 @@ _EXPORTS = {
     "entmax": "fsla.routing.types",
     "softmax": "fsla.routing.types",
     "tied": "fsla.routing.types",
-    "ExecutionContext": "fsla.segmentation",
-    "ExecutionStrategy": "fsla.segmentation",
-    "Unsegmented": "fsla.segmentation",
-    "HeadFirst": "fsla.segmentation",
-    "TokenFirst": "fsla.segmentation",
-    "InfeasibleStrategy": "fsla.segmentation",
-    "default_execution": "fsla.segmentation",
-    "max_memory": "fsla.segmentation",
-    "max_tokens": "fsla.segmentation",
+    "ExecutionContext": "fsla.execution.context",
+    "ExecutionStrategy": "fsla.execution.strategies",
+    "Unsegmented": "fsla.execution.strategies",
+    "HeadFirst": "fsla.execution.strategies",
+    "TokenFirst": "fsla.execution.strategies",
+    "InfeasibleStrategy": "fsla.execution.strategies",
+    "default_execution": "fsla.execution.strategies",
+    "max_memory": "fsla.execution.strategies",
+    "max_tokens": "fsla.execution.strategies",
 }
 
 if TYPE_CHECKING:
     from fsla._state import FSLAState, dense_state
     from fsla.engine.decode_step import decode_step
-    from fsla.interface import prefill
-    from fsla.layer import FSLA, LayerContinuation
-    from fsla.ops.naive import naive_fsla
-    from fsla.routing.decay import ConstantDecay, DecaySource, LearnedDecay
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.masks import Masks, density_of_masks, masks_and_density
-    from fsla.routing.producer import Routing, RoutingTerm
-    from fsla.routing.quant import ScaledBlock
-    from fsla.routing.types import EntmaxActivation, LeafMassDecay, SoftmaxActivation, Topology, entmax, softmax, tied
-    from fsla.segmentation import (
-        ExecutionContext,
+    from fsla.execution.context import ExecutionContext
+    from fsla.execution.strategies import (
         ExecutionStrategy,
         HeadFirst,
         InfeasibleStrategy,
@@ -118,6 +109,15 @@ if TYPE_CHECKING:
         max_memory,
         max_tokens,
     )
+    from fsla.interface import prefill
+    from fsla.layer import FSLA, LayerContinuation
+    from fsla.ops.naive import naive_fsla
+    from fsla.routing.decay import ConstantDecay, DecaySource, LearnedDecay
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.masks import Masks, density_of_masks, masks_and_density
+    from fsla.routing.producer import Routing, RoutingTerm
+    from fsla.routing.quant import ScaledBlock
+    from fsla.routing.types import EntmaxActivation, LeafMassDecay, SoftmaxActivation, Topology, entmax, softmax, tied
 
 
 def __getattr__(name: str):

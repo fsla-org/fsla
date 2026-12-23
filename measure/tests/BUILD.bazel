@@ -66,7 +66,6 @@ _FORWARD_DATA = [item for item in _BENCH_DATA if item not in (
 )] + [
     "//fsla/ops:constants",
     "//fsla/ops:window",
-    "//fsla:segmentation",
     "//tests/oracle:cells.py",
     "//tests/oracle:chunked.py",
     "//tests/oracle:forward.py",

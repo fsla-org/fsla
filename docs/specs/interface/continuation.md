@@ -7,9 +7,8 @@ applies-to:
 ---
 ## What
 
-`FSLA.forward` returns `(y, LayerContinuation)` -- always the container -- and takes one back. `LayerContinuation.state`
-is the op's state; any layer-level recurrence (a convolution's ring, if one is added) is a field on it, never on the op's
-state. A bare `FSLAState` or a tuple handed to the layer is refused by name.
+`FSLA.forward` returns `(y, LayerContinuation)`. An absent continuation or a container whose state is `None`
+requests a stateless call. A supplied state advances in place. A bare state or tuple is refused.
 
 ## Why
 

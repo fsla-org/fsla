@@ -369,7 +369,7 @@ def test_decode_graph_replays_a_chain(projected, width):
         # An ordinary stream-ordered call also checks the layer's producer-to-step dependency.
         expected, _ = fsla.decode_step(given, v, eager)
         if projected:
-            expected = layer._project(expected.flatten(2), x.dtype)
+            expected = layer.o_proj.project(expected.flatten(2), x.dtype)
             token.copy_(x)
         else:
             for target, source in zip(routes.tensors(), given.tensors(), strict=True):

@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import fsla  # noqa: E402
-from fsla.segmentation import HeadBlock, SegmentPlan  # noqa: E402
+from fsla.execution.context import context_of  # noqa: E402
+from fsla.execution.prefill import block_weights  # noqa: E402
+from fsla.execution.strategies import HeadBlock, SegmentPlan  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 W = 1024
@@ -120,11 +122,6 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
 def test_execution_is_the_only_selector_and_the_default_is_bounded_head_first():
     layer = _host_layer()
     assert layer.execution is fsla.default_execution
-    assert not hasattr(layer, "segments")
-    for name in ("SegmentPolicy", "segment_plan"):
-        assert name not in fsla.__all__ and not hasattr(fsla, name)
-    with pytest.raises(TypeError, match="segments"):
-        fsla.FSLA(_routing(), hidden_size=32, num_heads=2, segments=None)
     record = layer._execution(torch.empty(2, 300, 32), False, "full")
     assert record.strategy == fsla.HeadFirst(max_tokens=65_536)
     assert record.plan == SegmentPlan.whole(300, 2, 4)
@@ -204,7 +201,7 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
             for block in (HeadBlock(batch=(1, 2), heads=(1, 3)), HeadBlock(batch=(0, 1), heads=(3, 4)),
                           HeadBlock(batch=(1, 3), heads=(0, 4))):
                 b, h = slice(*block.batch), slice(*block.heads)
-                part = reference_produce(_Weighted(layer, layer._block_weights(weights, block)), x[b])
+                part = reference_produce(_Weighted(layer, block_weights(weights, block, layer.op_d_v)), x[b])
                 for (mine, axis, per), (theirs, _, _) in zip(
                     _leaves(part, read_terms), _leaves(whole, read_terms), strict=True
                 ):
@@ -259,15 +256,15 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     monkeypatch, length, tokens, most, batch, window, read_terms
 ):
     calls: list = []
-    monkeypatch.setattr("fsla.layer.prefill", _stand_in(calls))
+    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(calls))
     layer = _host_layer(read_terms=read_terms)
     x = torch.randn(batch, length, 32)
     with torch.no_grad():
-        whole, _ = layer._prefill(x, None, None)
+        whole, _ = layer._prefill(x, None, output="projected")
         (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-        monkeypatch.setattr("fsla.segmentation._plan", lambda *_: plan)
+        monkeypatch.setattr("fsla.execution.strategies._plan", lambda *_: plan)
         calls.clear()
-        cut, state = layer._prefill(x, None, None)
+        cut, state = layer._prefill(x, None, output="projected")
     assert state is None, "a stateless call hands no state back, however it is cut"
     assert whole.shape == cut.shape == (batch, length, layer.num_heads, layer.op_d_v)
     assert calls == [
@@ -287,7 +284,7 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     """The caller's state is constructed for the whole call (a zeroed plane where it carries nothing) and each block runs on a
     view of its rows: every row of the caller's plane is advanced once a token step, and no row twice."""
     calls: list = []
-    monkeypatch.setattr("fsla.layer.prefill", _stand_in(calls))
+    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(calls))
     layer = _host_layer()
     x = torch.randn(batch, length, 32)
     state = layer.new_state(batch, x.device)
@@ -295,9 +292,9 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
         state._plane.fill_(5)
     plane = state._plane
     (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-    monkeypatch.setattr("fsla.segmentation._plan", lambda *_: plan)
+    monkeypatch.setattr("fsla.execution.strategies._plan", lambda *_: plan)
     with torch.no_grad():
-        _, out_state = layer._prefill(x, state, None)
+        _, out_state = layer._prefill(x, state, output="projected")
     assert out_state is state and state.shape == (batch, layer.num_heads, _HOST_WIDTHS[0] * _HOST_WIDTHS[1], layer.d_v + 1)
     assert state._plane is plane, "a carried plane is advanced in place, never replaced"
     assert bool((state._plane == (5 if carrying else 0) + plan.steps).all())
@@ -332,12 +329,12 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
     layer = fsla.FSLA(_routing(widths=(13, 35), bias=True), hidden_size=32, num_heads=3, d_v=35).eval()
     x = torch.randn(2, length, 32)
 
-    def check(routes, values, masks, density, *, state, decay):
+    def check(routes, values, masks, density, *, state):
         physical = (length + 63) // 64 * 64
         assert routes.tokens == physical and values.shape == (2, physical, 3, 40)
         masks.check(routes)
         planes = [*_block_tensors(routes, values), *masks.tensors(), *scale_products(routes)]
-        context = layer._execution_context(x, stateful=False, output="projected")
+        context = context_of(layer, x, stateful=False, output="projected")
         step = _step(length, 1, widths=context.widths, masks=context.masked, read_terms=context.read_terms)
         assert sum(t.numel() * t.element_size() for t in planes) == step["inputs"]
         assert not values[:, length:].any()
@@ -345,9 +342,9 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
             assert not block.rows()[:, length:].any() and not block.scale[..., length:].any()
         return values, state
 
-    monkeypatch.setattr("fsla.layer.prefill", check)
+    monkeypatch.setattr("fsla.execution.prefill.prefill", check)
     with torch.no_grad():
-        out, _ = layer._prefill(x, None, None)
+        out, _ = layer._prefill(x, None, output="projected")
     assert out.shape == (2, length, 3, 40)
 
 
@@ -375,7 +372,7 @@ def test_step_refuses_a_size_that_would_wrap_its_byte_count():
 
 
 def test_step_sizing_forwards_all_read_terms(monkeypatch):
-    from fsla.segmentation import step_bytes
+    from fsla.execution.memory import step_bytes
 
     class Planner:
         @staticmethod
@@ -384,7 +381,7 @@ def test_step_sizing_forwards_all_read_terms(monkeypatch):
             return [111, 222, 1]
 
     layer = _host_layer(heads=3, read_terms=3)
-    context = layer._execution_context(torch.empty(2, 777, 32), stateful=False, output="full")
+    context = context_of(layer, torch.empty(2, 777, 32), stateful=False, output="full")
     monkeypatch.setattr("fsla.ops._ext.extension", Planner)
     monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
     assert step_bytes(dataclasses.replace(context, device=torch.device("cuda:1")), 33) == (111, 222)
@@ -418,7 +415,7 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
 
 def _host_planner(monkeypatch, *, window=64, fill=2):
     """Call the production plan_tool at a chosen window instead of asking a GPU."""
-    import fsla.segmentation as seg
+    from fsla.execution import memory, strategies
 
     def plan(length, strategy, batch, heads, _window):
         made, = _planned([(length, strategy.max_tokens, strategy.max_heads, batch, heads)], window=window)
@@ -431,40 +428,40 @@ def _host_planner(monkeypatch, *, window=64, fill=2):
                      read_terms=context.read_terms, masks=context.masked, channels=context.value_width)
         return step["workspace"], step["inputs"]
 
-    monkeypatch.setattr(seg, "_plan", plan)
-    monkeypatch.setattr(seg, "step_bytes", size)
-    monkeypatch.setattr(seg, "_fill_heads", lambda _: fill)
+    monkeypatch.setattr(strategies, "_plan", plan)
+    monkeypatch.setattr(memory, "step_bytes", size)
+    monkeypatch.setattr(memory, "_fill_heads", lambda _: fill)
 
 
 @pytest.mark.parametrize("order", [fsla.TokenFirst, fsla.HeadFirst])
 @pytest.mark.parametrize("retained", [False, True])
 @pytest.mark.parametrize("most", [1, 4, 6])
 def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, order, retained, most):
-    from fsla.segmentation import _observe_execution
+    from fsla.execution.strategies import _observe_execution
 
     _host_planner(monkeypatch)
     layer = _host_layer(heads=2, read_terms=2)
     x = torch.randn(3, 129, 32)
     expected = []
-    monkeypatch.setattr("fsla.layer.prefill", _stand_in(expected))
+    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(expected))
     with torch.no_grad():
         reference = layer(x)[0]
     calls, contexts, projections = [], [], []
     choice = order(max_heads=most, max_tokens=65)
     layer.execution = lambda c: contexts.append(c) or choice
     state = layer.new_state(3, "cpu") if retained else None
-    original, project = layer._prefill_step, layer._project
+    original, project = layer._produce, layer.o_proj.project
 
-    def step(part, weights, state, decay):
+    def step(part, weights, *, whole_tiles):
         calls.append((part.storage_offset(), weights.route_W.storage_offset()))
-        return original(part, weights, state, decay)
+        return original(part, weights, whole_tiles=whole_tiles)
 
     def output(part, dtype):
         projections.append(tuple(part.shape))
         return project(part, dtype)
 
-    monkeypatch.setattr(layer, "_prefill_step", step)
-    monkeypatch.setattr(layer, "_project", output)
+    monkeypatch.setattr(layer, "_produce", step)
+    monkeypatch.setattr(layer.o_proj, "project", output)
     with torch.no_grad(), _observe_execution() as records:
         result, after = layer(x, continuation=fsla.LayerContinuation(state))
     context, = contexts
@@ -488,7 +485,7 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     calls.clear()
     projections.clear()
     with torch.no_grad():
-        y, _ = layer._prefill(x, None, None)
+        y, _ = layer._prefill(x, None, output="projected")
     assert len(contexts) == 2 and contexts[-1].output == "projected" and not projections
     assert y.shape == (3, 129, 2, 64)
 
@@ -515,13 +512,13 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     with pytest.raises(fsla.InfeasibleStrategy, match="positive length"):
         layer(x[:, :0])
     with pytest.raises(dataclasses.FrozenInstanceError):
-        layer._execution_context(x, stateful=False, output="full").length = 1
+        context_of(layer, x, stateful=False, output="full").length = 1
 
 
 def test_live_decode_never_calls_the_execution_selector(monkeypatch):
     layer = _host_layer()
     layer.execution = lambda _: pytest.fail("selected on decode")
-    monkeypatch.setattr(layer, "_step", lambda x, state: x)
+    monkeypatch.setattr(layer, "_decode", lambda x, state, *, output: x)
     state = layer.new_state(1, "cpu")
     _, after = layer(torch.randn(1, 1, 32), fsla.LayerContinuation(state))
     assert after.state is state and layer.last_execution_backend == "decode"
@@ -533,7 +530,7 @@ def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_
     read = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
     layer = fsla.FSLA(fsla.Routing(topology=(13, 35), write=term, read=(read,)), hidden_size=32, num_heads=2, d_v=35)
     x = torch.empty(2, 33, 32, dtype=torch.bfloat16)
-    full = layer._execution_context(x, stateful=False, output="full")
+    full = context_of(layer, x, stateful=False, output="full")
     assert (full.logical_value_width, full.value_width, full.stored_value_width) == (35, 40, 64)
     assert full.widths == (16, 64) and full.aliased_mask_digits == 16
     assert full.state_bytes_per_head == layer.new_state(2, "cpu")._plane.nbytes // 4
@@ -549,7 +546,7 @@ def test_budget_checks_whole_length_even_when_one_split_window_is_too_large(monk
     _host_planner(monkeypatch)
     layer = fsla.FSLA(_routing(widths=(64, 64)), hidden_size=32, num_heads=4)
     x = torch.empty(1, 129, 32, dtype=torch.bfloat16)
-    c = dataclasses.replace(layer._execution_context(x, stateful=False, output="full"), window=64)
+    c = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), window=64)
     limit = fsla.HeadFirst(1).working_memory_bytes(c)
     assert fsla.HeadFirst(1, 64).working_memory_bytes(c) > limit
     assert fsla.TokenFirst(64, 1).working_memory_bytes(c) > limit
@@ -563,7 +560,7 @@ def test_budget_prefers_a_filling_full_span_then_longest_filling_split_and_head_
     _host_planner(monkeypatch)
     layer = _host_layer()
     x = torch.empty(1, 256, 32, dtype=torch.bfloat16)
-    c = dataclasses.replace(layer._execution_context(x, stateful=True, output="projected"), window=64)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="projected"), window=64)
     for best in (fsla.HeadFirst(3), fsla.HeadFirst(2), fsla.HeadFirst(2, 192), fsla.HeadFirst(2, 128)):
         assert fsla.max_memory(best.working_memory_bytes(c))(c) == best
     full = dataclasses.replace(c, output="full")
@@ -574,10 +571,10 @@ def test_budget_prefers_a_filling_full_span_then_longest_filling_split_and_head_
 
 
 def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monkeypatch):
-    from fsla.segmentation import _fill_heads
+    from fsla.execution.memory import _fill_heads
 
     layer = _host_layer()
-    context = layer._execution_context(torch.empty(1, 8, 32), stateful=False, output="projected")
+    context = context_of(layer, torch.empty(1, 8, 32), stateful=False, output="projected")
     with pytest.raises(fsla.InfeasibleStrategy, match="signed int32"):
         fsla.Unsegmented().working_memory_bytes(dataclasses.replace(context, length=2**31 - 1))
     with pytest.raises(fsla.InfeasibleStrategy, match="FP64"):

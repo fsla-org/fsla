@@ -13,10 +13,11 @@ from collections import Counter, defaultdict
 import torch
 
 from fsla._state import stored_width
+from fsla.execution.prefill import block_weights
+from fsla.execution.strategies import SegmentPlan, _observe_execution
 from fsla.ops.prefill import op_value_width
 from fsla.ops.state_format import page_layout
 from fsla.routing.types import Topology
-from fsla.segmentation import SegmentPlan, _observe_execution
 
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"
@@ -143,7 +144,7 @@ def _layer_support(layer, x, plan, decode: bool) -> Support:
         support.add(routes, 1, 0)
     else:
         for block in plan.blocks():
-            selected = layer._block_weights(weights, block)
+            selected = block_weights(weights, block, layer.op_d_v)
             for start, end in plan.bounds():
                 routes = layer._produce(x[slice(*block.batch), start:end], selected, whole_tiles=True)[0]
                 support.add(routes, end - start, block.heads[0])

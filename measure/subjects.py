@@ -341,7 +341,7 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool = False) -> 
     state = layer.new_state(spec.B, x.device) if retain else None
     with torch.no_grad():
         if prefix:
-            layer._prefill(fx["x"][:, :prefix].contiguous(), state, None)
+            layer._prefill(fx["x"][:, :prefix].contiguous(), state, output="projected")
         if scope == "op":
             bundle = layer._produce(x)
 
@@ -354,7 +354,7 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool = False) -> 
     elif scope == "projected":
         def run():
             with torch.no_grad():
-                return layer._prefill(x, state, None)[0]
+                return layer._prefill(x, state, output="projected")[0]
 
         inputs = (x,)
     else:
@@ -470,7 +470,7 @@ def _layer_decode(fx, *, scope: str, populated: bool) -> Launch:
     state = layer.new_state(spec.B, token.device)
     with torch.no_grad():
         if populated:
-            layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, None)
+            layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, output="projected")
         routes, values = produce_decode(token, layer.routing, layer._weights(token))
     _, held, plane = engine.prepare(routes, values, state)
     if scope == "op":
@@ -479,7 +479,7 @@ def _layer_decode(fx, *, scope: str, populated: bool) -> Launch:
     elif scope == "projected":
         def run():
             with torch.no_grad():
-                return layer._decode(token, state)
+                return layer._decode(token, state, output="projected")
 
         inputs = (token,)
     else:

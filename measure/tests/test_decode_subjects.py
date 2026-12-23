@@ -86,9 +86,9 @@ def fixture(monkeypatch):
         routing="routing",
         _weights=bound(FSLA._weights, lambda *a: "weights").__get__(object()),
         new_state=bound(FSLA.new_state.__get__(object()), new_state),
-        _decode=bound(FSLA._decode.__get__(object()), lambda x, state: calls["layer"].append(state) or "y"),
+        _decode=bound(FSLA._decode.__get__(object()), lambda x, state, *, output: calls["layer"].append(state) or "y"),
         _prefill=bound(FSLA._prefill.__get__(object()),
-                       lambda x, state, decay: calls["prefill"].append((x, state)) or ("y", state)),
+                       lambda x, state, *, output: calls["prefill"].append((x, state)) or ("y", state)),
     )
     fx = {"cell": SimpleNamespace(B=B, tokens=TOKENS), "layer": layer,
           "x": torch.zeros(B, TOKENS + 1, 8), "v": torch.zeros(B, TOKENS + 1, WRITE_HEADS, D_V)}
@@ -228,7 +228,7 @@ def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zero
     state = Held()
     layer = SimpleNamespace(
         new_state=lambda batch, device: state,
-        _prefill=lambda x, given, decay: prefills.append((x, given)) or (x, given))
+        _prefill=lambda x, given, *, output: prefills.append((x, given)) or (x, given))
     fx = {"cell": SimpleNamespace(B=B, tokens=2), "layer": layer, "x": torch.zeros(B, 3, 8)}
     launch = subjects.layer_prefill_stateful(fx)
     assert launch.state_bytes == plane.numel() * plane.element_size()

@@ -198,7 +198,7 @@ def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms,
 
 @pytest.mark.parametrize("decode", [False, True])
 def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_call(decode):
-    """A segmented prefill hands the producer a head block's rows of each weight (`FSLA._block_weights`). A write head's
+    """A segmented prefill hands the producer a head block's rows of each weight (`block_weights`). A write head's
     rows are a function of its own weights, so heads 1 and 2 of three write every plane bit for bit as the call of
     their slice does; the slice's biases start off a 16-byte boundary (five gains and 155 routing columns a head)."""
     import fsla

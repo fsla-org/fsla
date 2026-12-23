@@ -153,5 +153,5 @@ def test_output_projection_uses_bf16_under_cuda_fp16_autocast():
     layer.o_proj.weight.fill_(1)
     x = torch.full((1, 1, 32), 4096.0, device="cuda", dtype=torch.bfloat16)
     with torch.autocast("cuda", dtype=torch.float16):
-        y = layer._project(x, torch.float32)
+        y = layer.o_proj.project(x, torch.float32)
     assert y.dtype == torch.float32 and torch.equal(y, torch.full_like(y, 131072.0))

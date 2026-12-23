@@ -111,7 +111,7 @@ def test_logical_output_map_and_stored_operands_are_independent_references(terms
 def test_boundaries_and_metadata(monkeypatch, case, batch):
     import fsla.layer
 
-    monkeypatch.setattr("fsla.segmentation.step_bytes", lambda context, tokens: (384, 1024))
+    monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     events = []
     monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(engine, "scratch", lambda *a: None)
@@ -132,22 +132,21 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
         return observe(route, v, state, "decode")
 
     monkeypatch.setattr(fsla, "prefill", prefill)
-    monkeypatch.setattr(fsla.layer, "prefill", prefill)
+    monkeypatch.setattr("fsla.execution.prefill.prefill", prefill)
     monkeypatch.setattr(fsla, "decode_step", step)
     monkeypatch.setattr(fsla.layer, "run_step", step)
     actual, launches = {}, []
     for name in CASES[case]:
         fx = _fixture(case, batch=batch)
         layer, spec = fx["layer"], fx["cell"]
-        monkeypatch.setattr(layer, "validate_decode_envelope", lambda *args: None)
         maps = []
-        project = layer._project
+        project = layer.o_proj.project
 
         def output_map(*args, project=project, maps=maps):
             maps.append("map")
             return project(*args)
 
-        monkeypatch.setattr(layer, "_project", output_map)
+        monkeypatch.setattr(layer.o_proj, "project", output_map)
         events.clear()
         launch, built = facts.prepare(SUBJECTS[name], fx)
         launches.append(launch)
@@ -225,9 +224,9 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
                       execution=select).bfloat16().eval()
     layer.load_state_dict(fx["layer"].state_dict())
     fx["layer"] = layer
-    monkeypatch.setattr("fsla.layer.prefill", prefill)
-    monkeypatch.setattr("fsla.segmentation._plan", simulated_plan)
-    monkeypatch.setattr("fsla.segmentation.step_bytes", lambda context, tokens: (384, 1024))
+    monkeypatch.setattr("fsla.execution.prefill.prefill", prefill)
+    monkeypatch.setattr("fsla.execution.strategies._plan", simulated_plan)
+    monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     launch, info = facts.prepare(SUBJECTS[arm], fx)
     assert calls == [(spec.context, "projected", True), (spec.tokens, info["scope"], True)]
     assert info["prefix_plan"]["strategy"] == "Unsegmented"
@@ -248,8 +247,8 @@ def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
     fx = _fixture("empty")
     fx["cell"] = dataclasses.replace(fx["cell"], tokens=1)
     layer = fx["layer"]
-    monkeypatch.setattr(layer, "_prefill", lambda x, state, decay, *, output: (x, state))
-    monkeypatch.setattr(layer, "_step", lambda x, state: x)
+    monkeypatch.setattr(layer, "_prefill", lambda x, state, *, output: (x, state))
+    monkeypatch.setattr(layer, "_decode", lambda x, state, *, output: x)
     monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(engine, "scratch", lambda *a: None)
     for name, backend in (("forward_prefill", "prefill"), ("forward_decode_empty", "decode")):

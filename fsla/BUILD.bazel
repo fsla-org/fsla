@@ -43,29 +43,26 @@ filegroup(
     name = "layer",
     srcs = [
         "layer.py",
-        "//fsla/engine/facts:call",
         "//fsla/engine:decode_step",
-        "//fsla/ops:_ext",
+        "//fsla/execution:context",
+        "//fsla/execution:core",
+        "//fsla/execution:prefill",
         "//fsla/ops:prefill",
         "//fsla/ops:produce",
-        "//fsla/ops:window",
-        "//fsla/routing:core",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:side_gain",
         ":_state",
         ":init",
         ":interface",
-        ":segmentation",
+        ":projections",
     ],
 )
 
 filegroup(
-    name = "segmentation",
+    name = "projections",
     srcs = [
-        "segmentation.py",
-        "//fsla/ops:_ext",
-        "//fsla/routing:quant",
+        "projections.py",
         ":init",
     ],
 )
@@ -83,6 +80,10 @@ filegroup(
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
         "//fsla/engine:trace",
+        "//fsla/execution:context",
+        "//fsla/execution:core",
+        "//fsla/execution:init",
+        "//fsla/execution:prefill",
         "//fsla/ops:_ext",
         "//fsla/ops:_oracle_contract",
         "//fsla/ops:carry",
@@ -115,7 +116,7 @@ filegroup(
         "//fsla:init",
         "//fsla:interface",
         "//fsla:layer",
-        "//fsla:segmentation",
+        "//fsla:projections",
     ],
 )
 

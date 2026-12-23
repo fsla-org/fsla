@@ -172,7 +172,7 @@ def test_the_layer_feeds_the_padded_y_to_o_proj_with_no_copy_and_equals_the_orac
                         lambda operand, W, *a: (projected.append(operand), real(operand, W, *a))[1])
     x = torch.randn(B, T, 32)
     with torch.no_grad():
-        y, _state = layer._prefill(x, None, None)
+        y, _state = layer._prefill(x, None, output="projected")
         projected.clear()
         out, _continuation = layer(x)
     (bundle, _again) = handed
@@ -196,7 +196,7 @@ def test_o_proj_gradients_reach_only_the_real_columns_and_equal_the_unpadded_pro
     heads, width = layer.num_heads, layer.op_d_v
     y = torch.randn(B, T, heads, width).bfloat16()
     y[..., d_v:] = 0
-    out = layer._project(y.reshape(B, T, heads * width), torch.float32)
+    out = layer.o_proj.project(y.reshape(B, T, heads * width), torch.float32)
     out.sum().backward()
     got = layer.o_proj.weight.grad.view(layer.hidden_size, heads, width)
     weight = layer.state_dict()["o_proj.weight"].detach().requires_grad_()

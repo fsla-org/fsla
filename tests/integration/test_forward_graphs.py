@@ -99,7 +99,7 @@ def test_only_layer_decode_requests_dependent_launch(monkeypatch):
     monkeypatch.setattr(decode_step, "run_step", record)
     monkeypatch.setattr("fsla.layer.run_step", record)
     fsla.decode_step(*produce_decode(x, layer.routing, layer._weights(x)), state)
-    layer._decode(x, state)
+    layer._decode(x, state, output="projected")
     layer(x, continuation=fsla.LayerContinuation(state=state))
     assert requested == [False, True, True]
 
@@ -165,7 +165,7 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
         if scope == "op":
             y, updated = fsla.decode_step(*operands, target)
         elif scope == "projected":
-            return layer._decode(token, target)
+            return layer._decode(token, target, output="projected")
         else:
             y, continuation = layer(token, continuation=fsla.LayerContinuation(state=target))
             updated = continuation.state
@@ -305,7 +305,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
     x = tokens[:, 0].transpose(0, 1).repeat(1, (length + 3) // 4, 1)[:, :length].contiguous()
     state = None if mode == "stateless" else layer.new_state(1, x.device)
     if mode == "continued":
-        layer._prefill(x[:, :64], state, None)
+        layer._prefill(x[:, :64], state, output="projected")
     entry = None if state is None else state._plane.clone()
     initial = None if state is None else state.materialize().double()
     eager = None if state is None else state.clone()
@@ -315,7 +315,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
         if scope == "op":
             y, after = fsla.prefill(*operands, state=target)
         elif scope == "projected":
-            y, after = layer._prefill(x, target, None)
+            y, after = layer._prefill(x, target, output="projected")
         else:
             continuation = None if target is None else fsla.LayerContinuation(state=target)
             y, updated = layer(x, continuation=continuation)

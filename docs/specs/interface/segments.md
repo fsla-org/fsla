@@ -2,7 +2,7 @@
 id: interface/segments
 spec: The layer selects one execution strategy per prefill and splits only at whole windows.
 applies-to:
-  - "fsla/segmentation.py"
+  - "fsla/execution/*.py"
   - "fsla/layer.py"
   - "csrc/fsla/src/common/plan/segments.h"
 ---
