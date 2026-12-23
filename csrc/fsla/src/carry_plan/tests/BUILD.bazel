@@ -2,7 +2,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "cpu_test", "device_test")
+load("//tests:tier.bzl", "cpu_test", "device_test", "numerical_evidence")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -39,26 +39,34 @@ device_test(
     timeout = "short",
 )
 
+_PLAN_DATA = _DATA + [
+    "//:library",
+    "//fsla/engine:prefill_call",
+    "//fsla/ops:init",
+    "//fsla/ops:state_format",
+    "//fsla/ops:window",
+    "//fsla/routing:factors",
+    "//fsla:_state",
+    "//fsla:interface",
+    "//hardware:registry",
+    "//measure/cells:init",
+    "//measure:entries.bzl",
+    "//measure:subjects.py",
+    "//tests:descriptors.py",
+    "@warpline//:facts_files",
+]
+
 device_test(
     name = "test_carry_plan_oracle",
     file = "test_carry_plan_oracle",
     tier = "oracle",
-    data = _DATA + [
-        "//:library",
-        "//fsla/engine:prefill_call",
-        "//fsla/ops:init",
-        "//fsla/ops:state_format",
-        "//fsla/ops:window",
-        "//fsla/routing:factors",
-        "//fsla:_state",
-        "//fsla:interface",
-        "//hardware:registry",
-        "//measure/cells:init",
-        "//measure:entries.bzl",
-        "//measure:subjects.py",
-        "//tests:descriptors.py",
-        "@warpline//:facts_files",
-    ],
+    data = _PLAN_DATA,
+)
+
+numerical_evidence(
+    name = "plan_numerics",
+    suite = "csrc/fsla/src/carry_plan/tests/test_carry_plan_oracle.py",
+    data = _PLAN_DATA + ["test_carry_plan_oracle.py"],
 )
 
 tree_part(

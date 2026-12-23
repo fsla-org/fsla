@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+from pathlib import Path
 
 import pytest
 import torch
@@ -23,6 +25,7 @@ from measure.subjects import SUBJECTS
 from tests.oracle.cells import stored_step
 from tests.oracle.chunked import recurrence
 from tests.oracle.forward import prefill_cells
+from tests.oracle.metrics import errors
 from tests.oracle.tolerances import BF16_RTOL, DECODE_STATE, DECODE_Y, PREFILL_READOUT, PREFILL_STATE
 
 #: arm names in op, projected and full order. Empty layer decode has no ready-operand op in the layer family.
@@ -338,13 +341,9 @@ def _validate(case, terms, dv):
         entry = states[0].materialize().double() if states else None
         y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes)
         actual = launch.call()
-        if boundary == "full":
-            #: The output map is a permutation with a power-of-two rescaling on this controlled fixture.
-            torch.testing.assert_close(actual.double(), y, rtol=BF16_RTOL, atol=0)
-        elif subject.decodes:
-            assert_slots_close(actual.double(), y, rule=DECODE_Y, what=name)
-        else:
-            assert_slots_close(actual.double(), y, rule=PREFILL_READOUT, what=name, cell=cells["y"])
+        raw = {"output": errors(actual, y)}
+        rules = {"output": {"rtol": BF16_RTOL, "atol": 0} if boundary == "full" else
+                 "DECODE_Y" if subject.decodes else "PREFILL_READOUT"}
         if states:
             got = states[0].materialize().double()
             if subject.decodes:
@@ -353,10 +352,31 @@ def _validate(case, terms, dv):
             else:
                 rule = PREFILL_STATE
                 allowance, magnitudes = cells["state"].upstream_atol, cells["state"].magnitudes
-            for part in (slice(None, -1), slice(-1, None)):
-                budget = Cell(upstream_atol=allowance[..., part],
-                              magnitudes=None if magnitudes is None else magnitudes[..., part])
-                assert_slots_close(got[..., part], state[..., part], rule=rule, what=name, cell=budget)
+            raw.update(state=errors(got, state), numerator=errors(got[..., :-1], state[..., :-1]),
+                       running_keys=errors(got[..., -1], state[..., -1]))
+            rules["state"] = "DECODE_STATE" if subject.decodes else "PREFILL_STATE"
+        passed = False
+        try:
+            if boundary == "full":
+                torch.testing.assert_close(actual.double(), y, rtol=BF16_RTOL, atol=0)
+            elif subject.decodes:
+                assert_slots_close(actual.double(), y, rule=DECODE_Y, what=name)
+            else:
+                assert_slots_close(actual.double(), y, rule=PREFILL_READOUT, what=name, cell=cells["y"])
+            if states:
+                for part in (slice(None, -1), slice(-1, None)):
+                    budget = Cell(upstream_atol=allowance[..., part],
+                                  magnitudes=None if magnitudes is None else magnitudes[..., part])
+                    assert_slots_close(got[..., part], state[..., part], rule=rule, what=name, cell=budget)
+            passed = True
+        finally:
+            if folder := os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"):
+                record = {"built": {"scope": boundary, "subject": name, "case": case,
+                                    "cell": dataclasses.asdict(fx["cell"])},
+                          "rule": rules, "status": "passed" if passed else "failed", "exact_checks": passed,
+                          "errors": {k: dict(v, passed=passed) for k, v in raw.items()}}
+                path = Path(folder) / f"{name}-{terms}-{dv}.json"
+                path.write_text(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
 
 
 @pytest.mark.cuda

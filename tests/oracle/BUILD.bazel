@@ -60,6 +60,7 @@ DATA = {
         "//tests:descriptors.py",
     ],
     "test_chunked_recurrence": [
+        "//tests/oracle:metrics.py",
         "//fsla/ops:_ext",
         "//fsla/ops:constants",
         "//fsla/ops:naive",
@@ -273,13 +274,17 @@ dir_device_test(
     timeout = "long",
 )
 
-#: THE FORWARD ERROR (tests/oracle/forward.py): each cell's input through three matched paths, run once -- A the fp64 producer's floating
-#: operands through the fp64 recurrence, B the actual producer's bundle dequantized through the same recurrence, C the same bundle
-#: through the op (chained: as chained calls of a window each) -- and the relations between them. B against C is the prefill's own check
-#: under its rules, judged; A against B (the producer's rounding) and A against the op (the total forward error) are measured. Until
-#: the op is built, C and chained record their refusal, and every relation that uses them reports missing coverage. Its results, one file a
-#: cell, are what `store_forward` stores: `bazel build //tests/oracle:forward.results` on a device, then `bazel run
-#: //tests/oracle:store_forward` from a committed tree.
+#: A uses floating FP64 operands, B dequantizes the producer's bundle, C uses the production op.
+#: A missing production kernel records its refusal for the affected comparisons.
+_FORWARD_INPUTS = [
+    "//:library",
+    "@warpline//:facts_files",
+    "//hardware/kernels/prefill/tests:oracle_pair",
+    "//measure/cells:layer",
+    "//tests/oracle:chunked.py",
+    "//tests/oracle:forward.py",
+]
+
 _FORWARD_REFUSAL = "not built|owed to the carry_plan"
 
 comparison(
@@ -311,14 +316,7 @@ comparison(
         arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
         arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
     ],
-    data = [
-        "//:library",
-        "@warpline//:facts_files",
-        "//hardware/kernels/prefill/tests:oracle_pair",
-        "//measure/cells:layer",
-        "//tests/oracle:chunked.py",
-        "//tests/oracle:forward.py",
-    ],
+    data = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],
 )
 
@@ -326,6 +324,7 @@ comparison(
 results_store(
     name = "store_forward",
     src = ":forward.results",
+    inputs = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],
 )
 

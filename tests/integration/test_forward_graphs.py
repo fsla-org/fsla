@@ -24,6 +24,7 @@ from tests.integration.graph_edges import driver_version, inspect_graph
 from tests.integration.stream_discipline import production_allocations
 from tests.oracle.cells import carry_rule_cells, prefill_readout_cell, prefill_state_cell, stored_step
 from tests.oracle.chunked import recurrence
+from tests.oracle.metrics import errors
 from tests.oracle.tolerances import CARRY_STATE, DECODE_STATE, DECODE_Y, PREFILL_READOUT, PREFILL_STATE
 
 
@@ -127,7 +128,7 @@ def evidence(request):
     outputs = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
     if outputs:
         path = Path(outputs) / f"{request.node.name}.json"
-        path.write_text(json.dumps(row, indent=2) + "\n")
+        path.write_text(json.dumps(row, indent=2, allow_nan=False) + "\n")
 
 
 def _check_graph(graph, visits, timed, evidence, *, full=False):
@@ -140,12 +141,6 @@ def _check_graph(graph, visits, timed, evidence, *, full=False):
         evidence["edge_failure"] = str(error)
         raise
     evidence["captured"] = True
-
-
-def _errors(got, ref):
-    diff = got.double() - ref
-    return {"max_abs": diff.abs().max().item(), "squared": diff.square().sum().item(),
-            "reference_sq": ref.square().sum().item(), "nonfinite": (~got.isfinite()).sum().item()}
 
 
 @pytest.mark.cuda
@@ -208,7 +203,7 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
             evidence["steps"].append(step)
             for label, got, result in (("eager", direct, eager), ("replay", output, state)):
                 logical = result.materialize()
-                step[label] = {"y": _errors(got, y), "state": _errors(logical, reference)}
+                step[label] = {"y": errors(got, y), "state": errors(logical, reference)}
                 assert_slots_close(got, y, rule=DECODE_Y, what=label + " y")
                 assert_slots_close(logical, reference, rule=DECODE_STATE, what=label + " state",
                                    cell=Cell(upstream_atol=allowance))
@@ -247,7 +242,7 @@ def test_fold_graph(prepared, timed, evidence):
             state._plane.zero_()
             graph.replay()
         logical = eager if label == "eager" else state.materialize()
-        evidence["steps"].append({label: _errors(logical, reference)})
+        evidence["steps"].append({label: errors(logical, reference)})
         assert_slots_close(logical, reference, rule=CARRY_STATE, what=label + " state", cell=cell)
 
 
@@ -358,12 +353,12 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
             # Invert the fixture's signed permutation to grade the result in the readout's logical slots.
             assert got.shape == x.shape and not got[..., :128].count_nonzero()
             got = -got.flip(-1)[..., :128].reshape(y.shape)
-        stats = {"y": _errors(got, y)}
+        stats = {"y": errors(got, y)}
         evidence["steps"].append({label: stats})
         assert_slots_close(got, y, rule=PREFILL_READOUT, what=label + " prefill", cell=cell)
         if state is not None:
             logical = (eager if label == "eager" else state).materialize()
-            stats["state"] = _errors(logical, ref.state)
+            stats["state"] = errors(logical, ref.state)
             assert_slots_close(logical, ref.state, rule=PREFILL_STATE, what=label + " state", cell=state_cell)
     if state is not None and order:
         token = tokens[1]

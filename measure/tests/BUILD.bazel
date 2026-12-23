@@ -1,7 +1,7 @@
 """THE MEASUREMENT SUITE'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): the runner, the central cells' reading, the decode subjects and the timing entries, each file's CPU rows `<file>`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//tests:tier.bzl", "cpu_test", "device_test")
+load("//tests:tier.bzl", "cpu_test", "device_test", "numerical_evidence")
 load("//bazel:defs.bzl", "tree_part")
 
 package(default_visibility = ["//tests:__pkg__"])
@@ -67,6 +67,7 @@ _FORWARD_DATA = [item for item in _BENCH_DATA if item not in (
     "//fsla/ops:constants",
     "//fsla/ops:window",
     "//tests/oracle:cells.py",
+    "//tests/oracle:metrics.py",
     "//tests/oracle:chunked.py",
     "//tests/oracle:forward.py",
     "//tests/oracle:reference.py",
@@ -177,6 +178,12 @@ cpu_test(
         "//tests/oracle:sides.py",
         "//tests/oracle:tolerances.py",
     ],
+)
+
+numerical_evidence(
+    name = "forward_numerics",
+    suite = "measure/tests/test_forward_oracle.py",
+    data = _FORWARD_DATA + ["test_forward_oracle.py", "//:library"],
 )
 
 #: this package's part of the tree the checks read

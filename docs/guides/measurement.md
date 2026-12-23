@@ -449,3 +449,27 @@ terminal print.
 `bazel run //:checks.results -- verdict` is the regression judgement above; `bazel run //:checks.results -- check` holds every
 sample to its label's folder and its key; `bazel run //:checks.results -- commit -m <message>` commits the records, after that
 check. Pushing is the owner's act.
+
+## Numerical evidence
+
+Run `bazel build --gpu_work` with the selected store target from a clean, committed checkout.
+A completed action can contain numerical failures. Check individual cases and the applicable error
+rule before citing a result. The record identifies the source commit and the instrument inputs.
+
+| Target | Evidence |
+| --- | --- |
+| `//csrc/fsla/src/<kernel>:oracle.store` | Per-cell results of the producer, carry, intra, readout or decode oracle |
+| `//csrc/fsla/src/carry:fold_oracle.store` | Isolated carry fold comparisons |
+| `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
+| `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
+| `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |
+| `//tests/integration:store_graph_numerics` | Captured launch order, replay and state observations |
+| `//tests/integration:store_state_stress` | Controlled and seeded chains of 64 folds of 1,024 tokens each |
+
+The forward, planning, graph and stress instruments include the timing bundle digest and environment.
+An unbuilt case cannot validate a measured path. For stress, the FP64 recurrence advances continuously
+from the dequantized routes and stored values. Each fold advances the same production state in place.
+Compare numerator and mass at every boundary. Decode from a copy of the penultimate state to inspect
+the final range and its last 64 outputs. Decode one fresh token from the independent terminal fold.
+The provisional screen uses 1% relative L2 per component and exact zero at zero reference norm.
+This isolates stored-state error. Full prefill validation also requires the production read path.

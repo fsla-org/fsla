@@ -37,6 +37,7 @@ class _Whitelist:
     pytest_collection_modifyitems = None
     pytest_pyfunc_call = None
     pytest_terminal_summary = None
+    pytest_runtest_logreport = None
     #: the margins file `fsla_devtools.compare` writes each comparison's margins to, its module attribute, which
     #: `pytest_configure` sets from `--oracle-margins` and the comparison reads where it records
     MARGINS_FILE = None
@@ -119,6 +120,7 @@ _referenced = (
     _.pytest_collection_modifyitems,
     _.pytest_pyfunc_call,
     _.pytest_terminal_summary,  # ruff B018: a bare attribute is "useless"
+    _.pytest_runtest_logreport,
     _.MARGINS_FILE,
     _.timed,
     _.forward,

@@ -71,3 +71,14 @@ def test_the_magnitudes_the_rule_cells_read_are_the_oracle_references_on_the_abs
     torch.testing.assert_close(got.num, plane(inter_num + intra_num), rtol=1e-11, atol=1e-12)
     torch.testing.assert_close(got.mass, plane(inter_den + intra_den), rtol=1e-11, atol=1e-12)
     torch.testing.assert_close(got.state, inter_state, rtol=1e-11, atol=1e-12)
+
+
+def test_raw_fp64_discrepancies_retain_zero_reference_and_nonfinite_counts():
+    from tests.oracle.metrics import errors
+
+    actual = torch.tensor([1., 2., 3.])
+    ref = torch.zeros_like(actual, dtype=torch.float64)
+    assert errors(actual, ref) == {"error_sq": 14., "reference_sq": 0., "max_abs": 3., "nonfinite": 0}
+    actual[0] = torch.inf
+    ref[2] = torch.nan
+    assert errors(actual, ref) == {"error_sq": None, "reference_sq": None, "max_abs": None, "nonfinite": 2}

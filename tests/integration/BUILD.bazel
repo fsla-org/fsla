@@ -2,7 +2,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
-load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test")
+load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test", "numerical_evidence")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -202,6 +202,7 @@ _GRAPH_DATA = DATA["test_layer_segments"] + [
     "//measure:subjects.py",
     "//tests/integration:graph_edges.py",
     "//tests/integration:stream_discipline.py",
+    "//tests/oracle:metrics.py",
     "//tests/oracle:chunked.py",
 ]
 
@@ -560,6 +561,18 @@ cpu_test(
         "//tools:kernels.py",
     ],
     repos = HOST_TOOLCHAIN,
+)
+
+numerical_evidence(
+    name = "graph_numerics",
+    suite = "tests/integration/test_forward_graphs.py",
+    data = _GRAPH_DATA + ["test_forward_graphs.py", "//:library", "@warpline//:facts_files"],
+)
+
+numerical_evidence(
+    name = "state_stress",
+    suite = "stress",
+    data = _GRAPH_DATA + ["//:library", "//tests/oracle:stress.py"],
 )
 
 #: this package's part of the tree the checks read
