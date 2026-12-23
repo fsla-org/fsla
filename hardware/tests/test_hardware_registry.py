@@ -52,8 +52,7 @@ PREFILL_CALL = (
     "stored_level_4",
     "stamp",
 )
-#: THE PRODUCER'S call facts, its forward profile's and its backward profile's alike: every fact that enters it, a level's
-#: logical width any width 1 to 256
+#: The producer declares logical widths and whether the forward saves residuals.
 PRODUCE_CALL = (
     "levels",
     "width_1",
@@ -71,6 +70,7 @@ PRODUCE_CALL = (
     "solve_entmax_2",
     "copy_tied",
     "mode",
+    "residues",
     "stamp",
 )
 
@@ -120,11 +120,21 @@ def test_every_file_of_the_registry_holds_its_schema():
 
 
 def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhere():
-    assert registry.kernels() == ["decode", "prefill", "produce", "produce_backward"]
+    assert registry.kernels() == ["decode", "prefill", "produce"]
     assert tuple(registry.kernel_schema("decode")) == DECODE_CALL
     assert tuple(registry.kernel_schema("prefill")) == PREFILL_CALL
-    assert tuple(registry.kernel_schema("produce")) == tuple(registry.kernel_schema("produce_backward")) == PRODUCE_CALL
+    assert tuple(registry.kernel_schema("produce")) == PRODUCE_CALL
     assert "prefill" not in registry.schema() and not any("prefill" in registry.kernel_schema(k) for k in registry.kernels())
+
+
+def test_producer_prefill_allows_either_residue_choice_and_decode_only_zero():
+    for internal in (False, True):
+        choices = {(c.facts["mode"], c.facts["residues"], c.facts["stamp"])
+                   for c in registry.contexts("produce", internal=internal)}
+        want = {((0, 0), (0, 1), (0, 0)), ((1, 1), (0, 0), (0, 0))}
+        if internal:
+            want.add(((1, 1), (0, 0), (1, 1)))
+        assert choices == want
 
 
 def test_each_device_part_states_its_architecture_whole_and_the_registry_builds_it():

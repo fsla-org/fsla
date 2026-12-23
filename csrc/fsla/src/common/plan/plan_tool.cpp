@@ -21,7 +21,6 @@ using fsla::plan::Named;
 using Decode = fsla::plan::decode::Kernel;
 using Prefill = fsla::plan::prefill::Kernel;
 using Produce = fsla::plan::produce::Kernel;
-using ProduceBackward = fsla::plan::produce_backward::Kernel;
 
 [[noreturn]] void refuse(const std::string& why) {
   std::fprintf(stderr, "plan_tool: %s\n", why.c_str());
@@ -68,15 +67,13 @@ void print_descriptor(const Named& device_facts, const Named& call_facts, const 
   }
 }
 
-//: THE PRODUCER'S PROFILE ON A DEVICE AND A CALL (`K`: the forward's `produce` or the backward profile's `produce_backward`): the
-//: descriptor and its matcher's arm
-template <typename K>
+//: The producer descriptor and the arm selected for a concrete call.
 void print_produce(const Named& device_facts, const Named& call_facts, const std::string& model) {
-  const auto device = fsla::plan::device_descriptor<K>(device_facts, model);
+  const auto device = fsla::plan::device_descriptor<Produce>(device_facts, model);
   if (!device.ok()) refuse(device.refusal);
-  const auto call = fsla::plan::describe<K>(device.descriptor, call_facts, model);
+  const auto call = fsla::plan::describe<Produce>(device.descriptor, call_facts, model);
   if (!call.ok()) refuse(call.refusal);
-  std::printf("descriptor: %s\n", fsla::plan::spell<K>(call.descriptor).c_str());
+  std::printf("descriptor: %s\n", fsla::plan::spell<Produce>(call.descriptor).c_str());
   const auto arm = fsla::plan::produce_arm(call.descriptor);
   std::printf("arm: residues=%d decode=%d stamp=%d\n", arm.residues, arm.decode, arm.stamp);
 }
@@ -189,7 +186,7 @@ int main(int argc, char** argv) {
   }
   if (argc % 2 == 0 || kernel.empty() || device_text.empty() || call_text.empty()) {
     refuse(
-        "usage: plan_tool --kernel decode|prefill|produce|produce_backward --device name=v,... --call name=v,... "
+        "usage: plan_tool --kernel decode|prefill|produce --device name=v,... --call name=v,... "
         "[--model text] [--serving kernel] (the kernel's descriptor of the call, and the producer's arm) | "
         "plan_tool --segments length,max_tokens,max_heads,batch,heads,window;... (the segment plan of a call, no device)");
   }
@@ -203,12 +200,9 @@ int main(int argc, char** argv) {
   } else if (kernel == "prefill") {
     print_descriptor<Prefill>(device_facts, call_facts, model, serving);
   } else if (kernel == "produce") {
-    print_produce<Produce>(device_facts, call_facts, model);
-  } else if (kernel == "produce_backward") {
-    print_produce<ProduceBackward>(device_facts, call_facts, model);
+    print_produce(device_facts, call_facts, model);
   } else {
-    refuse("no kernel '" + kernel
-           + "': the kernels are decode, prefill, produce and produce_backward");
+    refuse("no kernel '" + kernel + "': the kernels are decode, prefill and produce");
   }
   return 0;
 }

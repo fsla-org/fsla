@@ -510,7 +510,7 @@ def test_a_level_width_outside_the_contract_is_refused_by_name_before_it_is_roun
     empty = torch.empty(0, device="cuda")
     with pytest.raises(RuntimeError, match="level width is 1 to 256, got 2147483647"):
         extension().produce(x, weights, None, torch.zeros(1, 0, device="cuda"), values, [], [], [], empty, empty, empty, [],
-                            None, [2 ** 31 - 1], [0, 0], [-1, -1], [], "produce")
+                            None, [2 ** 31 - 1], [0, 0], [-1, -1], [])
 
 
 @pytest.mark.parametrize("decode", [False, True])
@@ -541,7 +541,7 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
         args = (x, weights.route_W.bfloat16(), weights.route_bias, weights.gain_bias,
                 2 * torch.eye(64, device="cuda", dtype=torch.bfloat16),
                 digits, scales, masks, values, density, counts, [], None, [16], [0, 0], [0, 1],
-                list(desc.words), desc.kernel)
+                list(desc.words))
         if case == "adjacent":
             extension().produce(*args)
             assert bool((values == 2).all()) and bool((x == 1).all())
@@ -549,6 +549,45 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
             with pytest.raises(RuntimeError, match="overlap"):
                 extension().produce(*args)
             assert bool((counts == 73).all()) and bool((buffer == 1).all())
+
+
+@pytest.mark.parametrize("saved, planes, gains", [
+    (False, 2, True), (False, 2, False), (False, 0, True),
+    (True, 0, False), (True, 0, True), (True, 1, True), (True, 3, True), (True, 2, False),
+    (True, 2, "wrong_shape"), (True, "wrong_shape", True),
+])
+def test_raw_producer_refuses_residue_mismatches_before_any_write(saved, planes, gains):
+    """Pass a valid descriptor with inconsistent buffers. Even the counts memset must wait
+    until the registered operation has checked the residual planes and gains."""
+    from fsla.ops._ext import extension
+    from fsla.ops.produce import producer_descriptor
+    from fsla.routing.types import softmax
+
+    layer, routing = _decode_layer((16,), (softmax(),), ((softmax(),),), hidden=64, heads=1, d_v=8, seed=31)
+    x = torch.ones(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+
+    def output(shape, dtype):
+        return torch.full(shape, 73, device="cuda", dtype=dtype)
+
+    digits = [output((1, 1, 1, 1, 64, 16), torch.uint8) for _ in range(2)]
+    scales = [output((1, 1, 1), torch.float32) for _ in range(2)]
+    masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
+    values = output((1, 1, 1, 8), torch.bfloat16)
+    density, counts = output((2, 1), torch.uint8), output((3,), torch.int64)
+    lo = [output(digits[0].shape, torch.uint8) for _ in range(2 if planes == "wrong_shape" else planes)]
+    if planes == "wrong_shape":
+        lo[1] = lo[1].flatten()
+    gain = output((1, 1, 1 if gains == "wrong_shape" else 2, 1), torch.float32) if gains else None
+    with torch.no_grad():
+        weights = layer._weights(x)
+        desc = producer_descriptor(x, routing, weights, lo=saved)
+        assert desc.kernel == "produce" and desc["residues"] == int(saved)
+        with pytest.raises(RuntimeError, match="residues|lo plane needs|gains needs"):
+            extension().produce(x, weights.route_W.bfloat16(), weights.route_bias, weights.gain_bias,
+                                weights.v_W.bfloat16(), digits, scales, masks, values, density, counts,
+                                lo, gain, [16], [0, 0], [0, 1], list(desc.words))
+    for tensor in (*digits, *scales, values, density, counts, *lo, gain):
+        assert tensor is None or bool((tensor == 73).all())
 
 
 def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, route_weight=None):

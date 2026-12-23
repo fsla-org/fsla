@@ -18,7 +18,7 @@ __all__ = ["Descriptor", "descriptor"]
 
 @dataclass(frozen=True, slots=True)
 class Descriptor:
-    """A validated context: ``kernel`` the kernel it is of (``decode``, ``prefill``: a registry of ``hardware/kernels/``),
+    """A validated context: ``kernel`` the kernel it is of (``decode``, ``prefill`` or ``produce``),
     ``device`` the CUDA index of its device, ``call`` the call's facts by name and ``words`` every fact as the planner carries
     it (an operator's argument)."""
 

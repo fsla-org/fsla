@@ -1,10 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PRODUCER'S MATCHER OVER ITS TWO PROFILES (`csrc/fsla/src/common/plan/produce_arms.h`, `arms_gen.cpp --family produce`,
-docs/specs/interface/descriptors.md): its arms are what the matcher reaches over its forward profile's descriptors
-(`hardware/kernels/produce`, `residues` 0) and its backward profile's (`hardware/kernels/produce_backward`, `residues` 1, the
-training forward that writes the lo plane), one family over two registries, the rows the build writes for it. The built
-contract holds each profile's descriptors and reaches both arms."""
+"""The producer matcher reaches both prefill arms from one contract, plus decode.
+Only the internal contract includes the stamped decode arm."""
 from __future__ import annotations
 
 import json
@@ -32,17 +29,22 @@ def _run(tmp_path: Path, *kernels: str):
                           timeout=120), out
 
 
-def test_the_built_contract_reaches_both_arms_and_so_does_the_trees_own(tmp_path):
-    run, out = _run(tmp_path, "produce", "produce_backward")
+PUBLIC = [[0, 0, 0], [0, 1, 0], [1, 0, 0]]
+FULL = [[0, 0, 0], [0, 1, 0], [0, 1, 1], [1, 0, 0]]
+
+
+def test_the_public_contract_and_the_internal_build_reach_exactly_their_arms(tmp_path):
+    run, out = _run(tmp_path, "produce")
     assert run.returncode == 0, run.stderr
-    assert json.loads((out / "produce_arm_rows.json").read_text())["arms"] == [[0, 0, 0], [0, 1, 0], [1, 0, 0]]
+    key = ["residues", "decode", "stamp"]
+    public = json.loads((out / "produce_arm_rows.json").read_text())
+    assert public == {"family": "produce", "key": key, "arms": PUBLIC}
     graph = json.loads((ROOT / "csrc" / "fsla" / "produce_plan" / "produce_arm_rows.json").read_text())
-    assert graph == {"family": "produce", "key": ["residues", "decode", "stamp"],
-                     "arms": [[0, 0, 0], [0, 1, 0], [0, 1, 1], [1, 0, 0]]}
+    assert graph == {"family": "produce", "key": key, "arms": FULL}
 
 
-def test_the_family_reads_each_of_its_profiles_once_and_no_other_kernels(tmp_path):
-    run, _ = _run(tmp_path, "produce")
-    assert run.returncode == 1 and "reads 2 kernels' contexts, a file each; 1 given" in run.stderr
+def test_the_producer_family_reads_only_one_producer_contract(tmp_path):
     run, _ = _run(tmp_path, "produce", "decode")
+    assert run.returncode == 1 and "reads 1 kernels' contexts, a file each; 2 given" in run.stderr
+    run, _ = _run(tmp_path, "decode")
     assert run.returncode == 1 and "the family produce reads no decode contract" in run.stderr

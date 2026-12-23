@@ -38,15 +38,16 @@ descriptor no arm covers fails the build, naming a
 point of it; the arms the descriptors reach are the family's arms, so a listed arm no descriptor reaches cannot be built
 (the build compiles a unit for each arm the matcher's output names, when it runs:
 [the build graph](../../guides/build-graph.md#arms)). Each of the prefill's hosts dispatches the arm its matcher picks from
-the call's descriptor. An op's kernels share its descriptors (the prefill's four, each matcher mapping them its own way); a
-different op, or a different profile of one, has its own registry: the PRODUCER's forward (`hardware/kernels/produce`) and
-its backward profile (`hardware/kernels/produce_backward`, the training forward that writes the lo plane), each stating every
-fact that enters it -- any logical level width 1 to 256 (`width_k`, 0 for an absent level; the aligned widths are the one
-shared padding function's, never a fact) -- and the producer's matcher (`common/plan/produce_arms.h`) maps the forward's to
-its arm without the lo plane and the backward profile's to its arm with it; within the forward's it maps the call's `mode`, a
-call fact the entry the caller took sets, to the decode arm or to the arm of every other call
-([decode mode](../kernels/producer.md#decode-mode)), and a decode call's `stamp` to that arm unstamped or stamped
-([stamps](../measurement/stamps.md)).
+the call's descriptor. An op's kernels share its descriptors. The prefill's four descriptors
+serve its matchers, each on its own terms.
+
+The producer uses a single registry (`hardware/kernels/produce`). Its `width_k` facts are logical widths
+from 1 to 256, or zero for absent levels. The shared padding function computes the aligned widths.
+The matcher (`common/plan/produce_arms.h`) selects the compiled key `(residues, decode, stamp)`.
+In prefill mode, the training forward requests `residues=1` through `lo=True` to save the low-order
+planes and gains. Ordinary prefill uses zero. Both are unstamped. [Decode mode](../kernels/producer.md#decode-mode)
+requires zero residuals and admits [stamps](../measurement/stamps.md) only for internal calls.
+The launch checks that the supplied planes and gains agree with the descriptor before it writes any output.
 
 A descriptor field that states a choice names an ACTION (a side of a level walked by its lists), never a property of the
 data (dense, sparse, an activation, a count of live digits). Everything derived from the facts -- the window, the grid,

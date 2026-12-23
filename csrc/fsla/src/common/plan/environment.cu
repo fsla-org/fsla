@@ -15,7 +15,6 @@
 #include "plan/prefill_arms.h"
 #include "plan/produce_arms.h"
 #include "plan/produce/contract.h"
-#include "plan/produce_backward/contract.h"
 #include "plan/segments.h"
 
 namespace fsla::plan {
@@ -56,9 +55,6 @@ DeviceFacts read_device(int device) {
   if (!produce::Kernel::contract().empty() || !produce::Kernel::owed().empty()) {
     settle_device<produce::Kernel>(facts);
   }
-  if (!produce_backward::Kernel::contract().empty() || !produce_backward::Kernel::owed().empty()) {
-    settle_device<produce_backward::Kernel>(facts);
-  }
   return facts;
 }
 
@@ -88,11 +84,9 @@ template <typename Run>
 auto with_kernel(const std::string& kernel, Run run) {
   if (kernel == decode::Kernel::name) return run(decode::Kernel{});
   if (kernel == produce::Kernel::name) return run(produce::Kernel{});
-  if (kernel == produce_backward::Kernel::name) return run(produce_backward::Kernel{});
   STD_TORCH_CHECK(kernel == prefill::Kernel::name, "no kernel '", kernel,
                   "' is planned: the kernels are ", decode::Kernel::name, ", ",
-                  prefill::Kernel::name, ", ", produce::Kernel::name, ", ",
-                  produce_backward::Kernel::name);
+                  prefill::Kernel::name, ", ", produce::Kernel::name);
   return run(prefill::Kernel{});
 }
 
@@ -152,10 +146,6 @@ template produce::Kernel::Descriptor descriptor_of<produce::Kernel>(int, const N
                                                                     std::string_view);
 template produce::Kernel::Descriptor checked_descriptor<produce::Kernel>(
     const std::vector<std::int64_t>&, int, std::string_view);
-template produce_backward::Kernel::Descriptor descriptor_of<produce_backward::Kernel>(
-    int, const Named&, std::string_view);
-template produce_backward::Kernel::Descriptor checked_descriptor<produce_backward::Kernel>(
-    const std::vector<std::int64_t>&, int, std::string_view);
 
 namespace {
 
@@ -164,31 +154,6 @@ void same_fact(Interval stated, std::int64_t held, const std::string& fact) {
   STD_TORCH_CHECK(stated.point() && stated.lo == held, "the call's ", fact, " is ", held,
                   "; the descriptor states ", stated.lo,
                   " (the operands are not the descriptor's form)");
-}
-
-//: THE DESCRIPTOR OF PROFILE `K`, checked against the device and the call's operands; its matcher's arm and the card's L2
-template <typename K>
-ProduceProfile profile_arm(const std::vector<std::int64_t>& words, int device,
-                           const ProduceCall& call) {
-  using R = typename K::Reader;
-  const auto d = checked_descriptor<K>(words, device);
-  same_fact(R::levels(d), static_cast<std::int64_t>(call.widths.size()), "levels");
-  const Interval stated[4] = {R::width_1(d), R::width_2(d), R::width_3(d), R::width_4(d)};
-  for (std::size_t l = 0; l < 4; ++l)
-    same_fact(stated[l], l < call.widths.size() ? call.widths[l] : 0,
-              "level " + std::to_string(l + 1) + "'s width");
-  same_fact(R::read_terms(d), call.read_terms, "read_terms");
-  same_fact(R::write_heads(d), call.write_heads, "write heads");
-  same_fact(R::hidden(d), call.hidden, "hidden width");
-  same_fact(R::d_v(d), call.d_v, "d_v");
-  same_fact(R::tokens(d), call.tokens, "tokens");
-  same_fact(R::batch_terms(d), call.batch_terms, "batch terms");
-  same_fact(R::solve_softmax(d), call.solves[0], "softmax solve");
-  same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
-  same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
-  same_fact(R::copy_tied(d), call.tied, "tied copy");
-  const auto arm = produce_arm(d);
-  return {arm.residues, arm.decode, arm.stamp, R::mode(d).lo, R::l2_bytes(d).lo, R::sm_count(d).lo};
 }
 
 CarryShape checked_shape(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
@@ -314,16 +279,28 @@ std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<in
   });
 }
 
-ProduceProfile produce_profile_arm(const std::string& profile,
-                                   const std::vector<std::int64_t>& words, int device,
-                                   const ProduceCall& call) {
-  STD_TORCH_CHECK(profile == produce::Kernel::name || profile == produce_backward::Kernel::name,
-                  "the producer's descriptor is of the kernel '", produce::Kernel::name,
-                  "' (the forward) or '", produce_backward::Kernel::name,
-                  "' (the training forward, with the lo plane), got '", profile, "'");
-  return profile == produce::Kernel::name
-             ? profile_arm<produce::Kernel>(words, device, call)
-             : profile_arm<produce_backward::Kernel>(words, device, call);
+ProduceSelection select_produce(const std::vector<std::int64_t>& words, int device,
+                                const ProduceCall& call) {
+  using R = produce::Reader;
+  const auto d = checked_descriptor<produce::Kernel>(words, device);
+  same_fact(R::levels(d), static_cast<std::int64_t>(call.widths.size()), "levels");
+  const Interval stated[4] = {R::width_1(d), R::width_2(d), R::width_3(d), R::width_4(d)};
+  for (std::size_t l = 0; l < 4; ++l)
+    same_fact(stated[l], l < call.widths.size() ? call.widths[l] : 0,
+              "level " + std::to_string(l + 1) + "'s width");
+  same_fact(R::read_terms(d), call.read_terms, "read_terms");
+  same_fact(R::write_heads(d), call.write_heads, "write heads");
+  same_fact(R::hidden(d), call.hidden, "hidden width");
+  same_fact(R::d_v(d), call.d_v, "d_v");
+  same_fact(R::tokens(d), call.tokens, "tokens");
+  same_fact(R::batch_terms(d), call.batch_terms, "batch terms");
+  same_fact(R::solve_softmax(d), call.solves[0], "softmax solve");
+  same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
+  same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
+  same_fact(R::copy_tied(d), call.tied, "tied copy");
+  same_fact(R::residues(d), call.residues, "residues");
+  const auto arm = produce_arm(d);
+  return {arm.residues, arm.decode, arm.stamp, R::mode(d).lo, R::l2_bytes(d).lo, R::sm_count(d).lo};
 }
 
 }  // namespace fsla::plan

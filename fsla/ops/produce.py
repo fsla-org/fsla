@@ -175,9 +175,6 @@ class Produced:
     gain: torch.Tensor | None
 
 
-#: THE PRODUCER'S PROFILES, each a registry of ``hardware/kernels/``: the forward (no lo plane) and the backward profile
-#: (the training forward, which writes the lo plane and the gain a gradient reads)
-FORWARD, BACKWARD = "produce", "produce_backward"
 #: THE CALL'S MODE, a fact of its descriptor (docs/specs/kernels/producer.md#decode-mode): a prefill call, and a decode
 #: call, one token a sequence with no mask and no density
 PREFILL_MODE, DECODE_MODE = 0, 1
@@ -185,13 +182,9 @@ PREFILL_MODE, DECODE_MODE = 0, 1
 
 def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: int, hidden: int, d_v: int, tokens: int,
                         batch_terms: int, write: list[int], read: list[int], mode: int = PREFILL_MODE,
-                        stamp: int = 0) -> dict[str, int]:
-    """THE PRODUCER'S CALL FACTS (the schema of ``hardware/kernels/produce``) from the call's run-time context: the levels,
-    each level's LOGICAL width (1 to 256, any width; 0 beyond the depth), the read terms per write head, the write heads, the
-    hidden width, the value width, the tokens, the batch-heads, the solves the routing's codes use, the call's mode and its
-    stamp level (docs/specs/measurement/stamps.md: none but in a measurement's stamped session). A
-    context no descriptor of the producer allows is refused here, by name (the planner refuses the rest against the
-    registry's contract)."""
+                        stamp: int = 0, residues: int = 0) -> dict[str, int]:
+    """Validate the producer geometry and state the logical widths, solves and output choices
+    for the planner. Absent levels have width zero. Only internal decode descriptors allow stamps."""
     levels = len(widths)
     if not 1 <= levels <= _MAX_LEVELS:
         raise ValueError(f"the producer takes 1 to {_MAX_LEVELS} levels, got {levels}")
@@ -207,11 +200,15 @@ def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: i
     if tokens < 1 or write_heads < 1 or batch_terms < 1:
         raise ValueError(f"the producer takes a token, a write head and a batch-head or more, got tokens {tokens}, "
                          f"write heads {write_heads}, batch terms {batch_terms}")
+    if residues not in (0, 1):
+        raise ValueError(f"the producer's residues must be 0 or 1, got {residues}")
+    if mode == DECODE_MODE and residues:
+        raise ValueError("a decode call of the producer writes no lo plane")
     if mode == DECODE_MODE and tokens != 1:
         raise ValueError(f"a decode call of the producer is one token a sequence, got {tokens}")
     codes = [*write, *read]
-    facts = {"mode": mode, "stamp": stamp, "levels": levels, "read_terms": read_terms, "write_heads": write_heads,
-             "hidden": hidden, "d_v": d_v,
+    facts = {"mode": mode, "residues": residues, "stamp": stamp, "levels": levels, "read_terms": read_terms,
+             "write_heads": write_heads, "hidden": hidden, "d_v": d_v,
              "tokens": tokens, "batch_terms": batch_terms, "solve_softmax": int(0 in codes),
              "solve_entmax_15": int(1 in codes),
              "solve_entmax_2": int(2 in codes), "copy_tied": int(_TIED in read)}
@@ -221,19 +218,14 @@ def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: i
 
 
 @cache
-def _produce_descriptor(profile: str, device: int, call: tuple[tuple[str, int], ...]) -> Descriptor:
-    return descriptor(kernel=profile, device=device, **dict(call))
+def _produce_descriptor(device: int, call: tuple[tuple[str, int], ...]) -> Descriptor:
+    return descriptor(kernel="produce", device=device, **dict(call))
 
 
-def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracle tier's until the backward reads it
-        x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False,
-        decode: bool = False, stamp: int = 0) -> Descriptor:
-    """THE CALL'S DESCRIPTOR: the forward's (``produce``), or the backward profile's (``produce_backward``) with ``lo``, the
-    training forward whose gradient is on, built from the call's run-time context (the logical level widths, ``G``, ``H_w``,
-    the hidden width, ``d_v``, the tokens, the batch-heads, the routing's solves and the call's mode, ``decode`` a decode
-    call's) and refused, by name, when no descriptor of that profile allows it. Memoized by the call and the device."""
-    if lo and decode:
-        raise ValueError("a decode call of the producer writes no lo plane")
+def producer_descriptor(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False,
+                        decode: bool = False, stamp: int = 0) -> Descriptor:
+    """Build the producer descriptor for this device and call. A training forward with ``lo=True``
+    saves low-order residuals and gains. The cache key includes that choice, mode and stamp level."""
     layout = routing.layout()
     topology = layout.topology
     H_w, d_v = _geometry(x, weights)
@@ -242,8 +234,8 @@ def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracl
     write = [_code(a) for a in topology.write]
     read = [_code(entry) for term in layout.terms for entry in term]
     facts = producer_call_facts(tuple(topology.widths), read_terms, H_w, hidden, d_v, T, B * H_w * read_terms, write, read,
-                                DECODE_MODE if decode else PREFILL_MODE, stamp)
-    return _produce_descriptor(BACKWARD if lo else FORWARD, device_index(x.device), tuple(sorted(facts.items())))
+                                mode=DECODE_MODE if decode else PREFILL_MODE, stamp=stamp, residues=int(lo))
+    return _produce_descriptor(device_index(x.device), tuple(sorted(facts.items())))
 
 
 def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle tier's until the backward reads it
@@ -308,7 +300,7 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
         None if bias is None else bias.to(torch.float32).contiguous(), weights.gain_bias.to(torch.float32).contiguous(),
         weights.v_W.to(torch.bfloat16).contiguous(), digits, scales, masks, values, density, counts, residues, gain,
         list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
-        list(made.words), made.kernel)
+        list(made.words))
 
     def blocks(read: bool) -> tuple[quant.ScaledBlock, ...]:
         return tuple(quant.ScaledBlock(digits[2 * level + read], scales[2 * level + read], quant.ROWS, aligned[level])

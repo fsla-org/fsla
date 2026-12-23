@@ -1,12 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PRODUCER'S RUN-TIME DESCRIPTOR CHECK (fsla/ops/produce.py `producer_call_facts`, `producer_descriptor`;
-docs/specs/interface/descriptors.md): the producer builds its descriptor from its run-time context -- the forward's
-(`produce`), or the backward profile's (`produce_backward`) with a gradient on -- and refuses by name a context no
-descriptor allows; the planner checks the descriptor and picks its matcher's arm (`lo` 0 for the forward, 1 for the
-backward profile), refusing operands of another form. No device: the Python builder's refusals, the planner (`plan_tool
---kernel produce|produce_backward`) on a call by hand, which the registry's descriptors of each profile admit, and the
-planner's refusals read off its source.
+"""Check the producer's memoized call facts and the planner's compiled key on CPU.
 
 Symbols: ``G`` read terms per write head, ``H_w`` write heads, ``d_v`` value channels.
 """
@@ -17,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import torch
 
 ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
@@ -36,9 +31,9 @@ def _facts(widths=(16, 64), **override) -> dict[str, int]:
     return produce.producer_call_facts(**base)
 
 
-def _plan(profile: str, facts: dict[str, int]):
+def _plan(facts: dict[str, int]):
     return subprocess.run(
-        [str(TOOL), "--kernel", profile, "--device", ",".join(f"{k}={v}" for k, v in DEVICE.items()), "--call",
+        [str(TOOL), "--kernel", "produce", "--device", ",".join(f"{k}={v}" for k, v in DEVICE.items()), "--call",
          ",".join(f"{k}={v}" for k, v in facts.items())], capture_output=True, text=True, timeout=120)
 
 
@@ -61,6 +56,8 @@ def test_the_call_facts_state_the_logical_widths_the_depth_and_the_solves():
     ({"d_v": 3}, "the producer's value channels are even and at most 256, got 3"),
     ({"d_v": 258}, "the producer's value channels are even and at most 256, got 258"),
     ({"tokens": 0}, "the producer takes a token, a write head and a batch-head or more"),
+    ({"tokens": 1, "mode": 1, "residues": 1}, "a decode call of the producer writes no lo plane"),
+    ({"residues": 2}, "residues must be 0 or 1"),
     ({"tokens": 2, "mode": 1}, "a decode call of the producer is one token a sequence, got 2"),
 ])
 def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
@@ -68,28 +65,58 @@ def test_a_context_no_descriptor_allows_is_refused_by_name(override, text):
         _facts(**override)
 
 
-@pytest.mark.parametrize(("profile", "residues"), [("produce", 0), ("produce_backward", 1)])
-def test_the_contract_admits_each_profile_and_names_its_arm(profile, residues):
-    """The contract holds each profile's descriptors: the planner admits the call and names the arm its
-    matcher picks, without the lo plane for the forward and with it for the backward profile."""
-    run = _plan(profile, _facts())
-    assert run.returncode == 0 and f"arm: residues={residues} decode=0" in run.stdout, run.stderr
+@pytest.mark.parametrize("depth", range(1, 5))
+@pytest.mark.parametrize("residues", [0, 1])
+def test_prefill_at_each_depth_selects_the_requested_residues(depth, residues):
+    facts = _facts((16,) * depth, residues=residues, write=[0] * depth, read=[1, 2] * depth)
+    run = _plan(facts)
+    assert run.returncode == 0 and f"arm: residues={residues} decode=0 stamp=0" in run.stdout, run.stderr
 
 
-def test_a_decode_call_is_the_forwards_descriptor_in_its_decode_mode_and_takes_the_decode_arm():
-    """One descriptor serves both entries: its mode fact sends a decode call, one token a sequence, to the decode arm
-    (docs/specs/kernels/producer.md#decode-mode)."""
-    run = _plan("produce", _facts(tokens=1, mode=1))
-    assert run.returncode == 0 and "arm: residues=0 decode=1" in run.stdout, run.stderr
+def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
+    from fsla.routing.producer import Routing, RoutingTerm
+    from fsla.routing.types import softmax
+
+    term = RoutingTerm((softmax(),))
+    routing = Routing(topology=(16,), write=term, read=(term,))
+    x = torch.empty(1, 1, 64)
+    weights = produce.ProducerWeights(torch.empty(1, 34, 64), None, torch.empty(1, 2), torch.empty(8, 64))
+    calls = []
+
+    def describe(*, kernel, device, **facts):
+        calls.append((kernel, facts["mode"], facts["residues"], facts["stamp"]))
+        return produce.Descriptor(kernel, device, tuple(facts.items()), ())
+
+    monkeypatch.setattr(produce, "descriptor", describe)
+    monkeypatch.setattr(produce, "device_index", lambda device: 0)
+    produce._produce_descriptor.cache_clear()
+    try:
+        plain, saved, again, repeated = [produce.producer_descriptor(x, routing, weights, lo=lo)
+                                         for lo in (False, True, False, True)]
+        assert plain is again and saved is repeated and plain is not saved
+        assert plain["residues"] == 0 and saved["residues"] == 1
+        produce.producer_descriptor(x, routing, weights, decode=True)
+        with pytest.raises(ValueError, match="writes no lo plane"):
+            produce.producer_descriptor(x, routing, weights, decode=True, lo=True)
+        assert calls == [("produce", 0, 0, 0), ("produce", 0, 1, 0), ("produce", 1, 0, 0)]
+    finally:
+        produce._produce_descriptor.cache_clear()
+
+
+@pytest.mark.parametrize("stamp", [0, 1])
+def test_decode_selects_the_requested_stamp_level_in_the_full_build(stamp):
+    run = _plan(_facts(tokens=1, mode=1, stamp=stamp))
+    assert run.returncode == 0 and f"arm: residues=0 decode=1 stamp={stamp}" in run.stdout, run.stderr
+
+
+@pytest.mark.parametrize("mode, residues, stamp", [(1, 1, 0), (1, 1, 1), (0, 0, 1), (0, 1, 1), (0, 2, 0), (1, 0, 2)])
+def test_direct_planner_requests_reject_unsupported_combinations(mode, residues, stamp):
+    facts = _facts(tokens=1, mode=mode, stamp=stamp)
+    run = _plan(dict(facts, residues=residues))
+    assert run.returncode == 1, run.stdout
+    assert "residues" in run.stderr or "stamp" in run.stderr, run.stderr
 
 
 def test_the_planner_checks_the_descriptor_and_picks_its_matchers_arm():
-    assert "checked_descriptor<K>(words, device)" in ENV and "produce_arm(d)" in ENV
-
-
-@pytest.mark.parametrize("text", [
-    "(the forward) or '",
-    "(the operands are not the descriptor's form)",
-])
-def test_the_planners_refusals_are_named(text):
-    assert text in ENV
+    assert "checked_descriptor<produce::Kernel>(words, device)" in ENV and "produce_arm(d)" in ENV
+    assert "(the operands are not the descriptor's form)" in ENV

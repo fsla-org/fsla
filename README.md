@@ -152,7 +152,6 @@ Every fact of every kernel's contract, value by value, is [`docs/specs/platform/
 | `decode` | B200 (`sm_100a`) | 1 to 4 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64 | -- | CUDA 13.5 | built |
 | `prefill` | -- | -- | -- | -- | -- | -- | not built |
 | `produce` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
-| `produce_backward` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 <!-- END GENERATED: tools/supported.py -->
 
 An architecture that is not built refuses to load. Bringing one up is a measurement:

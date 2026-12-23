@@ -102,7 +102,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
          std::vector<Tensor> digits, std::vector<Tensor> scales, std::vector<Tensor> masks,
          Tensor values, Tensor density, Tensor counts, std::vector<Tensor> lo,
          std::optional<Tensor> gains, std::vector<I64> widths, std::vector<I64> codes,
-         std::vector<I64> gain_slots, std::vector<I64> descriptor, std::string profile) {
+         std::vector<I64> gain_slots, std::vector<I64> descriptor) {
   check_arch_table();
   STD_TORCH_CHECK(x.is_cuda(), "the producer's hidden states must be CUDA");
   const auto device = x.get_device_index();
@@ -131,6 +131,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   blackwell::Arguments args{};
+  const bool with_lo = !lo.empty();
   plan::ProduceCall call{widths,
                          terms,
                          heads,
@@ -139,7 +140,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                          input_tokens,
                          batch * heads * terms,
                          {false, false, false},
-                         false};
+                         false,
+                         with_lo};
   int row_widths[Layout::kMaxRows];
   int rows = 0, gain_count = 0;
   I64 routing = 0;
@@ -172,8 +174,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     args.gain_slot[side] = static_cast<std::int8_t>(slot);
     gain_count += slot >= 0;
   }
-  const auto planned = plan::produce_profile_arm(profile, descriptor, device, call);
-  const bool with_lo = !lo.empty(), decode = planned.mode == plan::kProduceDecode;
+  const auto planned = plan::select_produce(descriptor, device, call);
+  const bool decode = planned.mode == plan::kProduceDecode;
+  STD_TORCH_CHECK(
+      static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0) && gains.has_value() == with_lo,
+      "the producer's lo planes and gains must match the descriptor's residues");
   STD_TORCH_CHECK(!decode || (input_tokens == 1 && !with_lo),
                   "a decode call of the producer is one token a sequence and writes no lo plane");
 
@@ -207,11 +212,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
   STD_TORCH_CHECK(
       static_cast<I64>(digits.size()) == 2 * levels && static_cast<I64>(scales.size()) == 2 * levels
-          && static_cast<I64>(masks.size()) == 2 * levels
-          && static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0)
-          && gains.has_value() == with_lo,
-      "the producer takes a write and a read plane a level of digits, scales and masks, "
-      "and of the lo plane with its gains where the profile writes them");
+          && static_cast<I64>(masks.size()) == 2 * levels,
+      "the producer takes a write and a read plane per level of digits, scales and masks");
   for (I64 level = 0; level < levels; ++level) {
     const int width = aligned(widths[level]);
     args.aligned[level] = static_cast<std::uint16_t>(width);
@@ -495,9 +497,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
   arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
     using Row = decltype(key);
-    STD_TORCH_CHECK(
-        (Row::values[0] != 0) == with_lo,
-        "the lo plane and the gains are handed to the profile that writes them, and to no other");
     if constexpr (Row::values[1] == 0) {
       FSLA_CUDA_CHECK((blackwell::launch_arm<Row::values[0], Row::values[1], Row::values[2]>(
           args, static_cast<unsigned>(args.ctas), stream)));

@@ -1,6 +1,6 @@
 ---
 id: kernels/producer
-spec: The producer is one launch a call from a stretch of tokens to the bundle -- every level's projection, its exact solve, its unit-max rows, the term gains and the values -- with or without a gradient.
+spec: The producer is one launch a call from a stretch of tokens to the bundle -- every level's projection, its exact solve, its unit-max rows, the term gains and the values -- with optional saved residuals for training.
 applies-to:
   - "csrc/fsla/src/produce/**"
   - "fsla/ops/produce.py"
@@ -15,8 +15,10 @@ its aligned width, its width class -- every 16-digit block and every mask column
 aligned width (a level with no mask is its logical width's digits live of it). Its CTA's form is its implementation's
 (`csrc/fsla/src/produce/<family>/`, [families](families.md)); Blackwell's is [built](producer/blackwell.md). It writes each plane in the layout its
 consumers want (the rows tile-major, the scales head-major, the values token-major), the masks and the density beside them.
-With a gradient on it also writes the lo plane ([lo plane](../precision/lo-plane.md)). The torch composition behind the
-same call (`fsla.ops.produce.produce_prefill`, `produce_decode`) is the fp64 reference.
+For a training forward, `lo=True` sets `residues=1` on the same `produce` descriptor and saves the
+[lo plane](../precision/lo-plane.md) and gains. Gradient-bearing calls through
+`fsla.ops.produce.produce_prefill` and `produce_decode` use the PyTorch composition, which also
+provides the fp64 reference.
 
 The layer requests `whole_tiles` on prefill. The input and producer descriptor keep the logical token count.
 The producer writes every operand to the end of the last 64-token routing tile. Extra positions have zero

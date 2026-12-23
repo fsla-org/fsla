@@ -35,7 +35,7 @@ load("//bazel/private:common.bzl", "rows_file", "tree_transition")
 KERNELS = ["carry", "carry_plan", "decode", "intra", "produce", "readout"]
 
 #: THE MATCHERS THE BUILD HOLDS, each with the kernel registries whose descriptors it reads (`hardware/kernels/<kernel>`,
-#: docs/specs/interface/descriptors.md): the producer's reads its forward profile's and its backward profile's. `arms_gen` evaluates
+#: docs/specs/interface/descriptors.md): `arms_gen` evaluates
 #: the matcher over those kernels' contexts (`//hardware:contexts.<family>_<kernel>`: the contract's and the contexts of the owed
 #: descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A kernel's implementation
 #: brings its matcher with it (`csrc/fsla/src/<kernel>/<family>/`), and its entry here
@@ -44,7 +44,7 @@ CONTRACT_FAMILIES = {
     "carry_plan": ["prefill"],
     "decode": ["decode"],
     "intra": ["prefill"],
-    "produce": ["produce", "produce_backward"],
+    "produce": ["produce"],
     "readout": ["prefill"],
 }
 

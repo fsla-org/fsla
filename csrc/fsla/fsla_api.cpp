@@ -59,7 +59,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "produce(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor[] digits, Tensor[] scales, Tensor[] masks, Tensor(a!) values, Tensor(b!) density, "
       "Tensor(c!) counts, Tensor[] lo, Tensor(d!)? gains, int[] widths, int[] codes, "
-      "int[] gain_slots, int[] descriptor, str profile) -> ()");
+      "int[] gain_slots, int[] descriptor) -> ()");
 
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
