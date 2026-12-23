@@ -99,9 +99,4 @@ def bind_fold(routes, values, masks, density, descriptor, num, den, state_in, st
                      writer, reader, values, state_in, state_out, list(descriptor.words), plan_descriptor is not None)
     if plan_descriptor is not None:
         return launch
-
-    def run():
-        for _ in call_passes(descriptor):
-            launch()
-
-    return run
+    return partial(call_passes, descriptor, launch)
