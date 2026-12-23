@@ -161,6 +161,17 @@ __device__ __forceinline__ void stage_bulk(SmemAddr dst, const void* src, ByteCo
       : "memory");
 }
 
+//: A warp issues a bulk copy from its elected lane without a branch around the copy.
+__device__ __forceinline__ void stage_bulk_if(SmemAddr dst, const void* src, ByteCount bytes,
+                                              SmemAddr bar, bool issue) {
+  asm volatile(
+      "{ .reg .pred p; setp.ne.b32 p, %4, 0; "
+      "@p cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3]; }" ::
+          "r"(dst),
+      "l"(src), "r"(bytes.value), "r"(bar), "r"(static_cast<int>(issue))
+      : "memory");
+}
+
 //: THE TENSOR COPY IN (`cp.async.bulk.tensor`, sm_90): the box at the coordinates of the 2-d (or 3-d) tensor `map`
 //: describes, into shared memory at `dst`, its bytes completing the barrier `bar` (stated by `mbar_expect_bytes`);
 //: `map` a kernel's `__grid_constant__` tensor map, one thread issues it -- see docs/guides/atoms.md

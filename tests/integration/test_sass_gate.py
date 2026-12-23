@@ -103,6 +103,26 @@ def refused(text):
     }
 
 
+@pytest.mark.parametrize(("probe", "op"), [("clock_after_probe", "LDG"), ("clock_after_shared_probe", "LDS")])
+def test_clock_after_waits_for_both_words_of_the_loaded_mark(probe, op):
+    """The clock instruction itself must depend on the load. A select after two unconditional reads is too late."""
+    body = re.search(rf"^\.text\.\w*{probe}\w*:(.*?)\bEXIT\s*;", LISTING.read_text(), re.M | re.S)
+    assert body
+    code = body[1]
+    load = re.search(rf"\b{op}(?:\.\w+)*\.64\s+R(\d+),", code)
+    assert load, code
+    lo = int(load[1])
+    compare = re.search(rf"ISETP\.NE\.U32\.AND (P\d+), PT, R{lo}, RZ, PT\s*;", code[load.end():])
+    assert compare, code
+    pred = compare[1]
+    high = re.search(rf"ISETP\.NE\.U32\.AND\.EX {pred}, PT, R{lo + 1}, RZ, PT, {pred}\s*;",
+                     code[load.end() + compare.end():])
+    assert high, code
+    after = code[load.end() + compare.end() + high.end():]
+    assert code.count("SR_CLOCKLO") == 2, code
+    assert set(re.findall(r"@(!?P\d+)\s+CS2R\s+R\d+, SR_CLOCKLO", after)) == {pred, "!" + pred}, code
+
+
 def test_the_gate_passes_the_clean_kernel_and_refuses_local_memory(cubin, tmp_path):
     code, text, manifest = check(cubin, tmp_path, written(cubin))
     assert code == 1

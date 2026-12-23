@@ -88,6 +88,7 @@ cpu_test(
     name = "test_segmentation",
     data = [
         "//fsla/ops:_ext",
+        "//fsla/ops:carry",
         "//fsla/ops:produce",
         "//fsla/ops:window",
         "//fsla/routing:core",

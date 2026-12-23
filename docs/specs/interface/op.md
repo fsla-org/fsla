@@ -27,10 +27,16 @@ dial, which is what changes the mathematics. Each call builds its own descriptor
 ([descriptors](descriptors.md)); <a id="state-argument"></a>the state is its own argument, in and out. There is no plan object, no configuration
 argument and no statistics argument.
 
+Direct `decode_step` calls take `d_v` in multiples of eight from 8 through 64. The caller supplies the same
+width for the values and state. The layer arranges any padding in the projection weights so its producer
+writes that width directly.
+
 `decode_step` has no host participation after a sequence's first step and is capturable in a CUDA graph: it reads and
 updates the state's plane in place, and its second call builds its descriptor by a memoized lookup, with no device read
-and no allocation. A step serves `B H_w` write heads from 1 to 536870911 (`2^29 - 1`, within what its work queue of
-`3 B H_w + 2` int32 counters indexes), with term count `G` in {1, 2, 4, 8, 16}. The descriptor's `batch_heads` fact counts `B H_w`. A step whose addressing passes 32 bits is refused by name at the entry.
+and no allocation. A step serves `B H_w` write heads from 1 to 536870911 (`2^29 - 1`),
+with term count `G` in {1, 2, 4, 8, 16}. The descriptor's `batch_heads` counts these write heads. Scratch holds
+one joint row and one arrival count per write head. A step whose addressing passes 32 bits is refused by name
+at the entry.
 
 The prefill is the single autograd boundary, and a refusal rather than a branch: a call carrying a gradient anywhere in
 its operands is refused by name (`BackwardNotImplemented`) before anything else, and the prefill's autograd node raises

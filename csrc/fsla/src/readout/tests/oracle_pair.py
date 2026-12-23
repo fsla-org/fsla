@@ -8,7 +8,7 @@ numerator and mass): its ``y`` is the slot ``unread``, held to zero. The host mo
 definition is `csrc/fsla/src/readout/tests/test_readout.py`; the composed prefill against the fp64 recurrence is the prefill's
 pair.
 
-Symbols: ``B`` batch, ``T`` tokens, ``H`` write heads, ``DV`` the stored value width.
+Symbols: ``B`` batch, ``T`` tokens, ``H`` write heads, ``DV`` the caller’s value width.
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import torch
 from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
-from fsla._state import stored_width
 from fsla.ops import readout as readout_ops
 from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
@@ -48,12 +47,12 @@ def planes(routes, DV: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def prepare(cell, params) -> Call:
-    """The cell's bundle, the planes at its stored width, and its last token made to read nothing. The readout's arms
+    """The cell's bundle, the planes at its value width, and its last token made to read nothing. The readout's arms
     take no parameters."""
     if params:
         raise ValueError(f"{cell.name}: the readout's arms take no parameters, got {sorted(params)}")
     routes, values, _masks, _density = bundle_of(cell, realize(cell))
-    num, den = planes(routes, stored_width(int(values.shape[-1])))
+    num, den = planes(routes, int(values.shape[-1]))
     num[:, :, -1] = 0.0
     den[:, :, -1] = 0.0
     return Call(routes=routes, values=values, num=num, den=den)
@@ -76,6 +75,11 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     return {"y": want, "unread": torch.zeros_like(want[:, -1])}, {}
 
 
+def serves(cell) -> str | None:
+    """The entry requires whole 64-token tiles, even for a plane shorter than one run."""
+    return None if cell.tokens % 64 == 0 else "readout takes whole 64-token row tiles"
+
+
 readout = Pair(
     name="readout",
     cells=lambda: carry_cells(tier="oracle"),
@@ -83,4 +87,5 @@ readout = Pair(
     subject=subject,
     reference=reference,
     slots={"y": READOUT_MODEL, "unread": READOUT_MODEL},
+    serves=serves,
 )

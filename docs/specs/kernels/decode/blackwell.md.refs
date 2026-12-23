@@ -1,0 +1,6 @@
+{"python": "3.11"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "14411e5fad014376", "target": "docs/specs/interface/operands.md#term-factor"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "ca771e2dbed90d13", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "", "target": "docs/specs/semantics/recurrence.md"}
+{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "350c27f57d2a1248", "target": "docs/specs/state/format.md#value-layout"}

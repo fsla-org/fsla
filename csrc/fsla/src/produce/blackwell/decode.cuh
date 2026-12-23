@@ -36,17 +36,18 @@ struct DecodeForm {
   static constexpr int kMaxPasses = (kMaxOctets + kPassOctets - 1) / kPassOctets;
   //: FIXED by a pass's weight runs, its logits' and its gains', a box of 8 << k columns a set bit of a run's octets.
   static constexpr int kBoxes = 4, kMaxCopies = 6;
-  //: FIXED by the maps' two views of an operand (docs/guides/blackwell/producer.md).
-  static constexpr int kWide = 0, kPlain = 1, kViews = 2;
   static constexpr int kValueOctets = 2, kValueColumns = kValueOctets * kOctet;
   static constexpr int kMaxUnits = Layout::kMaxRows + Layout::kTileColumns / kValueColumns;
   //: FIXED by a stage's rows: the group's sixteen sequences' hidden states, then a pass's weight columns.
   static constexpr int kStateLines = kSequences, kStageLines = kStateLines + kPassOctets * kOctet;
   //: FIXED by the controls tile's barriers, the copies in flight where a copy is many stages, and two slots of sums.
-  static constexpr int kMaxRing = 8, kWideRing = 2, kSlots = 2;
+  static constexpr int kMaxRing = 8, kMinRing = 2, kSlots = 2;
   //: FIXED by a 16-byte load's phase of eight lanes, two rows: a row's lines past the row before it, modulo eight.
   static constexpr int kStridePhase = 8, kStrideTurn = 4;
-  static constexpr int kSlotBytes = kMaxOctets * kBlockBytes;
+
+  //: The tensor copy starts at a 16-byte quantum. One extra quantum covers a partial first one.
+  static constexpr int kBiasGroup = sizeof(uint4) / sizeof(float);
+
   static constexpr std::uint8_t kValues = 3;
   //: FIXED by a routing tile's 64 tokens of 16-byte lines, sixteen digits a block.
   static constexpr int kTileTokens = 64, kBlockDigits = 16, kLineBytes = 16;
@@ -64,8 +65,8 @@ struct DecodeUnit {
 };
 
 struct DecodeMaps {
-  CUtensorMap states[DecodeForm::kViews];
-  CUtensorMap weights[DecodeForm::kViews][2][DecodeForm::kBoxes];
+  CUtensorMap states, route_bias, gain_bias;
+  CUtensorMap weights[2 * DecodeForm::kBoxes];
 };
 
 struct DecodeArguments {
@@ -74,14 +75,14 @@ struct DecodeArguments {
   //: Each tile's first unit, and the units after the last.
   std::uint8_t first[DecodeForm::kMaxUnits + 1];
   Planes level[Layout::kMaxLevels];
-  const float* route_bias;
-  const float* gain_bias;
+  //: A bias map's first float of head zero, and its box size in bytes.
+  int route_start, gain_start, route_bytes, gain_bytes, gain_offset, bias_bytes;
   __nv_bfloat16* values;
   Divisor per_tiles, per_heads;
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, channels, terms, routing_columns, gain_columns;
-  //: The hidden width's stages, a copy's stages, a pass's copies, the view and a copy's step in it, and the ring.
-  int stages, stride, copies, view, step[2], ring, stage_bytes;
+  //: The hidden width's stages, a copy's stages, a pass's copies, the steps through the map, and the ring.
+  int stages, stride, copies, step[2], ring, stage_bytes, slot_bytes;
 };
 
 //: A unit's reductions' reach across lanes, and a head's tiles (a CTA an SM).
@@ -135,23 +136,60 @@ struct DecodeStorage {
 
   //: FIXED by the 128-byte swizzle's period, eight lines, which a copy's place and its bytes are whole in.
   static constexpr int kPeriod = 8 * Layout::kLineBytes;
-  static constexpr int kSlotRoom =
-      (DecodeForm::kSlots * DecodeForm::kSlotBytes + kPeriod - 1) / kPeriod * kPeriod;
-  static constexpr int kStageRoom =
-      static_cast<int>(Tiles::template kCount<DecodeOperands>) - kPeriod - kSlotRoom;
+  using F = DecodeForm;
+  static constexpr int kRoom = static_cast<int>(Tiles::template kCount<DecodeOperands>) - kPeriod;
   static_assert(Tiles::kOwnBytes + Tiles::kBytes == Tiles::kBudget);
-  static_assert(kStageRoom >= DecodeForm::kWideRing * DecodeForm::kStageLines * Layout::kLineBytes);
 
-  // RUN-TIME TILE DecodeOperands: TENANTS the two slots of a unit's sums, then the ring's copies (the group's hidden states, then a pass's weight columns, a line a stage of each);
-  // DECIDED BY the call's hidden width and its widest pass; NOT COMPILE TIME BECAUSE the hidden width, the widths, the read terms and the gains are the call's.
-  __device__ static ops::SmemAddr slot(int at) {
+  static constexpr int kMaxBiasBytes =
+      Layout::rounded((F::kPassOctets * F::kOctet + F::kBiasGroup) * sizeof(float),
+                      Layout::kLineBytes)
+      + Layout::rounded(
+          (Layout::rounded(Layout::kMaxGains, F::kOctet) + F::kBiasGroup) * sizeof(float),
+          Layout::kLineBytes);
+  static_assert(kRoom >= F::kSlots * F::kMaxOctets * F::kBlockBytes
+                             + F::kMinRing
+                                   * (F::kStrideTurn * F::kStageLines * Layout::kLineBytes
+                                      + kMaxBiasBytes));
+
+  //: The measured order for whole stages is in docs/guides/blackwell/producer.md.
+  static constexpr void divide(DecodeArguments& args, int octets, bool wide) {
+    const int pass = octets < F::kPassOctets ? octets : F::kPassOctets;
+    const int stage = (F::kStateLines + pass * F::kOctet) * Layout::kLineBytes;
+    args.slot_bytes = octets * F::kBlockBytes;
+    //: Each tensor copy starts on a 128-byte boundary, including the unswizzled FP32 boxes.
+    args.gain_offset = Layout::rounded(args.route_bytes, Layout::kLineBytes);
+    args.bias_bytes = args.gain_offset + Layout::rounded(args.gain_bytes, Layout::kLineBytes);
+    const int room = kRoom - F::kSlots * args.slot_bytes;
+    constexpr int kLong = F::kStrideTurn + F::kStridePhase;
+    //: Three copies cover the reuse wait on the widest pass at four stages per copy.
+    constexpr int kWideDepth = 3;
+    const bool longer =
+        args.stages > F::kStrideTurn && F::kMinRing * (kLong * stage + args.bias_bytes) <= room;
+    args.stride = wide ? (longer ? kLong : F::kStrideTurn) : 1;
+    args.stage_bytes = args.stride * stage;
+    const int fit = room / (args.stage_bytes + args.bias_bytes);
+    const int limit = wide ? kWideDepth : F::kMaxRing;
+    args.ring = fit < limit ? fit : limit;
+  }
+
+  // RUN-TIME TILE DecodeOperands: TENANTS the copy ring at the low end, its bias boxes and two slots of a unit's sums at the high end;
+  // DECIDED BY the hidden width and the widest unit including gains; NOT COMPILE TIME BECAUSE the hidden width, the widths, the read terms and the gains are the call's.
+  __device__ static ops::SmemAddr base() {
     auto* data = Tiles::template get<DecodeOperands>();
     const auto skip = (0u - ops::smem_addr(data)) & (kPeriod - 1);
-    return ops::smem_addr(data + skip) + static_cast<unsigned>(at * DecodeForm::kSlotBytes);
+    return ops::smem_addr(data + skip);
+  }
+
+  __device__ static ops::SmemAddr slot(const DecodeArguments& args, int at) {
+    return base() + static_cast<unsigned>(kRoom - (F::kSlots - at) * args.slot_bytes);
+  }
+
+  __device__ static ops::SmemAddr bias(const DecodeArguments& args, int at) {
+    return base() + static_cast<unsigned>(args.ring * args.stage_bytes + at * args.bias_bytes);
   }
 
   __device__ static ops::SmemAddr stage(const DecodeArguments& args, int at) {
-    return slot(0) + static_cast<unsigned>(kSlotRoom + at * args.stage_bytes);
+    return base() + static_cast<unsigned>(at * args.stage_bytes);
   }
 };
 

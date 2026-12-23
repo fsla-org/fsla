@@ -55,6 +55,13 @@ struct ProduceTile {
 };
 
 struct ProduceLayout {
+  //: FIXED by the bundle's routing tiles. Layer prefill requests this many rows for every operand.
+  static constexpr int kRowTokens = 64;
+
+  static constexpr std::int64_t tiled_tokens(std::int64_t tokens) {
+    return (tokens + kRowTokens - 1) / kRowTokens * kRowTokens;
+  }
+
   //: FIXED by the producer's schema: four levels of the write and of each of sixteen read terms.
   static constexpr int kMaxLevels = 4, kMaxTerms = 16;
   static constexpr int kMaxRows = kMaxLevels * (1 + kMaxTerms), kMaxGains = 1 + kMaxTerms;
@@ -137,7 +144,7 @@ struct ProduceLayout {
   }
 
   FSLA_PRODUCE_LAYOUT_FN static constexpr int stages(int hidden) {
-    return (hidden + kStageK - 1) / kStageK;
+    return 1 + (hidden - 1) / kStageK;
   }
 
   //: The cut: the fewest tiles; of those the fewest rows left in tensor memory; of those the narrowest widest tile.

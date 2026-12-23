@@ -41,7 +41,7 @@ def builds(monkeypatch):
 
 
 def _held(sequence, key):
-    return decode_step.scratch(sequence, key, 2, 8, 2, 65, "cpu")
+    return decode_step.scratch(sequence, key, 4, 64, "cpu")
 
 
 def test_a_scratch_is_built_once_per_key(builds):
@@ -70,6 +70,6 @@ def test_a_dropped_sequence_drops_its_scratch(builds):
 
 def test_the_scratch_reads_the_state_as_a_key_and_never_as_an_input():
     """The held scratch is rebuildable transients and nothing else: built against a state that raises on any read."""
-    held = decode_step.scratch(_Poison(), "d64", 2, 8, 2, 65, "cpu")
-    assert tuple(held.yacc.shape) == (16, 65) and held.yacc.dtype == torch.float32
-    assert tuple(held.queue.shape) == (3 * 4 + 2,) and held.queue.tolist() == [0] * 8 + [-1] * 4 + [0, 0]
+    held = decode_step.scratch(_Poison(), "d64", 4, 64, "cpu")
+    assert tuple(held.joint.shape) == (4, 64 + bodies.ROW_PAD) and held.joint.dtype == torch.float32
+    assert held.arrivals.dtype == torch.int32 and held.arrivals.tolist() == [0] * 4 and not held.joint.any()

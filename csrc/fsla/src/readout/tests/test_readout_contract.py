@@ -1,42 +1,47 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE READOUT'S CONTRACT AT ITS BOUNDARY (docs/specs/interface/two-contracts.md), on a card: the kernel takes the stored
-width, a multiple of 8 channels, and refuses another by name at the seam, before any launch. The readout against its
-host model is its oracle (`csrc/fsla/src/readout/tests/oracle_pair.py`).
-
-Symbols: ``B`` batch, ``T`` tokens, ``H`` term planes."""
+"""The readout at its boundary, including a single run, short trips and ring reuse."""
 from __future__ import annotations
 
 import pytest
 import torch
 
-pytestmark = [
-    pytest.mark.cuda,
-    pytest.mark.requires_kernel("readout"),
-]
+import fsla
+from fsla.ops import readout as readout_ops
+from fsla.routing.types import Topology
+from tests.descriptors import prefill_descriptor
+
+pytestmark = pytest.mark.cuda
+
+
+def _call(batch, heads, tokens, width):
+    levels = (fsla.softmax(),) * 2
+    return prefill_descriptor(Topology((16, 16), levels, (levels,)), d_v=width, decay=False,
+                              tokens=tokens, batch_terms=batch * heads, stateful=False, serving="readout")
 
 
 def test_a_value_width_off_the_step_is_refused_by_name():
-    """The kernel takes the stored width, a multiple of 8 channels: another is refused at the seam, before any launch."""
-    from fsla.ops import readout as readout_ops
-    from fsla.ops._ext import KernelNotBuilt
-    from measure.cells import carry_cells, realize
-    from measure.subjects import bundle_of
-    from tests.descriptors import call_descriptor
+    num = torch.empty(1, 1, 64, 12, device="cuda")
+    den = torch.empty(1, 1, 64, device="cuda")
+    y = torch.empty(1, 64, 1, 12, dtype=torch.bfloat16, device="cuda")
+    with pytest.raises(RuntimeError, match="value channels is not built: it takes a multiple of 8"):
+        readout_ops.readout(num, den, y, _call(1, 1, 64, 16))
 
-    spec = carry_cells(tier="oracle")[0]
-    routes, values, _masks, _density = bundle_of(spec, realize(spec))
-    generator = torch.Generator(device=routes.device).manual_seed(0)
-    B, T, H = routes.batch, routes.tokens, routes.write_heads
-    num = torch.randn(B, H, T, 12, generator=generator, device=routes.device)
-    den = torch.rand(B, H, T, generator=generator, device=routes.device) * 8.0
-    y = torch.empty(B, T, routes.write_heads, num.shape[-1], dtype=torch.bfloat16, device=routes.device)
-    #: a kernel that is not built refuses first, by its own name: the marker's owed case, never this test's width one
-    try:
-        readout_ops.readout(num, den, y, call_descriptor(routes, values, serving="readout"))
-    except KernelNotBuilt:
-        raise
-    except RuntimeError as refusal:
-        assert "value channels is not built: it takes a multiple of 8" in str(refusal)
-    else:
-        pytest.fail("the readout took a value width off its step")
+
+@pytest.mark.parametrize(("batch", "heads", "tokens", "width"), [
+    (1, 1, 64, 8),
+    (2, 3, 128, 24),
+    (2, 3, 256, 24),
+    (1, 1, 131072, 128),
+])
+def test_token_major_output(batch, heads, tokens, width):
+    """Compare every channel to the host model, including a cold row and a row with zero mass."""
+    descriptor = _call(batch, heads, tokens, width)
+    generator = torch.Generator().manual_seed(1234)
+    num = torch.randn(batch, heads, tokens, width, generator=generator)
+    den = torch.rand(batch, heads, tokens, generator=generator)
+    den[:, :, :2] = 0
+    num[:, :, 0] = 0
+    y = torch.full((batch, tokens, heads, width), float("nan"), dtype=torch.bfloat16, device="cuda")
+    readout_ops.readout(num.cuda(), den.cuda(), y, descriptor)
+    assert torch.equal(y.cpu(), readout_ops.model(num, den))

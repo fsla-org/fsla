@@ -255,10 +255,10 @@ std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> width
   const HeadCut cut{batch, width_bits(widths), device_facts(static_cast<int>(device)).sms};
   const auto policy = step.policy(limit, window, length, cut);
   if (!policy.served) {
-    const auto minimum = step.bytes(1, window);
-    STD_TORCH_CHECK(false, "max_memory limit of ", limit,
-                    " bytes cannot hold one window of one write head, requiring ",
-                    minimum.workspace + minimum.inputs, " bytes");
+    const auto minimum = step.bytes(1, length < window ? length : window);
+    STD_TORCH_CHECK(false, "max_memory limit of ", limit, " bytes cannot hold ",
+                    length < window ? "one sequence" : "one window",
+                    " of one write head, requiring ", minimum.workspace + minimum.inputs, " bytes");
   }
   return {policy.tokens, policy.heads};
 }

@@ -16,51 +16,56 @@ check (docs/specs/kernels/decode.md).
 THE STATE IS THE DENSE PLANE: every atom of the leaf space is a page of it, in the state's own level order, addressed
 by its atom index (docs/specs/state/format.md).
 
-THE KERNEL IS NOT BUILT: :func:`step` refuses every call by name (:class:`fsla.ops._ext.KernelNotBuilt`), and :func:`arms`
-names none.
+The Blackwell implementation is docs/specs/kernels/decode/blackwell.md. :func:`arms` names the arms this binary carries.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 
 import torch
 
 from fsla.engine.plan import DecodeLaunch
-from fsla.ops._ext import not_built
+from fsla.ops._ext import call_passes, extension
 from fsla.ops.constants import READOUT_EPS
 
-__all__ = ["DecodeScratch", "arms", "fold_levels", "guard_no_grad", "step"]
+__all__ = ["MAX_VALUE_WIDTH", "DecodeScratch", "arms", "fold_levels", "guard_no_grad", "step"]
 
 
-def arms() -> tuple[tuple[int, int, int], ...]:
-    """The decode arms THIS BINARY carries, as ``(d_v, D, read_terms)`` rows: none, its kernel is not built."""
-    return ()
+#: The widest stored value row served by the decode arms.
+MAX_VALUE_WIDTH = 64
+
+
+#: a joint row's columns past its channels: the mass, then the pad that keeps a row whole in the kernel's four-wide adds
+ROW_PAD = 4
+
+
+def arms() -> list[list[int]]:
+    """The arms this binary carries, a row an arm in the order of the family's key (csrc/fsla/src/decode/blackwell/arms.bzl):
+    the stored value width, depth and stamp level."""
+    return [list(row) for row in extension().fsla_decode_arms()]
 
 
 @dataclass(slots=True)
 class DecodeScratch:
     """Per-sequence scratch, allocated once and reused across steps.
 
-    ``yacc`` and ``queue`` are set exactly once here: each is reset by the kernel that last reads it (a head's finisher,
-    the last CTA out), so no ``memset`` launch ever stands between two decode steps and the whole step stays capturable
-    in a CUDA graph (docs/specs/kernels/decode.md).
+    Both are zeroed exactly once here: a head's last CTA to arrive clears its row and its count, so no ``memset`` launch ever
+    stands between two decode steps and the whole step stays capturable in a CUDA graph (docs/specs/kernels/decode.md).
     """
 
-    #: `[B H, DV + 1]` fp32, a term plane's readout sums, added into once by every CTA visit that walks its write head
-    #: when the head has several visits (a head of one writes its outputs from its CTA's own sums).
-    yacc: torch.Tensor
-    #: `[3 B H_w + 2]` int32, THE WORK QUEUE: per write head the takes of its positions, the visits done and the last
-    #: step's position count (-1 before the first step), then the visits' cursor and the exit count (a grid under its
-    #: visits' only).
-    queue: torch.Tensor
+    #: `[B H_w, DV + ROW_PAD]` fp32, a write head's JOINT ROW: its channels' sums, then its mass, added into by every CTA that
+    #: shares the head (a head one CTA holds is finished from that CTA's own sums).
+    joint: torch.Tensor
+    #: `[B H_w]` int32, the CTAs that have added into a head's row this step.
+    arrivals: torch.Tensor
 
     @staticmethod
-    def build(batch: int, term_planes: int, write_heads: int, cols: int, device) -> DecodeScratch:
-        bh_w = batch * write_heads
-        queue = torch.zeros(3 * bh_w + 2, dtype=torch.int32, device=device)
-        queue[2 * bh_w:3 * bh_w] = -1
-        return DecodeScratch(yacc=torch.zeros(batch * term_planes, cols, dtype=torch.float32, device=device), queue=queue)
+    def build(write_heads: int, channels: int, device) -> DecodeScratch:
+        """``write_heads`` the call's ``B H_w``, ``channels`` the state's stored width ``DV``."""
+        return DecodeScratch(joint=torch.zeros(write_heads, channels + ROW_PAD, dtype=torch.float32, device=device),
+                             arrivals=torch.zeros(write_heads, dtype=torch.int32, device=device))
 
 
 def _fold(t: torch.Tensor) -> torch.Tensor:
@@ -91,8 +96,14 @@ def guard_no_grad(operands) -> None:
 
 
 def step(  #: reserved: ``ctas`` is a gate's forced CTA count (None: the launch's own grid), ``eps`` the readout's constant
-    launch: DecodeLaunch, *, ctas: int | None = None, eps: float = READOUT_EPS
+    launch: DecodeLaunch, *, ctas: int | None = None, eps: float = READOUT_EPS, dependent: bool = False
 ) -> torch.Tensor:
     """THE STEP, in ONE launch, in place on ``launch.operands.state_plane``: ``y`` bf16 ``[B, 1, H_w, d_v]`` over the write
     heads (docs/specs/kernels/decode.md)."""
-    not_built("decode")
+    operands, scratch = launch.operands, launch.workspace.scratch
+    y = torch.empty_like(operands.v)
+    run = partial(extension().decode, y, operands.state_plane, scratch.joint, scratch.arrivals, list(operands.read),
+                  list(operands.write), list(operands.read_scale), list(operands.write_scale), operands.v, eps, ctas or 0,
+                  list(launch.descriptor.words), dependent)
+    call_passes(launch.descriptor, run)
+    return y

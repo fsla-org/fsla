@@ -18,6 +18,12 @@ consumers want (the rows tile-major, the scales head-major, the values token-maj
 With a gradient on it also writes the lo plane ([lo plane](../precision/lo-plane.md)). The torch composition behind the
 same call (`fsla.ops.produce.produce_prefill`, `produce_decode`) is the fp64 reference.
 
+The layer requests `whole_tiles` on prefill. The input and producer descriptor keep the logical token count.
+The producer writes every operand to the end of the last 64-token routing tile. Extra positions have zero
+digits, scales, values and mask bits, and zero residues and gains when present. Masked density counts live
+digits over the physical extent. An absent mask keeps the declared dense ratio. A standalone call keeps its
+input length by default.
+
 Each enabled gain occupies one column of the same projection. The producer applies softplus to
 that column plus its own bias and multiplies the term's first-level scale by the result. It selects
 digits and support before applying any gain, including on tied levels. The floating levels used

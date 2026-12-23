@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <tuple>
 
 #include "plan/carry_layout.h"
@@ -191,6 +192,37 @@ constexpr IntraCall intra_call(const prefill::Facts& d) {
   for (const auto& level : bits)
     if (level.lo) call.widths[call.levels++] = 1 << level.lo;
   return call;
+}
+
+//: Every descriptor reaches the same unstamped readout, including a stamped prefill.
+struct ReadoutArm {
+  int stamp;
+
+  constexpr bool operator==(const ReadoutArm&) const = default;
+
+  constexpr bool operator<(const ReadoutArm& b) const { return stamp < b.stamp; }
+};
+
+using ReadoutReach = Reach<ReadoutArm, 1>;
+
+constexpr ReadoutReach readout_reach(const prefill::Facts& d) {
+  ReadoutReach out;
+  fork(
+      in(prefill::Reader::stamp(d), 0, kStampLevels - 1), [&] { out.arm({0}); },
+      [&] { out.hole(); });
+  return out;
+}
+
+constexpr ReadoutArm readout_arm(const prefill::Facts& d) { return readout_reach(d).one(); }
+
+struct ReadoutCall {
+  ReadoutArm arm;
+  std::int64_t tokens, channels, batch_terms, sms;
+};
+
+constexpr ReadoutCall readout_call(const prefill::Facts& d) {
+  using R = prefill::Reader;
+  return {readout_arm(d), R::tokens(d).lo, R::d_v(d).lo, R::batch_terms(d).lo, R::sm_count(d).lo};
 }
 
 }  // namespace fsla::plan

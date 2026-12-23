@@ -1,11 +1,47 @@
-"""THE `src/readout` PACKAGE: the readout has no implementation for the built architecture's family, so the directory holds no source:
-its oracle's declarations and its tests."""
+"""Blackwell readout arms and oracle declarations."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//bazel:checks.bzl", "kernel_checks")
+load("//bazel:floor.bzl", "kernel_floor")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
 
 package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+#: Headers exposed to translation units through the shared include root.
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: Only CUDA headers take the double-include check.
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"]),
+)
+
+#: Compile each CUDA header independently.
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["readout.cu"],
+)
 
 #: this package's part of the tree the checks read
 tree_part(
@@ -14,66 +50,125 @@ tree_part(
 )
 
 #: THE READOUT'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the readout's pair (tests/oracle_pair.py) on each oracle cell,
-#: the kernel against its host model bit for bit; owed whole while the kernel is not built, failing by its refusal
-_NOT_BUILT = "the readout kernel is not built: `fsla.ops.readout.readout` refuses every call by name"
-_NOT_BUILT_RAISES = "KernelNotBuilt: the readout kernel is not built"
-
+#: the kernel against its host model bit for bit, with partial row tiles refused.
 kernel_oracle(
     name = "oracle",
     visibility = ["//:__subpackages__"],
     arms = [
-        arm("carry-alt-k16-256x256-T1024-s16783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k2-16x16x16x16-T256-s58751", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16-T1024-s59245", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16-T64-s45259", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16x16-T1536-carried-s57279", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-16x16x16-T256-s18771", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T1024-dv128-s52396", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T1024-dv32-s29602", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T1024-q4-s63104", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T1024-s26361", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T1792-s5695", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv40-s13488", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T2048-dv96-s36346", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-alt-k4-256x256-T4096-s39032", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-anti-64x64-T1024-carried-s28813", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-cohort-k16-c64-256x256-T1024-s61237", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-cohort-k4-c64-256x256-T1024-s26362", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-concentrated-256x256-T1024-s24995", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dead-16x16-T16-carried-s12256", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dead-16x16-T64-carried-s17184", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-16x16-T1024-s3777", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-16x16-T32-s38382", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-16x16x16-T2048-carried-s28992", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-16x16x16-T256-s59466", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-16x16x16x16-T256-s54980", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-256x256-T1024-s37409", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-256x256-T1024-sup0.5-s32062", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-64x64-T128-carried-s24883", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-64x64-T2048-carried-s10952", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-64x64-T256-sup0.25-carried-s48269", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-dense-64x64-T256-sup0.25-s59002", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-deposit-16x16-T16-s5783", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-deposit-16x16-T64-carried-s45305", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-flip-256x256-T1536-s51937", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-onehot-16x16-T1024-s64903", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-read-k4-256x256-T1024-s48337", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-readonly-64x64-T1024-carried-s25978", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-tied-k4-256x256-T1024-s35906", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-write-k4-256-T2048-carried-s27004", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-write-k4-256-T2048-dv32-carried-s27004", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
-        arm("carry-write-k4-256x256-T1024-s25398", owed = _NOT_BUILT, raises = _NOT_BUILT_RAISES),
+        arm("carry-alt-k16-256x256-T1024-s16783"),
+        arm("carry-alt-k2-16x16x16x16-T2048-carried-s41239"),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv32-carried-s41239"),
+        arm("carry-alt-k2-16x16x16x16-T2048-dv40-carried-s41239"),
+        arm("carry-alt-k2-16x16x16x16-T256-s58751"),
+        arm("carry-alt-k4-16x16-T1024-s59245"),
+        arm("carry-alt-k4-16x16-T64-s45259"),
+        arm("carry-alt-k4-16x16x16-T1536-carried-s57279"),
+        arm("carry-alt-k4-16x16x16-T2048-dv32-carried-s4178"),
+        arm("carry-alt-k4-16x16x16-T2048-dv96-carried-s4178"),
+        arm("carry-alt-k4-16x16x16-T256-s18771"),
+        arm("carry-alt-k4-256x256-T1024-dv128-s52396"),
+        arm("carry-alt-k4-256x256-T1024-dv32-s29602"),
+        arm("carry-alt-k4-256x256-T1024-q4-s63104"),
+        arm("carry-alt-k4-256x256-T1024-s26361"),
+        arm("carry-alt-k4-256x256-T1792-s5695"),
+        arm("carry-alt-k4-256x256-T2048-dv128-carried-s40705"),
+        arm("carry-alt-k4-256x256-T2048-dv32-carried-s42424"),
+        arm("carry-alt-k4-256x256-T2048-dv40-carried-s34666"),
+        arm("carry-alt-k4-256x256-T2048-dv40-s13488"),
+        arm("carry-alt-k4-256x256-T2048-dv96-carried-s11777"),
+        arm("carry-alt-k4-256x256-T2048-dv96-s36346"),
+        arm("carry-alt-k4-256x256-T4096-s39032"),
+        arm("carry-anti-64x64-T1024-carried-s28813"),
+        arm("carry-cohort-k16-c64-256x256-T1024-s61237"),
+        arm("carry-cohort-k4-c64-256x256-T1024-s26362"),
+        arm("carry-cold-64x64-T1024-sup0.125-carried-s15479"),
+        arm("carry-concentrated-256x256-T1024-s24995"),
+        arm("carry-dead-16x16-T16-carried-s12256", refuses = "readout takes whole 64-token row tiles"),
+        arm("carry-dead-16x16-T64-carried-s17184"),
+        arm("carry-dense-16x16-T1024-s3777"),
+        arm("carry-dense-16x16-T32-s38382", refuses = "readout takes whole 64-token row tiles"),
+        arm("carry-dense-16x16x16-T2048-carried-s28992"),
+        arm("carry-dense-16x16x16-T256-s59466"),
+        arm("carry-dense-16x16x16x16-T256-s54980"),
+        arm("carry-dense-256x256-T1024-s37409"),
+        arm("carry-dense-256x256-T1024-sup0.5-s32062"),
+        arm("carry-dense-64x64-T128-carried-s24883"),
+        arm("carry-dense-64x64-T2048-carried-s10952"),
+        arm("carry-dense-64x64-T256-sup0.25-carried-s48269"),
+        arm("carry-dense-64x64-T256-sup0.25-s59002"),
+        arm("carry-deposit-16x16-T16-s5783", refuses = "readout takes whole 64-token row tiles"),
+        arm("carry-deposit-16x16-T64-carried-s45305"),
+        arm("carry-flip-256x256-T1536-s51937"),
+        arm("carry-onehot-16x16-T1024-s64903"),
+        arm("carry-read-k4-256x256-T1024-s48337"),
+        arm("carry-readonly-64x64-T1024-carried-s25978"),
+        arm("carry-tied-k4-256x256-T1024-s35906"),
+        arm("carry-write-k4-256-T2048-carried-s27004"),
+        arm("carry-write-k4-256-T2048-dv32-carried-s27004"),
+        arm("carry-write-k4-256x256-T1024-s25398"),
     ],
     data = ["//csrc/fsla/src/readout/tests:oracle_pair"],
     pair = "csrc.fsla.src.readout.tests.oracle_pair:readout",
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "readout",
+    sources = [":sources", "//csrc/fsla/src/readout/blackwell:sources"],
+    units = [":units"],
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = ["csrc/fsla/src/readout/tests/test_readout_contract.py::test_token_major_output"],
+    timeout = "moderate",
+    #: Up to 148 CTAs with 24 transaction barriers each.
+    tool_options = {"synccheck": ["--num-cuda-barriers", "4096"]},
+)
+
+#: Vary the write heads and length around the four-head centre.
+CELLS = [
+    "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
+    "carry-alt-k2-16x16x16x16-T65536-q4-s30517",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h16-s7526",
+    "carry-alt-k2-16x16x16x16-T65536-q4-h64-s7527",
+    "carry-alt-k2-16x16x16x16-T4096-q4-h4-s7516",
+    "carry-alt-k2-16x16x16x16-T1048576-q4-h4-s7516",
+]
+
+kernel_time(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    arm = "readout",
+    cells = CELLS,
+    requires = [":check.passed"],
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "readout",
+    cells = CELLS,
+    package = package_name(),
+)
+
+kernel_floor(
+    name = "floor",
+    visibility = ["//:__subpackages__"],
+    cells = CELLS,
+)
+
+kernel_obligations(
+    kernel = "readout_kernel",
+    oracle = "csrc/fsla/src/readout/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/readout:sanitize",
+    phases = {"owed": "the readout has no stamped arm"},
+    manifest = "//csrc/fsla/src/readout:check",
+    time = "//csrc/fsla/src/readout:time",
+    stored = "@fsla//csrc/fsla/src/readout:time",
+    floor = "//csrc/fsla/src/readout:floor",
+    unit = "csrc/fsla/src/readout/tests/test_readout_contract.py",
+    integration = {"owed": "the composed prefill waits on the carry's read phase"},
+    first_run = "unit",
+    layout = "csrc/fsla/src/readout/tests/test_readout_storage.py::test_round_trip_of_the_warp_walk_to_token_major_pieces",
 )

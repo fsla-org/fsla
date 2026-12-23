@@ -14,9 +14,9 @@ window::
 
 A caller never needs the card's window: a policy states maxima, and the planner takes the largest whole number of windows
 under the token maximum. The window is selected by the prefill matcher (docs/specs/kernels/window.md).
-A sequence of any length is served: one no
-longer than the maximum is ONE step, a partial window included (the kernels run a partial last window; the caller pads
-nothing). A sequence that must be split is split on window boundaries only -- tokens of one window interact, and a
+A sequence no longer than the maximum is one token step, a partial window included. The ranges count logical tokens.
+The layer requests whole 64-token tiles of every prefill operand for each range and trims the returned output.
+A sequence that must be split is split on window boundaries only -- tokens of one window interact, and a
 boundary on a window boundary moves no pair -- so a maximum below one window cannot serve it, and that plan is REFUSED,
 naming the window. Head blocks are independent: the state is batch-major with write heads inside a sequence, so a block is
 a run of whole sequences, or a range of one sequence's write heads, and its rows of the state are contiguous. Under a memory
@@ -184,7 +184,7 @@ class _MaxMemory:
 
 def step_bytes(context: SegmentContext, tokens: int) -> tuple[int, int]:
     """Worst-case workspace and projected inputs including scale products for a step of all heads, including a partial
-    last window."""
+    last window. The planner prices the complete 64-token tiles the layer requests for ``tokens`` logical tokens."""
     from fsla.ops._ext import extension
 
     _positive("tokens", tokens)
@@ -206,6 +206,7 @@ def max_memory(limit_bytes: int) -> SegmentHandle:
     write heads that give the carry's grid a CTA an SM (docs/specs/interface/segments.md#fill-bound); tokens only where
     the smallest such block does not fit the whole length, the most whole windows of it that fit; and one window of a
     smaller block only where one window of that does not fit. The state, the same however the call is cut, and the call's
-    output, assembled whole, are beside it. Where one window of one write head does not fit, the call is refused."""
+    output, assembled whole, are beside it. The minimum is one write head for the shorter of the sequence and one
+    window, rounded to whole tiles."""
     _positive("limit_bytes", limit_bytes)
     return _MaxMemory(limit_bytes)

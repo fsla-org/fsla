@@ -122,7 +122,7 @@ def test_a_state_is_on_its_planes_device_as_torch_resolved_it(monkeypatch):
             asked.append(device)
             self.device = torch.device("cuda", 0) if device == torch.device("cuda") else device
 
-    monkeypatch.setattr(planes, "dense_plane", lambda bh, atoms, page_bytes, *, device: _Plane(device))
+    monkeypatch.setattr(planes, "dense_plane", lambda _bh, _atoms, _page_bytes, *, device: _Plane(device))
     s = fsla.dense_state(ALTERNATING_G4, batch=2, write_heads=3, d_v=40, device="cuda")
     assert asked == [torch.device("cuda")] and s.device == torch.device("cuda", 0)
     routes = types.SimpleNamespace(topology=ALTERNATING_G4, batch=2, write_heads=3, device=torch.device("cuda", 0))

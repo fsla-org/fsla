@@ -1,7 +1,7 @@
 """The decode subjects' set-up (measure/subjects.py's `decode_step` on a decode cell and `layer_decode` on a layer cell, the
 timing entries fsla-bench's decode sessions time) calls the library's decode path as the library defines it: they prepare a
 sequence by the step's own `prepare` (`fsla.engine.decode_step`), whose calls into `descriptor_of` and `scratch` are bound
-here against the real functions' signatures, as are their calls into `fsla.decode_step` and into the layer (`new_state`,
+here against the real functions' signatures, as are their calls into `engine.step` and into the layer (`new_state`,
 `_decode`), on the CPU, so a set-up that would fail on the card the moment a session sets it up fails here first. Their
 reset restores the plane the step updates in place to what the cell's state put there, and nothing else; a carried
 decode cell's state is its drawn entry."""
@@ -72,11 +72,10 @@ class State:
 def fixture(monkeypatch):
     routes = SimpleNamespace(batch=B, term_planes=HEADS, write_heads=WRITE_HEADS, device=torch.device("cpu"))
     values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
-    calls: dict[str, list] = {"scratch": [], "step": [], "layer": [], "prefill": []}
+    calls: dict[str, list] = {"scratch": [], "layer": [], "prefill": []}
     monkeypatch.setattr(produce, "produce_decode", bound(produce.produce_decode, lambda *a, **k: (routes, values)))
-    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a: "descriptor"))
+    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a, stamp: "descriptor"))
     monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
-    monkeypatch.setattr(fsla, "decode_step", bound(engine.decode_step, lambda *a, **k: (calls["step"].append(a) or "y", a[2])))
     states: list[State] = []
 
     def new_state(batch, device):
@@ -120,15 +119,15 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
 
     cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32-s7102"), state=state)
     calls: dict[str, list] = {"scratch": [], "step": []}
-    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a: "descriptor"))
+    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a, stamp: "descriptor"))
     monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
 
-    def step(routes, values, state, *rest, **kwargs):
-        calls["step"].append(routes)
-        state._plane.add_(1)
-        return "y", state
+    def step(launch):
+        calls["step"].append(launch)
+        launch.operands.state_plane.add_(1)
+        return "y"
 
-    monkeypatch.setattr(fsla, "decode_step", bound(engine.decode_step, step))
+    monkeypatch.setattr(engine, "step", bound(engine.step, step))
     launch = subjects.decode_step({"cell": cell, "device": "cpu"})
     (made,) = calls["scratch"]
     held = made[0]
@@ -139,8 +138,11 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
         assert not bytes_equal(held._plane, seeded)
         launch.reset()
         assert bytes_equal(held._plane, seeded)
-    (routes, *_) = calls["step"]
-    assert (routes.batch, routes.term_planes, routes.write_heads) == (1, 2, 1)
+    first, second, third = calls["step"]
+    assert first is second is third
+    assert first.operands.state_plane is held._plane
+    assert first.operands.read[0].shape[:2] == (1, 2)
+    assert first.operands.write[0].shape[:2] == (1, 1)
 
 
 def test_a_carried_decode_cells_state_is_its_entry():

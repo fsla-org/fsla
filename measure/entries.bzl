@@ -18,6 +18,7 @@ SUBJECTS = {
     "carry_fold_op": ("carry", False, False),
     "carry_plan": ("carry", False, False),
     "intra": ("carry", False, False),
+    "readout": ("carry", False, False),
     "produce": ("layer", False, False),
     "produce_decode": ("layer", False, False),
     "layer_prefill": ("layer", False, False),

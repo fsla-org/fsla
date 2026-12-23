@@ -157,14 +157,14 @@ __device__ __forceinline__ void warp_sync() {
   asm volatile("bar.warp.sync 0xffffffff;" ::: "memory");
 }
 
-//: A BARRIER OVER `n` WARP-ALIGNED THREADS at named barrier `id` -- see docs/guides/atoms.md
+//: A barrier over n threads in whole warps. Different roles arrive and wait at different instructions.
 __device__ __forceinline__ void rendezvous_group(int id, int n) {
-  asm volatile("bar.sync %0, %1;\n" ::"r"(id), "r"(n) : "memory");
+  asm volatile("barrier.cta.sync %0, %1;\n" ::"r"(id), "r"(n) : "memory");
 }
 
 //: AN ARRIVE AT A NAMED BARRIER, without waiting -- see docs/guides/atoms.md
 __device__ __forceinline__ void rendezvous_arrive(int id, int n) {
-  asm volatile("bar.arrive %0, %1;\n" ::"r"(id), "r"(n) : "memory");
+  asm volatile("barrier.cta.arrive %0, %1;\n" ::"r"(id), "r"(n) : "memory");
 }
 
 //: THE ORDER BETWEEN A UNIT'S SHARED WRITES AND THE FLAG THAT PUBLISHES THEM -- see docs/guides/atoms.md

@@ -31,7 +31,7 @@ def _full(call: str, kernel: str) -> str:
     levels = int(named.get("levels", 0))
     rest = {
             **({"batch_terms": 1, "tokens": 1, "stateful": 1, "stamp": 0} if kernel == "prefill"
-               else {"batch_heads": 1, "read_terms": 1}),
+               else {"batch_heads": 1, "read_terms": 1, "stamp": 0}),
             **{f"width_bits_{k}": 4 if k <= levels else 0 for k in (1, 2, 3, 4)},
             **{f"stored_level_{k}": k if k <= levels else 0 for k in (1, 2, 3, 4)}}
     return ",".join([call, *(f"{k}={v}" for k, v in rest.items() if k not in named)])
@@ -46,15 +46,31 @@ def _plan(kernel: str, call: str, serving: str = "", device=None):
     )
 
 
-def test_an_empty_decode_contract_refuses_the_device_by_name():
-    run = _plan("decode", "d_v=64,levels=2")
-    assert run.returncode == 1 and "FSLA's decode contract" in run.stderr, run.stderr
+@pytest.mark.parametrize("dv", range(8, 65, 8))
+def test_decode_accepts_whole_value_pieces(dv):
+    run = _plan("decode", f"d_v={dv},levels=2")
+    assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.parametrize("serving", ["", "readout"])
+@pytest.mark.parametrize("dv", [1, 2, 3, 7, 10, 13, 33, 63, 65, 72])
+def test_decode_rejects_widths_outside_the_contract(dv):
+    run = _plan("decode", f"d_v={dv},levels=2")
+    assert run.returncode == 1 and "d_v" in run.stderr, run.stderr
+
+
+@pytest.mark.parametrize("depth", range(1, 5))
+def test_decode_stamp_levels(depth):
+    call = f"d_v=64,levels={depth}"
+    plain = _plan("decode", call)
+    assert plain.returncode == 0, plain.stderr
+    stamped = _plan("decode", call + ",stamp=1")
+    assert (stamped.returncode == 0) == (depth in (2, 4)), stamped.stderr
+
+
+@pytest.mark.parametrize("serving", ["", "prefill"])
 def test_the_whole_prefill_and_its_unavailable_kernels_are_owed(serving):
     run = _plan("prefill", "d_v=64,levels=2,decay=0", serving)
-    assert run.returncode == 1 and "serve it yet: readout" in run.stderr, run.stderr
+    assert run.returncode == 1 and "serve it yet: prefill" in run.stderr, run.stderr
 
 
 @pytest.mark.parametrize("levels", range(1, 5))
@@ -80,8 +96,9 @@ def test_channel_groups_do_not_broaden_the_value_width_contract(dv):
 
 @pytest.mark.parametrize("levels", range(1, 5))
 @pytest.mark.parametrize("dv", range(8, 129, 8))
-def test_the_intra_serves_every_depth_and_value_width_of_the_contract(levels, dv):
-    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,tokens=1024", "intra")
+@pytest.mark.parametrize("serving", ["intra", "readout"])
+def test_intra_and_readout_serve_every_depth_and_value_width(levels, dv, serving):
+    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,tokens=1024", serving)
     assert run.returncode == 0 and "descriptor:" in run.stdout, run.stderr
 
 

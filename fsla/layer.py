@@ -48,7 +48,7 @@ import torch.nn as nn
 
 from fsla._inference_copy import InferenceCopy, reads_copy
 from fsla._state import DenseState, dense_state
-from fsla.engine.decode_step import decode_step
+from fsla.engine.decode_step import run_step
 from fsla.engine.facts.call import refuse_backward
 from fsla.interface import (
     BackwardNotImplemented,
@@ -337,7 +337,7 @@ class FSLA(nn.Module):
         routes, values = produce_decode(x, self.routing, self._weights(x))
         #: decode's envelope is its own -- general in the topology -- so it is never asked the PREFILL matrix's questions.
         self.validate_decode_envelope(values, *routes.tensors(), *(() if decay is None else decay.dials))
-        out, _state = decode_step(routes, values, state, decay=decay)
+        out, _state = run_step(routes, values, state, decay=decay, dependent=True)
         return out
 
     def _project(self, out: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -347,11 +347,11 @@ class FSLA(nn.Module):
         W = self._o_copy(W, torch.bfloat16) if reads_copy(W) else self._output_columns(W.to(torch.bfloat16))
         return nn.functional.linear(out.to(torch.bfloat16), W).to(dtype)
 
-    def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None):
+    def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
         """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads
         ``weights`` hold (every head's, the layer's own, where left out), the masks in the prefill's layout and their density.
         The forward's one producer path: each step calls it with its head block's weights."""
-        return produce_prefill(x, self.routing, self._weights(x) if weights is None else weights)
+        return produce_prefill(x, self.routing, self._weights(x) if weights is None else weights, whole_tiles=whole_tiles)
 
     def _weights(self, x: torch.Tensor) -> ProducerWeights:
         """The layer's weights as the producer reads them: the reused copies when no gradient flows."""
@@ -395,11 +395,12 @@ class FSLA(nn.Module):
 
     def _prefill_step(self, x: torch.Tensor, weights: ProducerWeights, state, decay):
         """One step: one stretch of tokens through the producer, over the heads ``weights`` hold, and the op."""
-        routes, values, masks, density = self._produce(x, weights)
+        routes, values, masks, density = self._produce(x, weights, whole_tiles=True)
         refuse_backward(
             routes, values, decay
         )  #: the gradient clause speaks before the descriptor's, so a training call is told why
-        return prefill(routes, values, masks, density, state=state, decay=decay)
+        out, state = prefill(routes, values, masks, density, state=state, decay=decay)
+        return (out if out.shape[1] == x.shape[1] else out[:, :x.shape[1]]), state
 
     def _block_weights(self, weights: ProducerWeights, block: HeadBlock) -> ProducerWeights:
         """The weights of a head block's write heads: each per-head weight's rows of those heads, ``v_W``'s ``op_d_v`` rows a

@@ -82,6 +82,7 @@ device_test(
     file = "test_readout_contract",
     data = [
         "//:library",
+        "//:pyproject.toml",
         "//fsla/engine:decode_step",
         "//fsla/engine:prefill_call",
         "//fsla/ops:_ext",
@@ -116,6 +117,16 @@ device_test(
         "//tests:descriptors.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
+    ],
+)
+
+cpu_test(
+    name = "test_readout_storage",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests:readout_storage_probe",
+        "//tests/oracle:tolerances.py",
     ],
 )
 

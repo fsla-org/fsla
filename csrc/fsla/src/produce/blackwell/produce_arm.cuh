@@ -114,6 +114,8 @@ __global__ __launch_bounds__(Decode != 0 ? DecodeForm::kThreads : kThreads, 1) v
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   const int thread = static_cast<int>(threadIdx.x);
   if constexpr (Decode != 0) {
+    //: Decode can prepare its visit while this grid runs. It waits before reading the token.
+    ops::dependents_launch();
     DecodeCursor<Stamp> stamps;
     stamps.open(blockIdx, gridDim, blockDim, threadIdx);
     decode_cta<Bt, Stamp>(args, thread, blockIdx.x, stamps);

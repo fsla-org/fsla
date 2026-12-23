@@ -17,6 +17,7 @@
 #include "common/stamp_rows.cuh"
 #include "produce/blackwell/decode_stamps.h"
 #include "common/torch_seam.cuh"
+#include "decode/stamps.h"
 
 using fsla::Tensor;
 
@@ -104,10 +105,9 @@ bool trace_write_op(const Tensor& rows, int64_t launch, std::string name, double
   return fsla::stamp_rows::write_record(
       reinterpret_cast<const warpline::Entry*>(rows.const_data_ptr()), launch, name, plain,
       recorded,
-      //: the producer's decode form names its sites and its warps' roles; another kernel's record names its warps
-      //: by their kind
-      [](warpline::host::Record& rec, const std::string& kernel, int64_t) {
+      [](warpline::host::Record& rec, const std::string& kernel, int64_t warps) {
         if (kernel == kProducer) fsla::produce::blackwell::DecodeStamps::declare(rec);
+        fsla::decode::stamps::declare(rec, kernel, warps);
       },
       [](const std::string& kernel, int64_t, int64_t warp) {
         return kernel == kProducer ? fsla::produce::blackwell::DecodeStamps::role(warp)

@@ -1,5 +1,5 @@
 {"python": "3.11"}
 {"pinned_at": "94fdd999ed0a", "reviewed": true, "sha256": "77494502c586553b", "target": "docs/specs/kernels/carry.md#cost-model"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
-{"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "171703d5a75681f1", "target": "docs/specs/kernels/decode.md#arm"}
+{"pinned_at": "83aba5967dfc", "reviewed": true, "sha256": "556e156a82c910dc", "target": "docs/specs/kernels/decode.md#arm"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}

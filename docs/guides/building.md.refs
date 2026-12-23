@@ -26,7 +26,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/build/stable-abi.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
-{"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "ead0dc2354f1ad72", "target": "fsla/ops/decode.py::arms"}
+{"pinned_at": "1377bd7a9c2f", "reviewed": true, "sha256": "651acefcc29e06d9", "target": "fsla/ops/decode.py::arms"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla_cu13/_build_config.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "185bf90e60ccc831", "target": "tools/build_record.py::rule3"}

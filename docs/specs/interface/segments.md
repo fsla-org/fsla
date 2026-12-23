@@ -21,16 +21,21 @@ call's descriptor, which reads the card's window:
 - the layer's loop: for each head block, for each token range, project only that block's heads over that stretch, run
   `prefill`, write the output's block; stateless blocks carry a fresh state, stateful ones run on a view of the caller's
   plane, updated in place;
-- <a id="below-window"></a>a token maximum below one window is refused where the sequence must be split, and a sequence shorter than a
-  window is one step with nothing padded;
+- <a id="below-window"></a>the token maximum bounds logical tokens. A split requires at least one window.
+  A shorter sequence stays in one token step. Every step, including the last, follows the same operand format.
+  The layer asks the producer for whole 64-token tiles and keeps only the logical output range. A 40-token
+  step occupies 64 token positions even when the window holds thousands. The extra positions contribute
+  neither values nor mass to the continuation.
 - <a id="memory-handle"></a>`max_memory` bounds the workspace at its worst case and the step's projected inputs including the
-  prepared scale products, functions of the call's shape alone (`SegmentContext.length` included), and cuts HEADS FIRST, then
+  prepared scale products. Each candidate step uses the physical token count for its routing rows, scales,
+  mask words, values, products and workspace. The plan keeps the logical length in `SegmentContext.length`.
+  The policy cuts HEADS FIRST, then
   tokens, refusing, naming the bytes, where no segmentation serves it. A head block is independent, nothing passes between
   blocks; a token boundary stores the whole state and reads it back and adds a launch. In order: (1) the whole call, where its
   one step fits; (2) head blocks of the whole length -- whole sequences a block, else a range of one sequence's write heads --
   the largest block that fits and still fills the card; (3) where even the smallest block that fills the card does not fit the
-  whole length, that block, in token steps of the most whole windows that fit; (4) only where one window of that block does not
-  fit (one sequence's heads alone do not), a block below the fill bound, the largest that fits one window, in steps of one window;
+  whole length, that block, in token steps of the most whole windows that fit. (4) If that block cannot fit a
+  single window or the entire shorter sequence, take the largest smaller head block that fits that step.
 - <a id="fill-bound"></a>THE FILL BOUND: a head block fills the card when the carry's grid, `write heads x blocks_per_writer`
   CTAs (`CarryCall::blocks_per_writer` in `csrc/fsla/src/common/plan/prefill_arms.h`, the carry's launch grid), is at least the
   card's SM count, one CTA an SM. `blocks_per_writer` is a function of the call's aligned widths (the sum of their log2, the
