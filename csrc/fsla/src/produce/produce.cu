@@ -239,7 +239,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       unit.reach = static_cast<std::uint8_t>(
           blackwell::decode_reach(std::max<int>(unit.logits, unit.gained ? gain_octets : 0)));
       unit.passes = static_cast<std::uint8_t>((unit.octets + F::kPassOctets - 1) / F::kPassOctets);
-      widest = std::max<int>(widest, std::min<int>(unit.octets, F::kPassOctets));
+      widest = std::max<int>(widest, unit.octets);
       for (int pass = 0; pass < unit.passes; ++pass) {
         const int first = pass * F::kPassOctets;
         const int last = std::min<int>(unit.octets, first + F::kPassOctets);
@@ -306,24 +306,38 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       to.level[level] = args.level[level];
       to.aligned[level] = args.aligned[level];
     }
-    //: The copies: where the hidden width is whole stages a copy is 4 more than a multiple of 8 of them (the count
-    //: that keeps a projector's loads free of bank conflicts, docs/guides/blackwell/producer.md), as many as leave two
-    //: copies in flight, through the operands' view with the hidden width cut into stages; any other width takes a
-    //: stage a copy through the operands as they are.
+    //: Only a whole number of stages can use the multi-stage view of the hidden dimension.
     const I64 stage = Layout::kStageK;
     const bool wide = hidden % stage == 0;
-    const I64 lines = F::kStateLines + widest * F::kOctet;
     to.stages = Layout::stages(static_cast<int>(hidden));
+    //: A head slice starts on any float. The map starts on the preceding 16-byte boundary and each
+    //: box includes its leading floats. A box past the end receives the map's zero fill.
+    const auto bias_map = [](CUtensorMap* map, const Tensor& bias, int columns, int& start,
+                             int& bytes) {
+      const auto address = reinterpret_cast<std::uintptr_t>(bias.const_data_ptr());
+      const auto skip = address % alignof(uint4);
+      start = static_cast<int>(skip / sizeof(float));
+      bytes =
+          (Layout::rounded(columns, F::kOctet) + F::kBiasGroup) * static_cast<int>(sizeof(float));
+      const I64 length = bias.numel() + start;
+      STD_TORCH_CHECK(length <= std::numeric_limits<int>::max(),
+                      "a decode bias passes a 32-bit coordinate");
+      const I64 pitch =
+          ((length * sizeof(float) + sizeof(uint4) - 1) / sizeof(uint4)) * sizeof(uint4);
+      const std::int64_t dims[4] = {length, 1, 1, 1}, strides[3] = {pitch, pitch, pitch};
+      const int boxes[4] = {bytes / static_cast<int>(sizeof(float)), 1, 1, 1};
+      encode_map_4d(map, CU_TENSOR_MAP_DATA_TYPE_FLOAT32, reinterpret_cast<void*>(address - skip),
+                    dims, strides, boxes, CU_TENSOR_MAP_SWIZZLE_NONE);
+    };
+    if (route_bias) {
+      const int width = *std::max_element(row_widths, row_widths + rows);
+      bias_map(&to.maps.route_bias, *route_bias, std::min(width, F::kPassOctets * F::kOctet),
+               to.route_start, to.route_bytes);
+    }
+    if (gain_count != 0)
+      bias_map(&to.maps.gain_bias, gain_bias, gain_count, to.gain_start, to.gain_bytes);
     build_switch(card, [&](auto build) {
-      const I64 room = blackwell::DecodeStorage<decltype(build)>::kStageRoom;
-      const I64 fit = room / (F::kWideRing * lines * Layout::kLineBytes);
-      STD_TORCH_CHECK(fit >= F::kStrideTurn, "the producer's decode stages do not fit the card");
-      //: The most stages of that count that fit, and no more of it than the hidden width has.
-      const auto turned = [](I64 most) { return most - (most - F::kStrideTurn) % F::kStridePhase; };
-      const I64 stride = wide ? std::min(turned(fit), turned(to.stages + F::kStridePhase - 1)) : 1;
-      to.stride = static_cast<int>(stride);
-      to.stage_bytes = static_cast<int>(stride * lines * Layout::kLineBytes);
-      to.ring = static_cast<int>(std::min<I64>(F::kMaxRing, room / to.stage_bytes));
+      blackwell::DecodeStorage<decltype(build)>::divide(to, widest, wide);
     });
     to.copies = (to.stages + to.stride - 1) / to.stride;
     to.step[0] = wide ? 0 : static_cast<int>(stage);
@@ -344,8 +358,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       encode(&to.maps.weights[Layout::kValues * F::kBoxes + box], v_W, heads, channels,
              F::kOctet << box);
     }
-    to.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
-    to.gain_bias = gain_bias.const_data_ptr<float>();
     to.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
     to.per_tiles = blackwell::Divisor::of(static_cast<unsigned>(cut));
     to.per_heads = blackwell::Divisor::of(static_cast<unsigned>(heads));
