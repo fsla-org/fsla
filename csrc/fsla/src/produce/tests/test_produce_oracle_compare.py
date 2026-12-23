@@ -11,8 +11,8 @@ import pytest
 import torch
 from fsla_devtools.compare import assert_slots_close
 
-from csrc.fsla.src.produce.tests.oracle_pair import SLOTS, build, planes, want_planes
-from fsla.ops.produce import Produced, produce_prefill
+from csrc.fsla.src.produce.tests.oracle_pair import SLOTS, build, decode_planes, planes, want_planes
+from fsla.ops.produce import Produced, produce_decode, produce_prefill
 from measure.cells import by_name
 
 #: the producer's oracle cells at alpha 1.5 and its short shape: a tied level, both sides sparse, a group of three
@@ -47,3 +47,31 @@ def test_the_oracle_comparison_runs_to_the_end_on_the_launchs_dtypes(name):
     assert made.routes.write[0].scale.dtype is torch.float32 and made.values.dtype is torch.bfloat16
     assert_planes_are_the_compositions(made, again, ref, v_ref, call.levels)
 
+
+def test_the_oracle_rejects_one_padded_digit_or_mask_bit_even_on_repeatable_output():
+    """A single padded byte of one is inside the digit tolerance. It must fail the exact checks independently."""
+    call = build(by_name(CELLS["tied"]), device="cpu")
+    with torch.no_grad():
+        made = _host_made(call.layer, call.x)
+        x = call.x[:, :1]
+        routes, values = produce_decode(x, call.layer.routing, call.layer._weights(x))
+    decoded = Produced(routes=routes, values=values, masks=None, density=None, lo=None, gain=None)
+    logical = routes.topology.widths[0]
+    decoded.routes.write[0].data[..., 1:, :] = 1
+    decode_planes(decoded, decoded, x.shape[0])
+    decoded.routes.write[0].data[..., 0, logical] = 1
+    with pytest.raises(AssertionError, match="padded digit"):
+        decode_planes(decoded, decoded, x.shape[0])
+    digits = made.routes.write[0].data
+    digits[..., 0, logical] = 1
+    with pytest.raises(AssertionError, match="padded digit"):
+        planes(made, made)
+    digits[..., 0, logical] = 0
+    words = made.masks.entry(made.masks.read_terms, 0)
+    words[..., logical] = 1
+    with pytest.raises(AssertionError, match="padded mask column"):
+        planes(made, made)
+    words[..., logical] = 0
+    words[..., -1, 0] |= 1 << 8
+    with pytest.raises(AssertionError, match="padded token bit"):
+        planes(made, made)

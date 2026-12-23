@@ -29,7 +29,7 @@ namespace {
 using I64 = std::int64_t;
 using blackwell::Layout;
 //: FIXED by the tile-major routing contract and the token-packed masks.
-constexpr int kRowTokens = 64, kDigits = 16, kWordTokens = 32;
+constexpr int kRowTokens = Layout::kRowTokens, kDigits = 16, kWordTokens = 32;
 constexpr int kTied = -1;
 
 //: An operand's base is aligned to what reads it: 16 bytes for a plane's lines and a tile copy's source, an element
@@ -82,7 +82,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
                   "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
                   "[H d_v, hidden]");
-  const I64 batch = x.size(0), tokens = x.size(1), hidden = x.size(2), heads = route_W.size(0);
+  const I64 batch = x.size(0), input_tokens = x.size(1), hidden = x.size(2),
+            heads = route_W.size(0);
   const I64 levels = static_cast<I64>(widths.size());
   STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
                   "the producer takes one to four levels and a solve code a side and level");
@@ -101,9 +102,15 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   blackwell::Arguments args{};
-  plan::ProduceCall call{
-      widths, terms, heads, hidden, channels, tokens, batch * heads * terms, {false, false, false},
-      false};
+  plan::ProduceCall call{widths,
+                         terms,
+                         heads,
+                         hidden,
+                         channels,
+                         input_tokens,
+                         batch * heads * terms,
+                         {false, false, false},
+                         false};
   int row_widths[Layout::kMaxRows];
   int rows = 0, gain_count = 0;
   I64 routing = 0;
@@ -138,10 +145,18 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   }
   const auto planned = plan::produce_profile_arm(profile, descriptor, device, call);
   const bool with_lo = !lo.empty(), decode = planned.mode == plan::kProduceDecode;
-  STD_TORCH_CHECK(!decode || (tokens == 1 && !with_lo),
+  STD_TORCH_CHECK(!decode || (input_tokens == 1 && !with_lo),
                   "a decode call of the producer is one token a sequence and writes no lo plane");
 
-  operand(x, device, Dtype::BFloat16, {batch, tokens, hidden}, "the producer's hidden states");
+  //: The descriptor and hidden map describe the input. Output planes share the requested stride.
+  const I64 tokens = values.dim() == 4 ? values.size(1) : 0;
+  STD_TORCH_CHECK(
+      tokens == input_tokens
+          || (!decode && tokens == Layout::tiled_tokens(input_tokens)
+              && tokens <= std::numeric_limits<std::int32_t>::max()),
+      "the producer's output length must match the input or fill its last prefill tile");
+  operand(x, device, Dtype::BFloat16, {batch, input_tokens, hidden},
+          "the producer's hidden states");
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
           "the producer's routing weights");
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
@@ -224,7 +239,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       unit.reach = static_cast<std::uint8_t>(
           blackwell::decode_reach(std::max<int>(unit.logits, unit.gained ? gain_octets : 0)));
       unit.passes = static_cast<std::uint8_t>((unit.octets + F::kPassOctets - 1) / F::kPassOctets);
-      widest = std::max<int>(widest, std::min<int>(unit.octets, F::kPassOctets));
+      widest = std::max<int>(widest, unit.octets);
       for (int pass = 0; pass < unit.passes; ++pass) {
         const int first = pass * F::kPassOctets;
         const int last = std::min<int>(unit.octets, first + F::kPassOctets);
@@ -291,27 +306,40 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       to.level[level] = args.level[level];
       to.aligned[level] = args.aligned[level];
     }
-    //: The copies: where the hidden width is whole stages a copy is 4 more than a multiple of 8 of them (the count
-    //: that keeps a projector's loads free of bank conflicts, docs/guides/blackwell/producer.md), as many as leave two
-    //: copies in flight, through the operands' view with the hidden width cut into stages; any other width takes a
-    //: stage a copy through the operands as they are.
+    //: Only a whole number of stages can use the multi-stage view of the hidden dimension.
     const I64 stage = Layout::kStageK;
     const bool wide = hidden % stage == 0;
-    const I64 lines = F::kStateLines + widest * F::kOctet;
     to.stages = Layout::stages(static_cast<int>(hidden));
+    //: A head slice starts on any float. The map starts on the preceding 16-byte boundary and each
+    //: box includes its leading floats. A box past the end receives the map's zero fill.
+    const auto bias_map = [](CUtensorMap* map, const Tensor& bias, int columns, int& start,
+                             int& bytes) {
+      const auto address = reinterpret_cast<std::uintptr_t>(bias.const_data_ptr());
+      const auto skip = address % alignof(uint4);
+      start = static_cast<int>(skip / sizeof(float));
+      bytes =
+          (Layout::rounded(columns, F::kOctet) + F::kBiasGroup) * static_cast<int>(sizeof(float));
+      const I64 length = bias.numel() + start;
+      STD_TORCH_CHECK(length <= std::numeric_limits<int>::max(),
+                      "a decode bias passes a 32-bit coordinate");
+      const I64 pitch =
+          ((length * sizeof(float) + sizeof(uint4) - 1) / sizeof(uint4)) * sizeof(uint4);
+      const std::int64_t dims[4] = {length, 1, 1, 1}, strides[3] = {pitch, pitch, pitch};
+      const int boxes[4] = {bytes / static_cast<int>(sizeof(float)), 1, 1, 1};
+      encode_map_4d(map, CU_TENSOR_MAP_DATA_TYPE_FLOAT32, reinterpret_cast<void*>(address - skip),
+                    dims, strides, boxes, CU_TENSOR_MAP_SWIZZLE_NONE);
+    };
+    if (route_bias) {
+      const int width = *std::max_element(row_widths, row_widths + rows);
+      bias_map(&to.maps.route_bias, *route_bias, std::min(width, F::kPassOctets * F::kOctet),
+               to.route_start, to.route_bytes);
+    }
+    if (gain_count != 0)
+      bias_map(&to.maps.gain_bias, gain_bias, gain_count, to.gain_start, to.gain_bytes);
     build_switch(card, [&](auto build) {
-      const I64 room = blackwell::DecodeStorage<decltype(build)>::kStageRoom;
-      const I64 fit = room / (F::kWideRing * lines * Layout::kLineBytes);
-      STD_TORCH_CHECK(fit >= F::kStrideTurn, "the producer's decode stages do not fit the card");
-      //: The most stages of that count that fit, and no more of it than the hidden width has.
-      const auto turned = [](I64 most) { return most - (most - F::kStrideTurn) % F::kStridePhase; };
-      const I64 stride = wide ? std::min(turned(fit), turned(to.stages + F::kStridePhase - 1)) : 1;
-      to.stride = static_cast<int>(stride);
-      to.stage_bytes = static_cast<int>(stride * lines * Layout::kLineBytes);
-      to.ring = static_cast<int>(std::min<I64>(F::kMaxRing, room / to.stage_bytes));
+      blackwell::DecodeStorage<decltype(build)>::divide(to, widest, wide);
     });
     to.copies = (to.stages + to.stride - 1) / to.stride;
-    to.view = wide ? F::kWide : F::kPlain;
     to.step[0] = wide ? 0 : static_cast<int>(stage);
     to.step[1] = wide ? to.stride : 0;
     const I64 element = sizeof(__nv_bfloat16), row = hidden * element;
@@ -323,15 +351,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                     const_cast<void*>(tensor.const_data_ptr()), dims, strides, boxes,
                     CU_TENSOR_MAP_SWIZZLE_128B);
     };
-    encode(&to.maps.states[to.view], x, 1, batch, F::kSequences);
+    encode(&to.maps.states, x, 1, batch, F::kSequences);
     for (int box = 0; box < F::kBoxes; ++box) {
-      encode(&to.maps.weights[to.view][Layout::kRouting][box], route_W, heads, routing + gain_count,
-             F::kOctet << box);
-      encode(&to.maps.weights[to.view][Layout::kValues][box], v_W, heads, channels,
+      encode(&to.maps.weights[Layout::kRouting * F::kBoxes + box], route_W, heads,
+             routing + gain_count, F::kOctet << box);
+      encode(&to.maps.weights[Layout::kValues * F::kBoxes + box], v_W, heads, channels,
              F::kOctet << box);
     }
-    to.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
-    to.gain_bias = gain_bias.const_data_ptr<float>();
     to.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
     to.per_tiles = blackwell::Divisor::of(static_cast<unsigned>(cut));
     to.per_heads = blackwell::Divisor::of(static_cast<unsigned>(heads));
@@ -369,6 +395,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.batch = static_cast<int>(batch);
   args.heads = static_cast<int>(heads);
   args.tokens = static_cast<int>(tokens);
+  args.input_tokens = static_cast<int>(input_tokens);
   args.hidden = static_cast<int>(hidden);
   args.channels = static_cast<int>(channels);
   args.terms = static_cast<int>(terms);
@@ -397,7 +424,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                              <= std::numeric_limits<std::uint32_t>::max(),
                   "a plane of the producer's call passes a 32-bit index");
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
-                const_cast<void*>(x.const_data_ptr()), hidden, tokens, batch, Layout::kStageK,
+                const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
                 Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
   encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
   encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);

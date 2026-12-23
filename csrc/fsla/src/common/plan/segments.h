@@ -10,6 +10,7 @@
 
 #include "plan/carry_plan.h"
 #include "plan/prefill_arms.h"
+#include "plan/produce_layout.h"
 
 namespace fsla::plan {
 
@@ -75,11 +76,13 @@ struct StepShape {
   CarryShape carry;
   std::int64_t heads, channels;
 
-  //: Per write head, including all read terms. Only routing data rounds up to 64 rows.
-  constexpr StepBytes bytes(std::int64_t count, std::int64_t tokens) const {
+  //: The layer requests whole tiles for the entire step, including the workspace's mask words.
+  constexpr StepBytes bytes(std::int64_t count, std::int64_t length) const {
+    if (length < 1 || length > std::numeric_limits<std::int32_t>::max()) return {};
+    const auto tokens = ProduceLayout::tiled_tokens(length);
+    if (tokens > std::numeric_limits<std::int32_t>::max()) return {};
     const auto workspace = carry.workspace(count, tokens);
-    const auto rows = (tokens + 63) / 64 * 64;
-    const auto routes = (carry.read_terms + 1) * (rows * carry.digits + tokens * carry.levels * 4);
+    const auto routes = (carry.read_terms + 1) * tokens * (carry.digits + carry.levels * 4);
     //: A single read level aliases its scale. Only products need additional storage.
     const auto products = 1 + carry.read_terms * (carry.levels > 1);
     const auto factors = tokens * 4 * products;
@@ -161,7 +164,7 @@ struct StepShape {
     return count == heads ? kNoMaximum : count;
   }
 
-  //: HEADS FIRST: the call of `length` tokens as one step where it fits; else the largest head block of the whole length that fits and still fills the card; else the smallest block that fills it, in the most whole windows that fit; only where one window of that does not fit, the largest block that fits one window. Unserved where one window of one write head does not fit.
+  //: HEADS FIRST: the call of `length` tokens as one step where it fits; else the largest head block of the whole length that fits and still fills the card; else the smallest block that fills it, in the most whole windows that fit; only where one window of that does not fit, the largest block that fits one window. Unserved where the shorter of the sequence and one window of one write head does not fit.
   constexpr StepPolicy policy(std::int64_t limit, int window, std::int64_t length,
                               const HeadCut& cut) const {
     const auto whole = first_fit(length, limit, cut);
@@ -170,9 +173,10 @@ struct StepShape {
     if (whole <= filling) return {kNoMaximum, heads_of(block(whole, cut)), true};
     if (const auto windows = windows_that_fit(block(filling, cut), limit, window))
       return {windows * window, heads_of(block(filling, cut)), true};
-    const auto finest = first_fit(window, limit, cut);
+    //: Below one window a smaller head block can still serve the whole sequence.
+    const auto finest = length < window ? whole : first_fit(window, limit, cut);
     if (finest == blocks(cut)) return {0, 0, false};
-    return {window, heads_of(block(finest, cut)), true};
+    return {length < window ? kNoMaximum : window, heads_of(block(finest, cut)), true};
   }
 };
 
