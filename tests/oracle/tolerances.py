@@ -69,7 +69,18 @@ def _derive_projection(reference, cell):
 #: oracle, integration and entmax tiers: 2,700 comparisons, with the envelope of multilinear outputs held beside the clauses;
 #: the envelope is gone (2026-12-02), so a slot it alone bound is held by the clauses alone until a device run re-reads the
 #: frontier.
-DECODE_Y = Rule("decode y", clauses=(Clause(atol=3.52e-3), Clause(atol=1.25e-3, rtol=1.0), Clause(atol=3.35e-4, rtol=1e2)))
+DECODE_Y_MEASURED = (Clause(atol=3.52e-3), Clause(atol=1.25e-3, rtol=1.0), Clause(atol=3.35e-4, rtol=1e2))
+
+
+def _derive_decode_y(reference, cell):
+    """Decode's readout: each measured clause (`DECODE_Y_MEASURED`) and the output's one bf16 rounding, `U_BF16` of the
+    oracle's `|y|`. The clauses are absolute caps read where `|y|` is small; from `|y|` 1 the rounding alone passes them."""
+    rounding = U_BF16 * reference.double().abs()
+    return tuple(Clause(atol=clause.atol + rounding, rtol=clause.rtol) for clause in DECODE_Y_MEASURED)
+
+
+#: Blake (2026-12-21), on charging the bf16 output's rounding, as the prefill's readout does: "ok".
+DECODE_Y = Rule("decode y", clauses=(), derive=_derive_decode_y)
 #: The gates grade the state against the mirrored store (`fixtures.stored_step`), whose derived allowance the cell
 #: carries (``upstream_atol``) and charges the int8 store's rounding, and these clauses are measured under it (Blake,
 #: 2026-11-29): the oracle tier on an H100 (sm_90a), `//measure:store_oracle_tier` sample

@@ -1,191 +1,198 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""DECODE'S TOUCHED SET AS THE STEP ENUMERATES IT (docs/specs/kernels/decode.md, #exact), mirrored on the host: the
-D + 1 terms over the storage levels -- the write term `prod W` and read term `t`'s `prod_{k < t-1} (U & W) x (U & ~W)_{t-1} x
-prod_{k > t-1} U` -- cover the union of the write side's and the read terms' leaf supports EXACTLY ONCE, at the atom grain
-(an inner level's 16-digit runs) with each atom's live leaves; and a unit's split by `ceil(2^32 / n)` is exact over the
-whole contract, a ticket split by the host's divisor is exact below 2^31, and the walk's takes (#claim) claim every
-position once. No GPU."""
+"""Replay the Blackwell decode visits, per-set piece cuts and first-owner rule on the host.
+
+Each set is a product of live digit lists. Its share of a visit starts at the corresponding
+fraction of its pieces, rounded down. See docs/specs/kernels/decode/blackwell.md.
+"""
 from __future__ import annotations
 
 import itertools
+import math
 import random
 
 import pytest
 
 
-def _kind(t: int, k: int) -> str:
-    """`Step::kind_of`: a term's list kind on storage level `k`."""
-    return "W" if t == 0 else "UW" if k < t - 1 else "UnW" if k == t - 1 else "U"
+def _cut(pieces, edge, ctas):
+    """Mirror the two corrected high products in Lists::shares."""
+    inverse = min((1 << 32) // ctas, (1 << 32) - 1)
+    whole = (pieces * inverse) >> 32
+    remainder = pieces - whole * ctas
+    if remainder >= ctas:
+        whole += 1
+        remainder -= ctas
+    numerator = remainder * edge
+    assert 0 <= numerator < 1 << 32
+    part = (numerator * inverse) >> 32
+    return whole * edge + part + (numerator - part * ctas >= ctas)
 
 
-def _masks(kind: str, w: set[int], u: set[int], width: int) -> list[int]:
-    keep = {"W": w, "UW": u & w, "UnW": u - w, "U": u}[kind]
-    return [d for d in range(width) if d in keep]
+def test_equal_shares_when_each_cta_can_take_one_piece():
+    """Four heads, 148 CTAs, four leaves a piece. The former reciprocal gave 0, 35 ones, then 2."""
+    pieces = (3 * 7 * 7 * 1 + 3) // 4
+    assert [_cut(pieces, edge, 148) for edge in range(0, 149, 4)] == list(range(38))
 
 
-def _split(q: int, n: int) -> tuple[int, int]:
-    """`Step::resolve`'s split: the quotient as the high word of `q x ceil(2^32 / n)` (a low word and a high bit), the
-    remainder by a multiply-subtract, all in 32 bits."""
-    mlo = (0xFFFFFFFF // n + 1) & 0xFFFFFFFF if n >= 2 else 0
-    mhi = 1 if n == 1 else 0
-    quo = ((q * mlo) >> 32) + q * mhi
-    return quo, q - quo * n
+def test_cuts_match_integer_division_through_the_largest_grid():
+    rng = random.Random(7433)
+    for ctas in range(1, 1 << 16):
+        for pieces in (0, ctas, (1 << 30) - 1, 1 << 30, rng.randrange(1 << 30)):
+            for edge in (0, ctas - 1, ctas, rng.randrange(ctas)):
+                assert _cut(pieces, edge, ctas) == pieces * edge // ctas
 
 
-def _touched(widths, w_sides, r_sides):
-    """Every (atom, leaf) the terms enumerate and load, with the term each came from. `widths`, `w_sides[k]` and
-    `r_sides[g][k]` are by storage level (outermost first); a unit is an outer digit tuple and an inner run, the inner
-    list a word a run (its number above its 16-bit kind mask, `Step::make_lists`). A unit is split innermost first,
-    `D - 1` splits: the outermost level's digit is the quotient left. Its live leaves (`Step::resolve`): the write
-    term's the list's mask; a read term's that mask under the OR of each term's own 16 bits on the run, over the terms
-    whose outer digits all live -- so a dead atom of the union's product loads nothing."""
-    D = len(widths)
-    u_sides = [set().union(*(r[k] for r in r_sides)) for k in range(D)]
-    out = []
-    for t in range(D + 1):
-        outer = [_masks(_kind(t, k), w_sides[k], u_sides[k], widths[k]) for k in range(D - 1)]
-        inner = _masks(_kind(t, D - 1), w_sides[D - 1], u_sides[D - 1], widths[D - 1])
-        runs = sorted({d // 16 for d in inner})
-        words = [r << 16 | sum(1 << (d % 16) for d in inner if d // 16 == r) for r in runs]
-        lists = [*outer, words]
-        units = 1
-        for lst in lists:
-            units *= len(lst)
-        for u in range(units):
-            q, idx = u, [0] * D
-            for k in range(D - 1, 0, -1):
-                q, idx[k] = _split(q, len(lists[k]))
-            assert q < len(lists[0]), "a unit under its term's units leaves its outermost digit as the quotient"
-            idx[0] = q
-            digits = [lists[k][idx[k]] for k in range(D - 1)]
-            word = lists[D - 1][idx[D - 1]]
-            run, live = word >> 16, word & 0xFFFF
-            if t > 0:
-                heads = 0
-                for r in r_sides:
-                    if all(digits[k] in r[k] for k in range(D - 1)):
-                        heads |= sum(1 << x for x in range(16) if run * 16 + x in r[D - 1])
-                live &= heads
-            for leaf in range(16):
-                if live >> leaf & 1:
-                    out.append((t, (*digits, run * 16 + leaf)))
-    return out
+def _records(counts, piece, left, right, ctas):
+    """One 16-byte record per set followed by the visit's total. Empty spans have no live payload."""
+    mask = (1 << 32) - 1
+    start = 0
+    for levels in counts:
+        leaves = math.prod(levels)
+        pieces = (leaves + piece - 1) // piece
+        lo, hi = (_cut(pieces, edge, ctas) for edge in (left, right))
+        last = (leaves - 1) % piece if hi == pieces else piece - 1
+        packed = sum(((n - 1) & 255) << (8 * k) for k, n in enumerate(levels))
+        yield start & mask, start >> 32, (lo * piece + last) & mask, packed
+        start += hi - lo
+    yield start & mask, start >> 32, 0, 0
+
+
+def _start(record):
+    return record[0] + (record[1] << 32)
+
+
+@pytest.mark.parametrize("piece", [4, 8])
+def test_dense_and_empty_sets_are_distinct_at_full_width(piece):
+    full = [256] * 4
+    rows = list(_records([full] * 17, piece, 0, 1, 1))
+    for i, row in enumerate(rows):
+        assert _start(row) == i * (1 << 32) // piece
+        if i < 17:
+            assert row[2:] == (piece - 1, 0xFFFFFFFF)
+    empty, dense, end = _records([[0, 256, 256, 256], full], piece, 0, 1, 1)
+    assert _start(empty) == _start(dense) == 0
+    assert _start(end) == (1 << 32) // piece
+
+
+def _owned(rows, piece, left, right, ctas):
+    counts = [[len(level) for level in row] for row in rows]
+    records = list(_records(counts, piece, left, right, ctas))
+    for s, row in enumerate(rows):
+        record = records[s]
+        take = _start(records[s + 1]) - _start(record)
+        if not take:
+            continue
+        radices = [1 + ((record[3] >> (k * 8)) & 255) for k in range(len(row))]
+        assert radices == counts[s]
+        if any(all(set(a) <= set(b) for a, b in zip(row, other, strict=True)) for other in rows[:s]):
+            continue
+        first, tail = divmod(record[2], piece)
+        levels = list(zip(row, radices, strict=True))
+        for i in range(first * piece, (first + take - 1) * piece + tail + 1):
+            digits = []
+            for level, radix in reversed(levels):
+                i, rank = divmod(i, radix)
+                digits.append(level[rank])
+            assert i == 0
+            leaf = tuple(reversed(digits))
+            if not any(all(x in level for x, level in zip(leaf, other, strict=True)) for other in rows[:s]):
+                yield s, leaf
 
 
 @pytest.mark.parametrize("seed", range(24))
-def test_the_terms_cover_the_union_of_supports_exactly_once(seed):
+def test_across_visits_every_touched_leaf_has_one_owner(seed):
     rng = random.Random(seed)
-    D = rng.randint(1, 4)
-    #: the leaf space at most 2^16 leaves, so the host enumerates it whole
-    widths = [1 << rng.choice((4, 5, 6) if D <= 2 else (4, 5) if D == 3 else (4,)) for _ in range(D)]
-    read_terms = rng.choice((1, 2, 4))
-
-    def side():
-        densities = [rng.choice((0.0, 0.1, 0.5, 1.0)) for _ in widths]
-        return [{d for d in range(b) if rng.random() < p} for b, p in zip(widths, densities, strict=True)]
-
-    w_sides, r_sides = side(), [side() for _ in range(read_terms)]
-    got = _touched(widths, w_sides, r_sides)
-    leaves = [leaf for _, leaf in got]
-    assert len(leaves) == len(set(leaves)), "a leaf is enumerated once"
-    written = {leaf for leaf in itertools.product(*w_sides)}
-    read = set().union(*(set(itertools.product(*r)) for r in r_sides))
-    union = {leaf for leaf in itertools.product(*(set(range(b)) for b in widths))
-             if all(leaf[k] in (w_sides[k] | set().union(*(r[k] for r in r_sides))) for k in range(D))}
-    assert written | read <= set(leaves) <= union
-    assert set(leaves) == written | read, "a unit loads exactly the leaves its heads read or its write side writes"
-    assert {leaf for t, leaf in got if t == 0} == written, "the write term is the written leaves, and only it writes"
-
-
-def test_a_unit_split_by_its_inverse_is_exact_over_the_contract():
-    """`q (n - 1) < 2^32` holds at every split the step makes: the innermost's `q` under 2^28 with n <= 16 runs, an outer
-    split's under the product of the levels outside it with n <= 256 (docs/specs/kernels/decode.md)."""
-    for n in [1, 2, 3, 5, 7, 15, 16, 17, 100, 255, 256]:
-        bound = (1 << 28) if n <= 16 else (1 << 24)
-        for q in [0, 1, n - 1, n, n + 1, bound - 1, bound - 2, bound // 2 + 1, *random.Random(n).sample(range(bound), 200)]:
-            assert _split(q, n) == divmod(q, n), (q, n)
+    depth = rng.randint(1, 4)
+    terms = rng.choice((1, 2, 4, 8, 16))
+    widths = [rng.choice((16, 32, 64, 128, 256)) for _ in range(depth)]
+    rows = [[sorted(rng.sample(range(w), rng.randint(0, 6))) for w in widths] for _ in range(terms + 1)]
+    if terms >= 2:
+        rows[-1] = rows[0]
+    expected = {}
+    for s, row in enumerate(rows):
+        for leaf in itertools.product(*row):
+            expected.setdefault(leaf, s)
+    heads, ctas = rng.randint(1, 9), rng.choice((1, 3, 7, 37, 148))
+    for head in range(heads):
+        got = {}
+        for cta in range(head * ctas // heads, ((head + 1) * ctas - 1) // heads + 1):
+            left = max(0, cta * heads - head * ctas)
+            right = min(ctas, (cta + 1) * heads - head * ctas)
+            for owner, leaf in _owned(rows, 4 if seed % 2 else 8, left, right, ctas):
+                assert leaf not in got
+                got[leaf] = owner
+        assert got == expected
 
 
-def test_the_bound_holds_at_the_widest_contract():
-    """At D = 4 and every level 256 wide, each split's largest `q` times `n - 1` stays under 2^32 (the outermost level
-    takes no split: its digit is the quotient left)."""
-    widths = [256] * 4
-    runs = widths[-1] // 16
-    lengths = [*widths[:-1], runs]
-    q_max = 1
-    for n in lengths:
-        q_max *= n
-    for k in range(3, 0, -1):
-        n = lengths[k]
-        assert (q_max - 1) * (n - 1) < 1 << 32, k
-        q_max //= n
+@pytest.mark.parametrize("piece", [4, 8])
+def test_warp_deal_keeps_skipped_positions_and_crosses_the_low_word(piece):
+    """Compare Walk::deal's first and last ranks with the unbounded positions in a visit."""
+    mask = (1 << 32) - 1
+    levels = [[13], [256] * 4, [0], [29], *([[256] * 4] * 13)]
+    records = list(_records(levels, piece, 0, 1, 1))
+    assert _start(records[-1]) > mask
+    for warp in range(16):
+        end = 0
+        for s, (record, following) in enumerate(itertools.pairwise(records)):
+            start, stop = _start(record), _start(following)
+            length = (following[0] - record[0]) & mask
+            assert length == stop - start
+            skip = (warp - record[0]) & 15
+            if s in (1, 5, 12):
+                continue
+            positions = range(start + (warp - start) % 16, stop, 16)
+            n = (length + 15 - skip) // 16
+            assert n == len(positions)
+            bias = ((record[2] & -piece) + (skip - end * 16) * piece) & mask
+            for i in (0, n - 1) if n else ():
+                at = (bias + (end + i) * 16 * piece) & mask
+                assert at == (record[2] // piece + positions[i] - start) * piece
+                assert at <= record[2] + (length - 1) * piece
+            end += n
+        assert end < 1 << 31
 
 
-def _divisor(d: int) -> tuple[int, int, int]:
-    """`decode::divisor_of`: Granlund and Montgomery's round-up multiplier for a 31-bit numerator, `(m, s, one)`."""
-    if d <= 1:
-        return 0, 0, 1
-    ell = (d - 1).bit_length()
-    return ((1 << (31 + ell)) + d - 1) // d, ell - 1, 0
+def test_live_radix_reciprocal_is_exact_at_digit_boundaries():
+    """The full rank needs a correction. The remaining ranks fit in 24 bits."""
+    for n in range(1, 257):
+        inverse = ((1 << 32) - 1) // n
+        for bits in (24, 32):
+            last = (1 << bits) - 1
+            multiple = last // n * n
+            for index in (0, n - 1, n, n + 1, multiple - 1, multiple, last):
+                if bits == 24:
+                    q = (index + 1) * inverse >> 32
+                else:
+                    low = index * inverse >> 32
+                    q = low + (index - low * n >= n)
+                assert (q, index - q * n) == divmod(index, n)
 
 
-def _divide(n: int, div: tuple[int, int, int]) -> int:
-    """`decode::detail::divide`: `(umulhi(n, m) >> s) + n x one`, in 32 bits."""
-    m, s, one = div
-    assert m < 1 << 32
-    return (((n * m) >> 32) >> s) + n * one
-
-
-def test_a_ticket_split_by_the_hosts_divisor_is_exact_below_2_31():
-    """The visit's write head, sequence and head are split from its ticket by the host's divisors
-    (docs/specs/kernels/decode.md): exact for every numerator under 2^31, every divisor the queue allows."""
-    rng = random.Random(7)
-    top = (1 << 31) - 1
-    for d in [1, 2, 3, 5, 7, 16, 63, 64, 65, 255, 1000, 4095, 65537, (1 << 29) - 1, *rng.sample(range(2, 1 << 29), 40)]:
-        div = _divisor(d)
-        for n in [0, 1, d - 1, d, d + 1, top, top - 1, top - d, *rng.sample(range(top), 60)]:
-            assert _divide(n, div) == n // d, (n, d)
-
-
-def _takes(positions: int, warps: int) -> tuple[int, int]:
-    """`Step::make_terms`' take block: 4 positions where the head's warps take 8 blocks each or more, 2 where 8 of 2,
-    else 1; the takes below `blocks` claim a block each, the rest one position each (the head's last two a warp)."""
-    shift = 2 if positions >= 32 * warps else 1 if positions >= 16 * warps else 0
-    blocks = (positions - 2 * warps) >> shift if positions > 2 * warps else 0
-    return 1 << shift, blocks
-
-
-def _walked(positions: int, warps: int, order: list[int]) -> list[int]:
-    """`Step::walk`'s positions, the warps' takes interleaved in `order` (a take's warp): a take's number from the head's
-    word, its block opened, the next taken only while the block ends before the head's positions."""
-    block, blocks = _takes(positions, warps)
-    word, seen = 0, []
-    taken = dict.fromkeys(range(warps))
-    done = set()
-    for w in order:
-        if w in done:
+@pytest.mark.parametrize("channels", [32, 64])
+def test_round_trip_of_the_walk_slots(channels):
+    """A warp reuses four slots, with two newer copy groups outstanding at each read."""
+    group = channels // 8
+    ring = {}
+    for issue in range(15):
+        if issue < 13:
+            slot = issue % 4 * 1024
+            for lane in range(32):
+                owner, part = divmod(lane, group)
+                for offset, width, plane in ((0, 16, "hi"), (512, 8, "lo"), (768, 8, "tail")):
+                    for byte in range(width):
+                        address = slot + offset + lane * width + byte
+                        assert address not in ring
+                        ring[address] = (issue, owner, part, plane, byte)
+        if issue < 2:
             continue
-        if taken[w] is None:
-            taken[w], word = word, word + 1
-        t = taken[w]
-        pos = t * block if t < blocks else blocks * (block - 1) + t
-        left = block if t < blocks else 1
-        seen += [p for p in range(pos, pos + left) if p < positions]
-        #: a head of no more positions than its warps takes no second time: the first takes cover it
-        if pos + left < positions and positions > warps:
-            taken[w], word = word, word + 1
-        else:
-            done.add(w)
-    return seen
-
-
-@pytest.mark.parametrize("positions,warps", [(0, 32), (1, 16), (100, 32), (1024, 32), (1216, 32), (4096, 32), (512, 32),
-                                             (1216, 1024), (3, 16), (16, 16), (17, 16), (4096 * 4, 2048)])
-def test_the_takes_claim_every_position_exactly_once(positions, warps):
-    """Whatever order the warps take in, the takes' blocks and single positions cover the head's positions once each,
-    and no warp takes past a block that reaches the end (every take is read before the walk ends)."""
-    rng = random.Random(positions * 7 + warps)
-    order = [rng.randrange(warps) for _ in range(64 * (positions + warps))]
-    seen = _walked(positions, warps, order)
-    assert sorted(seen) == list(range(positions))
+        take = issue - 2
+        base = take % 4 * 1024
+        for leaf in range(256 // channels):
+            for channel in range(channels):
+                part, c = divmod(channel, 8)
+                lane = leaf * group + part
+                for b in (0, 1):
+                    assert ring.pop(base + 16 * lane + 2 * c + b) == (take, leaf, part, "hi", 2 * c + b)
+                assert ring.pop(base + 512 + 8 * lane + c) == (take, leaf, part, "lo", c)
+                assert ring.pop(base + 768 + 8 * lane + c) == (take, leaf, part, "tail", c)
+    assert not ring

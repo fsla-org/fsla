@@ -55,7 +55,7 @@ cuda_unit(
     name = "sass_gate_probe",
     srcs = ["//tests/integration/fixtures:sass_gate_probe.cu"],
     archs = _PROBE_ARCHS,
-    copts = _PROBE_COPTS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
     deps = ["//csrc/fsla:headers"],
 )
 
@@ -106,6 +106,23 @@ cc_binary(
     name = "intra_storage_probe",
     deps = [
         ":intra_storage_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
+#: Host placement checks for the readout.
+cuda_unit(
+    name = "readout_storage_unit",
+    srcs = ["//tests/integration/fixtures:readout_storage_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "readout_storage_probe",
+    deps = [
+        ":readout_storage_unit",
         "@cuda_tools//:cuda_runtime_static",
     ],
 )
@@ -239,6 +256,7 @@ cc_binary(
     name = "stamp_passes_probe",
     srcs = ["//tests/integration/fixtures:stamp_passes_probe.cpp"],
     copts = ["-std=c++20"],
+    linkopts = ["-pthread"],
     deps = [
         "//bazel:cuda_headers",
         "//csrc/fsla:headers",

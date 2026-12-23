@@ -73,8 +73,10 @@ def test_a_floor_pointer_is_a_kernels_floor_next_to_it(monkeypatch, tmp_path):
 def test_the_obligations_are_the_macros_parameters_and_every_kernel_declares_each():
     wanted = coverage.obligations()
     assert wanted[:3] == ("oracle", "sanitizer", "phases") and "floor" in wanted
+    required = set(wanted)
+    allowed = required | set(coverage.optional_obligations())
     for name, (entry, at) in coverage.declarations().items():
-        assert set(entry) == set(wanted), (name, at)
+        assert required <= set(entry) <= allowed, (name, at)
 
 
 def test_every_sanitizer_test_a_kernel_declares_exists():

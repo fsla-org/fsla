@@ -1,10 +1,9 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE DECODE STEP'S BYTES AND ITS WORK QUEUE (docs/specs/kernels/decode.md), on a card: the step stores only the leaves
-the write side touches (every other leaf's bytes the entry's, exactly); a leaf has one depositing lane group whatever CTAs
-visit its head, so the plane is byte-identical under every forced CTA count; and the head's published positions are the
-touched set's, as the host enumerates it over the read union. Each on central decode cells (`measure.cells.decode.step`).
-The step against the oracle is decode's arms (`csrc/fsla/src/decode/tests/oracle_pair.py`)."""
+"""A decoded token's state bytes and per-head scratch (docs/specs/kernels/decode.md).
+Each written leaf has one depositor at every grid size. The other leaves keep their entry bytes.
+After the last CTA finishes, another token can use the same joint rows and arrival counts.
+"""
 from __future__ import annotations
 
 import pytest
@@ -12,7 +11,6 @@ import torch
 
 pytestmark = [
     pytest.mark.cuda,
-    pytest.mark.requires_kernel("decode"),
     pytest.mark.skipif(not torch.cuda.is_available(), reason="the decode step is a CUDA kernel"),
 ]
 
@@ -81,76 +79,148 @@ def test_a_leaf_not_written_keeps_its_bytes():
     live = [(w.reshape(-1, w.shape[-1]) != 0) for w in write]
     written = (live[0][:, :, None] & live[1][:, None, :]).reshape(live[0].shape[0], -1, 16)
     assert torch.equal(after[~written], entry[~written])
+    assert not torch.equal(after[written], entry[written]), "the nonzero deposit must change state"
 
 
 @pytest.mark.parametrize("name", CTA_COUNTS)
 def test_the_state_is_the_same_bytes_under_every_cta_count(name):
     """A leaf has one depositing lane group whatever CTAs visit its head, so the plane is byte-identical."""
+    import fsla
     from fsla.ops import decode as bodies
     from fsla.ops.state_format import bytes_equal
 
     planes = []
     for ctas in (None, 1, 3, 7, 200):
         routes, values, state = _step(name)
-        launch, _ = _launch(routes, values, state)
-        bodies.step(launch, ctas=ctas)
+        if ctas is None:
+            fsla.decode_step(routes, values, state)
+        else:
+            launch, _ = _launch(routes, values, state)
+            bodies.step(launch, ctas=ctas)
         planes.append(state._entry(routes, d_v=64).clone())
     for plane in planes[1:]:
         assert bytes_equal(plane, planes[0])
 
 
-def _positions(routes, state, d_v):
-    """The host's count of the head's positions: the terms over the storage levels (decode_kernel.md#terms), a whole term's
-    atoms one a position, a pieces term's `32 / (DV / 8)` atoms a position."""
-    fmt = state.format
-    groups = 32 // (fmt.DV // 8)
-    order = fmt.order
-    D = len(order)
-    read, write = routes.read_rows, routes.write_rows
-    read_terms = routes.read_terms
-    out = []
-    for bh in range(routes.batch * routes.write_heads):
-        b, hw = divmod(bh, routes.write_heads)
-        w = [set(torch.nonzero(write[l][b, 0, hw]).flatten().tolist()) for l in order]
-        #: the read union over the write head's G term planes (the ruled first form)
-        terms = slice(hw * read_terms, (hw + 1) * read_terms)
-        u = [set(torch.nonzero(read[l][b, 0, terms].amax(0)).flatten().tolist()) for l in order]
-        total = 0
-        for t in range(D + 1):
-            units, whole = 1, True
-            for k in range(D):
-                kind = "W" if t == 0 else "UW" if k < t - 1 else "UnW" if k == t - 1 else "U"
-                keep = {"W": w[k], "UW": u[k] & w[k], "UnW": u[k] - w[k], "U": u[k]}[kind]
-                if k < D - 1:
-                    units *= len(keep)
-                else:
-                    runs = {d // 16 for d in keep}
-                    units *= len(runs)
-                    whole = all(all(16 * r + x in keep for x in range(16)) for r in runs)
-            total += units if whole else -(-units // groups)
-        out.append(total)
-    return out
-
-
-@pytest.mark.parametrize("name", STEPS)
-def test_the_heads_positions_are_the_touched_sets(name):
-    from fsla.ops import decode as bodies
+@pytest.mark.parametrize("name", STEPS + GROUPED)
+def test_joint_rows_and_arrivals_are_reusable_after_each_step(name):
+    import fsla
 
     routes, values, state = _step(name)
-    launch, held = _launch(routes, values, state)
-    bodies.step(launch)
-    bh_w = routes.batch * routes.write_heads
-    assert held.queue[2 * bh_w:3 * bh_w].tolist() == _positions(routes, state, 64)
-    assert held.queue[:2 * bh_w].tolist() == [0] * (2 * bh_w), "the head's claims and visits are reset"
-    assert held.queue[3 * bh_w:].tolist() == [0, 0], "the cursor and the exit count are reset"
+    _, held = _launch(routes, values, state)
+    for _ in range(2):
+        y, advanced = fsla.decode_step(routes, values, state)
+        assert advanced is state
+        assert y.shape == values.shape and y.dtype == values.dtype
+        assert torch.isfinite(y).all()
+        assert _launch(routes, values, state)[1] is held
+        assert not torch.count_nonzero(held.arrivals)
+        assert not torch.count_nonzero(held.joint)
 
 
-@pytest.mark.parametrize("name", GROUPED)
-def test_a_grouped_heads_positions_are_the_unions_touched_set(name):
+@pytest.mark.parametrize("width", [24, 64])
+def test_repeated_visits_and_split_heads(width):
+    """Exercise slot reuse and both ways of finishing a head from the same entry bytes."""
+    from dataclasses import replace
+
     from fsla.ops import decode as bodies
+    from measure.cells import by_name
+    from measure.cells.decode import step
 
-    routes, values, state = _step(name)
+    cell = replace(by_name("decode-dense-16x16-carried-h2-s7203"), dv=width)
+    routes, values, state = step(cell)
     launch, held = _launch(routes, values, state)
-    bodies.step(launch)
-    bh_w = routes.batch * routes.write_heads
-    assert held.queue[2 * bh_w:3 * bh_w].tolist() == _positions(routes, state, 64)
+    plane = launch.operands.state_plane
+    entry = plane.clone()
+    # One CTA visits both whole heads. With three CTAs the middle CTA crosses the head boundary.
+    whole = bodies.step(launch, ctas=1)
+    expected = plane.clone()
+    for _ in range(2):
+        plane.copy_(entry)
+        split = bodies.step(launch, ctas=3)
+        assert torch.equal(plane, expected)
+        torch.testing.assert_close(split, whole)
+        assert not torch.count_nonzero(held.joint)
+        assert not torch.count_nonzero(held.arrivals)
+
+
+@pytest.mark.parametrize("width", [24, 64])
+def test_walk_with_one_piece_in_the_last_batch(width):
+    """A final batch of one piece must still retire both pending copies."""
+    from dataclasses import replace
+
+    from fsla.ops import decode as bodies
+    from measure.cells import by_name
+    from measure.cells.decode import step
+
+    cell = replace(by_name("decode-dense-16x16x16x16-q4-carried-h4-s7433"), dv=width)
+    routes, values, state = step(cell)
+    launch, _ = _launch(routes, values, state)
+    plane = launch.operands.state_plane
+    entry = plane.clone()
+    # 128 CTAs per head give each of the 16 warps exactly 32 leaves, a full batch.
+    bodies.step(launch, ctas=128 * cell.B * cell.H)
+    expected = plane.clone()
+    plane.copy_(entry)
+    # With 114 CTAs per head, each gets 143 or 144 four-leaf pieces, or 71 or 72 eight-leaf
+    # pieces. Some warps now have one extra piece and the rest still have a full batch.
+    bodies.step(launch, ctas=114 * cell.B * cell.H)
+    assert torch.equal(plane, expected)
+
+
+@pytest.mark.parametrize("projected", [False, True], ids=["step", "layer"])
+@torch.no_grad()
+def test_decode_graph_replays_a_chain(projected):
+    """Every replay consumes a new token and the state from the previous replay."""
+    import fsla
+    from fsla.ops.produce import produce_decode
+
+    torch.manual_seed(7433)
+    routing = fsla.Routing(topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+                           read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=45).cuda().eval()
+    tokens = torch.randn(6, 1, 1, 256, device="cuda", dtype=torch.bfloat16)
+    replay = layer.new_state(1, tokens.device)
+    eager = layer.new_state(1, tokens.device)
+    token = tokens[0].clone()
+
+    def produce(x):
+        return produce_decode(x, routing, layer._weights(x))
+
+    if projected:
+        def call():
+            y, continuation = layer(token, continuation=fsla.LayerContinuation(state=replay))
+            assert continuation.state is replay
+            return y
+    else:
+        routes, values = produce(token)
+
+        def call():
+            return fsla.decode_step(routes, values, replay)[0]
+
+    # Warm the scratch, weight copies and descriptors before capture, then restore the empty plane.
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            call()
+        replay._plane.zero_()
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph, stream=stream):
+        actual = call()
+
+    for x in tokens:
+        given, v = produce(x)
+        # An ordinary stream-ordered call also checks the layer's producer-to-step dependency.
+        expected, _ = fsla.decode_step(given, v, eager)
+        if projected:
+            expected = layer._project(expected.flatten(2), x.dtype)
+            token.copy_(x)
+        else:
+            for target, source in zip(routes.tensors(), given.tensors(), strict=True):
+                target.copy_(source)
+            values.copy_(v)
+        graph.replay()
+        assert torch.equal(actual, expected)
+        assert torch.equal(replay._plane, eager._plane)

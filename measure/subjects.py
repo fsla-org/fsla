@@ -266,6 +266,26 @@ def intra(fx) -> Launch:
     return Launch(call=launch, reset=reset)
 
 
+def readout(fx) -> Launch:
+    """The final normalization alone, with fixed joint rows and the output allocated outside the timer."""
+    from fsla.engine.prefill_call import PrefillContext, descriptor_of
+    from fsla.ops.carry import output_planes
+    from fsla.ops.readout import bind_readout
+    from measure.cells import realize
+
+    routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
+    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
+                                        stamp=stamp_level(fx)), serving="readout")
+    num, den = output_planes(routes, values)
+    generator = torch.Generator(device=values.device).manual_seed(fx["cell"].seed)
+    num.normal_(generator=generator)
+    den.uniform_(generator=generator)
+    y = torch.empty_like(values, memory_format=torch.contiguous_format)
+    launch = bind_readout(num, den, y, call)
+    launch()
+    return Launch(call=launch)
+
+
 # ------------------------------------------------------------------ layer cells
 
 def layer_prefill(fx) -> Launch:
@@ -364,17 +384,18 @@ def decode_step(fx) -> Launch:
     here (`measure.cells.decode.step`): the cell's operands, its state, and the sequence's scratch, which its first step
     would otherwise allocate and zero inside the timed call and every later step of a sequence reuses.
     """
-    import fsla
+    from fsla.engine import decode_step as engine
     from measure.cells.decode import step
 
     routes, values, state = step(fx["cell"], device=fx.get("device", "cuda"))
-    plane = _decode_seed(routes, values, state)
+    engine.validate_context(routes, values, state, None)
+    descriptor, held, plane = engine.prepare(routes, values, state, stamp=stamp_level(fx))
+    launch = engine.build_launch(descriptor, routes, values, plane, held)
     entry = plane.clone()
 
     def run():
         with torch.no_grad():
-            y, _state = fsla.decode_step(routes, values, state)
-        return y
+            return engine.step(launch)
 
     return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
 
@@ -488,6 +509,7 @@ SUBJECTS = {
     "carry_plan": _subject("carry_plan", carry_plan, level="kernel", stamp="csrc_build_stamp"),
     #: the intra: every within-window pair added into zeroed planes
     "intra": _subject("intra", intra, level="kernel", stamp="csrc_build_stamp"),
+    "readout": _subject("readout", readout, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's one launch: the projection, the solves, the format, the masks and the values
     "produce": _subject("produce", produce, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's decode call on the cell's first token a sequence
@@ -501,14 +523,14 @@ SUBJECTS = {
                                        stamp="csrc_build_stamp"),
     "layer_op": _subject("layer_op", layer_op, level="op", stamp="csrc_build_stamp"),
     #: one single-token step on a decode cell through the engine over the dense plane, as the op runs it
-    "decode_step": _subject("decode_step", decode_step, level="op", stamp="fsla_decode_build_stamp"),
+    "decode_step": _subject("decode_step", decode_step, level="op", stamp="csrc_build_stamp", stamps_call=True),
     #: the layer's decoded token, the output projection outside it as it is outside attention's: the producer and the
     #: decode step, the layer level a comparison with attention's decode is made at
-    "layer_decode": _subject("layer_decode", layer_decode, level="layer", stamp="fsla_decode_build_stamp"),
+    "layer_decode": _subject("layer_decode", layer_decode, level="layer", stamp="csrc_build_stamp"),
     #: the layer's decoded token from the state its own prefill of the cell's tokens leaves: the entry a decode against a
     #: populated prefix is read from, beside `layer_decode`'s empty state
     "layer_decode_populated": _subject("layer_decode_populated", layer_decode_populated, level="layer",
-                                       stamp="fsla_decode_build_stamp"),
+                                       stamp="csrc_build_stamp"),
     #: the layer's prefill of the cell's tokens after the state its own prefill of the cell's context leaves
     "layer_prefill_continued": _subject("layer_prefill_continued", layer_prefill_continued, level="layer",
                                         stamp="csrc_build_stamp"),

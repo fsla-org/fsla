@@ -66,6 +66,8 @@ _LAUNCHLESS = {
     "fsla_call_facts": "names a kernel's call facts; no device work",
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
+    "fsla_decode_arms": "returns the compiled decode arm keys on the host, no device work",
+    "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
@@ -89,6 +91,7 @@ _LAUNCHLESS = {
     "work",
     "fsla_trace_hold": "a held call's first pass: rows bound, none launched (common/stamp_rows.cuh); no device work",
     "fsla_trace_play": "a held call's second pass: each launch on its rows (common/stamp_rows.cuh); no device work",
+    "fsla_trace_reset": "drains and discards a recording (common/stamp_rows.cuh), launches no kernel",
     "fsla_trace_done": "checks a held call's second pass made every launch (common/stamp_rows.cuh); no device work",
     "device_card": "admits the device's card (the closed-world checks, common/select.cu) and reads it; no device work",
 }

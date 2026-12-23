@@ -51,12 +51,18 @@ def timed(cell, params):
     before the subject's set-up launches, and the entry's `ready`, `prepare` and `collect` its rows and records (`_stamped`);
     a timing entry never sets it."""
     level = int(params.get("stamp_level", 0))
-    held = [_bind_scratch()] if level else []
     offered = arms(cell, stamp_level=level)
     if params["arm"] not in offered:
         raise LookupError(f"{cell.name}: this tree runs no arm {params['arm']} there; it runs {sorted(offered)}")
-    built = offered[params["arm"]]()
-    return _stamped(built, held) if level else built
+    build = offered[params["arm"]]
+    if not level:
+        return build()
+    ops = _bind_scratch()
+    try:
+        return _stamped(build())
+    except BaseException:
+        ops.fsla_trace_reset()
+        raise
 
 
 def _bind_scratch():
@@ -66,13 +72,13 @@ def _bind_scratch():
 
     from fsla.ops._ext import extension
 
-    extension()  # loading the extension registers `torch.ops.fsla`
+    ops = extension()
     rows = torch.zeros((SCRATCH_ROWS, 2), dtype=torch.int32, device="cuda")
-    torch.ops.fsla.fsla_trace_bind(rows)
-    return rows
+    ops.fsla_trace_bind(rows)
+    return ops
 
 
-def _stamped(built, held):
+def _stamped(built):
     """A stamped entry's hooks for an instrumented run of its reps (`fsla_devtools.timing.reps`): `ready(reps)` sizes a rep's
     rows from the launches its warm-up made and allocates every rep's before the profiler's region; `prepare(i)` binds rep
     `i`'s; `collect` writes each rep's record of each launch where `warpline run --stamps` reads it (`fsla_trace_write`)."""
@@ -91,12 +97,14 @@ def _stamped(built, held):
         torch.ops.fsla.fsla_trace_bind(rows[i])
 
     def write_records(_out: str) -> None:
-        for i, rep in enumerate(rows):
-            host = rep.cpu()
-            for j, _ in enumerate(launches()):
-                if not torch.ops.fsla.fsla_trace_write(host, j, f"rep{i:03d}.launch{j}", 0.0, 0.0):
-                    raise RuntimeError("a stamped rep wrote no record: its reps run under `warpline run --stamps`")
-        held.clear()
+        try:
+            for i, rep in enumerate(rows):
+                host = rep.cpu()
+                for j, _ in enumerate(launches()):
+                    if not torch.ops.fsla.fsla_trace_write(host, j, f"rep{i:03d}.launch{j}", 0.0, 0.0):
+                        raise RuntimeError("a stamped rep wrote no record: its reps run under `warpline run --stamps`")
+        finally:
+            torch.ops.fsla.fsla_trace_reset()
 
     return dataclasses.replace(built, ready=allocate, prepare=bind, collect=write_records)
 
@@ -114,7 +122,7 @@ def arms(data, stamp_level: int = 0) -> dict:
     for subject in SUBJECTS.values():
         if stamp_level and subject.level != "kernel" and not subject.stamps_call:
             continue
-        if subject.name in applicable(data) and _kernel_carried(subject.name, data):
+        if subject.name in applicable(data) and _kernel_carried(subject.name, data, stamp_level):
             out[subject.name] = partial(_build, subject.name, data, stamp_level)
     return out
 
@@ -187,16 +195,16 @@ def _refuse_a_partial_binary() -> None:
                                "hand-assembled build) measures a subset of the tree; rebuild it (`bazel run //:library`)")
 
 
-def _kernel_carried(subject: str, spec) -> bool:
+def _kernel_carried(subject: str, spec, stamp_level: int = 0) -> bool:
     """Whether this binary carries the kernel `subject` launches at the cell's shape (the cell's own facts are
     `measure.subjects.applicable`'s)."""
     from fsla.ops import decode
     from measure.subjects import SUBJECTS
 
-    if SUBJECTS[subject].stamp == "fsla_decode_build_stamp":
-        rows = decode.arms()
-        padded = [dv for dv, _d, _g in rows if dv >= spec.dv]
-        return bool(padded) and (min(padded), spec.routing.D, spec.group) in rows
+    if SUBJECTS[subject].kind == "decode" or SUBJECTS[subject].decodes:
+        rows = {tuple(row) for row in decode.arms()}
+        padded = [channels for channels, _depth, _stamp in rows if channels >= spec.dv]
+        return bool(padded) and (min(padded), spec.routing.D, stamp_level) in rows
     return True
 
 

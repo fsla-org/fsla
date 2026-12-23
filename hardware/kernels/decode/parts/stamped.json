@@ -1,0 +1,10 @@
+{
+  "name": "stamped",
+  "doc": "a call whose kernels stamp their coarse set (each launch's edges and its phases): an internal descriptor's stamp level, a measurement's",
+  "facts": {
+    "stamp": {
+      "value": 1,
+      "declared_by": "docs/specs/measurement/stamps.md: a kernel's sessions stamp it at coarse"
+    }
+  }
+}

@@ -78,19 +78,37 @@ def projection_dtype(x: torch.Tensor) -> torch.dtype:
     return torch.bfloat16 if x.is_cuda else torch.float32
 
 
-def produce_prefill(x: torch.Tensor, routing: Routing, weights: ProducerWeights,
-                    ) -> tuple[RouteFactors, torch.Tensor, Masks, torch.Tensor]:
+def _tile_tokens(data: torch.Tensor) -> int:
+    """The capacity of the bundle's allocated routing tiles, shared by all of the layer's prefill operands."""
+    return data.shape[2] * quant.TILE_TOKENS
+
+
+def produce_prefill(
+    x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, whole_tiles: bool = False,
+) -> tuple[RouteFactors, torch.Tensor, Masks, torch.Tensor]:
     """``x [B, T, hidden]`` -> ``(RouteFactors, v, Masks, density)``, the operands the prefill takes: the values RAW,
     ``v_proj``'s output as it is (bf16 ``[B, T, H_w, d_v]``; fp64 on the fp64 reference), the masks one a (head, level),
     token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[1 + G, D]`` of those masks
     (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
     zeros is its logical over its aligned width): the fused kernel's one launch on CUDA with no gradient
-    (:func:`launch`), the composition's otherwise."""
+    (:func:`launch`), the composition's otherwise. With ``whole_tiles`` the layer requests every plane through the
+    last routing tile, with zero rows after the input tokens."""
     layout = _admitted(x, routing, weights)
     if _fused(x, weights):
-        made = launch(x, routing, weights)
+        made = launch(x, routing, weights, whole_tiles=whole_tiles)
         return made.routes, made.values, made.masks, made.density
     routes, v, _read, _write, support = _composition(x, routing, layout, weights)
+    if whole_tiles:
+        # The reference already has zero digit lines. Extend the remaining planes and pack the resulting masks.
+        rest = _tile_tokens(routes.write[0].data) - x.shape[1]
+        if rest:
+            def extend(block):
+                source = None if block.source is None else F.pad(block.source, (0, 0, 0, 0, 0, rest))
+                return replace(block, scale=F.pad(block.scale, (0, rest)), source=source)
+
+            routes = replace(routes, read=tuple(map(extend, routes.read)), write=tuple(map(extend, routes.write)))
+            v = F.pad(v, (0, 0, 0, 0, 0, rest))
+            support = None
     masks = _masks(layout, routes, support, B=x.shape[0], H_w=routes.write_heads)
     return routes, v, masks, density_of_masks(routes, masks)
 
@@ -230,7 +248,7 @@ def producer_descriptor(  #: reserved: ``lo`` is the backward profile, the oracl
 
 def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle tier's until the backward reads it
     x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, decode: bool = False,
-    stamp: int = 0) -> Produced:
+    stamp: int = 0, whole_tiles: bool = False) -> Produced:
     """THE FUSED PRODUCER, one launch: ``x [B, T, hidden]`` and the weights in, every plane the call's bundle is a view of
     out, the lo plane and the gain with ``lo`` (the training forward's variant). A routing the kernel does not solve, or a
     shape outside its plan, is refused by name. The operands are handed as the kernel reads them: ``x`` and the weights in
@@ -238,16 +256,18 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     rows, scales and masks, a mask of no element where the level-side has none; the counts the density is made from, which
     the launch zeroes (docs/specs/kernels/producer/blackwell.md). A DECODE CALL (``decode``) is one token a sequence and
     makes the bundle and the values alone: its masks and its density are ``None``
-    (docs/specs/kernels/producer.md#decode-mode)."""
+    (docs/specs/kernels/producer.md#decode-mode). A prefill with ``whole_tiles`` uses the routing tiles' full
+    capacity for every output plane while the input map covers only the original sequence."""
+    if decode and whole_tiles:
+        raise ValueError("only prefill can request whole output tiles")
     made = producer_descriptor(x, routing, weights, lo=lo, decode=decode, stamp=stamp)
     layout = routing.layout()
     topology = layout.topology
-    B, T, _ = x.shape
+    B, input_tokens, _ = x.shape
     H_w, d_v = _geometry(x, weights)
     G, D = layout.read_terms, topology.D
     aligned, device = topology.padded_widths, x.device
     codes = [_code(a) for a in topology.write] + [_code(entry) for term in layout.terms for entry in term]
-    zeros, words = mask_rows(topology), -(-T // 32)
     tied = tuple(tuple(type(entry) is Tied for entry in term) for term in layout.terms)
 
     def sides(make):
@@ -256,7 +276,12 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
 
     def rows_of(dtype):
         return sides(lambda level, read: torch.empty(
-            quant.tile_shape(B, H_w * (G if read else 1), T, aligned[level]), dtype=dtype, device=device))
+            quant.tile_shape(B, H_w * (G if read else 1), input_tokens, aligned[level]), dtype=dtype, device=device))
+
+    digits = rows_of(quant.ROWS.dtype)
+    residues = rows_of(quant.ROWS.dtype) if lo else []
+    T = _tile_tokens(digits[0]) if whole_tiles else input_tokens
+    zeros, words = mask_rows(topology), -(-T // 32)
 
     def mask_of(level: int, read: bool) -> torch.Tensor:
         """The level's write mask, or its read terms' masks as one tensor; no element where none of them has one."""
@@ -269,7 +294,6 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
             shape = (B, H_w, words, aligned[level]) if zeros[G][level] else (0,)
         return torch.empty(shape, dtype=torch.int32, device=device)
 
-    digits = rows_of(quant.ROWS.dtype)
     scales = sides(lambda level, read: torch.empty((B, H_w * (G if read else 1), T), dtype=torch.float32, device=device))
     masks = sides(mask_of)
     values = torch.empty((B, T, H_w, d_v), dtype=torch.bfloat16, device=device)
@@ -277,7 +301,6 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     counted = 0 if decode else 1 + sum(code != _TIED for code in codes)
     density = torch.empty((0,) if decode else (1 + G, D), dtype=torch.uint8, device=device)
     counts = torch.empty(counted, dtype=torch.int64, device=device)
-    residues = rows_of(quant.ROWS.dtype) if lo else []
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
     bias = weights.route_bias
     extension().produce(
@@ -450,8 +473,8 @@ def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
 
 @cache
 def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ...],
-                       batch_heads: int, device: int) -> Descriptor:
-    return descriptor(kernel="decode", device=device, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
+                       batch_heads: int, device: int, stamp: int = 0) -> Descriptor:
+    return descriptor(kernel="decode", device=device, stamp=stamp, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
                       **level_facts("decode", topology, tuple(topology.widths)), **order_facts("decode", order))
 
 

@@ -75,6 +75,7 @@ struct Arguments {
   std::int8_t gain_slot[kSides];
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, tokens, hidden, channels, terms, levels;
+  int input_tokens;  //: The hidden map ends here. The output stride can extend to the tile boundary.
   int run_pairs, long_runs;  //: the pairs of every run, and the runs that take one more
   int routing_columns, stages, ring, blocks, pairs, head_group;
 };

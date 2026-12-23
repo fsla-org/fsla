@@ -72,6 +72,7 @@ DATA = {
         "//fsla:interface",
         "//fsla:layer",
         "//fsla:segmentation",
+        "//tests:descriptors.py",
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:tolerances.py",
@@ -168,6 +169,19 @@ cpu_test(
     name = "test_layer",
     data = DATA["test_layer"],
     timeout = "moderate",
+)
+
+dir_device_test(
+    name = "test_decode",
+    dir = "integration",
+    data = DATA["test_layer_segments"] + [
+        "//:pyproject.toml",
+        "//fsla/engine:core",
+        "//fsla/engine:decode_step",
+        "//fsla/engine:prefill_call",
+        "//fsla/ops:decode",
+    ],
+    timeout = "short",
 )
 
 dir_device_test(

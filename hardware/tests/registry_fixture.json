@@ -3,7 +3,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call_narrow_d32",
-   "depth2"
+   "depth2",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "decode_d32_l2",
@@ -13,7 +14,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth1"
+   "depth1",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_decode_d1"
@@ -22,7 +24,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth2"
+   "depth2",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_decode_d2"
@@ -31,7 +34,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth3"
+   "depth3",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_decode_d3"
@@ -40,7 +44,8 @@
   "compose": [
    "device/hopper_sm90a",
    "call",
-   "depth4"
+   "depth4",
+   "unstamped"
   ],
   "gpus": "H100",
   "name": "hopper_decode_d4"
@@ -49,7 +54,7 @@
   "doc": "a development build's subset of the decode `call` part: value widths up to the 32-wide arm. Composed beside one depth part (descriptors/dev/decode_d32_l2.json: depth 2). It promises less than the full contract (hardware/tests/test_hardware_registry.py holds every narrowed context inside a full one).",
   "facts": {
    "batch_heads": {
-    "declared_by": "docs/specs/interface/op.md: a decode step serves B times H_w write heads from 1 to 536870911, within what the step's work queue of 3 B H_w + 2 int32 counters indexes",
+    "declared_by": "docs/specs/interface/op.md bounds the number of write heads B times H_w from 1 to 536870911",
     "value": {
      "hi": 536870911,
      "lo": 1
@@ -57,10 +62,12 @@
    },
    "d_v": {
     "declared_by": "a narrowed contract for development builds: the value widths the 32-wide decode arm serves",
-    "value": {
-     "hi": 32,
-     "lo": 2
-    }
+    "value": [
+     8,
+     16,
+     24,
+     32
+    ]
    },
    "read_terms": {
     "declared_by": "the owner, 2026-11-27: the read_terms axis is compiled; widened by the owner, 2026-12-21, from G in {1, 2, 4, 8} to G in {1, 2, 4, 8, 16}",

@@ -6,7 +6,7 @@ applies-to:
 ---
 ## What
 
-A kernel's STAMP LEVEL is a fact of its call's descriptor (`stamp`, a call fact of the prefill's schema: 0 none, 1 coarse,
+A kernel's STAMP LEVEL is a fact of its call's descriptor (`stamp`, a call fact of the prefill and decode schemas: 0 none, 1 coarse,
 2 detail), which each kernel's matcher maps to an arm: the kernel takes the level as a template argument
 (a key field of its arm, `stamp`), so a stamped kernel and an unstamped one are arms of one source and no build
 switch exists. THE OP HANDS ITS ONE DESCRIPTOR TO EVERY KERNEL OF THE CALL, and each kernel states the levels it is
@@ -51,24 +51,28 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   cursor to its slot again), so the solve holds none of it in registers: the stamped LO kernel has no spill and no stack frame, as the
   shipped one; a job's window holds it in registers (a job's accumulators, under the solve's peak), where it stamps each stage's wait
   and release;
-- at the launch's host site, before it on its stream: `stamp_rows::bind(stream, "kernel_name", grid, threads, kStampCap)` takes the
-  launch's rows from the bound buffer (refused with no buffer, or a full one) and points the unit's row base at them (a copy into
-  the unit's constant, on the stream), and says whether the site launches now (`if constexpr (STAMP > 0) { if
-  (!stamp_rows::bind(...)) return; }`: an unstamped arm's launch never calls it);
-- <a id="bound-before-the-first-launch"></a>A CALL OF SEVERAL LAUNCHES BINDS EVERY LAUNCH'S ROWS BEFORE ITS FIRST LAUNCH, host copies
-  only, so no copy sits between two of its launches and its dependent launches overlap as an unstamped call's do. Its op runs its
-  launches' host halves in the call's passes (`for _ in fsla.ops._ext.call_passes(descriptor):`, the prefill's planning launch, carry and intra,
-  the carry's planning launch and carry): one for a call at the stamp level none; for a stamped call two, the first (`fsla_trace_hold`) taking
-  and binding every launch's rows and launching none, the second (`fsla_trace_play`) launching each on the rows the first took and
-  binding none, refused where it is not the first's call, and `fsla_trace_done` refusing a call whose second pass left a launch out
-  (`stamp_rows::reach`, `hold`, `play`, `done`). A unit's row base is one constant, so a unit launched twice in one call is refused;
-  a call made inside another's passes runs in them, and `fsla_trace_bind` ends a held call;
+- every computational arm calls `stamp_rows::launch_kernel<Stamp, kStampCap>(config, kernel, name, args)` in its own
+  compilation unit. A stamped arm takes rows and copies their base into the unit's constant on the launch stream. An
+  unstamped arm uses `launch_kernel<Stamp>` and takes no rows. Outside a held call both launch immediately;
+- <a id="bound-before-the-first-launch"></a>**Bind before the first launch.** Prepare operands once and call
+  `fsla.ops._ext.call_passes(descriptor, launch)`. An ordinary call runs once without trace operators. The outermost
+  traced call owns two passes on its host thread. Nested calls participate in the current pass. During
+  `fsla_trace_hold` only stamped arms bind rows and **no arm launches**. During `fsla_trace_play` every arm launches
+  once in order, with no row copies between launches. In prefill the planning launch and carry bind their rows
+  before all four launches. Intra and readout consume no positions in the stamped list. Replay checks
+  each stamped unit, kernel, grid size, warp count and capacity. A repeated stamped unit would overwrite its own base
+  and is refused. `fsla_trace_done` checks the count before returning the play result. An exception in either pass
+  calls `fsla_trace_reset` to discard the incomplete recording and restore live execution before propagating the error;
+- a recording owns its row tensor and the shared unit constants exclusively from bind to reset or rebind. Another
+  thread cannot bind concurrently. A stamped launch uses the binding's device and stream outside graph capture.
+  Rebinding during a held call is refused. Reset, rebind and thread exit drain queued work on that stream before
+  releasing the tensor and copy sources. Ordinary calls on other threads remain independent;
 - <a id="trace-operators"></a>THE TRACE OPERATORS (`fsla_trace_*`, `csrc/fsla/trace_api.cpp`) are a registration unit of their
   own, linked by the tree's own library alone: where no stamped arm is linked, none exists. A run binds `fsla_trace_bind(entries)` (a CUDA int32 `[entries, 2]` tensor, zeroed), lists the launches since with
   `fsla_trace_launches()` (one `kernel first blocks warps cap` line each, `first` in entries) and writes a launch's record with
   `fsla_trace_write(host_entries, launch, name, plain, recorded)`. The entries a call needs are the sum over its launches of
   `blocks * warps * (kHead + cap)` (`measure/provider.py`'s `_stamped`, a stamped entry's `ready`). A stamped entry's build binds scratch rows first (`measure/provider.py`'s `_bind_scratch`): a subject's build calls its launch once, and a stamped arm refuses a launch with no rows bound. <a id="across-launches"></a>A call of several launches (the prefill's
-  planning launch, carry and intra) is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
+  stamped planning launch and carry) is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
   first launch's begin, and each launch's time under the one before it -- what a launch's own record cannot say, its nanosecond axis
   starting at its earliest tie. A kernel's regions are named for the record by the `declare` hook of
   `stamp_rows::write_record` (warpline's `rec.name`, `barrier`, `operation`): a kernel that stamps its edges alone declares none.

@@ -52,8 +52,9 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
   so what is read from it issues only once `held` is. ptxas moves loads across an empty `asm volatile` and across a warp's
   barrier (`bar.warp.sync`), and issues every block's loads of a once-a-call phase at once: the carry's state load orders a
   block's facts after the largest of the block before's values, a block's loads in flight and no more.
-- A CLOCK READ is ordered only by a dependency: ptxas deletes a clock read whose value is unused, so `cycles_after(after)`
-  takes `after` as an input it does not use.
+- A CLOCK READ needs an instruction dependency. In `cycles_after(after)` a branch tests the full mark and each path reads
+  the counter. The compiled probe checks that complementary predicates guard the clock reads themselves. A bare input
+  constraint can lose the load entirely, and predicating the two moves directly can leave only their result selected.
 - `sqrt.approx.f32` is one special-function instruction; the IEEE `sqrtf` compiles to a range check and a slow-path
   subroutine whose calling convention spills a register-full body. `ex2.approx.ftz.f32` gives `2^x` within two ulps,
   `2^-inf = 0`. `rcp.approx.ftz.f32`, `rcp.approx.ftz.f64` and `rsqrt.approx.ftz.f64` are one special-function

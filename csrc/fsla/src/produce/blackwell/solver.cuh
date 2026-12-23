@@ -36,7 +36,8 @@ struct Solver {
       if constexpr (Residues != 0) {
         const unsigned index = (at.plane * count + kSlot) * args.tokens + at.token;
         ops::store_global_u32_if(ops::gather_wide(args.gains, index, sizeof(float)),
-                                 __float_as_uint(value), at.live && kSlot < count);
+                                 __float_as_uint(at.token < args.input_tokens ? value : 0.0f),
+                                 at.output && kSlot < count);
       }
     });
   }

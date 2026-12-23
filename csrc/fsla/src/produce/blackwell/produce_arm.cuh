@@ -13,6 +13,7 @@
 #include "common/atoms/registers.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
+#include "common/stamp_rows.cuh"
 #include "produce/blackwell/decode_arm.cuh"
 #include "produce/blackwell/issue.cuh"
 #include "produce/blackwell/launch.cuh"
@@ -113,6 +114,8 @@ __global__ __launch_bounds__(Decode != 0 ? DecodeForm::kThreads : kThreads, 1) v
   using Bt = arch::BuildTag<arch::Build{kCc}>;
   const int thread = static_cast<int>(threadIdx.x);
   if constexpr (Decode != 0) {
+    //: Decode can prepare its visit while this grid runs. It waits before reading the token.
+    ops::dependents_launch();
     DecodeCursor<Stamp> stamps;
     stamps.open(blockIdx, gridDim, blockDim, threadIdx);
     decode_cta<Bt, Stamp>(args, thread, blockIdx.x, stamps);
@@ -134,13 +137,8 @@ cudaError_t launch_arm(const typename ArgumentsOf<Decode>::Type& args, unsigned 
   config.blockDim = dim3(Shape::kThreads);
   config.dynamicSmemBytes = Shape::kBytes;
   config.stream = stream;
-  //: A stamped arm's rows are bound on its stream before it, and say whether its site launches it now.
-  if constexpr (Stamp > 0) {
-    if (!stamp_rows::bind(stream, "produce_kernel", config.gridDim, Shape::kThreads,
-                          DecodeStamps::kCap))
-      return cudaSuccess;
-  }
-  return cudaLaunchKernelEx(&config, kernel, args);
+  return stamp_rows::launch_kernel<Stamp, DecodeStamps::kCap>(config, kernel, "produce_kernel",
+                                                              args);
 }
 
 }  // namespace fsla::produce::blackwell

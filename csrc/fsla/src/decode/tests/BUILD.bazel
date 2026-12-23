@@ -97,6 +97,7 @@ cpu_test(
         "//fsla/engine:decode_step",
         "//fsla/ops:_ext",
         "//fsla/ops:decode",
+        "//fsla/ops:descriptor",
         "//fsla/ops:init",
         "//fsla/ops:produce",
         "//fsla/routing:core",
@@ -127,6 +128,7 @@ device_test(
     file = "test_decode_step_bytes",
     data = [
         "//:library",
+        "//:pyproject.toml",
         "//fsla/engine:core",
         "//fsla/engine:decode_step",
         "//fsla/ops:_ext",

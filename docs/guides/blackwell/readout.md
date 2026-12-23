@@ -1,0 +1,80 @@
+# Blackwell readout layout and scheduling
+
+The stage graph of the [Blackwell readout](../../specs/kernels/readout/blackwell.md): what a warp does in its steady state, what
+it waits on, what is in flight ahead of use and the registers that holds. The spec names the units used here: a plane, a row and
+a run. A PIECE is 8 consecutive channels of one row: 32 bytes of numerators in, 16 bytes of output. A TRIP is 32 pieces, one a
+lane. Every figure below is arithmetic on the design, not a measurement.
+
+## Launch decisions
+
+| Decision | Rule |
+| --- | --- |
+| Rows a run | The most whole groups of 16 whose numerators fit 8,192 bytes |
+| Runs a plane | The tokens over that, rounded up: the last run may be shorter |
+| CTAs | The card's SMs, or the runs where they are fewer |
+| CTA i's stretch | Runs `i R / C` to `(i + 1) R / C` of the call's R runs over C CTAs, using the quotient and remainder of R by C |
+
+Warp j takes the stretch's runs j, j + 4 and on. At 65,536 tokens, four write heads and 64 channels a CTA has 55 or 56 runs.
+
+## Shared memory
+
+| Tile | Holds | Written |
+| --- | --- | --- |
+| Barriers | One a slot | At entry; then armed by the run's issue and completed by its copies' bytes |
+| Slots | 24, six a warp: 8,192 bytes of numerators, then 1,024 of masses | By the run's two bulk copies |
+
+A slot's two edges are its own warp's. The warp waits on the slot's transaction barrier before its first load.
+After the last store, if the slot will be reused, each lane orders its shared reads with `ops::async_fence()`.
+The lanes then meet at `ops::warp_sync()` before the elected lane issues both copies into the slot.
+
+## The stage graph
+
+| Work | Waits on | In flight ahead of use |
+| --- | --- | --- |
+| A run's two bulk copies | All lanes fenced and synchronized after the last loads from this slot | Five runs, behind the one being worked on |
+| A trip's loads: two of 16 bytes a lane from the numerators, one word from the masses | The slot's barrier, once a run | One trip: a trip's loads are issued before the trip before it is worked on |
+| The inverse: eps added, the reciprocal's approximation, two fused multiply-adds | The mass's load | Nothing: the numerators' multiplies follow it |
+| Eight multiplies, four roundings to BF16 pairs | The inverse | Nothing |
+| One 16-byte store a lane into the output | The pairs | Never waited for |
+
+The loop alternates two register banks. It loads the second bank before using the first, then reloads the first
+before using the second. A pair starts only if the second load has at least one live lane, so the first load
+always has 32. A single trip left to load after the pairs uses the same guard as the second load.
+
+The first trip of a run is loaded behind the last trip of the run before it where that run has landed, so a run's end does not
+empty the chain.
+
+## Addresses
+
+- A lane's piece is a row and a channel group. From one trip to the next both step by constants of the call, `32 / g` rows and
+  `32 % g` groups for `g = d_v / 8`, with one carry, so the walk divides once a call.
+- The numerators and the masses are at offsets in the slot. The first token-major row is formed once a run. A lane adds its
+  row times the head count and forms its byte address with a wide product by the row width plus 16 a group.
+- A lane past the run's last piece loads inside its slot and stores nothing: the store is predicated in the instruction.
+
+## Bank conflicts
+
+Lanes 32 bytes apart that all load their first 16 bytes put eight lanes on each bank they touch, 8 wavefronts a load. So lanes
+whose index has bit 2 set load their second half first: a load's 32 lanes then cover every bank, 4 wavefronts, the least for 512
+bytes. Four selects a trip put the rounded pairs back in order. A trip's mass words are consecutive, one wavefront.
+
+## The stated line
+
+A trip's warp instructions, and what a run costs beside its trips. A run at 64 channels is eight trips.
+
+| Class | A trip |
+| --- | ---: |
+| Shared load | 3 |
+| Integer, address, compare and select | 18 |
+| Float | 12 |
+| Pack and conversion | 4 |
+| Global store | 1 |
+
+- A trip is 38, a run about 330 with its issue, its wait and its bases.
+- At the centre an SM has about 443 trips: about 18,000 warp instructions in the 29,800 cycles its bytes take at the card's
+  mixed HBM rate, 0.6 a cycle against a ceiling of 3.3.
+- The shared-memory port moves about 17 wavefronts a trip, landing and loading: a quarter of those cycles.
+- A warp has about 270 cycles a trip and needs about 38 to issue it. A trip's longest chain, load to store, is under 100.
+- Live registers: two trips' loads, 18; the inverse, products and pairs, 13; the walk and the bases, about 20. Under 64.
+
+So HBM binds, and what is left to the kernel is the launch, the first copies' latency and the last run's tail.

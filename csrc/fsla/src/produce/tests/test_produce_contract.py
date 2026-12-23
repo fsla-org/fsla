@@ -166,7 +166,8 @@ def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms,
         assert bool((first.amax(dim=(-1, -2)) == 255).all()) and bool((last.amax(dim=(-1, -2)) == 255).all())
 
 
-def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_call():
+@pytest.mark.parametrize("decode", [False, True])
+def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_call(decode):
     """A segmented prefill hands the producer a head block's rows of each weight (`FSLA._block_weights`). A write head's
     rows are a function of its own weights, so heads 1 and 2 of three write every plane bit for bit as the call of
     their slice does; the slice's biases start off a 16-byte boundary (five gains and 155 routing columns a head)."""
@@ -182,12 +183,13 @@ def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_cal
     with torch.no_grad():
         layer.route_bias.normal_(std=0.5)
         layer.gain_bias.normal_(std=0.5)
-        x = torch.randn(1, 300, 64, device="cuda").bfloat16()
+        x = torch.randn(1, 1 if decode else 300, 64, device="cuda").bfloat16()
         weights = layer._weights(x)
         block = dataclasses.replace(weights, route_W=weights.route_W[first:last], v_W=weights.v_W[first * 32 : last * 32],
                                     route_bias=weights.route_bias[first:last], gain_bias=weights.gain_bias[first:last])
         assert block.gain_bias.data_ptr() % 16 != 0 or block.route_bias.data_ptr() % 16 != 0
-        whole, part = launch(x, routing, weights), launch(x, routing, block)
+        whole = launch(x, routing, weights, decode=decode)
+        part = launch(x, routing, block, decode=decode)
     terms = len(routing.read)
     assert torch.equal(whole.values[:, :, first:last], part.values)
     for level in range(2):
@@ -212,6 +214,75 @@ def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
         layer.route_bias.normal_(std=0.5)
         layer.gain_bias.normal_(std=0.5)
     return layer, routing
+
+
+@pytest.mark.parametrize("tokens", [1, 31, 32, 40, 64, 65, 129, 200])
+def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
+    """The layer's output length may cross a mask word or a tile. Biases and gains cannot revive a tail.
+    The standalone call remains at the input length and both calls agree on every real token."""
+    from fsla.ops.produce import launch
+    from fsla.routing.masks import density_of_masks
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = _decode_layer((13, 35), (entmax(1.5), softmax()),
+                                   ((tied(), entmax(2.0)), (softmax(), entmax(1.5))),
+                                   hidden=72, heads=2, d_v=13, seed=53)
+    physical = (tokens + 63) // 64 * 64
+    with torch.no_grad():
+        x = torch.randn(2, tokens, 72, device="cuda", dtype=torch.bfloat16)
+        weights = layer._weights(x)
+        direct = launch(x, routing, weights)
+        routes, values, masks, density = layer._produce(x, weights, whole_tiles=True)
+        training = launch(x, routing, weights, lo=True, whole_tiles=True)
+    assert direct.routes.tokens == tokens and routes.tokens == physical
+    assert values.shape == (2, physical, 2, 16)
+    assert torch.equal(values[:, :tokens], direct.values) and not values[:, tokens:].any()
+    assert torch.equal(values, training.values)
+    assert training.gain.shape[-1] == physical and not training.gain[..., tokens:].any()
+    for side, residues in zip(("read", "write"), training.lo, strict=True):
+        for level, block in enumerate(routes.side(side)):
+            original = direct.routes.side(side)[level]
+            assert torch.equal(block.data, original.data)
+            assert torch.equal(block.scale[..., :tokens], original.scale)
+            assert not block.rows()[:, tokens:].any() and not block.scale[..., tokens:].any()
+            assert torch.equal(training.routes.side(side)[level].scale, block.scale)
+            if tokens % 64:
+                assert not residues[level][:, :, -1, :, tokens % 64:, :].any()
+    masks.check(routes)
+    for row in range(masks.read_terms + 1):
+        for level in range(routes.topology.D):
+            if masks.entry(row, level) is not None:
+                assert torch.equal(masks.live(routes, row, level)[:, :tokens],
+                                   direct.masks.live(direct.routes, row, level))
+                assert not masks.bits(row, level, physical)[:, tokens:].any()
+    assert torch.equal(density, density_of_masks(routes, masks))
+
+
+@pytest.mark.parametrize("decode", [False, True])
+def test_only_the_declared_routing_and_value_channels_are_live(decode):
+    """The two heads each end with three zero value channels. Both sides have a partial digit block and
+    a whole padded block. Prefill also has a partial token tile and mask word, decode a partial sequence group."""
+    from fsla.ops.produce import launch
+    from fsla.routing.masks import WORD_BITS
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = _decode_layer((13, 35), (entmax(1.5), softmax()), ((tied(), entmax(2.0)),),
+                                   hidden=72, heads=2, d_v=13, seed=73)
+    batch, tokens = (17, 1) if decode else (2, 65)
+    with torch.no_grad():
+        x = torch.randn(batch, tokens, 72, device="cuda", dtype=torch.bfloat16)
+        made = launch(x, routing, layer._weights(x), decode=decode)
+    assert made.values.shape == (batch, tokens, 2, 16)
+    assert not made.values[..., 13:].any()
+    for side in ("read", "write"):
+        for block, width in zip(made.routes.side(side), (13, 35), strict=True):
+            assert not block.rows()[..., width:].any()
+            if not decode:
+                assert not block.data[:, :, -1, :, 1:, :].any()
+    if not decode:
+        for words, width in ((made.masks.entry(1, 0), 13), (made.masks.entry(0, 1), 35)):
+            assert not words[..., width:].any()
+            assert not (words[..., -1, :] >> (tokens % WORD_BITS)).any()
 
 
 def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
@@ -267,10 +338,108 @@ def test_a_decode_call_of_many_sequences_writes_each_as_the_call_of_that_sequenc
     assert torch.equal(whole.routes.rows(0, "read").view(19, 1, 2, 16, width), tied_rows)
 
 
+@pytest.mark.parametrize(("width", "hidden"), [(8, 1600), (32, 1600), (32, 1608)])
+def test_decode_reuses_both_sum_slots_across_units(width, hidden):
+    """The 17 independent rows with gains and the values make 18 units. On the B200 the grouped call
+    assigns four or five units per CTA. Both slots are reused and the last tile ends with the narrower
+    value unit. A single sequence gives each unit a CTA of its own."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, softmax
+
+    layer, routing = _decode_layer((width,), (entmax(1.5),), tuple((softmax(),) for _ in range(16)),
+                                   hidden=hidden, heads=4, d_v=16, seed=83)
+    with torch.no_grad():
+        x = torch.randn(113, 1, hidden, device="cuda", dtype=torch.bfloat16)
+        weights = layer._weights(x)
+        grouped = launch(x, routing, weights, decode=True)
+        for index in (0, 15, 112):
+            selected = slice(index, index + 1)
+            alone = launch(x[selected], routing, weights, decode=True)
+            assert torch.equal(grouped.values[selected], alone.values)
+            for side in ("read", "write"):
+                assert torch.equal(grouped.routes.rows(0, side)[selected], alone.routes.rows(0, side))
+                assert torch.equal(grouped.routes.scales(side)[0][selected], alone.routes.scales(side)[0])
+
+
+@pytest.mark.parametrize(("width", "biased"), [(79, False), (87, True), (96, True), (193, True)])
+def test_decode_biases_follow_each_pass_and_its_gain_octets(width, biased):
+    """Seventeen gains start in a mixed pass or on the next boundary. A different gain per term
+    and a peak on the last routing column distinguish both sides of the split from a repeated box."""
+    import fsla
+    from fsla.ops.produce import _composition, launch
+    from fsla.routing.types import softmax, tied
+    from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
+
+    routing = fsla.Routing(topology=(width,), write=fsla.RoutingTerm((softmax(),)),
+                           read=tuple(fsla.RoutingTerm((tied(),)) for _ in range(16)), bias=biased)
+    layer = fsla.FSLA(routing, hidden_size=1088, num_heads=2, d_v=8).cuda().eval()
+    with torch.no_grad():
+        layer.route_W.zero_()
+        if biased:
+            layer.route_bias.zero_()
+            layer.route_bias[:, -1] = 4
+        layer.gain_bias.copy_(torch.linspace(-3, 3, 34, device="cuda").view(2, 17))
+        x = torch.zeros(9, 1, 1088, device="cuda", dtype=torch.bfloat16)
+        weights = layer._weights(x)
+        wide = type(weights)(route_W=weights.route_W.double(),
+                             route_bias=weights.route_bias.double() if biased else None,
+                             gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
+        ref = _composition(x.double(), layer.routing, layer.routing.layout(), wide)[0]
+        made = launch(x, routing, weights, decode=True)
+    for side in ("read", "write"):
+        got, want = made.routes.side(side)[0], ref.side(side)[0]
+        torch.testing.assert_close(got.scale.double(), want.scale.double(), rtol=PRODUCE_SCALE_RTOL, atol=0)
+        assert int((got.rows().int() - want.rows().int()).abs().max()) <= PRODUCE_DIGIT_ATOL
+
+
+@pytest.mark.parametrize("stages", [5, 6, 7, 8])
+def test_decode_projects_each_stage_once_through_the_last_copy(stages):
+    """Each value channel selects the last element of a different stage. A wide routing row leaves four stages
+    per copy, so the last copy holds one to four stages. Nine sequences exercise both halves of the tensor step."""
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    hidden = 64 * stages
+    layer, routing = _decode_layer((256,), (entmax(1.5),), ((tied(),),), hidden=hidden, heads=1, d_v=8, seed=47)
+    with torch.no_grad():
+        x = torch.zeros(9, 1, hidden, device="cuda", dtype=torch.bfloat16)
+        expected = torch.arange(1, 73, device="cuda", dtype=x.dtype).view(9, 1, 1, 8)
+        expected[..., stages:] = 0
+        x[..., 63::64] = expected[:, :, 0, :stages]
+        layer.v_proj.weight.zero_()
+        layer.v_proj.weight[:, 63::64] = torch.eye(8, stages, device="cuda")
+        made = launch(x, routing, layer._weights(x), decode=True)
+    assert torch.equal(made.values, expected)
+
+
+@pytest.mark.parametrize(("hidden", "width"), [(1088, 225), (1096, 256)])
+def test_decode_selects_routing_columns_across_the_first_ring_and_later_passes(hidden, width):
+    """Each of three passes puts one input channel in a different logit. The first pass must reuse a slot
+    after the register grant, both for multi-stage copies and for a final partial stage."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax, tied
+
+    routing = fsla.Routing(topology=(width,), write=fsla.RoutingTerm((entmax(2.0),), gain=False),
+                           read=(fsla.RoutingTerm((tied(),), gain=False),))
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=8).cuda().eval()
+    with torch.no_grad():
+        x = torch.zeros(3, 1, hidden, device="cuda", dtype=torch.bfloat16)
+        expected = torch.zeros(3, 1, 1, width, device="cuda", dtype=torch.uint8)
+        layer.route_W.zero_()
+        for sequence, (column, channel) in enumerate(((0, 0), (96, 640), (width - 1, hidden - 1))):
+            x[sequence, 0, channel] = 4
+            layer.route_W[0, column, channel] = 1
+            expected[sequence, 0, 0, column] = 255
+        made = launch(x, routing, layer._weights(x), decode=True)
+    for side in ("write", "read"):
+        assert torch.equal(made.routes.rows(0, side), expected)
+
+
 def test_a_decode_call_of_two_ctas_laps_its_ring_and_writes_unit_max_rows():
     """One sequence and one write head of one 256-wide row and its values are two CTAs. The row with its tied term's
-    gain is 33 octets, three passes, and a hidden width of seven stages is two copies a pass where a copy holds five:
-    six copies through a ring of two, the last of each pass part full. Every row's largest digit is 255, the tied
+    gain is 33 octets, three passes, and a hidden width of seven stages takes two copies per pass, four stages then
+    three. The six copies lap the ring. Every row's largest digit is 255, the tied
     term's digits are the write's, and each scale is finite and positive."""
     from fsla.ops.produce import launch
     from fsla.routing.types import entmax, tied
@@ -365,6 +534,21 @@ def test_a_softmax_row_is_the_same_under_a_large_common_shift():
     routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=False),
                            read=(fsla.RoutingTerm((softmax(),), gain=False),), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.full((32,), 53900.0))
+
+
+@pytest.mark.parametrize(("alpha", "width", "shift"), [
+    (2.0, 192, 53900.0), (2.0, 256, 131072.0), (1.5, 256, 4194304.0),
+    (2.0, 13, 4194304.0), (1.5, 13, -4194304.0),
+])
+def test_a_sparse_solve_preserves_its_scale_under_a_large_common_shift(alpha, width, shift):
+    """A uniform row has scale 1 / width even when an absolute FP32 threshold would lose its low bits.
+    Exercise the held and tensor-memory rows in prefill and the same two sides in decode."""
+    import fsla
+    from fsla.routing.types import entmax
+
+    term = fsla.RoutingTerm((entmax(alpha),), gain=False)
+    routing = fsla.Routing(topology=(width,), write=term, read=(term,), bias=True)
+    assert not _held_to_the_composition(routing, route_bias=torch.full((2 * width,), shift))
 
 
 def test_a_gain_far_below_zero_keeps_its_small_value():

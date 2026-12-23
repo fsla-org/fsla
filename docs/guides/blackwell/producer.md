@@ -89,11 +89,13 @@ no tile after it and is solved after its last step.
 A thread's held words are eleven 16-word chunks, a row a run of whole chunks. Registers are not indexed at run time, so a
 row's chunk is reached through ordered comparisons into the compiled segment of that chunk. One row program serves a held
 row and a row in tensor memory: it takes its chunks from an accessor, the held chunk's segment or a 16-word load. A pass
-over a row's chunks makes its scalar opaque inside the segment: the arithmetic of every chunk is invariant in the chunk
-loop, and the compiler otherwise computes all of it ahead of the loop and keeps it.
+over a row's chunks makes the maximum and the threshold opaque inside the segment. Otherwise the compiler can
+compute every chunk's differences before the loop and keep them all live.
 
-A row's sweeps are serial, each needing the threshold of the one before; within
-a sweep a chunk's sixteen logits run on two to four chains.
+All solves work relative to the row maximum. Each sparse sweep starts from the previous sweep's threshold,
+beginning at −1. A logit's contribution is the positive part of `(logit - maximum) - threshold`. The distance
+from the maximum to the threshold is then simply `-threshold`, even when the absolute threshold would round to
+the maximum. Within a sweep a chunk's sixteen logits run on two to four chains.
 
 ### The supply warp's order
 
@@ -145,8 +147,8 @@ Each component's line is stated here before its code: who executes it, how often
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; one commit. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
-| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max; sweeps of six a logit (its part past the threshold, the sum, the sum of squares on four chains, the count), each closed by a vote of the warp on whether a row's count moved, a square root and a reciprocal: the exact threshold of the logits above the last one, two sweeps where the first set is the final one and one past the last sweep that changes a set; four a logit to quantize; three a packed word; two a digit column for the ballot and one a logit for the live count; w / 16 digit stores, four mask stores a 16 columns, a scale store and the row's count kept for its reduction: 573 at w = 16 |
-| Solver, a sparsemax row of w logits | The same | w / 2 for the max; sweeps of five a logit, each closed by the same vote and a reciprocal, ended as entmax 1.5's are; three a logit to quantize; the pack, the ballot, the count and the stores as entmax 1.5's: 801 at w = 16 |
+| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Each sweep centers each logit, takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization centers the logit again and squares its normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
+| Solver, a sparsemax row of w logits | The same | The same centering, sum, count, vote, reciprocal, packing and stores. The threshold uses the sum alone and the normalized excess gives the digit directly. |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and two 16-byte stores, a 16 channels |
 | Solver, the density | One lane a solver warp, a row that can make zeros | One integer reduction |
 
@@ -160,9 +162,32 @@ What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form
 `produce.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
 the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
 PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
-and then its gains'. It sizes the copies from the hidden width and the call's widest pass: where the hidden width is a
-multiple of 64 a copy is 4 past a multiple of 8 stages, the most that leave `kWideRing` copies in the operands tile; any other
-width takes a stage a copy, and the ring is as many copies as fit, eight at most.
+and then its gains'.
+
+### Dividing shared memory
+
+`DecodeStorage::divide` uses two different widths. Each sum slot holds the widest **unit** including gains,
+even when assembling that unit takes several passes. A copy needs only the widest **pass**, up to twelve
+octets. The ring starts on a swizzle period (1,024 bytes). The two slots occupy the high end of
+the tile so a stage address depends only on the ring index and the copy size. Between the ring and the
+slots each ring position has room for two plain FP32 boxes, the routing biases then the gain biases.
+An absent operand costs zero bytes. Each box starts on a 128-byte boundary. Its payload rounds to an
+octet plus four floats to cover the leading offset. The two boxes together reserve at most 640 bytes
+per position. The barrier counts only transferred bytes, excluding the gaps between boxes. At three octets the
+pair takes 3,168 bytes. At the maximum of 35 octets it takes 36,960 bytes.
+
+1. Reserve two sum slots and space for two copies. A compile-time check covers both at the largest widths.
+2. When the hidden width is a multiple of 64, start with four stages per copy. If the row needs more than
+   four stages and two twelve-stage copies fit, grow to twelve. Then admit a third copy if it fits.
+   Both lengths keep the bank turn described below.
+3. The plain view takes one stage per copy. Give it as many copies as fit up to the eight barrier pairs.
+
+The order follows full producer timings on B200 with the same input and a flushed L2. At hidden width 8,192
+and four 16-wide levels, moving from two to three twelve-stage copies reduced the median from 14.53 to
+12.93 µs. Two twenty-stage copies took 13.82 µs. For 256 × 256 the third four-stage copy reduced 25.82 to
+21.57 µs. Four copies fit only after reducing the length to three stages, which took 23.78 µs. For
+32 × 64 × 32, three, four and five four-stage copies took 10.24, 10.30 and 10.40 µs. These measurements
+compare the choices available to the allocator. Several shapes already used the selected depth.
 
 ### The copies
 
@@ -174,7 +199,8 @@ The maps are four-dimension views of the caller's tensors (`encode_map_4d`). The
 stages, a stage's stride 128 bytes, so one box brings several stages of each of its lines and lands them as 128-byte
 lines under the 128-byte swizzle, a row's stages on consecutive lines. The driver takes a view only where each stride
 is a multiple of the one before it, which a row of the hidden width is only when the width is a multiple of 64; the
-PLAIN view, the tensor as it is with a box one stage, serves every other width.
+PLAIN view, the tensor as it is with a box one stage, serves every other width. The launch passes just the selected
+view. The four routing maps and four value maps occupy one array indexed by the copy's map field.
 
 THE PROJECTOR'S LOAD AND THE BANKS ([bank conflicts](../bank-conflicts.md#the-bank-model)). A load is 16 bytes a lane,
 so it is served eight lanes at a time, and eight lanes are two rows' four pieces. A row's piece `c` of a line lies at
@@ -185,11 +211,27 @@ the same four places three stages in four: seven wavefronts a load. The plain vi
 
 A copy's rows are the group's sixteen sequences' hidden states, then the pass's columns.
 
-THE ENTRY. The supply warp makes the copies' barriers, arrives on the entry's named barrier and issues its tile's first
-unit's copies at once, before it takes its registers. Every other warp waits at that barrier for the supply's arrival and
-then moves its registers, so the first copies are in flight under the CTA's set-up. At the sweep's centre the first copy
-is issued half a microsecond after a CTA's first instruction and lands two microseconds after that; the later copies have
-landed when the projectors reach them.
+THE BIASES. Supply includes the bias boxes in the first copy's byte count and issues them on that same
+barrier. The ring position's release covers all reads of the boxes. A pass with routing bias takes one
+box at its first routing column, as wide as the widest routing row up to a pass. A pass containing gains
+takes one box from the head's first gain. If two passes share the gains each fetches that box and uses
+its own octets. Only the first copy of each pass does this work, including when the register grant splits
+the supply loop.
+
+Each bias map views the head slice as a flat array of floats. Its origin is rounded down to a 16-byte
+boundary. A copy starts at the 16-byte boundary containing the first
+requested float. The projector skips up to three leading floats, including any from the preceding head
+of a sliced weight tensor. A box may extend into the next row or head. Only the requested columns
+contribute to a solve and the map fills zeros past the slice. The boxes have no swizzle. The four lanes
+of a group read consecutive pairs, one word at a time because the first column can be odd. Other
+groups read the same words.
+
+THE ENTRY. The supply warp initializes the copy barriers and arrives at the named entry barrier. The other
+warps wait there. While the solver warps lower their register counts, supply issues the first pass's copies up
+to the ring capacity. Then warps 0–3 raise their register counts at one shared instruction. A longer first pass
+resumes at the next copy. Supply cannot wait for a slot release before the grant because the projectors need
+that grant to consume the slot. All named hand-offs use the PTX barrier forms that allow roles to arrive and
+wait at different instructions.
 
 ### The register tensor step
 
@@ -202,16 +244,22 @@ the instruction itself.
 
 ### The projector's order
 
-Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits for a copy on the copy's
-transaction barrier and walks its stages two at a time with two sets of operands, each loaded again after its steps. As
-compiled, a trip is its eight steps an octet and then both sets' loads, and a step's hidden states are four words gathered
-from two 16-byte loads by register moves, sixteen a stage. Neither sets a stage's time: with every step replaced by an add
-a stage takes as long, about 100 cycles a warp at the sweep's centre, so shared memory's reads bound the projection. Each
-of the three warps reads the group's hidden states again for every stage. A group of
-eight sequences or fewer loads only its first eight rows of hidden states. An octet's four steps a stage go to as many chains as give the warp four (`chains`),
-which is the warp's share of the twelve that fill the tensor pipe. After a copy's last stage the warp arrives on the
-copy's release. At the pass's end a lane adds each octet's chains and stores its two sequences' sums, 8 bytes each, into
-the octet's block of the unit's slot.
+Warp `w` of the three takes a pass's octets `w`, `w + 3` and so on, four at most. It waits on the copy's transaction
+barrier. On the first copy each lane reads the bias pair for columns `2t` and `2t + 1` of each of
+its biased octets. It holds the pairs across the pass. The warp loads stage zero of every copy.
+With at least three stages left, it loads the odd stage before stepping the even one,
+then loads the next even stage before stepping the odd one. The next trip starts with that even stage in registers.
+With two stages left the warp loads the odd one, steps the even one and keeps the odd operands for the last stage.
+With one left it already holds the last stage's operands. Both paths finish with the same four steps per octet.
+Each warp thus loads each stage's operands once, including for a copy of just one stage.
+
+Each warp with work reads the group's hidden states for every stage. A group of eight sequences or fewer loads only
+the first eight rows. An octet's four steps a stage go to as many chains as give the warp four (`chains`), its share
+of the twelve that fill the tensor pipe. After the last stage every reading lane fences
+its shared reads against the next asynchronous copy. The warp synchronizes before lane zero releases the slot.
+A warp with no octets participates in the wait and release without reading. At the pass's end a lane adds each
+octet's chains, adds the same bias pair to both sequences and stores the two sums per sequence, 8 bytes
+each, into the octet's block of the unit's slot. Values skip the bias addition.
 
 ### A slot
 
@@ -223,18 +271,19 @@ each next block's banks by four words, so a solver's lanes, an octet each, load 
 It is parked on the slot's named barrier until the unit's sums land (a polled barrier's sixteen warps took most of
 the SM's issues and its load port from the projectors), takes its sequence's octets, one a lane (a first-level row's
 gain octets into a second set of eight registers), and releases the slot before it solves. A warp whose sequence the
-call does not have releases the slot and takes nothing. Every bias is asked for before any is used. A row's totals (its
+call does not have releases the slot and takes nothing. The solver has no bias loads. A row's totals (its
 largest, its sums, its count) cross the lanes by halving distances from the unit's reach, which covers its lanes of
 logits and the lanes that hold the head's gains; a logit past the width is absent from every total and its digit is
-zero. A lane stores eight digits into the token's line. The lane that holds a gain's column stores that plane's scale
+zero. Each lane subtracts the maximum once and keeps the centered logits through the sweeps.
+A lane stores eight digits into the token's line. The lane that holds a gain's column stores that plane's scale
 with its gain, and the first lane the scale of a plane with no gain. The tile's other 63 lines are not written. What the
 warp branches on is voted across it.
 
 ### Registers
 
 A projector thread holds two stages of operands, a stage four 16-byte chunks of hidden states and two an octet, and at
-most six chains of four sums. A solver thread holds a row's eight logits, its eight values, eight gains and the biases
-of its octet, and is at its 72: one more held value spills.
+most six chains of four sums. It also holds two bias words per octet, at most eight. A solver thread holds a
+row's eight logits, its eight values and eight gains.
 
 ### The stamps
 

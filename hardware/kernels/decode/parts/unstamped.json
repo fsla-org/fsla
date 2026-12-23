@@ -1,0 +1,10 @@
+{
+  "name": "unstamped",
+  "doc": "a call whose kernels stamp nothing: every distributed descriptor's stamp level",
+  "facts": {
+    "stamp": {
+      "value": 0,
+      "declared_by": "docs/specs/measurement/stamps.md: a distributed descriptor's stamp level is none; a level above it is an internal descriptor's"
+    }
+  }
+}
