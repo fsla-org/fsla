@@ -63,8 +63,13 @@ class Graph:
         parents = {i: set() for i in order}
         for edge in self.edges:
             pair = edge.source, edge.destination
-            expected = _PDL if pair in early else _ORDINARY
-            assert (edge.dependency, edge.from_port, edge.to_port) == expected, (edge, expected)
+            ports = edge.dependency, edge.from_port, edge.to_port
+            # The native output GEMM can request PDL. Decode never calls dependents_launch(), so CUDA
+            # implicitly triggers this edge at grid exit. No earlier consumer or timer has this exception.
+            projection = (projected_out and names[-1:] == ("decode",) and edge.source == actual[-1]
+                          and self.nodes[edge.destination].kernel.startswith("nvjet_"))
+            expected = _PDL if pair in early or (projection and ports != _ORDINARY) else _ORDINARY
+            assert ports == expected, (edge, expected)
             early.discard(pair)
             parents[edge.destination].add(edge.source)
         assert not early, f"missing direct programmatic edges {sorted(early)}"

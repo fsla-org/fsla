@@ -75,3 +75,17 @@ def test_driver_reader_keeps_typed_edges_and_child_graphs(monkeypatch):
     monkeypatch.setattr(driver, "cuGraphGetEdges", lambda graph, n=0: (success, [1], [2], 1))
     with pytest.raises(RuntimeError, match="edge metadata unavailable"):
         inspect_graph(Retained())
+
+
+def test_only_the_full_output_gemm_can_request_an_implicit_grid_exit_trigger():
+    nodes = (kernel("produce_kernel"), kernel("decode_kernel"), kernel("nvjet_sm100_gemm"))
+    visits = ("produce", "decode")
+    for final in (Edge(1, 2), Edge(1, 2, 1, 1)):
+        Graph(nodes, (Edge(0, 1, 1, 1), final)).check(visits, timed=False, projected_out=True)
+    edges = (Edge(0, 1, 1, 1), Edge(1, 2, 1, 1))
+    with pytest.raises(AssertionError):
+        Graph(nodes, edges).check(visits, timed=False)
+    with pytest.raises(AssertionError):
+        Graph((*nodes[:2], kernel(STAMP)), edges).check(visits, timed=False, projected_out=True)
+    with pytest.raises(AssertionError):
+        Graph(nodes, (edges[0], Edge(1, 2, 1, 0))).check(visits, timed=False, projected_out=True)
