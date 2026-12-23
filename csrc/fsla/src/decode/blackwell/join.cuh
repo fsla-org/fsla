@@ -12,7 +12,8 @@ namespace fsla::decode::blackwell {
 template <int Channels>
 struct Join {
   //: Each lane publishes one vector and one word. Eight adjacent vector lanes cover 32 banks.
-  static constexpr unsigned kGroup = Channels / 8, kMass = Channels / 4, kRow = kLanes * sizeof(Sums);
+  static constexpr unsigned kGroup = Channels / 8, kMass = Channels / 4,
+                            kRow = kLanes * sizeof(Sums);
   static constexpr unsigned kJoint = (Channels + 4) * sizeof(float);
 
   __device__ __forceinline__ static void publish(ops::SmemAddr rows, unsigned thread, Sums sums) {
@@ -27,8 +28,7 @@ struct Join {
     });
     const unsigned lane = thread % kLanes;
     const ops::SmemAddr row = rows + (thread / kLanes) * kRow;
-    //: After the butterfly each group holds the same sums. Publish the low
-    //: four channels from the first group and the high four from the second.
+    //: The first two groups publish the low and high halves of identical sums.
     const auto part = [&](int k) { return lane < kGroup ? sums.value[k] : sums.value[k + 4]; };
     ops::store_shared_vec16(row + lane * 16u,
                             make_uint4(__float_as_uint(part(0)), __float_as_uint(part(1)),
@@ -37,8 +37,7 @@ struct Join {
     ops::rendezvous();
   }
 
-  //: Four independent chains of four warp rows. A lane owns four consecutive channels,
-  //: or the mass and its pad. Surplus lanes take a valid address.
+  //: Reduce four independent chains of four warp rows per four-channel column.
   __device__ __forceinline__ static float4 reduce(ops::SmemAddr column) {
     float sums[4][4]{};
     static_for<kWarps>([&](auto i) {
@@ -49,9 +48,7 @@ struct Join {
         sums[k % 4][c] += __uint_as_float(state_page::word(words, c));
       });
     });
-    const auto total = [&](int c) {
-      return (sums[0][c] + sums[1][c]) + (sums[2][c] + sums[3][c]);
-    };
+    const auto total = [&](int c) { return (sums[0][c] + sums[1][c]) + (sums[2][c] + sums[3][c]); };
     return make_float4(total(0), total(1), total(2), total(3));
   }
 
@@ -65,8 +62,7 @@ struct Join {
 
   __device__ __forceinline__ static void finish(const Arguments& args, Stretch visit,
                                                 ops::SmemAddr rows, unsigned lane) {
-    //: The assembler branches around even a predicated RED. Spread the lanes
-    //: past the mass over valid columns and have each add exactly zero.
+    //: Surplus lanes add zero to valid columns to keep the reduction converged.
     const bool live = lane <= kMass;
     const unsigned fragment = lane < kMass ? 2u * (lane % kGroup) + lane / kGroup : kMass;
     const unsigned column = (live ? fragment : lane % kMass) * 16u;
@@ -77,8 +73,8 @@ struct Join {
       void* joint = ops::gather_wide(args.joint, visit.head, kJoint);
       auto* p = static_cast<float*>(ops::gather_ptr(joint, column));
       int* count = args.arrivals + visit.head;
-      ops::red_global_add_v4_f32(p, live ? v.x : 0.0f, live ? v.y : 0.0f,
-                                 live ? v.z : 0.0f, live ? v.w : 0.0f);
+      ops::red_global_add_v4_f32(p, live ? v.x : 0.0f, live ? v.y : 0.0f, live ? v.z : 0.0f,
+                                 live ? v.w : 0.0f);
       //: The leader releases every contributing lane's reductions. Its acquire reaches
       //: all lanes before the last arrival reads the row. Earlier arrivals never wait.
       ops::warp_sync();
@@ -99,7 +95,8 @@ struct Join {
     const uint2 pairs = make_uint2(fsla::joint_quotients(v.x, v.y, inverse),
                                    fsla::joint_quotients(v.z, v.w, inverse));
     void* out = ops::gather_wide(args.out, visit.head, args.channels * 2u);
-    ops::store_global_u64_if(ops::gather_ptr(out, 8u * fragment), pairs, fragment * 4u < args.channels);
+    ops::store_global_u64_if(ops::gather_ptr(out, 8u * fragment), pairs,
+                             fragment * 4u < args.channels);
   }
 };
 

@@ -22,15 +22,16 @@ __device__ __forceinline__ long long cycles() {
 //: Both clock reads depend on the predicate, and exactly one executes for every value of the mark.
 __device__ __forceinline__ long long cycles_after(long long after) {
   long long c;
-  asm volatile("{ .reg .pred p;\n"
-               "  setp.ne.u64 p, %1, 0;\n"
-               "  @p bra nonzero;\n"
-               "  mov.u64 %0, %%clock64;\n"
-               "  bra done;\n"
-               "nonzero: mov.u64 %0, %%clock64;\n"
-               "done: }"
-               : "=l"(c)
-               : "l"(after));
+  asm volatile(
+      "{ .reg .pred p;\n"
+      "  setp.ne.u64 p, %1, 0;\n"
+      "  @p bra nonzero;\n"
+      "  mov.u64 %0, %%clock64;\n"
+      "  bra done;\n"
+      "nonzero: mov.u64 %0, %%clock64;\n"
+      "done: }"
+      : "=l"(c)
+      : "l"(after));
   return c;
 }
 

@@ -58,6 +58,7 @@ struct Lists {
   //: A mask word holds one bit per byte of the chunk above the count of earlier live digits.
   static constexpr int kMaskShift = kChunkBytes;
   static constexpr unsigned kBefore = (1u << kMaskShift) - 1u, kMask = ~kBefore;
+
   //: A level by one of its chunks: its first chunk in a set and the log2 of its chunks. The levels' first chunks rise.
   struct Level {
     unsigned first, shift;
@@ -103,24 +104,28 @@ struct Lists {
         const uint2 words = cuda::std::bit_cast<uint2>(job.copies);
         const auto copy = cuda::std::bit_cast<Job::Copies>(
             make_uint2(ops::taken_here(words.x), ops::taken_here(words.y)));
-        ops::stage_run_lanes<kChunkBytes>(row_base + copy.rows_at + row_lane * kChunkBytes,
-                                          ops::gather_wide(job.rows, head * copy.lines + row_lane, kLineBytes),
-                                          row_lane < copy.lanes);
+        ops::stage_run_lanes<kChunkBytes>(
+            row_base + copy.rows_at + row_lane * kChunkBytes,
+            ops::gather_wide(job.rows, head * copy.lines + row_lane, kLineBytes),
+            row_lane < copy.lanes);
         ops::stage_run_lanes<sizeof(float)>(
             row_base + copy.scales_at + row_lane * static_cast<unsigned>(sizeof(float4)),
-            ops::gather_wide(job.scales, head * copy.planes + row_lane, sizeof(float)), row_lane < job.scaled);
+            ops::gather_wide(job.scales, head * copy.planes + row_lane, sizeof(float)),
+            row_lane < job.scaled);
         at += kWarps;
       } while (ops::lane_any(at < args.job_count));
     }
+
     if (ops::lane_any((task.steps & kValues) != 0)) {
       const unsigned lane = ops::taken_here(thread % kLanes);
-      const void* row = ops::gather_wide(args.values, head,
-                                         args.channels * static_cast<unsigned>(sizeof(__nv_bfloat16)));
+      const void* row = ops::gather_wide(
+          args.values, head, args.channels * static_cast<unsigned>(sizeof(__nv_bfloat16)));
       ops::stage_run_lanes<sizeof(std::uint32_t)>(
           ops::taken_here(tables) + args.at.values + lane * sizeof(std::uint32_t),
           ops::gather_wide(row, lane, sizeof(std::uint32_t)), lane < args.channels / 2);
     }
     ops::stage_commit();
+
     if (ops::lane_any((task.steps & kWords) != 0)) {
       const ops::SmemAddr base = ops::taken_here(tables);
       const unsigned own = ops::taken_here(thread);
@@ -223,10 +228,12 @@ struct Lists {
       if constexpr (kAt < Depth - 1) outer *= counts[kAt];
       packed |= ((counts[kAt] - 1u) & 0xFFu) << (8 * kAt);
     });
+
     //: The outer product is at most 2^24. Only the last multiply can reach 2^32.
     const Count leaves = static_cast<Count>(outer) * counts[Depth - 1];
     constexpr unsigned kTail = (1u << kPieceBits) - 1u;
     const unsigned pieces = static_cast<unsigned>((leaves + kTail) >> kPieceBits);
+
     //: Split pieces into a whole part and remainder before multiplying by either edge.
     //: The inverse rounds down by at most one quotient unit. The remainder times an edge fits in 32 bits.
     const unsigned down = __umulhi(pieces, args.reciprocal);
@@ -242,6 +249,7 @@ struct Lists {
     const unsigned low = cut(stretch.from), high = cut(to);
     const Count length = high - low;
     const Count start = running(length, set, args.sets + 1u) - length;
+
     //: The next start delimits this set's share. For a nonempty share the first leaf's free low bits
     //: give the last piece's final live lane group. Only the last piece of a set can be partial.
     const unsigned last = high == pieces ? (static_cast<unsigned>(leaves) - 1u) & kTail : kTail;
@@ -261,12 +269,12 @@ struct Lists {
       const bool real = at < args.digits;
       const unsigned chunk = at >> kChunkBits;
       const Level level = level_of(args, chunk);
-      const unsigned digit = at - (level.first << kChunkBits), width = 1u << (level.shift + kChunkBits);
+      const unsigned digit = at - (level.first << kChunkBits),
+                     width = 1u << (level.shift + kChunkBits);
       const unsigned one = (1u << kMaskShift) << (at & (kChunkBytes - 1u));
       const unsigned below = one - (1u << kMaskShift);
       const ops::SmemAddr row = base + args.at.masks + chunk * args.mask_row;
-      const ops::SmemAddr lists =
-          base + args.at.lists + args.sets * (level.first << kChunkBits);
+      const ops::SmemAddr lists = base + args.at.lists + args.sets * (level.first << kChunkBits);
       unsigned pair = task.digits_pair;
 #pragma unroll 1
       do {
@@ -290,8 +298,8 @@ struct Lists {
   //: The visit's tables from its staged token, whole at the rendezvous this ends with. A step's addresses are formed by the
   //: warps that have it: what they share is taken anew in each, so nothing of a step is lifted out of its branch.
   __device__ __forceinline__ static void run(const Arguments& args, ops::SmemAddr tables,
-                                             const Task& task, unsigned thread, const Stretch& stretch,
-                                             Cursor& trace) {
+                                             const Task& task, unsigned thread,
+                                             const Stretch& stretch, Cursor& trace) {
     //: Only the step bits are needed before staging. Fetch the tile and pair indices under the copies.
     const Task& indices = args.tasks[ops::taken_here(thread / kLanes)];
     if (ops::lane_any((task.steps & kRows) != 0)) {

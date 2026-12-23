@@ -61,8 +61,8 @@ def test_decode_refuses_a_state_with_the_same_head_count_split_across_different_
 class _Entry:
     """The extension's decode entry as a recorder: its arguments kept, its output's value ``i`` in storage order ``i``."""
 
-    NAMES = ("out", "state", "joint", "arrivals", "read", "write", "read_scale", "write_scale", "v", "eps", "ctas", "descriptor",
-             "dependent")
+    NAMES = ("out", "state", "joint", "arrivals", "read", "write", "read_scale", "write_scale", "v", "eps", "ctas",
+             "descriptor", "dependent")
 
     def __init__(self):
         self.calls = []

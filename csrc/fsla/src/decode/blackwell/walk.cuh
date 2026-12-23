@@ -38,7 +38,8 @@ struct Walk {
     const uint4 rec = ops::load_shared_vec16(table + args.at.records + 16u * s);
     const unsigned next = ops::lane_broadcast(rec.x, static_cast<int>(min(lane + 1u, kLanes - 1u)));
     const unsigned length = next - rec.x;
-    const unsigned drops = ops::load_shared_u32_if(table + args.at.drops + 4u * lane, lane < args.sets);
+    const unsigned drops =
+        ops::load_shared_u32_if(table + args.at.drops + 4u * lane, lane < args.sets);
     const unsigned skip = (warp - rec.x) & (kWarps - 1);
     const bool keep = lane < args.sets && (~drops & ((1u << lane) - 1u)) == 0;
     const unsigned n = keep ? (length + kWarps - 1u - skip) / kWarps : 0;
@@ -49,7 +50,8 @@ struct Walk {
     float factor = 1.0f;
     static_for<Depth>([&](auto k) {
       constexpr unsigned kLevel = decltype(k)::value;
-      factor *= ops::load_shared_f32_if(table + args.at.scales + 16u * lane + 4u * kLevel, lane < args.sets);
+      factor *= ops::load_shared_f32_if(table + args.at.scales + 16u * lane + 4u * kLevel,
+                                        lane < args.sets);
     });
     return {end, bias, last, rec.w, factor * args.unit};
   }
@@ -76,8 +78,9 @@ struct Walk {
 
   //: A batch of 32 leaves. Each lane finds its piece's set in the warp's inclusive ends, then
   //: divides its leaf rank by the live counts, innermost first. Inactive lanes use a valid rank.
-  __device__ __forceinline__ static Leaf enumerate(const Arguments& args, ops::SmemAddr table, void* state,
-                                                   Deal mine, unsigned lane, unsigned begin, unsigned count) {
+  __device__ __forceinline__ static Leaf enumerate(const Arguments& args, ops::SmemAddr table,
+                                                   void* state, Deal mine, unsigned lane,
+                                                   unsigned begin, unsigned count) {
     const unsigned piece = lane >> kPieceBits;
     const unsigned rank = begin + min(piece, count - 1u);
     //: Each byte counts ends at or before that piece. A set contributes one
@@ -88,13 +91,15 @@ struct Walk {
     const unsigned suffix = kOnes << (8u * (end & 3u));
     const unsigned lo = ops::lane_sum(end < 4u ? suffix : 0u);
     unsigned hi = 0;
-    if constexpr (kGroup == 8)
-      hi = ops::lane_sum(end < 4u ? kOnes : end < 8u ? suffix : 0u);
+    if constexpr (kGroup == 8) hi = ops::lane_sum(end < 4u ? kOnes : end < 8u ? suffix : 0u);
     const int set = static_cast<int>(ops::prmt(lo, hi, rank - begin) & 255u);
+
     const unsigned counts = ops::lane_broadcast(mine.counts, set);
-    const unsigned at = ops::lane_broadcast(mine.bias, set) + rank * (kWarps * kPiece) + lane % kPiece;
+    const unsigned at =
+        ops::lane_broadcast(mine.bias, set) + rank * (kWarps * kPiece) + lane % kPiece;
     const unsigned last = ops::lane_broadcast(mine.last, set);
     const bool real = piece < count && at <= last;
+
     unsigned q = real ? at : 0u;
     unsigned ranks[Depth];
     Leaf leaf{};
@@ -126,8 +131,9 @@ struct Walk {
     static_for<Depth>([&](auto i) {
       constexpr int k = Depth - 1 - decltype(i)::value;
       const unsigned base = args.place.digit_base[k];
-      leaf.digit[k] = ops::load_shared_u8(table + args.at.lists + args.sets * base
-                                         + (static_cast<unsigned>(set) << args.bits[k]) + ranks[k]);
+      leaf.digit[k] =
+          ops::load_shared_u8(table + args.at.lists + args.sets * base
+                              + (static_cast<unsigned>(set) << args.bits[k]) + ranks[k]);
       sets &= ops::load_shared_u32(table + args.at.words + 4u * (base + leaf.digit[k]));
     });
     static_for<Depth>([&](auto i) {
@@ -155,8 +161,10 @@ struct Walk {
       float product = ops::lane_broadcast(factor, set);
       static_for<Depth>([&](auto i) {
         constexpr int k = decltype(i)::value;
-        const unsigned index = args.sets * args.place.digit_base[k] + (static_cast<unsigned>(set) << args.bits[k]);
-        product *= static_cast<float>(ops::load_shared_u8(table + args.at.rows + index + leaf.digit[k]));
+        const unsigned index =
+            args.sets * args.place.digit_base[k] + (static_cast<unsigned>(set) << args.bits[k]);
+        product *=
+            static_cast<float>(ops::load_shared_u8(table + args.at.rows + index + leaf.digit[k]));
       });
       if (bits & 1u) out.write = product;
       if (set != 0) out.read += product;
@@ -173,16 +181,24 @@ struct Walk {
     __device__ __forceinline__ void* select(std::uint64_t base) const {
       return reinterpret_cast<void*>(ops::lane_broadcast(base, from));
     }
-    __device__ __forceinline__ void* hi() const { return ops::gather_ptr(select(bases.hi), 2u * channel); }
+
+    __device__ __forceinline__ void* hi() const {
+      return ops::gather_ptr(select(bases.hi), 2u * channel);
+    }
+
     __device__ __forceinline__ void* tail() const { return select(bases.tail); }
-    __device__ __forceinline__ void* lo() const { return ops::gather_ptr(select(bases.lo), channel); }
+
+    __device__ __forceinline__ void* lo() const {
+      return ops::gather_ptr(select(bases.lo), channel);
+    }
   };
 
   __device__ __forceinline__ static int source(unsigned j, unsigned lane) {
     return static_cast<int>(j * kPiece + lane / kGroup);
   }
 
-  __device__ __forceinline__ static void issue(ops::SmemAddr slot, unsigned lane, unsigned j, Leaf leaf) {
+  __device__ __forceinline__ static void issue(ops::SmemAddr slot, unsigned lane, unsigned j,
+                                               Leaf leaf) {
     const int from = source(j, lane);
     const unsigned sets = ops::lane_broadcast(leaf.sets, from);
     const Record r{leaf.bases, from, lane % kGroup * 8u};
@@ -192,7 +208,8 @@ struct Walk {
       ops::stage_run_if<8>(slot + kHi + 8u * lane, r.lo(), (sets & 1u) != 0);
   }
 
-  __device__ __forceinline__ static void store(Record r, bool live, float mass, const float (&v)[8]) {
+  __device__ __forceinline__ static void store(Record r, bool live, float mass,
+                                               const float (&v)[8]) {
     float top = 0.0f;
     static_for<8>([&](auto i) { top = fmaxf(top, fabsf(v[decltype(i)::value])); });
     top = fmaxf(top, ops::lane_xor(top, 1));
@@ -207,13 +224,15 @@ struct Walk {
     });
     ops::store_global_u128_if(r.hi(), state_page::pack_hi8(m), live);
     ops::store_global_u64_if(r.lo(), state_page::pack_lo8(m), live);
-    ops::store_global_u64_if(r.tail(), make_uint2(__float_as_uint(mass), packed), live && r.channel == 0);
+    ops::store_global_u64_if(r.tail(), make_uint2(__float_as_uint(mass), packed),
+                             live && r.channel == 0);
   }
 
   //: The tail is read by its issuer alone and broadcast from registers. A read-only
   //: piece uses zero low bytes. The sums see the deposit before its one s24 rounding.
-  __device__ __forceinline__ static void consume(ops::SmemAddr slot, unsigned lane, unsigned j, Leaf leaf,
-                                                 Weights coeff, const unsigned (&values)[4], Sums& sums) {
+  __device__ __forceinline__ static void consume(ops::SmemAddr slot, unsigned lane, unsigned j,
+                                                 Leaf leaf, Weights coeff,
+                                                 const unsigned (&values)[4], Sums& sums) {
     const int from = source(j, lane);
     const unsigned sets = ops::lane_broadcast(leaf.sets, from);
     const bool write = (sets & 1u) != 0;
@@ -226,8 +245,10 @@ struct Walk {
     const uint4 hi = ops::load_shared_vec16(slot + 16u * lane);
     uint2 lo{};
     if (deposit) lo = ops::load_shared_u64(slot + kHi + 8u * lane);
-    const uint2 word = make_uint2(ops::lane_broadcast(own.x, 0, kGroup), ops::lane_broadcast(own.y, 0, kGroup));
-    const auto tail = state_page::tail_of(word, static_cast<int>(channel / state_page::kChannelGroup));
+    const uint2 word =
+        make_uint2(ops::lane_broadcast(own.x, 0, kGroup), ops::lane_broadcast(own.y, 0, kGroup));
+    const auto tail =
+        state_page::tail_of(word, static_cast<int>(channel / state_page::kChannelGroup));
     const float scale = state_page::pow2(tail.e);
     float v[8];
     static_for<4>([&](auto i) {
@@ -238,6 +259,7 @@ struct Walk {
       v[k] = pair.x;
       v[k + 1] = pair.y;
     });
+
     const float mass = tail.mass + w;
     if (deposit) {
       static_for<4>([&](auto i) {
@@ -255,8 +277,8 @@ struct Walk {
     if (deposit) store(Record{leaf.bases, from, channel}, write, mass, v);
   }
 
-  __device__ __forceinline__ static Sums run(const Arguments& args, ops::SmemAddr table, ops::SmemAddr rings,
-                                             unsigned thread, unsigned head) {
+  __device__ __forceinline__ static Sums run(const Arguments& args, ops::SmemAddr table,
+                                             ops::SmemAddr rings, unsigned thread, unsigned head) {
     Sums sums{};
     const unsigned lane = thread % kLanes, warp = thread / kLanes;
     //: The token is fixed over a visit. Hold the lane's eight channels across all pieces.
@@ -271,6 +293,7 @@ struct Walk {
     const unsigned total = ops::lane_broadcast(mine.end, kLanes - 1);
     const ops::SmemAddr ring = rings + warp * kRing;
     void* state = args.state + ((static_cast<std::uint64_t>(head) * Page::kAtom) << args.atom_bits);
+
     //: A full batch ends on a ring boundary. Each issue uses a slot distinct
     //: from the oldest pending piece.
     static_assert(kGroup % kSlots == 0 && kAhead < kSlots);
@@ -280,6 +303,7 @@ struct Walk {
     for (unsigned begin = 0; ops::lane_any(begin < total); begin += kGroup) {
       const unsigned count = min(total - begin, kGroup);
       const Leaf leaf = enumerate(args, table, state, mine, lane, begin, count);
+
       //: Keep the last kAhead pieces in flight across a batch boundary. Each
       //: leading commit lets the warp consume one of them at the usual wait
       //: depth. Commit even an empty group when the final batch is short.
@@ -294,14 +318,14 @@ struct Walk {
           consume(ring + last % kSlots * kSlot, lane, last, previous, held, values, sums);
         }
       }
+
       const Weights coeff = weights(args, table, leaf, mine.factor);
       const unsigned stop = (total - begin > kGroup) ? kGroup - kAhead : count;
       unsigned j = 0;
 #pragma unroll 2
       do {
         const unsigned next = j + kAhead;
-        if (ops::lane_any(next < count))
-          issue(ring + next % kSlots * kSlot, lane, next, leaf);
+        if (ops::lane_any(next < count)) issue(ring + next % kSlots * kSlot, lane, next, leaf);
         ops::stage_commit();
         consume(ring + j % kSlots * kSlot, lane, j, leaf, coeff, values, sums);
         ++j;

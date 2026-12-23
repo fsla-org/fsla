@@ -1,6 +1,5 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// The decode step's Warpline sites, shared by the kernel and its record writer.
 #pragma once
 
 #include <cstdint>

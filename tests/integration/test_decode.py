@@ -9,6 +9,7 @@ import fsla
 from fsla.engine.prefill_call import PrefillContext, descriptor_of
 from fsla.ops.carry import fold
 from fsla.ops.produce import produce_decode
+from fsla.ops.state_format import bytes_equal
 
 
 @pytest.mark.cuda
@@ -36,4 +37,4 @@ def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step():
         logical = y[..., :layer.d_v].flatten(2)
         expected = torch.nn.functional.linear(logical, layer.o_proj.weight.bfloat16())
         torch.testing.assert_close(actual, expected)
-        assert torch.equal(state._plane, serial._plane)
+        assert bytes_equal(state._plane, serial._plane)

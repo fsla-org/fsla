@@ -80,10 +80,12 @@ struct Tables {
 struct Job {
   const std::uint8_t* rows;
   const float* scales;
+
   struct alignas(8) Copies {
     std::uint16_t lines, rows_at, scales_at;
     std::uint8_t planes, lanes;
   };
+
   Copies copies;
   std::uint8_t scaled;
   std::uint8_t chunk_bits, set, first, storage;
@@ -94,7 +96,14 @@ inline constexpr int kTermJobs = (Layout::kMostTerms << (Layout::kMostBits - kCh
                      kMostJobs = Layout::kMaxLevels * (1 + kTermJobs);
 
 //: A set bit guarantees the warp has at least one iteration of that step.
-enum Step : std::uint8_t { kRows = 1, kValues = 2, kDrops = 4, kShares = 8, kDigits = 16, kWords = 32 };
+enum Step : std::uint8_t {
+  kRows = 1,
+  kValues = 2,
+  kDrops = 4,
+  kShares = 8,
+  kDigits = 16,
+  kWords = 32
+};
 
 struct Task {
   std::uint8_t steps, drops_at, drops_pair, digits_at, digits_pair;

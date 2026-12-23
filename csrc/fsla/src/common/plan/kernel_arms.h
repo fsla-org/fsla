@@ -188,8 +188,9 @@ struct ArmFamily<family::Decode> {
   static bool launch_reflects(const Facts& d) {
     const int group = kDecodeWidths[0];
     const int channels = static_cast<int>((Read::d_v(d).lo + group - 1) / group) * group;
-    return arm(d) == DecodeArm{channels, static_cast<int>(Read::levels(d).lo),
-                               static_cast<int>(Read::stamp(d).lo)};
+    return arm(d)
+           == DecodeArm{channels, static_cast<int>(Read::levels(d).lo),
+                        static_cast<int>(Read::stamp(d).lo)};
   }
 };
 

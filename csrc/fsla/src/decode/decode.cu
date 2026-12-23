@@ -43,7 +43,8 @@ void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, cons
 }
 
 //: Each warp's share of a token's rows: a level's write, then its read terms, as many of them a warp as its lanes have chunks for.
-unsigned jobs(blackwell::Arguments& args, const std::uint8_t* const (&rows)[2][plan::DecodeLayout::kMaxLevels],
+unsigned jobs(blackwell::Arguments& args,
+              const std::uint8_t* const (&rows)[2][plan::DecodeLayout::kMaxLevels],
               const float* const (&scales)[2][plan::DecodeLayout::kMaxLevels], const int* level,
               int depth, unsigned terms) {
   const auto byte = [](unsigned value) { return static_cast<std::uint8_t>(value); };
@@ -56,13 +57,18 @@ unsigned jobs(blackwell::Arguments& args, const std::uint8_t* const (&rows)[2][p
       const unsigned set = side ? 1 + run : 0;
       const std::size_t lines = static_cast<std::size_t>(run) << bits;
       args.jobs[count++] = {
-          rows[side][at] + lines * blackwell::kLineBytes, scales[side][at],
+          rows[side][at] + lines * blackwell::kLineBytes,
+          scales[side][at],
           {half(planes << bits),
            half(args.at.rows + (args.sets * first + (set << bits)) * blackwell::kChunkBytes),
            half(args.at.scales
-                + (set * plan::DecodeLayout::kMaxLevels + static_cast<unsigned>(level[at])) * sizeof(float)),
+                + (set * plan::DecodeLayout::kMaxLevels + static_cast<unsigned>(level[at]))
+                      * sizeof(float)),
            byte(planes), byte(sets << bits)},
-          byte(scaled), byte(bits), byte(set), byte(first),
+          byte(scaled),
+          byte(bits),
+          byte(set),
+          byte(first),
           byte(static_cast<unsigned>(at))};
     };
     add(0, 1, 0, 1, 1);
@@ -76,13 +82,17 @@ unsigned jobs(blackwell::Arguments& args, const std::uint8_t* const (&rows)[2][p
 //: The steps each warp has work in. A step over the pairs of sets that needs few warps deals its pairs to the ones left over.
 void tasks(blackwell::Arguments& args) {
   constexpr unsigned kWarps = blackwell::kWarps, kLanes = blackwell::kLanes;
-  const auto warps = [&](unsigned lanes) { return std::min((lanes + kLanes - 1) / kLanes, kWarps); };
+  const auto warps = [&](unsigned lanes) {
+    return std::min((lanes + kLanes - 1) / kLanes, kWarps);
+  };
   const unsigned digits = warps(args.digits), drops = warps(args.set_chunks);
   args.digits_step = kWarps / digits;
   args.drops_step = kWarps / drops;
   for (unsigned warp = 0; warp < kWarps; ++warp) {
     auto& task = args.tasks[warp];
-    const auto has = [&](blackwell::Step step) { task.steps = static_cast<std::uint8_t>(task.steps | step); };
+    const auto has = [&](blackwell::Step step) {
+      task.steps = static_cast<std::uint8_t>(task.steps | step);
+    };
     const unsigned back = kWarps - 1 - warp;
     if (warp < args.job_count) has(blackwell::kRows);
     if (back == 0) has(blackwell::kValues);
@@ -113,15 +123,17 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
                       && read_scale.size() == depth && write_scale.size() == depth,
                   "decode needs read and write digits and scales for each level");
   const auto dims = values.sizes();
-  STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[0] * dims[2] == call.heads,
-                  "decode values need [batch, 1, write heads, d_v] at the descriptor's write heads");
+  STD_TORCH_CHECK(
+      dims.size() == 4 && dims[0] > 0 && dims[0] * dims[2] == call.heads,
+      "decode values need [batch, 1, write heads, d_v] at the descriptor's write heads");
   const I64 batch = dims[0], heads = dims[2], planes = heads * call.read_terms;
   const state_page::Geometry page{static_cast<unsigned>(call.arm.channels)};
   const I64 atoms = I64{1} << (call.total_bits - plan::DecodeLayout::kAtomBits);
   operand(values, device, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode values");
   operand(out, device, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode output");
   operand(state, device, Dtype::Byte, {call.heads, atoms, page.atom()}, "decode state");
-  operand(joint, device, Dtype::Float, {call.heads, call.arm.channels + kRowPad}, "decode joint row");
+  operand(joint, device, Dtype::Float, {call.heads, call.arm.channels + kRowPad},
+          "decode joint row");
   operand(arrivals, device, Dtype::Int, {call.heads}, "decode arrivals");
 
   blackwell::Arguments args{};
@@ -167,7 +179,8 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
   const I64 most = call.ctas(std::numeric_limits<int>::max());
   STD_TORCH_CHECK(ctas >= 0, "decode takes no negative CTA count");
   args.ctas = static_cast<unsigned>(ctas ? std::min(ctas, most) : call.ctas(card_of(device).sms));
-  STD_TORCH_CHECK(args.ctas < kMostCtas, "decode takes at most ", kMostCtas - 1, " CTAs, got ", args.ctas);
+  STD_TORCH_CHECK(args.ctas < kMostCtas, "decode takes at most ", kMostCtas - 1, " CTAs, got ",
+                  args.ctas);
   args.quotient = args.heads / args.ctas;
   args.remainder = args.heads % args.ctas;
   args.reciprocal = static_cast<unsigned>(std::min(kAddressed / args.ctas, kAddressed - 1));
@@ -184,7 +197,8 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
   const auto stream = current_stream(device);
   arm_switch<DecodeArmSet>({call.arm.channels, call.arm.depth, call.arm.stamp}, [&](auto key) {
     using Row = decltype(key);
-    FSLA_CUDA_CHECK((blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(args, dependent, stream)));
+    FSLA_CUDA_CHECK((blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(
+        args, dependent, stream)));
   });
 }
 
