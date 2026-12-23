@@ -43,6 +43,8 @@ and the op decides how it runs, inside the call.
 | recurrence dials | `ConstantDecay`, `LearnedDecay`, `DecaySource`, `LeafMassDecay` | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
+| execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `Unsegmented`, `default_execution`,
+`InfeasibleStrategy` | STABLE |
 | segmentation | `SegmentPolicy(max_tokens, max_heads)`, `max_tokens(n)`, `max_memory(bytes)`, `segment_plan(length, policy, *,
 batch, heads)` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
@@ -84,6 +86,13 @@ _EXPORTS = {
     "entmax": "fsla.routing.types",
     "softmax": "fsla.routing.types",
     "tied": "fsla.routing.types",
+    "ExecutionContext": "fsla.segmentation",
+    "ExecutionStrategy": "fsla.segmentation",
+    "Unsegmented": "fsla.segmentation",
+    "HeadFirst": "fsla.segmentation",
+    "TokenFirst": "fsla.segmentation",
+    "InfeasibleStrategy": "fsla.segmentation",
+    "default_execution": "fsla.segmentation",
     "SegmentPolicy": "fsla.segmentation",
     "max_memory": "fsla.segmentation",
     "max_tokens": "fsla.segmentation",
@@ -102,7 +111,19 @@ if TYPE_CHECKING:
     from fsla.routing.producer import Routing, RoutingTerm
     from fsla.routing.quant import ScaledBlock
     from fsla.routing.types import EntmaxActivation, LeafMassDecay, SoftmaxActivation, Topology, entmax, softmax, tied
-    from fsla.segmentation import SegmentPolicy, max_memory, max_tokens, segment_plan
+    from fsla.segmentation import (
+        ExecutionContext,
+        ExecutionStrategy,
+        HeadFirst,
+        InfeasibleStrategy,
+        SegmentPolicy,
+        TokenFirst,
+        Unsegmented,
+        default_execution,
+        max_memory,
+        max_tokens,
+        segment_plan,
+    )
 
 
 def __getattr__(name: str):
@@ -146,6 +167,13 @@ __all__ = [
     "dense_state",
     "FSLAState",
     # segmentation: the policy a layer is given, its makers, and the one function that plans a call (fsla/segmentation.py)
+    "ExecutionContext",
+    "ExecutionStrategy",
+    "Unsegmented",
+    "HeadFirst",
+    "TokenFirst",
+    "InfeasibleStrategy",
+    "default_execution",
     "SegmentPolicy",
     "max_tokens",
     "max_memory",

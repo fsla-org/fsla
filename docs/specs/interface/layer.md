@@ -1,6 +1,6 @@
 ---
 id: interface/layer
-spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, segments)` owns the projections, refuses training mode, and always returns its continuation.
+spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, segments, execution)` owns the projections, refuses training mode, and always returns its continuation.
 applies-to:
   - "fsla/layer.py"
 ---
@@ -27,6 +27,21 @@ narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads i
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
 `layer.last_execution_backend` names the arm the last forward took (`'prefill'` or `'decode'`).
+
+### Prefill execution
+
+`execution` selects a [traversal](segments.md) from the call's immutable metadata before the first projection.
+The existing `segments` argument adapts old policies and handles. Giving both arguments is an error, including
+an explicit `segments=None`. A token with a live state continues to bypass prefill selection.
+
+```python
+def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:
+    if context.length <= 65_536:
+        return fsla.Unsegmented()
+    return fsla.TokenFirst(max_tokens=65_536)
+
+layer = fsla.FSLA(routing, hidden_size=2048, num_heads=4, execution=choose)
+```
 
 ## Why
 

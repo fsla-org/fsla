@@ -225,18 +225,16 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
 
 
 @pytest.mark.requires_kernel("prefill", "carry")
-def test_the_memory_handle_cuts_a_call_whose_one_window_of_every_head_does_not_fit_by_heads():
-    from fsla.segmentation import step_bytes
-
+def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
     layer = _layer(heads=4, segments=None).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")
-    context = layer._segment_context(x)
-    head = sum(step_bytes(dataclasses.replace(context, batch=1, write_heads=1), window_of()))
-    layer.segments = fsla.max_memory(3 * head)
+    context = layer._execution_context(x, stateful=False, output="full")
+    # The dense intermediate state is larger than the one-head whole-prompt estimate.
+    limit = fsla.HeadFirst(1).working_memory_bytes(context)
+    assert fsla.HeadFirst(1, window_of()).working_memory_bytes(context) > limit
+    layer.segments = fsla.max_memory(limit)
     plan = layer._segment_plan(x)
-    # Each 256 x 256 head uses 128 CTAs at 64 channels. Two heads fill the B200's 148 SMs, so the
-    # planner keeps that block for a window even though a third head would fit the byte limit.
-    assert (plan.tokens, plan.block_sequences, plan.block_heads) == (window_of(), 1, 2) and len(plan.blocks()) == 4
+    assert (plan.steps, plan.block_sequences, plan.block_heads) == (1, 1, 1)
     with torch.no_grad():
         segmented, _ = layer(x)
         layer.segments = None
@@ -252,7 +250,9 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     x = torch.empty(1, 17, 64, device="cuda")
     one = dataclasses.replace(layer._segment_context(x), write_heads=1)
     assert step_bytes(one, 17) == step_bytes(one, 64)
-    limit = sum(step_bytes(one, 64))
+    context = layer._execution_context(x, stateful=False, output="full")
+    limit = fsla.HeadFirst(1).working_memory_bytes(context)
+    assert limit > sum(step_bytes(one, 64))
     layer.segments = fsla.max_memory(limit)
     plan = layer._segment_plan(x)
     assert plan.bounds() == [(0, 17)] and plan.block_heads == 1 and len(plan.blocks()) == 4
@@ -268,3 +268,44 @@ def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_seq
     with torch.no_grad(), pytest.raises(RuntimeError, match=rf"the window is {window_of()} tokens"):
         layer(torch.randn(2, 3 * window_of(), 64, device="cuda"))
     assert layer._segment_plan(torch.empty(2, window_of() - 1, 64, device="cuda")).steps == 1
+
+
+@pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("output", ["full", "projected"])
+@torch.no_grad()
+def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, output):
+    """Compare requested bytes while the actual prefill allocations coexist, independent of caching or GEMM scratch."""
+    from fsla.ops.carry import output_planes, scale_products
+    from fsla.ops.prefill import _build_workspace
+
+    window = window_of()
+    strategy = order(max_heads=1, max_tokens=window)
+    layer = _layer(execution=lambda _: strategy).cuda().eval()
+    x = torch.randn(2, window + 17, 64, device="cuda", dtype=torch.bfloat16)
+    context = layer._execution_context(x, stateful=retained, output=output)
+    budget = strategy.working_memory_bytes(context)
+    state = layer.new_state(x.shape[0], x.device) if retained else None
+    observed = []
+
+    def requested():
+        return torch.cuda.memory_stats(x.device)["requested_bytes.all.current"]
+
+    def allocations(routes, values, masks, density, *, state=None, decay=None):
+        workspace = _build_workspace(None, routes, masks)
+        products = scale_products(routes)
+        joint = output_planes(routes, values)
+        y = torch.empty_like(values)
+        observed.append(requested() - initial)
+        assert workspace.nbytes and density.nbytes and len(products) == len(joint) == 2
+        return y, state
+
+    monkeypatch.setattr("fsla.layer.prefill", allocations)
+    initial = requested()
+    layer._prefill(x, state, None, output=output)
+    initial = requested()
+    observed.clear()
+    result, _ = layer._prefill(x, state, None, output=output)
+    # The full head-first projection is made after the last prefill. The other paths preallocate their public output.
+    public = 0 if output == "full" and order is fsla.HeadFirst else result.nbytes
+    assert max(observed) - public == budget

@@ -295,7 +295,10 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     counts = torch.empty(counted, dtype=torch.int64, device=device)
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
     extension().produce(
-        x.to(torch.bfloat16).contiguous(), weights.route_W, weights.route_bias, weights.gain_bias,
+        # Cast a non-contiguous tensor directly into the target layout. A strided BF16 cast followed
+        # by a separate compacting copy would keep both allocations alive during the second copy.
+        x.to(dtype=torch.bfloat16, memory_format=torch.contiguous_format).contiguous(),
+        weights.route_W, weights.route_bias, weights.gain_bias,
         weights.v_W, digits, scales, masks, values, density, counts, residues, gain,
         list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
         list(made.words))

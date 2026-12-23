@@ -45,8 +45,10 @@ filegroup(
         "layer.py",
         "//fsla/engine/facts:call",
         "//fsla/engine:decode_step",
+        "//fsla/ops:_ext",
         "//fsla/ops:prefill",
         "//fsla/ops:produce",
+        "//fsla/ops:window",
         "//fsla/routing:core",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
@@ -64,6 +66,7 @@ filegroup(
         "segmentation.py",
         "//fsla/ops:_ext",
         "//fsla/ops:window",
+        "//fsla/routing:quant",
         ":init",
     ],
 )

@@ -8,45 +8,69 @@ applies-to:
 ---
 ## What
 
-<a id="decode-unsegmented"></a>Decode takes no segmentation. <a id="op-unaware"></a>The prefill op runs one segment and derives everything for it in its launch function. The
-layer is handed a <a id="policy"></a>SEGMENT POLICY (`fsla.SegmentPolicy(max_tokens, max_heads)`, `None` on an axis no limit; `fsla.max_tokens(n)`),
-<a id="handles"></a>a SEGMENT HANDLE (a function of `fsla.segmentation.SegmentContext` returning a policy, `fsla.max_memory(bytes)` one), or
-`None`, one op call; the default is `SegmentPolicy(max_tokens=65_536)`. <a id="plan-once"></a>The plan is made once by `segment_plan` over the
-call's descriptor, which reads the card's window:
+<a id="decode-unsegmented"></a>A single token with live state takes decode and bypasses prefill selection.
+<a id="op-unaware"></a>The public prefill op processes one segment without knowledge of the layer's loop.
+<a id="plan-once"></a>For prefill, the layer calls `execution(context)` once before any input projection.
+Capture runs the Python selector once. CUDA Graph replays use the captured geometry.
 
-- <a id="largest-segment"></a>the plan takes the largest whole number of windows under the token maximum, so a caller never needs the window; a
-  boundary on the global window grid moves no pair, so a segmented call is the whole call;
-- <a id="write-heads"></a>`max_heads` counts write heads and keeps all G terms of each head together; a head block is whole sequences or a range of one
-  sequence's write heads;
-- the layer's loop: for each head block, for each token range, project only that block's heads over that stretch, run
-  `prefill`, write the output's block; stateless blocks carry a fresh state, stateful ones run on a view of the caller's
-  plane, updated in place;
-- <a id="below-window"></a>the token maximum bounds logical tokens. A split requires at least one window.
-  A shorter sequence stays in one token step. Every step, including the last, follows the same operand format.
-  The layer asks the producer for whole 64-token tiles and keeps only the logical output range. A 40-token
-  step occupies 64 token positions even when the window holds thousands. The extra positions contribute
-  neither values nor mass to the continuation.
-- <a id="memory-handle"></a>`max_memory` bounds the workspace at its worst case and the step's projected inputs including the
-  prepared scale products. Each candidate step uses the physical token count for its routing rows, scales,
-  mask words, values, products and workspace. The plan keeps the logical length in `SegmentContext.length`.
-  The policy cuts HEADS FIRST, then
-  tokens, refusing, naming the bytes, where no segmentation serves it. A head block is independent, nothing passes between
-  blocks; a token boundary stores the whole state and reads it back and adds a launch. In order: (1) the whole call, where its
-  one step fits; (2) head blocks of the whole length -- whole sequences a block, else a range of one sequence's write heads --
-  the largest block that fits and still fills the card; (3) where even the smallest block that fills the card does not fit the
-  whole length, that block, in token steps of the most whole windows that fit. (4) If that block cannot fit a
-  single window or the entire shorter sequence, take the largest smaller head block that fits that step.
-- <a id="fill-bound"></a>THE FILL BOUND: a head block fills the card when the carry's grid, `write heads x blocks_per_writer`
-  CTAs (`CarryCall::blocks_per_writer` in `csrc/fsla/src/common/plan/prefill_arms.h`, the carry's launch grid), is at least the
-  card's SM count, one CTA an SM. `blocks_per_writer` is a function of the call's aligned widths (the sum of their log2, the
-  state's leaf bits) and the value width (the arm's share and its slices), both in `SegmentContext`; the SM count is the device
-  fact the planner reads from the device with the window. A block holds at least `ceil(SMs / blocks_per_writer)` write heads. A
-  rule from the call's structure and the card's facts, no measured threshold
-  ([no fuzzy threshold](../../rules/kernels/no-fuzzy-threshold.md)). Where all the call's write heads do not reach it, nothing
-  is cut by heads. A cut's last block holds the rest, as the last token step does;
-- <a id="default-policy"></a>THE DEFAULT, `SegmentPolicy(max_tokens=65_536)`, is unchanged: a token maximum is the caller's bound on a
-  step's tokens, which no head block can serve, and a policy states maxima without the card's bytes, so the choice among cuts is
-  the memory handle's; where a policy states both maxima, both hold.
+`ExecutionContext` contains immutable metadata about the batch, logical tokens per sequence, hidden width,
+write heads, read terms, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
+(logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
+forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
+Choose a library `ExecutionStrategy`. Invalid bounds fail before any caller state changes.
+
+| Strategy | Traversal | Output |
+| --- | --- | --- |
+| `Unsegmented()` | One producer and op | Project the whole prompt once |
+| `HeadFirst(max_heads, max_tokens=None)` | Finish one block's token ranges before moving to the next block | Assemble attention vectors for the whole prompt, then project once |
+| `TokenFirst(max_tokens, max_heads=None)` | Finish one token range across every block before advancing | Project each completed range with the whole output map. A single block feeds the projection directly |
+
+A projected call always returns attention vectors without applying the output map. A stateless multi-range
+call keeps temporary state for one block in head-first order or for all heads in token-first order. It returns
+no continuation. A supplied state advances in place through views of its batch-major rows. A full-length
+block needs no private state. A single-step choice may share the direct path. An explicit strategy is binding.
+
+<a id="write-heads"></a>One block takes whole sequences or a range of one sequence's write heads.
+`max_heads` limits the total number of write heads across active sequences. Every term of a read stays with
+its write head. <a id="largest-segment"></a>`max_tokens` limits logical tokens per sequence. The native range
+planner takes the largest whole number of windows under that limit whenever a split is required.
+<a id="below-window"></a>A sequence within the limit needs no split. A required split below one window raises
+`InfeasibleStrategy`. Every step prices and requests whole 64-token tiles. A partial tail contributes no
+extra values or mass, and only the logical output slice is returned.
+
+### Selectors and compatibility
+
+<a id="default-policy"></a>`default_execution` keeps the head-first order with 65,536 tokens per step.
+<a id="policy"></a>`max_tokens(n)` is both a selector and the existing `SegmentPolicy(max_tokens=n)`.
+<a id="handles"></a>`segments=` accepts that policy, a legacy handle receiving `fsla.segmentation.SegmentContext`
+and returning a policy or `None`, or explicit `None` for one unsegmented call. `execution=` and `segments=`
+are mutually exclusive. The layer adapts either form of `max_memory` to its complete working memory model.
+Calling the helper directly with an old context retains the earlier step-only calculation.
+
+### Working storage
+
+<a id="memory-handle"></a>`strategy.working_memory_bytes(context)` models the peak simultaneously live
+internal tensor storage for fused inference. A budget that previously covered only a step's operands
+and workspace may now be refused. Parameters and public inputs and outputs, including an in-place
+continuation, are excluded. A projected call's assembled vectors are public output. A full call counts
+them as working storage. Track retained state and allocator peaks separately.
+
+The producer phase includes aligned routing, scales, values, mask backing allocations, density, counts
+and any input conversion to contiguous BF16. A tied mask shares storage. The op adds the planning
+workspace, prepared products, FP32 numerator and mass, and any intermediate op output. The output map
+accounts for physical backing storage of clipped views, contiguous copies, casts and the projected
+temporary copied into each output slice. The peak includes any live private state and assembly buffers.
+An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
+the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
+
+<a id="fill-bound"></a>`max_memory(limit_bytes)` first tries the whole call. The fill bound is the
+carry's CTA count per writer (`CarryCall::blocks_per_writer` in `csrc/fsla/src/common/plan/prefill_arms.h`)
+against the device's SM count, capped at the total writers. Among filling blocks, prefer the widest
+full-length block, then the longest legal split range. If none fit, repeat for smaller blocks.
+At equal split length, prefer more heads and then head-first order. The selector considers both orders
+for split ranges. Whole spans are assessed independently because splitting can introduce a large
+state allocation. This is a deterministic [structural heuristic](../../rules/kernels/no-fuzzy-threshold.md).
+A refusal reports the budget, smallest supported peak and its limiting phase.
 
 ## Why
 

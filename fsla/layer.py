@@ -40,13 +40,14 @@ too rather than produce a forward no backward can follow.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 
-from fsla._state import DenseState, dense_state
+from fsla._state import DenseState, dense_state, format_of
 from fsla.engine.decode_step import run_step
 from fsla.engine.facts.call import refuse_backward
 from fsla.interface import (
@@ -66,12 +67,16 @@ from fsla.routing.side_gain import init_side_gain_bias
 from fsla.routing.types import LeafMassDecay
 from fsla.segmentation import (
     DEFAULT_SEGMENTS,
+    ExecutionContext,
+    ExecutionStrategy,
     HeadBlock,
     SegmentContext,
     SegmentHandle,
     SegmentPlan,
     SegmentPolicy,
-    segment_plan,
+    TokenFirst,
+    _legacy_choice,
+    _select,
 )
 
 if TYPE_CHECKING:
@@ -164,6 +169,13 @@ def _unpack_continuation(continuation):
     return continuation.state
 
 
+class _Unset:
+    """Omission is distinct from the explicit legacy choice segments=None."""
+
+
+_UNSET = _Unset()
+
+
 class FSLA(nn.Module):
     """Factored sparse linear attention.
 
@@ -181,6 +193,9 @@ class FSLA(nn.Module):
         decay: a decay source (:mod:`fsla.routing.decay`), or ``None`` for a
             non-decaying recurrence. Validated against the topology at construction.
         layer_idx: index into the recurrent cache.
+        execution: a selector from immutable `ExecutionContext` to one library `ExecutionStrategy`.
+            Each prefill chooses once. A one-token call with a continuation bypasses selection.
+            `fsla.max_memory(limit_bytes)` selects by peak working bytes excluding parameters and public I/O.
         segments: a :class:`~fsla.SegmentPolicy` (the most tokens and write heads a step may hold; :func:`fsla.max_tokens`
             makes one), a segment handle (:func:`fsla.max_memory`, or any function from a
             :class:`~fsla.segmentation.SegmentContext` to a policy or ``None``), or ``None`` (one prefill is one op call).
@@ -198,7 +213,8 @@ class FSLA(nn.Module):
         d_v: int = 64,
         decay=None,
         layer_idx: int | None = None,
-        segments: SegmentPolicy | SegmentHandle | None = DEFAULT_SEGMENTS,
+        segments: SegmentPolicy | SegmentHandle | None | _Unset = _UNSET,
+        execution: Callable[[ExecutionContext], ExecutionStrategy] | _Unset = _UNSET,
     ) -> None:
         super().__init__()
         if not isinstance(routing, Routing):
@@ -208,6 +224,13 @@ class FSLA(nn.Module):
                 "callable feature map is not taken (docs/specs/interface/bundle.md).")
         if type(d_v) is not int or d_v < 1:
             raise ValueError(f"d_v must be a positive exact int, got {d_v!r}")
+        if execution is not _UNSET and segments is not _UNSET:
+            raise TypeError("choose either execution or segments")
+        if execution is not _UNSET and not callable(execution):
+            raise TypeError("execution must be a callable returning an ExecutionStrategy")
+        self.execution = None if execution is _UNSET else execution
+        if segments is _UNSET:
+            segments = DEFAULT_SEGMENTS if execution is _UNSET else None
         if segments is not None and type(segments) is not SegmentPolicy and not callable(segments):
             raise TypeError(
                 f"segments is a fsla.SegmentPolicy, a segment handle (fsla.max_memory, a function of the call's context "
@@ -334,8 +357,7 @@ class FSLA(nn.Module):
         """
         state = _unpack_continuation(continuation)
         x = hidden_states
-        B, L, _ = x.shape
-        H = self.num_heads
+        L = x.shape[1]
         decay = None if self.decay is None else self.decay()
         #: one token against a state is a decode step: the state is constructed zeroed, so a step from a fresh one
         #: is the sequence's first token, the same recurrence the prefill computes
@@ -344,9 +366,9 @@ class FSLA(nn.Module):
             self.last_execution_backend = "decode"
             return projected, LayerContinuation(state=state)
 
-        out, state = self._prefill(x, state, decay)
+        out, state = self._prefill(x, state, decay, output="full")
         self.last_execution_backend = "prefill"
-        return self._project(out.reshape(B, L, H * self.op_d_v), x.dtype), LayerContinuation(state=state)
+        return out, LayerContinuation(state=state)
 
     def _step(self, x: torch.Tensor, state) -> torch.Tensor:
         """ONE DECODED TOKEN WITH NO HOST READ INSIDE: the decoded token (`_decode`) and the output projection,
@@ -373,7 +395,7 @@ class FSLA(nn.Module):
         if weight.dtype != torch.bfloat16:
             weight = weight.bfloat16()
         with torch.autocast(out.device.type, enabled=False):
-            return nn.functional.linear(out.bfloat16(), weight).to(dtype)
+            return nn.functional.linear(out.bfloat16().contiguous(), weight).to(dtype)
 
     def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
         """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads
@@ -388,32 +410,70 @@ class FSLA(nn.Module):
             route, value = route.double(), value.double()
         return ProducerWeights(route_W=route, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=value)
 
-    def _prefill(self, x: torch.Tensor, state, decay):
-        """THE PREFILL (docs/specs/interface/segments.md). A call the plan does not cut is one op call: the producer's one call
-        and :func:`fsla.prefill`, which builds its own descriptor and workspace. Else the plan is made once
-        (:func:`fsla.segment_plan`), and for each head block, for each token range, the step projects only that block's heads
-        over that stretch of tokens, runs the op on it and writes the output's block, carrying the block's state to its next
-        step, so the projections are bounded with the op. Stateless: a block that spans steps carries a fresh state of its own
-        and nothing is handed back. Stateful, over more than one block: each block runs on a view of the caller's state's rows,
-        so its update lands in the caller's plane in place."""
-        plan = self._segment_plan(x)
+    def _prefill(self, x: torch.Tensor, state, decay, *, output="projected"):
+        """Select before projecting. The projected measurement and the public layer share all step work."""
+        execution = self._execution(x, state is not None, output)
+        plan = execution.plan
+        if state is not None:
+            self._check_state(state, execution.context)
         weights = self._weights(x)
-        blocks = plan.blocks()
-        if len(blocks) == 1 and plan.steps == 1:
+        full = output == "full"
+        if plan.steps == 1 and plan.block_sequences == plan.batch and plan.block_heads == plan.heads:
             y, state = self._prefill_step(x, weights, state, decay)
-            return y, state
-        out = torch.empty(plan.batch, plan.length, plan.heads, self.op_d_v, dtype=torch.bfloat16, device=x.device)
-        for block in blocks:
-            sequences, heads = slice(*block.batch), slice(*block.heads)
-            carried = state if len(blocks) == 1 or state is None else state._view(block.batch, block.heads)
-            if carried is None and plan.steps > 1:
-                carried = dense_state(self.routing, batch=block.batch[1] - block.batch[0],
-                                      write_heads=block.heads[1] - block.heads[0], d_v=self.op_d_v, device=x.device)
-            block_weights, block_decay = self._block_weights(weights, block), self._block_decay(decay, block)
-            for start, end in plan.bounds():
-                y, carried = self._prefill_step(x[sequences, start:end], block_weights, carried, block_decay)
-                out[sequences, start:end, heads] = y
-        return out, state
+        elif isinstance(execution.strategy, TokenFirst) and plan.steps > 1:
+            return self._token_first(plan, x, weights, state, decay, full), state
+        else:
+            y = self._head_first(plan, x, weights, state, decay)
+        if full:
+            y = self._project(y.flatten(2), x.dtype)
+        return y, state
+
+    def _check_state(self, state, context):
+        # Validate the entire state before any view can advance a prefix of it.
+        expected = (context.batch, self.num_heads, self.routing.topology.N, self.op_d_v + 1)
+        if state.shape != expected or state.device != context.device:
+            raise ValueError(f"expected continuation state {expected} on {context.device}, "
+                             f"got {state.shape} on {state.device}")
+        state.format.check(format_of(self.routing.topology, batch_heads=context.batch * self.num_heads, d_v=self.op_d_v))
+
+    def _head_first(self, plan, x, weights, state, decay):
+        out = x.new_empty((plan.batch, plan.length, plan.heads, self.op_d_v), dtype=torch.bfloat16)
+        bounds = plan.bounds()
+        for block in plan.blocks():
+            batch, heads = slice(*block.batch), slice(*block.heads)
+            live = None if state is None else state._view(block.batch, block.heads)
+            if live is None and plan.steps > 1:
+                live = dense_state(self.routing, batch=batch.stop - batch.start, write_heads=heads.stop - heads.start,
+                                   d_v=self.op_d_v, device=x.device)
+            for start, end in bounds:
+                out[batch, start:end, heads] = self._block_step(x, weights, block, start, end, live, decay)
+            del live
+        return out
+
+    def _token_first(self, plan, x, weights, state, decay, full):
+        blocks = plan.blocks()
+        live = state if state is not None else self.new_state(plan.batch, x.device)
+        out = (torch.empty_like(x, memory_format=torch.contiguous_format) if full
+               else x.new_empty((plan.batch, plan.length, plan.heads, self.op_d_v), dtype=torch.bfloat16))
+        for start, end in plan.bounds():
+            if full and len(blocks) == 1:
+                vectors = self._block_step(x, weights, blocks[0], start, end, live, decay)
+            else:
+                vectors = (x.new_empty((plan.batch, end - start, plan.heads, self.op_d_v), dtype=torch.bfloat16)
+                           if full else out[:, start:end])
+                for block in blocks:
+                    target = vectors[slice(*block.batch), :, slice(*block.heads)]
+                    target.copy_(self._block_step(x, weights, block, start, end, live._view(block.batch, block.heads),
+                                                  decay))
+                    del target
+            if full:
+                out[:, start:end].copy_(self._project(vectors.flatten(2), x.dtype))
+            del vectors
+        return out
+
+    def _block_step(self, x, weights, block, start, end, state, decay):
+        part = x[slice(*block.batch), start:end]
+        return self._prefill_step(part, self._block_weights(weights, block), state, self._block_decay(decay, block))[0]
 
     def _prefill_step(self, x: torch.Tensor, weights: ProducerWeights, state, decay):
         """One step: one stretch of tokens through the producer, over the heads ``weights`` hold, and the op."""
@@ -455,18 +515,41 @@ class FSLA(nn.Module):
                               write_heads=self.num_heads, read_terms=self.read_terms, value_width=self.op_d_v,
                               device=x.device, length=x.shape[1])
 
+    def _execution_context(self, x: torch.Tensor, *, stateful: bool, output: str) -> ExecutionContext:
+        """Read only declaration, tensor metadata and device properties."""
+        from fsla.ops._ext import device_index
+        from fsla.ops.window import _window_of
+
+        context = self._segment_context(x)
+        layout = self.routing.layout()
+        fmt = format_of(self.routing.topology, batch_heads=1, d_v=self.op_d_v)
+        props = torch.cuda.get_device_properties(x.device) if x.is_cuda else None
+        shared = sum(width for i, width in enumerate(context.widths)
+                     if context.masked[0] & (1 << i) and layout.read_support_offsets[i] < 0)
+        rows = (1 + self.read_terms) * len(context.widths) - sum(
+            len(layout.tied_terms(i)) for i in range(len(context.widths)))
+        return ExecutionContext(
+            widths=context.widths, masked=context.masked, batch=context.batch, write_heads=context.write_heads,
+            read_terms=context.read_terms, value_width=context.value_width, device=context.device, length=context.length,
+            logical_widths=tuple(self.routing.topology.widths), hidden_width=self.hidden_size,
+            logical_value_width=self.d_v, stored_value_width=fmt.DV, state_bytes_per_head=fmt.atoms_per_bh * fmt.page_bytes,
+            input_dtype=x.dtype, output_dtype=x.dtype if output == "full" else torch.bfloat16,
+            input_strides=tuple(x.stride()), stateful=stateful, output=output, projection_dtype=self.o_proj.weight.dtype,
+            capability=(props.major, props.minor) if props else (0, 0),
+            multiprocessors=props.multi_processor_count if props else 0,
+            window=_window_of(device_index(x.device)) if x.is_cuda else 0,
+            producer_rows=rows, aliased_mask_digits=shared * self.read_terms)
+
+    def _execution(self, x, stateful, output):
+        context = self._execution_context(x, stateful=stateful, output=output)
+        selector = self.execution
+        if selector is None:
+            return _select(context, lambda c: _legacy_choice(self.segments, c))
+        return _select(context, selector)
+
     def _segment_plan(self, x: torch.Tensor) -> SegmentPlan:
-        """The plan of this call: one op call with no segments, or where a handle returns no policy; else the plan under the
-        policy, or under the policy the handle returns for the call's context."""
-        batch, length = x.shape[0], x.shape[1]
-        policy = self.segments
-        if policy is not None and type(policy) is not SegmentPolicy:
-            policy = policy(self._segment_context(x))
-            if policy is not None and type(policy) is not SegmentPolicy:
-                raise TypeError(f"a segment handle returns a fsla.SegmentPolicy or None, got {type(policy).__name__}")
-        if policy is None:
-            return SegmentPlan.whole(length, batch, self.num_heads)
-        return segment_plan(length, policy, batch=batch, heads=self.num_heads)
+        """Compatibility inspection for a stateless forward. The executor resolves each invocation independently."""
+        return self._execution(x, False, "full").plan
 
     # --- state accounting (zoology's Hybrid.state_size reads these) ----------
 

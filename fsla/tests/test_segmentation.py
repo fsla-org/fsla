@@ -300,7 +300,7 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     with torch.no_grad():
         whole, _ = layer._prefill(x, None, None)
         (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-        monkeypatch.setattr(layer, "_segment_plan", lambda _x: plan)
+        monkeypatch.setattr("fsla.segmentation._plan", lambda *_: plan)
         calls.clear()
         cut, state = layer._prefill(x, None, None)
     assert state is None, "a stateless call hands no state back, however it is cut"
@@ -330,7 +330,7 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
         state._plane.fill_(5)
     plane = state._plane
     (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-    monkeypatch.setattr(layer, "_segment_plan", lambda _x: plan)
+    monkeypatch.setattr("fsla.segmentation._plan", lambda *_: plan)
     with torch.no_grad():
         _, out_state = layer._prefill(x, state, None)
     assert out_state is state and state.shape == (batch, layer.num_heads, _HOST_WIDTHS[0] * _HOST_WIDTHS[1], layer.d_v + 1)
@@ -541,3 +541,199 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
     assert f"maximum of {window - 1}" in str(refused.value)
 
 
+def _host_planner(monkeypatch, *, window=64, fill=2):
+    """Call the production plan_tool at a chosen window instead of asking a GPU."""
+    import fsla.segmentation as seg
+
+    def plan(length, policy, batch, heads, _window):
+        made, = _planned([(length, policy.max_tokens, policy.max_heads, batch, heads)], window=window)
+        if made.steps == 0:
+            raise RuntimeError(f"the window is {window} tokens")
+        return made
+
+    def size(context, length):
+        step = _step(length, 1, heads=context.batch * context.write_heads, widths=context.widths,
+                     read_terms=context.read_terms, masks=context.masked, channels=context.value_width)
+        return step["workspace"], step["inputs"]
+
+    monkeypatch.setattr(seg, "_plan", plan)
+    monkeypatch.setattr(seg, "step_bytes", size)
+    monkeypatch.setattr(seg, "_fill_heads", lambda _: fill)
+
+
+@pytest.mark.parametrize("order", [fsla.TokenFirst, fsla.HeadFirst])
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("most", [1, 4, 6])
+def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, order, retained, most):
+    from fsla.segmentation import _observe_execution
+
+    _host_planner(monkeypatch)
+    layer = _host_layer(heads=2, read_terms=2)
+    x = torch.randn(3, 129, 32)
+    expected = []
+    monkeypatch.setattr("fsla.layer.prefill", _stand_in(expected))
+    with torch.no_grad():
+        reference = layer(x)[0]
+    calls, contexts, projections = [], [], []
+    choice = order(max_heads=most, max_tokens=65)
+    layer.execution = lambda c: contexts.append(c) or choice
+    state = layer.new_state(3, "cpu") if retained else None
+    original, project = layer._prefill_step, layer._project
+
+    def step(part, weights, state, decay):
+        calls.append((part.storage_offset(), weights.route_W.storage_offset()))
+        return original(part, weights, state, decay)
+
+    def output(part, dtype):
+        projections.append(tuple(part.shape))
+        return project(part, dtype)
+
+    monkeypatch.setattr(layer, "_prefill_step", step)
+    monkeypatch.setattr(layer, "_project", output)
+    with torch.no_grad(), _observe_execution() as records:
+        result, after = layer(x, continuation=fsla.LayerContinuation(state))
+    context, = contexts
+    record, = records
+    assert record.context == context and record.strategy == choice
+    assert context.output == "full" and context.stateful == retained
+    assert context.length == 129 and context.read_terms == 2
+    assert context.capability == (0, 0) and context.multiprocessors == 0
+    assert context.logical_widths == _HOST_WIDTHS and context.hidden_width == 32
+    assert record.working_memory_bytes == choice.working_memory_bytes(context)
+    plan = record.plan
+    assert plan.bounds() == [(0, 64), (64, 128), (128, 129)]
+    visits = ([(b, i) for b in plan.blocks() for i, _ in plan.bounds()] if order is fsla.HeadFirst else
+              [(b, i) for i, _ in plan.bounds() for b in plan.blocks()])
+    assert calls == [(x[b.batch[0], i].storage_offset(), layer.route_W[b.heads[0]].storage_offset()) for b, i in visits]
+    assert projections == ([(3, 129, 128)] if order is fsla.HeadFirst else [(3, 64, 128)] * 2 + [(3, 1, 128)])
+    torch.testing.assert_close(result, reference, rtol=2 ** -7, atol=2 ** -7)
+    assert after.state is state
+    if retained:
+        assert (state._plane == 3).all()
+    calls.clear()
+    projections.clear()
+    with torch.no_grad():
+        y, _ = layer._prefill(x, None, None)
+    assert len(contexts) == 2 and contexts[-1].output == "projected" and not projections
+    assert y.shape == (3, 129, 2, 64)
+
+
+def test_migration_and_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
+    _host_planner(monkeypatch)
+    with pytest.raises(TypeError, match="either"):
+        fsla.FSLA(_routing(), hidden_size=32, num_heads=2, segments=None, execution=fsla.default_execution)
+    with pytest.raises(TypeError, match="callable"):
+        fsla.FSLA(_routing(), hidden_size=32, num_heads=2, execution=fsla.Unsegmented())
+    layer = _host_layer()
+    x = torch.randn(1, 65, 32)
+    state = layer.new_state(1, "cpu")
+    state._plane.fill_(7)
+    monkeypatch.setattr(layer, "_produce", lambda *args, **kwargs: pytest.fail("producer ran"))
+    for choice, error in [(None, TypeError), (SegmentPolicy(), TypeError), (fsla.TokenFirst(63), fsla.InfeasibleStrategy)]:
+        layer.execution = lambda context, choice=choice: choice
+        with pytest.raises(error):
+            layer(x, fsla.LayerContinuation(state))
+        assert (state._plane == 7).all()
+    layer.execution = fsla.default_execution
+    with pytest.raises(ValueError, match="continuation state"):
+        layer(x.expand(2, -1, -1), fsla.LayerContinuation(state))
+    assert (state._plane == 7).all()
+    with pytest.raises(fsla.InfeasibleStrategy, match="positive length"):
+        layer(x[:, :0])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        layer._execution_context(x, stateful=False, output="full").length = 1
+    for invalid in [0, -1, True, 1.5]:
+        with pytest.raises(ValueError):
+            fsla.TokenFirst(invalid)
+        with pytest.raises(ValueError):
+            fsla.HeadFirst(invalid)
+
+
+def test_live_decode_never_calls_the_execution_selector(monkeypatch):
+    layer = _host_layer()
+    layer.execution = lambda _: pytest.fail("selected on decode")
+    monkeypatch.setattr(layer, "_step", lambda x, state: x)
+    state = layer.new_state(1, "cpu")
+    _, after = layer(torch.randn(1, 1, 32), fsla.LayerContinuation(state))
+    assert after.state is state and layer.last_execution_backend == "decode"
+
+
+def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_once(monkeypatch):
+    _host_planner(monkeypatch)
+    term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
+    read = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
+    layer = fsla.FSLA(fsla.Routing(topology=(13, 35), write=term, read=(read,)), hidden_size=32, num_heads=2, d_v=35)
+    x = torch.empty(2, 33, 32, dtype=torch.bfloat16)
+    full = layer._execution_context(x, stateful=False, output="full")
+    assert (full.logical_value_width, full.value_width, full.stored_value_width) == (35, 40, 64)
+    assert full.widths == (16, 64) and full.aliased_mask_digits == 16
+    assert full.state_bytes_per_head == layer.new_state(2, "cpu")._plane.nbytes // 4
+    base = _step(33, 1, heads=4, widths=full.widths, masks=full.masked, read_terms=1, channels=40)
+    total = base["workspace"] + base["inputs"] - 4 * 64 * 16 // 8 + 4 + 4 * 64 * 41 * 4
+    whole = fsla.Unsegmented()
+    assert whole.working_memory_bytes(full) == total + 4 * 64 * 40 * 2
+    assert whole.working_memory_bytes(dataclasses.replace(full, output="projected")) == total
+    assert whole.working_memory_bytes(dataclasses.replace(full, stateful=True)) == whole.working_memory_bytes(full)
+
+
+def test_budget_checks_whole_length_even_when_one_split_window_is_too_large(monkeypatch):
+    _host_planner(monkeypatch)
+    layer = fsla.FSLA(_routing(widths=(64, 64)), hidden_size=32, num_heads=4)
+    x = torch.empty(1, 129, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(layer._execution_context(x, stateful=False, output="full"), window=64)
+    limit = fsla.HeadFirst(1).working_memory_bytes(c)
+    assert fsla.HeadFirst(1, 64).working_memory_bytes(c) > limit
+    assert fsla.TokenFirst(64, 1).working_memory_bytes(c) > limit
+    assert fsla.max_memory(limit)(c) == fsla.HeadFirst(1)
+    with pytest.raises(fsla.InfeasibleStrategy, match=f"requiring {limit} bytes"):
+        fsla.max_memory(limit - 1)(c)
+    assert fsla.max_memory(fsla.Unsegmented().working_memory_bytes(c))(c) == fsla.Unsegmented()
+
+
+def test_budget_prefers_a_filling_full_span_then_longest_filling_split_and_head_first_on_ties(monkeypatch):
+    _host_planner(monkeypatch)
+    layer = _host_layer()
+    x = torch.empty(1, 256, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(layer._execution_context(x, stateful=True, output="projected"), window=64)
+    for best in (fsla.HeadFirst(3), fsla.HeadFirst(2), fsla.HeadFirst(2, 192), fsla.HeadFirst(2, 128)):
+        assert fsla.max_memory(best.working_memory_bytes(c))(c) == best
+    full = dataclasses.replace(c, output="full")
+    token = fsla.TokenFirst(128, 2)
+    limit = token.working_memory_bytes(full)
+    assert fsla.HeadFirst(2, 128).working_memory_bytes(full) > limit
+    assert fsla.max_memory(limit)(full) == token
+
+
+def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monkeypatch):
+    from fsla.segmentation import _fill_heads
+
+    layer = _host_layer()
+    context = layer._execution_context(torch.empty(1, 8, 32), stateful=False, output="projected")
+    with pytest.raises(fsla.InfeasibleStrategy, match="signed int32"):
+        fsla.Unsegmented().working_memory_bytes(dataclasses.replace(context, length=2**31 - 1))
+    with pytest.raises(fsla.InfeasibleStrategy, match="FP64"):
+        fsla.Unsegmented().working_memory_bytes(dataclasses.replace(context, input_dtype=torch.float64))
+    with pytest.raises(fsla.InfeasibleStrategy, match="prefill window"):
+        fsla.max_memory(1)(context)
+
+    def unsupported():
+        raise RuntimeError("unsupported device")
+
+    monkeypatch.setattr("fsla.ops._ext.extension", unsupported)
+    with pytest.raises(fsla.InfeasibleStrategy, match="unsupported device"):
+        _fill_heads(context)
+
+
+def test_selector_failure_preserves_state(monkeypatch):
+    layer = _host_layer()
+    state = layer.new_state(1, "cpu")
+    state._plane.fill_(11)
+
+    def reject(context):
+        raise ValueError("request refused")
+
+    layer.execution = reject
+    monkeypatch.setattr(layer, "_produce", lambda *args, **kwargs: pytest.fail("producer ran"))
+    with pytest.raises(ValueError, match="request refused"):
+        layer(torch.randn(1, 5, 32), continuation=fsla.LayerContinuation(state))
+    assert (state._plane == 11).all()

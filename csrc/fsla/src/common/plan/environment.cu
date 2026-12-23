@@ -204,7 +204,8 @@ std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths
   const auto step = checked_step(widths, masked, batch_terms, writers, channels);
   const auto bytes = step.bytes(writers, tokens);
   STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
-  return {bytes.workspace, bytes.inputs};
+  const HeadCut cut{1, width_bits(widths), device_facts(static_cast<int>(device)).sms};
+  return {bytes.workspace, bytes.inputs, step.fill_heads(cut)};
 }
 
 std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,

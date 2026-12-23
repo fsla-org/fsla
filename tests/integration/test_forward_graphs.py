@@ -278,17 +278,26 @@ def test_public_step_after_producer_is_an_ordinary_launch(intervening):
 
 @pytest.mark.cuda
 @pytest.mark.requires_kernel("prefill", "carry")
-@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize(("scope", "order"), [
+    ("op", None), ("projected", fsla.HeadFirst), ("projected", fsla.TokenFirst),
+    ("full", fsla.HeadFirst), ("full", fsla.TokenFirst),
+])
 @pytest.mark.parametrize("mode", ["stateless", "retaining", "continued"])
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
-def test_prefill_graph(scope, mode, timed, evidence):
-    """The continuing layer splits both heads and tokens. The op always consumes a single ready bundle."""
+def test_prefill_graph(scope, order, mode, timed, evidence):
+    """Both orders split heads and tokens. The op consumes a single ready bundle."""
     layer, tokens = _fixture(64, False, "cuda")
     window = window_of()
-    if scope != "op" and mode == "continued":
-        layer.segments = fsla.SegmentPolicy(max_tokens=window, max_heads=1)
-    length = {"stateless": 64, "retaining": 2 * window, "continued": 2 * window + 17}[mode]
+    selections = []
+
+    def choose(context):
+        selections.append(context)
+        return order(max_tokens=window, max_heads=1)
+
+    if order:
+        layer.execution = choose
+    length = {"stateless": 2 * window if order else 64, "retaining": 2 * window, "continued": 2 * window + 17}[mode]
     if scope == "op" and mode == "continued":
         length = window + 64
     x = tokens[:, 0].transpose(0, 1).repeat(1, (length + 3) // 4, 1)[:, :length].contiguous()
@@ -329,11 +338,11 @@ def test_prefill_graph(scope, mode, timed, evidence):
         read, write = routes.dequantized()
         visits = body
     else:
-        plan = layer._segment_plan(x)
-        visits = (("produce",) + body) * (len(plan.blocks()) * plan.steps)
+        visits = (("produce",) + body) * (layer.num_heads * (-(-length // window)))
         x64 = x.double()
         routes, v, read, write, _ = _composition(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
     _check_graph(graph, visits, timed, evidence, full=scope == "full")
+    selected = len(selections)
     ref = recurrence(v, read, write, routes.topology.widths, entry=initial)
     y = ref.y()
     cell = prefill_readout_cell(routes, v, y, initial)
@@ -354,6 +363,15 @@ def test_prefill_graph(scope, mode, timed, evidence):
             logical = (eager if label == "eager" else state).materialize()
             stats["state"] = _errors(logical, ref.state)
             assert_slots_close(logical, ref.state, rule=PREFILL_STATE, what=label + " state", cell=state_cell)
+    if state is not None and order:
+        token = tokens[1]
+        y_next, state_next, allowance = _oracle(layer, token, ref.state, None, "full")
+        value, after = layer(token, continuation=fsla.LayerContinuation(state))
+        assert after.state is state
+        assert_slots_close(value, y_next, rule=DECODE_Y, what="next token")
+        assert_slots_close(state.materialize(), state_next, rule=DECODE_STATE, what="next state",
+                           cell=Cell(upstream_atol=allowance))
+    assert len(selections) == selected
 
 
 _CARRY = "carry-alt-k4-16x16-T1024-s59245"
