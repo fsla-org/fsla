@@ -57,6 +57,7 @@ struct RowTarget {
 struct Arguments {
   Maps maps;
   Layout layout;
+  bool partial[Layout::kMaxTiles];
   RowTarget target[Layout::kMaxRows];
   Planes level[Layout::kMaxLevels];
   const float* route_bias;

@@ -47,13 +47,15 @@ struct Solver {
   //: rows' loads, which free it.
   __device__ __forceinline__ static void take(const Arguments& args, const Place& place,
                                               const Token& at, ops::TensorAddress quarter,
-                                              const plan::ProduceTile& tile, bool first,
+                                              const plan::ProduceTile& tile, int index,
                                               Held& held) {
     ops::after_tensor_handoff();
-    if (first && args.layout.gains != 0) gains(args, place, at, quarter, held);
+    if (index == 0 && args.layout.gains != 0) gains(args, place, at, quarter, held);
     const int end = tile.first_row + tile.rows;
+    //: Skip each scan when the launch has no rows of that kind on this tile.
+    const int first_in_place = tile.rows == tile.held_rows ? end : tile.first_row;
 #pragma unroll 1
-    for (int r = tile.first_row; r < end; ++r) {
+    for (int r = first_in_place; r < end; ++r) {
       const auto& row = args.layout.row[r];
       if (row.slot == Layout::kInPlace)
         Row<Residues>::run(args, Job::of(args, r), at, held, InTensor{quarter + row.column});
@@ -65,8 +67,9 @@ struct Solver {
           ops::read_tensor_run(quarter + tile.column[decltype(m)::value]);
     });
     ops::tensor_reads_done();
+    const int first_tail = args.partial[index] ? tile.first_row : end;
 #pragma unroll 1
-    for (int r = tile.first_row; r < end; ++r) {
+    for (int r = first_tail; r < end; ++r) {
       const auto& row = args.layout.row[r];
       const int last = Layout::chunks(row.width) - 1;
       const int valid = row.width - last * kChunk;
@@ -117,7 +120,7 @@ struct Solver {
       ops::mbar_wait_suspended(ops::smem_addr(&accumulator.ready), g & 1);
       at = Token::of(args, place, warp, lane);
       live = block < place.live;
-      if (ops::lane_all(live)) take(args, place, at, quarter, tile, c == 0, held);
+      if (ops::lane_all(live)) take(args, place, at, quarter, tile, c, held);
       ops::mbar_arrive_if(ops::smem_addr(&accumulator.released), lane == 0);
       next = tile.first_row;
       end = tile.first_row + tile.rows;

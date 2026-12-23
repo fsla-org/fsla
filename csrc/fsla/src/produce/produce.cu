@@ -386,6 +386,11 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   }
 
   args.layout = Layout::cut(row_widths, rows, gain_count, static_cast<int>(channels));
+  for (int r = 0; r < args.layout.rows; ++r) {
+    const auto& row = args.layout.row[r];
+    if (row.slot != Layout::kInPlace && row.width % Layout::kChunk != 0)
+      args.partial[row.tile] = true;
+  }
   args.route_bias = route_bias ? route_bias->const_data_ptr<float>() : nullptr;
   args.gain_bias = gain_bias.const_data_ptr<float>();
   args.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());

@@ -513,6 +513,20 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64):
     return misses
 
 
+@pytest.mark.parametrize("widths", [(16, 16, 16), (13, 35, 17), (129, 57, 11)])
+def test_prefill_held_rows_keep_their_columns_and_tails(widths):
+    """The first chunk is reused in solve order. Exercise whole chunks, partial tails and a
+    57-column row left in tensor memory between the held 129- and 11-column rows."""
+    import fsla
+    from fsla.routing.types import entmax, softmax, tied
+
+    write = fsla.RoutingTerm((entmax(1.5), softmax(), entmax(2.0)), gain=False)
+    read = fsla.RoutingTerm((tied(), tied(), tied()), gain=False)
+    routing = fsla.Routing(topology=widths, write=write, read=(read,), bias=True)
+    logits = torch.cat([torch.linspace(-2, 2, width).roll(3 * i) for i, width in enumerate(widths)])
+    assert not _held_to_the_composition(routing, route_bias=logits)
+
+
 def test_an_entmax_row_whose_support_changes_at_every_sweep_is_solved_within_the_rules():
     """A 256-wide entmax 1.5 row of plateaus under one top: the logits above each sweep's threshold are a different set
     than the sweep before's, so the threshold is exact only once the set stops changing."""

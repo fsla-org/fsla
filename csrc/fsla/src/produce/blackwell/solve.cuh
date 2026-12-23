@@ -125,12 +125,20 @@ struct InRegisters {
   Held& held;
   int slot;
 
+  //: Held rows have increasing, disjoint slot ranges. Once a row finishes, the next row can
+  //: use slot zero for its first chunk and read it directly on every pass.
+  __device__ __forceinline__ InRegisters(Held& rows, int start) : held(rows), slot(start) {
+    segment_of<Layout::kChunks>(slot,
+                                [&](auto m) { held.chunk[0] = held.chunk[decltype(m)::value]; });
+  }
+
   template <class Body>
   __device__ __forceinline__ void each(const Job& job, Body&& body) {
+    body(held.chunk[0], 0);
 #pragma unroll 1
-    for (int j = 0; j < job.chunks; ++j)
-      segment_of<Layout::kChunks>(slot + j,
-                                  [&](auto m) { body(held.chunk[decltype(m)::value], j); });
+    for (int j = 1; j < job.chunks; ++j)
+      segment_of<Layout::kChunks - 1>(slot + j - 1,
+                                      [&](auto m) { body(held.chunk[decltype(m)::value + 1], j); });
   }
 };
 
@@ -321,6 +329,19 @@ struct Row {
     float top = -INFINITY;
     access.each(job, [&](Chunk& x, int) { top = greatest(x, ops::opaque(top)); });
 
+    //: Sparse sweeps revisit the same logits. Center the held ones once in their own registers.
+    //: A fresh tensor load still needs the original maximum on each visit.
+    if constexpr (std::is_same_v<Access, InRegisters>) {
+      if (masked) {
+        access.each(job, [&](Chunk& x, int) {
+          const float most = ops::opaque(top);
+          static_for<kChunk>([&](auto i) { x.values[decltype(i)::value] -= most; });
+        });
+      }
+    }
+    const auto sparse_origin = [&]() {
+      return std::is_same_v<Access, InRegisters> ? 0.0f : ops::opaque(top);
+    };
     float value = 0.0f;
     if (job.target.code == kSoftmax) {
       float sum[4] = {};
@@ -344,7 +365,7 @@ struct Row {
       for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         float first[2] = {}, second[4] = {}, above[2] = {};
         access.each(job, [&](Chunk& x, int) {
-          const float most = ops::opaque(top), cut = ops::opaque(threshold);
+          const float most = sparse_origin(), cut = ops::opaque(threshold);
           static_for<kChunk>([&](auto i) {
             constexpr int kAt = decltype(i)::value;
             const float t = fmaxf(x.values[kAt] - most - cut, 0.0f);
@@ -365,7 +386,7 @@ struct Row {
       }
       const float reach = -threshold, unit = ops::rcp_approx(reach);
       access.each(job, [&](Chunk& x, int j) {
-        const float most = ops::opaque(top), cut = ops::opaque(threshold);
+        const float most = sparse_origin(), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
           const float t = fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
           return t * t;
@@ -381,7 +402,7 @@ struct Row {
         float first[2] = {};
         int above = 0;
         access.each(job, [&](Chunk& x, int) {
-          const float most = ops::opaque(top), cut = ops::opaque(threshold);
+          const float most = sparse_origin(), cut = ops::opaque(threshold);
           static_for<kChunk>([&](auto i) {
             constexpr int kAt = decltype(i)::value;
             const float t = fmaxf(x.values[kAt] - most - cut, 0.0f);
@@ -395,7 +416,7 @@ struct Row {
       }
       const float reach = -threshold, unit = ops::rcp_approx(reach);
       access.each(job, [&](Chunk& x, int j) {
-        const float most = ops::opaque(top), cut = ops::opaque(threshold);
+        const float most = sparse_origin(), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
           return fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
         });

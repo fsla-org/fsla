@@ -86,11 +86,21 @@ tail of a held row that ends inside a chunk, and arrives on the accumulator's re
 are dead through the sweeps, so the sweeps' chunks and the held words never share the registers. The CTA's last group has
 no tile after it and is solved after its last step.
 
-A thread's held words are eleven 16-word chunks, a row a run of whole chunks. Registers are not indexed at run time, so a
-row's chunk is reached through ordered comparisons into the compiled segment of that chunk. One row program serves a held
-row and a row in tensor memory: it takes its chunks from an accessor, the held chunk's segment or a 16-word load. A pass
-over a row's chunks makes the maximum and the threshold opaque inside the segment. Otherwise the compiler can
-compute every chunk's differences before the loop and keep them all live.
+The solver can skip two scans at hand-over. If the tile holds every row in registers, the warp
+has no rows to solve in tensor memory. The launch also marks a tile when any held row has a partial
+final chunk. Only those tiles need the scan that masks the unused logits.
+
+A thread holds eleven chunks of sixteen words each. The launch assigns whole chunks to held rows
+in solve order. The first held row starts at slot zero. When that row finishes, slot zero is free.
+Each subsequent held row moves its first chunk there once. All passes use that chunk directly,
+including every sweep of a sixteen-wide row. The remaining chunks stay in their original slots,
+reached by ordered comparisons. Moving the first chunk cannot overwrite a future row because
+the held rows occupy disjoint ranges in increasing order.
+
+One row program reads either those registers or tensor memory. A held sparse row subtracts its
+maximum in place once, before the sweeps. A row in tensor memory subtracts the maximum on each
+load. The maximum and threshold used inside a compiled segment are opaque to the compiler so
+that it cannot keep every chunk's differences live across the loop.
 
 All solves work relative to the row maximum. Each sparse sweep starts from the previous sweep's threshold,
 beginning at −1. A logit's contribution is the positive part of `(logit - maximum) - threshold`. The distance
@@ -147,7 +157,7 @@ Each component's line is stated here before its code: who executes it, how often
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; one commit. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |
 | Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
-| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Each sweep centers each logit, takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization centers the logit again and squares its normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
+| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
 | Solver, a sparsemax row of w logits | The same | The same centering, sum, count, vote, reciprocal, packing and stores. The threshold uses the sum alone and the normalized excess gives the digit directly. |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and two 16-byte stores, a 16 channels |
 | Solver, the density | One lane a solver warp, a row that can make zeros | One integer reduction |
