@@ -6,7 +6,7 @@ applies-to:
 ---
 ## What
 
-`forward(x, attention_mask=None, continuation=None) -> (y, LayerContinuation)`. `num_heads` are the WRITE heads `H_w` (the
+`forward(hidden_states, continuation=None) -> (y, LayerContinuation)`. `num_heads` are the WRITE heads `H_w` (the
 state's, the values', the decay's, `route_W`'s and `v_proj`'s). Each head has `G = len(routing.read)` terms. For each head
 the producer supplies G terms of a single read. The op sums their contributions before normalization, so `o_proj`
 takes `num_heads * d_v` inputs in write-head order. `d_v` defaults to 64 and is any width from 1: the op takes whole

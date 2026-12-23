@@ -11,7 +11,17 @@ through never reads it: its cast is part of the graph.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import torch
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    key: tuple
+    value: torch.Tensor
+    stream: torch.cuda.Stream | None
+    ready: torch.cuda.Event | None
 
 
 class InferenceCopy:
@@ -20,14 +30,31 @@ class InferenceCopy:
 
     def __init__(self, form=None) -> None:
         self._form = form
-        self._entry: tuple[tuple, torch.Tensor] | None = None
+        self._entry: _Entry | None = None
+
+    def __getstate__(self):
+        # Device events and cached storage belong to this instance alone.
+        return {"_form": self._form, "_entry": None}
 
     def __call__(self, W: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
         key = (W._version, W.data_ptr(), W.device, dtype)
-        if self._entry is None or self._entry[0] != key:
+        stream = torch.cuda.current_stream(W.device) if W.is_cuda else None
+        entry = self._entry
+        if entry is None or entry.key != key:
+            if stream is not None:
+                W.record_stream(stream)
             cast = W.detach().to(dtype)
-            self._entry = (key, cast if self._form is None else self._form(cast))
-        return self._entry[1]
+            value = cast if self._form is None else self._form(cast)
+            # A cold capture owns its intermediates. Never publish them to eager callers.
+            if stream is not None and torch.cuda.is_current_stream_capturing():
+                return value
+            ready = stream.record_event() if stream is not None else None
+            self._entry = _Entry(key, value, stream, ready)
+            return value
+        if stream is not None and stream != entry.stream:
+            stream.wait_event(entry.ready)
+            entry.value.record_stream(stream)
+        return entry.value
 
 
 def reads_copy(W: torch.Tensor) -> bool:
