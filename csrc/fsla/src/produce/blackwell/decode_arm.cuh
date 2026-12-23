@@ -55,46 +55,39 @@ struct DecodeSupply {
   using F = DecodeForm;
   using S = DecodeStorage<Bt>;
 
-  //: A unit's copies, pass after pass: the group's hidden states and the pass's weight boxes as the launch listed
-  //: them, `stride` stages of the hidden width a copy. A copy fills zeros past the hidden width and past the call's
-  //: sequences.
+  //: A pass's copies in [begin, end). Only the first pass is split, at the register grant.
   template <class Stamps>
-  __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
-                                             const DecodeUnit& unit, const DecodePlace& place,
-                                             bool leader, DecodeRing& ring, Stamps& stamps,
-                                             bool marked) {
-    const CUtensorMap* states = &args.maps.states[args.view];
-    const CUtensorMap* weights = &args.maps.weights[args.view][0][0];
+  __device__ __forceinline__ static void issue(const DecodeArguments& args,
+                                               DecodeControlBlock& edges, const DecodeUnit& unit,
+                                               const DecodePlace& place, int pass, int begin,
+                                               int end, bool leader, DecodeRing& ring,
+                                               Stamps& stamps, bool marked) {
+    const CUtensorMap* states = &args.maps.states;
+    const CUtensorMap* weights = args.maps.weights;
     const unsigned stride = static_cast<unsigned>(args.stride);
+    const int left = unit.octets - pass * F::kPassOctets;
+    const unsigned lines = static_cast<unsigned>(
+        F::kStateLines + (left < F::kPassOctets ? left : F::kPassOctets) * F::kOctet);
 #pragma unroll 1
-    for (int pass = 0; pass < unit.passes; ++pass) {
-      const int left = unit.octets - pass * F::kPassOctets;
-      const unsigned lines = static_cast<unsigned>(
-          F::kStateLines + (left < F::kPassOctets ? left : F::kPassOctets) * F::kOctet);
-      int c0 = 0, c1 = 0;
+    for (int copy = begin; copy < end; ++copy) {
+      const int c0 = copy * args.step[0], c1 = copy * args.step[1];
+      auto& edge = edges.stage[ring.at];
+      if (ring.lap != 0)
+        ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (ring.lap - 1) & 1u);
+      const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
+      stamps.stamp(warpline::kIssue, DecodeStamps::kCopies,
+                   marked && pass == 0 && copy < DecodeStamps::kCopiesStamped);
+      ops::mbar_expect_bytes_if(full, ops::ByteCount{lines * stride * Layout::kLineBytes}, leader);
+      ops::stage_box_4d_if(base, states, c0, c1, place.sequence, 0, full, leader);
 #pragma unroll 1
-      for (int copy = 0; copy < args.copies; ++copy) {
-        auto& edge = edges.stage[ring.at];
-        if (ring.lap != 0)
-          ops::mbar_wait_suspended(ops::smem_addr(&edge.released), (ring.lap - 1) & 1u);
-        const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
-        stamps.stamp(warpline::kIssue, DecodeStamps::kCopies,
-                     marked && pass == 0 && copy < DecodeStamps::kCopiesStamped);
-        ops::mbar_expect_bytes_if(full, ops::ByteCount{lines * stride * Layout::kLineBytes},
-                                  leader);
-        ops::stage_box_4d_if(base, states, c0, c1, place.sequence, 0, full, leader);
-#pragma unroll 1
-        for (int c = 0; c < unit.copies[pass]; ++c) {
-          const unsigned word = unit.copy[pass][c];
-          ops::stage_box_4d_if(
-              base + stride * (F::kStateLines + (word & Layout::kCopyField)) * Layout::kLineBytes,
-              weights + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), c0, c1,
-              static_cast<int>(word >> Layout::kCopyColumnShift), place.head, full, leader);
-        }
-        c0 += args.step[0];
-        c1 += args.step[1];
-        ring.advance(args);
+      for (int c = 0; c < unit.copies[pass]; ++c) {
+        const unsigned word = unit.copy[pass][c];
+        ops::stage_box_4d_if(
+            base + stride * (F::kStateLines + (word & Layout::kCopyField)) * Layout::kLineBytes,
+            weights + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), c0, c1,
+            static_cast<int>(word >> Layout::kCopyColumnShift), place.head, full, leader);
       }
+      ring.advance(args);
     }
   }
 };
@@ -205,20 +198,26 @@ struct DecodeProject {
                      marked && copy < DecodeStamps::kCopiesStamped);
         const ops::SmemAddr base = S::stage(args, ring.at);
         const int live = left < args.stride ? left : args.stride;
+        //: The even stage is ready on entry. Load each next stage before stepping its predecessor, then
+        //: consume the last pair or single stage without reading another copy of either operand set.
         Operands<Count> even = load<Count>(base, stride, 0, first, lane, high);
-        Operands<Count> odd = load<Count>(base, stride, live > 1 ? 1 : 0, first, lane, high);
         int stage = 0;
 #pragma unroll 1
-        for (; stage + 2 <= live; stage += 2) {
+        for (; stage + 2 < live; stage += 2) {
+          const auto odd = load<Count>(base, stride, stage + 1, first, lane, high);
           steps<Count, kChains>(even, sums);
-          even = load<Count>(base, stride, stage + 2 < live ? stage + 2 : stage, first, lane, high);
+          even = load<Count>(base, stride, stage + 2, first, lane, high);
           steps<Count, kChains>(odd, sums);
-          odd = load<Count>(base, stride, stage + 3 < live ? stage + 3 : stage + 1, first, lane,
-                            high);
         }
-        //: An odd count's last stage, a trip of a loop so that the warp branches to its steps together.
-#pragma unroll 1
-        for (; stage < live; ++stage) steps<Count, kChains>(even, sums);
+        if (stage + 1 < live) {
+          const auto odd = load<Count>(base, stride, stage + 1, first, lane, high);
+          steps<Count, kChains>(even, sums);
+          even = odd;
+        }
+        steps<Count, kChains>(even, sums);
+        //: All lanes finish their shared reads before lane zero lets the next tensor copy reuse the slot.
+        ops::async_fence();
+        ops::warp_sync();
         ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
         left -= live;
         ring.advance(args);
@@ -315,8 +314,8 @@ struct DecodeSolve {
   __device__ __forceinline__ static void values(const DecodeArguments& args, const DecodeUnit& unit,
                                                 const DecodePlace& place, int sequence, int lane,
                                                 const float* sums) {
-    const unsigned row = static_cast<unsigned>((sequence * args.heads + place.head) * args.channels
-                                               + unit.source + lane * F::kOctet);
+    const unsigned base = static_cast<unsigned>(sequence * args.heads + place.head) * args.channels;
+    const unsigned row = base + unit.source + lane * F::kOctet;
     static_for<F::kOctet / 2>([&](auto p) {
       constexpr int kAt = decltype(p)::value;
       ops::store_global_u32_if(ops::gather_wide(args.values, row / 2 + kAt, sizeof(unsigned)),
@@ -373,13 +372,15 @@ struct DecodeSolve {
                           fmaxf(fmaxf(x[4], x[5]), fmaxf(x[6], x[7])))};
     across(unit, top, [](float a, float b) { return fmaxf(a, b); });
 
+    //: Keep the sweep threshold close to zero even when every logit has a large common offset.
+    static_for<F::kOctet>([&](auto k) { x[decltype(k)::value] -= top[0]; });
     float y[F::kOctet];
     float value = 0.0f;
     if (ops::lane_any(unit.kind == kSoftmax)) {
       float own[2] = {};
       static_for<F::kOctet>([&](auto k) {
         constexpr int kAt = decltype(k)::value;
-        y[kAt] = ops::exp2_approx((x[kAt] - top[0]) * kLog2e);
+        y[kAt] = ops::exp2_approx(x[kAt] * kLog2e);
         own[kAt % 2] += y[kAt];
       });
       float sum[1] = {own[0] + own[1]};
@@ -387,7 +388,7 @@ struct DecodeSolve {
       value = ops::rcp_approx(sum[0]);
     } else {
       const bool squared = unit.kind == kEntmax15;
-      float threshold = top[0] - 1.0f, held = 0.0f;
+      float threshold = -1.0f, held = 0.0f;
 #pragma unroll 1
       for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         const float cut = ops::opaque(threshold);
@@ -411,7 +412,7 @@ struct DecodeSolve {
         const float step = squared ? total[0] - root : total[0] - 1.0f;
         threshold += step * ops::rcp_approx(total[2]);
       }
-      const float reach = top[0] - threshold, unit_of = ops::rcp_approx(reach);
+      const float reach = -threshold, unit_of = ops::rcp_approx(reach);
       static_for<F::kOctet>([&](auto k) {
         constexpr int kAt = decltype(k)::value;
         const float t = fmaxf(x[kAt] - threshold, 0.0f) * unit_of;
@@ -507,8 +508,6 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   stamps.stamp(warpline::kPhaseBegin, T::kEntry);
   const DecodePlace place = DecodePlace::of(args, block);
   auto& edges = *S::Tiles::template get<DecodeControls>();
-  //: The supply makes the copies' barriers and does not wait: its first copies are in flight while the other warps
-  //: meet and take their registers.
   if (warp == F::kSupply) {
     if (lane < F::kMaxRing) {
       ops::mbar_init(ops::smem_addr(&edges.stage[lane].ready), 1);
@@ -524,7 +523,6 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
   //: A unit's hand-off to the solvers is a named barrier: a waiting warp is parked, and issues nothing.
   int at = 0;
   bool reused = false;
-  DecodeRing ring;
   if (warp >= F::kFirstSolver) {
     constexpr int kRegisters = Stamp > 0 ? F::kStampedSolverRegisters : F::kSolverRegisters;
     ops::registers_down<kRegisters>();
@@ -544,32 +542,47 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
       stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
       at = at + 1 == F::kSlots ? 0 : at + 1;
     }
-  } else if (warp == F::kSupply) {
-    const bool leader = ops::elect_issuer();
-    stamps.stamp(warpline::kPhaseBegin, T::kSupply);
-    //: The tile's first unit is copied before the warp takes its registers, a grant that waits on the solvers.
-    DecodeSupply<Bt>::run(args, edges, args.unit[place.first], place, leader, ring, stamps, true);
-    ops::registers_up<F::kProjectorRegisters>();
-#pragma unroll 1
-    for (int i = 1; i < place.units; ++i)
-      DecodeSupply<Bt>::run(args, edges, args.unit[place.first + i], place, leader, ring, stamps,
-                            i < T::kUnits);
   } else {
+    DecodeRing ring;
+    bool leader = false;
+    int primed = 0;
+    //: Before the first warpgroup takes its registers, supply can issue up to one ring of copies.
+    //: Waiting for a release here would depend on projectors still waiting at the grant.
+    if (warp == F::kSupply) {
+      leader = ops::elect_issuer();
+      stamps.stamp(warpline::kPhaseBegin, T::kSupply);
+      primed = args.copies < args.ring ? args.copies : args.ring;
+      DecodeSupply<Bt>::issue(args, edges, args.unit[place.first], place, 0, 0, primed, leader,
+                              ring, stamps, true);
+    }
     ops::registers_up<F::kProjectorRegisters>();
+    if (warp == F::kSupply) {
 #pragma unroll 1
-    for (int i = 0; i < place.units; ++i) {
-      const bool marked = i < T::kUnits;
-      //: A slot's next unit waits for the solvers of the unit before it there.
-      if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
-      stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
-      DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
-                             args.batch - place.sequence > F::kOctet, ring, stamps, marked);
-      ops::publish_fence();
-      ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
-      stamps.stamp(warpline::kArrive, T::kSums, marked);
-      stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
-      at = at + 1 == F::kSlots ? 0 : at + 1;
-      reused = reused || at == 0;
+      for (int i = 0; i < place.units; ++i) {
+        const auto& unit = args.unit[place.first + i];
+#pragma unroll 1
+        for (int pass = 0; pass < unit.passes; ++pass) {
+          DecodeSupply<Bt>::issue(args, edges, unit, place, pass, primed, args.copies, leader, ring,
+                                  stamps, i < T::kUnits);
+          primed = 0;
+        }
+      }
+    } else {
+#pragma unroll 1
+      for (int i = 0; i < place.units; ++i) {
+        const bool marked = i < T::kUnits;
+        //: A slot's next unit waits for the solvers of the unit before it there.
+        if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
+        stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
+        DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
+                               args.batch - place.sequence > F::kOctet, ring, stamps, marked);
+        ops::publish_fence();
+        ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
+        stamps.stamp(warpline::kArrive, T::kSums, marked);
+        stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
+        at = at + 1 == F::kSlots ? 0 : at + 1;
+        reused = reused || at == 0;
+      }
     }
   }
   stamps.close();

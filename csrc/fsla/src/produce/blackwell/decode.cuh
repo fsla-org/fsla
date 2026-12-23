@@ -36,8 +36,6 @@ struct DecodeForm {
   static constexpr int kMaxPasses = (kMaxOctets + kPassOctets - 1) / kPassOctets;
   //: FIXED by a pass's weight runs, its logits' and its gains', a box of 8 << k columns a set bit of a run's octets.
   static constexpr int kBoxes = 4, kMaxCopies = 6;
-  //: FIXED by the maps' two views of an operand (docs/guides/blackwell/producer.md).
-  static constexpr int kWide = 0, kPlain = 1, kViews = 2;
   static constexpr int kValueOctets = 2, kValueColumns = kValueOctets * kOctet;
   static constexpr int kMaxUnits = Layout::kMaxRows + Layout::kTileColumns / kValueColumns;
   //: FIXED by a stage's rows: the group's sixteen sequences' hidden states, then a pass's weight columns.
@@ -64,8 +62,8 @@ struct DecodeUnit {
 };
 
 struct DecodeMaps {
-  CUtensorMap states[DecodeForm::kViews];
-  CUtensorMap weights[DecodeForm::kViews][2][DecodeForm::kBoxes];
+  CUtensorMap states;
+  CUtensorMap weights[2 * DecodeForm::kBoxes];
 };
 
 struct DecodeArguments {
@@ -80,8 +78,8 @@ struct DecodeArguments {
   Divisor per_tiles, per_heads;
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, channels, terms, routing_columns, gain_columns;
-  //: The hidden width's stages, a copy's stages, a pass's copies, the view and a copy's step in it, and the ring.
-  int stages, stride, copies, view, step[2], ring, stage_bytes;
+  //: The hidden width's stages, a copy's stages, a pass's copies, the steps through the map, and the ring.
+  int stages, stride, copies, step[2], ring, stage_bytes;
 };
 
 //: A unit's reductions' reach across lanes, and a head's tiles (a CTA an SM).

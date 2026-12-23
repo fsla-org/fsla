@@ -32,6 +32,11 @@ channels made by zero rows of the value projection in the same GEMM, no copy of 
 `op_d_v`; the output projection's weight is read padded per head with zero columns to `op_d_v` (a cached no-grad copy at inference,
 built in the graph in training: gradients reach only the real columns), so the op's `y` feeds it as it stands, no copy.
 
+For prefill the layer chooses the logical token range and requests whole 64-token output tiles from the
+producer. The op sees that physical length on every operand. The layer discards the unused output suffix.
+Padded positions have zero digits, scales, values and stored mask bits, even when routing has bias. They
+leave the state unchanged. Decode still supplies exactly one token.
+
 The producer's own tests prove its padding (`tests/integration/test_padding_seam.py`): the oracle over its aligned data
 equals the oracle at the logical widths, a level solved at its logical width and written zero-padded is the ruled `-inf`-logit
 pad, and the density counts the aligned width; kernel-boundary tests call the launch surface with an unpadded level width and a

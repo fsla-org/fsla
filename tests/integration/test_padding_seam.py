@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from fsla.ops.naive import naive_fsla
+from fsla.ops.state_format import bytes_equal
 
 
 def test_the_producers_zero_pad_of_a_solved_level_is_the_ruled_inf_logit_pad():
@@ -47,7 +48,7 @@ DEPTH_SHAPES = {1: lambda w: (w,), 2: lambda w: (3, w), 3: lambda w: (w, 1, 3), 
 ODD_CASES = [(depth, DEPTH_SHAPES[depth](w)) for depth in DEPTH_SHAPES for w in ODD_WIDTHS]
 
 
-def _produced(widths, *, read_terms=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8):
+def _produced(widths, *, read_terms=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8, whole_tiles=False):
     """``(routing, routes, v, masks, density)``: the producer's torch composition in fp64 on the CPU
     (`fsla.ops.produce.produce_prefill`) over a routing declared at the logical ``widths`` -- entmax 1.5 on the even levels
     (masked), softmax on the odd (dense), both sides, ``G`` read terms per write head."""
@@ -64,8 +65,24 @@ def _produced(widths, *, read_terms=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8)
         route_bias=None, gain_bias=torch.zeros(H_w, routing.gain_columns, dtype=torch.float64),
         v_W=torch.randn(H_w * d_v, hidden, dtype=torch.float64, generator=generator))
     x = 2.0 * torch.randn(B, T, hidden, dtype=torch.float64, generator=generator)
-    routes, v, masks, density = produce_prefill(x, routing, weights)
+    routes, v, masks, density = produce_prefill(x, routing, weights, whole_tiles=whole_tiles)
     return routing, routes, v, masks, density
+
+
+@pytest.mark.parametrize("tokens", [1, 40, 64, 65])
+def test_filling_the_last_tile_preserves_every_real_output_and_the_final_state(tokens):
+    """The fp64 recurrence over the padded bundle must advance exactly as far as the logical inputs."""
+    def run(whole_tiles):
+        _, routes, v, masks, density = _produced((3, 5), T=tokens, read_terms=2, whole_tiles=whole_tiles)
+        masks.check(routes)
+        assert routes.tokens == ((tokens + 63) // 64 * 64 if whole_tiles else tokens)
+        return naive_fsla(v, *routes.dequantized(), routes.topology, None, output_final_state=True)
+
+    expected, state = run(False)
+    actual, after = run(True)
+    assert torch.equal(actual[:, :tokens], expected)
+    assert not actual[:, tokens:].any()
+    assert bytes_equal(after, state)
 
 
 def _embedded(state, widths, aligned):

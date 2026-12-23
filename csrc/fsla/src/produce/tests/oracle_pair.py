@@ -34,7 +34,7 @@ from fsla_devtools.compare.pair import Pair
 
 import fsla
 from fsla.ops.produce import _composition, launch
-from fsla.routing.masks import density_of_masks, mask_digits
+from fsla.routing.masks import WORD_BITS, density_of_masks, mask_digits
 from fsla.routing.side_gain import softplus_side_gain
 from measure.cells.layer import routing
 from tests.oracle.tolerances import (
@@ -94,10 +94,28 @@ def _planes(made):
             *made.masks.tensors(), made.values, made.density]
 
 
-def _rebuilt(block, lo):
+def _check_token_tail(data, tokens, name):
+    """Only prefill defines the last tile's unused token lines."""
+    used = tokens % data.shape[-2]
+    if used:
+        assert not data[:, :, -1, :, used:, :].any(), f"{name}: a padded token is not zero"
+
+
+def _digits(routes, side, level):
+    """A block's full rows include the aligned digit tail, where even one quantization step is an error."""
+    digits = routes.side(side)[level].rows()
+    logical = routes.topology.widths[level]
+    assert not digits[..., logical:].any(), f"{side} level {level}: a padded digit is not zero"
+    return digits
+
+
+def _rebuilt(block, lo, logical):
     """``(hi + lo / 254) max / 255``: a level rebuilt from its stored digits and its lo plane."""
     hi = block.rows().double()
     bytes_ = type(block)(data=lo, scale=block.scale, form=block.form, width=block.width).rows().contiguous()
+    assert not hi[..., logical:].any() and not bytes_[..., logical:].any(), "nonzero digit or residue in the aligned pad"
+    _check_token_tail(block.data, block.tokens, "training digits")
+    _check_token_tail(lo, block.tokens, "residues")
     residual = bytes_.view(torch.int8).double()
     return (hi + residual / 254) / 255 * block.scale.double().transpose(1, 2).unsqueeze(-1)
 
@@ -112,15 +130,20 @@ def planes(made, again) -> dict:
         for level in range(routes.topology.D):
             got = routes.side(side)[level]
             out[f"{side}.{level}.scale"] = got.scale
-            out[f"{side}.{level}.digits"] = got.rows()
+            out[f"{side}.{level}.digits"] = _digits(routes, side, level)
             out[f"{side}.{level}.levels"] = dequantized[side][level]
-            assert int((got.data != 0).sum()) == int((got.rows() != 0).sum()), \
-                f"{side} level {level}: a padded token or digit is not zero"
+            _check_token_tail(got.data, routes.tokens, f"{side} level {level}")
     for row in range(made.masks.read_terms + 1):
-        for level in range(routes.topology.D):
+        for level, logical in enumerate(routes.topology.widths):
+            words = made.masks.entry(row, level)
+            if words is None:
+                continue
+            assert not words[..., logical:].any(), f"padded mask column at row {row}, level {level}"
+            used = routes.tokens % WORD_BITS
+            if used:
+                assert not (words[..., -1, :] >> used).any(), f"padded token bit at row {row}, level {level}"
             live = made.masks.live(routes, row, level)
-            if made.masks.entry(row, level) is not None:
-                assert torch.equal(live, mask_digits(routes, row, level) != 0), f"mask mismatch at row {row}, level {level}"
+            assert torch.equal(live, mask_digits(routes, row, level) != 0), f"mask mismatch at row {row}, level {level}"
     assert torch.equal(made.density, density_of_masks(routes, made.masks))
     out["values"] = made.values
     for first, second in zip(_planes(made), _planes(again), strict=True):
@@ -161,11 +184,9 @@ def decode_planes(made, again, batch: int) -> dict:
         for level in range(routes.topology.D):
             got, twin = routes.side(side)[level], again.routes.side(side)[level]
             out[f"decode.{side}.{level}.scale"] = as_tokens(got.scale, batch, plane_major=True)
-            out[f"decode.{side}.{level}.digits"] = as_tokens(got.rows(), batch)
+            out[f"decode.{side}.{level}.digits"] = as_tokens(_digits(routes, side, level), batch)
             out[f"decode.{side}.{level}.levels"] = as_tokens(dequantized[side][level], batch)
             token = got.data[..., 0, :]
-            assert int((token != 0).sum()) == int((got.rows() != 0).sum()), \
-                f"decode {side} level {level}: a digit past the level's width is not zero"
             assert torch.equal(token, twin.data[..., 0, :]) and torch.equal(got.scale, twin.scale), \
                 "a second decode launch writes the same"
     out["decode.values"] = as_tokens(made.values, batch)
@@ -189,9 +210,8 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     out.update(decode_planes(decoded, decoded_again, x.shape[0]))
     for side, lo_planes in zip(("read", "write"), lo_made.lo, strict=True):
         for level, lo in enumerate(lo_planes):
-            rebuilt = _rebuilt(lo_made.routes.side(side)[level], lo)
             logical = call.levels[0 if side == "read" else 1][level].shape[-1]
-            assert bool((rebuilt[..., logical:] == 0).all()), f"{side} level {level}: the aligned pad is not zero"
+            rebuilt = _rebuilt(lo_made.routes.side(side)[level], lo, logical)
             out[f"lo.{side}.{level}"] = rebuilt[..., :logical].contiguous()
     if declared.gain_columns:
         out["gain"] = lo_made.gain

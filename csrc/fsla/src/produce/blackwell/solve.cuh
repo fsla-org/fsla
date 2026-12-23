@@ -34,7 +34,7 @@ inline constexpr float kRoundSigned = 12582912.0f;
 //: FIXED by the u8 rows' largest digit and the lo plane's scale (docs/specs/precision/lo-plane.md).
 inline constexpr float kDigits = 255.0f, kResidues = 254.0f;
 //: FIXED by a routing tile's 64 tokens of 16-byte lines and a mask word's 32 tokens.
-inline constexpr int kTileTokens = 64, kWordTokens = 32;
+inline constexpr int kTileTokens = Layout::kRowTokens, kWordTokens = 32;
 //: FIXED by a byte select's encoding: the low byte of each of two words.
 inline constexpr unsigned kByteOfEach = 0x40u;
 
@@ -43,7 +43,8 @@ struct Token {
   int token;
   unsigned plane, word;
   float digits;  //: 255 where the call has the token, 0 past its tokens
-  bool live, stored, first, worded;
+  bool output, stored, first,
+      worded;  //: In the output, in the digit tile, first lane, in the mask.
 
   __device__ static Token of(const Arguments& args, const Place& at, int warp, int lane) {
     const int base = at.token + warp / kBlockWarps * Layout::kBlockTokens
@@ -51,12 +52,12 @@ struct Token {
     const int token = base + lane;
     const unsigned tiled =
         (static_cast<unsigned>(args.tokens) + kTileTokens - 1) / kTileTokens * kTileTokens;
-    const bool live = token < args.tokens;
+    const bool live = token < args.input_tokens;
     return {token,
             static_cast<unsigned>(at.batch * args.heads + at.head),
             static_cast<unsigned>(base / kWordTokens),
             live ? kDigits : 0.0f,
-            live,
+            token < args.tokens,
             static_cast<unsigned>(token) < tiled,
             lane == 0,
             base < args.tokens};
@@ -307,7 +308,7 @@ struct Row {
       ops::store_global_u32_if(
           ops::gather_wide(level.scale[plane.kind], plane.index * args.tokens + at.token,
                            sizeof(float)),
-          __float_as_uint(value * gain), at.live);
+          __float_as_uint(at.token < args.input_tokens ? value * gain : 0.0f), at.output);
     });
   }
 
@@ -336,15 +337,17 @@ struct Row {
       });
       value = ops::rcp_approx((sum[0] + sum[1]) + (sum[2] + sum[3]));
     } else if (job.target.code == kEntmax15) {
-      float threshold = top - 1.0f, held = 0.0f;
+      //: Both sparse solves keep the threshold relative to the row maximum. A large common offset
+      //: can otherwise round the threshold up to the maximum and empty the support.
+      float threshold = -1.0f, held = 0.0f;
 #pragma unroll 1
       for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         float first[2] = {}, second[4] = {}, above[2] = {};
         access.each(job, [&](Chunk& x, int) {
-          const float cut = ops::opaque(threshold);
+          const float most = ops::opaque(top), cut = ops::opaque(threshold);
           static_for<kChunk>([&](auto i) {
             constexpr int kAt = decltype(i)::value;
-            const float t = fmaxf(x.values[kAt] - cut, 0.0f);
+            const float t = fmaxf(x.values[kAt] - most - cut, 0.0f);
             first[kAt % 2] += t;
             second[kAt % 4] = fmaf(t, t, second[kAt % 4]);
             above[kAt % 2] += t > 0.0f ? 1.0f : 0.0f;
@@ -360,28 +363,28 @@ struct Row {
         const float root = ops::sqrt_approx(fmaxf(fmaf(t1, t1, -count * (t2 - 4.0f)), 0.0f));
         threshold += (t1 - root) * ops::rcp_approx(count);
       }
-      const float reach = top - threshold, unit = ops::rcp_approx(reach);
+      const float reach = -threshold, unit = ops::rcp_approx(reach);
       access.each(job, [&](Chunk& x, int j) {
-        const float cut = ops::opaque(threshold);
+        const float most = ops::opaque(top), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
-          const float t = fmaxf(x.values[decltype(i)::value] - cut, 0.0f) * unit;
+          const float t = fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
           return t * t;
         });
         store(args, job, at, out, j);
       });
       value = 0.25f * reach * reach;
     } else {
-      float threshold = top - 1.0f;
+      float threshold = -1.0f;
       int held = 0;
 #pragma unroll 1
       for (int sweep = 0; sweep < kSweepCap; ++sweep) {
         float first[2] = {};
         int above = 0;
         access.each(job, [&](Chunk& x, int) {
-          const float cut = ops::opaque(threshold);
+          const float most = ops::opaque(top), cut = ops::opaque(threshold);
           static_for<kChunk>([&](auto i) {
             constexpr int kAt = decltype(i)::value;
-            const float t = fmaxf(x.values[kAt] - cut, 0.0f);
+            const float t = fmaxf(x.values[kAt] - most - cut, 0.0f);
             first[kAt % 2] += t;
             above += t > 0.0f;
           });
@@ -390,11 +393,11 @@ struct Row {
         held = above;
         threshold += (first[0] + first[1] - 1.0f) * ops::rcp_approx(static_cast<float>(above));
       }
-      const float reach = top - threshold, unit = ops::rcp_approx(reach);
+      const float reach = -threshold, unit = ops::rcp_approx(reach);
       access.each(job, [&](Chunk& x, int j) {
-        const float cut = ops::opaque(threshold);
+        const float most = ops::opaque(top), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
-          return fmaxf(x.values[decltype(i)::value] - cut, 0.0f) * unit;
+          return fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
         });
         store(args, job, at, out, j);
       });
@@ -431,13 +434,14 @@ __device__ __forceinline__ void store_values(const Arguments& args, const Place&
     const int first = j * kChunk / 2, pairs = args.channels / 2;
     if (wide) {
       ops::store_global_u128_if(pairs_at(first + 4), uint4{pair[4], pair[5], pair[6], pair[7]},
-                                at.live && first + 4 < pairs);
+                                at.output && first + 4 < pairs);
       ops::store_global_u128_if(pairs_at(first), uint4{pair[0], pair[1], pair[2], pair[3]},
-                                at.live);
+                                at.output);
     } else {
       static_for<kChunk / 2>([&](auto p) {
         constexpr int kAt = decltype(p)::value;
-        ops::store_global_u32_if(pairs_at(first + kAt), pair[kAt], at.live && first + kAt < pairs);
+        ops::store_global_u32_if(pairs_at(first + kAt), pair[kAt],
+                                 at.output && first + kAt < pairs);
       });
     }
   });

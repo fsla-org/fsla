@@ -56,6 +56,38 @@ def _bundles(tokens: int, heads: int = 2):
     return routes, values, masks
 
 
+@pytest.mark.parametrize("tokens", [17, 40, 65])
+def test_only_real_tokens_contribute_to_the_carry_fold(monkeypatch, tokens):
+    """Every input contributes one unit of mass and one in each value channel to the first leaf.
+    A nonzero bias would route a zero input there too. The layer must request inert extra positions."""
+    from fsla.ops.carry import fold
+    from tests.descriptors import call_descriptor
+
+    def fold_step(routes, values, masks, density, *, state, decay):
+        assert routes.tokens == (tokens + 63) // 64 * 64
+        descriptor = call_descriptor(routes, values, state, serving="carry")
+        fold(routes, values, masks, density, descriptor, state_in=state._plane, state_out=state._plane)
+        return values, state
+
+    monkeypatch.setattr("fsla.layer.prefill", fold_step)
+    term = fsla.RoutingTerm((fsla.entmax(2.0), fsla.entmax(2.0)), gain=False)
+    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,), bias=True)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=1, d_v=64).cuda().eval()
+    with torch.no_grad():
+        layer.route_W.zero_()
+        layer.route_bias.zero_()
+        layer.route_bias[:, ::16] = 4
+        layer.v_proj.weight.zero_()
+        layer.v_proj.weight[:, 0] = 1
+        x = torch.ones(1, tokens, 64, device="cuda", dtype=torch.bfloat16)
+        state = layer.new_state(1, x.device)
+        out, after = layer._prefill(x, state, None)
+    assert after is state and out.shape == (1, tokens, 1, 64)
+    leaves = state.materialize()
+    assert not leaves[:, :, 1:].any()
+    torch.testing.assert_close(leaves[:, :, 0], torch.full_like(leaves[:, :, 0], tokens))
+
+
 def _cut_masks(masks, span: slice):
     """One stretch of a call's masks: the token-packed words of the stretch, whole 32-token words (a window is); an
     absent (dense) entry stays absent."""
@@ -202,12 +234,31 @@ def test_the_memory_handle_cuts_a_call_whose_one_window_of_every_head_does_not_f
     head = sum(step_bytes(dataclasses.replace(context, batch=1, write_heads=1), window_of()))
     layer.segments = fsla.max_memory(3 * head)
     plan = layer._segment_plan(x)
-    assert (plan.tokens, plan.block_sequences, plan.block_heads) == (window_of(), 1, 3) and len(plan.blocks()) == 4
+    # Each 256 x 256 head uses 128 CTAs at 64 channels. Two heads fill the B200's 148 SMs, so the
+    # planner keeps that block for a window even though a third head would fit the byte limit.
+    assert (plan.tokens, plan.block_sequences, plan.block_heads) == (window_of(), 1, 2) and len(plan.blocks()) == 4
     with torch.no_grad():
         segmented, _ = layer(x)
         layer.segments = None
         whole, _ = layer(x)
     torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
+
+
+def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
+    """A short step needs one tile of one head at minimum, even when the card could run more heads."""
+    from fsla.segmentation import step_bytes
+
+    layer = _layer(heads=4).cuda().eval()
+    x = torch.empty(1, 17, 64, device="cuda")
+    one = dataclasses.replace(layer._segment_context(x), write_heads=1)
+    assert step_bytes(one, 17) == step_bytes(one, 64)
+    limit = sum(step_bytes(one, 64))
+    layer.segments = fsla.max_memory(limit)
+    plan = layer._segment_plan(x)
+    assert plan.bounds() == [(0, 17)] and plan.block_heads == 1 and len(plan.blocks()) == 4
+    layer.segments = fsla.max_memory(limit - 1)
+    with pytest.raises(RuntimeError, match=rf"requiring {limit} bytes"):
+        layer._segment_plan(x)
 
 
 def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_sequence_must_be_split():

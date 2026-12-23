@@ -61,7 +61,7 @@ def _planned(calls: list[tuple], window: int = W) -> list[SegmentPlan]:
 
 CASES = [
     (300, None, 1, 300, 300),          # no limit: one step, a partial window
-    (300, 500, 1, 300, 300),           # under the maximum, below a window: one step, nothing padded
+    (300, 500, 1, 300, 300),           # under the maximum, below a window: one logical step below a window
     (10_000, 4_000, 4, 3_072, 784),    # three whole windows a step, the last shorter
     (4_096, 1_024, 4, 1_024, 1_024),   # a window a step
     (4_096, 4_096, 1, 4_096, 4_096),   # exactly the maximum: one step
@@ -304,8 +304,9 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
         calls.clear()
         cut, state = layer._prefill(x, None, None)
     assert state is None, "a stateless call hands no state back, however it is cut"
+    assert whole.shape == cut.shape == (batch, length, layer.num_heads, layer.op_d_v)
     assert calls == [
-        (b1 - b0, h1 - h0, end - start)
+        (b1 - b0, h1 - h0, -(-(end - start) // 64) * 64)
         for block in plan.blocks()
         for (b0, b1), (h0, h1) in [(block.batch, block.heads)]
         for start, end in plan.bounds()
@@ -347,14 +348,14 @@ def _step(tokens, limit, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2
 
 @pytest.mark.parametrize("tokens", [1, 31, 32, 33, 63, 64, 65, W - 1, W, W + 1])
 @pytest.mark.parametrize("read_terms", [1, 3, 16])
-def test_step_bound_counts_mask_unions_and_only_pads_the_routing_rows(tokens, read_terms):
+def test_step_bound_counts_the_physical_tokens_of_every_plane(tokens, read_terms):
     step = _step(tokens, 1, read_terms=read_terms)
     unmasked = _step(tokens, 1, read_terms=read_terms, masks=(0, 0))
-    masks = 6 * (16 * read_terms + 128) * ((tokens + 31) // 32) * 4
+    rows = (tokens + 63) // 64 * 64
+    masks = 6 * (16 * read_terms + 128) * (rows // 32) * 4
     assert step["workspace"] == unmasked["workspace"] + masks
     assert unmasked["workspace"] == 384
-    rows = (tokens + 63) // 64 * 64
-    inputs = 6 * ((read_terms + 1) * (rows * 144 + tokens * 3 * 4) + tokens * 40 * 2)
+    inputs = 6 * rows * ((read_terms + 1) * (144 + 3 * 4) + 40 * 2)
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 
 
@@ -374,6 +375,43 @@ def _cost(count, tokens, **shape):
 
 def _took(cut):
     return cut["tokens"], cut["heads"]
+
+
+def test_a_short_step_fits_the_byte_limit_at_its_tile_boundary_even_below_the_fill_bound():
+    one = _cost(1, 64)
+    assert _cost(1, 1) == _cost(1, 40) == one < _cost(1, 65)
+    assert _took(_cut(40, _cost(32, 64))) == (0, 0)
+    assert _took(_cut(40, _cost(32, 64) - 1)) == (0, 24)
+    assert _took(_cut(40, one)) == (0, 1)
+    assert not _cut(40, one - 1)["served"]
+    assert not _cut(65, one)["served"]
+
+
+@pytest.mark.parametrize("length", [1, 32, 40, 64, 65, 129])
+def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(monkeypatch, length):
+    """Include masked and dense levels, a padded value width and two sequences."""
+    from fsla.ops.carry import scale_products
+
+    layer = fsla.FSLA(_routing(widths=(13, 35), bias=True), hidden_size=32, num_heads=3, d_v=35).eval()
+    x = torch.randn(2, length, 32)
+
+    def check(routes, values, masks, density, *, state, decay):
+        physical = (length + 63) // 64 * 64
+        assert routes.tokens == physical and values.shape == (2, physical, 3, 40)
+        masks.check(routes)
+        planes = [*_block_tensors(routes, values), *masks.tensors(), *scale_products(routes)]
+        context = layer._segment_context(x)
+        step = _step(length, 1, widths=context.widths, masks=context.masked, read_terms=context.read_terms)
+        assert sum(t.numel() * t.element_size() for t in planes) == step["inputs"]
+        assert not values[:, length:].any()
+        for block in (*routes.read, *routes.write):
+            assert not block.rows()[:, length:].any() and not block.scale[..., length:].any()
+        return values, state
+
+    monkeypatch.setattr("fsla.layer.prefill", check)
+    with torch.no_grad():
+        out, _ = layer._prefill(x, None, None)
+    assert out.shape == (2, length, 3, 40)
 
 
 def test_the_fill_bound_is_the_cards_sms_over_the_carrys_ctas_a_write_head():
