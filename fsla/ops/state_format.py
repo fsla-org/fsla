@@ -107,13 +107,15 @@ def encode_pages(logical: torch.Tensor) -> torch.Tensor:
     return out.reshape(*logical.shape[:-2], layout.bytes)
 
 
-def decode_pages(  #: reserved: hi_only is the gates' read-only reconstruction (the decode walk's gates, owed)
+def decode_pages(  #: reserved: hi_only mirrors the decode walk's read-only loads for the state page tests
     stored: torch.Tensor, d_v: int, *, hi_only: bool = False
 ) -> torch.Tensor:
-    """The inverse view: stored ``[..., page_bytes]`` uint8 pages as the logical ``[..., 16, d_v + 1]`` fp32 -- every
-    leaf-channel ``(hi << 8 | lo) * 2^e`` and the mass; ``hi_only`` reads what a READ-ONLY load reconstructs, the records
-    alone (``lo`` taken as zero). ORACLE AND BRIDGE ONLY: a measured path never rejoins a page on the host
-    (docs/specs/state/page.md)."""
+    """Reconstruct ``[..., 16, d_v + 1]`` fp32 values and masses from ``[..., page_bytes]`` uint8 pages.
+
+    A full read returns ``(hi << 8 | lo) * 2^e`` for each channel. A read-only load (``hi_only``) omits
+    the low byte and clamps the mantissa to the encoder's range before scaling. This codec serves the
+    oracle and bridge only (docs/specs/state/page.md).
+    """
     layout = page_layout(d_v)
     if stored.dtype is not torch.uint8 or stored.shape[-1] != layout.bytes:
         raise ValueError(f"a d_v={d_v} state page is {layout.bytes} uint8 bytes; got {stored.dtype} "
@@ -124,10 +126,14 @@ def decode_pages(  #: reserved: hi_only is the gates' read-only reconstruction (
     hi = torch.stack((records[:, :, 0, :2 * d_v], records[:, :, 1, TAIL:]), 2)
     tail = torch.stack((records[:, :, 0, 2 * d_v:], records[:, :, 1, :TAIL]), 2).reshape(count, MMA_K_QUANTUM, TAIL)
     hi = hi.contiguous().view(torch.int16).to(torch.int32).reshape(count, MMA_K_QUANTUM, d_v)
-    lo = pages[:, layout.records:].to(torch.int32).reshape(count, MMA_K_QUANTUM, d_v) * (0 if hi_only else 1)
+    m = hi << 8
+    if hi_only:
+        m.clamp_min_(-_MANTISSA_MAX)
+    else:
+        m |= pages[:, layout.records:].to(torch.int32).reshape(count, MMA_K_QUANTUM, d_v)
     e = tail[..., EXP_AT:EXP_AT + layout.groups].contiguous().view(torch.int8)
     #: an s24 mantissa and a power of two are both exact in fp32, and so is their product above the subnormals.
-    m = ((hi << 8) | lo).reshape(count, MMA_K_QUANTUM, layout.groups, 32).float()
+    m = m.reshape(count, MMA_K_QUANTUM, layout.groups, 32).float()
     values = torch.ldexp(m, e.to(torch.int32).reshape(count, MMA_K_QUANTUM, layout.groups, 1))
     out = torch.empty((count, MMA_K_QUANTUM, d_v + 1), dtype=torch.float32, device=stored.device)
     out[..., :d_v] = values.reshape(count, MMA_K_QUANTUM, d_v)

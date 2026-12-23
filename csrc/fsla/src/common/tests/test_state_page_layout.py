@@ -71,7 +71,7 @@ def test_the_mirrored_record_is_what_the_ruling_states(accessor, dv):
 @pytest.mark.parametrize("dv", WIDTHS)
 def test_the_codec_places_each_field_where_the_accessor_says_and_round_trips(dv):
     """A leaf's hi s16s at ``hi(r)``, its lo bytes at ``lo(r)``, its mass at ``tail(r)`` and its group exponents after
-    it, pads zero; decoding gives back the s24 values exactly, and ``hi_only`` drops the lo bytes alone."""
+    it, pads zero. A read-only load drops the low byte and stays within the encoder's range."""
     layout = fmt.page_layout(dv)
     torch.manual_seed(dv)
     logical = torch.randn(2, 16, dv + 1) * torch.logspace(-6, 6, dv + 1)
@@ -92,6 +92,22 @@ def test_the_codec_places_each_field_where_the_accessor_says_and_round_trips(dv)
         assert torch.equal((m * torch.pow(2.0, e.double()).unsqueeze(-1)).float().reshape(-1), again[0, r, :dv])
     assert not stored[1, layout.tail(5) + 4:layout.tail(5) + 8].any()
     read = fmt.decode_pages(stored, dv, hi_only=True)
-    lo_zeroed = stored.clone()
-    lo_zeroed[..., layout.records:] = 0
-    assert torch.equal(read, fmt.decode_pages(lo_zeroed, dv))
+    expected = stored.clone()
+    for r in range(16):
+        hi = stored[:, layout.hi(r):layout.hi(r) + 2 * dv].view(torch.int16)
+        # The lowest high word needs a low byte of one to stay in range.
+        expected[:, layout.lo(r):layout.lo(r) + dv] = (hi == -32768).byte()
+    assert torch.equal(read, fmt.decode_pages(expected, dv))
+
+
+@pytest.mark.parametrize("dv", WIDTHS)
+@pytest.mark.parametrize("exponent", [0, 105])
+def test_high_only_negative_endpoint_stays_in_the_encoders_range(dv, exponent):
+    """Dropping the low byte can create -2**23, which overflows fp32 at exponent 105."""
+    limit = (1 << 23) - 1
+    page = torch.zeros(1, 16, dv + 1)
+    page[..., :-1] = -limit * 2.0**exponent
+    page[..., -1] = 1
+    stored = fmt.encode_pages(page)
+    assert torch.equal(fmt.decode_pages(stored, dv), page)
+    assert torch.equal(fmt.decode_pages(stored, dv, hi_only=True), page)

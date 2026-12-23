@@ -28,6 +28,22 @@ def test_a_value_width_off_the_step_is_refused_by_name():
         readout_ops.readout(num, den, y, _call(1, 1, 64, 16))
 
 
+def test_large_joint_mass_preserves_the_quotient():
+    """Mix normal and subnormal reciprocals in one warp, up to the largest finite mass."""
+    masses = torch.tensor([2.0**125, 2.0**126, 2.0**126 + 2.0**103, 2.0**127,
+                           1.5 * 2.0**126, torch.finfo(torch.float32).max, 1.0, 0.0], dtype=torch.float32)
+    den = masses.repeat(8).view(1, 1, 64)
+    factors = torch.tensor([1.0, -1.0, 0.5, -0.25, 0.0, 0.75, -0.5, 0.25])
+    num = den.unsqueeze(-1) * factors
+    # At 1.5 * 2^126, rounding the scaled reciprocal twice would push this BF16 tie up.
+    num[..., 4::8, 0] *= 257 / 256
+    y = torch.full((1, 64, 1, 8), float("nan"), dtype=torch.bfloat16, device="cuda")
+    readout_ops.readout(num.cuda(), den.cuda(), y, _call(1, 1, 64, 8))
+    expected = readout_ops.model(num, den)
+    assert torch.equal(expected[0, :6, 0], factors.bfloat16().expand(6, -1))
+    assert torch.equal(y.cpu(), expected)
+
+
 @pytest.mark.parametrize(("batch", "heads", "tokens", "width"), [
     (1, 1, 64, 8),
     (2, 3, 128, 24),

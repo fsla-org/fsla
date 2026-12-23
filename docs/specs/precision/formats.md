@@ -23,11 +23,17 @@ applies-to:
 
 <a id="scale-range"></a>**Scale range.** Prefill folds the u8 normalization into the writer factor once per token
 and head to avoid repeating it for every token pair. Scale products and normalization use fp32. Even with finite
-inputs and a representable final weight, intermediate products can overflow or underflow on the first token.
+inputs and a representable final weight, scale products and intermediate weighted scores can overflow or
+underflow on the first token.
 
 For example, take four levels with matching one-hot rows, each with read scale 2³⁰ and write scale 2⁻³⁰.
 The exact pair weight is one. Both scale products, 2¹²⁰ and 2⁻¹²⁰, fit in fp32, but the writer factor
 2⁻¹²⁰ × 255⁻⁴ rounds to zero before the kernel applies the digits. Extreme scales can produce zeros or NaNs.
+
+An intermediate score can overflow even when both prepared factors are normal fp32 values. Take four
+width-16 levels with matching one-hot rows, each with read scale 2²⁵ and write scale 2⁻²³. The exact pair
+weight is 2¹⁰⁰ × 2⁻⁹² = 256. Intra applies the read factor first, so the weighted score reaches
+approximately 2¹⁰⁰ × 255⁴, beyond fp32 range, before the writer factor 2⁻⁹² × 255⁻⁴ can bring it back down.
 
 A u8 byte is exact in bf16. The [joint readout rule](../kernels/intra.md#tolerances) charges the weighted sum
 on both planes before division and one final narrowing. THE OUTPUT LINE IS FP32: a CTA's partials and its adds across CTAs are fp32, with no

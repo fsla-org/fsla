@@ -60,11 +60,21 @@ __device__ __forceinline__ float rcp_approx(float x) {
   return d;
 }
 
-//: THE RECIPROCAL ROUNDED TO NEAREST of an `x` whose reciprocal is normal (`2^-126 < |x| < 2^126`): the approximation and one Newton step
-//: in fused multiply-adds, the IEEE reciprocal's fast path without its range check and slow path -- see docs/guides/atoms.md
-__device__ __forceinline__ float rcp_rn_normal(float x) {
-  const float w = rcp_approx(x);
-  return __fmaf_rn(w, __fmaf_rn(-x, w, 1.0f), w);
+//: Round the reciprocal of a positive normal input once, including subnormal results.
+__device__ __forceinline__ float rcp_rn_positive(float x) {
+  const bool large = x >= 0x1p126f;
+  const float d = large ? x * 0.125f : x;
+  const float w = rcp_approx(d);
+  const float inverse = __fmaf_rn(w, __fmaf_rn(-d, w, 1.0f), w);
+  if (!large) return inverse;
+
+  //: Truncate 8/x back to the subnormal grid. Decide the last bit from the original
+  //: denominator so rounding twice cannot move the result across a midpoint.
+  const float q = __fmul_rz(inverse, 0.125f);
+  const float residual = __fmaf_rn(-x, q, 1.0f);
+  //: x times half a subnormal step (2^-150), formed by shifting the normal exponent.
+  const float half_step = __uint_as_float(__float_as_uint(x) - (150u << 23));
+  return __uint_as_float(__float_as_uint(q) + (residual > half_step));
 }
 
 //: THE SUMS PAST A BOUND WITH THE LEAST MEMBER: where `x > bound`, one more to `n`, `x` to `sum`, `x^2` to `squares`
