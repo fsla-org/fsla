@@ -2,7 +2,7 @@
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "LICENSE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "NOTICE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "9f96106ba388eedb", "target": "README.md#citation"}
-{"pinned_at": "f171d77cd531", "reviewed": true, "sha256": "e70c932ad6da4469", "target": "README.md#supported-configurations"}
+{"pinned_at": "83aba5967dfc", "reviewed": true, "sha256": "c2fed53760809832", "target": "README.md#supported-configurations"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "bazel"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "csrc/fsla"}
 {"pinned_at": "354348e5078e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/arch_runtime.cu"}

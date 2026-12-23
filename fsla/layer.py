@@ -48,7 +48,7 @@ import torch.nn as nn
 
 from fsla._inference_copy import InferenceCopy, reads_copy
 from fsla._state import DenseState, dense_state
-from fsla.engine.decode_step import decode_step
+from fsla.engine.decode_step import run_step
 from fsla.engine.facts.call import refuse_backward
 from fsla.interface import (
     BackwardNotImplemented,
@@ -337,7 +337,7 @@ class FSLA(nn.Module):
         routes, values = produce_decode(x, self.routing, self._weights(x))
         #: decode's envelope is its own -- general in the topology -- so it is never asked the PREFILL matrix's questions.
         self.validate_decode_envelope(values, *routes.tensors(), *(() if decay is None else decay.dials))
-        out, _state = decode_step(routes, values, state, decay=decay)
+        out, _state = run_step(routes, values, state, decay=decay, dependent=True)
         return out
 
     def _project(self, out: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:

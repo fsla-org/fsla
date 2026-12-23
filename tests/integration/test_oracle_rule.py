@@ -107,6 +107,13 @@ def test_a_slot_whose_allowance_is_zero_must_be_exact_and_a_non_finite_slot_fail
             assert_slots_close(torch.tensor([bad]), torch.tensor([1.0]), rule=DECODE_Y, what="not finite")
 
 
+def test_decodes_readout_rule_passes_the_oracle_rounded_to_its_bf16_output_and_no_error_twice_that():
+    reference = torch.linspace(-8.0, 8.0, 4097, dtype=torch.float64)
+    assert_slots_close(reference.float().bfloat16().double(), reference, rule=DECODE_Y, what="the oracle, rounded")
+    with pytest.raises(AssertionError):
+        assert_slots_close(reference * (1 + 2.0 ** -7), reference, rule=DECODE_Y, what="twice the rounding")
+
+
 def test_every_rule_declares_its_clauses():
     assert len({rule.name for rule in RULES}) == len(RULES)
     for rule in RULES:

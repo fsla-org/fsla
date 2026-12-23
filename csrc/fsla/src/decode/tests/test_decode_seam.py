@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE DECODE OP'S SEAM, WITHOUT A DEVICE (fsla/ops/decode.py's ``step``, the extension's decode entry,
 docs/specs/kernels/decode.md): the step hands the extension the bundle's own tile-major rows and plane-major scales, in
-the shape the entry's ``rows_of`` and ``scale_of`` admit, and reads the entry's ``[B H, d_v]`` output as
-``[B, 1, H, d_v]``, term plane ``h`` of sequence ``b`` from the entry's row ``b H + h``. The extension is a recorder
-here, so a shape the op misreads fails on the host, before a card runs. Owed while the decode kernel is not built: the step
-refuses by name before it reaches the entry.
+the shape the entry admits, its scratch a joint row and an arrival count a write head, and returns the ``[B, 1, H_w, d_v]``
+rows the entry wrote. The extension is a recorder here, so a shape the op misreads fails on the host, before a card runs.
 
 Symbols: ``B`` sequences, ``H_w`` write heads, ``G`` read terms per write head, ``H = H_w G`` term planes, ``d_v`` channels.
 """
@@ -19,22 +17,62 @@ import torch
 import fsla
 from fsla.engine import decode_step
 from fsla.ops import decode as bodies
+from fsla.ops.descriptor import Descriptor
+from fsla.ops.produce import produce_decode
 from fsla.routing.quant import tile_shape
 from tests.conftest import reference_produce
 
 
+@pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 72])
+def test_direct_decode_refuses_unsupported_widths_before_dispatch(d_v):
+    values = torch.empty(1, 1, 2, d_v, dtype=torch.bfloat16)
+    routes = SimpleNamespace(tokens=1, batch=1, write_heads=2, device=values.device)
+    with pytest.raises(ValueError, match=rf"multiple of 8 up to 64.*d_v={d_v}\b"):
+        fsla.decode_step(routes, values, None)
+
+
+def _layer_step(logical):
+    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((fsla.softmax(),)),
+                           read=(fsla.RoutingTerm((fsla.softmax(),)),))
+    layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=logical).double()
+    x = torch.ones(1, 1, 32, dtype=torch.float64)
+    with torch.no_grad():
+        routes, values = produce_decode(x, routing, layer._weights(x))
+    return layer, routes, values.to(torch.bfloat16)
+
+
+@pytest.mark.parametrize("logical, width", [(1, 8), (13, 16), (24, 24), (32, 32), (33, 40), (48, 48), (56, 56), (63, 64)])
+def test_decode_accepts_the_layer_producers_padded_values_and_state(logical, width):
+    layer, routes, values = _layer_step(logical)
+    state = layer.new_state(1, values.device)
+    assert values.shape == (1, 1, 2, width) and state.shape[-1] == width + 1
+    assert not values[..., logical:].count_nonzero()
+    decode_step.validate_context(routes, values, state, None)
+    decode_step.backing(state, routes, values)
+
+
+def test_decode_refuses_a_state_with_the_same_head_count_split_across_different_sequences():
+    layer, routes, values = _layer_step(32)
+    state = fsla.dense_state(layer.routing, batch=2, write_heads=1, d_v=32, device=values.device)
+    with pytest.raises(ValueError, match=r"state \[B, H_w\]=\(1, 2\).*got \(2, 1\)"):
+        fsla.decode_step(routes, values, state)
+
+
 class _Entry:
-    """The extension's decode entry as a recorder: its arguments kept, its output row ``i`` holding ``i d_v + c``."""
+    """The extension's decode entry as a recorder: its arguments kept, its output's value ``i`` in storage order ``i``."""
 
-    def __init__(self, rows: int, d_v: int):
-        self.rows, self.d_v, self.calls = rows, d_v, []
+    NAMES = ("out", "state", "joint", "arrivals", "read", "write", "read_scale", "write_scale", "v", "eps", "ctas",
+             "descriptor", "dependent")
 
-    def fsla_decode_forward(self, **kwargs):
-        self.calls.append(kwargs)
-        return torch.arange(self.rows * self.d_v, dtype=torch.float32).view(self.rows, self.d_v)
+    def __init__(self):
+        self.calls = []
+
+    def decode(self, *args):
+        call = dict(zip(self.NAMES, args, strict=True))
+        self.calls.append(call)
+        call["out"].copy_(torch.arange(call["out"].numel()).view(call["out"].shape))
 
 
-@pytest.mark.requires_kernel("decode")
 @pytest.mark.parametrize("widths, read_terms", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
 def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_write_head(monkeypatch, widths, read_terms):
     routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
@@ -48,10 +86,11 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
     B, H, H_w = routes.batch, routes.term_planes, routes.write_heads
     assert read_terms * H_w == H and H != 1, "the case tells the term planes from the write heads"
 
-    entry = _Entry(B * H_w, d_v)
+    entry = _Entry()
     monkeypatch.setattr(bodies, "extension", lambda: entry, raising=False)
-    held = bodies.DecodeScratch.build(B, H, H_w, d_v + 1, "cpu")
-    launch = decode_step.build_launch(SimpleNamespace(words=(1, 2, 3)), routes, values, torch.empty(0), held)
+    held = bodies.DecodeScratch.build(B * H_w, 32, "cpu")
+    descriptor = Descriptor(kernel="decode", device=-1, call=(("stamp", 0),), words=(1, 2, 3))
+    launch = decode_step.build_launch(descriptor, routes, values, torch.empty(0), held)
     y = bodies.step(launch)
 
     (call,) = entry.calls
@@ -67,5 +106,41 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
     assert call["v"] is values and call["descriptor"] == [1, 2, 3]
 
     assert tuple(y.shape) == (B, 1, H_w, d_v)
-    expected = torch.arange(B * H_w * d_v, dtype=torch.float32).view(B, H_w, d_v)
-    assert torch.equal(y[:, 0], expected), "head w of sequence b must map to row b H_w + w"
+    assert y is call["out"] and torch.equal(y.float().flatten(), torch.arange(B * H_w * d_v).bfloat16().float())
+    assert tuple(call["joint"].shape) == (B * H_w, 32 + bodies.ROW_PAD) and tuple(call["arrivals"].shape) == (B * H_w,)
+    assert call["ctas"] == 0 and call["eps"] == bodies.READOUT_EPS and not call["dependent"]
+
+    # A token sliced out of a multi-sequence chain has a gap between batches.
+    token = torch.stack((values, values), dim=1)[:, 0]
+    assert not token.is_contiguous()
+    strided = decode_step.build_launch(descriptor, routes, token, launch.operands.state_plane, held)
+    assert strided.operands.v.is_contiguous() and torch.equal(strided.operands.v, token)
+
+
+def test_stamped_step_binds_and_plays_the_same_operands_once(monkeypatch):
+    _, routes, values = _layer_step(32)
+    descriptor = Descriptor(kernel="decode", device=-1, call=(("stamp", 1),), words=(1, 2, 3))
+    held = bodies.DecodeScratch.build(2, 32, "cpu")
+    launch = decode_step.build_launch(descriptor, routes, values, torch.empty(0), held)
+    events = []
+    calls = []
+
+    def hold():
+        events.append("hold")
+        return True
+
+    def decode(*args):
+        events.append("decode")
+        calls.append(args)
+        if "play" in events:
+            args[0].fill_(7)
+
+    entry = SimpleNamespace(decode=decode, fsla_trace_hold=hold,
+                            fsla_trace_play=lambda: events.append("play"), fsla_trace_done=lambda: events.append("done"))
+    monkeypatch.setattr(bodies, "extension", lambda: entry)
+    monkeypatch.setattr("fsla.ops._ext.extension", lambda: entry)
+    y = bodies.step(launch)
+    assert events == ["hold", "decode", "play", "decode", "done"]
+    bind, play = calls
+    assert all(a is b for a, b in zip(bind, play, strict=True))
+    assert y is play[0] and torch.all(y == 7)

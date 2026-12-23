@@ -143,8 +143,8 @@ on the argv and the content of every input the compiler reported reading.
 ## <a id="arm-lists"></a>The arm lists
 
 `csrc/fsla/src/<family>/arms.bzl` declares a family's arms and `bazel/arms.bzl` instantiates them
-([`build-graph.md#arms`](build-graph.md#arms)); the shipped families are `ARM_FAMILIES` there. The decode's arm is
-`d_v × levels × group`, the planning launch's the call's `levels`; the box's per-level extents, the depth and the widths are runtime addressing. A family's arms are
+([`build-graph.md#arms`](build-graph.md#arms)); the shipped families are `ARM_FAMILIES` there. Decode selects its arm by
+stored value width, depth and stamp level, the planning launch's the call's `levels`; the box's per-level extents, the depth and the widths are runtime addressing. A family's arms are
 the rows its matcher reaches over its descriptors: every row of a shipped family is built by a default build and shipped, and a family whose
 kernel is not built (`arm_family`'s `built = False`) keeps its rows and builds none.
 

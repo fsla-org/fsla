@@ -1,25 +1,29 @@
 ---
 id: kernels/decode
-spec: Decode is its own kernel, one launch a step: a sparse gather-GEMV over the state's pages, a wave of resident CTAs visiting write heads from a work queue, deposit before readout.
+spec: Decode is its own kernel, one launch a step: a sparse gather-GEMV over the state's pages, a wave of resident CTAs dividing the write heads evenly, deposit before readout, one joint sum a head.
 applies-to:
   - "csrc/fsla/src/decode/**"
   - "fsla/ops/decode.py"
 ---
 ## What
 
-At `T = 1` every tiling decision is degenerate. <a id="arm"></a>An arm's key is its implementation's
+<a id="arm"></a>The build generates one compilation unit per arm. Each implementation declares its key
 (`csrc/fsla/src/decode/<family>/arms.bzl`, [families](families.md)); the widths, the state's level order and the operand storage
 types are run-time addressing. Its operands are read from the bundle's own views by the step itself; <a id="no-masks"></a>it
-takes no mask and no density: the step ballots its digits. One wave of resident CTAs VISITS write heads from a work queue: a
-visit stages its write head's and its `G` read terms' digits, <a id="touched-set"></a>enumerates the touched set (the union
-of the write and the read supports) over the state's level order as an exact mixed radix, and walks the touched pages
-update-then-read. The deposit lands once before any term reads the row. Global atomics keep a numerator and
-mass per term, omitting the term factor. Once all contributions have arrived, the write head's finish
-applies the [same joint read as prefill](intra.md#readout) within the step. It scales each pair by that term's
-factor, sums all G pairs in fp32, adds eps once to the mass and writes one bf16 vector per write head.
-A zero factor contributes nothing and an all-zero read returns zero. A read-only leaf pulls its record alone (its read window:
-its hi line and its pair's tails, [`format.md`](../state/format.md#value-layout)), a written one its lo line too. The step
-updates the state's plane in place. No family's implementation is built.
+takes no mask and no density: the step ballots its digits. One wave of resident CTAs divides the call's write heads
+among them by arithmetic, with no work queue. A VISIT is a CTA's share of one head: it stages the write head's and its `G` read
+terms' digits, <a id="touched-set"></a>lists the touched set (the union of the write and the read supports) over the state's
+level order as an exact mixed radix a set, the write's and then each term's, a leaf taken by the first set that holds it, and
+walks the touched pages update-then-read. The deposit lands once before the row is read.
+<a id="joint-coefficient"></a>THE READ TERMS ARE ONE SUM: a leaf's read coefficient is the sum over the terms of each term's
+[factor](../interface/operands.md#term-factor) times its digits, formed in fp32 before the state is read, so a leaf is read
+once and a head keeps one numerator and one mass whatever `G` is. Global atomics join them across the head's CTAs. Once all
+contributions have arrived, the write head's finish applies the [readout's arithmetic](intra.md#readout) within the step: it
+adds eps once to the mass and writes one bf16 vector per write head. A zero factor contributes nothing and an all-zero read
+returns zero. A read-only leaf needs its hi line and its own tail.
+A written leaf also needs its lo line ([`format.md`](../state/format.md#value-layout)). The step updates the state
+in place. The Blackwell implementation reads each eight-byte tail independently because a different CTA can
+write the other tail of the pair.
 
 ### <a id="its-cells"></a>Its cells
 
@@ -29,12 +33,16 @@ depth, its write heads and the `G` read terms a write head, its value width -- a
 empty state, or `carried`, a drawn one). An implementation's spec states each decode cell's irreducible work
 ([families](families.md#the-irreducible-work)), and its
 timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
-`measure/cells/decode.py`), and its `:time` and `:floor`, declared next to it when it is rebuilt, are on
-`decode-alt-k4-256x256-carried-h4-s7106`. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves), not the step's.
+`measure/cells/decode.py`), and `:time` covers the two 256 × 256 cells and the sparse and dense four-level cells listed in
+the implementation spec. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves), not the step's.
 
 ## Why
 
 Blake (2026-12-15): "Yes, one vector per write head".
+
+Blake (2026-12-21), on every term's factor folded into a leaf's read coefficient, so that a head has one sum: "basicalyl we
+fold all g into one sum? yeah thats right"; on an even split of the heads by arithmetic in place of the work queue, and on the
+write's leaves and then each term's, a leaf an earlier set holds skipped, in place of a product of the levels' unions: "ok".
 
 Blake (2026-11-24): "decode doesn't need it, once again it has its own design"; (2026-11-27) decode takes no mask, its step
 ballots the digits it loads.

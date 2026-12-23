@@ -22,6 +22,7 @@ filegroup(
         "//fsla/ops:_ext",
         "//fsla/ops:decode",
         "//fsla/ops:init",
+        "//fsla/ops:prefill",
         "//fsla/ops:produce",
         "//fsla:_state",
         ":core",
