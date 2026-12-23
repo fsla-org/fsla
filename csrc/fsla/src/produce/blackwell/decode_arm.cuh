@@ -65,7 +65,12 @@ struct DecodeSupply {
     const CUtensorMap* states = &args.maps.states;
     const CUtensorMap* weights = args.maps.weights;
     const unsigned stride = static_cast<unsigned>(args.stride);
-    const int left = unit.octets - pass * F::kPassOctets;
+    const int first = pass * F::kPassOctets;
+    const int left = unit.octets - first;
+    const bool route = args.route_bytes != 0 && unit.kind != F::kValues && first < unit.logits;
+    const bool gain = unit.gained && first + F::kPassOctets > unit.logits;
+    const unsigned bias_bytes =
+        static_cast<unsigned>((route ? args.route_bytes : 0) + (gain ? args.gain_bytes : 0));
     const unsigned lines = static_cast<unsigned>(
         F::kStateLines + (left < F::kPassOctets ? left : F::kPassOctets) * F::kOctet);
 #pragma unroll 1
@@ -77,7 +82,8 @@ struct DecodeSupply {
       const ops::SmemAddr base = S::stage(args, ring.at), full = ops::smem_addr(&edge.ready);
       stamps.stamp(warpline::kIssue, DecodeStamps::kCopies,
                    marked && pass == 0 && copy < DecodeStamps::kCopiesStamped);
-      ops::mbar_expect_bytes_if(full, ops::ByteCount{lines * stride * Layout::kLineBytes}, leader);
+      const unsigned bytes = lines * stride * Layout::kLineBytes + (copy == 0 ? bias_bytes : 0u);
+      ops::mbar_expect_bytes_if(full, ops::ByteCount{bytes}, leader);
       ops::stage_box_4d_if(base, states, c0, c1, place.sequence, 0, full, leader);
 #pragma unroll 1
       for (int c = 0; c < unit.copies[pass]; ++c) {
@@ -86,6 +92,17 @@ struct DecodeSupply {
             base + stride * (F::kStateLines + (word & Layout::kCopyField)) * Layout::kLineBytes,
             weights + ((word >> Layout::kCopyMapShift) & Layout::kCopyField), c0, c1,
             static_cast<int>(word >> Layout::kCopyColumnShift), place.head, full, leader);
+      }
+      //: The first copy alone carries the pass's bias boxes, including across the register grant.
+      if (copy == 0 && bias_bytes != 0) {
+        const auto dst = S::bias(args, ring.at);
+        const int column =
+            args.route_start + place.head * args.routing_columns + unit.source + first * F::kOctet;
+        const int gains = args.gain_start + place.head * args.gain_columns;
+        ops::stage_box_4d_if(dst, &args.maps.route_bias, column - column % F::kBiasGroup, 0, 0, 0,
+                             full, leader && route);
+        ops::stage_box_4d_if(dst + args.gain_offset, &args.maps.gain_bias,
+                             gains - gains % F::kBiasGroup, 0, 0, 0, full, leader && gain);
       }
       ring.advance(args);
     }
@@ -169,8 +186,9 @@ struct DecodeProject {
   template <int Count, class Stamps>
   __device__ __forceinline__ static void pass(const DecodeArguments& args,
                                               DecodeControlBlock& edges, ops::SmemAddr slot,
-                                              int octet, int first, int lane, bool high,
-                                              DecodeRing& ring, Stamps& stamps, bool marked) {
+                                              const DecodeUnit& unit, int head, int octet,
+                                              int first, int lane, bool high, DecodeRing& ring,
+                                              Stamps& stamps, bool marked) {
     if constexpr (Count == 0) {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
@@ -186,6 +204,7 @@ struct DecodeProject {
     } else {
       constexpr int kChains = chains(Count);
       float sums[Count][kChains][4] = {};
+      uint2 bias[Count] = {};
       const unsigned stride = static_cast<unsigned>(args.stride);
       int left = args.stages;
 #pragma unroll 1
@@ -198,6 +217,25 @@ struct DecodeProject {
                      marked && copy < DecodeStamps::kCopiesStamped);
         const ops::SmemAddr base = S::stage(args, ring.at);
         const int live = left < args.stride ? left : args.stride;
+        //: Each lane holds the same column pair for its two sequences. Read both shifts before
+        //: releasing the first copy, then add them after reducing the chains in their original order.
+        if (copy == 0 && unit.kind != F::kValues) {
+          const auto box = S::bias(args, ring.at);
+          const int route =
+              (args.route_start + head * args.routing_columns + unit.source) % F::kBiasGroup;
+          const int gains = (args.gain_start + head * args.gain_columns) % F::kBiasGroup;
+          static_for<Count>([&](auto i) {
+            constexpr int kAt = decltype(i)::value;
+            const int local = first + F::kProjectors * kAt;
+            const int gain = octet + local - unit.logits;
+            const int offset =
+                (gain >= 0 ? gains + gain * F::kOctet : route + local * F::kOctet) + (lane % 4) * 2;
+            const auto at = box + (gain >= 0 ? args.gain_offset : 0) + offset * sizeof(float);
+            const bool live = gain >= 0 || args.route_bytes != 0;
+            bias[kAt].x = ops::load_shared_u32_if(at, live);
+            bias[kAt].y = ops::load_shared_u32_if(at + sizeof(float), live);
+          });
+        }
         //: The even stage is ready on entry. Load each next stage before stepping its predecessor, then
         //: consume the last pair or single stage without reading another copy of either operand set.
         Operands<Count> even = load<Count>(base, stride, 0, first, lane, high);
@@ -232,6 +270,12 @@ struct DecodeProject {
           static_for<kChains - 1>(
               [&](auto c) { total[kOf] += sums[kAt][decltype(c)::value + 1][kOf]; });
         });
+        if (unit.kind != F::kValues) {
+          total[0] += __uint_as_float(bias[kAt].x);
+          total[1] += __uint_as_float(bias[kAt].y);
+          total[2] += __uint_as_float(bias[kAt].x);
+          total[3] += __uint_as_float(bias[kAt].y);
+        }
         //: A lane's sums of its column pair for the first eight sequences, then for the last eight.
         const ops::SmemAddr block =
             slot
@@ -246,24 +290,29 @@ struct DecodeProject {
   //: A projector warp's passes of a unit: of a pass's twelve octets it takes every third from its own index.
   template <class Stamps>
   __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
-                                             const DecodeUnit& unit, ops::SmemAddr slot, int warp,
-                                             int lane, bool high, DecodeRing& ring, Stamps& stamps,
-                                             bool marked) {
+                                             const DecodeUnit& unit, ops::SmemAddr slot, int head,
+                                             int warp, int lane, bool high, DecodeRing& ring,
+                                             Stamps& stamps, bool marked) {
 #pragma unroll 1
     for (int index = 0; index < unit.passes; ++index) {
       const int octet = index * F::kPassOctets;
       const int left = unit.octets - octet - warp;
       const int mine = left <= 0 ? 0 : (left + F::kProjectors - 1) / F::kProjectors;
       if (mine >= 4) {
-        pass<4>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
+        pass<4>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+                marked && index == 0);
       } else if (mine == 3) {
-        pass<3>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
+        pass<3>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+                marked && index == 0);
       } else if (mine == 2) {
-        pass<2>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
+        pass<2>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+                marked && index == 0);
       } else if (mine == 1) {
-        pass<1>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
+        pass<1>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+                marked && index == 0);
       } else {
-        pass<0>(args, edges, slot, octet, warp, lane, high, ring, stamps, marked && index == 0);
+        pass<0>(args, edges, slot, unit, head, octet, warp, lane, high, ring, stamps,
+                marked && index == 0);
       }
     }
   }
@@ -324,49 +373,15 @@ struct DecodeSolve {
     });
   }
 
-  //: A row's biases as a lane holds them: its octet of logits', and its octet of the head's gains'.
-  struct Biases {
-    unsigned shift[F::kOctet], gain[F::kOctet];
-  };
-
-  //: A unit's biases, asked for before the warp waits for the unit's sums, each from an address the head has: none is
-  //: under a lane's condition, and they land while the unit is projected.
-  __device__ __forceinline__ static Biases ask(const DecodeArguments& args, const DecodeUnit& unit,
-                                               const DecodePlace& place, int lane) {
-    Biases out{};
-    if (ops::lane_any(args.route_bias != nullptr && unit.kind != F::kValues)) {
-      static_for<F::kOctet>([&](auto k) {
-        constexpr int kAt = decltype(k)::value;
-        const int logit = lane * F::kOctet + kAt;
-        const unsigned column = static_cast<unsigned>(
-            place.head * args.routing_columns + unit.source + (logit < unit.width ? logit : 0));
-        out.shift[kAt] = ops::load_global_u32(
-            static_cast<const unsigned*>(ops::gather_wide(args.route_bias, column, sizeof(float))));
-      });
-    }
-    if (ops::lane_any(unit.gained)) {
-      static_for<F::kOctet>([&](auto k) {
-        constexpr int kAt = decltype(k)::value;
-        const int slot = lane * F::kOctet + kAt;
-        const unsigned column = static_cast<unsigned>(place.head * args.gain_columns
-                                                      + (slot < args.gain_columns ? slot : 0));
-        out.gain[kAt] = ops::load_global_u32(
-            static_cast<const unsigned*>(ops::gather_wide(args.gain_bias, column, sizeof(float))));
-      });
-    }
-    return out;
-  }
-
   //: A row of one sequence: its solve across the lanes, an octet a lane, and its stores.
   __device__ __forceinline__ static void row(const DecodeArguments& args, const DecodeUnit& unit,
                                              const DecodePlace& place, int sequence, int lane,
-                                             float* x, const float* gains, const Biases& asked) {
+                                             float* x, const float* gains) {
     const int width = unit.width;
-    const unsigned* shift = asked.shift;
     //: A logit past the row's width is absent: under every threshold, and nothing in an exponential's sum.
     static_for<F::kOctet>([&](auto k) {
       constexpr int kAt = decltype(k)::value;
-      x[kAt] = lane * F::kOctet + kAt < width ? x[kAt] + __uint_as_float(shift[kAt]) : -INFINITY;
+      x[kAt] = lane * F::kOctet + kAt < width ? x[kAt] : -INFINITY;
     });
     float top[1] = {fmaxf(fmaxf(fmaxf(x[0], x[1]), fmaxf(x[2], x[3])),
                           fmaxf(fmaxf(x[4], x[5]), fmaxf(x[6], x[7])))};
@@ -459,7 +474,7 @@ struct DecodeSolve {
       float logit = 0.0f;
       static_for<F::kOctet>([&](auto k) {
         constexpr int kAt = decltype(k)::value;
-        logit = held % F::kOctet == kAt ? gains[kAt] + __uint_as_float(asked.gain[kAt]) : logit;
+        logit = held % F::kOctet == kAt ? gains[kAt] : logit;
       });
       const float gain = slot >= 0 ? softplus(logit) : 1.0f;
       ops::store_global_u32_if(
@@ -473,8 +488,7 @@ struct DecodeSolve {
   //: warp whose sequence the call does not have releases the slot and takes nothing.
   __device__ __forceinline__ static void run(const DecodeArguments& args, const DecodeUnit& unit,
                                              const DecodePlace& place, ops::SmemAddr slot,
-                                             int released, int member, int lane,
-                                             const Biases& asked) {
+                                             int released, int member, int lane) {
     const int sequence = place.sequence + member;
     //: What the warp branches on is voted, so the branch is the whole warp's.
     if (!ops::lane_any(sequence < args.batch)) {
@@ -488,7 +502,7 @@ struct DecodeSolve {
     if (ops::lane_any(unit.kind == F::kValues)) {
       values(args, unit, place, sequence, lane, sums);
     } else {
-      row(args, unit, place, sequence, lane, sums, gains, asked);
+      row(args, unit, place, sequence, lane, sums, gains);
     }
   }
 };
@@ -531,14 +545,13 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
     for (int i = 0; i < place.units; ++i) {
       const auto& unit = args.unit[place.first + i];
       const bool marked = i < T::kUnits;
-      const auto asked = DecodeSolve<Bt>::ask(args, unit, place, lane);
       stamps.stamp(warpline::kWaitBegin, T::kSums, marked);
       ops::rendezvous_group(DecodeEdge::ready(at), F::kHandoffThreads);
       stamps.waited(marked);
       stamps.stamp(warpline::kWaitEnd, T::kSums, marked);
       stamps.stamp(warpline::kPhaseBegin, T::kSolve, marked);
-      DecodeSolve<Bt>::run(args, unit, place, S::slot(at), DecodeEdge::released(at),
-                           warp - F::kFirstSolver, lane, asked);
+      DecodeSolve<Bt>::run(args, unit, place, S::slot(args, at), DecodeEdge::released(at),
+                           warp - F::kFirstSolver, lane);
       stamps.stamp(warpline::kPhaseBegin, T::kAwait, marked);
       at = at + 1 == F::kSlots ? 0 : at + 1;
     }
@@ -574,8 +587,9 @@ __device__ __forceinline__ void decode_cta(const DecodeArguments& args, int thre
         //: A slot's next unit waits for the solvers of the unit before it there.
         if (reused) ops::rendezvous_group(DecodeEdge::released(at), F::kHandoffThreads);
         stamps.stamp(warpline::kPhaseBegin, T::kProject, marked);
-        DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(at), warp, lane,
-                               args.batch - place.sequence > F::kOctet, ring, stamps, marked);
+        DecodeProject<Bt>::run(args, edges, args.unit[place.first + i], S::slot(args, at),
+                               place.head, warp, lane, args.batch - place.sequence > F::kOctet,
+                               ring, stamps, marked);
         ops::publish_fence();
         ops::rendezvous_arrive(DecodeEdge::ready(at), F::kHandoffThreads);
         stamps.stamp(warpline::kArrive, T::kSums, marked);
