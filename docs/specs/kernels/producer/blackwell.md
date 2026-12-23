@@ -17,6 +17,10 @@ run of one write head's projection columns, whole rows, at most 256 wide. A GROU
 blocks, an accumulator a block. A STAGE is 64 of the hidden width: a group's slice of each block's hidden states and of
 the tile's weights.
 
+The raw launch checks the byte ranges of the contiguous operands before clearing counters or
+launching either form. Every nonempty output must be disjoint from all inputs and other outputs.
+Read-only inputs can share storage. Disjoint views of the same allocation are valid.
+
 ### Ownership
 
 A CTA owns one sequence, one write head and a RUN of that sequence's token blocks, for every column of that head: its
@@ -55,12 +59,15 @@ time, and within a stage the pair's live blocks.
    BF16 pieces. This conversion is why it uses registers before shared memory. The prefill solvers add
    the gain biases to the gain sums.
 2. **Project.** The issuer steps each live block's hidden-state slice against the stage's weight slice into that
-   block's accumulator, and commits the stage. A tile's first step overwrites its accumulator and the rest accumulate.
+   block's accumulator, and commits the stage. The first hidden step overwrites the accumulator. The rest
+   accumulate. Each live block adds the routing bias once, after its last hidden step, so a large common
+   bias cannot erase separate small contributions before they sum.
 3. **Hand over.** After a tile's last commit the solver warps load each accumulator's rows into registers, which frees
    its columns: the registers are the second buffer. An accumulator is released once its own rows are held, and the next
    tile's first step into it waits for that release alone. A tile's rows are held in order as far as the threads' room
    goes. A row past that room, or wider than a thread holds, stays in tensor memory and is swept from there, and its
-   accumulator is released after its last sweep.
+   accumulator is released after its last sweep. Each solver warp synchronizes after its lanes' tensor fences
+   and before one lane signals release.
 4. **Solve.** Each thread solves its tokens' rows alone: a lane is a token, so no value crosses lanes. A row's logits
    past its logical width are absent from the solve. A softmax row takes its max, an exponential a logit and their
    sum. An entmax 1.5 or sparsemax row takes its max and sweeps of sums at a threshold. A sweep moves the threshold to

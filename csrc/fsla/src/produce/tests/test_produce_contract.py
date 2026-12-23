@@ -72,6 +72,36 @@ def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_tho
     assert torch.equal(made.density, density_of_masks(routes, masks))
 
 
+@pytest.mark.parametrize("biased", [False, True])
+def test_prefill_reuses_bias_lines_only_after_the_last_stage(biased):
+    """Five 129-wide rows occupy five tiles, wrapping both sets of bias lines. The first run
+    spans two pairs on B200 and the last pair has 17 live tokens. Each head and side has its
+    own winning column, changed by the bias when present."""
+    import fsla
+    from fsla.ops.produce import launch
+    from fsla.routing.types import entmax
+
+    heads, sides, width = 4, 5, 129
+    term = fsla.RoutingTerm((entmax(2.0),), gain=False)
+    routing = fsla.Routing(topology=(width,), write=term, read=(term,) * (sides - 1), bias=biased)
+    layer = fsla.FSLA(routing, hidden_size=256, num_heads=heads, d_v=8).cuda().eval()
+    x = torch.ones(1, 37 * 256 + 17, 256, device="cuda", dtype=torch.bfloat16)
+    with torch.no_grad():
+        index = torch.arange(heads * sides, device="cuda").view(heads, sides)
+        signal = torch.nn.functional.one_hot(index, width)
+        layer.route_W.zero_()
+        layer.route_W[..., ::64] = signal.flatten(1).unsqueeze(-1) * 0.25
+        if biased:
+            signal = torch.nn.functional.one_hot(width - 1 - index, width)
+            layer.route_bias.copy_(signal.flatten(1) * 2)
+        routes = launch(x, routing, layer._weights(x)).routes
+    expected = signal.byte() * 255
+    for side, rows in (("write", expected[:, 0]), ("read", expected[:, 1:].reshape(-1, width))):
+        actual = routes.rows(0, side)
+        assert torch.equal(actual, rows.expand_as(actual))
+        assert bool((routes.scales(side)[0] == 1.0).all())
+
+
 def test_a_run_of_several_pairs_writes_each_pair_as_a_call_of_that_pair_alone():
     """A token's rows, scales, values and mask bits are a function of its own hidden state, so a pair of token blocks is
     written bit for bit as a call of that pair alone writes it, wherever the pair sits in its CTA's run. Two sequences of
@@ -483,10 +513,47 @@ def test_a_level_width_outside_the_contract_is_refused_by_name_before_it_is_roun
                             None, [2 ** 31 - 1], [0, 0], [-1, -1], [], "produce")
 
 
-def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64):
-    """A layer of ``routing`` with zero projection weights, so each row's logits are its biases: what its launch, as a
-    prefill call of one token and as a decode call, misses of the fp64 composition under the producer's scale and digit
-    rules (`tests/oracle/tolerances.py`), each miss in words."""
+@pytest.mark.parametrize("decode", [False, True])
+@pytest.mark.parametrize("case", ["same", "offset", "outputs", "adjacent"])
+def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
+    """Check views at the raw binding. Adjacent views of one allocation are valid.
+    The counts sentinel detects a late refusal after the prefill memset."""
+    from fsla.ops._ext import extension
+    from fsla.ops.produce import producer_descriptor
+    from fsla.routing.types import softmax
+
+    layer, routing = _decode_layer((16,), (softmax(),), ((softmax(),),),
+                                   hidden=64, heads=1, d_v=64, seed=29)
+    buffer = torch.ones(128, device="cuda", dtype=torch.bfloat16)
+    x = buffer[:64].view(1, 1, 64)
+    start = {"same": 0, "offset": 56, "outputs": 64, "adjacent": 64}[case]
+    values = buffer[start:start + 64].view(1, 1, 1, 64)
+    digits = [torch.empty((1, 1, 1, 1, 64, 16), device="cuda", dtype=torch.uint8) for _ in range(2)]
+    scales = [torch.empty((1, 1, 1), device="cuda") for _ in range(2)]
+    if case == "outputs":
+        scales[1] = values.view(torch.float32).flatten()[-4:-3].view(1, 1, 1)
+    masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
+    density = torch.empty(0 if decode else (2, 1), device="cuda", dtype=torch.uint8)
+    counts = torch.full((0 if decode else 3,), 73, device="cuda", dtype=torch.int64)
+    with torch.no_grad():
+        weights = layer._weights(x)
+        desc = producer_descriptor(x, routing, weights, decode=decode)
+        args = (x, weights.route_W.bfloat16(), weights.route_bias, weights.gain_bias,
+                2 * torch.eye(64, device="cuda", dtype=torch.bfloat16),
+                digits, scales, masks, values, density, counts, [], None, [16], [0, 0], [0, 1],
+                list(desc.words), desc.kernel)
+        if case == "adjacent":
+            extension().produce(*args)
+            assert bool((values == 2).all()) and bool((x == 1).all())
+        else:
+            with pytest.raises(RuntimeError, match="overlap"):
+                extension().produce(*args)
+            assert bool((counts == 73).all()) and bool((buffer == 1).all())
+
+
+def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, route_weight=None):
+    """Compare one-token prefill and decode with the fp64 composition under the scale and digit
+    tolerances. Use zero weights for bias-only cases and all-one inputs for specified weights."""
     import fsla
     from fsla.ops.produce import _composition, launch
     from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
@@ -495,11 +562,15 @@ def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64):
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=8).cuda().eval()
     misses = []
     with torch.no_grad():
-        layer.route_W.zero_()
+        if route_weight is None:
+            layer.route_W.zero_()
+            x = torch.randn(3, 1, hidden, device="cuda").bfloat16()
+        else:
+            layer.route_W.copy_(route_weight)
+            x = torch.ones(1, 1, hidden, device="cuda", dtype=torch.bfloat16)
         layer.route_bias.copy_(route_bias.to(layer.route_bias).expand_as(layer.route_bias))
         if gain_bias is not None:
             layer.gain_bias.fill_(gain_bias)
-        x = torch.randn(3, 1, hidden, device="cuda").bfloat16()
         weights = layer._weights(x)
         wide = type(weights)(route_W=weights.route_W.double(), route_bias=weights.route_bias.double(),
                              gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
@@ -565,6 +636,22 @@ def test_a_sparse_solve_preserves_its_scale_under_a_large_common_shift(alpha, wi
     term = fsla.RoutingTerm((entmax(alpha),), gain=False)
     routing = fsla.Routing(topology=(width,), write=term, read=(term,), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.full((2 * width,), shift))
+
+
+@pytest.mark.parametrize("width, shift", [(16, 0.0), (16, 2.0 ** 22), (193, -(2.0 ** 22))])
+def test_a_common_bias_preserves_small_contributions_across_hidden_stages(width, shift):
+    """Eight stages contribute 1/8 each to the first logit. The sum gives a one-hot sparsemax
+    row even when no individual contribution would survive addition to the common bias."""
+    import fsla
+    from fsla.routing.types import entmax, tied
+
+    write = fsla.RoutingTerm((entmax(2.0),), gain=False)
+    read = fsla.RoutingTerm((tied(),), gain=False)
+    routing = fsla.Routing(topology=(width,), write=write, read=(read,), bias=True)
+    weight = torch.zeros(1, width, 512)
+    weight[0, 0, ::64] = 0.125
+    assert not _held_to_the_composition(routing, route_bias=torch.full((width,), shift),
+                                        hidden=512, route_weight=weight)
 
 
 def test_a_gain_far_below_zero_keeps_its_small_value():

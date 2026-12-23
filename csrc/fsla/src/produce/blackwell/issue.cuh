@@ -64,22 +64,23 @@ struct Issue {
             auto& accumulator = edges.accumulator[kBlock];
             const ops::TensorAddress d{Tensor::accumulator(tensor, kBlock)};
             const bool live = issuer && kBlock < at.live;
-            if (s == 0) {
-              if (g) {
-                ops::mbar_wait_suspended(ops::smem_addr(&accumulator.released), (g - 1) & 1);
-                ops::after_tensor_handoff();
-              }
-              ops::tensor_mma_shared(d, one, bias, instruction, false, live);
+            if (s == 0 && g) {
+              ops::mbar_wait_suspended(ops::smem_addr(&accumulator.released), (g - 1) & 1);
+              ops::after_tensor_handoff();
             }
             const auto hidden = ops::MatrixDescriptor::k(S::line(slot + kBlock * S::kBlockBytes));
             static_for<kSteps>([&](auto k) {
               ops::tensor_mma_shared(d, step(hidden, decltype(k)::value),
-                                     step(weights, decltype(k)::value), instruction, true, live);
+                                     step(weights, decltype(k)::value), instruction,
+                                     s != 0 || decltype(k)::value != 0, live);
             });
-            if (s == args.stages - 1)
+            //: Add bias once to the full dot product. A large bias can round away each small step.
+            if (s == args.stages - 1) {
+              ops::tensor_mma_shared(d, one, bias, instruction, true, live);
               ops::commit_tensor(ops::smem_addr(&accumulator.ready), issuer);
+            }
           });
-          if (s == 0) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
+          if (s == args.stages - 1) ops::commit_tensor(ops::smem_addr(&lines.released), issuer);
           ops::commit_tensor(ops::smem_addr(&slot_edges.released), issuer);
           if (++index == static_cast<unsigned>(args.ring)) {
             index = 0;
