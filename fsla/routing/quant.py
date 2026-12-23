@@ -41,7 +41,6 @@ ROW_DTYPE = torch.uint8
 #: A TILE'S TOKENS AND A BLOCK'S DIGITS: the tile-major layout's two grains (docs/specs/interface/bundle.md)
 TILE_TOKENS = 64
 BLOCK_DIGITS = 16
-_TINY = 1e-30
 
 
 def tile_shape(B: int, H: int, T: int, width: int) -> tuple[int, ...]:
@@ -85,18 +84,22 @@ class Form:
     def unheld(self, x: torch.Tensor) -> torch.Tensor:
         """Whether ``x`` has an entry this form does not hold -- a negative one in a nonnegative form, a non-finite one
         in any -- as a 0-dim bool on ``x``'s device, read by no one yet (:func:`refuse_unheld` reads it)."""
-        unfinite = ~torch.isfinite(x).all()
-        return unfinite if self.signed else unfinite | (x < 0).any()
+        # Widen low-precision inputs for comparison (fp8 lacks lt). A tiny fp64 negative can narrow to -0.
+        values = x if x.dtype == torch.float64 else x.float()
+        negative = None if self.signed else (values < 0).any()
+        nonfinite = ~torch.isfinite(values.float()).all()
+        return nonfinite if negative is None else nonfinite | negative
 
     def quantize(self, x: torch.Tensor, *, checked: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """``(rows, scale fp32 [B, T, H])`` of a floating ``[B, T, H, width]``: each row against its own max, rounded
         once to the nearest digit, the rows tile-major (:func:`tile_major`); an all-zero row stays zero. Refuses an
         entry the form does not hold (:func:`refuse_unheld`), unless the caller ``checked`` the block already."""
-        exact = x.detach().float()
         if not checked:
-            refuse_unheld([(self, exact)])
+            refuse_unheld([(self, x)])
+        exact = x.detach().float()
         scale = exact.abs().amax(dim=-1)
-        unit = exact / scale.clamp_min(_TINY).unsqueeze(-1)
+        # Only an all-zero row needs a substitute divisor. Keep its stored scale zero.
+        unit = exact / scale.masked_fill(scale == 0, 1.0).unsqueeze(-1)
         return tile_major(torch.round(unit * self.top).to(self.dtype)), scale
 
     def dequantize(self, data: torch.Tensor, scale: torch.Tensor, width: int) -> torch.Tensor:
@@ -110,7 +113,7 @@ def refuse_unheld(blocks) -> None:
     """Refuse the first ``(form, x)`` of ``blocks`` with an entry its form does not hold: ONE host read for them all, so
     a factory over many blocks waits on the device once."""
     blocks = list(blocks)
-    flags = [form.unheld(x.detach().float()) for form, x in blocks]
+    flags = [form.unheld(x.detach()) for form, x in blocks]
     if flags and bool(torch.stack([f.to(flags[0].device) for f in flags]).any()):
         form, _ = next(block for block, flag in zip(blocks, flags) if bool(flag))
         raise ValueError(f"the {form.name} form holds {'finite' if form.signed else 'nonnegative, finite'} entries; "
