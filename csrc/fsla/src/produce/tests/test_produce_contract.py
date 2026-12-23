@@ -216,10 +216,12 @@ def _decode_layer(widths, write, read, *, hidden, heads, d_v, seed):
     return layer, routing
 
 
-@pytest.mark.parametrize("tokens", [1, 31, 32, 40, 64, 65, 129, 200])
+@pytest.mark.parametrize("tokens", [1, 31, 32, 40, 64, 65, 129, 200, 19 * 256 + 17, 19 * 256 + 129])
 def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
     """The layer's output length may cross a mask word or a tile. Biases and gains cannot revive a tail.
-    The standalone call remains at the input length and both calls agree on every real token."""
+    The standalone call remains at the input length and both calls agree on every real token.
+    With two sequences and two heads, twenty pairs put the B200 on the two-block path. The final
+    box then holds either 17 tokens and an empty block or one token in the second block."""
     from fsla.ops.produce import launch
     from fsla.routing.masks import density_of_masks
     from fsla.routing.types import entmax, softmax, tied

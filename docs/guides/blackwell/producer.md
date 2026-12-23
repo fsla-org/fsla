@@ -18,7 +18,7 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 | A step's N | The tile's columns rounded up to 8; the columns past the tile's are summed and never read |
 | Blocks a step | Two; one where the call's pairs, a CTA each, would fill at most half the card's SMs |
 | Live blocks | The blocks of a step, or one for a sequence's odd last block |
-| A slot | 16,384 bytes a live block and 128 bytes a column of the head's widest tile |
+| A slot | 16,384 bytes per allocated block and 128 bytes a column of the head's widest tile |
 | Ring depth | The most slots that fit the stages tile, up to the eight the barriers are declared for, and at least two |
 | Held rows | Each of a tile's rows in order where the thread's eleven 16-word chunks still take it, a row the chunks its width rounds up to. The gain columns and the value columns are never held as rows |
 | Head groups | As many heads as their weights fit half the card's L2, and at least one |
@@ -41,7 +41,12 @@ A lane is a token of a block. Columns are 32-bit.
 | Ones | 128 lines of 16 bytes, three BF16 ones and five zeros: the first eight elements of the bias step's A operand | At entry |
 | Bias lines, two | 256 lines of 16 bytes, a column's FP32 bias as three BF16 pieces that sum to it exactly and five zeros: the first eight elements of the bias step's B operand | By warp 9, a tile ahead |
 | Zeros | 256 lines of 16 bytes: the last eight elements of both operands of the bias step | At entry |
-| Stages | The ring's slots: each live block's hidden-state slice, 128 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
+| Stages | The ring's slots: one hidden-state box of 128 or 256 token lines of 128 bytes, then the weight slice, a line of 128 bytes a column | By the supply lane's copies |
+
+The launch sizes the hidden-state box for the number of blocks in a step. The second block begins
+16,384 bytes after the first, a whole number of swizzle periods, so one copy puts both blocks in
+the layout the issuer reads. The map ends at the true sequence length. In an odd final pair, the
+second block is zero-filled and has no tensor steps. The ready barrier counts the full box even then.
 
 The stages tile is the one run-time tile. A slot's lines are K-major under the 128-byte swizzle: a line is one token's, or
 one column's, 64 elements of the hidden width. A tensor map's box is fixed and a swizzled box lands on a swizzle period of
@@ -152,7 +157,7 @@ Each component's line is stated here before its code: who executes it, how often
 
 | Component | Executes | A trip |
 | --- | --- | --- |
-| Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one tile copy a live block and one a box of each run of the weight slice |
+| Supply, a slot | One elected lane of warp 9, once a stage | One wait for the slot's release, one arrival stating the slot's bytes, one copy for all hidden-state rows in the slot and one per weight box |
 | Supply, the bias lines | Warp 9's lanes, once a tile | One wait; eight 4-byte loads, their splits and eight 16-byte stores a lane; a fence; one arrival |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One wait for the slot; four step instructions a live block in a straight block; one commit. In a tile's first stage a wait and a bias step a block, and a commit; in its last a commit a block |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, one arrival |

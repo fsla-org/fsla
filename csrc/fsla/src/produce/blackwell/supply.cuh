@@ -75,10 +75,8 @@ struct Supply {
                                               bool leader) {
     const int k = stage * Layout::kStageK;
     ops::mbar_expect_bytes_if(full, ops::ByteCount{bytes}, leader);
-#pragma unroll 1
-    for (int b = 0; b < at.live; ++b)
-      ops::stage_box_3d_if(slot + b * S::kBlockBytes, &args.maps.hidden, k,
-                           at.token + b * Layout::kBlockTokens, at.batch, full, leader);
+    //: The box covers the allocated blocks. The map zero-fills any absent rows in the last pair.
+    ops::stage_box_3d_if(slot, &args.maps.hidden, k, at.token, at.batch, full, leader);
     const ops::SmemAddr weights = slot + args.blocks * S::kBlockBytes;
     const CUtensorMap* maps = &args.maps.weights[0][0];
 #pragma unroll 1
@@ -111,7 +109,7 @@ struct Supply {
         ops::async_fence();
         ops::warp_sync();
         ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
-        const unsigned bytes = at.live * S::kBlockBytes + tile.n * Layout::kLineBytes;
+        const unsigned bytes = args.blocks * S::kBlockBytes + tile.n * Layout::kLineBytes;
 #pragma unroll 1
         for (int s = 0; s < args.stages; ++s) {
           auto& slot_edges = edges.slot[index];

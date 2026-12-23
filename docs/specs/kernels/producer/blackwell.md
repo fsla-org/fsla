@@ -46,10 +46,11 @@ groups whose weights fit the card's L2, and within a group the CTAs of one run a
 A CTA runs its head's column tiles in turn for each pair of its run. For a tile it walks the hidden width a stage at a
 time, and within a stage the pair's live blocks.
 
-1. **Stage.** The supply lane copies each stage's slice of each live block's hidden states and the tile's slice of the
-   weights, by tensor-map tile copies, as the caller holds them: nothing is widened or transposed, and the copy fills
-   zeros past the hidden width. A tile's weight slice comes from the routing weights, the value weights or both. The
-   biases of a tile's columns are the weight slice of one further step, taken against a block of ones written at entry.
+1. **Stage.** The supply lane copies a stage of hidden states for both blocks together, or for one block on
+   a single-block call. It also copies the tile's weight slice. The tensor maps preserve the caller's layout
+   and fill zeros past the hidden width and sequence length, including an absent final block. A tile can
+   take routing weights, value weights or both. Its biases form the weight slice of one further step
+   against a block of ones written at entry.
    The prefill supply warp loads the routing biases a tile ahead and splits each FP32 number into three
    BF16 pieces. This conversion is why it uses registers before shared memory. The prefill solvers add
    the gain biases to the gain sums.
@@ -128,9 +129,9 @@ Two threads share a lane, so they hold 176 columns of each of two blocks.
 
 ### Shared memory
 
-The controls, the barriers and the tensor memory base, are a fixed tile, and so is the block of ones. The stages are one
-run-time tile, since the hidden width, the widths, the depth and G are run time: a stage is 16 KiB a live block of hidden
-states and 128 bytes a column of weights. The launch function decides from the call:
+The barriers and tensor memory base occupy a fixed tile, as does the block of ones. The hidden width,
+routing widths, depth and G determine the stage layout at launch. Each stage reserves 16 KiB per block
+of the step and 128 bytes per weight column. The launch function makes three decisions.
 
 1. The tiles: runs of whole rows no wider than 256 columns, the gains in the first and the values in any one. Of the
    cuts it takes the fewest tiles, which moves the fewest operand bytes a multiply-add, a block's hidden-state stage

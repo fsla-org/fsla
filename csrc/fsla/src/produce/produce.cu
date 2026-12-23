@@ -430,7 +430,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                   "a plane of the producer's call passes a 32-bit index");
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
                 const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
-                Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
+                args.blocks * Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
   encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
   encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
 
