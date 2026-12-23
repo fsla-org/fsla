@@ -40,6 +40,7 @@ _BENCH_DATA = [
     "//measure/cells:decode",
     "//measure/cells:layer",
     "//measure:provider.py",
+    "//measure:forward_facts.py",
     "//measure:entries.bzl",
     "//measure:subjects.py",
     "//tests:conftest.py",
@@ -56,6 +57,31 @@ device_test(
     name = "test_bench_provider_device",
     file = "test_bench_provider",
     data = _BENCH_DATA + ["//:library", "@warpline//:facts_files"],
+    timeout = "short",
+)
+
+_FORWARD_DATA = [item for item in _BENCH_DATA if item not in (
+    "//measure:provider.py",
+    "//tools:shipped_kernels.py",
+)] + [
+    "//fsla/ops:constants",
+    "//fsla/ops:window",
+    "//fsla:segmentation",
+    "//tests/oracle:cells.py",
+    "//tests/oracle:chunked.py",
+    "//tests/oracle:forward.py",
+    "//tests/oracle:reference.py",
+]
+
+cpu_test(
+    name = "test_forward_oracle",
+    data = _FORWARD_DATA,
+)
+
+device_test(
+    name = "test_forward_oracle_device",
+    file = "test_forward_oracle",
+    data = _FORWARD_DATA + ["//:library"],
     timeout = "short",
 )
 
@@ -144,6 +170,7 @@ cpu_test(
         "//:pyproject.toml",
         "//measure:__init__.py",
         "//measure:entries.bzl",
+        "//measure:forward_facts.py",
         "//measure:subjects.py",
         "//tests:conftest.py",
         "//tests/oracle:cells.py",

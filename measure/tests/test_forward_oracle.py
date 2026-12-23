@@ -1,0 +1,321 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Complete boundaries over one deterministic layer fixture.
+
+The CPU tests exercise the timing setup with a recording operation. The device tests grade the production call
+against independent double precision, including logical output-map columns and the state left behind.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import pytest
+import torch
+from fsla_devtools.compare import Cell, assert_slots_close
+
+from fsla.engine import decode_step as engine
+from fsla.ops.produce import ProducerWeights, _admitted, _composition
+from measure import forward_facts as facts
+from measure.cells import by_name
+from measure.cells.layer import build
+from measure.subjects import SUBJECTS
+from tests.oracle.cells import stored_step
+from tests.oracle.chunked import recurrence
+from tests.oracle.forward import prefill_cells
+from tests.oracle.tolerances import BF16_RTOL, DECODE_STATE, DECODE_Y, PREFILL_READOUT, PREFILL_STATE
+
+#: arm names in op, projected and full order. Empty layer decode has no ready-operand op in the layer family.
+CASES = {
+    "stateless": ("layer_op", "layer_prefill", "forward_prefill"),
+    "retaining": ("layer_op_stateful", "layer_prefill_stateful", "forward_prefill_stateful"),
+    "continued": ("layer_op_continued", "layer_prefill_continued", "forward_prefill_continued"),
+    "populated": ("decode_public_populated", "layer_decode_populated", "forward_decode_populated"),
+    "empty": ("layer_decode", "forward_decode_empty"),
+}
+
+
+def _fixture(case, *, terms=4, dv=45, device="cpu", batch=1):
+    base = by_name("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
+    routing = dataclasses.replace(base.routing, read=(base.routing.read[0],) * terms)
+    spec = dataclasses.replace(base, B=batch, tokens=4, hidden=256, dv=dv, dtype="bf16", group=terms, routing=routing,
+                               context=3 if case == "continued" else 0, decode_steps=int(case in ("empty", "populated")))
+    fx = build(spec)
+    fx["device"] = device
+    total = spec.context + spec.tokens + spec.decode_steps
+    fx["x"] = torch.arange(1, batch * total + 1, device=device).reshape(batch, total, 1).expand(
+        batch, total, spec.hidden_size).bfloat16().contiguous()
+    layer = fx["layer"]
+    #: Uniform logits and large positive side-gain logits give exactly representable feature products in these
+    #: power-of-two widths. A distinct value per head and a reversed output permutation expose flattening errors.
+    with torch.no_grad():
+        layer.route_W.zero_()
+        layer.gain_bias.fill_(32)
+        layer.v_proj.weight.zero_()
+        layer.o_proj.weight.zero_()
+        for head in range(spec.H):
+            layer.v_proj.weight[head * layer.op_d_v:head * layer.op_d_v + dv, head] = head + 1
+            layer.o_proj.weight[spec.hidden_size - 1 - head, head * layer.op_d_v + dv - 1] = 2
+    return fx
+
+
+def _floating(layer, x):
+    w = layer._weights(x)
+    weights = ProducerWeights(w.route_W.double(), None if w.route_bias is None else w.route_bias.double(),
+                              w.gain_bias.double(), w.v_W.double())
+    x = x.double()
+    _, v, read, write, _ = _composition(x, layer.routing, _admitted(x, layer.routing, weights), weights)
+    return v, read, write
+
+
+def _stored(routes, v, *_):
+    def side(name):
+        return tuple(routes.rows(d, name).double() / 255 * scale.transpose(1, 2).double().unsqueeze(-1)
+                     for d, scale in enumerate(routes.scales(name)))
+
+    return v.double(), side("read"), side("write")
+
+
+def _reference(layer, inputs, scope, entry=None, *, grade_prefill=False):
+    v, read, write = _stored(*inputs) if scope == "op" else _floating(layer, inputs[0])
+    rec = recurrence(v, read, write, layer.routing.widths, entry=entry)
+    y = rec.y()
+    cells = prefill_cells(read, write, v, y, rec.state, entry, layer.read_terms) if grade_prefill else None
+    if scope == "full":
+        logical = y[..., :layer.d_v].flatten(2)
+        y = logical @ layer.state_dict()["o_proj.weight"].double().T
+    return y, rec.state, cells
+
+
+@pytest.mark.parametrize("terms", [1, 4])
+def test_logical_output_map_and_stored_operands_are_independent_references(terms):
+    fx = _fixture("stateless", terms=terms)
+    layer, x = fx["layer"], fx["x"]
+    y, state, _ = _reference(layer, (x,), "projected")
+    full, final, _ = _reference(layer, (x,), "full")
+    torch.testing.assert_close(final, state)
+    torch.testing.assert_close(full[..., -1], 2 * y[..., 0, 44])
+    torch.testing.assert_close(full[..., -2], 2 * y[..., 1, 44])
+    assert full[..., :-2].count_nonzero() == 0
+    assert y.shape == (1, 4, 2, 48)
+    assert torch.all(state[..., -1] > 0)
+    assert y[..., 45:].count_nonzero() == 0
+    assert torch.all(y[:, 1:, :, :45] > y[:, :-1, :, :45])
+    op_y, op_state, _ = _reference(layer, layer._produce(x), "op")
+    torch.testing.assert_close(op_y, y, rtol=BF16_RTOL, atol=0)
+    torch.testing.assert_close(op_state, state, rtol=BF16_RTOL, atol=0)
+
+
+@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("batch", [1, 2])
+def test_boundaries_and_metadata(monkeypatch, case, batch):
+    import fsla.layer
+
+    events = []
+    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+
+    def observe(route, v, state, kind):
+        #: Each real token in this fixture has positive first-channel values. A layer prefill may add zero tile rows.
+        lengths = v[..., 0, 0].count_nonzero(dim=1)
+        assert (lengths == lengths[0]).all()
+        events.append((kind, int(lengths[0]), state))
+        if state is not None:
+            state._plane.add_(1)
+        return v, state
+
+    def prefill(route, v, masks, density, *, state=None, decay=None):
+        return observe(route, v, state, "prefill")
+
+    def step(route, v, state, **kwargs):
+        return observe(route, v, state, "decode")
+
+    monkeypatch.setattr(fsla, "prefill", prefill)
+    monkeypatch.setattr(fsla.layer, "prefill", prefill)
+    monkeypatch.setattr(fsla, "decode_step", step)
+    monkeypatch.setattr(fsla.layer, "run_step", step)
+    actual, launches = {}, []
+    for name in CASES[case]:
+        fx = _fixture(case, batch=batch)
+        layer, spec = fx["layer"], fx["cell"]
+        monkeypatch.setattr(layer, "validate_decode_envelope", lambda *args: None)
+        maps = []
+        project = layer._project
+
+        def output_map(*args, project=project, maps=maps):
+            maps.append("map")
+            return project(*args)
+
+        monkeypatch.setattr(layer, "_project", output_map)
+        events.clear()
+        launch = SUBJECTS[name].build(fx)
+        launches.append(launch)
+        built = facts.describe(SUBJECTS[name], fx, launch)
+        json.dumps(built)
+        prefix = {"continued": 3, "populated": 4}.get(case, 0)
+        steps = 1 if case in ("empty", "populated") else 4
+        assert (built["context"], built["tokens"], built["segments"]) == (prefix, steps, [steps])
+        assert built["prefix_source"] == ("production" if prefix else ("none" if case == "stateless" else "empty"))
+        assert built["retained"] == (case != "stateless")
+        assert built["state_bytes"] == built["logical_state_bytes"] + built["state_padding_bytes"]
+        assert (built["state_padding_bytes"] > 0) == built["retained"]
+        assert built["op_d_v"] == 48 and built["d_v"] == 45
+        assert built["output_projection"] == (built["scope"] == "full")
+        assert built["fixture_bytes"]["snapshot"] == (built["state_bytes"] if prefix else 0)
+        assert all(record["samples"] == steps * batch for record in built["support"])
+        assert len(events) == 1 + bool(prefix)
+        if prefix:
+            assert events[0][:2] == ("prefill", prefix)
+        if built["scope"] != "op":
+            x = launch.inputs[0]
+            start = 4 if case == "empty" else prefix
+            assert torch.equal(x, fx["x"][:, start:start + steps])
+            assert x.untyped_storage().nbytes() == x.nbytes
+        if launch.reset:
+            original = launch.plane.clone()
+            address = launch.plane.data_ptr()
+        maps.clear()
+        events.clear()
+        actual[built["scope"]] = launch.call()
+        assert [e[:2] for e in events] == [(built["backend"], steps)]
+        assert maps == (["map"] if built["scope"] == "full" else [])
+        if launch.reset:
+            assert not torch.equal(launch.plane, original)
+            launch.reset()
+            assert launch.plane.data_ptr() == address and torch.equal(launch.plane, original)
+    if case != "stateless":
+        assert len({launch.plane.data_ptr() for launch in launches}) == len(launches)
+    if "op" in actual:
+        torch.testing.assert_close(actual["op"], actual["projected"])
+    weight = layer.state_dict()["o_proj.weight"]
+    torch.testing.assert_close(actual["full"], actual["projected"][..., :spec.dv].flatten(2) @ weight.T)
+
+
+def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
+    fx = _fixture("empty")
+    fx["cell"] = dataclasses.replace(fx["cell"], tokens=1)
+    layer = fx["layer"]
+    monkeypatch.setattr(layer, "_prefill", lambda x, state, decay: (x[..., :96], state))
+    monkeypatch.setattr(layer, "_step", lambda x, state: x)
+    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+    for name, backend in (("forward_prefill", "prefill"), ("forward_decode_empty", "decode")):
+        launch = SUBJECTS[name].build(fx)
+        launch.call()
+        assert layer.last_execution_backend == backend
+    with pytest.raises(ValueError, match="dispatches to decode"):
+        SUBJECTS["forward_prefill_stateful"].build(fx)
+
+
+def test_metadata_deduplicates_storage_and_merges_segment_histograms():
+    x = torch.arange(40)
+    assert facts.storage(inputs=(x[:5], x[6:]), scratch=x[-2:], snapshot=x.clone()) == {
+        "inputs": x.nbytes, "scratch": 0, "snapshot": x.nbytes}
+    fx = _fixture("stateless")
+    support = facts.Support()
+    for begin, end in ((0, 3), (3, 4)):
+        routes = fx["layer"]._produce(fx["x"][:, begin:end], whole_tiles=True)[0]
+        support.add(routes, end - begin, 0)
+    rows = support.report(2)
+    assert len(rows) == 2 * 5 * 3
+    assert all(row["samples"] == 4 and row["p99"] == (256 if row["level"] == "product" else 16) for row in rows)
+
+
+@pytest.mark.parametrize("name", ["decode_public", "decode_step"])
+@pytest.mark.parametrize("carried", [False, True])
+@pytest.mark.parametrize("draw", ["decode-alt-k4-64x64-q2-dv32-s7102", "decode-dense-16x16-s7101"])
+def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
+    import fsla
+
+    spec = dataclasses.replace(by_name(draw), state="carried" if carried else "fresh")
+    monkeypatch.setattr(engine, "descriptor_of", lambda *a, **k: "step")
+    monkeypatch.setattr(engine, "scratch", lambda *a: None)
+    calls = []
+
+    def execute(routes, values, state):
+        calls.append("op")
+        state._plane.add_(1)
+        return values, state
+
+    def prepared(launch):
+        calls.append("prepared")
+        launch.operands.state_plane.add_(1)
+        return launch.operands.v
+
+    monkeypatch.setattr(fsla, "decode_step", execute)
+    monkeypatch.setattr(engine, "step", prepared)
+    fx = {"cell": spec, "device": "cpu"}
+    launch = SUBJECTS[name].build(fx)
+    before = launch.plane.clone()
+    built = facts.describe(SUBJECTS[name], fx, launch)
+    assert built["prefix_source"] == ("synthetic" if carried else "empty")
+    assert bool(built["fixture_bytes"]["snapshot"]) == carried
+    assert torch.equal(launch.plane, before)
+    calls.clear()
+    launch.call()
+    assert calls == [built["scope"]]
+    launch.reset()
+    assert torch.equal(launch.plane, before)
+
+
+def test_oracle_plan_never_claims_a_pass(monkeypatch):
+    spec = _fixture("empty")["cell"]
+    assert set(facts.ORACLES) == set(SUBJECTS)
+    for subject in SUBJECTS.values():
+        assert facts.oracle_requirement(subject, spec)["status"] == "unverified"
+    monkeypatch.delitem(facts.ORACLES, "forward_decode_empty")
+    assert facts.oracle_requirement(SUBJECTS["forward_decode_empty"], spec)["status"] == "unmapped"
+
+
+@torch.no_grad()
+def _validate(case, terms, dv):
+    """Run the timed callable from its own start, separately from the stopwatch, against FP64."""
+    for name in CASES[case]:
+        fx = _fixture(case, terms=terms, dv=dv, device="cuda")
+        layer, subject = fx["layer"], SUBJECTS[name]
+        states = []
+        make = layer.new_state
+
+        def new_state(*args, make=make, states=states):
+            state = make(*args)
+            states.append(state)
+            return state
+
+        layer.new_state = new_state
+        launch = subject.build(fx)
+        boundary = facts.scope(subject)
+        entry = states[0].materialize().double() if states else None
+        y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes)
+        actual = launch.call()
+        if boundary == "full":
+            #: The output map is a permutation with a power-of-two rescaling on this controlled fixture.
+            torch.testing.assert_close(actual.double(), y, rtol=BF16_RTOL, atol=0)
+        elif subject.decodes:
+            assert_slots_close(actual.double(), y, rule=DECODE_Y, what=name)
+        else:
+            assert_slots_close(actual.double(), y, rule=PREFILL_READOUT, what=name, cell=cells["y"])
+        if states:
+            got = states[0].materialize().double()
+            if subject.decodes:
+                state, allowance = stored_step(state, entry, len(layer.routing.widths))
+                rule, magnitudes = DECODE_STATE, None
+            else:
+                rule = PREFILL_STATE
+                allowance, magnitudes = cells["state"].upstream_atol, cells["state"].magnitudes
+            for part in (slice(None, -1), slice(-1, None)):
+                budget = Cell(upstream_atol=allowance[..., part],
+                              magnitudes=None if magnitudes is None else magnitudes[..., part])
+                assert_slots_close(got[..., part], state[..., part], rule=rule, what=name, cell=budget)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("terms,dv", [(1, 64), (4, 45)])
+def test_empty_decode_timing_paths(terms, dv):
+    _validate("empty", terms, dv)
+
+
+@pytest.mark.cuda
+@pytest.mark.requires_kernel("prefill", "carry")
+@pytest.mark.parametrize("case", ("stateless", "retaining", "continued", "populated"))
+def test_production_prefill_timing_paths(case):
+    _validate(case, 4, 64)
