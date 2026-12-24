@@ -15,7 +15,7 @@
 #include "plan/prefill_arms.h"
 #include "plan/produce_arms.h"
 #include "plan/produce/contract.h"
-#include "plan/segments.h"
+#include "plan/step_memory.h"
 
 namespace fsla::plan {
 
@@ -205,24 +205,8 @@ std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths
   const auto bytes = step.bytes(writers, tokens);
   STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
   const auto sms = device_facts(static_cast<int>(device)).sms;
-  return {bytes.workspace, bytes.inputs, step.fill_heads(width_bits(widths), sms)};
-}
-
-std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,
-                                       int64_t batch, int64_t heads, int64_t window) {
-  STD_TORCH_CHECK(
-      length >= 1 && batch >= 1 && heads >= 1 && window >= 1
-          && window <= std::numeric_limits<int>::max() && max_tokens >= kNoMaximum
-          && max_heads >= kNoMaximum,
-      "a segment plan takes a token, a sequence, a write head and a window or more, and "
-      "each maximum 0 (no limit) or more");
-  const SegmentPlan plan =
-      segment_plan(length, max_tokens, max_heads, batch, heads, static_cast<int>(window));
-  STD_TORCH_CHECK(plan.steps > 0, "a call of ", length, " tokens under a maximum of ", max_tokens,
-                  " must be split, and a split sits on a window boundary: the window is ", window,
-                  " tokens, so no step of at most ", max_tokens,
-                  " exists. The least maximum that serves a call longer than itself is ", window);
-  return {plan.steps, plan.tokens, plan.sequences, plan.heads};
+  return {bytes.workspace, bytes.inputs, step.fill_heads(width_bits(widths), sms),
+          StepShape::kIntraTokens};
 }
 
 std::string fsla_call_facts(std::string kernel) {

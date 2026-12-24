@@ -26,7 +26,7 @@ from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.execution.context import context_of
-from fsla.execution.strategies import _shape
+from fsla.execution.geometry import _shape
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.quant import ScaledBlock, tile_major
@@ -235,7 +235,7 @@ def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state()
     # The dense intermediate state is larger than the one-head whole-prompt estimate.
     limit = fsla.working_memory_bytes(context, fsla.HeadFirst(1))
     assert fsla.working_memory_bytes(context, fsla.HeadFirst(1, window_of())) > limit
-    layer.execution = fsla.max_memory(limit)
+    layer.execution = fsla.maximize_tokens_within_budget(limit)
     plan = _shape(context, layer.execution(context))
     assert (plan.steps, plan.block_sequences, plan.block_heads) == (1, 1, 1)
     with torch.no_grad():
@@ -256,12 +256,12 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     context = context_of(layer, x, stateful=False, output="full")
     limit = fsla.working_memory_bytes(context, fsla.HeadFirst(1))
     assert limit > sum(step_bytes(one, 64))
-    layer.execution = fsla.max_memory(limit)
+    layer.execution = fsla.maximize_tokens_within_budget(limit)
     plan = _shape(context, layer.execution(context))
     assert plan.bounds(context.length) == [(0, 17)] and plan.block_heads == 1
     assert len(plan.blocks(context.batch, context.write_heads)) == 4
-    layer.execution = fsla.max_memory(limit - 1)
-    with pytest.raises(RuntimeError, match=rf"requiring {limit} bytes"):
+    layer.execution = fsla.maximize_tokens_within_budget(limit - 1)
+    with pytest.raises(RuntimeError, match=rf"fits {limit - 1} working bytes"):
         layer.execution(context)
 
 

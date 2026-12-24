@@ -6,7 +6,7 @@
 {"pinned_at": "e40373b6a34a", "reviewed": true, "sha256": "0992766fef63325c", "target": "docs/guides/ilp.md#a-loop-a-level"}
 {"pinned_at": "e40373b6a34a", "reviewed": true, "sha256": "f93d78131b20eb5f", "target": "docs/guides/ilp.md#held-operands"}
 {"pinned_at": "e40373b6a34a", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/roles.md"}
-{"pinned_at": "a1075c0d78fd", "reviewed": true, "sha256": "c82ce6e9f3b82c68", "target": "docs/specs/interface/segments.md#memory-handle"}
+{"pinned_at": "d65817741057", "reviewed": true, "sha256": "5f83d218bdc05e48", "target": "docs/specs/interface/execution.md#memory-handle"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
 {"pinned_at": "0d1ce16a098d", "reviewed": true, "sha256": "", "target": "tests/integration/fixtures/carry_storage_probe.cu"}

@@ -83,7 +83,7 @@ cpu_test(
 )
 
 cpu_test(
-    name = "test_segmentation",
+    name = "test_execution",
     data = [
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
@@ -163,8 +163,8 @@ cpu_test(
 )
 
 device_test(
-    name = "test_segmentation_device",
-    file = "test_segmentation",
+    name = "test_execution_device",
+    file = "test_execution",
     data = [
         "//:library",
         "//fsla/ops:_ext",

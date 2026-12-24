@@ -31,7 +31,7 @@ projection -- capturable in a CUDA graph. `self.training` refuses, independently
 
 ### Prefill execution
 
-`execution` selects a [traversal](segments.md) from the call's immutable metadata before the first projection.
+`execution` selects a [traversal](execution.md) from the call's immutable metadata before the first projection.
 A single token with a live state takes decode. Every other forward takes prefill.
 
 ```python

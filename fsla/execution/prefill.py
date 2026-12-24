@@ -10,7 +10,8 @@ import torch
 
 from fsla._state import dense_state, format_of
 from fsla.execution.context import ExecutionContext
-from fsla.execution.strategies import ExecutionStrategy, HeadBlock, HeadFirst, TokenFirst, _shape, _StepShape
+from fsla.execution.geometry import HeadBlock, _shape, _StepShape
+from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst
 from fsla.ops.prefill import prefill
 from fsla.routing.projection import ProducerWeights
 

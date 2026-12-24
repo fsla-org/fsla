@@ -1,10 +1,10 @@
 ---
-id: interface/segments
+id: interface/execution
 spec: The layer selects one execution strategy per prefill and splits only at whole windows.
 applies-to:
   - "fsla/execution/*.py"
   - "fsla/layer.py"
-  - "csrc/fsla/src/common/plan/segments.h"
+  - "csrc/fsla/src/common/plan/step_memory.h"
 ---
 ## What
 
@@ -35,19 +35,35 @@ block needs no private state. A single-step choice may share the direct path. An
 
 <a id="write-heads"></a>One block takes whole sequences or a range of one sequence's write heads.
 `max_heads` limits the total number of write heads across active sequences. Every term of a read stays with
-its write head. <a id="largest-segment"></a>`max_tokens` limits logical tokens per sequence. The native range
-planner takes the largest whole number of windows under that limit whenever a split is required.
+its write head. <a id="largest-segment"></a>`max_tokens` limits logical tokens per sequence. The Python range
+calculation takes the largest whole number of windows under that limit whenever a split is required.
 <a id="below-window"></a>A sequence within the limit needs no split. A required split below one window raises
 `InfeasibleStrategy`. Every step prices and requests whole 64-token tiles. A partial tail contributes no
 extra values or mass, and only the logical output slice is returned.
 
 ### Selectors
 
-<a id="default-policy"></a>`default_execution` selects head-first order with at most 65,536 tokens per step.
-<a id="policy"></a>`execution=fsla.max_tokens(n)` selects `HeadFirst(max_tokens=n)`.
-<a id="handles"></a>Use `execution=lambda _: fsla.HeadFirst()` for one call or supply a selector
-that chooses a strategy from the context. `execution=fsla.max_memory(limit_bytes)` applies the layer's
-working storage model to each candidate.
+<a id="default-policy"></a>The fused inference default minimizes working bytes with lower bounds from the
+carry and intra grids. A CPU or FP64 reference call keeps the whole prompt. A custom selector owns its
+choice, including any preference for timing or traversal order. The library does no trial runs.
+
+| Selector | Objective | Tie order |
+| --- | --- | --- |
+| `minimize_working_memory(min_tokens=1, min_heads=1, order=None)` | Minimum modeled peak subject to regular block bounds | Whole span, more writers, head-first, then the smaller split span |
+| `maximize_tokens_within_budget(memory_budget_bytes, min_tokens=1, min_heads=1, order=None)` | Longest logical token range within the budget | More writers, then head-first |
+
+Pass all bounds except the byte budget by keyword. Use `order=HeadFirst` or `order=TokenFirst` to fix the
+traversal. Minimums apply to regular steps. A short prompt or batch uses its full extent when smaller than
+the minimum. A final remainder may be smaller. Round minimums up to a legal head block and whole windows.
+Both selectors raise `InfeasibleStrategy` when no supported configuration meets the constraints.
+
+<a id="handles"></a>For one call use `execution=lambda _: fsla.HeadFirst()`. For a fixed token ceiling use
+`execution=lambda _: fsla.HeadFirst(max_tokens=65_536)`. An explicit ceiling stays binding.
+
+```python
+execution = fsla.minimize_working_memory(min_tokens=65_536, min_heads=2)
+execution = fsla.maximize_tokens_within_budget(512 * 2**20, order=fsla.TokenFirst)
+```
 
 ### Working storage
 
@@ -64,25 +80,33 @@ temporary copied into each output slice. The peak includes any live private stat
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
 
-<a id="fill-bound"></a>`max_memory(limit_bytes)` first tries the whole call. The fill bound is the
-carry's CTA count per writer (`CarryCall::blocks_per_writer` in `csrc/fsla/src/common/plan/prefill_arms.h`)
-against the device's SM count, capped at the total writers. Among filling blocks, prefer the widest
-full-length block, then the longest legal split range. If none fit, repeat for smaller blocks.
-At equal split length, prefer more heads and then head-first order. The selector considers both orders
-for split ranges. Whole spans are assessed independently because splitting can introduce a large
-state allocation. This is a deterministic [structural heuristic](../../rules/kernels/no-fuzzy-threshold.md).
-A refusal reports the budget, smallest supported peak and its limiting phase.
+### Geometry and search
+
+<a id="fill-bound"></a>`heads_for_full_grid(context)` takes the number of writers required to reach one
+carry CTA per SM, using the native step's CTA count per writer. Round up to a legal head block and cap
+at the available writers. `minimum_efficient_tokens(context)` uses that block and the compiled intra
+pair width. Each CTA covers two read blocks per writer. Round up to enough whole windows to reach one
+intra CTA per SM and cap at the prompt length. These are grid coverage targets. Short requests may
+underfill the card and launch or state handoff costs can favor different cut sizes.
+
+```python
+def choose(context):
+    return fsla.minimize_working_memory(
+        min_heads=fsla.heads_for_full_grid(context),
+        min_tokens=fsla.minimum_efficient_tokens(context),
+    )(context)
+```
+
+`largest_fitting_tokens(context, memory_budget_bytes, order=HeadFirst, max_heads=4)` returns the largest
+legal logical span for the specified order and head bound, or `None` when no span fits. Order is required
+and the head bound defaults to all writers. Test the whole prompt separately since a split introduces
+temporary state. For splits the regular step gives a lower bound on the peak. Search that cost, then
+check the actual tail including any layout copy. Overlapping batch strides can make the cost of a cast
+nonmonotone, so check those spans directly.
 
 ## Why
 
-Blake (2026-11-26): "the prefill op is not aware segmentation, it still computes everything for its kernel in its one
-launch function from its input. segmnetation is a layer concern"; "i think its reasonable to support a segmentationpolicy
-primtive that has like max_tokens, max_heads, null meaning no limit"; "i was thinking we could just call it once and it
-yields the whole exceution plan"; "so the user doesnt need to be aware of our window sematncis"; "we are just saying heads
-is write heads, and all read heads must live for any write head? we wont split inside a write head"; "why wouldnt it?
-thats also part of the memory usage"; "will refuse if there is no form of segmentation that exists that can serve it".
-
-Blake (2026-11-26), on a maximum below one window: "oh that makes sence, sure we can not allow such a case".
-
-Blake (2026-12-21): "batch and heads first, while each block still has enough heads to fill the GPU; tokens only once a single
-sequence's heads alone don't fit".
+The two policies solve different constrained problems. Choosing the longest range need not minimize
+state or maximize throughput. The selector receives all call metadata so users can rank feasible choices
+themselves. Each op call owns only the block and range presented to it. Python computes the ranges once
+per chosen traversal and native code supplies device facts and workspace requirements.

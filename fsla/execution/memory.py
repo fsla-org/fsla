@@ -8,16 +8,8 @@ from dataclasses import replace
 import torch
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.strategies import (
-    ExecutionStrategy,
-    HeadFirst,
-    InfeasibleStrategy,
-    TokenFirst,
-    _physical,
-    _positive,
-    _shape,
-    _StepShape,
-)
+from fsla.execution.geometry import _blocks, _physical, _shape, _StepShape
+from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
 
 
 def _step_shape(context: ExecutionContext):
@@ -46,7 +38,7 @@ def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy)
     return _peak(context, strategy, _shape(context, strategy))[0]
 
 
-def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
+def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, *, regular_only=False) -> tuple[int, str]:
     """Peak over producer, op and output map. Each stage releases its temporaries before the next.
 
     At fixed geometry, the largest block and range dominate the smaller tails. A partial final tile can
@@ -67,7 +59,8 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     density = (1 + c.read_terms) * len(c.widths)
     counts = (1 + c.producer_rows) * 8
     peaks = []
-    for length in {p.tokens, p.last(c.length)}:
+    lengths = (p.tokens,) if regular_only or p.steps == 1 else (p.tokens, p.last(c.length))
+    for length in dict.fromkeys(lengths):
         try:
             workspace, inputs = step_bytes(block, length)
         except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
@@ -108,66 +101,81 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     return max(peaks)
 
 
-def _fill_heads(context: ExecutionContext) -> int:
+def _grid_limits(context: ExecutionContext) -> tuple[int, int]:
+    """Return a legal carry block and enough whole windows for one grid of intra work."""
     from fsla.ops._ext import extension
 
+    if context.window < 1 or context.multiprocessors < 1:
+        raise InfeasibleStrategy("grid sizing requires a device prefill window and SM count")
     try:
-        return int(extension().fsla_step_bytes(*_step_shape(context), 1)[2])
+        required, pair = extension().fsla_step_bytes(*_step_shape(context), 1)[2:]
     except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
         raise InfeasibleStrategy(str(exc)) from exc
-
-
-def _under_budget(context: ExecutionContext, limit: int) -> ExecutionStrategy:
-    """Prefer filling blocks, then full spans. Compare token splits only with other splits.
-
-    A full span can drop a state and an assembly allocation, so crossing that boundary is not monotone.
-    For a fixed block and order among cuts that do split, the peak grows with the whole-window span.
-    """
     total = context.batch * context.write_heads
-    if context.input_dtype == torch.float64:
-        raise InfeasibleStrategy("max_memory requires fused inference, not the FP64 reference")
-    minimum = None
+    writers = min(_blocks(context, min(total, required)))
+    tokens = -(-context.multiprocessors // writers) * pair
+    return writers, min(context.length, -(-tokens // context.window) * context.window)
 
-    def fits(choice):
-        nonlocal minimum
-        try:
-            peak = _peak(context, choice, _shape(context, choice))
-        except InfeasibleStrategy:
-            return False
-        if minimum is None or peak < minimum:
-            minimum = peak
-        return peak[0] <= limit
 
-    whole = HeadFirst()
-    if fits(whole):
-        return whole
+def heads_for_full_grid(context: ExecutionContext) -> int:
+    """Smallest legal block covering one carry CTA per SM, capped at the available writers."""
+    return _grid_limits(context)[0]
+
+
+def minimum_efficient_tokens(context: ExecutionContext) -> int:
+    """Structural intra grid target at heads_for_full_grid, capped by the input. No timing estimate."""
+    return _grid_limits(context)[1]
+
+
+def _candidate(context, order, heads, tokens):
+    """Represent an unrestricted axis without an artificial upper bound."""
+    if heads == context.batch * context.write_heads:
+        heads = None
+    if order is HeadFirst and tokens == context.length:
+        tokens = None
+    return order(max_heads=heads, max_tokens=tokens)
+
+
+def _overlap(context):
+    # With overlapping batch rows an intermediate slice can avoid a copy at one special length.
+    return context.batch > 1 and 0 < context.input_strides[0] < context.length * context.hidden_width
+
+
+def _split_windows(context):
     if context.window < 1:
-        raise InfeasibleStrategy("max_memory requires the device's prefill window")
-    fill = min(total, _fill_heads(context))
-    counts = [*(b * context.write_heads for b in range(context.batch, 0, -1)),
-              *range(context.write_heads - 1, 0, -1)]
-    for filling in (True, False):
-        blocks = [n for n in counts if (n >= fill) == filling]
-        for n in blocks:
-            if n < total and fits(HeadFirst(n)):
-                return HeadFirst(n)
-        best = None
-        best_windows = 0
-        for n in blocks:
-            for order in (HeadFirst, TokenFirst):
-                lo, hi = best_windows, (context.length - 1) // context.window
-                while lo < hi:
-                    mid = (lo + hi + 1) // 2
-                    choice = order(max_heads=n, max_tokens=mid * context.window)
-                    if fits(choice):
-                        lo = mid
-                        best, best_windows = choice, mid
-                    else:
-                        hi = mid - 1
-        if best is not None:
-            return best
-    if minimum is None:
-        raise InfeasibleStrategy(f"no supported plan for a working memory budget of {limit} bytes")
-    size, stage = minimum
-    raise InfeasibleStrategy(f"max_memory limit of {limit} bytes cannot hold the smallest plan, requiring {size} bytes "
-                             f"at {stage}")
+        raise InfeasibleStrategy("token search requires the device's prefill window")
+    # Every physical window is already tile aligned.
+    return min(context.length - 1, 2 ** 31 - 1) // context.window
+
+
+def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, *,
+                           order: type[HeadFirst] | type[TokenFirst], max_heads: int | None = None) -> int | None:
+    """Largest legal logical token span in the budget for one order and head bound, or None."""
+    budget = _positive("memory_budget_bytes", memory_budget_bytes)
+    if order not in (HeadFirst, TokenFirst):
+        raise TypeError("order must be HeadFirst or TokenFirst")
+    if max_heads is not None:
+        _positive("max_heads", max_heads)
+
+    def fits(tokens, *, regular_only=False):
+        choice = _candidate(context, order, max_heads, tokens)
+        shape = _shape(context, choice)
+        return _peak(context, choice, shape, regular_only=regular_only)[0] <= budget
+
+    # Removing the split can release state, assembly and projection storage at once.
+    if _physical(context.length) < 2 ** 31 and fits(context.length):
+        return context.length
+    hi = _split_windows(context)
+    if not _overlap(context):
+        # Only the regular step is monotone. A clipped last range can require an extra copy.
+        lo = 0
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fits(mid * context.window, regular_only=True):
+                lo = mid
+            else:
+                hi = mid - 1
+    for windows in range(hi, 0, -1):
+        if fits(windows * context.window):
+            return windows * context.window
+    return None

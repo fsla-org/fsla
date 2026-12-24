@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check execution strategies, block and token plans, working storage and layer traversal.
 
-Host tests use plan_tool at a specified window. Device tests use the prefill matcher's window.
-See docs/specs/interface/segments.md.
+Host tests use synthetic windows and the native workspace probe. Device tests use the prefill matcher's window.
+See docs/specs/interface/execution.md.
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT))
 
 import fsla  # noqa: E402
 from fsla.execution.context import context_of  # noqa: E402
+from fsla.execution.geometry import HeadBlock, _plan, _shape, _StepShape  # noqa: E402
 from fsla.execution.prefill import block_weights  # noqa: E402
-from fsla.execution.strategies import HeadBlock, _shape, _StepShape  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 W = 1024
@@ -30,16 +30,8 @@ _ON_A_CARD = pytest.mark.skipif(not torch.cuda.is_available(), reason="the libra
 
 
 def _planned(calls: list[tuple], window: int = W) -> list[_StepShape]:
-    """The planner's plans of ``(length, max_tokens, max_heads, batch, heads)`` calls at ``window`` (a maximum ``None``: no
-    limit); ``steps`` 0 where a call has none."""
-    text = ";".join(
-        f"{length},{tokens or 0},{most or 0},{batch},{heads},{window}" for length, tokens, most, batch, heads in calls
-    )
-    run = subprocess.run([str(TOOL), "--segments", text], capture_output=True, text=True, timeout=60)
-    assert run.returncode == 0, run.stderr
-    out = [json.loads(line) for line in run.stdout.splitlines()]
-    assert len(out) == len(calls)
-    return [_StepShape(o["steps"], o["tokens"], o["sequences"], o["heads"]) for o in out]
+    return [_plan(length, fsla.HeadFirst(most, tokens), batch, heads, window)
+            for length, tokens, most, batch, heads in calls]
 
 
 # --- the token axis -------------------------------------------------------------
@@ -69,7 +61,9 @@ def test_the_plan_is_the_largest_whole_windows_under_the_token_maximum(length, m
 
 def test_a_sequence_that_must_be_split_under_a_maximum_below_one_window_has_no_plan_whatever_the_heads():
     calls = [(length, maximum, most, 2, 4) for length, maximum in REFUSED for most in (None, 1, 3)]
-    assert [plan.steps for plan in _planned(calls)] == [0] * len(calls)
+    for call in calls:
+        with pytest.raises(fsla.InfeasibleStrategy, match="window"):
+            _planned([call])
 
 
 # --- the head axis --------------------------------------------------------------
@@ -108,16 +102,16 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
         assert plan.bounds(length)[-1][1] == length and 0 < plan.last(length) <= plan.tokens <= (tokens or length)
 
 
-def test_execution_is_the_only_selector_and_the_default_is_bounded_head_first():
+def test_selector_sees_one_context_and_returns_an_immutable_choice():
     layer = _host_layer()
     assert fsla.ExecutionStrategy == fsla.HeadFirst | fsla.TokenFirst
     assert layer.execution is fsla.default_execution
     context = context_of(layer, torch.empty(2, 300, 32), stateful=False, output="full")
     strategy = layer.execution(context)
     assert isinstance(strategy, fsla.ExecutionStrategy)
-    assert strategy == fsla.HeadFirst(max_tokens=65_536)
+    assert strategy == fsla.HeadFirst()
     assert _shape(context, strategy) == _StepShape(1, 300, 2, 4)
-    layer.execution = fsla.max_tokens(300)
+    layer.execution = lambda _: fsla.HeadFirst(max_tokens=300)
     choice = layer.execution(context)
     assert choice == fsla.HeadFirst(max_tokens=300)
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -126,7 +120,8 @@ def test_execution_is_the_only_selector_and_the_default_is_bounded_head_first():
 
 @pytest.mark.parametrize("invalid", [0, -1, True, 1.5])
 def test_execution_limits_are_positive_exact_ints(invalid):
-    for make in (fsla.max_tokens, fsla.max_memory, fsla.TokenFirst, fsla.HeadFirst,
+    for make in (fsla.maximize_tokens_within_budget, lambda n: fsla.minimize_working_memory(min_tokens=n),
+                 lambda n: fsla.minimize_working_memory(min_heads=n), fsla.TokenFirst, fsla.HeadFirst,
                  lambda n: fsla.TokenFirst(64, max_heads=n), lambda n: fsla.HeadFirst(max_tokens=n)):
         with pytest.raises(ValueError, match="positive exact int"):
             make(invalid)
@@ -254,7 +249,7 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     with torch.no_grad():
         whole, _ = layer._prefill(x, None, output="projected")
         (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-        monkeypatch.setattr("fsla.execution.strategies._plan", lambda *_: plan)
+        monkeypatch.setattr("fsla.execution.geometry._plan", lambda *_: plan)
         calls.clear()
         cut, state = layer._prefill(x, None, output="projected")
     assert state is None, "a stateless call hands no state back, however it is cut"
@@ -284,7 +279,7 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
         state._plane.fill_(5)
     plane = state._plane
     (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
-    monkeypatch.setattr("fsla.execution.strategies._plan", lambda *_: plan)
+    monkeypatch.setattr("fsla.execution.geometry._plan", lambda *_: plan)
     with torch.no_grad():
         _, out_state = layer._prefill(x, state, output="projected")
     assert out_state is state and state.shape == (batch, layer.num_heads, _HOST_WIDTHS[0] * _HOST_WIDTHS[1], layer.d_v + 1)
@@ -405,24 +400,20 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
     assert f"maximum of {window - 1}" in str(refused.value)
 
 
-def _host_planner(monkeypatch, *, window=64, fill=2):
-    """Call the production plan_tool at a chosen window instead of asking a GPU."""
-    from fsla.execution import memory, strategies
+def _host_planner(monkeypatch, *, window=64):
+    """Use the real Python range code and native byte calculation with a synthetic window."""
+    from fsla.execution import geometry, memory
 
     def plan(length, strategy, batch, heads, _window):
-        made, = _planned([(length, strategy.max_tokens, strategy.max_heads, batch, heads)], window=window)
-        if made.steps == 0:
-            raise RuntimeError(f"the window is {window} tokens")
-        return made
+        return _plan(length, strategy, batch, heads, _window or window)
 
     def size(context, length):
         step = _step(length, 1, heads=context.batch * context.write_heads, widths=context.widths,
                      read_terms=context.read_terms, masks=context.masked, channels=context.value_width)
         return step["workspace"], step["inputs"]
 
-    monkeypatch.setattr(strategies, "_plan", plan)
+    monkeypatch.setattr(geometry, "_plan", plan)
     monkeypatch.setattr(memory, "step_bytes", size)
-    monkeypatch.setattr(memory, "_fill_heads", lambda _: fill)
 
 
 @pytest.mark.parametrize("order", [fsla.TokenFirst, fsla.HeadFirst])
@@ -575,29 +566,29 @@ def test_budget_checks_whole_length_even_when_one_split_window_is_too_large(monk
     limit = fsla.working_memory_bytes(c, fsla.HeadFirst(1))
     assert fsla.working_memory_bytes(c, fsla.HeadFirst(1, 64)) > limit
     assert fsla.working_memory_bytes(c, fsla.TokenFirst(64, 1)) > limit
-    assert fsla.max_memory(limit)(c) == fsla.HeadFirst(1)
-    with pytest.raises(fsla.InfeasibleStrategy, match=f"requiring {limit} bytes"):
-        fsla.max_memory(limit - 1)(c)
+    assert fsla.maximize_tokens_within_budget(limit)(c) == fsla.HeadFirst(1)
+    assert fsla.minimize_working_memory()(c) == fsla.HeadFirst(1)
+    with pytest.raises(fsla.InfeasibleStrategy, match=f"fits {limit - 1} working bytes"):
+        fsla.maximize_tokens_within_budget(limit - 1)(c)
     whole = fsla.HeadFirst()
-    assert fsla.max_memory(fsla.working_memory_bytes(c, whole))(c) == whole
+    assert fsla.maximize_tokens_within_budget(fsla.working_memory_bytes(c, whole))(c) == whole
 
 
-def test_budget_prefers_a_filling_full_span_then_longest_filling_split_and_head_first_on_ties(monkeypatch):
+def test_budget_maximizes_tokens_then_heads_then_prefers_head_first(monkeypatch):
     _host_planner(monkeypatch)
     layer = _host_layer()
     x = torch.empty(1, 256, 32, dtype=torch.bfloat16)
     c = dataclasses.replace(context_of(layer, x, stateful=True, output="projected"), window=64)
     for best in (fsla.HeadFirst(3), fsla.HeadFirst(2), fsla.HeadFirst(2, 192), fsla.HeadFirst(2, 128)):
-        assert fsla.max_memory(fsla.working_memory_bytes(c, best))(c) == best
+        assert fsla.maximize_tokens_within_budget(fsla.working_memory_bytes(c, best), min_heads=2)(c) == best
     full = dataclasses.replace(c, output="full")
     token = fsla.TokenFirst(128, 2)
     limit = fsla.working_memory_bytes(full, token)
     assert fsla.working_memory_bytes(full, fsla.HeadFirst(2, 128)) > limit
-    assert fsla.max_memory(limit)(full) == token
+    assert fsla.maximize_tokens_within_budget(limit, min_heads=2)(full) == token
 
 
 def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monkeypatch):
-    from fsla.execution.memory import _fill_heads
 
     layer = _host_layer()
     context = context_of(layer, torch.empty(1, 8, 32), stateful=False, output="projected")
@@ -606,14 +597,14 @@ def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monke
     with pytest.raises(fsla.InfeasibleStrategy, match="FP64"):
         fsla.working_memory_bytes(dataclasses.replace(context, input_dtype=torch.float64), fsla.HeadFirst())
     with pytest.raises(fsla.InfeasibleStrategy, match="prefill window"):
-        fsla.max_memory(1)(context)
+        fsla.minimize_working_memory()(context)
 
     def unsupported():
         raise RuntimeError("unsupported device")
 
     monkeypatch.setattr("fsla.ops._ext.extension", unsupported)
     with pytest.raises(fsla.InfeasibleStrategy, match="unsupported device"):
-        _fill_heads(context)
+        fsla.heads_for_full_grid(dataclasses.replace(context, window=64, multiprocessors=4))
 
 
 def test_selector_failure_preserves_state(monkeypatch):
@@ -629,3 +620,79 @@ def test_selector_failure_preserves_state(monkeypatch):
     with pytest.raises(ValueError, match="request refused"):
         layer(torch.randn(1, 5, 32), continuation=fsla.LayerContinuation(state))
     assert (state._plane == 11).all()
+
+
+@pytest.mark.parametrize("length,minimum", [(17, 65), (192, 64), (257, 65), (409, 1)])
+@pytest.mark.parametrize("stateful,output", [(False, "full"), (True, "full"), (False, "projected")])
+def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum, stateful, output):
+    """Exhaust all physical blocks and ranges on a small grid, including short final ranges."""
+    from fsla.execution import memory
+
+    layer = _host_layer(heads=3)
+    x = torch.empty(2, length, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=stateful, output=output), window=64)
+    # Use a cheap monotone workspace so the search can be compared at every budget boundary.
+    monkeypatch.setattr(memory, "step_bytes", lambda b, t: (384, b.batch * b.write_heads * (1024 + 32 * t)))
+    table = []
+    for order in (fsla.HeadFirst, fsla.TokenFirst):
+        for heads in (1, 2, 3, 6):
+            for tokens in [*range(64, length, 64), length]:
+                strategy = order(max_heads=heads, max_tokens=tokens)
+                table.append((fsla.working_memory_bytes(c, strategy), tokens, heads, order))
+    for order, heads in [(fsla.HeadFirst, 2), (fsla.TokenFirst, 6)]:
+        fixed = [(size, t) for size, t, n, k in table if n == heads and k is order]
+        for size, _ in fixed:
+            for budget in (size - 1, size):
+                actual = fsla.largest_fitting_tokens(c, budget, order=order, max_heads=heads)
+                assert actual == max((t for cost, t in fixed if cost <= budget), default=None)
+    for min_heads, order in [(1, None), (2, fsla.HeadFirst), (4, fsla.TokenFirst), (8, None)]:
+        allowed = [(size, t, n, k) for size, t, n, k in table if t >= min(minimum, length)
+                   and n >= min(min_heads, 6) and order in (None, k)]
+        choice = fsla.minimize_working_memory(min_tokens=minimum, min_heads=min_heads, order=order)(c)
+        shape = _shape(c, choice)
+        expected = min(allowed, key=lambda v: (v[0], v[1] != length, -v[2], v[3] is fsla.TokenFirst, v[1]))
+        assert (fsla.working_memory_bytes(c, choice), shape.tokens, shape.block_sequences * shape.block_heads,
+                type(choice)) == expected
+        for budget in sorted({row[0] for row in allowed}):
+            choose = fsla.maximize_tokens_within_budget(budget, min_tokens=minimum, min_heads=min_heads, order=order)
+            choice = choose(c)
+            shape = _shape(c, choice)
+            assert fsla.working_memory_bytes(c, choice) <= budget
+            assert (shape.tokens, shape.block_sequences * shape.block_heads, type(choice) is fsla.HeadFirst) == max(
+                (t, n, k is fsla.HeadFirst) for size, t, n, k in allowed if size <= budget)
+
+
+def test_grid_minima_and_default_use_legal_writer_counts_and_windows(monkeypatch):
+    from fsla.execution import memory
+
+    layer = _host_layer(heads=3)
+    x = torch.empty(3, 65536, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=4096, multiprocessors=148)
+
+    class Native:
+        @staticmethod
+        def fsla_step_bytes(*args):
+            return [384, 1024, 4, 256]
+
+    monkeypatch.setattr("fsla.ops._ext.extension", Native)
+    monkeypatch.setattr("fsla.ops._ext.device_index", lambda _: 0)
+    monkeypatch.setattr(memory, "step_bytes", lambda b, t: (384, b.batch * b.write_heads * 2048 * t))
+    # Four writers round up to two complete sequences. 148 SMs then require 25 pairs, or two windows.
+    assert fsla.heads_for_full_grid(c) == 6
+    assert fsla.minimum_efficient_tokens(c) == 8192
+    assert fsla.default_execution(c) == fsla.minimize_working_memory(min_tokens=8192, min_heads=6)(c)
+    short = dataclasses.replace(c, batch=1, length=17)
+    assert fsla.heads_for_full_grid(short) == 3 and fsla.minimum_efficient_tokens(short) == 17
+    assert fsla.default_execution(short) == fsla.HeadFirst()
+
+
+@pytest.mark.parametrize("policy", [fsla.minimize_working_memory, fsla.maximize_tokens_within_budget])
+def test_policy_bounds_and_order_are_explicit(policy):
+    import pickle
+
+    args = () if policy is fsla.minimize_working_memory else (1024,)
+    for invalid in (dict(order=object), dict(min_heads=0), dict(min_tokens=True)):
+        with pytest.raises((TypeError, ValueError)):
+            policy(*args, **invalid)
+    selector = policy(*args, min_heads=2, min_tokens=64, order=fsla.TokenFirst)
+    assert pickle.loads(pickle.dumps(selector)).keywords == selector.keywords

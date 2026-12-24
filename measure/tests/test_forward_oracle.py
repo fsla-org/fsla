@@ -218,13 +218,6 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
             return fsla.HeadFirst()
         return fsla.TokenFirst(max_tokens=2, max_heads=1)
 
-    def simulated_plan(length, strategy, batch, heads, window):
-        from fsla.execution.strategies import _StepShape
-
-        if strategy == fsla.HeadFirst():
-            return _StepShape(1, length, batch, heads)
-        return _StepShape(steps=2, tokens=2, block_sequences=1, block_heads=1)
-
     def prefill(routes, v, masks, density, *, state=None, decay=None):
         state._plane.add_(1)
         return v, state
@@ -234,7 +227,12 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
     layer.load_state_dict(fx["layer"].state_dict())
     fx["layer"] = layer
     monkeypatch.setattr("fsla.execution.prefill.prefill", prefill)
-    monkeypatch.setattr("fsla.execution.strategies._plan", simulated_plan)
+    from fsla.execution.context import context_of
+
+    def with_window(*args, **kwargs):
+        return dataclasses.replace(context_of(*args, **kwargs), window=2)
+
+    monkeypatch.setattr("fsla.layer.context_of", with_window)
     monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     launch, info = facts.prepare(SUBJECTS[arm], fx)
     assert calls == [(spec.context, "projected", True), (spec.tokens, info["scope"], True)]
@@ -408,3 +406,37 @@ def test_empty_decode_timing_paths(terms, dv):
 @pytest.mark.parametrize("case", ("stateless", "retaining", "continued", "populated"))
 def test_production_prefill_timing_paths(case):
     _validate(case, 4, 64)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("draw", [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
+])
+def test_default_policy_on_benchmark_shapes(draw, capsys):
+    """Compare storage estimates on the real matcher without allocating a long prompt or timing a stub."""
+    import fsla
+    from fsla.execution.context import context_of
+    from fsla.execution.geometry import _shape
+
+    spec = by_name(draw)
+    fx = build(spec)
+    fx["device"] = "cuda"
+    layer = fx["layer"]
+    x = torch.empty(1, 1, spec.hidden_size, dtype=torch.bfloat16, device="cuda")
+    c = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), length=spec.tokens, batch=spec.B,
+                            input_strides=(spec.tokens * spec.hidden_size, spec.hidden_size, 1))
+    heads, tokens = fsla.heads_for_full_grid(c), fsla.minimum_efficient_tokens(c)
+    selected = layer.execution(c)
+    sizes = _shape(c, selected)
+    assert sizes.tokens >= tokens and sizes.block_sequences * sizes.block_heads >= heads
+    assert selected == fsla.minimize_working_memory(min_heads=heads, min_tokens=tokens)(c)
+    fixed = fsla.HeadFirst(max_tokens=65536)
+    bound = fsla.working_memory_bytes(c, fixed)
+    peak = fsla.working_memory_bytes(c, selected)
+    if _shape(c, fixed).tokens >= tokens:
+        assert peak <= bound
+    with capsys.disabled():
+        print(f"\n{draw} W={c.window} SMs={c.multiprocessors} minimum=({heads}, {tokens}) "
+              f"choice={selected} peak={peak} fixed_65536={bound}")

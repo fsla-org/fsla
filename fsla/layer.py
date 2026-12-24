@@ -13,7 +13,8 @@ import torch.nn as nn
 from fsla._state import DenseState, dense_state
 from fsla.execution.context import ExecutionContext, context_of
 from fsla.execution.prefill import execute
-from fsla.execution.strategies import ExecutionStrategy, default_execution
+from fsla.execution.selectors import default_execution
+from fsla.execution.strategies import ExecutionStrategy
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode, produce_prefill

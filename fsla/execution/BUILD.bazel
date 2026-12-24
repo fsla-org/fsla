@@ -25,14 +25,25 @@ filegroup(
 )
 
 filegroup(
-    name = "core",
+    name = "geometry",
     srcs = [
-        "memory.py",
-        "strategies.py",
-        "//fsla/ops:_ext",
+        "geometry.py",
         "//fsla/routing:quant",
         ":context",
         ":init",
+        ":strategies",
+    ],
+)
+
+filegroup(
+    name = "memory",
+    srcs = [
+        "memory.py",
+        "//fsla/ops:_ext",
+        ":context",
+        ":geometry",
+        ":init",
+        ":strategies",
     ],
 )
 
@@ -44,7 +55,28 @@ filegroup(
         "//fsla/routing:projection",
         "//fsla:_state",
         ":context",
-        ":core",
+        ":geometry",
+        ":init",
+        ":strategies",
+    ],
+)
+
+filegroup(
+    name = "selectors",
+    srcs = [
+        "selectors.py",
+        ":context",
+        ":geometry",
+        ":init",
+        ":memory",
+        ":strategies",
+    ],
+)
+
+filegroup(
+    name = "strategies",
+    srcs = [
+        "strategies.py",
         ":init",
     ],
 )

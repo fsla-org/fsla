@@ -44,7 +44,8 @@ and the op decides how it runs, inside the call.
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
 | execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `default_execution`,
-`InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `max_tokens(n)`, `max_memory(bytes)` | STABLE |
+`InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `heads_for_full_grid`, `minimum_efficient_tokens`,
+`largest_fitting_tokens`, `maximize_tokens_within_budget`, `minimize_working_memory` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
@@ -90,23 +91,29 @@ _EXPORTS = {
     "HeadFirst": "fsla.execution.strategies",
     "TokenFirst": "fsla.execution.strategies",
     "InfeasibleStrategy": "fsla.execution.strategies",
-    "default_execution": "fsla.execution.strategies",
-    "max_memory": "fsla.execution.strategies",
-    "max_tokens": "fsla.execution.strategies",
+    "heads_for_full_grid": "fsla.execution.memory",
+    "minimum_efficient_tokens": "fsla.execution.memory",
+    "largest_fitting_tokens": "fsla.execution.memory",
+    "default_execution": "fsla.execution.selectors",
+    "maximize_tokens_within_budget": "fsla.execution.selectors",
+    "minimize_working_memory": "fsla.execution.selectors",
 }
 
 if TYPE_CHECKING:
     from fsla._state import FSLAState, dense_state
     from fsla.execution.context import ExecutionContext
-    from fsla.execution.memory import working_memory_bytes
+    from fsla.execution.memory import (
+        heads_for_full_grid,
+        largest_fitting_tokens,
+        minimum_efficient_tokens,
+        working_memory_bytes,
+    )
+    from fsla.execution.selectors import default_execution, maximize_tokens_within_budget, minimize_working_memory
     from fsla.execution.strategies import (
         ExecutionStrategy,
         HeadFirst,
         InfeasibleStrategy,
         TokenFirst,
-        default_execution,
-        max_memory,
-        max_tokens,
     )
     from fsla.layer import FSLA, LayerContinuation
     from fsla.ops.decode import decode_step
@@ -168,8 +175,11 @@ __all__ = [
     "TokenFirst",
     "InfeasibleStrategy",
     "default_execution",
-    "max_tokens",
-    "max_memory",
+    "heads_for_full_grid",
+    "minimum_efficient_tokens",
+    "largest_fitting_tokens",
+    "maximize_tokens_within_budget",
+    "minimize_working_memory",
     # oracle — ships in the wheel; it is the definition (docs/guides/testing.md)
     "naive_fsla",
     # configuration
