@@ -1,28 +1,21 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE DECODE STEP'S ROW ADDRESS ON THE HOST (docs/specs/kernels/decode.md): a level's digit ``d`` of ``(b, h)`` at
-``b sb + h sh + (d >> 4) kRowBlock + (d & 15)`` of the tile-major rows, ``sb`` and ``sh`` the view's strides -- read here
-exactly as the kernel reads it, from the producer's own bundle, against the bundle's stored digits. No device: it is the
-layout a kernel must address, checked where a wrong address would show before a card runs.
-
-Symbols: ``B`` sequences, ``H_w`` write heads, ``G`` read terms per write head, ``H = H_w G`` term planes, ``d_v`` channels.
-"""
+"""Replay the step's block addressing against both producer layouts on the host (docs/specs/kernels/decode.md)."""
 from __future__ import annotations
 
 import pytest
 import torch
 
 import fsla
+from fsla.ops.produce import produce_decode
 from fsla.routing.quant import BLOCK_DIGITS, TILE_TOKENS
 from tests.conftest import reference_produce
-
-#: the step's block stride: a tile's 64 lines of 16 bytes (common/plan/levels.h's `kRowBlockBytes`, decode.cuh's `kRowBlock`)
-ROW_BLOCK = TILE_TOKENS * BLOCK_DIGITS
 
 
 def _row_at(flat: list[int], data: torch.Tensor, b: int, h: int, d: int) -> int:
     """The kernel's read of a digit: the flat tile-major storage at the step's own address."""
-    return flat[b * data.stride(0) + h * data.stride(1) + (d >> 4) * ROW_BLOCK + (d & 15)]
+    block = (b * data.shape[1] + h) * data.shape[3] + d // BLOCK_DIGITS
+    return flat[block * data.shape[-2] * BLOCK_DIGITS + d % BLOCK_DIGITS]
 
 
 def _step_digits(block) -> torch.Tensor:
@@ -33,7 +26,7 @@ def _step_digits(block) -> torch.Tensor:
                          for b in range(B)], dtype=torch.uint8).unsqueeze(1)
 
 
-@pytest.mark.parametrize("widths, read_terms", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
+@pytest.mark.parametrize("widths, read_terms", [((13, 35), 1), ((64, 256), 2), ((256, 256), 4)])
 def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_terms):
     routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * read_terms)
@@ -41,9 +34,24 @@ def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_term
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=16).double()
     x = torch.randn(3, 1, 32, dtype=torch.float64)
     with torch.no_grad():
-        routes, _v, _masks = reference_produce(layer, x)
+        routes, values, _masks = reference_produce(layer, x)
+        compact, token = produce_decode(x, routing, layer._weights(x))
+    assert torch.equal(token, values)
+    assert compact.compact and not routes.compact
     for side in ("read", "write"):
         for level, block in enumerate(routes.side(side)):
             digits = _step_digits(block)
+            packed = compact.side(side)[level]
+            assert block.data.shape[-2] == TILE_TOKENS
+            assert packed.data.shape == (*block.data.shape[:-2], 1, BLOCK_DIGITS)
+            assert packed.data.untyped_storage().nbytes() == x.shape[0] * block.planes * block.width
+            assert torch.equal(packed.data, block.data[..., :1, :])
+            assert torch.equal(packed.scale, block.scale)
+            assert torch.equal(_step_digits(packed), digits)
+            assert torch.equal(packed.dequantized(), block.dequantized())
             assert torch.equal(digits, block.rows()), f"{side} level {level}: the step's address reads another digit"
             assert int((digits != 0).sum()) > 0, f"{side} level {level}: the check reads a nonzero digit"
+    with pytest.raises(ValueError, match="same number of token lines"):
+        type(routes)(routes.topology, compact.read, routes.write)
+    with pytest.raises(ValueError, match="one token"):
+        produce_decode(x.expand(-1, 2, -1), routing, layer._weights(x))

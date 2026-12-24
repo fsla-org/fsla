@@ -255,6 +255,16 @@ def test_rows_are_u8_at_every_depth():
         ScaledBlock(data=bundle.read[1].data.to(torch.float16), scale=bundle.read[1].scale, form=quant.ROWS, width=4)
 
 
+def test_one_token_prefill_requires_the_full_routing_layout():
+    layer = _routes(widths=(13, 35))
+    tiled = _factors(layer, T=1)
+    compact = RouteFactors.from_levels(tiled.topology, *tiled.dequantized(), decode=True)
+    values = torch.ones(2, 1, 2, 8, dtype=torch.bfloat16)
+    _admitted(tiled, values)
+    with pytest.raises(ValueError, match="prefill requires full routing tiles"):
+        _validate(compact, values)
+
+
 def test_the_op_refuses_anything_that_is_not_a_bundle():
     """The op requires a complete routing bundle."""
     producer = _routes()

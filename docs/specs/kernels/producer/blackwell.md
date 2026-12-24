@@ -194,7 +194,7 @@ at least one. No CTA waits on another, and none joins another.
 4. **Solve.** A solver warp takes its sequence's already biased sums, an octet a lane, and solves the row across its
    lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweeps' end are the form's above. A
    row's solve runs under the next row's projection.
-5. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
+5. **Store.** The warp writes adjacent octets of the [compact row](../../interface/bundle.md#decode-tile),
    the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
    value octets take no solve: their sums round once to BF16 and are stored.
 

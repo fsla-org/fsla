@@ -45,7 +45,8 @@ half precision -- chosen by measured speed and held to the producer's accuracy a
 floor, its compiled solve's instruction stream at the card's issue rate.
 
 <a id="decode-mode"></a>A DECODE CALL IS THE SAME LAUNCH IN THE DESCRIPTOR'S DECODE MODE: one token a sequence, the bundle
-and the values, no mask and no density. The mode is a call fact of the one producer descriptor (`mode`, prefill or
+and the values, no mask and no density. It writes [one line per block](../interface/bundle.md#decode-tile)
+directly. The mode is a call fact of the one producer descriptor (`mode`, prefill or
 decode), set by the entry the caller took (`produce_prefill`, `produce_decode`) and read by the matcher, so an
 implementation may serve a decode call with a form of its own; the caller names no kernel. A decode-mode call of another
 length is refused by name.

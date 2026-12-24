@@ -316,7 +316,9 @@ largest, its sums, its count) cross the lanes by halving distances from the unit
 logits and the lanes that hold the head's gains; a logit past the width is absent from every total and its digit is
 zero. Each lane subtracts the maximum once and keeps the centered logits through the sweeps.
 A lane stores eight digits into the token's line. The lane that holds a gain's column stores that plane's scale
-with its gain, and the first lane the scale of a plane with no gain. The tile's other 63 lines are not written. What the
+with its gain, and the first lane the scale of a plane with no gain. For each output the warp stores one
+8-byte word per active lane at the plane index times the aligned octet count plus the lane index.
+Each pair of lanes fills one 16-byte block. Consecutive blocks have no intervening token lines. What the
 warp branches on is voted across it.
 
 ### Registers

@@ -66,6 +66,8 @@ def validate_context(ctx: PrefillContext) -> None:
             f"{type(routes).__name__}. The routing sides are the feature-mapped (q, k) pair; "
             "a layer builds one with its producer, and RouteFactors.from_levels builds one from any levels -- "
             "its invariants are checked either way.")
+    if routes.compact:
+        raise ValueError("prefill requires full routing tiles even for one token")
     if not isinstance(values, torch.Tensor) or values.ndim != 4 or not values.dtype.is_floating_point:
         raise TypeError(
             "prefill's second argument is the values RAW, v_proj's floating [B, T, H_w, d_v] output as it is (bf16 on "

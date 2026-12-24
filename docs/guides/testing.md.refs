@@ -20,7 +20,7 @@
 {"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "", "target": "docs/rules/testing/oracle.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/testing/sanitizer.md"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "docs/rules/testing/tiers.md"}
-{"pinned_at": "a52dd344984f", "reviewed": true, "sha256": "00d4121607e71de4", "target": "docs/specs/interface/bundle.md#read-terms"}
+{"pinned_at": "dbf7b7cb0dbb", "reviewed": true, "sha256": "b15b9b2187993913", "target": "docs/specs/interface/bundle.md#read-terms"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "", "target": "docs/specs/interface/calls.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}

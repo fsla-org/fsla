@@ -57,7 +57,7 @@ def test_the_oracle_rejects_one_padded_digit_or_mask_bit_even_on_repeatable_outp
         routes, values = produce_decode(x, call.layer.routing, call.layer._weights(x))
     decoded = Produced(routes=routes, values=values, masks=None, density=None, lo=None, gain=None)
     logical = routes.topology.widths[0]
-    decoded.routes.write[0].data[..., 1:, :] = 1
+    assert decoded.routes.write[0].data.shape[-2] == 1
     decode_planes(decoded, decoded, x.shape[0])
     decoded.routes.write[0].data[..., 0, logical] = 1
     with pytest.raises(AssertionError, match="padded digit"):

@@ -105,7 +105,7 @@ struct Lists {
             make_uint2(ops::taken_here(words.x), ops::taken_here(words.y)));
         ops::stage_run_lanes<kChunkBytes>(
             row_base + copy.rows_at + row_lane * kChunkBytes,
-            ops::gather_wide(job.rows, head * copy.lines + row_lane, kLineBytes),
+            ops::gather_wide(job.rows, head * copy.lines + row_lane, args.row_block_bytes),
             row_lane < copy.lanes);
         ops::stage_run_lanes<sizeof(float)>(
             row_base + copy.scales_at + row_lane * static_cast<unsigned>(sizeof(float4)),

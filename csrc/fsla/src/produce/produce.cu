@@ -203,14 +203,16 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
             alignof(float));
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
+  I64 lines = kRowTokens;
   if (decode) {
+    lines = input_tokens;
     STD_TORCH_CHECK(density.numel() == 0 && counts.numel() == 0,
                     "a decode call of the producer makes no density and takes no counts");
   } else {
     operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
     operand(counts, device, Dtype::Long, {rows + 1}, "the producer's counts");
   }
-  const I64 tiles = (tokens + kRowTokens - 1) / kRowTokens;
+  const I64 tiles = (tokens + lines - 1) / lines;
   const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
   STD_TORCH_CHECK(
       static_cast<I64>(digits.size()) == 2 * levels && static_cast<I64>(scales.size()) == 2 * levels
@@ -222,7 +224,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     auto& planes = args.level[level];
     for (int read = 0; read < 2; ++read) {
       const I64 held = read ? heads * terms : heads;
-      const I64 rows_shape[] = {batch, held, tiles, width / kDigits, kRowTokens, kDigits};
+      const I64 rows_shape[] = {batch, held, tiles, width / kDigits, lines, kDigits};
       operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows");
       operand(scales[2 * level + read], device, Dtype::Float, {batch, held, tokens},
               "the producer's scales");
@@ -419,12 +421,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     to.gain_columns = gain_count;
     //: A plane's 8-byte word and a value's channel are indexed in 32 bits, the channel in a signed one.
     const I64 planes = batch * heads * terms;
-    const I64 words = F::kTileTokens * F::kLineBytes / 8;
-    STD_TORCH_CHECK(
-        planes * (*std::max_element(args.aligned, args.aligned + levels) / kDigits + 1) * words
-                <= std::numeric_limits<std::uint32_t>::max()
-            && batch * heads * channels <= std::numeric_limits<std::int32_t>::max(),
-        "a plane of the producer's decode call passes a 32-bit index");
+    const I64 octets = *std::max_element(args.aligned, args.aligned + levels) / F::kOctet;
+    STD_TORCH_CHECK(planes * octets - 1 <= std::numeric_limits<std::uint32_t>::max()
+                        && batch * heads * channels <= std::numeric_limits<std::int32_t>::max(),
+                    "a plane of the producer's decode call passes a 32-bit index");
     arm_switch<ProduceArmSet>({planned.residues, planned.decode, planned.stamp}, [&](auto key) {
       using Row = decltype(key);
       if constexpr (Row::values[1] != 0) {

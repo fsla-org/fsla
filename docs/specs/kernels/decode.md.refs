@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "dbf7b7cb0dbb", "reviewed": true, "sha256": "527ffb338ff9a08c", "target": "docs/specs/interface/bundle.md#decode-tile"}
 {"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "14411e5fad014376", "target": "docs/specs/interface/operands.md#term-factor"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "28715f3a790623b7", "target": "docs/specs/kernels/families.md#the-irreducible-work"}

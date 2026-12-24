@@ -8,8 +8,7 @@ whether an entry may be negative, and quantizing into it and dequantizing out of
 ``ROWS`` (u8, the row max at 255, a zero a zero -- every routing level, dense or sparse); the values are raw bf16 and no
 block (docs/specs/interface/operands.md). A routing form is nonnegative, because the den, the liveness words and the decay's
 shares need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE TILE-MAJOR
-(docs/specs/interface/bundle.md): u8 ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]``, a (sequence, plane)'s 64-token tiles
-one after another, each tile its 16-digit blocks, each block its tokens' 16 bytes, the padding exact zeros.
+(docs/specs/interface/bundle.md). A prefill tile has 64 token lines per 16-digit block. Decode has one.
 ``straight_through`` hands a consumer the DEQUANTIZED values with an identity gradient, which is how the format trains
 (docs/specs/interface/bundle.md).
 """
@@ -43,28 +42,32 @@ TILE_TOKENS = 64
 BLOCK_DIGITS = 16
 
 
-def tile_shape(B: int, H: int, T: int, width: int) -> tuple[int, ...]:
-    """The tile-major shape of ``[B, T, H, width]`` rows: ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]``."""
-    return (B, H, -(-T // TILE_TOKENS), -(-width // BLOCK_DIGITS), TILE_TOKENS, BLOCK_DIGITS)
+def tile_shape(B: int, H: int, T: int, width: int, *, decode: bool = False) -> tuple[int, ...]:
+    """A one-token prefill keeps a full tile. Only a decode call requests one line per block."""
+    if decode and T != 1:
+        raise ValueError(f"a decode call of the producer is one token a sequence, got {T}")
+    lines = 1 if decode else TILE_TOKENS
+    return (B, H, -(-T // lines), -(-width // BLOCK_DIGITS), lines, BLOCK_DIGITS)
 
 
-def tile_major(rows: torch.Tensor) -> torch.Tensor:
+def tile_major(rows: torch.Tensor, *, decode: bool = False) -> torch.Tensor:
     """Token-major ``[B, T, H, width]`` -> its tile-major copy, contiguous, a padded token and digit zero."""
     B, T, H, W = rows.shape
-    shape = tile_shape(B, H, T, W)
-    padded = rows.new_zeros((B, shape[2] * TILE_TOKENS, H, shape[3] * BLOCK_DIGITS))
+    shape = tile_shape(B, H, T, W, decode=decode)
+    if decode and W % BLOCK_DIGITS == 0:
+        return rows.contiguous().view(shape)
+    lines = shape[-2]
+    padded = rows.new_zeros((B, shape[2] * lines, H, shape[3] * BLOCK_DIGITS))
     padded[:, :T, :, :W] = rows
-    return padded.view(B, shape[2], TILE_TOKENS, H, shape[3], BLOCK_DIGITS).permute(0, 3, 1, 4, 2, 5).contiguous()
+    return padded.view(B, shape[2], lines, H, shape[3], BLOCK_DIGITS).permute(0, 3, 1, 4, 2, 5).contiguous()
 
 
 def token_major(data: torch.Tensor, tokens: int, width: int) -> torch.Tensor:
-    """Tile-major rows -> the token-major ``[B, T, H, width]`` copy the references read (the padding dropped). Only the
-    call's ``tokens`` lines are read: a decode call's tile holds its one token's line and nothing else that is written
-    (docs/specs/interface/bundle.md#decode-tile)."""
-    B, H, _, blocks = data.shape[:4]
-    whole, rest = divmod(tokens, TILE_TOKENS)
+    """Read the logical tokens of either layout as ``[B, T, H, width]`` for the references."""
+    B, H, _, blocks, lines, _ = data.shape
+    whole, rest = divmod(tokens, lines)
     tiles = data.permute(0, 2, 4, 1, 3, 5)
-    parts = [tiles[:, :whole].reshape(B, whole * TILE_TOKENS, H, blocks * BLOCK_DIGITS)] if whole else []
+    parts = [tiles[:, :whole].reshape(B, whole * lines, H, blocks * BLOCK_DIGITS)] if whole else []
     if rest:
         parts.append(tiles[:, whole, :rest].reshape(B, rest, H, blocks * BLOCK_DIGITS))
     rows = parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
@@ -90,7 +93,7 @@ class Form:
         nonfinite = ~torch.isfinite(values.float()).all()
         return nonfinite if negative is None else nonfinite | negative
 
-    def quantize(self, x: torch.Tensor, *, checked: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
+    def quantize(self, x: torch.Tensor, *, checked: bool = False, decode: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """``(rows, scale fp32 [B, T, H])`` of a floating ``[B, T, H, width]``: each row against its own max, rounded
         once to the nearest digit, the rows tile-major (:func:`tile_major`); an all-zero row stays zero. Refuses an
         entry the form does not hold (:func:`refuse_unheld`), unless the caller ``checked`` the block already."""
@@ -100,7 +103,7 @@ class Form:
         scale = exact.abs().amax(dim=-1)
         # Only an all-zero row needs a substitute divisor. Keep its stored scale zero.
         unit = exact / scale.masked_fill(scale == 0, 1.0).unsqueeze(-1)
-        return tile_major(torch.round(unit * self.top).to(self.dtype)), scale
+        return tile_major(torch.round(unit * self.top).to(self.dtype), decode=decode), scale
 
     def dequantize(self, data: torch.Tensor, scale: torch.Tensor, width: int) -> torch.Tensor:
         """The block's values, fp32 ``[B, T, H, width]``: each stored entry over ``top`` times its row's scale
@@ -137,7 +140,7 @@ def _described(t) -> str:
 @dataclass(frozen=True, slots=True)
 class ScaledBlock:
     """ONE SCALED BLOCK: a routing level-side's ``width``-digit rows, ``data`` u8 TILE-MAJOR
-    ``[B, H, ceil(T / 64), ceil(width / 16), 64, 16]`` and contiguous (docs/specs/interface/bundle.md), ``scale`` fp32
+    and contiguous with 64 or one token line per block (docs/specs/interface/bundle.md), ``scale`` fp32
     ``[B, H, T]`` each row's max PLANE-MAJOR (a (sequence, plane)'s scales one contiguous run, the producer's form), and
     ``source`` the floating original ``[B, T, H, width]``, held ONLY when it requires a gradient (the straight-through
     anchor of :meth:`dequantized`), ``None`` otherwise. ``__post_init__`` checks the structure -- dtype, shapes, one
@@ -158,12 +161,13 @@ class ScaledBlock:
                 or self.scale.ndim != 3):
             raise ValueError(f"ScaledBlock.scale is the rows' maxima, fp32 [B, P, T], got {_described(self.scale)}")
         B, H, T = self.scale.shape
-        want = tile_shape(B, H, T, self.width)
         data = self.data
+        compact = T == 1 and isinstance(data, torch.Tensor) and data.ndim == 6 and data.shape[-2] == 1
+        want = tile_shape(B, H, T, self.width, decode=compact)
         if (not isinstance(data, torch.Tensor) or data.dtype is not self.form.dtype or tuple(data.shape) != want
                 or not data.is_contiguous()):
             raise ValueError(f"ScaledBlock.data is the {self.form.name} form's contiguous tile-major {self.form.dtype} "
-                             f"[B, H, ceil(T / 64), ceil(width / 16), 64, 16]={want} (docs/specs/interface/bundle.md), "
+                             f"{want} (docs/specs/interface/bundle.md), "
                              f"got {_described(data)}")
         if self.source is not None and tuple(self.source.shape) != (B, T, H, self.width):
             raise ValueError(f"ScaledBlock.source is the rows' floating original, {(B, T, H, self.width)}, "
@@ -174,12 +178,12 @@ class ScaledBlock:
                 raise ValueError(f"ScaledBlock.{name} is on {t.device} but the rows are on {data.device}")
 
     @classmethod
-    def quantize(cls, x: torch.Tensor, form: Form, *, checked: bool = False) -> ScaledBlock:
+    def quantize(cls, x: torch.Tensor, form: Form, *, checked: bool = False, decode: bool = False) -> ScaledBlock:
         """A floating ``[B, T, H, width]`` in, its block in ``form`` out (:meth:`Form.quantize`), the original held as
         ``source`` where it requires a gradient. ``checked`` as :meth:`Form.quantize` takes it."""
         if not isinstance(x, torch.Tensor) or x.ndim != 4 or not x.dtype.is_floating_point:
             raise ValueError(f"a scaled block quantizes a floating [B, T, H, width] tensor, got {_described(x)}")
-        data, scale = form.quantize(x, checked=checked)
+        data, scale = form.quantize(x, checked=checked, decode=decode)
         source = x if torch.is_grad_enabled() and x.requires_grad else None
         return cls(data=data, scale=scale.transpose(1, 2).contiguous(), form=form, width=x.shape[-1], source=source)
 

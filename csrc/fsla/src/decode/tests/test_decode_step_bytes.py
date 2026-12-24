@@ -67,6 +67,34 @@ def _launch(routes, values, state):
     return decode_ops.build_launch(descriptor, routes, values, plane, held), held
 
 
+@pytest.mark.parametrize("name", [STEPS[0], *GROUPED[:2]])
+def test_compact_and_full_digit_blocks_give_identical_steps(name):
+    """One CTA fixes addition order. Poison the unused token lines to catch incorrect strides."""
+    from fsla.ops import decode as decode_ops
+    from fsla.state_format import bytes_equal
+
+    routes, values, state = _step(name)
+    assert routes.compact
+    launch, _ = _launch(routes, values, state)
+    entry = launch.state_plane.clone()
+    expected = decode_ops.step(launch, ctas=1)
+    updated = launch.state_plane.clone()
+    launch.state_plane.copy_(entry)
+
+    def full(rows):
+        tile = rows.new_full((*rows.shape[:-2], 64, 16), 173)
+        tile[..., :1, :].copy_(rows)
+        return tile
+
+    mixed = replace(launch, read=tuple(map(full, launch.read)))
+    with pytest.raises(RuntimeError, match="decode read"):
+        decode_ops.step(mixed, ctas=1)
+    assert bytes_equal(launch.state_plane, entry)
+    tiled = replace(mixed, write=tuple(map(full, launch.write)))
+    assert bytes_equal(decode_ops.step(tiled, ctas=1), expected)
+    assert bytes_equal(launch.state_plane, updated)
+
+
 def test_raw_decode_rejects_overlapping_views_before_writing():
     from fsla.ops._ext import extension
     from fsla.ops.constants import READOUT_EPS

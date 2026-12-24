@@ -26,8 +26,8 @@ struct Piece {
   static constexpr unsigned kGroup = kLanes >> kBits;
 };
 
-//: FIXED by the tile-major routing contract: a chunk is 16 digits of one token's row, and a plane's next chunk a line on.
-inline constexpr int kChunkBits = 4, kChunkBytes = 1 << kChunkBits, kLineBytes = 1024;
+//: FIXED by the routing contract: a chunk is one token's 16 digits.
+inline constexpr int kChunkBits = 4, kChunkBytes = 1 << kChunkBits;
 //: The warp that turns counts into shares, clear of the warps short tables take from either end.
 inline constexpr unsigned kSharer = kWarps / 2;
 //: FIXED by the widest shared access: a table starts on 16 bytes.
@@ -125,7 +125,7 @@ struct Arguments {
   Task tasks[kWarps];
   unsigned job_count;
   unsigned pairs, drops_step, digits_step, mask_row;
-  unsigned digits, set_chunks;
+  unsigned digits, set_chunks, row_block_bytes;
   const __nv_bfloat16* values;
   std::uint8_t* state;
   //: a write head's joint row, its channels' sums then its mass, and the CTAs that have added into it

@@ -473,19 +473,16 @@ struct DecodeSolve {
                           __float_as_uint(fmaf(y[kAt + 3], kDigits, kRound)), kByteOfEach);
     });
 
-    //: The row's planes: its token's line of each block, eight digits a lane. A decode call writes no other line.
+    //: A compact plane is one contiguous row. Each lane stores its octet, including aligned zeros.
     const auto& level = args.level[unit.level];
-    const int blocks = args.aligned[unit.level] / F::kBlockDigits;
-    //: FIXED by a tile's bytes in the 8-byte words a lane stores: the index is formed in words, which the launch bounds.
-    const unsigned tile = F::kTileTokens * F::kLineBytes / 8;
+    const int octets = args.aligned[unit.level] / F::kOctet;
 #pragma unroll 1
     for (int output = 0; output < unit.outputs; ++output) {
       const int side = unit.side[output];
-      const unsigned index =
-          plane(args, sequence, place.head, side) * static_cast<unsigned>(blocks);
+      const unsigned index = plane(args, sequence, place.head, side) * octets + lane;
       auto* rows = level.digits[side != 0];
-      ops::store_global_u64_if(ops::gather_wide(rows, (index + lane / 2) * tile + lane % 2, 8u),
-                               uint2{digits[0], digits[1]}, lane < 2 * blocks);
+      ops::store_global_u64_if(ops::gather_wide(rows, index, sizeof(uint2)),
+                               uint2{digits[0], digits[1]}, lane < octets);
     }
     //: Its scale in each plane, a first level's times its side's gain: the lane that holds a gain's slot forms it and
     //: stores that plane's scale, and the first lane the scale of a plane with no gain.

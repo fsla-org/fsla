@@ -66,7 +66,7 @@ def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) 
     if _fused(x, weights):
         made = launch(x, routing, weights, decode=True)
         return made.routes, made.values
-    routes, v, _read, _write = compose(x, routing, layout, weights)
+    routes, v, _read, _write = compose(x, routing, layout, weights, decode=True)
     return routes, v
 
 
@@ -214,7 +214,8 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
 
     def rows_of(dtype):
         return sides(lambda level, read: torch.empty(
-            quant.tile_shape(B, H_w * (G if read else 1), input_tokens, aligned[level]), dtype=dtype, device=device))
+            quant.tile_shape(B, H_w * (G if read else 1), input_tokens, aligned[level], decode=decode),
+            dtype=dtype, device=device))
 
     digits = rows_of(quant.ROWS.dtype)
     residues = rows_of(quant.ROWS.dtype) if lo else []

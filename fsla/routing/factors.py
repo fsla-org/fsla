@@ -90,6 +90,8 @@ class RouteFactors:
                     raise ValueError(f"a side's routing levels share one [B, T, H]; {side}[{level}] is "
                                      f"{shape} against {prefix}")
                 first = block if first is None else first
+                if block.data.shape[-2] != first.data.shape[-2]:
+                    raise ValueError("every routing level and side must have the same number of token lines per block")
                 if block.device != first.device:
                     raise ValueError(f"every routing level lives on one device; {side}[{level}] is on "
                                      f"{block.device} against {first.device}")
@@ -102,11 +104,11 @@ class RouteFactors:
             raise ValueError(f"expected {self.topology.read_terms} read terms per head, got {h // hw}")
 
     @classmethod
-    def from_levels(cls, topology: Topology, read, write) -> RouteFactors:
+    def from_levels(cls, topology: Topology, read, write, *, decode: bool = False) -> RouteFactors:
         """THE FACTORY: any nonnegative, finite floating levels at the LOGICAL widths in, the format out -- each level
         written at its ALIGNED width (exact zero digits past the logical one) and quantized into the rows' form against
         its own row max (`fsla.routing.quant.ROWS`: u8), refusing an entry the form does not hold, with one host read for
-        them all. Whatever magnitude a level carries lands in its scale; there is nothing else to pass."""
+        them all. Set ``decode`` to store a single token in one line per digit block."""
         read, write = tuple(read), tuple(write)
         quant.refuse_unheld((quant.ROWS, level) for level in read + write)
         aligned = topology.padded_widths
@@ -119,10 +121,16 @@ class RouteFactors:
                 if x.shape[-1] != width:
                     raise ValueError(f"RouteFactors.from_levels takes each level at its LOGICAL width: level {level} is "
                                      f"{width} wide, got {tuple(x.shape)}")
-            return tuple(ScaledBlock.quantize(F.pad(level, (0, width - level.shape[-1])), quant.ROWS, checked=True)
+            return tuple(ScaledBlock.quantize(F.pad(level, (0, width - level.shape[-1])), quant.ROWS,
+                                              checked=True, decode=decode)
                          for level, width in zip(levels, aligned, strict=True))
 
         return cls(topology=topology, read=blocks(read), write=blocks(write))
+
+    @property
+    def compact(self) -> bool:
+        """Whether every digit block holds one token line."""
+        return self.write[0].data.shape[-2] == 1
 
     @property
     def batch(self) -> int:

@@ -49,8 +49,6 @@ struct DecodeForm {
   static constexpr int kBiasGroup = sizeof(uint4) / sizeof(float);
 
   static constexpr std::uint8_t kValues = 3;
-  //: FIXED by a routing tile's 64 tokens of 16-byte lines, sixteen digits a block.
-  static constexpr int kTileTokens = 64, kBlockDigits = 16, kLineBytes = 16;
 };
 
 //: A row with the gain columns its scales take, or a run of value octets: its passes of twelve octets and their copies.

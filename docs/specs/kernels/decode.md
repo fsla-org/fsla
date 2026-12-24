@@ -25,6 +25,10 @@ A written leaf also needs its lo line ([`format.md`](../state/format.md#value-la
 in place. The Blackwell implementation reads each eight-byte tail independently because a different CTA can
 write the other tail of the pair.
 
+The step binds the [bundle's block stride](../interface/bundle.md#decode-tile) once per launch. Each active
+lane stages 16 bytes at the head and block index times that stride, 16 bytes for compact rows or 1,024
+bytes for one-token prefill rows. Both feed the same shared tables, with no repacking or extra launch.
+
 The output, state, joint rows and arrival counts each occupy a separate byte range, disjoint from
 all input rows, scales and values. Read-only inputs may alias. A caller handing a sequence to another
 stream orders its steps. The step records use of the state plane and both scratch buffers on the

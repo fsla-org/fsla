@@ -317,6 +317,26 @@ def test_only_the_declared_routing_and_value_channels_are_live(decode):
             assert not (words[..., -1, :] >> (tokens % WORD_BITS)).any()
 
 
+@pytest.mark.parametrize("terms", [1, 4, 16])
+def test_decode_allocates_only_the_active_digit_lines(terms):
+    from fsla.ops.produce import launch
+    from fsla.routing.types import softmax
+
+    levels = (softmax(), softmax())
+    layer, routing = _decode_layer((256, 256), levels, (levels,) * terms, hidden=64, heads=4, d_v=64, seed=31)
+    with torch.no_grad():
+        x = torch.randn(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+        weights = layer._weights(x)
+        compact = launch(x, routing, weights, decode=True).routes
+        tiled = launch(x, routing, weights).routes
+
+    def digit_bytes(bundle):
+        return sum(block.data.untyped_storage().nbytes() for block in bundle.write + bundle.read)
+
+    assert digit_bytes(compact) == 4 * 2 * 256 * (1 + terms)
+    assert digit_bytes(tiled) == 64 * digit_bytes(compact)
+
+
 def test_a_decode_call_is_its_tokens_prefill_call_within_a_digit_and_makes_no_mask():
     """A decode call (docs/specs/kernels/producer.md#decode-mode) is the decode form's
     (docs/specs/kernels/producer/blackwell.md#the-decode-form): its rows are the one-token prefill call's within a digit,
@@ -529,7 +549,8 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
     x = buffer[:64].view(1, 1, 64)
     start = {"same": 0, "offset": 56, "outputs": 64, "adjacent": 64}[case]
     values = buffer[start:start + 64].view(1, 1, 1, 64)
-    digits = [torch.empty((1, 1, 1, 1, 64, 16), device="cuda", dtype=torch.uint8) for _ in range(2)]
+    shape = (1, 1, 1, 1, 1 if decode else 64, 16)
+    digits = [torch.empty(shape, device="cuda", dtype=torch.uint8) for _ in range(2)]
     scales = [torch.empty((1, 1, 1), device="cuda") for _ in range(2)]
     if case == "outputs":
         scales[1] = values.view(torch.float32).flatten()[-4:-3].view(1, 1, 1)
@@ -544,6 +565,10 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
                 digits, scales, masks, values, density, counts, [], None, [16], [0, 0], [0, 1],
                 list(desc.words))
         if case == "adjacent":
+            digits[1] = digits[1].new_empty((1, 1, 1, 1, 64 if decode else 1, 16))
+            with pytest.raises(RuntimeError, match="producer's rows"):
+                extension().produce(*args)
+            digits[1] = torch.empty_like(digits[0])
             extension().produce(*args)
             assert bool((values == 2).all()) and bool((x == 1).all())
         else:
@@ -568,7 +593,8 @@ def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
     shared[0] = 73
     bias = shared[first:].view(1, width)
     scales = [torch.full((1, 1, 1), 73.0, device="cuda"), shared[:1].view(1, 1, 1)]
-    digits = [torch.full((1, 1, 1, 1, 64, 16), 73, device="cuda", dtype=torch.uint8) for _ in range(2)]
+    shape = (1, 1, 1, 1, 1 if decode else 64, 16)
+    digits = [torch.full(shape, 73, device="cuda", dtype=torch.uint8) for _ in range(2)]
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
     values = torch.full((1, 1, 1, 8), 73, device="cuda", dtype=torch.bfloat16)
     density = torch.empty(0 if decode else (2, 1), device="cuda", dtype=torch.uint8)
