@@ -11,8 +11,6 @@ planner preserves whole windows at every split. See docs/specs/interface/segment
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 
 from fsla.execution.context import ExecutionContext
@@ -57,7 +55,7 @@ class _StepShape:
         ]
 
 
-def _plan(length, strategy: HeadFirst | TokenFirst, batch, heads, window):
+def _plan(length, strategy: ExecutionStrategy, batch, heads, window):
     whole_tokens = strategy.max_tokens is None or length <= strategy.max_tokens
     whole_heads = strategy.max_heads is None or batch * heads <= strategy.max_heads
     if whole_tokens and whole_heads:
@@ -102,62 +100,8 @@ class InfeasibleStrategy(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionStrategy:
-    """A library traversal. Custom selection belongs in the function passed to `FSLA(execution=...)`."""
-
-    def _shape(self, context: ExecutionContext) -> _StepShape:
-        length, batch, heads = context.length, context.batch, context.write_heads
-        if min(length, batch, heads) < 1:
-            raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
-        try:
-            if type(self) is Unsegmented:
-                shape = _StepShape(1, length, batch, heads)
-            elif type(self) in (HeadFirst, TokenFirst):
-                shape = _plan(length, self, batch, heads, context.window)
-            else:
-                raise TypeError("expected a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
-        except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
-            raise InfeasibleStrategy(str(exc)) from exc
-        if _physical(shape.tokens) >= 2 ** 31:
-            raise InfeasibleStrategy("one prefill step's tiled token count must fit a signed int32")
-        return shape
-
-    def working_memory_bytes(self, context: ExecutionContext) -> int:
-        """Peak simultaneous internal tensor storage at the requested boundary."""
-        from fsla.execution.memory import _peak
-
-        return _peak(context, self, self._shape(context))[0]
-
-    def run(self, context: ExecutionContext, layer, x, state):
-        """Execute the selected prefill on the layer's operands. Decode bypasses this method."""
-        from fsla.execution.prefill import check_state, head_first, step, token_first
-
-        shape = self._shape(context)
-        if state is not None:
-            check_state(layer.routing, state, context)
-        observer = _observer.get()
-        if observer is not None:
-            observer.append((context, self, shape))
-
-        weights = layer._weights(x)
-        full = context.output == "full"
-        if shape.steps == 1 and (shape.block_sequences, shape.block_heads) == (context.batch, context.write_heads):
-            y = step(layer, x, weights, state)
-        elif isinstance(self, TokenFirst) and shape.steps > 1:
-            return token_first(layer, context, shape, x, weights, state)
-        else:
-            y = head_first(layer, context, shape, x, weights, state)
-        return layer.o_proj.project(y.flatten(2), x.dtype) if full else y
-
-
-@dataclass(frozen=True, slots=True)
-class Unsegmented(ExecutionStrategy):
-    """One projection of the entire input and one prefill call."""
-
-
-@dataclass(frozen=True, slots=True)
-class HeadFirst(ExecutionStrategy):
-    """Finish one block's token ranges before starting the next block."""
+class HeadFirst:
+    """Finish each head block before the next. With both limits unset, process the whole prompt at once."""
 
     max_heads: int | None = None
     max_tokens: int | None = None
@@ -170,7 +114,7 @@ class HeadFirst(ExecutionStrategy):
 
 
 @dataclass(frozen=True, slots=True)
-class TokenFirst(ExecutionStrategy):
+class TokenFirst:
     """Complete all head blocks of each token range before moving to the next range."""
 
     max_tokens: int
@@ -182,24 +126,28 @@ class TokenFirst(ExecutionStrategy):
             _positive("max_heads", self.max_heads)
 
 
+ExecutionStrategy = HeadFirst | TokenFirst
+
+
+def _shape(context: ExecutionContext, strategy: ExecutionStrategy) -> _StepShape:
+    """Resolve the same legal step sizes for traversal and memory estimation."""
+    if type(strategy) not in (HeadFirst, TokenFirst):
+        raise TypeError("expected a HeadFirst or TokenFirst execution strategy")
+    length, batch, heads = context.length, context.batch, context.write_heads
+    if min(length, batch, heads) < 1:
+        raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
+    try:
+        shape = _plan(length, strategy, batch, heads, context.window)
+    except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
+        raise InfeasibleStrategy(str(exc)) from exc
+    if _physical(shape.tokens) >= 2 ** 31:
+        raise InfeasibleStrategy("one prefill step's tiled token count must fit a signed int32")
+    return shape
+
+
 def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     """The established head-first traversal with a logical maximum of 65,536 tokens per range."""
     return HeadFirst(max_tokens=65_536)
-
-
-_observer: ContextVar[list[tuple[ExecutionContext, ExecutionStrategy, _StepShape]] | None] = ContextVar(
-    "fsla_execution", default=None)
-
-
-@contextmanager
-def _observe_execution():
-    """Collect the actual choices of calls in this scope without invoking their selectors again."""
-    records = []
-    token = _observer.set(records)
-    try:
-        yield records
-    finally:
-        _observer.reset(token)
 
 
 def _physical(tokens: int) -> int:

@@ -17,15 +17,15 @@ Capture runs the Python selector once. CUDA Graph replays use the captured geome
 write heads, read terms, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
-The selector returns a library `ExecutionStrategy`. The layer runs that strategy directly on the same context.
+The selector returns an immutable value of type `ExecutionStrategy = HeadFirst | TokenFirst`.
+Prefill matches the returned class to choose the traversal. Both classes contain only their limits.
 Execution and working memory estimation use the same calculation for the step count, tokens per step,
 sequences per block and heads per block. Only the measurement harness records the realized traversal.
 Invalid bounds fail before any caller state changes.
 
 | Strategy | Traversal | Output |
 | --- | --- | --- |
-| `Unsegmented()` | One producer and op | Project the whole prompt once |
-| `HeadFirst(max_heads, max_tokens=None)` | Finish one block's token ranges before moving to the next block | Assemble attention vectors for the whole prompt, then project once |
+| `HeadFirst(max_heads=None, max_tokens=None)` | Finish one block's token ranges before moving to the next block | Assemble attention vectors for the whole prompt, then project once |
 | `TokenFirst(max_tokens, max_heads=None)` | Finish one token range across every block before advancing | Project each completed range with the whole output map. A single block feeds the projection directly |
 
 A projected call always returns attention vectors without applying the output map. A stateless multi-range
@@ -45,13 +45,13 @@ extra values or mass, and only the logical output slice is returned.
 
 <a id="default-policy"></a>`default_execution` selects head-first order with at most 65,536 tokens per step.
 <a id="policy"></a>`execution=fsla.max_tokens(n)` selects `HeadFirst(max_tokens=n)`.
-<a id="handles"></a>Use `execution=lambda _: fsla.Unsegmented()` for one call or supply a selector
+<a id="handles"></a>Use `execution=lambda _: fsla.HeadFirst()` for one call or supply a selector
 that chooses a strategy from the context. `execution=fsla.max_memory(limit_bytes)` applies the layer's
 working storage model to each candidate.
 
 ### Working storage
 
-<a id="memory-handle"></a>`strategy.working_memory_bytes(context)` models the peak simultaneously live
+<a id="memory-handle"></a>`fsla.working_memory_bytes(context, strategy)` models the peak simultaneously live
 internal tensor storage for fused inference. Parameters and public inputs and outputs, including an in-place
 continuation, are excluded. A projected call's assembled vectors are public output. A full call counts
 them as working storage. Track retained state and allocator peaks separately.

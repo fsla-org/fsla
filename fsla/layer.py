@@ -12,7 +12,8 @@ import torch.nn as nn
 
 from fsla._state import DenseState, dense_state
 from fsla.execution.context import ExecutionContext, context_of
-from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst, Unsegmented, default_execution
+from fsla.execution.prefill import execute
+from fsla.execution.strategies import ExecutionStrategy, default_execution
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode, produce_prefill
@@ -174,10 +175,7 @@ class FSLA(nn.Module):
         if self.decay is not None:
             raise NotImplementedError("FSLA prefill refuses a decay. Pass decay=None.")
         context = context_of(self, x, stateful=state is not None, output=output)
-        strategy = self.execution(context)
-        if type(strategy) not in (Unsegmented, HeadFirst, TokenFirst):
-            raise TypeError("execution must return a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
-        return strategy.run(context, self, x, state), state
+        return execute(self, context, x, state), state
 
     def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
         """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads

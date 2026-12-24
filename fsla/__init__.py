@@ -43,8 +43,8 @@ and the op decides how it runs, inside the call.
 | recurrence dials | `ConstantDecay`, `LearnedDecay`, `DecaySource`, `LeafMassDecay` | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
-| execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `Unsegmented`, `default_execution`,
-`InfeasibleStrategy`, `max_tokens(n)`, `max_memory(bytes)` | STABLE |
+| execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `default_execution`,
+`InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `max_tokens(n)`, `max_memory(bytes)` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
@@ -86,7 +86,7 @@ _EXPORTS = {
     "tied": "fsla.routing.types",
     "ExecutionContext": "fsla.execution.context",
     "ExecutionStrategy": "fsla.execution.strategies",
-    "Unsegmented": "fsla.execution.strategies",
+    "working_memory_bytes": "fsla.execution.memory",
     "HeadFirst": "fsla.execution.strategies",
     "TokenFirst": "fsla.execution.strategies",
     "InfeasibleStrategy": "fsla.execution.strategies",
@@ -98,12 +98,12 @@ _EXPORTS = {
 if TYPE_CHECKING:
     from fsla._state import FSLAState, dense_state
     from fsla.execution.context import ExecutionContext
+    from fsla.execution.memory import working_memory_bytes
     from fsla.execution.strategies import (
         ExecutionStrategy,
         HeadFirst,
         InfeasibleStrategy,
         TokenFirst,
-        Unsegmented,
         default_execution,
         max_memory,
         max_tokens,
@@ -163,7 +163,7 @@ __all__ = [
     # Prefill execution
     "ExecutionContext",
     "ExecutionStrategy",
-    "Unsegmented",
+    "working_memory_bytes",
     "HeadFirst",
     "TokenFirst",
     "InfeasibleStrategy",

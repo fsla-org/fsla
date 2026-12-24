@@ -164,7 +164,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
             assert built["prefix_plan"]["segments"] == [prefix]
             assert built["prefix_plan"]["working_memory_bytes"] > 0
         if built["scope"] != "op" and steps > 1:
-            assert built["strategy"] in ("HeadFirst", "Unsegmented")
+            assert built["strategy"] == "HeadFirst"
             assert built["working_memory_bytes"] > 0
         else:
             assert built["strategy"] is None and built["working_memory_bytes"] is None
@@ -215,12 +215,14 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
     def select(context):
         calls.append((context.length, context.output, context.stateful))
         if context.length == spec.context or len(calls) > 3:
-            return fsla.Unsegmented()
+            return fsla.HeadFirst()
         return fsla.TokenFirst(max_tokens=2, max_heads=1)
 
     def simulated_plan(length, strategy, batch, heads, window):
         from fsla.execution.strategies import _StepShape
 
+        if strategy == fsla.HeadFirst():
+            return _StepShape(1, length, batch, heads)
         return _StepShape(steps=2, tokens=2, block_sequences=1, block_heads=1)
 
     def prefill(routes, v, masks, density, *, state=None, decay=None):
@@ -236,7 +238,8 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
     monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     launch, info = facts.prepare(SUBJECTS[arm], fx)
     assert calls == [(spec.context, "projected", True), (spec.tokens, info["scope"], True)]
-    assert info["prefix_plan"]["strategy"] == "Unsegmented"
+    assert info["prefix_plan"]["strategy"] == "HeadFirst"
+    assert info["prefix_plan"]["strategy_limits"] == {"max_tokens": None, "max_heads": None}
     assert info["strategy"] == "TokenFirst" and info["strategy_limits"] == {"max_tokens": 2, "max_heads": 1}
     assert info["segments"] == [2, 2] and len(info["head_blocks"]) == 4
     assert all(row["samples"] == spec.tokens * spec.B for row in info["support"])

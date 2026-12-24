@@ -37,8 +37,9 @@ A single token with a live state takes decode. Every other forward takes prefill
 ```python
 def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:
     if context.length <= 65_536:
-        return fsla.Unsegmented()
-    return fsla.TokenFirst(max_tokens=65_536)
+        return fsla.HeadFirst()
+    choices = (fsla.HeadFirst(max_tokens=65_536), fsla.TokenFirst(max_tokens=65_536))
+    return min(choices, key=lambda choice: fsla.working_memory_bytes(context, choice))
 
 layer = fsla.FSLA(routing, hidden_size=2048, num_heads=4, execution=choose)
 ```

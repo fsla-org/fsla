@@ -3,12 +3,48 @@
 """Prefill operations shared by the layer execution strategies."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import torch
 
 from fsla._state import dense_state, format_of
-from fsla.execution.strategies import HeadBlock
+from fsla.execution.context import ExecutionContext
+from fsla.execution.strategies import ExecutionStrategy, HeadBlock, HeadFirst, TokenFirst, _shape, _StepShape
 from fsla.ops.prefill import prefill
 from fsla.routing.projection import ProducerWeights
+
+_observer: ContextVar[list[tuple[ExecutionContext, ExecutionStrategy, _StepShape]] | None] = ContextVar(
+    "fsla_execution", default=None)
+
+
+@contextmanager
+def _observe_execution():
+    """Record actual prefill choices without invoking a selector a second time."""
+    records = []
+    token = _observer.set(records)
+    try:
+        yield records
+    finally:
+        _observer.reset(token)
+
+
+def execute(layer, context: ExecutionContext, x, state):
+    """Select once, validate the whole call, and dispatch the requested traversal."""
+    strategy = layer.execution(context)
+    shape = _shape(context, strategy)
+    if state is not None:
+        check_state(layer.routing, state, context)
+    observer = _observer.get()
+    if observer is not None:
+        observer.append((context, strategy, shape))
+
+    weights = layer._weights(x)
+    match strategy:
+        case HeadFirst():
+            return head_first(layer, context, shape, x, weights, state)
+        case TokenFirst():
+            return token_first(layer, context, shape, x, weights, state)
 
 
 def block_weights(weights: ProducerWeights, block: HeadBlock, width: int) -> ProducerWeights:
@@ -35,6 +71,15 @@ def check_state(routing, state, context):
 
 
 def head_first(layer, context, shape, x, weights, state):
+    """Project once after every head has completed the prompt."""
+    if shape.steps == 1 and (shape.block_sequences, shape.block_heads) == (context.batch, context.write_heads):
+        vectors = step(layer, x, weights, state)
+    else:
+        vectors = _assemble(layer, context, shape, x, weights, state)
+    return layer.o_proj.project(vectors.flatten(2), x.dtype) if context.output == "full" else vectors
+
+
+def _assemble(layer, context, shape, x, weights, state):
     width = context.value_width
     out = x.new_empty((context.batch, context.length, context.write_heads, width), dtype=torch.bfloat16)
     bounds = shape.bounds(context.length)
@@ -51,6 +96,10 @@ def head_first(layer, context, shape, x, weights, state):
 
 
 def token_first(layer, context, shape, x, weights, state):
+    """Project each completed token range while retaining the state of all heads."""
+    if shape.steps == 1:
+        # With one range both orders visit the same blocks and need no private continuation.
+        return head_first(layer, context, shape, x, weights, state)
     width, full = context.value_width, context.output == "full"
     blocks = shape.blocks(context.batch, context.write_heads)
     live = state if state is not None else dense_state(

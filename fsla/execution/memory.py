@@ -13,9 +13,9 @@ from fsla.execution.strategies import (
     HeadFirst,
     InfeasibleStrategy,
     TokenFirst,
-    Unsegmented,
     _physical,
     _positive,
+    _shape,
     _StepShape,
 )
 
@@ -39,6 +39,11 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
     _positive("tokens", tokens)
     workspace, inputs = extension().fsla_step_bytes(*_step_shape(context), tokens)[:2]
     return workspace, inputs
+
+
+def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy) -> int:
+    """Peak live working tensor bytes for a candidate, excluding parameters and public inputs and outputs."""
+    return _peak(context, strategy, _shape(context, strategy))[0]
 
 
 def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
@@ -126,14 +131,14 @@ def _under_budget(context: ExecutionContext, limit: int) -> ExecutionStrategy:
     def fits(choice):
         nonlocal minimum
         try:
-            peak = _peak(context, choice, choice._shape(context))
+            peak = _peak(context, choice, _shape(context, choice))
         except InfeasibleStrategy:
             return False
         if minimum is None or peak < minimum:
             minimum = peak
         return peak[0] <= limit
 
-    whole = Unsegmented()
+    whole = HeadFirst()
     if fits(whole):
         return whole
     if context.window < 1:

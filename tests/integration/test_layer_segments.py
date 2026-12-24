@@ -26,6 +26,7 @@ from fsla_devtools.compare import assert_slots_close
 
 import fsla
 from fsla.execution.context import context_of
+from fsla.execution.strategies import _shape
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.quant import ScaledBlock, tile_major
@@ -186,7 +187,7 @@ _POLICIES = [
 @pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("policy", _POLICIES)
 def test_a_segmented_layer_matches_the_whole_call(policy):
-    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
     x = torch.randn(2, 4 * window_of(), 64, device="cuda")
     with torch.no_grad():
         whole, whole_cont = layer(x)
@@ -204,16 +205,16 @@ def test_a_segmented_layer_matches_the_whole_call(policy):
 def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     """Head blocks run on views of the caller's state, bound to the whole call first, so the segmented call's state is the
     whole call's; a continuation after it, on the whole state, is the whole call's continuation."""
-    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
     x, more = torch.randn(2, 4 * window_of(), 64, device="cuda"), torch.randn(2, window_of(), 64, device="cuda")
     with torch.no_grad():
         _, whole = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         y_whole, whole = layer(more, continuation=whole)
         layer.execution = lambda context: policy(context.window)
         context = context_of(layer, x, stateful=True, output="full")
-        plan = layer.execution(context)._shape(context)
+        plan = _shape(context, layer.execution(context))
         _, segmented = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
-        layer.execution = lambda _: fsla.Unsegmented()
+        layer.execution = lambda _: fsla.HeadFirst()
         y_segmented, segmented = layer(more, continuation=segmented)
         #: the states the segmented call stores between its token steps, as the whole call over each step's prefix stores them
         steps = [layer(x[:, :k * plan.tokens], continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))[1]
@@ -228,18 +229,18 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
 
 @pytest.mark.requires_kernel("prefill", "carry")
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
-    layer = _layer(heads=4, execution=lambda _: fsla.Unsegmented()).cuda().eval()
+    layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")
     context = context_of(layer, x, stateful=False, output="full")
     # The dense intermediate state is larger than the one-head whole-prompt estimate.
-    limit = fsla.HeadFirst(1).working_memory_bytes(context)
-    assert fsla.HeadFirst(1, window_of()).working_memory_bytes(context) > limit
+    limit = fsla.working_memory_bytes(context, fsla.HeadFirst(1))
+    assert fsla.working_memory_bytes(context, fsla.HeadFirst(1, window_of())) > limit
     layer.execution = fsla.max_memory(limit)
-    plan = layer.execution(context)._shape(context)
+    plan = _shape(context, layer.execution(context))
     assert (plan.steps, plan.block_sequences, plan.block_heads) == (1, 1, 1)
     with torch.no_grad():
         segmented, _ = layer(x)
-        layer.execution = lambda _: fsla.Unsegmented()
+        layer.execution = lambda _: fsla.HeadFirst()
         whole, _ = layer(x)
     torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
 
@@ -253,10 +254,10 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     one = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), write_heads=1)
     assert step_bytes(one, 17) == step_bytes(one, 64)
     context = context_of(layer, x, stateful=False, output="full")
-    limit = fsla.HeadFirst(1).working_memory_bytes(context)
+    limit = fsla.working_memory_bytes(context, fsla.HeadFirst(1))
     assert limit > sum(step_bytes(one, 64))
     layer.execution = fsla.max_memory(limit)
-    plan = layer.execution(context)._shape(context)
+    plan = _shape(context, layer.execution(context))
     assert plan.bounds(context.length) == [(0, 17)] and plan.block_heads == 1
     assert len(plan.blocks(context.batch, context.write_heads)) == 4
     layer.execution = fsla.max_memory(limit - 1)
@@ -272,7 +273,7 @@ def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_seq
         layer(torch.randn(2, 3 * window_of(), 64, device="cuda"))
     short = torch.empty(2, window_of() - 1, 64, device="cuda")
     context = context_of(layer, short, stateful=False, output="full")
-    assert layer.execution(context)._shape(context).steps == 1
+    assert _shape(context, layer.execution(context)).steps == 1
 
 
 @pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
@@ -289,7 +290,7 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     layer = _layer(execution=lambda _: strategy).cuda().eval()
     x = torch.randn(2, window + 17, 64, device="cuda", dtype=torch.bfloat16)
     context = context_of(layer, x, stateful=retained, output=output)
-    budget = strategy.working_memory_bytes(context)
+    budget = fsla.working_memory_bytes(context, strategy)
     state = layer.new_state(x.shape[0], x.device) if retained else None
     observed = []
 
