@@ -10,20 +10,21 @@ those tokens, the expanders form their coefficients and the issuer adds their co
 All three entries allocate their workspace before timing. Use the same input draw and restore the
 in-place state between samples. The names below are relative to `//csrc/fsla/src/`.
 
-| Target | Measured work | Untimed preparation |
-| --- | --- | --- |
-| `carry_plan:time` | One planning launch | Allocate the plan and ranges |
-| `carry:time_fold` | One launch of the fold | Prepare factors and the plan once |
-| `carry:time_fold_prepared` | Refresh factors, then issue the planner and the dependent fold on one stream | Allocate the plan and factor buffers |
+| Target | Subject | Measured work | Untimed preparation |
+| --- | --- | --- | --- |
+| `carry_plan:time` | `kernel_carry_plan` | One planning launch | Allocate the plan and ranges |
+| `carry:time_fold` | `kernel_carry_fold` | One launch of the fold | Prepare factors and the plan once |
+| `carry:time_fold_prepared` | `prepared_carry_fold` | Refresh factors, then issue the planner and the dependent fold on one stream | Allocate the plan and factor buffers |
 
-For a smaller working set use `carry:time_fold_climb` (five cells), `carry:time_fold_sparse`
-or `carry:time_fold_dense` (two cells each). The fold updates state without the carry read phase.
-Reserve `carry:time` for complete carry.
+Use `carry:time_fold_climb` for iteration on five representative sparse and dense cells. Verify
+fold performance on all 34 cells with `carry:time_fold`. Any narrower diagnostic stays in the
+owning worktree. The fold updates state without the carry read phase. Reserve `carry:time` for
+complete carry.
 
 The two kernels each have their own `:check`, `:lint` and `:sanitize`, and their counters are
 `carry_plan:inspect` and `carry:inspect_fold`. Inspect the same
 isolated launch that the kernel timing entry measures. Its instruction counts apply to that launch alone.
-Use the op entry to measure the overlap and cost of the combined call. A stamped op binds both launches
+Use the prepared entry to measure the overlap and cost of the combined call. A stamped call binds both launches
 before either one runs. The fold's oracle, `carry:oracle_fold`, includes planning and holds the state it leaves.
 
 ## Call workspace

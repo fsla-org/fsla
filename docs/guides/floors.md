@@ -34,6 +34,11 @@ To select both producer sessions in Bash, run
 bazel build --gpu_work //csrc/fsla/src/{produce_prefill,produce_decode}:time
 ```
 
+For fast iteration, `climb_cells` on a canonical `kernel_time` declaration generates its own
+`_climb` session. For example, `intra:time_climb` runs four cells. Selecting `intra:time.<cell>`
+extracts a member after running the whole suite. Verify performance claims on the complete suite.
+Restore local changes to the selection and remove temporary diagnostics before submission.
+
 Prefill has `:time_sweep_geometry`, `:time_sweep_heads16`, `:time_sweep_state` and `:time_sweep_length`.
 Decode has `:time_breakdown` for separate traces. Each suite retains its own cells and store label.
 For example, `produce_decode:time_breakdown.<cell>` selects a member of the traced session.

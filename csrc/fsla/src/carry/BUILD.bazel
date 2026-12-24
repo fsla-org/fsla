@@ -126,43 +126,13 @@ kernel_time(
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = CELLS,
-    requires = [":check.passed"],
-)
-
-# The five-cell climb covers sparse and dense routing and the centre at 4 and 16 read terms.
-kernel_time(
-    name = "time_fold_climb",
-    visibility = ["//:__subpackages__"],
-    arm = "kernel_carry_fold",
-    cells = [
+    # Sparse and dense routing, including the centre at four and sixteen read terms.
+    climb_cells = [
         "carry-alt-k4-256x256-T65536-s6276",
         "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
         "carry-alt-k2-16x16x16x16-T65536-q16-h4-s7508",
         "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
         "carry-dense-256x256-T65536-s36208",
-    ],
-    requires = [":check.passed"],
-)
-
-# Sparse and dense subsets isolate each routing regime on two geometries.
-kernel_time(
-    name = "time_fold_sparse",
-    visibility = ["//:__subpackages__"],
-    arm = "kernel_carry_fold",
-    cells = [
-        "carry-alt-k4-256x256-T65536-s6276",
-        "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
-    ],
-    requires = [":check.passed"],
-)
-
-kernel_time(
-    name = "time_fold_dense",
-    visibility = ["//:__subpackages__"],
-    arm = "kernel_carry_fold",
-    cells = [
-        "carry-dense-256x256-T65536-s36208",
-        "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
     ],
     requires = [":check.passed"],
 )

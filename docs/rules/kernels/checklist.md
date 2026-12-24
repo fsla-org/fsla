@@ -20,10 +20,21 @@ where implemented. Reserve the bare name for the complete operation. A partial i
 its variant consistently across timing, inspection and validation, as in `time_fold`, `inspect_fold` and
 `oracle_fold`. A prepared multi-launch sequence adds `_prepared` to the timing name.
 
-Use `_climb` for the smaller development set, `_sparse` or `_dense` for a routing subset and
-`_sweep_<axis>` for a parameter sweep. Use `_breakdown` for a session with separate CUDA traces.
-Declare these sessions with `kernel_time`. The shared macros check names during package loading.
-Each timing session exposes `.<cell>` for individual results and `.store` for publication.
+## Timing suites on master
+
+Keep the complete canonical suite on master. A kernel may also declare one small, representative
+`climb_cells` subset per canonical suite for fast iteration. Explain the important cases it covers in
+the declaration. The shared `kernel_time` macro emits `:time_climb` (or `:time_<variant>_climb`)
+with the same subject and checks. It rejects out-of-suite cells, duplicates and selections as large
+as the canonical suite. Review the selection for coverage of the relevant workloads.
+
+Use the climb to decide what to try next. Run the complete canonical suite before accepting a
+performance claim. A maintained sweep or traced breakdown needs a continuing measurement purpose.
+Use `_sweep_<axis>` for a parameter sweep and `_breakdown` for separate CUDA traces.
+
+Keep one-off diagnostics in the owning worktree. A local experiment can narrow `climb_cells` or
+declare a temporary session. Remove the temporary targets and restore the representative selection
+before submitting the branch. Review the submitted diff for experiment-only cells, targets and scripts.
 
 ## Good
 

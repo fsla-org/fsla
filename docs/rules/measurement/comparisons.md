@@ -11,9 +11,11 @@ A cross-system comparison lives in fsla-bench.
 
 ## A climb's working decisions
 
-While a kernel is climbed, a change is judged by its `:time` against the time before it, each its own session, on whatever
-box served it: enough to keep or drop a step. Such a pair is never reported as a result. A difference near the sessions'
-spread is settled by timing the two again, or by one interleaved session.
+A representative `:time_climb` or `:time_<variant>_climb` session can guide an optimization.
+Use the same cells and conditions on both sides. Resolve differences near the run-to-run spread by
+repeating both measurements or using one interleaved session. Acceptance requires the full canonical
+suite. Published comparisons also require the interleaved evidence above. Keep one-off diagnostic
+targets in the worktree and remove them before submission.
 
 Blake (2026-12-08), on two times from two sessions on two boxes: "this is generally fine IMO, but for paper-grade results we
 cant do it".

@@ -51,21 +51,24 @@ def test_no_measurement_declaration_holds_a_kernels_name(path):
     assert not [part for part in SYMBOL_PARTS if part in text], f"{path} holds a kernel's name"
 
 
-def _check_target(name, action, arm="", family=""):
+def _target_rules():
     def fail(reason):
         raise ValueError(reason)
 
-    check = runpy.run_path(str(ROOT / "bazel/kernel_targets.bzl"), init_globals={"fail": fail})["check_kernel_target"]
-    check(name, action, arm, "csrc/fsla/src/" + family)
+    return runpy.run_path(str(ROOT / "bazel/kernel_targets.bzl"), init_globals={"fail": fail})
+
+
+def _check_target(name, action, arm="", family=""):
+    _target_rules()["check_kernel_target"](name, action, arm, "csrc/fsla/src/" + family)
 
 
 @pytest.mark.parametrize(("family", "subject", "suite"), [
     ("produce_decode", "kernel_produce_decode", "time_breakdown"),
     ("produce_prefill", "kernel_produce_prefill", "time_sweep_length"),
     ("carry_plan", "kernel_carry_plan", "time"),
-    ("carry", "kernel_carry_fold", "time_fold_sparse"),
+    ("carry", "kernel_carry_fold", "time_fold"),
     ("carry", "prepared_carry_fold", "time_fold_prepared"),
-    ("intra", "kernel_intra", "time_climb"),
+    ("intra", "kernel_intra", "time"),
 ])
 def test_timing_target_names_the_measured_boundary(family, subject, suite):
     _check_target(suite, "time", subject, family)
@@ -82,3 +85,22 @@ def test_a_fold_cannot_claim_a_complete_carry_or_a_different_scope():
         _check_target("inspect_fold", "inspect", "prepared_carry_fold", "carry")
     with pytest.raises(ValueError, match="cannot measure"):
         _check_target("time", "time", "kernel_carry_plan", "decode")
+
+
+@pytest.mark.parametrize(("family", "arm", "name"), [
+    ("intra", "kernel_intra", "time"),
+    ("carry", "kernel_carry_fold", "time_fold"),
+])
+def test_climb_is_a_separate_strict_subset_of_one_canonical_suite(family, arm, name):
+    suites = _target_rules()["timing_suites"]
+    cells = ["small", "medium", "large"]
+    args = name, arm, "csrc/fsla/src/" + family, cells
+    assert suites(*args, []) == {name: cells}
+    selected = ["large", "small"]
+    assert suites(*args, selected) == {name: cells, name + "_climb": selected}
+    with pytest.raises(ValueError, match="outside"):
+        suites(*args, ["other"])
+    with pytest.raises(ValueError, match="smaller"):
+        suites(*args, cells[::-1])
+    with pytest.raises(ValueError, match="only a canonical suite"):
+        suites(name + "_breakdown", *args[1:], selected)
