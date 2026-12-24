@@ -3,7 +3,7 @@ id: interface/non-goals
 spec: Typed objects only, one fixed recurrence, no fallback path.
 applies-to:
   - "fsla/__init__.py"
-  - "fsla/interface.py"
+  - "fsla/ops/prefill.py"
 ---
 ## What
 

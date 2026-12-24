@@ -6,9 +6,9 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/torch_seam.cuh"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/build-graph.md"}
-{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "e049ec8d50f4217e", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "06ffa8fc0c7fd4c3", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
-{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "12e93192a764038d", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "b2c1706bd0f18cc7", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "5ffadb2515cbb076", "target": "docs/guides/build-graph.md#two-libraries"}

@@ -8,24 +8,6 @@
    "count": 1
   },
   {
-   "path": "tests/integration/test_production_levels.py",
-   "message": "names the work code 'P73'",
-   "line_sha256": "e06d2445feb3d52d",
-   "count": 1
-  },
-  {
-   "path": "tests/integration/test_production_levels.py",
-   "message": "names the work code 'V3'",
-   "line_sha256": "f9fe99ccb8bb958a",
-   "count": 2
-  },
-  {
-   "path": "tests/integration/test_production_levels.py",
-   "message": "names the work code 'V9'",
-   "line_sha256": "9333e32f711d41dc",
-   "count": 1
-  },
-  {
    "path": "tests/integration/test_state_facade.py",
    "message": "names the work code 'K31'",
    "line_sha256": "2e11a99effa8dcbc",
@@ -53,30 +35,6 @@
    "path": "tests/oracle/test_oracle_independence.py",
    "message": "names the work code 'F3'",
    "line_sha256": "ac19c267213ae6ae",
-   "count": 1
-  },
-  {
-   "path": "fsla/tests/test_api_contract.py",
-   "message": "names the work code 'D2-b'",
-   "line_sha256": "2b527df09e86e2f7",
-   "count": 1
-  },
-  {
-   "path": "fsla/tests/test_api_contract.py",
-   "message": "names the work code 'D2-b'",
-   "line_sha256": "d04cf8da58f5e6ea",
-   "count": 1
-  },
-  {
-   "path": "fsla/tests/test_api_contract.py",
-   "message": "names the work code 'P67'",
-   "line_sha256": "2b527df09e86e2f7",
-   "count": 1
-  },
-  {
-   "path": "fsla/tests/test_api_contract.py",
-   "message": "names the work code 'P67'",
-   "line_sha256": "d04cf8da58f5e6ea",
    "count": 1
   },
   {

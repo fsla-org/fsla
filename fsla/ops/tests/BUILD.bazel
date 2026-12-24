@@ -17,7 +17,7 @@ cpu_test(
         "//fsla/ops:_ext",
         "//fsla/ops:init",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",

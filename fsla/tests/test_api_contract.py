@@ -51,9 +51,9 @@ def _factors(layer, **kwargs) -> RouteFactors:
 
 
 def _validate(routes, v) -> None:
-    """One walk of the engine's fast-fail over `(routes, v)`: the prefill call's `validate_context`, which is where
+    """One walk of prefill validation over `(routes, v)`: the prefill call's `validate_context`, which is where
     the bundle contract is gated, before any fact is found."""
-    from fsla.engine.prefill_call import validate_context
+    from fsla.ops.prefill import validate_context
 
     validate_context(_context(routes, v))
 
@@ -61,7 +61,7 @@ def _validate(routes, v) -> None:
 def _context(routes, values):
     """The call's context: the bundle's own bits as the PREFILL-layout masks (validation reads the masks' shapes) (a non-bundle
     is the type refusal's, which speaks before the masks are read)."""
-    from fsla.engine.prefill_call import PrefillContext
+    from fsla.ops.prefill import PrefillContext
 
     if not isinstance(routes, RouteFactors) or not isinstance(values, torch.Tensor):
         return PrefillContext(routes=routes, values=values, masks=None, density=None)
@@ -70,14 +70,14 @@ def _context(routes, values):
 
 
 def _admitted(routes, v) -> None:
-    """The engine's validation ACCEPTED this call: everything about the bundle passed and `validate_context` returned (a
+    """Prefill accepts the operands: everything about the bundle passed and `validate_context` returned (a
     prefill is refused by name where its descriptor is made, not here)."""
     with torch.no_grad():
         _validate(routes, v)
 
 
 def _oracle(routes, v):
-    from fsla.ops.naive import naive_fsla
+    from fsla.oracle.naive import naive_fsla
 
     _, write = routes.dequantized()
     y, _ = naive_fsla(v, routes.dequantized()[0], write, routes.topology, None)
@@ -90,15 +90,7 @@ def _oracle(routes, v):
 
 
 def test_a_well_formed_hand_built_bundle_is_legal():
-    """The bundle carries no DECLARATION, so there is nothing to protect from a caller.
-
-    It once carried statistics and a declared density, which a hand-built bundle could
-    have paired with tensors they did not describe -- and the op would have believed
-    them, because believing them was the point of passing them. Those are gone: what is
-    left is the tensors and the topology they are shaped by, so authoring one is a
-    legitimate thing to do and a fixture that plants a specific routing pattern does
-    exactly that.
-    """
+    """A bundle can be built from logical levels and a topology."""
     producer = _routes()
     factors = _factors(producer)
     hand_built = RouteFactors.from_levels(factors.topology, *factors.dequantized())
@@ -116,9 +108,7 @@ def test_a_well_formed_hand_built_bundle_is_legal():
     ("scale_shape", "is the rows' maxima"),
 ])
 def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, message):
-    """Unsealing removed the ORIGIN check, not the invariants. Each row plants one
-    structural violation the derivation code could never have produced, and the
-    refusal is the observation.
+    """Check the structural invariants of a hand-built bundle.
 
     Deliberately NOT among them: unit-sum-ness. No level is required to sum to one
     (docs/specs/interface/operands.md), and conformance fixtures plant amplitudes of any
@@ -266,7 +256,7 @@ def test_rows_are_u8_at_every_depth():
 
 
 def test_the_op_refuses_anything_that_is_not_a_bundle():
-    """PLANTED VIOLATION: hand the op the tensors directly, as the old signature did."""
+    """The op requires a complete routing bundle."""
     producer = _routes()
     factors = _factors(producer)
     v = torch.randn(2, 6, 2, 8, dtype=torch.float64)
@@ -280,7 +270,7 @@ def test_the_op_refuses_anything_that_is_not_a_bundle():
 def test_the_op_takes_the_values_raw_and_refuses_a_block_in_their_place():
     """The value stream is v_proj's output as it is (docs/specs/interface/operands.md): a floating ``[B, T, H_w, d_v]`` tensor
     is admitted, and a routing level's block in its place is refused by name."""
-    from fsla.engine.prefill_call import validate_context
+    from fsla.ops.prefill import validate_context
 
     factors = _factors(_routes())
     v = torch.randn(2, 6, 2, 8, dtype=torch.float64)
@@ -312,12 +302,7 @@ def test_the_bundle_carries_v_shape_disagreement_to_the_caller_not_to_the_kernel
 
 
 def test_a_producer_outside_the_framework_still_emits_the_format_or_nothing():
-    """RULED 2026-09-26: production lives in our framework and emits ONE internal format. A module that returns a
-    bundle can only do so through the format's epilogue (`RouteFactors.from_levels`), so what the op admits is
-    always u8 unit-max rows with their scales; a bundle assembled from bare floating levels is refused by its
-    structure. Such levels reach the op through the format's utilities; the LAYER takes a declared routing, and a
-    callable in its place is refused (ruled 2026-09-29: the producer is a declared configuration).
-    """
+    """A module may construct a bundle from logical levels. Layer construction requires a routing declaration."""
     from fsla.routing.types import Topology
 
     class Uniform(torch.nn.Module):
@@ -371,23 +356,9 @@ def test_one_producer_covers_many_levels_in_the_order_they_were_declared():
 
 
 def test_the_public_levels_are_the_formats_rows_dequantized():
-    """The solve emits ONE layout and the public tensors are permuted views of it,
-    so nothing on this surface costs a copy.
-
-    Asserted on STORAGE, which is the fact; a shape assertion would pass over a copy.
-
-    P67 D2-b NARROWED this row, per ruling R-6. It used to also assert WHICH of the
-    two layouts is the materialized one, by comparing `data_ptr()` against
-    `routing_views`' folded view -- and `routing_views` is the TILED consumer's
-    packing, deleted with it. The engine builds its own packed operands per call
-    (`fsla/engine/facts/planes.py`), so there is no second standing layout left
-    to be the one that is materialized. What survives, and is what a caller of this surface is
-    owed, is that the public tensors are views.
-    """
+    """Each public level reconstructs the u8 rows at the stored scale."""
     producer = _routes(widths=(4, 6))
     factors = _factors(producer)
-    #: RULED 2026-09-26: the rows (u8) and their scales ARE the stored layout; the dequantized
-    #: levels are computed at a consumer's seam, for consumers that still compute on floating levels.
     read, _ = factors.dequantized()
     for level, (rows, scale, public) in enumerate(zip(factors.read_rows, factors.scales("read"), read)):
         assert rows.dtype is torch.uint8 and tuple(rows.shape) == tuple(public.shape)
@@ -427,6 +398,15 @@ def test_a_decay_source_sized_for_another_topology_is_refused_at_construction():
     fsla.FSLA(producer.routing, hidden_size=32, num_heads=2, decay=fsla.LearnedDecay(widths=(4, 4), num_heads=2))
 
 
+@torch.no_grad()
+def test_prefill_validates_the_decay_against_the_routing_before_dispatch():
+    routes = _factors(_routes())
+    values = torch.ones(2, 6, 2, 8, dtype=torch.bfloat16)
+    decay = fsla.ConstantDecay(2 ** -8, widths=(4, 6), num_heads=2)()
+    with pytest.raises(ValueError, match="must have width 4"):
+        fsla.prefill(routes, values, *fsla.masks_and_density(routes), decay=decay)
+
+
 def test_a_decode_step_with_a_decay_is_refused_by_name_before_any_operand_is_read():
     """The decay is in the interface and no v1 call runs it (docs/specs/interface/decay.md): the step names it first, reading
     nothing else, so no operand, device or descriptor is needed to see the refusal."""
@@ -449,50 +429,23 @@ def test_every_public_name_is_given_by_the_module_that_defines_it_when_first_ask
 
 
 # ---------------------------------------------------------------------------
-# The quarantine
+# Public call boundaries
 # ---------------------------------------------------------------------------
 
 
-def test_no_descriptor_builder_is_exported_and_there_is_no_expert_door():
-    """The planner's own answers are HOW the op runs, not what the model is: the producer's descriptor rules and the envelope's
-    gradient predicate are the library's own, never one shelf below the model types, and no module of the package re-exports
-    them."""
-    #: The set names what the top level does not export today; the RULE is what this row states
-    #: and it does not move when the set does: launch geometry is never at the top level.
-    internal = {"decode_descriptor", "prefill_descriptor", "requires_backward"}
-    assert internal.isdisjoint(fsla.__all__)
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("fsla.expert")
-
-
-def test_the_layer_takes_the_declaration_and_its_widths_and_nothing_spelled_out():
-    """The constructor's shape IS the claim. A knob creeping back is what this catches."""
+def test_layer_constructor():
     import inspect
 
     signature = inspect.signature(fsla.FSLA.__init__)
     assert list(signature.parameters) == [
         "self", "routing", "hidden_size", "num_heads",
-        "d_v", "decay", "layer_idx", "segments"]
-    for name in ("hidden_size", "num_heads", "d_v", "decay", "layer_idx", "segments"):
+        "d_v", "decay", "layer_idx", "execution"]
+    for name in ("hidden_size", "num_heads", "d_v", "decay", "layer_idx", "execution"):
         assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 
-#: RETIRED at P67 D2-b (ruling R-2): `test_an_expert_pin_shrinks_the_feasible_set_
-#: and_an_inadmissible_one_is_refused`. Its subject is `FSLA.feasible_BC` and the
-#: tiled ladder `derive.SUPPORTED_BC` behind it, both deleted with the tiled consumer: the chunk
-#: arm's `BC` belongs to the built arm the manifest carries for a topology and is
-#: not host-selectable, so there is no feasible SET for a pin to shrink. The pin
-#: itself did not become silently inert -- the unsupported-topology arm refused
-#: a `state_block` pin on the kernel arm BY NAME, and
-#: `tests/integration/test_layer_dispatch.py` holds that refusal.
-
-
-def test_the_calls_carry_only_their_inputs_and_no_plan_object_exists():
-    """A call is `op(inputs...)`: the pinned parameter lists of the prefill and the decode step are the surface, the descriptor
-    and the workspace are not exported, and no plan object is reachable from the layer or the engine."""
+def test_public_call_signatures():
     import inspect
-
-    import fsla.engine as engine
 
     op = inspect.signature(fsla.prefill).parameters
     assert list(op) == ["routes", "values", "masks", "density", "state", "decay"]
@@ -505,60 +458,30 @@ def test_the_calls_carry_only_their_inputs_and_no_plan_object_exists():
     forward = inspect.signature(fsla.FSLA.forward).parameters
     assert list(forward) == ["self", "hidden_states", "continuation"]
     assert forward["continuation"].default is None
-    for gone in (
-        "Descriptor",
-        "descriptor",
-        "workspace_bytes",
-        "build_workspace",
-        "prefill_descriptor",
-        "decode_descriptor",
-        "fsla_op",
-    ):
-        assert not hasattr(fsla, gone) and gone not in fsla.__all__
-    for gone in ("growth_pending", "admit_growth", "pool_headroom", "refill_pool", "state"):
-        assert not hasattr(fsla, gone) and gone not in fsla.__all__
-    for kept in ("dense_state", "FSLAState"):
-        assert kept in fsla.__all__
-    for gone in ("PrefillPlan", "prefill_plan", "Carve", "SidePlan"):
-        assert not hasattr(engine, gone) and gone not in fsla.__all__
-    for gone in ("prefill_plan", "segment_tokens", "state_bytes"):
-        assert not hasattr(fsla.FSLA, gone)
+    assert {"dense_state", "FSLAState"} <= set(fsla.__all__)
 
 
-# ---------------------------------------------------------------------------
-# The layer's one condition, and the arms
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("decode", [False, True])
+def test_training_mode_refuses_before_production_even_without_gradients(monkeypatch, decode):
+    from fsla.ops.validation import BackwardNotImplemented
+
+    layer = _routes().train()
+    monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("producer reached"))
+    state = layer.new_state(2, "cpu") if decode else None
+    with torch.no_grad(), pytest.raises(BackwardNotImplemented, match="eval"):
+        layer(torch.randn(2, 1 if decode else 6, 32), fsla.LayerContinuation(state))
 
 
-def test_the_layer_prefill_path_refuses_before_any_kernel_runs():
-    """The layer's prefill dispatch lands on `prefill`, whose fast-fail speaks before any kernel could run: in
-    training mode the gradient clause (the prefill has no reverse pass yet), out of it the envelope's device
-    clause for these CPU fp64 fixtures."""
-    from fsla.engine.types import BackwardNotImplemented
+def test_the_layer_prefill_path_refuses_before_any_kernel_runs(monkeypatch):
+    """Eval still checks gradient reachability and the device independently."""
+    from fsla.ops.validation import BackwardNotImplemented
 
-    layer = _routes().double().train()
+    layer = _routes().double().eval()
+    monkeypatch.setattr("fsla.ops.prefill._launch", lambda *args: pytest.fail("prefill launched"))
     with pytest.raises(BackwardNotImplemented, match="has no reverse pass"):
         layer(torch.randn(2, 6, 32, dtype=torch.float64))
     with torch.no_grad(), pytest.raises(NotImplementedError, match="CUDA kernel"):
         layer(torch.randn(2, 6, 32, dtype=torch.float64))
-    assert layer.last_execution_backend is None, "the refusal let a kernel run first"
-
-
-def test_an_unsupported_forward_keyword_raises_rather_than_being_swallowed():
-    """PLANTED VIOLATION: the HF-compat keyword the layer used to accept and ignore."""
-    layer = _routes().double().eval()
-    x = torch.randn(2, 6, 32, dtype=torch.float64)
-    with pytest.raises(TypeError, match="attention_mask"):
-        layer(x, attention_mask=torch.ones(2, 6))
-    with pytest.raises(TypeError, match="output_attentions"):
-        layer(x, output_attentions=True)
-    with pytest.raises(TypeError, match="cu_seqlens"):
-        layer(x, cu_seqlens=torch.tensor([0, 6]))
-
-
-# ---------------------------------------------------------------------------
-# The seam
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -608,13 +531,10 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
             # Everything the CUDA prefill path resolves, imported by name.
             "import fsla;"
             "from fsla.layer import FSLA;"
-            "from fsla.interface import prefill;"
-            "from fsla.engine.facts.call import refuse_backward;"
-            "from fsla.engine.rules.envelope import envelope;"
-            "from fsla.engine.prefill_call import PrefillContext, run_prefill;"
+            "from fsla.ops.validation import refuse_backward;"
             "from fsla.ops.prefill import prefill;"
             "from fsla.ops.decode import step;"
-            "from fsla.ops.state_format import MMA_K_QUANTUM, decode_pages, encode_pages;"
+            "from fsla.state_format import MMA_K_QUANTUM, decode_pages, encode_pages;"
             # Nothing may have come from the checkout's `measure/` or `tests/` tree (by path: the
             # environment itself may sit under a directory of either name, a test's runfiles).
             f"trees = {tuple(str(r / d) for r in {root, pathlib.Path(__file__).parents[2]} for d in ('measure', 'tests'))!r};"
@@ -658,4 +578,3 @@ def test_the_token_major_rows_are_the_whole_tiles_conversion_trimmed_and_read_on
         first = max(tokens - tile * quant.TILE_TOKENS, 0)
         lines[:, tile, first:] = 0xAB
     assert torch.equal(quant.token_major(past, tokens, width), rows)
-

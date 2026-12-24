@@ -33,7 +33,8 @@ from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
 import fsla
-from fsla.ops.produce import _composition, launch
+from fsla.ops.produce import launch
+from fsla.routing.composition import compose
 from fsla.routing.masks import WORD_BITS, density_of_masks, mask_digits
 from fsla.routing.side_gain import softplus_side_gain
 from measure.cells.layer import routing
@@ -78,7 +79,7 @@ def build(cell, device: str = "cuda") -> Call:
         wide = type(weights)(route_W=weights.route_W.double(),
                              route_bias=None if weights.route_bias is None else weights.route_bias.double(),
                              gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
-        ref, v_ref, read, write, _support = _composition(x.double(), layer.routing, layer.routing.layout(), wide)
+        ref, v_ref, read, write = compose(x.double(), layer.routing, layer.routing.layout(), wide)
     return Call(layer=layer, x=x, weights=weights, ref=ref, v_ref=v_ref, wide=wide, levels=(read, write))
 
 

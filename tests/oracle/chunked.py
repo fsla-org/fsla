@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE FP64 RECURRENCE IN CHUNKS, for a device: `fsla.ops.naive.naive_fsla`'s recurrence with no tokens-by-slots
+"""THE FP64 RECURRENCE IN CHUNKS, for a device: `fsla.oracle.naive.naive_fsla`'s recurrence with no tokens-by-slots
 tensor over the
 whole call. Tokens go through in chunks of ``chunk``; a chunk's reads are the state at its start (``[B, H_w, N, d_v + 1]``)
 plus its own causal pairs (a ``[chunk, chunk]`` score a head), its writes fold into the state once, so memory is a chunk's

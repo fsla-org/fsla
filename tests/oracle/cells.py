@@ -14,7 +14,7 @@ import torch
 from fsla_devtools.compare import Cell
 
 from fsla.ops import carry as carry_ops
-from fsla.ops.state_format import _EXP_MIN, _MANTISSA_MAX
+from fsla.state_format import _EXP_MIN, _MANTISSA_MAX
 from tests.oracle import reference
 
 
@@ -63,7 +63,7 @@ def deposit_rounding(levels):
 def state_quantum(state):
     """Each slot's storage quantum in the int8 state format, ``2^e`` with ``e = max(k - 23, -126)`` from its (leaf,
     32-channel group)'s largest magnitude ``f * 2^k``, the channels past ``d_v`` zero; zero on the mass column and on an
-    all-zero group (`fsla.ops.state_format.encode_pages`)."""
+    all-zero group (`fsla.state_format.encode_pages`)."""
     d_v = state.shape[-1] - 1
     DV = -(-d_v // 32) * 32
     values = torch.nn.functional.pad(state[..., :d_v].double(), (0, DV - d_v))

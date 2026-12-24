@@ -216,6 +216,7 @@ def _build(name: str, spec, stamp_level: int):
 
     from fsla.ops._ext import extension
     from hardware import registry
+    from measure.forward_facts import prepare
     from measure.subjects import SUBJECTS
 
     subject = SUBJECTS[name]
@@ -224,7 +225,7 @@ def _build(name: str, spec, stamp_level: int):
         raise RuntimeError(f"this binary carries no {subject.stamp} entry, so it cannot state that it has {name}'s family")
     fx = _layer_fixture(spec) if spec.kind == "layer" else {"cell": spec}
     fx["stamp_level"] = stamp_level
-    launch = subject.build(fx)
+    launch, facts = prepare(subject, fx)
     BUILD_CONFIG = _build_config()
     props = torch.cuda.get_device_properties(0)
 
@@ -235,8 +236,7 @@ def _build(name: str, spec, stamp_level: int):
             "family_stamp": int(stamp()), "device": torch.cuda.get_device_name(0),
             "sm": registry.device_arch(props.major, props.minor),
             "torch": torch.__version__}
-    if launch.state_bytes is not None:
-        cell["state_bytes"] = launch.state_bytes
+    cell.update(facts)
     return Timed(launch=launch.call, built=cell, reset=launch.reset, outside_allocator=launch.outside_allocator)
 
 

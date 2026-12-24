@@ -10,11 +10,11 @@ import pytest
 import torch
 from fsla_devtools.compare import assert_slots_close
 
-from fsla.routing.entmax.production import production_routing_levels
-from fsla.routing.entmax.reference import entmax
-from fsla.routing.reference import routing_factor_levels as oracle_factor_levels
+from fsla.routing.composition import routing_levels
 from fsla.routing.types import EntmaxActivation, SoftmaxActivation
 from tests.integration.test_production_levels import SHAPES, _routings, _spans, _stress_logits
+from tests.oracle.entmax import entmax
+from tests.oracle.routing import routing_factor_levels as oracle_factor_levels
 from tests.oracle.stored_vjp import activation_vjp, gradient_from_stored
 from tests.oracle.tolerances import ENTMAX_GRADIENTS_FROM_STORED
 
@@ -60,7 +60,7 @@ def test_the_gradient_rule_passes_a_bf16_result(alpha, shape):
     """The torch lowering's own gradient, rounded to bf16 as the kernel stores it, is the kernel's stand-in on the host."""
     layout = _routings(alpha)[shape]
     logits = _stress_logits(layout, "random", device="cpu", seed=17).bfloat16().float().requires_grad_()
-    reads, writes, _ = production_routing_levels(logits, layout)
+    reads, writes = routing_levels(logits, layout)
     generator = torch.Generator().manual_seed(5)
     cotangents = [torch.randn(level.shape, generator=generator).bfloat16().float() for level in (*reads, *writes)]
     (vjp,) = torch.autograd.grad(sum((level * c).sum() for level, c in zip((*reads, *writes), cotangents)), logits)

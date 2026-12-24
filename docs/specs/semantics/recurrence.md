@@ -2,14 +2,14 @@
 id: semantics/recurrence
 spec: The family computes a gated linear-attention recurrence over a factored sparse leaf space, defined by the fp64 oracle.
 applies-to:
-  - "fsla/ops/naive.py"
+  - "fsla/oracle/naive.py"
   - "fsla/ops/prefill.py"
   - "fsla/ops/decode.py"
 ---
 ## What
 
 Once the routing is materialized it is textbook gated linear attention: one state row a leaf, a diagonal gate, a
-rank-one deposit, a linear readout. `fsla/ops/naive.py`'s `naive_fsla`, in fp64, is written as exactly that and is the
+rank-one deposit, a linear readout. `fsla/oracle/naive.py`'s `naive_fsla`, in fp64, is written as exactly that and is the
 executable specification; every kernel is an optimization of it, never a second definition.
 
 Symbols: `B` batch, `H_w` write heads, `G` terms per read, `T` tokens, `D` routing levels, `B_l` the

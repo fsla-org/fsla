@@ -39,13 +39,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from fsla.ops.naive import _leaf_product, naive_fsla
-from fsla.ops.state_format import bytes_equal
+from fsla.oracle.naive import _leaf_product, naive_fsla
 from fsla.routing.types import (
     LeafMassDecay,
     Topology,
     softmax,
 )
+from fsla.state_format import bytes_equal
 from tests.oracle.cells import with_gain
 
 

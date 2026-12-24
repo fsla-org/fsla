@@ -1,3 +1,3 @@
 {"python": "3.11"}
 {"pinned_at": "a52dd344984f", "reviewed": true, "sha256": "9dc937226621750c", "target": "docs/specs/kernels/producer.md#decode-mode"}
-{"pinned_at": "170a54053135", "reviewed": true, "sha256": "00153951854d1b75", "target": "docs/specs/state/format.md#two-topologies"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "c6bffe989733d793", "target": "docs/specs/state/format.md#two-topologies"}

@@ -33,6 +33,7 @@ filegroup(
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
         "//tests/oracle:sides.py",
+        "//tests/oracle:entmax_reference",
         "//tests/oracle:tolerances.py",
         "//tests:descriptors.py",
     ],

@@ -4,7 +4,7 @@ test is its rows marked `cuda`, on the first platform that serves the build's ar
 docs/guides/gate.md#the-tags), a device test `gpu` beside it, so a run selects a tier by its tag: `bazel test --gpu_work //... --test_tag_filters=oracle`. A unit test's file is in the package its call is in:
 a package's own `tests/` folder (tagged `unit`) or `tests/integration` (tagged `integration`, docs/rules/testing/tiers.md)."""
 
-load("//bazel:defs.bzl", "pytest_tier")
+load("//bazel:defs.bzl", "instrument", "pytest_tier", "results_store")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 
 #: THE TEST TIERS, each a tag its tests carry (docs/rules/testing/tiers.md): a kernel's `first_run` names one (tools/lint/coverage.py)
@@ -133,3 +133,19 @@ dir_device_test = macro(
         "needs": None,
     },
 )
+
+def numerical_evidence(name, suite, data):
+    """The device tier's raw observations, pinned to the measured bundle."""
+    instrument(
+        name = name,
+        tool = "//tests/oracle:evidence.py",
+        arguments = [suite],
+        data = data + ["//measure:bundle"],
+        needs = DEVICE_NEEDS,
+        timeout_s = 360,
+        tags = ["manual"],
+    )
+    results_store(
+        name = "store_" + name,
+        src = ":" + name,
+    )

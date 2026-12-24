@@ -14,7 +14,7 @@ import pytest
 import torch
 from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_close
 
-from fsla.ops.state_format import bytes_equal, decode_pages, encode_pages
+from fsla.state_format import bytes_equal, decode_pages, encode_pages
 from tests.oracle.cells import ReadoutCell, state_rounded, stored_step
 from tests.oracle.tolerances import (
     CARRY_DEN,
@@ -244,7 +244,7 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
 def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share(read_terms):
     """Unequal term magnitudes, cancellation and cold reads with a declared incoming error."""
     from fsla.ops.constants import READOUT_EPS
-    from fsla.ops.readout import model
+    from tests.oracle.readout import model
 
     gen = torch.Generator().manual_seed(5)
     B, H, T, C, S = 1, 2, 64, 32, 48

@@ -7,7 +7,7 @@ what its batch recorded on a CPU. No target groups the arms: a run selects them 
 (`bazel test --gpu_work //... --test_tag_filters=oracle`) or by the package (`bazel test --gpu_work //csrc/fsla/src/<kernel>:all`)."""
 
 load("@fsla_cells//:cells.bzl", "CELLS")
-load("//bazel:defs.bzl", "comparison", _arm = "arm")
+load("//bazel:defs.bzl", "comparison", "results_store", _arm = "arm")
 load("//tests:tier.bzl", "DEVICE_NEEDS")
 
 #: one arm: a central cell, its parameters, and its form -- `refuses` (the text the kernel's refusal must match), `owed`
@@ -32,6 +32,13 @@ def _kernel_oracle_impl(name, visibility, pair, arms, data, arm_timeout_s):
             "@warpline//:facts_files",
         ] + data,
     )
+    results_store(
+        name = name + ".store",
+        src = ":" + name + ".results",
+        inputs = ["//:library", "@warpline//:facts_files"] + data,
+        visibility = visibility,
+    )
+
 
 kernel_oracle = macro(
     doc = """A kernel's oracle arms, `:oracle.<cell>` (the macro is named `oracle`), each judging what its batch `:oracle.batch<i>` recorded: `pair` the kernel's pair (`module:attribute`), `arms` its

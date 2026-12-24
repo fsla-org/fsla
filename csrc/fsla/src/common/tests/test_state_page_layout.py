@@ -18,7 +18,7 @@ import pytest
 import torch
 
 REPO = pathlib.Path(__file__).resolve().parents[5]
-from fsla.ops import state_format as fmt  # noqa: E402
+from fsla import state_format as fmt  # noqa: E402
 
 PROBE = REPO / "tests" / "state_page_probe"
 WIDTHS = (32, 64, 96, 128)

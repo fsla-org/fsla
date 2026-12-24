@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -47,11 +48,14 @@ class Launch:
     #: the bytes of the state the call reads and updates, recorded beside its time (none: a stateless call)
     state_bytes: int | None = None
 
+    #: Setup-only references for the provider's fixture accounting and validation. Only call/reset survive setup.
+    inputs: tuple = ()
+    scratch: tuple = ()
+    plane: torch.Tensor | None = None
+    snapshot: torch.Tensor | None = None
 
-#: THE LEVELS A SUBJECT MAY PRICE, and what each owes (`Subject.level`). The layer subject is one stateless segment: a
-#: call the layer splits into segments carries a state between them, which the prefill refuses until the carry's segment
-#: boundary is built. The op-level paths are the prefill, stateless and with its state stored, the carry op with its
-#: output clears and planning launch, and decode's step.
+
+#: Historical levels stay readable beside the finer scope each member now reports.
 LEVELS = ("kernel", "op", "layer")
 
 
@@ -66,7 +70,7 @@ class Subject:
     #: THE LEVEL IT PRICES (Blake, 2026-09-15), recorded with every sample so a reading never crosses two of them:
     #: `kernel` is one family's launches and nothing around them; `op` is everything the op does over bare operands and
     #: a state -- the facts, the storage format, the packing and the kernels -- as `prefill` calls it; `layer` adds the
-    #: projections that produce the routing, and is the ONLY level at which this library is compared with another.
+    #: projections that produce the routing. Scope distinguishes projected calls from complete forward calls.
     level: str
     #: The device-side stamp entry that proves THIS binary carries the family (a path or
     #: a hash cannot: only a fact the device produces can catch a stale binary).
@@ -106,7 +110,7 @@ def prefill_op(fx) -> Launch:
         return prefill(routes, values, masks, density)
 
     run()
-    return Launch(call=run)
+    return Launch(call=run, inputs=(routes, values, masks, density))
 
 
 def prefill_stateful_op(fx) -> Launch:
@@ -126,14 +130,14 @@ def prefill_stateful_op(fx) -> Launch:
     if drawn.entry is not None:
         seed(state, drawn.entry.to(values.device))
     plane = state._plane
-    entry = plane.clone()
 
     def run():
         return fsla.prefill(routes, values, masks, density, state=state)[0]
 
+    launch = _live(run, (routes, values, masks, density), plane, populated=drawn.entry is not None)
     run()
-    plane.copy_(entry)
-    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
+    launch.reset()
+    return launch
 
 
 def bundle_of(spec, drawn, tokens: slice = slice(None)):
@@ -176,8 +180,8 @@ def carry_fold_op(fx) -> Launch:
 
 def _fold(fx, *, kernel: bool) -> Launch:
     import fsla
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
-    from fsla.ops.carry import bind_fold, output_planes, scale_products
+    from fsla.ops.carry import bind_fold, output_planes, plan_workspace, present_masks, scale_products
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
     from measure.cells.decode import seed
 
@@ -203,8 +207,11 @@ def _fold(fx, *, kernel: bool) -> Launch:
                                             state=state), serving="carry_plan")
     num, den = output_planes(routes, values)
     products = scale_products(routes)
+    heads = (routes.batch * routes.term_planes, routes.batch * routes.write_heads)
+    workspace = plan_workspace(routes.aligned_topology.widths, present_masks(masks)[2], heads, routes.tokens,
+                               values.device)
     launch = bind_fold(routes, values, masks, density, call, num, den, plane if entry is not None else None,
-                       plane, plan_descriptor=plan, products=products)
+                       plane, workspace=workspace, plan_descriptor=plan, products=products)
 
     def run():
         if not kernel:
@@ -217,15 +224,17 @@ def _fold(fx, *, kernel: bool) -> Launch:
 
     run()
     reset()
-    return Launch(call=run, reset=reset)
+    return Launch(call=run, reset=reset, inputs=(routes, values, masks, density),
+                  scratch=(num, den, workspace, products), plane=plane, snapshot=entry,
+                  state_bytes=None if plane is None else _bytes(plane))
 
 
 def carry_plan(fx) -> Launch:
     """THE CARRY'S PLANNING LAUNCH on this cell's bundle (`fsla.ops.carry_plan.plan_carry`,
     docs/specs/kernels/planning-launch.md), as the carry's call shape hands it -- the batch-heads of each side, the tokens and
     the value width; a shape outside the launch's contract is refused by name."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry_plan import bind_plan
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
 
     spec = fx["cell"]
@@ -235,9 +244,10 @@ def carry_plan(fx) -> Launch:
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)), serving="carry_plan")
 
-    _, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
+    workspace, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
     run()
-    return Launch(call=run)
+    #: bind_plan may compact mask views. Report the bound density and packed masks actually retained by its partial.
+    return Launch(call=run, inputs=run.args[1:3], scratch=(workspace,))
 
 
 def intra(fx) -> Launch:
@@ -245,9 +255,9 @@ def intra(fx) -> Launch:
     added into planes made once and zeroed between calls, as the carry's are, so a call is the intra's launch alone; the
     values and the planes at the caller's `d_v` as the op's contract takes them; a form the op does not build is refused
     by name."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import output_planes, scale_products
     from fsla.ops.intra import bind_intra
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from measure.cells import realize
 
     routes, values, masks, density = bundle_of(fx["cell"], realize(fx["cell"]))
@@ -255,7 +265,8 @@ def intra(fx) -> Launch:
                                         stamp=stamp_level(fx)), serving="intra")
     values = values.contiguous()
     num, den = output_planes(routes, values)
-    launch = bind_intra(routes, values, num, den, call, products=scale_products(routes))
+    products = scale_products(routes)
+    launch = bind_intra(routes, values, num, den, call, products=products)
 
     def reset():
         num.zero_()
@@ -263,13 +274,14 @@ def intra(fx) -> Launch:
 
     launch()
     reset()
-    return Launch(call=launch, reset=reset)
+    rows = tuple(block.data for block in (*routes.read, *routes.write))
+    return Launch(call=launch, reset=reset, inputs=(rows, products, values), scratch=(num, den))
 
 
 def readout(fx) -> Launch:
     """The final normalization alone, with fixed joint rows and the output allocated outside the timer."""
-    from fsla.engine.prefill_call import PrefillContext, descriptor_of
     from fsla.ops.carry import output_planes
+    from fsla.ops.prefill import PrefillContext, descriptor_of
     from fsla.ops.readout import bind_readout
     from measure.cells import realize
 
@@ -283,53 +295,98 @@ def readout(fx) -> Launch:
     y = torch.empty_like(values, memory_format=torch.contiguous_format)
     launch = bind_readout(num, den, y, call)
     launch()
-    return Launch(call=launch)
+    return Launch(call=launch, inputs=(num, den), scratch=(y,))
 
 
 # ------------------------------------------------------------------ layer cells
 
-def layer_prefill(fx) -> Launch:
-    """THE LAYER'S STATELESS PREFILL, one segment, no state in and none stored (`layer_prefill_stateful` stores its final
-    state): the hidden states to the op's output -- the producer (every projection in) and the op. The output projection
-    is the same GEMM as attention's and is outside both entries."""
-    spec, layer = fx["cell"], fx["layer"]
-    x = fx["x"][:, :spec.tokens].contiguous()
+def _compact(x, start: int, count: int) -> torch.Tensor:
+    """A contiguous view can still own a long untimed prefix. Keep only the selected tokens."""
+    if start == 0 and count == x.shape[1] and x.is_contiguous() and x.nbytes == x.untyped_storage().nbytes():
+        return x
+    return x[:, start:start + count].clone(memory_format=torch.contiguous_format)
+
+
+def _live(run, inputs, plane=None, *, populated=False, scratch=()) -> Launch:
+    """Snapshot once for an existing history. An empty sequence needs only an in-place clear."""
+    if plane is None:
+        return Launch(call=run, inputs=inputs)
+    snapshot = plane.clone() if populated else None
+    reset = plane.zero_ if snapshot is None else lambda: plane.copy_(snapshot)
+    return Launch(call=run, reset=reset, inputs=inputs, scratch=scratch, plane=plane, snapshot=snapshot,
+                  state_bytes=_bytes(plane))
+
+
+def _forward(layer, x, state) -> Callable:
+    from fsla import LayerContinuation
+
+    continuation = None if state is None else LayerContinuation(state=state)
 
     def run():
         with torch.no_grad():
-            return layer._prefill(x, None, None)[0]
+            return layer(x, continuation=continuation)[0]
 
-    return Launch(call=run)
+    return run
+
+
+def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool = False) -> Launch:
+    """A whole prompt or continuation. Only the public op takes one precomputed bundle."""
+    import fsla
+
+    spec, layer = fx["cell"], fx["layer"]
+    prefix = spec.context if continued else 0
+    x = _compact(fx["x"], prefix, spec.tokens)
+    if retain and x.shape[1] == 1:
+        raise ValueError("one token with a state dispatches to decode, not retaining prefill")
+    state = layer.new_state(spec.B, x.device) if retain else None
+    with torch.no_grad():
+        if prefix:
+            layer._prefill(fx["x"][:, :prefix].contiguous(), state, output="projected")
+        if scope == "op":
+            bundle = layer._produce(x)
+
+    if scope == "op":
+        def run():
+            with torch.no_grad():
+                return fsla.prefill(*bundle, state=state)[0]
+
+        inputs = bundle
+    elif scope == "projected":
+        def run():
+            with torch.no_grad():
+                return layer._prefill(x, state, output="projected")[0]
+
+        inputs = (x,)
+    else:
+        run = _forward(layer, x, state)
+        inputs = (x,)
+    return _live(run, inputs, state._plane if retain else None, populated=continued)
+
+
+def layer_prefill(fx) -> Launch:
+    """All segments and head blocks, from hidden states through attention, before the output map."""
+    return _layer_prefill(fx, scope="projected", retain=False)
 
 
 def layer_prefill_stateful(fx) -> Launch:
-    """THE LAYER'S PREFILL WITH ITS FINAL STATE STORED, one segment: the same producer and op as `layer_prefill`, from a
-    fresh zero state (`FSLA.new_state`, made once) that the call leaves holding the sequence's state as a decode reads it.
-    The call updates the plane in place, so the reset zeroes it again, outside the timer, and nothing else: every call is
-    the same prefill from the same empty state at the same addresses. The state's bytes are recorded beside the time."""
-    spec, layer = fx["cell"], fx["layer"]
-    x = fx["x"][:, :spec.tokens].contiguous()
-    state = layer.new_state(spec.B, x.device)
-    plane = state._plane
+    return _layer_prefill(fx, scope="projected", retain=True)
 
-    def run():
-        with torch.no_grad():
-            return layer._prefill(x, state, None)[0]
 
-    return Launch(call=run, reset=plane.zero_, state_bytes=_bytes(plane))
+def layer_prefill_continued(fx) -> Launch:
+    return _layer_prefill(fx, scope="projected", retain=True, continued=True)
 
 
 def produce(fx) -> Launch:
     """THE PRODUCER'S ONE LAUNCH on the layer's stretch of tokens (`fsla.ops.produce.launch`): the projection, every level's
     solve and format, the masks, the raw values, the density -- the bundle the op takes, no gradient."""
     spec, layer = fx["cell"], fx["layer"]
-    x = fx["x"][:, :spec.tokens].contiguous()
+    x = _compact(fx["x"], 0, spec.tokens)
 
     def run():
         with torch.no_grad():
             return layer._produce(x)
 
-    return Launch(call=run)
+    return Launch(call=run, inputs=(x,))
 
 
 def produce_decode(fx) -> Launch:
@@ -346,33 +403,33 @@ def produce_decode(fx) -> Launch:
         with torch.no_grad():
             return launch(token, layer.routing, layer._weights(token), decode=True, stamp=level)
 
-    return Launch(call=run)
+    return Launch(call=run, inputs=(token,))
 
 
 def layer_op(fx) -> Launch:
-    """THE OP ALONE on the layer's own bundle (the producer run once, untimed): `fsla.prefill`, stateless --
-    the carry, the intra, the glue and the readout. Beside `layer_prefill` it splits the
-    layer into the producer and the op; beside the stage subjects, the op into its launches and its glue."""
-    from fsla import prefill
+    return _layer_prefill(fx, scope="op", retain=False)
 
-    spec, layer = fx["cell"], fx["layer"]
-    with torch.no_grad():
-        routes, values, masks, density = layer._produce(fx["x"][:, :spec.tokens].contiguous())
+
+def _public_decode(routes, values, state) -> Callable:
+    import fsla
 
     def run():
-        return prefill(routes, values, masks, density)[0]
+        with torch.no_grad():
+            return fsla.decode_step(routes, values, state)[0]
 
-    run()
-    return Launch(call=run)
+    return run
 
 
-def _decode_seed(routes, values, state):
-    """A DECODE STATE MADE READY ONCE, by the decode step's own `prepare` (`fsla.engine.decode_step`), as its first step would
-    make it: the sequence's scratch held, so every timed step finds it, and the plane the step updates in place, which the
-    reset zeroes."""
-    from fsla.engine.decode_step import prepare
+def decode_public(fx) -> Launch:
+    """The public step over the synthetic one-token cell. Retain the sequence so its scratch is reused."""
+    from fsla.ops import decode as decode_ops
+    from measure.cells.decode import step
 
-    return prepare(routes, values, state)[2]
+    spec = fx["cell"]
+    routes, values, state = step(spec, device=fx.get("device", "cuda"))
+    _, held, plane = decode_ops.prepare(routes, values, state)
+    return _live(_public_decode(routes, values, state), (routes, values), plane,
+                 populated=spec.state == "carried", scratch=(held,))
 
 
 def decode_step(fx) -> Launch:
@@ -384,92 +441,60 @@ def decode_step(fx) -> Launch:
     here (`measure.cells.decode.step`): the cell's operands, its state, and the sequence's scratch, which its first step
     would otherwise allocate and zero inside the timed call and every later step of a sequence reuses.
     """
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
     from measure.cells.decode import step
 
     routes, values, state = step(fx["cell"], device=fx.get("device", "cuda"))
-    engine.validate_context(routes, values, state, None)
-    descriptor, held, plane = engine.prepare(routes, values, state, stamp=stamp_level(fx))
-    launch = engine.build_launch(descriptor, routes, values, plane, held)
-    entry = plane.clone()
+    decode_ops.validate_context(routes, values, state, None)
+    descriptor, held, plane = decode_ops.prepare(routes, values, state, stamp=stamp_level(fx))
+    launch = decode_ops.build_launch(descriptor, routes, values, plane, held)
 
     def run():
         with torch.no_grad():
-            return engine.step(launch)
+            return decode_ops.step(launch)
 
-    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
+    return _live(run, (routes, values), plane, populated=fx["cell"].state == "carried", scratch=(held,))
 
 
 def _bytes(plane) -> int:
     return plane.numel() * plane.element_size()
 
 
-def layer_decode(fx) -> Launch:
-    """THE LAYER'S DECODED TOKEN, one step on a state made once: the token's hidden state to the op's output as
-    the layer decodes it (`FSLA._decode`: the producer's launch, its envelope, the decode step); the output projection
-    is the same GEMM as attention's and is outside both entries. The state's plane is mutated by the call, so the reset
-    restores only it, zeroed as it was seeded; the state and its per-sequence scratch are made once, by the step's own
-    preparation. The state is EMPTY at each call: the layer decodes a token it has no context for; the layer's decode from a
-    populated state is `layer_decode_populated`."""
+def _layer_decode(fx, *, scope: str, populated: bool) -> Launch:
+    """One token at the same input offset for all scopes. Production prefill seeds a populated state once."""
+    from fsla.ops import decode as decode_ops
     from fsla.ops.produce import produce_decode
 
     spec, layer = fx["cell"], fx["layer"]
-    token = fx["x"][:, spec.tokens:spec.tokens + 1].clone(memory_format=torch.contiguous_format)
-    with torch.no_grad():
-        routes, values = produce_decode(token, layer.routing, layer._weights(token))
+    token = _compact(fx["x"], spec.tokens, 1)
     state = layer.new_state(spec.B, token.device)
-    plane = _decode_seed(routes, values, state)
+    with torch.no_grad():
+        if populated:
+            layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, output="projected")
+        routes, values = produce_decode(token, layer.routing, layer._weights(token))
+    _, held, plane = decode_ops.prepare(routes, values, state)
+    if scope == "op":
+        run = _public_decode(routes, values, state)
+        inputs = (routes, values)
+    elif scope == "projected":
+        def run():
+            with torch.no_grad():
+                return layer._decode(token, state, output="projected")
 
-    def run():
-        with torch.no_grad():
-            return layer._decode(token, state)
+        inputs = (token,)
+    else:
+        run = _forward(layer, token, state)
+        inputs = (token,)
+    return _live(run, inputs, plane, populated=populated, scratch=(held,))
 
-    return Launch(call=run, reset=plane.zero_, state_bytes=_bytes(plane))
+
+def layer_decode(fx) -> Launch:
+    """One step on an empty state, through the producer and decode, before the output projection."""
+    return _layer_decode(fx, scope="projected", populated=False)
 
 
 def layer_decode_populated(fx) -> Launch:
-    """THE LAYER'S DECODED TOKEN FROM A POPULATED STATE: the state the layer's own prefill of the cell's `tokens` leaves
-    (`FSLA._prefill`, made once and untimed), the decoded token the cell's next one. Each call's decode updates the plane in
-    place, so the reset puts back the bytes the prefill left, and nothing else: every call is the same step over the same
-    populated state at the same addresses. The state's size is the routing's and not the context's, so it is recorded beside
-    the time."""
-    from fsla.ops.produce import produce_decode
-
-    spec, layer = fx["cell"], fx["layer"]
-    token = fx["x"][:, spec.tokens:spec.tokens + 1].clone(memory_format=torch.contiguous_format)
-    state = layer.new_state(spec.B, token.device)
-    with torch.no_grad():
-        layer._prefill(fx["x"][:, :spec.tokens].contiguous(), state, None)
-        routes, values = produce_decode(token, layer.routing, layer._weights(token))
-    plane = _decode_seed(routes, values, state)
-    entry = plane.clone()
-
-    def run():
-        with torch.no_grad():
-            return layer._decode(token, state)
-
-    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
-
-
-def layer_prefill_continued(fx) -> Launch:
-    """THE LAYER'S PREFILL FROM A POPULATED STATE: the cell's `tokens` new tokens after the state the layer's own prefill of
-    its `context` tokens leaves (`FSLA._prefill`, made once and untimed). The call advances the state's plane in place, so the
-    reset puts back the bytes the context's prefill left, and nothing else. Like `layer_prefill` it is the producer and the
-    op, the output projection outside; the state's bytes are recorded beside the time."""
-    spec, layer = fx["cell"], fx["layer"]
-    x = fx["x"]
-    new = x[:, spec.context:spec.context + spec.tokens].clone(memory_format=torch.contiguous_format)
-    state = layer.new_state(spec.B, x.device)
-    with torch.no_grad():
-        layer._prefill(x[:, :spec.context].contiguous(), state, None)
-    plane = state._plane
-    entry = plane.clone()
-
-    def run():
-        with torch.no_grad():
-            return layer._prefill(new, state, None)[0]
-
-    return Launch(call=run, reset=lambda: plane.copy_(entry), state_bytes=_bytes(plane))
+    return _layer_decode(fx, scope="projected", populated=True)
 
 
 def _roster() -> dict[str, tuple[str, bool, bool]]:
@@ -514,26 +539,43 @@ SUBJECTS = {
     "produce": _subject("produce", produce, level="kernel", stamp="csrc_build_stamp"),
     #: the producer's decode call on the cell's first token a sequence
     "produce_decode": _subject("produce_decode", produce_decode, level="kernel", stamp="csrc_build_stamp"),
-    #: the layer's stateless prefill, one segment: the producer and the op, the output projection outside it as it is
-    #: outside attention's
+    #: Layer-derived public ops take ready operands. Projected calls include the input projections and routing.
+    #: The full calls invoke public forward, including head assembly and one output projection.
     "layer_prefill": _subject("layer_prefill", layer_prefill, level="layer", stamp="csrc_build_stamp"),
-    #: the op alone on the layer's own bundle: den, carry, intra, glue and readout
-    #: the layer's prefill from a fresh state that it leaves holding the final state, beside `layer_prefill`'s stateless call
     "layer_prefill_stateful": _subject("layer_prefill_stateful", layer_prefill_stateful, level="layer",
                                        stamp="csrc_build_stamp"),
     "layer_op": _subject("layer_op", layer_op, level="op", stamp="csrc_build_stamp"),
-    #: one single-token step on a decode cell through the engine over the dense plane, as the op runs it
     "decode_step": _subject("decode_step", decode_step, level="op", stamp="csrc_build_stamp", stamps_call=True),
-    #: the layer's decoded token, the output projection outside it as it is outside attention's: the producer and the
-    #: decode step, the layer level a comparison with attention's decode is made at
+    "decode_public": _subject("decode_public", decode_public, level="op", stamp="csrc_build_stamp"),
     "layer_decode": _subject("layer_decode", layer_decode, level="layer", stamp="csrc_build_stamp"),
-    #: the layer's decoded token from the state its own prefill of the cell's tokens leaves: the entry a decode against a
-    #: populated prefix is read from, beside `layer_decode`'s empty state
     "layer_decode_populated": _subject("layer_decode_populated", layer_decode_populated, level="layer",
                                        stamp="csrc_build_stamp"),
-    #: the layer's prefill of the cell's tokens after the state its own prefill of the cell's context leaves
     "layer_prefill_continued": _subject("layer_prefill_continued", layer_prefill_continued, level="layer",
                                         stamp="csrc_build_stamp"),
+    "layer_op_stateful": _subject(
+        "layer_op_stateful", partial(_layer_prefill, scope="op", retain=True),
+        level="op", stamp="csrc_build_stamp"),
+    "layer_op_continued": _subject(
+        "layer_op_continued", partial(_layer_prefill, scope="op", retain=True, continued=True),
+        level="op", stamp="csrc_build_stamp"),
+    "forward_prefill": _subject(
+        "forward_prefill", partial(_layer_prefill, scope="full", retain=False),
+        level="layer", stamp="csrc_build_stamp"),
+    "forward_prefill_stateful": _subject(
+        "forward_prefill_stateful", partial(_layer_prefill, scope="full", retain=True),
+        level="layer", stamp="csrc_build_stamp"),
+    "forward_prefill_continued": _subject(
+        "forward_prefill_continued", partial(_layer_prefill, scope="full", retain=True, continued=True),
+        level="layer", stamp="csrc_build_stamp"),
+    "decode_public_populated": _subject(
+        "decode_public_populated", partial(_layer_decode, scope="op", populated=True),
+        level="op", stamp="csrc_build_stamp"),
+    "forward_decode_empty": _subject(
+        "forward_decode_empty", partial(_layer_decode, scope="full", populated=False),
+        level="layer", stamp="csrc_build_stamp"),
+    "forward_decode_populated": _subject(
+        "forward_decode_populated", partial(_layer_decode, scope="full", populated=True),
+        level="layer", stamp="csrc_build_stamp"),
 }
 
 

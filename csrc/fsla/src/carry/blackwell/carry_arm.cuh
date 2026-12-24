@@ -127,7 +127,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
 }
 
 template <int Depth, int Share, int Window, int Stamp>
-cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, cudaStream_t stream) {
+cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, bool dependent,
+                   cudaStream_t stream) {
   using Bt = arch::BuildTag<arch::Build{arch::kArch}>;
   using Tiles = typename Storage<Bt, Depth, Share>::Tiles;
   constexpr auto kernel = carry_kernel<arch::kArch, Depth, Share, Window, Stamp>;
@@ -137,7 +138,7 @@ cudaError_t launch(const Arguments& args, std::int64_t blocks, int cluster, cuda
   //: Consecutive blocks are one cluster: a block's rank in it is its low bits (`Box::at`).
   cudaLaunchAttribute attributes[2]{};
   attributes[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-  attributes[0].val.programmaticStreamSerializationAllowed = 1;
+  attributes[0].val.programmaticStreamSerializationAllowed = dependent;
   attributes[1].id = cudaLaunchAttributeClusterDimension;
   attributes[1].val.clusterDim.x = static_cast<unsigned>(cluster);
   attributes[1].val.clusterDim.y = 1;
@@ -180,5 +181,5 @@ int resident_clusters(int cluster) {
 
 #define FSLA_CARRY_ARM_DEFINE(Index, Depth, Share, Window, Stamp)                     \
   template cudaError_t fsla::carry::blackwell::launch<Depth, Share, Window, Stamp>(          \
-      const fsla::carry::blackwell::Arguments&, std::int64_t, int, cudaStream_t);     \
+      const fsla::carry::blackwell::Arguments&, std::int64_t, int, bool, cudaStream_t);     \
   template int fsla::carry::blackwell::resident_clusters<Depth, Share, Window, Stamp>(int);

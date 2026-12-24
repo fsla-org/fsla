@@ -37,6 +37,7 @@ class _Whitelist:
     pytest_collection_modifyitems = None
     pytest_pyfunc_call = None
     pytest_terminal_summary = None
+    pytest_runtest_logreport = None
     #: the margins file `fsla_devtools.compare` writes each comparison's margins to, its module attribute, which
     #: `pytest_configure` sets from `--oracle-margins` and the comparison reads where it records
     MARGINS_FILE = None
@@ -86,16 +87,7 @@ class _Whitelist:
     compress_type = None
     dont_write_bytecode = None  # sys's flag, set by the front door (bazel/front_door.py): a store vulture reads as unused
 
-    # the routing solve's backward seams (`fsla/routing/entmax/production.py`) keep the signature of the kernel call a later
-    # backward design fills, and each refuses by name as not built: their operands are read by that kernel, not here.
-    d_output_second = None
-    support_words = None
-
-    # THE OPS WHOSE KERNELS ARE NOT BUILT (`fsla.ops._ext.not_built`) keep their interface and refuse by name: the intra's
-    # `dependent` launch, and the decode step's operands (`fsla.engine.plan.DecodeOperands`' read and write scales and state
-    # plane), are read by the kernel's launch, not here; the decode seam's recorder
-    # (`csrc/fsla/src/decode/tests/test_decode_seam.py`) is that launch's extension entry, called by attribute, owed with the
-    # kernel.
+    # Launch arguments and test recorders are accessed by the extension.
     dependent = None
     read_scale = None
     write_scale = None
@@ -119,6 +111,7 @@ _referenced = (
     _.pytest_collection_modifyitems,
     _.pytest_pyfunc_call,
     _.pytest_terminal_summary,  # ruff B018: a bare attribute is "useless"
+    _.pytest_runtest_logreport,
     _.MARGINS_FILE,
     _.timed,
     _.forward,
@@ -133,8 +126,6 @@ _referenced = (
     _.external_attr,
     _.compress_type,
     _.assert_fresh_binary,
-    _.d_output_second,
-    _.support_words,
     _.dependent,
     _.read_scale,
     _.write_scale,

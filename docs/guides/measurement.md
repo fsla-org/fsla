@@ -43,8 +43,9 @@ A session is a device action (`device_session`, fsla-devtools' README.md#timing)
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
-a tree's arm on a central cell, one of fsla's subjects (`prefill`, `prefill_stateful`, `carry_plan`, `carry`, `carry_op`, `carry_fold`, `carry_fold_op`, `intra`, `produce`, `produce_decode`,
-`layer_prefill`, `layer_prefill_stateful`, `layer_op`, `decode_step`, `layer_decode`, `layer_decode_populated`, `layer_prefill_continued`) or fsla-bench's `flash` -- are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on the bundle's interpreter
+a tree's arm on a central cell, selected from `measure/entries.bzl` or the bench's references, including `flash` and
+`linear` — are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on
+the bundle's interpreter
 with the bundle as its whole import path, behind a barrier: nothing is timed until every entry has set up. A worker that
 draws a cell with other code than the cell's description names, or loads a bound module from outside its bundle, fails
 that member. Each member is warmed (`warmup`, 10 calls, the program's floor), and then every rep of every round calls
@@ -119,22 +120,45 @@ bare operands and a state and produces the next state and the readout -- the fac
 kernels; a KERNEL runs its own launches and nothing around them. Every subject states the level it prices
 (`Subject.level`) and every member records it, so a reading pairs entries of ONE level and
 `bazel run //:checks.results -- verdict` refuses a pair of two.
-A comparison between this library and another is therefore a LAYER comparison: FSLA's
-own layer against attention's, because FSLA's number includes the state its capacity buys.
 
-What this line declares (`measure/subjects.py`): the KERNEL level (`carry_plan`, the carry's planning launch on a carry cell's bundle;
-`carry`, one carry launch with prepared factors, a prepared plan and zeroed output planes;
-`intra`, one intra launch into planes zeroed between calls;
-`produce`, the producer's one launch at a layer cell, and `produce_decode`, its decode call on the cell's first token a sequence: the arms a kernel's `:time` and `:inspect` run, [`floors.md`](floors.md#a-kernels-measurements)), the OP level (`carry_op`, which refreshes the scale products, clears preallocated outputs and runs both dependent launches; `prefill`, the stateless prefill of a carry cell's bundle; `prefill_stateful`, the same prefill from the state the cell binds -- empty for `fresh` and `none`, its drawn entry for `carried` -- that it leaves holding the final state as a decode reads it, the plane restored between calls outside the timer and its bytes recorded beside the time; `layer_op`,
-and `decode_step`, the engine's decode step on a decode cell) and the LAYER level (`layer_prefill`, the stateless prefill of a layer cell's tokens, no state in and none stored; `layer_prefill_stateful`, the same prefill from a fresh zero state that it leaves holding the final state as a decode reads it, the plane zeroed between calls outside the timer and its bytes recorded beside the time: the prefill as preparation for decode, and the sweep's FSLA prefill member -- FlashAttention's cache is the K and V its projection writes, which its layer entry's projections already time; `layer_decode`, a decoded
-token's producer and step, the output projection outside it as it is outside attention's: the entry fsla-bench's decode
-comparison pairs with FlashAttention's decode of one token over its cache, from an empty state; `layer_decode_populated`, the same
-token from the state the layer's own prefill of the cell's tokens leaves, restored between calls outside the timer, with the
-state's bytes recorded beside the time: the entry a decode against a populated prefix is read from; `layer_prefill_continued`, the layer's prefill of a cell's tokens after the state its own prefill of the cell's context leaves, restored the same way, taken by a layer cell with a context and by no other layer subject). A prefill call is refused by name until its kernels are built,
-so every subject that reaches the prefill refuses by name and is recorded as that entry's failure; a layer arm's fixture builds only what the arm reads
-(`measure/cells/layer.py`'s `Fixture`), so `produce` is the entry
-`//measure:session_entmax` times. The flash reference is a layer entry, and until a FSLA layer runs beside it, a
-session that holds both is two levels measured in one place, not a comparison.
+The `scope` in each new result distinguishes the precise boundary within its historical level. Compare the same
+scope, causal workload and retention. The op receives ready operands. A projected call starts from hidden inputs
+and stops before the output map. A full call includes head assembly and one output projection per token.
+Token-first execution projects each completed range. Head-first execution projects the assembled prompt.
+Time every head block, token range, intermediate transfer and output assembly in the same call.
+
+| Workload | Public op | Projected | Full |
+| --- | --- | --- | --- |
+| Stateless | `layer_op` | `layer_prefill` | `forward_prefill` |
+| Retain from zero | `layer_op_stateful` | `layer_prefill_stateful` | `forward_prefill_stateful` |
+| Continue | `layer_op_continued` | `layer_prefill_continued` | `forward_prefill_continued` |
+| Decode after prefill | `decode_public_populated` | `layer_decode_populated` | `forward_decode_populated` |
+| Decode from zero | Separate synthetic control | `layer_decode` | `forward_decode_empty` |
+
+For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
+same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
+A one-token call with live state uses decode. Missing carry read prevents a populated result, including decode.
+The isolated fold remains a kernel control.
+
+A synthetic decode cell supplies the ready operands for `decode_public` and the prepared launch for `decode_step`.
+On carry cells `prefill` and `prefill_stateful` take a drawn bundle. These controls have no production prefix.
+Kernel and prepared subjects report their stages. The provider records the original cell, timed and prefix plans,
+support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
+Each read term has its own product.
+
+The layer fixture (`measure/cells/layer.py`'s `Fixture`) creates its inputs on demand.
+The timing provider observes the layer's actual prefill selection during setup. It records the strategy, its
+limits, the resolved token ranges and head blocks, and the modeled `working_memory_bytes` at the measured
+boundary. For a populated prefix its independent selection is in `prefix_plan`. Decode and public op calls
+make no prefill selection for the timed tokens. Their strategy and layer working-memory estimates are null.
+During warmup and capture the same selection must recur for the recorded input. Each call selects once and
+graph replays reuse the captured calls. The separate eager allocator peak includes live fixtures. Count only the
+retained plane as recurrent state, excluding any reset snapshot.
+
+Every numerical entry identifies its required independent FP64 test. The target is a coverage requirement only.
+Before publishing latency, link a passing validation record for the same scope and dispatch. A representative
+case must explain any changed dimensions and address size-dependent risks separately. Keep unverified timings
+as diagnostics. A ratio also requires passing evidence for the other member.
 
 ## The reference
 
@@ -149,7 +173,7 @@ version and the implementation.
 THE INCREMENTAL CELL is the headline (Blake, 2026-10-18): the time to process `c` NEW tokens given `T` tokens already
 absorbed, for a model of state count `N`. FlashAttention's `c` queries attend over a KV cache of `T + c` keys,
 bottom-right causal (the entry's `context` parameter); FSLA's layer runs the `c` tokens' producer, carry
-from its `N`-leaf state and intra (none of them built). FlashAttention's cost grows with `T`; FSLA's does not once its
+from its `N`-leaf state and intra. FlashAttention's cache grows with `T`. FSLA's state size stays fixed once its
 state holds the history, so the comparison is a grid -- `T` in {0, 4K, 16K, 64K, 256K, 1M} by `c` in {1, 512, 4K, 16K},
 the model's hidden width and heads stated -- never one number. Each side's per-call overhead is in its time:
 FlashAttention's KV read and launch; FSLA's state load and store (its HBM round trip, projected from the state's bytes),
@@ -158,14 +182,13 @@ launch, partial last window and wave quantization.
 AT LAYER LEVEL, WITH BOTH SIDES' PROJECTIONS: FlashAttention's QKV projection of the `c` tokens (the entry's `hidden`:
 one cuBLAS GEMM for every head, the library's own form) against FSLA's producer (its routing, gain and values: its
 wider per-head outputs against QKV's 192), so a number is what a user pays. The joint read gives FSLA's output
-projection H_w × d_v input channels. Omit the output projections as a common cost only when the two shapes
-match. When they differ, include both projections for an end-to-end layer comparison.
+projection H_w × d_v input channels. Projected measurements stop before this map. For full comparisons include
+both methods’ actual output projections and report both input widths.
 
 `N = L` -- `T = 0`, `c = L`, the whole sequence from zero tokens -- is the grid's whole-sequence case and the
 capacity-fair point a single-length cell states (`N = L`); it averages FlashAttention over contexts from 0 to `L` and
-holds one FSLA call's overheads, so it is never quoted alone. Until FSLA's carry starts from a stored state (the
-segment boundary), FSLA's side of the grid is projected from the stored records, the producer's floor and the state's bytes, each
-number labelled projected.
+holds one FSLA call's overheads, so it is never quoted alone. A missing production path leaves its row unavailable.
+Never infer a complete call’s latency by summing component times.
 
 <a id="quoting"></a>
 ## Quoting a comparison
@@ -426,3 +449,27 @@ terminal print.
 `bazel run //:checks.results -- verdict` is the regression judgement above; `bazel run //:checks.results -- check` holds every
 sample to its label's folder and its key; `bazel run //:checks.results -- commit -m <message>` commits the records, after that
 check. Pushing is the owner's act.
+
+## Numerical evidence
+
+Run `bazel build --gpu_work` with the selected store target from a clean, committed checkout.
+A completed action can contain numerical failures. Check individual cases and the applicable error
+rule before citing a result. The record identifies the source commit and the instrument inputs.
+
+| Target | Evidence |
+| --- | --- |
+| `//csrc/fsla/src/<kernel>:oracle.store` | Per-cell results of the producer, carry, intra, readout or decode oracle |
+| `//csrc/fsla/src/carry:fold_oracle.store` | Isolated carry fold comparisons |
+| `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
+| `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
+| `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |
+| `//tests/integration:store_graph_numerics` | Captured launch order, replay and state observations |
+| `//tests/integration:store_state_stress` | Controlled and seeded chains of 64 folds of 1,024 tokens each |
+
+The forward, planning, graph and stress instruments include the timing bundle digest and environment.
+An unbuilt case cannot validate a measured path. For stress, the FP64 recurrence advances continuously
+from the dequantized routes and stored values. Each fold advances the same production state in place.
+Compare numerator and mass at every boundary. Decode from a copy of the penultimate state to inspect
+the final range and its last 64 outputs. Decode one fresh token from the independent terminal fold.
+The provisional screen uses 1% relative L2 per component and exact zero at zero reference norm.
+This isolates stored-state error. Full prefill validation also requires the production read path.

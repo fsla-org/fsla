@@ -159,7 +159,7 @@ def test_the_architecture_header_is_the_device_parts_one_row_an_architecture():
     text = registry.arch_header(registry.architectures())
     assert "if (cc == 1000)" in text and "if (b.cc == 1000)" in text and "Traits{Family::kBlackwell, caps_of(1000)}" in text
     #: a family is one a device part states: the header names no other
-    assert "enum class Family : int { kBlackwell };" in text and 'kFamilyNames[] = {"blackwell"};' in text
+    assert "enum class Family : int { kBlackwell };" in text
     assert "constexpr int kBuiltCc[] = {1000};" in text
     for gone in ("Mma", "kMmaRows", "smem_per_cta_max", "max_threads_per_sm", "reg_transpose_b16", "window"):
         assert gone not in text

@@ -19,22 +19,33 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
+filegroup(
+    name = "entmax_reference",
+    srcs = ["entmax.py", "entmax_pin.py", "entmax_pin.json"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "routing_reference",
+    srcs = ["routing.py", ":entmax_reference", "//fsla/routing:projection"],
+    visibility = ["//:__subpackages__"],
+)
+
 DATA = {
     "test_carry_hypothesis_cells": [
-        "//fsla/engine:decode_step",
-        "//fsla/engine:prefill_call",
+        "//fsla/ops:decode",
+        "//fsla/ops:prefill",
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
         "//fsla/ops:carry_plan",
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:intra",
-        "//fsla/ops:naive",
-        "//fsla/ops:prefill",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:factors",
         "//fsla/routing:masks",
@@ -43,7 +54,6 @@ DATA = {
         "//fsla/routing:side_gain",
         "//fsla:_state",
         "//fsla:init",
-        "//fsla:interface",
         "//fsla:layer",
         "//:pyproject.toml",
         "//hardware:registry",
@@ -60,11 +70,12 @@ DATA = {
         "//tests:descriptors.py",
     ],
     "test_chunked_recurrence": [
+        "//tests/oracle:metrics.py",
         "//fsla/ops:_ext",
         "//fsla/ops:constants",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -78,9 +89,9 @@ DATA = {
     "test_oracle_masks": [
         "//fsla/ops:_ext",
         "//fsla/ops:constants",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -91,8 +102,8 @@ DATA = {
         "//tests:conftest.py",
     ],
     "test_oracle_decomposition": [
-        "//fsla/engine:decode_step",
-        "//fsla/engine:prefill_call",
+        "//fsla/ops:decode",
+        "//fsla/ops:prefill",
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
         "//fsla/ops:carry_plan",
@@ -100,12 +111,11 @@ DATA = {
         "//fsla/ops:descriptor",
         "//fsla/ops:init",
         "//fsla/ops:intra",
-        "//fsla/ops:naive",
-        "//fsla/ops:prefill",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:factors",
         "//fsla/routing:masks",
@@ -114,7 +124,6 @@ DATA = {
         "//fsla/routing:side_gain",
         "//fsla:_state",
         "//fsla:init",
-        "//fsla:interface",
         "//fsla:layer",
         "//hardware:registry",
         "//measure/cells:init",
@@ -133,11 +142,11 @@ DATA = {
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -155,11 +164,11 @@ DATA = {
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -177,11 +186,11 @@ DATA = {
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -200,9 +209,9 @@ DATA = {
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -273,13 +282,17 @@ dir_device_test(
     timeout = "long",
 )
 
-#: THE FORWARD ERROR (tests/oracle/forward.py): each cell's input through three matched paths, run once -- A the fp64 producer's floating
-#: operands through the fp64 recurrence, B the actual producer's bundle dequantized through the same recurrence, C the same bundle
-#: through the op (chained: as chained calls of a window each) -- and the relations between them. B against C is the prefill's own check
-#: under its rules, judged; A against B (the producer's rounding) and A against the op (the total forward error) are measured. Until
-#: the op is built, C and chained record their refusal, and every relation that uses them reports missing coverage. Its results, one file a
-#: cell, are what `store_forward` stores: `bazel build //tests/oracle:forward.results` on a device, then `bazel run
-#: //tests/oracle:store_forward` from a committed tree.
+#: A uses floating FP64 operands, B dequantizes the producer's bundle, C uses the production op.
+#: A missing production kernel records its refusal for the affected comparisons.
+_FORWARD_INPUTS = [
+    "//:library",
+    "@warpline//:facts_files",
+    "//hardware/kernels/prefill/tests:oracle_pair",
+    "//measure/cells:layer",
+    "//tests/oracle:chunked.py",
+    "//tests/oracle:forward.py",
+]
+
 _FORWARD_REFUSAL = "not built|owed to the carry_plan"
 
 comparison(
@@ -311,14 +324,7 @@ comparison(
         arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
         arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
     ],
-    data = [
-        "//:library",
-        "@warpline//:facts_files",
-        "//hardware/kernels/prefill/tests:oracle_pair",
-        "//measure/cells:layer",
-        "//tests/oracle:chunked.py",
-        "//tests/oracle:forward.py",
-    ],
+    data = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],
 )
 
@@ -326,6 +332,7 @@ comparison(
 results_store(
     name = "store_forward",
     src = ":forward.results",
+    inputs = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],
 )
 

@@ -1,7 +1,7 @@
 """THE NUMERIC BAND, stated ONCE for every tier that grades against the oracle.
 
 The comparison basis is fixed by the arms, not by a file: the fp64 oracle
-(`fsla.ops.naive.naive_fsla`) is the reference, the kernel arm stores bf16, and
+(`fsla.oracle.naive.naive_fsla`) is the reference, the kernel arm stores bf16, and
 the derived budget is therefore the **bf16 family bound**
 
     BF16_RTOL = 1e-2      (u_bf16 = 2^-8 = 3.9e-3 per requantization)
@@ -97,11 +97,6 @@ ENTMAX_GRADIENTS = Rule(
     "entmax gradients", clauses=(Clause(atol=5.96e-5), Clause(atol=ENTMAX_GRAD_ATOL, rtol=ENTMAX_GRAD_RTOL))
 )
 STORED_LEVELS = Rule("stored bf16 levels", clauses=(Clause(atol=1.52e-1), Clause(atol=BF16_RTOL, rtol=BF16_RTOL)))
-#: THE SOLVE'S OWN bf16 STORED FORM against the reference's value rounded to bf16 (the CUDA solve writes bf16 and
-#: nothing else): one bf16 unit in the last place, `2^-7` of the value (a round to nearest moves a value by at most
-#: `2^-8` of itself, and the reference's own rounding may land on the neighbouring side of the cut), over the absolute
-#: floor the fp32 form was held to (`ENTMAX_ATOL`). Derived, not measured.
-ENTMAX_STORED_VALUES = Rule("entmax stored values", clauses=(Clause(atol=ENTMAX_ATOL, rtol=2.0 ** -7),))
 #: THE ENTMAX AND SOFTMAX BACKWARDS' GRADIENTS INTO THE LOGITS, against the reference's gradient evaluated in fp64 at
 #: the SAME stored bf16 values the backward reads (`tests/oracle/stored_vjp.py`), so both sides evaluate one nonlinear
 #: function at one point. What is left is the kernel's fp32 arithmetic and the rounding of its bf16 result (`U_BF16` of
@@ -246,7 +241,7 @@ CARRY_NUM = Rule("carry num", clauses=(), derive=_derive_carry)
 CARRY_DEN = Rule("carry den", clauses=(), derive=_derive_carry)
 CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 
-#: THE READOUT AGAINST ITS HOST MODEL (`fsla.ops.readout.model`, each fp32 operation
+#: THE READOUT AGAINST ITS HOST MODEL (`tests.oracle.readout.model`, each fp32 operation
 #: rounded once): every slot EQUAL, an allowance of zero.
 READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
 
@@ -257,7 +252,6 @@ RULES = (
     PROJECTION_LOGITS,
     ENTMAX_VALUES,
     ENTMAX_GRADIENTS,
-    ENTMAX_STORED_VALUES,
     ENTMAX_GRADIENTS_FROM_STORED,
     STORED_LEVELS,
     STORED_ROUTE,

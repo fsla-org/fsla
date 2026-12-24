@@ -9,7 +9,7 @@ import inspect
 import torch
 
 from fsla.ops.constants import READOUT_EPS
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from fsla.routing.types import Topology
 
 

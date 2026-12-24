@@ -23,7 +23,7 @@ from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
 import fsla
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from measure.cells.decode import steps, topology
 from tests.oracle.cells import stored_step
 from tests.oracle.tolerances import DECODE_STATE, DECODE_Y

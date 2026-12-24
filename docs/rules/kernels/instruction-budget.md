@@ -1,17 +1,46 @@
 ---
 id: kernels/instruction-budget
-rule: A component's instruction counts are stated before it is written and compared with the compiled kernel's instruction stream by region, against the irreducible work its kernel's implementation spec states; work is hoisted to the lowest frequency that serves it, and no warp does work another warp also does.
+rule: Trace a representative tile and assign its work before choosing warp roles. State each component's instruction budget before implementation and compare it with the compiled stream by region. Compute shared results once at the lowest frequency that serves every consumer. No warp repeats another warp's work.
 applies-to:
   - "csrc/fsla/src/**"
-enforced-by: review: the regions of a kernel's counters session (warpline's grouping of its instruction stream, docs/guides/floors.md#a-kernels-measurements) read against the stated counts and the irreducible work
+enforced-by: review: compare the worked tile, ownership and budget with the implementation spec's irreducible work, the compiled listing and the region counts from warpline (docs/guides/floors.md#a-kernels-measurements)
 guide: docs/guides/components.md
 ---
 FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
+## Work ownership before warp roles
+
+For each complete component, trace a representative execution tile from its raw inputs to its final outputs
+before choosing warp roles. Apply the same review to an existing design when revising how it distributes work.
+Keep the trace with the implementation guide or the code. Reuse the component's DAG and instruction program.
+
+1. Derive the useful arithmetic, bytes and required output order from the contract. Work through actual indices
+   for a full tile and a case that changes ownership or participation, such as a tail or skewed support.
+2. For each intermediate, name the producing lane or group, its consumers, how often it is formed, where it
+   lives and when it can be overwritten. Count repeated loads, address calculations, mask scans, expansions
+   and layout conversions. Eliminate a transformation when the producer can emit the consumer's layout directly.
+3. For independent items, compare a complete item per lane with cooperative processing. For irregular lists,
+   check whether warps can claim disjoint output ranges and find their starting positions cheaply. Include the
+   cost of seeking, imbalance, inactive lanes and the final partial batch. Show that every required output is
+   covered exactly once or combined by the prescribed reduction.
+4. Name the dependency each exchange or synchronization protects. Account for publication, visibility and
+   reuse. Compare batching and register reuse with their costs in live registers, shared storage and waits.
+   Interleave predictable work within a warp. Justify every dedicated role under the kernel roles rule.
+5. Give the minimum plausible instruction counts by class and region, including control and data movement.
+   Before timing, check the compiled SASS against the program. Distinguish static sites from executed counts.
+   During tuning compare the executed work with the budget and the elapsed time with the floor for that work.
+   A component can reach its execution floor while still doing avoidable work.
+
+Apply the component development order before combining phases. Identify any stand-in consumers in the evidence
+and limit the conclusion to the work measured.
+
 ## Good
 
-A per-window derivation is done once a CTA, published behind a barrier the kernel already pays.
+Eight lanes each load a pair of IDs once. The trace shows which channel lanes use each pair, how the warp
+broadcasts it and which lanes still participate on the tail. The budget includes the broadcasts and the
+compiled listing confirms the loads. A window-wide result is published once behind an existing barrier.
 
 ## Bad
 
-Every warp recomputes the union list to avoid a barrier; an address computed in the inner step that depends only on the window.
+Every warp rebuilds the same list to avoid a barrier. The estimate counts only useful arithmetic, omits
+the list traversal and charges one expansion even though the inner loop repeats it for every channel.

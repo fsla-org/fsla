@@ -18,8 +18,8 @@ filegroup(
     srcs = [
         "decode.py",
         ":init",
-        "//fsla/ops:state_format",
-        "//fsla/routing:core",
+        "//fsla:state_format",
+        "//fsla/routing:types",
         "//fsla/routing:factors",
         "//fsla:init",
     ],

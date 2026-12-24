@@ -16,7 +16,7 @@ in canonical order), written when the build runs. `kernel_arms` makes, for that 
   allowances and bounds its arguments state over the arms they select (docs/guides/build-graph.md#declarations).
 
 A kernel states `impls`, the families it is implemented for. A kernel with none takes no key, no rows, no unit and no kernel: its
-selection names no arm and its table no row, and its op refuses every call by name (`fsla.ops._ext.not_built`).
+selection names no arm and its table no row, and its op refuses every call by name (`fsla.ops._ext.KernelNotBuilt`).
 
 `KERNELS` is the registry of the kernels a build ships an implementation of: its tables, its gates and its census parameters are made
 for each of them, and a kernel joins by being named there once an implementation of it is built.

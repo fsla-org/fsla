@@ -1,15 +1,17 @@
 ---
 id: interface/layer
-spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, segments)` owns the projections, refuses training mode, and always returns its continuation.
+spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, execution)` owns the projections, refuses training mode, and always returns its continuation.
 applies-to:
   - "fsla/layer.py"
+  - "fsla/projections.py"
 ---
 ## What
 
 `forward(hidden_states, continuation=None) -> (y, LayerContinuation)`. `num_heads` are the WRITE heads `H_w` (the
 state's, the values', the decay's, `route_W`'s and `v_proj`'s). Each head has `G = len(routing.read)` terms. For each head
 the producer supplies G terms of a single read. The op sums their contributions before normalization, so `o_proj`
-takes `num_heads * d_v` logical inputs in write-head order. `d_v` defaults to 64 and can be any width from 1.
+takes `num_heads * d_v` logical inputs in write-head order. `d_v` defaults to 64. Construction accepts positive integers.
+The inference kernels take padded widths through 128.
 The layer stores the weights of `v_proj` and `o_proj` at `op_d_v` per head, rounded up to 8. Zero rows in the
 value projection and zero columns in the output projection let both use the op's physical width directly
 ([two contracts](two-contracts.md#unaligned-edge)).
@@ -23,10 +25,24 @@ The routing projection includes one trailing column for each enabled gain, in wr
 Each `RoutingTerm` controls its own gain. The layer has no global gain flag.
 
 `v_proj` and `o_proj` are bf16 GEMMs with cuBLAS's fp32 compute type; `v_proj`'s bf16 output is the value operand as it is,
-narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. `FSLA._step(x, state)`
+narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. Decode
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
-`layer.last_execution_backend` names the arm the last forward took (`'prefill'` or `'decode'`).
+
+### Prefill execution
+
+`execution` selects a [traversal](execution.md) from the call's immutable metadata before the first projection.
+A single token with a live state takes decode. Every other forward takes prefill.
+
+```python
+def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:
+    if context.length <= 65_536:
+        return fsla.HeadFirst()
+    choices = (fsla.HeadFirst(max_tokens=65_536), fsla.TokenFirst(max_tokens=65_536))
+    return min(choices, key=lambda choice: fsla.working_memory_bytes(context, choice))
+
+layer = fsla.FSLA(routing, hidden_size=2048, num_heads=4, execution=choose)
+```
 
 ## Why
 

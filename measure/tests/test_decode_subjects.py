@@ -1,7 +1,7 @@
 """The decode subjects' set-up (measure/subjects.py's `decode_step` on a decode cell and `layer_decode` on a layer cell, the
 timing entries fsla-bench's decode sessions time) calls the library's decode path as the library defines it: they prepare a
-sequence by the step's own `prepare` (`fsla.engine.decode_step`), whose calls into `descriptor_of` and `scratch` are bound
-here against the real functions' signatures, as are their calls into `engine.step` and into the layer (`new_state`,
+sequence by the step's own `prepare` (`fsla.ops.decode`), whose calls into `descriptor_of` and `scratch` are bound
+here against the real functions' signatures, as are their calls into `decode_ops.step` and into the layer (`new_state`,
 `_decode`), on the CPU, so a set-up that would fail on the card the moment a session sets it up fails here first. Their
 reset restores the plane the step updates in place to what the cell's state put there, and nothing else; a carried
 decode cell's state is its drawn entry."""
@@ -20,10 +20,10 @@ for path in (ROOT, ROOT / "measure"):
     sys.path.insert(0, str(path))
 
 import fsla  # noqa: E402
-import fsla.engine.decode_step as engine  # noqa: E402
+import fsla.ops.decode as decode_ops  # noqa: E402
 import fsla.ops.produce as produce  # noqa: E402
 from fsla.layer import FSLA  # noqa: E402
-from fsla.ops.state_format import bytes_equal  # noqa: E402
+from fsla.state_format import bytes_equal  # noqa: E402
 from measure import subjects  # noqa: E402
 from measure.cells import by_name  # noqa: E402
 from measure.cells import decode as decode_cells  # noqa: E402
@@ -74,8 +74,8 @@ def fixture(monkeypatch):
     values = torch.zeros(B, 1, WRITE_HEADS, D_V, dtype=torch.bfloat16)
     calls: dict[str, list] = {"scratch": [], "layer": [], "prefill": []}
     monkeypatch.setattr(produce, "produce_decode", bound(produce.produce_decode, lambda *a, **k: (routes, values)))
-    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a, stamp: "descriptor"))
-    monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
+    monkeypatch.setattr(decode_ops, "descriptor_of", bound(decode_ops.descriptor_of, lambda *a, stamp: "descriptor"))
+    monkeypatch.setattr(decode_ops, "scratch", bound(decode_ops.scratch, lambda *a: calls["scratch"].append(a)))
     states: list[State] = []
 
     def new_state(batch, device):
@@ -86,9 +86,9 @@ def fixture(monkeypatch):
         routing="routing",
         _weights=bound(FSLA._weights, lambda *a: "weights").__get__(object()),
         new_state=bound(FSLA.new_state.__get__(object()), new_state),
-        _decode=bound(FSLA._decode.__get__(object()), lambda x, state: calls["layer"].append(state) or "y"),
+        _decode=bound(FSLA._decode.__get__(object()), lambda x, state, *, output: calls["layer"].append(state) or "y"),
         _prefill=bound(FSLA._prefill.__get__(object()),
-                       lambda x, state, decay: calls["prefill"].append((x, state)) or ("y", state)),
+                       lambda x, state, *, output: calls["prefill"].append((x, state)) or ("y", state)),
     )
     fx = {"cell": SimpleNamespace(B=B, tokens=TOKENS), "layer": layer,
           "x": torch.zeros(B, TOKENS + 1, 8), "v": torch.zeros(B, TOKENS + 1, WRITE_HEADS, D_V)}
@@ -119,15 +119,15 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
 
     cell = dataclasses.replace(by_name("decode-alt-k4-64x64-q2-dv32-s7102"), state=state)
     calls: dict[str, list] = {"scratch": [], "step": []}
-    monkeypatch.setattr(engine, "descriptor_of", bound(engine.descriptor_of, lambda *a, stamp: "descriptor"))
-    monkeypatch.setattr(engine, "scratch", bound(engine.scratch, lambda *a: calls["scratch"].append(a)))
+    monkeypatch.setattr(decode_ops, "descriptor_of", bound(decode_ops.descriptor_of, lambda *a, stamp: "descriptor"))
+    monkeypatch.setattr(decode_ops, "scratch", bound(decode_ops.scratch, lambda *a: calls["scratch"].append(a)))
 
     def step(launch):
         calls["step"].append(launch)
-        launch.operands.state_plane.add_(1)
+        launch.state_plane.add_(1)
         return "y"
 
-    monkeypatch.setattr(engine, "step", bound(engine.step, step))
+    monkeypatch.setattr(decode_ops, "step", bound(decode_ops.step, step))
     launch = subjects.decode_step({"cell": cell, "device": "cpu"})
     (made,) = calls["scratch"]
     held = made[0]
@@ -140,9 +140,9 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
         assert bytes_equal(held._plane, seeded)
     first, second, third = calls["step"]
     assert first is second is third
-    assert first.operands.state_plane is held._plane
-    assert first.operands.read[0].shape[:2] == (1, 2)
-    assert first.operands.write[0].shape[:2] == (1, 1)
+    assert first.state_plane is held._plane
+    assert first.read[0].shape[:2] == (1, 2)
+    assert first.write[0].shape[:2] == (1, 1)
 
 
 def test_a_carried_decode_cells_state_is_its_entry():
@@ -228,7 +228,7 @@ def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zero
     state = Held()
     layer = SimpleNamespace(
         new_state=lambda batch, device: state,
-        _prefill=lambda x, given, decay: prefills.append((x, given)) or (x, given))
+        _prefill=lambda x, given, *, output: prefills.append((x, given)) or (x, given))
     fx = {"cell": SimpleNamespace(B=B, tokens=2), "layer": layer, "x": torch.zeros(B, 3, 8)}
     launch = subjects.layer_prefill_stateful(fx)
     assert launch.state_bytes == plane.numel() * plane.element_size()

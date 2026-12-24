@@ -1,25 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PRODUCER: one call from a stretch of tokens to the bundle -- the routes and the values, in the internal format.
-
-    routes, values, masks, density = produce_prefill(x, routing, weights)     # or produce_decode: (routes, raw v), no masks
-
-The layer declares WHAT it routes (:class:`fsla.routing.producer.Routing`) and owns the weights; these two are the one
-primitive per consumer that computes the bundle from them, and the masks beside it in the layout of that consumer
-(:mod:`fsla.routing.masks`). The heads, the hidden width and the value width are read off the arguments, never declared twice.
-It is the whole job -- the projection, every level's solve, the gains (folded into each term's first scale), the
-quantization into unit-max tile-major rows and the raw bf16 values -- because every step reads the same declaration, and
-it is one call so that one fused kernel stands behind it (docs/specs/interface/bundle.md): on CUDA with no gradient, the
-producer kernel's one launch (:func:`launch`). The torch composition is the reference --
-fp64, the host -- and, until the native backward has the kernel write the levels a gradient reads, the path a gradient
-takes. The bundles it returns are the ones the ops take; a caller with its own levels builds them with
-:meth:`RouteFactors.from_levels` (the same format utilities) and hands its bf16 values as they are.
-
-TWO TOPOLOGIES (Blake 2026-12-03, docs/specs/state/format.md#two-topologies): the producer takes the declared, LOGICAL
-topology (any level width from 1 to 256) and writes its data -- the rows, the masks -- in the ALIGNED one, each width the
-next power of two at or above 16 (:meth:`~fsla.routing.types.Topology.padded`, the one shared function), a digit past the
-logical width a zero byte and a mask bit 0. The bundle carries both (:class:`~fsla.routing.factors.RouteFactors`).
-"""
+"""Fused routing and value production for prefill and decode."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -27,55 +8,19 @@ from functools import cache
 
 import torch
 import torch.nn.functional as F
-from einops import rearrange
 
-from fsla.engine.facts.operands import requires_backward
 from fsla.ops._ext import device_index, extension
-from fsla.ops.descriptor import Descriptor, call_facts, descriptor
+from fsla.ops.descriptor import Descriptor, descriptor
+from fsla.ops.validation import BackwardNotImplemented, requires_backward
 from fsla.routing import quant
-from fsla.routing.entmax.production import production_routing_levels
+from fsla.routing.composition import compose
 from fsla.routing.factors import RouteFactors
-from fsla.routing.masks import PREFILL, Masks, aligned_words, density_of_masks, pack_tokens
+from fsla.routing.masks import PREFILL, Masks, masks_and_density
 from fsla.routing.producer import Routing
-from fsla.routing.projection import RouterLayout, router_logits
-from fsla.routing.side_gain import softplus_side_gain
+from fsla.routing.projection import ProducerWeights, RouterLayout, geometry
 from fsla.routing.types import Tied, mask_rows
 
-__all__ = [
-    "Produced",
-    "ProducerWeights",
-    "launch",
-    "level_facts",
-    "produce_decode",
-    "produce_prefill",
-    "producer_call_facts",
-    "producer_descriptor",
-    "projection_dtype",
-    "route_logits",
-]
-
-
-@dataclass(frozen=True)
-class ProducerWeights:
-    """The tensors a producer call reads, as the call reads them, a slice a WRITE head: ``route_W [H_w, columns,
-    hidden]`` in the projection's dtype (``projection_dtype``; its columns the routing's,
-    :meth:`~fsla.routing.producer.Routing.columns`), ``route_bias [H_w, routing columns]`` or ``None`` (the routing
-    columns' alone), ``gain_bias [H_w, gain columns]`` (the gain columns' one bias), and ``v_W [H_w * d_v, hidden]`` (a
-    linear's weight) in bf16. Both weights are a linear's own layout, hidden contiguous: the axis the kernel reads them
-    along."""
-
-    route_W: torch.Tensor
-    route_bias: torch.Tensor | None
-    gain_bias: torch.Tensor
-    v_W: torch.Tensor
-
-
-def projection_dtype(x: torch.Tensor) -> torch.dtype:
-    """The routing projection's arithmetic: fp64 in, fp64 out (the oracle-equivalence gate runs there); on CUDA bf16
-    operands with fp32 accumulate, the tensor-core class; fp32 on the host, which has no tensor cores to reach."""
-    if x.dtype == torch.float64:
-        return torch.float64
-    return torch.bfloat16 if x.is_cuda else torch.float32
+__all__ = ["Produced", "launch", "produce_decode", "produce_prefill", "producer_call_facts", "producer_descriptor"]
 
 
 def _tile_tokens(data: torch.Tensor) -> int:
@@ -91,13 +36,13 @@ def produce_prefill(
     token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[1 + G, D]`` of those masks
     (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
     zeros is its logical over its aligned width): the fused kernel's one launch on CUDA with no gradient
-    (:func:`launch`), the composition's otherwise. With ``whole_tiles`` the layer requests every plane through the
+    (:func:`launch`), the torch composition on CPU or for FP64. With ``whole_tiles`` the layer requests every plane through the
     last routing tile, with zero rows after the input tokens."""
     layout = _admitted(x, routing, weights)
     if _fused(x, weights):
         made = launch(x, routing, weights, whole_tiles=whole_tiles)
         return made.routes, made.values, made.masks, made.density
-    routes, v, _read, _write, support = _composition(x, routing, layout, weights)
+    routes, v, _read, _write = compose(x, routing, layout, weights)
     if whole_tiles:
         # The reference already has zero digit lines. Extend the remaining planes and pack the resulting masks.
         rest = _tile_tokens(routes.write[0].data) - x.shape[1]
@@ -108,38 +53,39 @@ def produce_prefill(
 
             routes = replace(routes, read=tuple(map(extend, routes.read)), write=tuple(map(extend, routes.write)))
             v = F.pad(v, (0, 0, 0, 0, 0, rest))
-            support = None
-    masks = _masks(layout, routes, support, B=x.shape[0], H_w=routes.write_heads)
-    return routes, v, masks, density_of_masks(routes, masks)
+    masks, density = masks_and_density(routes)
+    return routes, v, masks, density
 
 
 def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> tuple[RouteFactors, torch.Tensor]:
     """``x [B, 1, hidden]`` -> ``(RouteFactors, v)``, the operands the decode step takes: the bundle and the values RAW,
     ``v_proj``'s output as it is (bf16 ``[B, 1, H_w, d_v]``; fp64 on the fp64 reference), no scale and no mask
     (docs/specs/precision/formats.md; the step ballots its own digits); the fused
-    kernel's one launch on CUDA with no gradient (:func:`launch`), the composition's otherwise."""
+    kernel's one launch on CUDA with no gradient (:func:`launch`), the torch composition on CPU or for FP64."""
     layout = _admitted(x, routing, weights)
     if _fused(x, weights):
         made = launch(x, routing, weights, decode=True)
         return made.routes, made.values
-    routes, v, _read, _write, _support = _composition(x, routing, layout, weights)
+    routes, v, _read, _write = compose(x, routing, layout, weights)
     return routes, v
 
 
 def _admitted(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> RouterLayout:
     """The call's layout, after the shapes are checked."""
     layout = routing.layout()
-    heads, _ = _geometry(x, weights)
+    heads, _ = geometry(x, weights)
     if tuple(weights.gain_bias.shape) != (heads, routing.gain_columns):
         raise ValueError(f"gain_bias must have shape {(heads, routing.gain_columns)}, got {tuple(weights.gain_bias.shape)}")
     return layout
 
 
 def _fused(x: torch.Tensor, weights: ProducerWeights) -> bool:
-    """Whether the call is the fused kernel's: CUDA, not the fp64 reference, and no gradient to carry (a gradient takes the
-    composition until the backward kernels land, docs/specs/precision/lo-plane.md)."""
-    operands = (x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W)
-    return x.is_cuda and x.dtype != torch.float64 and not requires_backward(*(t for t in operands if t is not None))
+    """CUDA inference uses the fused producer. CPU and FP64 use the torch composition."""
+    if not x.is_cuda or x.dtype == torch.float64:
+        return False
+    if requires_backward(x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W):
+        raise BackwardNotImplemented("The fused CUDA producer has no reverse pass. Run under torch.no_grad().")
+    return True
 
 
 #: THE SOLVE'S CODES, a registry tag each -- the tag lowered to the kernel's solve, a dispatch: softmax, entmax 1.5, entmax 2;
@@ -228,7 +174,7 @@ def producer_descriptor(x: torch.Tensor, routing: Routing, weights: ProducerWeig
     saves low-order residuals and gains. The cache key includes that choice, mode and stamp level."""
     layout = routing.layout()
     topology = layout.topology
-    H_w, d_v = _geometry(x, weights)
+    H_w, d_v = geometry(x, weights)
     B, T, hidden = x.shape
     read_terms = layout.read_terms
     write = [_code(a) for a in topology.write]
@@ -256,7 +202,7 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     layout = routing.layout()
     topology = layout.topology
     B, input_tokens, _ = x.shape
-    H_w, d_v = _geometry(x, weights)
+    H_w, d_v = geometry(x, weights)
     G, D = layout.read_terms, topology.D
     aligned, device = topology.padded_widths, x.device
     codes = [_code(a) for a in topology.write] + [_code(entry) for term in layout.terms for entry in term]
@@ -280,7 +226,7 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
         if decode:
             shape = (0,)
         elif read:
-            held = any(zeros[g][level] and not tied[g][level] for g in range(G))
+            held = layout.has_read_mask_storage(level)
             shape = (G, B, H_w, words, aligned[level]) if held else (0,)
         else:
             shape = (B, H_w, words, aligned[level]) if zeros[G][level] else (0,)
@@ -295,7 +241,10 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     counts = torch.empty(counted, dtype=torch.int64, device=device)
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
     extension().produce(
-        x.to(torch.bfloat16).contiguous(), weights.route_W, weights.route_bias, weights.gain_bias,
+        # Cast a non-contiguous tensor directly into the target layout. A strided BF16 cast followed
+        # by a separate compacting copy would keep both allocations alive during the second copy.
+        x.to(dtype=torch.bfloat16, memory_format=torch.contiguous_format).contiguous(),
+        weights.route_W, weights.route_bias, weights.gain_bias,
         weights.v_W, digits, scales, masks, values, density, counts, residues, gain,
         list(topology.widths), codes, [-1 if column is None else column for column in layout.gain_offsets],
         list(made.words))
@@ -312,186 +261,3 @@ def launch(  #: reserved: ``lo`` is the training forward's variant, the oracle t
     lo_planes = (tuple(residues[1::2]), tuple(residues[0::2])) if lo else None
     return Produced(RouteFactors(topology, blocks(True), blocks(False)), values, Masks(PREFILL, read_masks, write_masks),
                     density, lo_planes, gain)
-
-
-def _geometry(x: torch.Tensor, weights: ProducerWeights) -> tuple[int, int]:
-    """``(write heads, d_v)`` as the arguments state them: the write heads are ``route_W``'s leading extent, ``hidden`` is
-    ``x``'s last (and ``route_W``'s middle), ``d_v`` is ``v_W``'s rows over the heads. A shape that does not state them is
-    refused naming the shapes."""
-    route_W, v_W = weights.route_W, weights.v_W
-    if route_W.ndim != 3:
-        raise ValueError(f"route_W must be [H, columns, hidden], got {tuple(route_W.shape)}")
-    num_heads, hidden = route_W.shape[0], route_W.shape[2]
-    if x.ndim != 3 or x.shape[-1] != hidden or hidden < 1:
-        raise ValueError(
-            f"x must be [B, T, hidden] with hidden = route_W's {hidden} (route_W {tuple(route_W.shape)}), got {tuple(x.shape)}"
-        )
-    if v_W.ndim != 2 or num_heads < 1 or v_W.shape[0] < num_heads or v_W.shape[0] % num_heads:
-        raise ValueError(f"v_W must be [H * d_v, hidden] with H = route_W's {num_heads}, so a whole d_v of at least 1 a head; "
-                         f"got v_W {tuple(v_W.shape)} against route_W {tuple(route_W.shape)}")
-    return num_heads, v_W.shape[0] // num_heads
-
-
-def _composition(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: ProducerWeights):
-    """The producer in torch: the fp64 and host reference, and the path a gradient takes. ``(routes, v, read levels, write
-    levels, support)``: the bundle, the raw values ``[B, T, H_w, d_v]``, the public levels and the solve's support words."""
-    B, T, _ = x.shape
-    H_w, d_v = _geometry(x, weights)
-    logits, gain_logits = route_logits(x, routing, weights)
-    read_bh, write_bh, support = production_routing_levels(logits, layout)
-
-    read_levels = _public(read_bh, B=B, H=H_w * layout.read_terms)
-    write_levels = _public(write_bh, B=B, H=H_w)
-    routes = RouteFactors.from_levels(routing.topology, read_levels, write_levels)
-    if gain_logits is not None:
-        gains = softplus_side_gain(gain_logits, weights.gain_bias.to(gain_logits.dtype))
-        write_column, *read_columns = layout.gain_offsets
-        if write_column is not None:
-            write, write_levels = _fold_gain(routes.write, write_levels, gains[..., write_column])
-            routes = replace(routes, write=write)
-        if any(col is not None for col in read_columns):
-            one = gains.new_ones(B, T, H_w)
-            factors = torch.stack([one if col is None else gains[..., col] for col in read_columns], dim=-1)
-            read, read_levels = _fold_gain(routes.read, read_levels, factors.flatten(2))
-            routes = replace(routes, read=read)
-
-    #: `v` FLOWS bf16 into the format (docs/specs/interface/layer.md); the fp64 reference computes it in fp64
-    v_dtype = torch.float64 if x.dtype == torch.float64 else torch.bfloat16
-    v = F.linear(x.to(v_dtype), weights.v_W.to(v_dtype))
-    return routes, rearrange(v, "b l (h d) -> b l h d", d=d_v), read_levels, write_levels, support
-
-
-def route_logits(x: torch.Tensor, routing: Routing, weights: ProducerWeights):
-    """The projection step alone: ``(logits, gain_logits)`` as the solve reads them
-    (:func:`fsla.routing.projection.router_logits`).
-
-    TOKEN-MAJOR ``[B, T, H_w, W]`` on the bf16 (CUDA) path -- the GEMM's own output order, so the head axis is free
-    (docs/specs/kernels/entmax.md); the fp64 and host paths read the flat plane. Named so a gate that
-    needs the logits the producer computes reads this step rather than reconstructing it.
-    """
-    dtype = projection_dtype(x)
-    layout = routing.layout()
-    bias = weights.route_bias
-    if bias is not None and dtype != torch.float64:
-        # The packed rows are the write levels then each untied read level. Remove each
-        # common offset in FP32 before conversion. Its derivative is immaterial to the
-        # shift-invariant solve, so preserve the original bias gradient directly.
-        widths = (*layout.widths, *(layout.widths[level] for g in range(layout.read_terms)
-                                    for level in range(layout.D) if layout.read_columns(g, level) is not None))
-        rows = bias.float().split(widths, dim=-1)
-        bias = torch.cat([row - row.detach().amax(dim=-1, keepdim=True) for row in rows], dim=-1)
-    return router_logits(
-        x, weights.route_W, layout, route_bias=bias, projection_dtype=dtype,
-        token_major=dtype is torch.bfloat16)
-
-
-def _fold_gain(blocks, levels, gain):
-    """Scale level zero after digit selection. Preserve the weighted floating source for the straight-through gradient."""
-    first = blocks[0]
-    weighted = levels[0] * gain.unsqueeze(-1)
-    source = F.pad(weighted, (0, first.width - weighted.shape[-1])) if weighted.requires_grad else None
-    scale = (first.scale * gain.detach().transpose(1, 2)).float().contiguous()
-    block = replace(first, scale=scale, source=source)
-    return (block, *blocks[1:]), (weighted, *levels[1:])
-
-
-def _public(levels: tuple[torch.Tensor, ...], *, B: int, H: int) -> tuple[torch.Tensor, ...]:
-    """Each level from the solve's ``[BH, T, width]`` to the public ``[B, T, H, width]`` (a permute of it)."""
-    return tuple(level.reshape(B, H, -1, level.shape[-1]).permute(0, 2, 1, 3) for level in levels)
-
-
-def _masks(layout: RouterLayout, routes: RouteFactors, support, *, B: int, H_w: int) -> Masks:
-    """THE PREFILL'S MASKS the producer emits, one a (head, level), token-packed: a bit where the STORED u8 digit is nonzero
-    (a mask bit says the digit is nonzero; a tiny level that rounds to digit 0 has no bit). A (head, level) the CUDA solve
-    wrote support words for takes them as the kernel wrote them (:func:`_solve_words`); the host composition packs the
-    bundle's digits. A (head, level) whose declared activation cannot make exact zeros gets no mask (``None``: dense), and a
-    tied read term takes the write side's own tensor. The words are at the ALIGNED widths, zero past the logical ones."""
-    read_levels = tuple(block.rows() for block in routes.read)
-    write_levels = tuple(block.rows() for block in routes.write)
-    rows, read_terms = mask_rows(layout.topology), layout.read_terms
-    aligned = routes.aligned_topology.widths
-
-    def made(row: int, level: int, digits: torch.Tensor) -> torch.Tensor | None:
-        if not rows[row][level]:
-            return None
-        words = None if support is None else _solve_words(layout, level, row, support, B=B, H_w=H_w)
-        return aligned_words(pack_tokens(digits != 0) if words is None else words, aligned[level])
-
-    write = tuple(made(read_terms, level, digits) for level, digits in enumerate(write_levels))
-    read = tuple(tuple(write[level] if type(layout.terms[g][level]) is Tied
-                       else made(g, level, digits[:, :, g::read_terms]) for level, digits in enumerate(read_levels))
-                 for g in range(read_terms))
-    return Masks(PREFILL, read, write)
-
-
-def _solve_words(layout: RouterLayout, index: int, row: int, support, *, B: int, H_w: int) -> torch.Tensor | None:
-    """The CUDA solve's own support words of row ``row``'s level ``index`` (read term ``row`` below ``G``, the write side
-    at ``G``) as ``[B, H_w, ceil(T / 32), width]``, or ``None`` where no solve wrote words for it. The write side's are a
-    free view of its plane, whose stream axis is ``B * H_w``; an untied read term's its heads of the read plane, whose
-    stream axis is ``B * H_w * G`` with ``G`` inner (term plane ``w * G + g``)."""
-    write_support, read_support = support
-    width, read_terms = layout.widths[index], layout.read_terms
-
-    def words(plane: torch.Tensor, heads: int, offset: int) -> torch.Tensor:
-        return plane.view(B, heads, plane.shape[1], -1)[..., offset:offset + width]
-
-    if row == read_terms:
-        offset = layout.write_support_offsets[index]
-        return None if offset < 0 else words(write_support, H_w, offset)
-    offset = layout.read_support_offsets[index]
-    if offset < 0:
-        return None
-    return words(read_support, H_w * read_terms, offset)[:, row::read_terms].contiguous()
-
-
-def level_facts(kernel: str, topology, widths: tuple[int, ...]) -> dict[str, int]:
-    """The facts a call of ``kernel`` states per level: each width of the ALIGNED topology as its log2 (a power of two from
-    16 to 256: the kernels read no other, docs/specs/state/format.md#two-topologies) and ``levels``; a level beyond the
-    call's depth is 0. The kernel's own call facts
-    name how many levels its contract holds. No fact states a side's walk or density: the prefill's densities are the
-    call's own input, and decode ballots its own digits."""
-    for level, width in enumerate(widths):
-        if width < 1 or width & (width - 1):
-            raise ValueError(
-                f"level {level + 1}'s width is {width}: a level's width is a power of two (the contract states it as "
-                f"width_bits_{level + 1}, its log2)"
-            )
-    depth = sum(name.startswith("width_bits_") for name in call_facts(kernel))
-    facts = {"levels": len(widths)}
-    for level in range(depth):
-        facts[f"width_bits_{level + 1}"] = widths[level].bit_length() - 1 if level < len(widths) else 0
-    return facts
-
-
-def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
-    """The state's level order as a call's facts (docs/specs/state/format.md): ``stored_level_k`` the declared
-    level (from 1) the state stores at position ``k`` from the outermost, 0 beyond the call's depth -- the runtime field
-    a kernel addresses the state's pages through."""
-    depth = sum(name.startswith("stored_level_") for name in call_facts(kernel))
-    return {f"stored_level_{k + 1}": order[k] + 1 if k < len(order) else 0 for k in range(depth)}
-
-
-@cache
-def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ...],
-                       batch_heads: int, device: int, stamp: int = 0) -> Descriptor:
-    return descriptor(kernel="decode", device=device, stamp=stamp, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
-                      **level_facts("decode", topology, tuple(topology.widths)), **order_facts("decode", order))
-
-
-@cache
-def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_terms: int, stateful: bool, order,
-                        device: int, stamp: int, serving: str = "") -> Descriptor:
-    return descriptor(
-        kernel="prefill",
-        device=device,
-        serving=serving,
-        d_v=d_v,
-        decay=int(decay),
-        tokens=tokens,
-        batch_terms=batch_terms,
-        stateful=int(stateful),
-        #: the stamp level of the call's kernels: none on every call but a measurement's (docs/specs/measurement/stamps.md)
-        stamp=stamp,
-        **level_facts("prefill", topology, tuple(topology.widths)),
-        **order_facts("prefill", order),
-    )

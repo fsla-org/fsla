@@ -3,7 +3,7 @@
 """THE FORWARD-ERROR PATHS (`fsla_devtools.compare.pair.run_paths`): one cell's input through matched computations, each run
 once, whose relations the `forward` comparison (tests/oracle/BUILD.bazel) judges or measures.
 
-    A         the fp64 producer's floating levels and values (`fsla.ops.produce._composition`, before the u8 rounding),
+    A         the fp64 producer's floating levels and values (`fsla.routing.composition.compose`, before the u8 rounding),
               then the fp64 recurrence in chunks (`tests/oracle/chunked.py`)
     B         the actual producer's bundle, dequantized and its bf16 values widened, then the same recurrence
     C         the same bundle through the op (`fsla.prefill`), one stateful call from the entry state the cell binds
@@ -31,8 +31,10 @@ from fsla_devtools.compare import Cell, Layout
 
 import fsla
 from fsla.ops.constants import READOUT_EPS
-from fsla.ops.produce import ProducerWeights, _admitted, _composition
+from fsla.ops.produce import _admitted
 from fsla.ops.window import window_of
+from fsla.routing.composition import compose
+from fsla.routing.projection import ProducerWeights
 from measure.cells import by_name, realize
 from measure.cells.decode import seed
 from measure.cells.layer import build as build_layer
@@ -128,7 +130,7 @@ def _layer_call(cell) -> Call:
 
 def _floating(call: Call):
     """A's operands ``(v, read, write, entry)`` in fp64: the carry cell's floating draw, or the layer's fp64 composition on its
-    own weights widened (`fsla.ops.produce._composition`, which keeps the levels `produce_prefill` drops)."""
+    own weights widened (`fsla.routing.composition.compose`, which keeps the levels `produce_prefill` drops)."""
     if call.floating is not None:
         return call.floating
     layer, x = call.fixture["layer"], call.fixture["x"][:, :call.cell.tokens]
@@ -136,7 +138,7 @@ def _floating(call: Call):
     wide = ProducerWeights(route_W=w.route_W.double(), route_bias=None if w.route_bias is None else w.route_bias.double(),
                            gain_bias=w.gain_bias.double(), v_W=w.v_W.double())
     x64 = x.double()
-    _routes, v, read, write, _support = _composition(x64, layer.routing, _admitted(x64, layer.routing, wide), wide)
+    _routes, v, read, write = compose(x64, layer.routing, _admitted(x64, layer.routing, wide), wide)
     return v, read, write, None
 
 

@@ -1,6 +1,6 @@
 """THE ORACLE'S DRAWS — the tensors every oracle gate draws.
 
-Every tier that compares a kernel launch to `fsla.ops.naive.naive_fsla` builds
+Every tier that compares a kernel launch to `fsla.oracle.naive.naive_fsla` builds
 the same three things: unit-sum simplex routing at a chosen density, a
 `Topology` over some widths, and (on the decay arm) per-level rate dials. The
 comparison itself is `fsla_devtools.compare.assert_slots_close`, per slot.

@@ -6,7 +6,7 @@ its host halves twice (`fsla.ops._ext.call_passes`): the first pass binds every 
 launches each on the rows the first bound. No stream operation of the call sits between two of its launches, and its dependent
 launches overlap as an unstamped call's do.
 
-No device: the composed prefill (`fsla.ops.prefill.prefill`) runs on CPU operands over a stand-in extension whose launch sites
+No device: the composed prefill (`fsla.ops.prefill._launch`) runs on CPU operands over a stand-in extension whose launch sites
 ask the library's own host half (`stamp_rows::launch_site`, `hold`, `play`, `done`, in `tests/stamp_passes_probe`) what
 each issues on its stream, and every torch operation the call dispatches is recorded beside them.
 
@@ -22,8 +22,8 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
 import fsla
-from fsla.engine.plan import PrefillLaunch, PrefillOperands, PrefillWorkspace
 from fsla.ops.descriptor import Descriptor
+from fsla.ops.prefill import PrefillContext
 
 PROBE = pathlib.Path(__file__).resolve().parents[5] / "tests" / "stamp_passes_probe"
 #: the composed call's launch sites, each `(kernel, CTAs, unit)`: the planning launch's and the carry's in the carry's one
@@ -107,20 +107,18 @@ def probe():
     probe.close()
 
 
-def _launch() -> PrefillLaunch:
+def _inputs():
     """A prefill launch's operands on the CPU: a layer's producer over random tokens, 64 value channels."""
     torch.manual_seed(0)
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=64)
     routes, values, masks, density = layer._produce(torch.randn(1, 64, 32))
-    operands = PrefillOperands(routes=routes, values=values, masks=masks, density=density, decay=None, state_in=None,
-                               state_out=None)
-    workspace = PrefillWorkspace(buffer=torch.zeros(1, dtype=torch.uint8))
+    operands = PrefillContext(routes, values, masks, density)
     #: the stamped extension stands in for the ops, so the call's descriptor is only carried to them: its words are none,
     #: and its stamp level, coarse, is what makes the call a stamped one
     descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 1),), words=())
-    return PrefillLaunch(descriptor=descriptor, operands=operands, workspace=workspace)
+    return operands, descriptor
 
 
 def _stamped(monkeypatch, probe) -> list:
@@ -141,12 +139,13 @@ def between_launches(stream: list) -> list:
 def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe):
     """Stand in for the unfinished carry read. Intra and readout use their unstamped arms."""
     from fsla.ops.carry import output_planes
-    from fsla.ops.prefill import prefill
+    from fsla.ops.prefill import _launch
 
-    launch = _launch()
+    ops, descriptor = _inputs()
+    workspace = torch.zeros(1, dtype=torch.uint8)
     stream = _stamped(monkeypatch, probe)
     ext = Stamped(probe, stream)
-    planes = output_planes(launch.operands.routes, launch.operands.values)
+    planes = output_planes(ops.routes, ops.values)
 
     def carry(*args, **kwargs):
         ext.carry()
@@ -154,7 +153,7 @@ def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch
 
     monkeypatch.setattr("fsla.ops.prefill.carry", carry)
     with Operations(stream):
-        prefill(launch)
+        _launch(ops, descriptor, workspace, None)
     launches = [entry for entry in stream if entry[0] == "launch"]
     copies = [entry for entry in stream if entry[0] == "copy"]
     order = ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
@@ -171,12 +170,11 @@ def test_standalone_intra_launches_once_without_rows(monkeypatch, probe):
     from fsla.ops.carry import output_planes
     from fsla.ops.intra import intra
 
-    launch = _launch()
-    ops = launch.operands
+    ops, descriptor = _inputs()
     stream = _stamped(monkeypatch, probe)
     probe.ask("reset")
     num, den = output_planes(ops.routes, ops.values)
-    intra(ops.routes, ops.values, num, den, launch.descriptor)
+    intra(ops.routes, ops.values, num, den, descriptor)
     assert stream == [("launch", "intra_kernel", -1)]
 
 
@@ -184,12 +182,11 @@ def test_standalone_readout_launches_once_without_rows(monkeypatch, probe):
     from fsla.ops.carry import output_planes
     from fsla.ops.readout import readout
 
-    launch = _launch()
-    ops = launch.operands
+    ops, descriptor = _inputs()
     stream = _stamped(monkeypatch, probe)
     probe.ask("reset")
     num, den = output_planes(ops.routes, ops.values)
-    readout(num, den, torch.empty_like(ops.values), launch.descriptor)
+    readout(num, den, torch.empty_like(ops.values), descriptor)
     assert probe.visits == ["readout_kernel"] * 2
     assert stream == [("launch", "readout_kernel", -1)]
 
@@ -197,7 +194,7 @@ def test_standalone_readout_launches_once_without_rows(monkeypatch, probe):
 def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeypatch, probe):
     from fsla.ops._ext import call_passes
 
-    descriptor = _launch().descriptor
+    _, descriptor = _inputs()
     stream = _stamped(monkeypatch, probe)
     ext = Stamped(probe, stream)
 
@@ -217,7 +214,7 @@ def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeyp
 def test_failed_pass_discards_the_recording_and_restores_live_launches(monkeypatch, probe, failure):
     from fsla.ops._ext import call_passes
 
-    descriptor = _launch().descriptor
+    _, descriptor = _inputs()
     stream = _stamped(monkeypatch, probe)
     ext = Stamped(probe, stream)
     passes = iter(("hold", "play"))

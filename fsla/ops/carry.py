@@ -38,7 +38,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
     raise KernelNotBuilt("the carry's read phase is not built, so the carry returns no `num` and `den` and every call of "
                          "it is refused. Its fold runs alone as fsla.ops.carry.fold. The op's fp64 definition is "
-                         "fsla.ops.naive.naive_fsla.")
+                         "fsla.oracle.naive.naive_fsla.")
 
 
 def fold(  #: reserved: the states and the workspace are the oracle tier's and the tests', its callers until the read phase

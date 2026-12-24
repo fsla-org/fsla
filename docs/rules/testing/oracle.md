@@ -2,8 +2,8 @@
 id: testing/oracle
 rule: The fp64 oracle is the truth and the spec of what is built; it and the kernel-vs-oracle tests are protected, written plainly, and changed only by the dual run.
 applies-to:
-  - "fsla/ops/naive.py"
-  - "fsla/routing/reference.py"
+  - "fsla/oracle/naive.py"
+  - "tests/oracle/routing.py"
   - "tests/oracle/**"
 enforced-by: review: an oracle change's dual-run record
 ---

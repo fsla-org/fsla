@@ -17,7 +17,7 @@ import torch
 
 from fsla.routing.types import Tied, Topology
 
-__all__ = ["RouterLayout", "router_logits"]
+__all__ = ["ProducerWeights", "RouterLayout", "geometry", "projection_dtype", "router_logits"]
 
 
 def _offsets(widths) -> tuple[int, ...]:
@@ -102,33 +102,9 @@ class RouterLayout:
         """The read terms whose entry on ``level`` is tied: their rows there are the write side's."""
         return tuple(g for g, entries in enumerate(self.terms) if type(entries[level]) is Tied)
 
-    @cached_property
-    def write_support_offsets(self) -> tuple[int, ...]:
-        """Each level's first column in the write solve's support words, or -1 where the write activation makes no
-        exact zeros (it writes none)."""
-        return self._support(lambda level: self.topology.can_zero("write", level))
-
-    @cached_property
-    def read_support_offsets(self) -> tuple[int, ...]:
-        """Each level's first column in the read solves' support words -- one plane over every read term, each head's
-        rows its streams -- or -1 where no read term's untied entry makes exact zeros."""
-        return self._support(lambda level: any(
-            type(entries[level]) is not Tied and entries[level].can_zero for entries in self.terms))
-
-    def _support(self, has) -> tuple[int, ...]:
-        offsets, column = [], 0
-        for level, width in enumerate(self.widths):
-            offsets.append(column if has(level) else -1)
-            column += width if has(level) else 0
-        return tuple(offsets)
-
-    @property
-    def write_support_width(self) -> int:
-        return sum(w for w, o in zip(self.widths, self.write_support_offsets) if o >= 0)
-
-    @property
-    def read_support_width(self) -> int:
-        return sum(w for w, o in zip(self.widths, self.read_support_offsets) if o >= 0)
+    def has_read_mask_storage(self, level: int) -> bool:
+        """An untied sparse term allocates masks for every read term at this level."""
+        return any(type(term[level]) is not Tied and term[level].can_zero for term in self.terms)
 
 
 def router_logits(
@@ -190,3 +166,44 @@ def router_logits(
     if token_major:
         return logits, gain
     return logits.reshape(h.shape[0] * heads, h.shape[1], routed), gain
+
+
+@dataclass(frozen=True)
+class ProducerWeights:
+    """The tensors a producer call reads, as the call reads them, a slice a WRITE head: ``route_W [H_w, columns,
+    hidden]`` in the projection's dtype (``projection_dtype``; its columns the routing's,
+    :meth:`~fsla.routing.producer.Routing.columns`), ``route_bias [H_w, routing columns]`` or ``None`` (the routing
+    columns' alone), ``gain_bias [H_w, gain columns]`` (the gain columns' one bias), and ``v_W [H_w * d_v, hidden]`` (a
+    linear's weight) in bf16. Both weights are a linear's own layout, hidden contiguous: the axis the kernel reads them
+    along."""
+
+    route_W: torch.Tensor
+    route_bias: torch.Tensor | None
+    gain_bias: torch.Tensor
+    v_W: torch.Tensor
+
+
+def projection_dtype(x: torch.Tensor) -> torch.dtype:
+    """The routing projection's arithmetic: fp64 in, fp64 out (the oracle-equivalence gate runs there); on CUDA bf16
+    operands with fp32 accumulate, the tensor-core class; fp32 on the host, which has no tensor cores to reach."""
+    if x.dtype == torch.float64:
+        return torch.float64
+    return torch.bfloat16 if x.is_cuda else torch.float32
+
+
+def geometry(x: torch.Tensor, weights: ProducerWeights) -> tuple[int, int]:
+    """``(write heads, d_v)`` as the arguments state them: the write heads are ``route_W``'s leading extent, ``hidden`` is
+    ``x``'s last (and ``route_W``'s middle), ``d_v`` is ``v_W``'s rows over the heads. A shape that does not state them is
+    refused naming the shapes."""
+    route_W, v_W = weights.route_W, weights.v_W
+    if route_W.ndim != 3:
+        raise ValueError(f"route_W must be [H, columns, hidden], got {tuple(route_W.shape)}")
+    num_heads, hidden = route_W.shape[0], route_W.shape[2]
+    if x.ndim != 3 or x.shape[-1] != hidden or hidden < 1:
+        raise ValueError(
+            f"x must be [B, T, hidden] with hidden = route_W's {hidden} (route_W {tuple(route_W.shape)}), got {tuple(x.shape)}"
+        )
+    if v_W.ndim != 2 or num_heads < 1 or v_W.shape[0] < num_heads or v_W.shape[0] % num_heads:
+        raise ValueError(f"v_W must be [H * d_v, hidden] with H = route_W's {num_heads}, so a whole d_v of at least 1 a head; "
+                         f"got v_W {tuple(v_W.shape)} against route_W {tuple(route_W.shape)}")
+    return num_heads, v_W.shape[0] // num_heads

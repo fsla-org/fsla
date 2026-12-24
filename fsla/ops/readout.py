@@ -13,7 +13,7 @@ import torch
 from fsla.ops._ext import call_passes, extension
 from fsla.ops.constants import READOUT_EPS
 
-__all__ = ["arms", "bind_readout", "model", "readout"]
+__all__ = ["arms", "bind_readout", "readout"]
 
 
 def readout(num: torch.Tensor, den: torch.Tensor, y: torch.Tensor, descriptor) -> None:
@@ -24,12 +24,6 @@ def readout(num: torch.Tensor, den: torch.Tensor, y: torch.Tensor, descriptor) -
 def bind_readout(num: torch.Tensor, den: torch.Tensor, y: torch.Tensor, descriptor):
     """Bind the unstamped launch once. Its operands are the final joint planes even in a stamped prefill."""
     return partial(extension().readout, num, den, y, READOUT_EPS, list(descriptor.words))
-
-
-def model(num: torch.Tensor, den: torch.Tensor) -> torch.Tensor:
-    """Normalize head-major rows in fp32 and round once into token-major bf16."""
-    rows = num * (den + READOUT_EPS).reciprocal().unsqueeze(-1)
-    return rows.transpose(1, 2).to(dtype=torch.bfloat16, memory_format=torch.contiguous_format)
 
 
 def arms() -> list[list[int]]:

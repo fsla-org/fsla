@@ -30,7 +30,7 @@ does not rely on a density estimate.
 
 ### Segmented calls
 
-The [layer](../../interface/segments.md#op-unaware) chooses head blocks and token cuts. Each op invocation plans
+The [layer](../../interface/execution.md#op-unaware) chooses head blocks and token cuts. Each op invocation plans
 only the supplied block and stretch. A token cut uses the same W as the launch matcher. A head block retains
 every term of each selected write head. The memory policy and workspace allocator share the worst-case layout
 calculation, including record alignment, masks and a partial last word. Count projected inputs separately.

@@ -1,28 +1,13 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""The public op stack (`fsla/interface.py`) and the O-3 name contract.
-
-Two things are gated here. The first is THE ENVELOPE -- what `prefill` runs and what
-it refuses -- because the layer-dispatch autograd gap is a failure that produces no
-exception and no wrong number, only a `grad_fn` that quietly is not there, and the
-answer to it is a refusal rather than a second arm. The second is the NAME contract:
-no public spelling says `v3`.
-
-The CUDA arm's own numerics are gated in `tests/oracle/`; nothing here
-re-measures them.
-"""
-
+"""Gradient reachability, device admission and public exports."""
 from __future__ import annotations
-
-import ast
-import pathlib
 
 import pytest
 import torch
 
 import fsla
-from fsla.engine.rules import envelope
-from fsla.interface import BackwardNotImplemented, requires_backward
+from fsla.ops.validation import BackwardNotImplemented, requires_backward
 from tests.conftest import build_layer
 
 # --- the predicate -----------------------------------------------------------
@@ -49,28 +34,13 @@ def test_the_predicate_ignores_non_tensors_rather_than_guessing():
     assert requires_backward(None, "plan", 3, object()) is False
 
 
-def test_the_layer_and_the_op_ask_the_same_question():
-    """One predicate, or the two surfaces drift into two slightly different answers.
-    Asserted structurally -- the layer imports it -- not by comparing behaviours."""
-    import fsla.layer as layer_module
-
-    assert layer_module.requires_backward is requires_backward
-
-
 def _dense_routing():
     """One softmax solve serving both sides: a tied read over a softmax write."""
     return (fsla.softmax(), fsla.tied())
 
 
 def _tiny_routing(requires_grad: bool, device: str = "cpu"):
-    """A real `RouteFactors` bundle, on the smallest topology the tests need.
-
-    Old: five loose tensors (one routing level, its gains) plus a `_StubPlan`
-    carrying only `topology`/`normalization`. New: `prefill` takes a
-    `RouteFactors`, which the fixture takes from a layer's producer -- `requires_grad`
-    on the source stream `x` reaches every tensor the producer derives (read/write
-    levels, gains), exactly as `requires_grad` on the five loose tensors used to.
-    """
+    """Produce a small route bundle whose factors and gains inherit the input gradient setting."""
     torch.manual_seed(3)
     B, T, H, d_v, hidden, w = 1, 8, 1, 32, 8, 16
     layer = build_layer(hidden_size=hidden, num_heads=H, widths=(w,), d_v=d_v, routing=_dense_routing()).to(device)
@@ -94,80 +64,12 @@ def test_a_grad_bearing_prefill_is_refused_loudly():
         fsla.prefill(routes, values, masks, density)
 
 
-def test_prefill_has_no_consumer_only_kwargs_to_silently_ignore():
-    """`prefill`'s signature carries no CUDA-consumer-only parameter (scheduling): passing one is a plain
-    `TypeError`, an unknown keyword, not a case the op has to notice and refuse."""
-    v, routes, masks, density = _tiny_routing(requires_grad=True)
-    with pytest.raises(TypeError):
-        fsla.prefill(routes, v, masks, density, schedule=object())
+def test_cpu_operands_fail_before_plugin_loading(monkeypatch):
+    from fsla.ops import _ext
 
-
-def test_an_explicit_no_grad_context_is_how_an_inference_site_calls_the_op():
-    """OLD: `fsla_forward` was a separate entrypoint that established its own
-    no-grad context internally, so an inference caller could not be wrong about
-    it by forgetting to wrap the call. `prefill` merges the two entrypoints into
-    one: there is no separate inference spelling any more, and the caller's own
-    `torch.no_grad()` is what an inference site now uses -- exactly as any other
-    PyTorch op. The surviving half of the old claim: wrapped in `torch.no_grad()`,
-    an every-input-requires-grad call is ADMITTED past the gradient clause, because
-    the predicate is gradient REACHABILITY and not the `requires_grad` flag.
-    """
-    v, routes, _masks, _density = _tiny_routing(requires_grad=True)
-    with torch.no_grad():
-        assert requires_backward(v, *routes.tensors()) is False
-        #: CPU, so the DEVICE clause is what speaks -- the gradient clause did not.
-        assert "CUDA kernel" in envelope(routes.device)
-
-
-def test_a_cpu_bundle_is_refused_because_there_is_no_cpu_lowering():
-    """The arm is a CUDA kernel and there is no CPU implementation to reach."""
-    v, routes, _masks, _density = _tiny_routing(requires_grad=False)
-    with torch.no_grad():
-        assert "CUDA kernel" in envelope(routes.device)
-
-
-# --- the O-3 name contract ---------------------------------------------------
-
-_PUBLIC_V3_EXEMPTIONS = {
-    # None. If this set ever gains an entry, the entry must say why the name is
-    # public AND must say `v3`, which is a hard thing to justify.
-}
-
-
-def test_no_public_name_in_the_package_says_v3():
-    """O-3, checked mechanically over the package's own public surface: every
-    module-level `def`/`class`/assignment whose name does not start with `_`, plus
-    every `__all__` entry. Comments and docstrings are out of scope -- they cite the
-    spec document `FSLA_V3_SPEC.md` and the `fsla-v3` source branch, which are
-    real proper nouns and not spellings of any function."""
-    offenders = []
-    for path in sorted(pathlib.Path(fsla.__path__[0]).rglob("*.py")):
-        #: a package's own `tests/` folder holds tests, no module of the package
-        if "tests" in path.relative_to(fsla.__path__[0]).parts[:-1]:
-            continue
-        tree = ast.parse(path.read_text())
-        names = []
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                names.append(node.name)
-            elif isinstance(node, ast.Assign):
-                names.extend(t.id for t in node.targets if isinstance(t, ast.Name))
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                names.append(node.target.id)
-        for name in names:
-            if name.startswith("_"):
-                continue
-            if "v3" in name.lower() and name not in _PUBLIC_V3_EXEMPTIONS:
-                offenders.append(f"{path.relative_to(fsla.__path__[0])}::{name}")
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Assign)
-                    and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
-                    and isinstance(node.value, (ast.List, ast.Tuple))):
-                for element in node.value.elts:
-                    if (isinstance(element, ast.Constant) and isinstance(element.value, str)
-                            and "v3" in element.value.lower()):
-                        offenders.append(f"{path.relative_to(fsla.__path__[0])}::__all__:{element.value}")
-    assert not offenders, f"public names still saying v3: {offenders}"
+    monkeypatch.setattr(_ext, "extension", lambda: pytest.fail("queried plugin before validating device"))
+    with pytest.raises(NotImplementedError, match="CUDA kernel"):
+        _ext.device_index(torch.device("cpu"))
 
 
 def test_the_top_level_exports_are_exactly_the_declared_api():

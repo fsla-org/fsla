@@ -2,7 +2,7 @@
 id: semantics/one-semantics
 spec: One reference defines the output on every GPU; a port changes instructions, never the math.
 applies-to:
-  - "fsla/ops/naive.py"
+  - "fsla/oracle/naive.py"
   - "csrc/fsla/src/common/atoms/**"
   - "tests/oracle/**"
 ---

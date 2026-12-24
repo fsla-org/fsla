@@ -13,7 +13,7 @@
 #include "plan/kernel_arms.h"
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
-#include "plan/segments.h"
+#include "plan/step_memory.h"
 
 namespace {
 
@@ -91,65 +91,24 @@ std::vector<std::int64_t> parse_numbers(const std::string& text) {
   return out;
 }
 
-//: THE SEGMENT PLANS of calls (`length,max_tokens,max_heads,batch,heads,window`, `;` between them; a maximum 0 is no limit): a line of JSON each, `steps` 0 where the call has no plan
-void print_segments(const std::string& text) {
-  std::size_t at = 0;
-  while (at <= text.size()) {
-    std::size_t end = text.find(';', at);
-    if (end == std::string::npos) end = text.size();
-    const std::vector<std::int64_t> v = parse_numbers(text.substr(at, end - at));
-    if (v.size() != 6 || v[0] < 1 || v[1] < fsla::plan::kNoMaximum || v[2] < fsla::plan::kNoMaximum
-        || v[3] < 1 || v[4] < 1 || v[5] < 1) {
-      refuse(
-          "--segments takes length,max_tokens,max_heads,batch,heads,window (a maximum 0: no limit)");
-    }
-    const auto plan =
-        fsla::plan::segment_plan(v[0], v[1], v[2], v[3], v[4], static_cast<int>(v[5]));
-    std::printf("{\"steps\":%lld,\"tokens\":%lld,\"sequences\":%lld,\"heads\":%lld}\n",
-                static_cast<long long>(plan.steps), static_cast<long long>(plan.tokens),
-                static_cast<long long>(plan.sequences), static_cast<long long>(plan.heads));
-    at = end + 1;
-  }
-}
-
-//: THE SHAPE of `--step` and `--cut`: the carry shape and its value width, the same arguments each
-fsla::plan::StepShape step_shape(const std::vector<std::int64_t>& v, std::size_t widths_at) {
-  const std::vector<std::int64_t> widths(v.begin() + widths_at, v.end()),
-      masks(v.begin() + 6, v.begin() + 8);
-  const auto carry = fsla::plan::carry_shape(widths, masks, v[3], v[4]);
-  if (!carry.levels) refuse("invalid carry shape");
-  return {carry, v[4], v[5]};
-}
-
 void print_step(const std::string& text) {
   const auto v = parse_numbers(text);
-  if (v.size() < 9 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[1] > INT32_MAX || v[2] < 1
-      || v[5] < 1 || v[5] > 128 || v[5] % 8)
-    refuse(
-        "--step takes tokens,window,limit,batch_terms,writers,channels,read_mask,write_mask,widths...");
-  const auto step = step_shape(v, 8);
-  const auto size = step.bytes(v[4], v[0]);
+  if (v.size() < 8 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[4] < 1 || v[4] > 128
+      || v[4] % 8)
+    refuse("--step takes tokens,sms,batch_terms,writers,channels,read_mask,write_mask,widths...");
+  const std::vector<std::int64_t> widths(v.begin() + 7, v.end()),
+      masks(v.begin() + 5, v.begin() + 7);
+  const auto carry = fsla::plan::carry_shape(widths, masks, v[2], v[3]);
+  if (!carry.levels) refuse("invalid carry shape");
+  const fsla::plan::StepShape step{carry, v[4]};
+  const auto size = step.bytes(v[3], v[0]);
   if (!size.workspace) refuse("step exceeds int64 bytes");
-  std::printf("{\"workspace\":%lld,\"inputs\":%lld}\n", static_cast<long long>(size.workspace),
-              static_cast<long long>(size.inputs));
-}
-
-//: THE HEADS-FIRST POLICY under a byte limit: the cut, its fill bound and the carry's CTAs a write head
-void print_cut(const std::string& text) {
-  const auto v = parse_numbers(text);
-  if (v.size() < 11 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[1] > INT32_MAX || v[2] < 1
-      || v[5] < 1 || v[5] > 128 || v[5] % 8 || v[8] < 1 || v[4] % v[8] || v[9] < 1)
-    refuse(
-        "--cut takes length,window,limit,batch_terms,writers,channels,read_mask,write_mask,batch,sms,"
-        "widths...");
-  const auto step = step_shape(v, 10);
-  const std::vector<std::int64_t> widths(v.begin() + 10, v.end());
-  const fsla::plan::HeadCut cut{v[8], fsla::plan::width_bits(widths), v[9]};
-  const auto policy = step.policy(v[2], static_cast<int>(v[1]), v[0], cut);
-  std::printf("{\"served\":%d,\"tokens\":%lld,\"heads\":%lld,\"fill\":%lld,\"ctas\":%lld}\n",
-              policy.served ? 1 : 0, static_cast<long long>(policy.tokens),
-              static_cast<long long>(policy.heads), static_cast<long long>(step.fill_heads(cut)),
-              static_cast<long long>(step.ctas_per_head(cut.total_bits)));
+  const auto bits = fsla::plan::width_bits(widths);
+  std::printf(
+      "{\"workspace\":%lld,\"inputs\":%lld,\"fill\":%lld,\"ctas\":%lld,\"intra_tokens\":%d}\n",
+      static_cast<long long>(size.workspace), static_cast<long long>(size.inputs),
+      static_cast<long long>(step.fill_heads(bits, v[1])),
+      static_cast<long long>(step.ctas_per_head(bits)), step.kIntraTokens);
 }
 
 }  // namespace
@@ -157,14 +116,6 @@ void print_cut(const std::string& text) {
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--step") {
     print_step(argv[2]);
-    return 0;
-  }
-  if (argc == 3 && std::string(argv[1]) == "--cut") {
-    print_cut(argv[2]);
-    return 0;
-  }
-  if (argc == 3 && std::string(argv[1]) == "--segments") {
-    print_segments(argv[2]);
     return 0;
   }
   std::string kernel, device_text, call_text, model, serving;
@@ -188,7 +139,7 @@ int main(int argc, char** argv) {
     refuse(
         "usage: plan_tool --kernel decode|prefill|produce --device name=v,... --call name=v,... "
         "[--model text] [--serving kernel] (the kernel's descriptor of the call, and the producer's arm) | "
-        "plan_tool --segments length,max_tokens,max_heads,batch,heads,window;... (the segment plan of a call, no device)");
+        "plan_tool --step tokens,sms,batch_terms,writers,channels,read_mask,write_mask,widths...");
   }
 
   std::vector<std::string> keep;

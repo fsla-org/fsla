@@ -3,7 +3,7 @@ id: state/format
 spec: A state's format -- depth, widths, level order, page rectangle, stored value width -- is fixed when it is constructed, and every call is checked against it.
 applies-to:
   - "fsla/_state.py"
-  - "fsla/interface.py"
+  - "fsla/ops/prefill.py"
   - "csrc/fsla/src/common/state_page.cuh"
 ---
 ## What
@@ -32,7 +32,7 @@ addressed over the aligned widths; a digit past a logical width is never routed,
 an unrouted leaf has no mass. READS AT THE LOGICAL WIDTHS are the user's and the references': `RouteFactors.rows` and
 `.dequantized`, `Masks.live`, the oracle, `FSLAState.shape` and `materialize()` (the stored-but-unused digits dropped, as
 the channels past `d_v` are), and a decay's dials; the density byte counts the logical digits over the aligned width ([density](../interface/density.md#logical-width)).
-Every kernel read, its descriptor and the planner's step bytes (`SegmentContext.widths`) are at the aligned widths.
+Every kernel read, its descriptor and the planner's step bytes (`ExecutionContext.widths`) are at the aligned widths.
 Decode's walk is a mixed radix over the touched digits' counts, never the widths, and a digit past the logical width is a
 zero byte its ballot never touches. `d_v` is untouched by this: true at every interface, padded only inside the CTA.
 
@@ -45,7 +45,7 @@ ignored -- which is all a read moves. An ATOM (one page) is its 16 records and t
 u8, in the leaf's order), touched only by writes: `48 DV + 128` bytes, a whole number of 64-byte blocks (1,664 at `DV`
 32, 3,200 at 64, 6,272 at 128). One page-accessor component, `csrc/fsla/src/common/state_page.cuh`'s `Geometry` (and
 its `Layout<DV>`), alone knows the layout: every kernel addresses a page through it, and each host mirror (the codec,
-`fsla.ops.state_format.PageLayout`) is held to it by `csrc/fsla/src/common/tests/test_state_page_layout.py`.
+`fsla.state_format.PageLayout`) is held to it by `csrc/fsla/src/common/tests/test_state_page_layout.py`.
 
 A layer or op whose routing or shape differs refuses the state, naming the field; a re-layout is an explicit state
 operation, never a call's side effect. Prefill and decode share one admission law, the format: the same depth, widths,

@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE READOUT'S PAIR (`fsla_devtools.compare.pair`): the kernel (`fsla.ops.readout.readout`) on a central carry cell's
-bundle, over planes of the call's shape, against `fsla.ops.readout.model` -- each fp32 operation rounded once, ``y`` rounded
+bundle, over planes of the call's shape, against `tests.oracle.readout.model` -- each operation rounded once, ``y`` rounded
 once to bf16 -- so every slot is EQUAL (`READOUT_MODEL`, an
 allowance of zero). The planes hold cold reads (a zero ``den``) and the call's last token reads nothing (zero joint
 numerator and mass): its ``y`` is the slot ``unread``, held to zero. The host model against the readout's
@@ -23,6 +23,7 @@ from fsla.ops import readout as readout_ops
 from measure.cells import carry_cells, realize
 from measure.subjects import bundle_of
 from tests.descriptors import call_descriptor
+from tests.oracle.readout import model
 from tests.oracle.tolerances import READOUT_MODEL
 
 
@@ -71,7 +72,7 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
 
 def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     """The host model's ``y`` on the same joint planes, and the unread token's zero."""
-    want = readout_ops.model(call.num.cpu(), call.den.cpu())
+    want = model(call.num.cpu(), call.den.cpu())
     return {"y": want, "unread": torch.zeros_like(want[:, -1])}, {}
 
 

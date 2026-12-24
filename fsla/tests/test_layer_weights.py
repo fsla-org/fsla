@@ -99,7 +99,7 @@ def test_the_output_projection_keeps_bf16_range_inside_fp16_autocast():
     layer.o_proj.weight.fill_(1)
     x = torch.full((1, 1, 32), 4096.0, dtype=torch.bfloat16)
     with torch.autocast("cpu", dtype=torch.float16):
-        y = layer._project(x, torch.float32)
+        y = layer.o_proj.project(x, torch.float32)
     assert y.dtype == torch.float32 and torch.equal(y, torch.full_like(y, 131072.0))
 
 

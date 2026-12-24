@@ -1,8 +1,8 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""A STATE'S VIEW OVER A RANGE OF BATCH-HEADS, on the host (docs/specs/interface/segments.md).
+"""A STATE'S VIEW OVER A RANGE OF BATCH-HEADS, on the host (docs/specs/interface/execution.md).
 
-The layer runs a call's head blocks on views of the caller's state (docs/specs/interface/segments.md): a block is whole
+The layer runs a call's head blocks on views of the caller's state (docs/specs/interface/execution.md): a block is whole
 sequences or a range of one sequence's write heads, so its rows of the batch-major plane are one contiguous run, and a view
 shares them. Pinned here with no kernel: the constructed shape and its zeroed plane, a view's rows, shape and format, that it
 shares the plane, and its refusals.
@@ -14,8 +14,8 @@ import torch
 
 import fsla
 from fsla._state import format_of
-from fsla.ops.state_format import encode_pages
 from fsla.routing.types import Topology, entmax, softmax
+from fsla.state_format import encode_pages
 
 WIDTHS, DV, B, H = (16, 32), 64, 3, 4
 N = WIDTHS[0] * WIDTHS[1]

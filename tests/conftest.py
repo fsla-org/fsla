@@ -59,14 +59,16 @@ device_torch_lib = torch.cuda
 
 def reference_produce(layer, x):
     """THE REFERENCE PRODUCER: ``(routes, values, masks)`` of a layer's prefill producer by the torch composition
-    (`fsla.ops.produce._composition`, the fp64, host and gradient path), never the CUDA produce kernel: the values raw,
+    (`fsla.routing.composition.compose`, the fp64, host and gradient path), never the CUDA produce kernel: the values raw,
     the masks one a (head, level), token-packed. A test that makes operands for a kernel it tests takes them from here; a
     test of the producer calls `layer._produce`."""
-    from fsla.ops.produce import _composition, _masks
+    from fsla.routing.composition import compose
 
     layout = layer.routing.layout()
-    routes, v, _read, _write, support = _composition(x, layer.routing, layout, layer._weights(x))
-    masks = _masks(layout, routes, support, B=x.shape[0], H_w=routes.write_heads)
+    routes, v, _read, _write = compose(x, layer.routing, layout, layer._weights(x))
+    from fsla.routing.masks import masks_and_density
+
+    masks, _ = masks_and_density(routes)
     return routes, v, masks
 
 
@@ -369,7 +371,8 @@ def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, topology):
     from types import SimpleNamespace
 
     from fsla import Routing, RoutingTerm
-    from fsla.ops.produce import ProducerWeights, produce_prefill, projection_dtype
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.projection import ProducerWeights, projection_dtype
 
     H, _, hidden_size = route_W.shape
     d_v = v.shape[-1]

@@ -1,27 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 
-"""Access to the compiled CUDA extension. **This module imports; it does not build.**
-
-That sentence is the whole point of the extraction. In the fork this file called
-``torch.utils.cpp_extension.load(...)`` at first use, which meant the binary a user
-ran was compiled by *their* toolchain, from source, at import time — the exact
-thing the closed-world codegen policy exists to forbid. The census's register and spill
-counts describe a binary that was *measured*; a JIT build
-produces a different binary every time the environment moves, and no manifest can
-speak for it.
-
-So the extension is built ahead of time by the build graph (``bazel run //:library``,
-which runs the binary gates on what it links; the wheels package that library) and is
-merely *imported* here. No build-environment knob lives in this file: a build's
-parameters are the graph's settings, where a build's environment belongs.
-
-There is deliberately **no pure-torch fallback**. ``fsla.ops.naive`` is an fp64
-oracle, not a fast path: silently routing to it when the wheel is missing would
-turn an installation problem into a ~100x slowdown that no test would catch.
-The import failure is loud and names the remedy instead.
-"""
-
+"""Lazy loading of the matching CUDA plugin and coordinated trace passes."""
 from __future__ import annotations
 
 import importlib
@@ -51,26 +31,16 @@ def _load():
         return None, f"`{PLUGIN}`'s extension did not load ({e})"
 
 
-class _Extension:
-    """fsla's operators (``torch.ops.fsla``) under the names the package calls them by."""
-
-    def __init__(self, ops) -> None:
-        self._ops = ops
-
-    def __getattr__(self, name: str):
-        return getattr(self._ops, name)
-
-
 @lru_cache(maxsize=1)
 def _loaded():
-    """The extension wrapped and None, or None and why not: loaded at the first call that needs it, never at ``import fsla``,
-    so the package's pure-Python parts import and run with no binary beside them."""
+    """Resolve the CUDA plugin on first use. Host-only callers need no installed plugin."""
+    # Load libtorch and libc10 before the dynamic linker resolves the plugin's dependencies.
+    import torch
+
     module, why = _load()
     if module is None:
         return None, why
-    import torch
-
-    return _Extension(torch.ops.fsla), None
+    return torch.ops.fsla, None
 
 
 _MISSING = """\
@@ -84,12 +54,11 @@ It carries the kernels for every built architecture. A checkout builds
 the same package in place (`bazel run //:library`, docs/guides/building.md), and refuses an architecture that
 is not built (docs/guides/bringup.md).
 
-There is no CPU or pure-torch fallback by design: `fsla.ops.naive.naive_fsla` is a float64 reference for checking the
+There is no CPU or pure-torch fallback by design: `fsla.oracle.naive.naive_fsla` is a float64 reference for checking the
 kernel, not a substitute for it.\
 """
 
 
-@lru_cache(maxsize=1)
 def extension():
     """Return the compiled extension module, or raise with an actionable message."""
     ops, why = _loaded()
@@ -108,21 +77,16 @@ def is_available() -> bool:
 
 
 def device_index(device) -> int:
-    """A CUDA device's index for an entry's device argument: an index as given, else the device's, the current one for
-    ``None`` or an unindexed ``cuda``. A device that is not CUDA is refused by the envelope's own clause
-    (:func:`fsla.engine.rules.envelope.envelope`): THE ONE PLACE a non-CUDA call is refused, since every descriptor is made
-    through it."""
+    """Resolve the CUDA device or reject an unsupported operand before loading the plugin."""
     import torch
 
     if isinstance(device, int):
         return device
     if device is not None:
-        from fsla.engine.rules.envelope import envelope
-
-        reason = envelope(torch.device(device))
-        if reason is not None:
-            raise NotImplementedError(reason)
-    index = None if device is None else torch.device(device).index
+        device = torch.device(device)
+        if device.type != "cuda":
+            raise NotImplementedError(f"the operands are on {device}; the arm is a CUDA kernel")
+    index = None if device is None else device.index
     return torch.cuda.current_device() if index is None else index
 
 
@@ -153,18 +117,7 @@ def call_passes(descriptor, launch):
 
 class KernelNotBuilt(NotImplementedError):
     """An op this line has no kernel for, or a call a kernel does not serve yet (:func:`owed_descriptor`): its fp64 definition
-    stands (`fsla.ops.naive`), its launch raises this."""
-
-
-def not_built(*kernels: str):
-    """Raise :class:`KernelNotBuilt` naming each of ``kernels``."""
-    names = " and ".join(kernels)
-    raise KernelNotBuilt(
-        f"the {names} {'kernel is' if len(kernels) == 1 else 'kernels are'} not built: this build has no implementation "
-        f"of {'it' if len(kernels) == 1 else 'them'} for its architectures' family. The Hopper implementations are on the "
-        "branch `hopper` (those removed before it, in the tag `archive/kernels-2026-12-04`). "
-        "The op's fp64 definition is fsla.ops.naive.naive_fsla."
-    )
+    stands (`fsla.oracle.naive`), its launch raises this."""
 
 
 def owed_descriptor(*kernels: str):
@@ -176,8 +129,8 @@ def owed_descriptor(*kernels: str):
         f"the call lies inside a descriptor owed to the {names} {'kernel' if len(kernels) == 1 else 'kernels'}: "
         f"the contract holds it and {'that kernel does' if len(kernels) == 1 else 'those kernels do'} not serve it yet, "
         "so a call that launches it is refused before any launch. "
-        "The op's fp64 definition is fsla.ops.naive.naive_fsla."
+        "The op's fp64 definition is fsla.oracle.naive.naive_fsla."
     )
 
 
-__all__ = ["KernelNotBuilt", "call_passes", "device_index", "extension", "is_available", "not_built", "owed_descriptor"]
+__all__ = ["KernelNotBuilt", "call_passes", "device_index", "extension", "is_available", "owed_descriptor"]

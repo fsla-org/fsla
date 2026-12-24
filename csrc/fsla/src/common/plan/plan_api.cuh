@@ -28,13 +28,5 @@ std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths
                                      std::vector<int64_t> masked, int64_t batch_terms,
                                      int64_t writers, int64_t channels, int64_t tokens);
 
-std::vector<int64_t> fsla_step_policy(int64_t device, std::vector<int64_t> widths,
-                                      std::vector<int64_t> masked, int64_t batch_terms,
-                                      int64_t writers, int64_t channels, int64_t batch,
-                                      int64_t length, int64_t limit);
-
-std::vector<int64_t> fsla_segment_plan(int64_t length, int64_t max_tokens, int64_t max_heads,
-                                       int64_t batch, int64_t heads, int64_t window);
-
 }  // namespace plan
 }  // namespace fsla

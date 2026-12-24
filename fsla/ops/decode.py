@@ -1,37 +1,21 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-
-"""The T=1 decode family's BODIES: the arms, the scratch, the launch.
-
-The decode step (:mod:`fsla.engine.decode_step`) calls these in order; the function lives there. What is here is one
-function per thing that is done.
-
-THE STEP IS ONE LAUNCH. Every per-token operand is folded inside the step kernel from the producer's own views, its
-digits balloted into the step's own masks (the step takes none), so there is no operand plane between them
-(docs/specs/kernels/decode.md).
-
-FORWARD ONLY. The decode kernels have no backward; the guard below is defence in depth behind the layer's own envelope
-check (docs/specs/kernels/decode.md).
-
-THE STATE IS THE DENSE PLANE: every atom of the leaf space is a page of it, in the state's own level order, addressed
-by its atom index (docs/specs/state/format.md).
-
-The Blackwell implementation is docs/specs/kernels/decode/blackwell.md. :func:`arms` names the arms this binary carries.
-"""
-
+"""Single-token validation, capture-safe scratch and prepared decode launches."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
+from weakref import WeakKeyDictionary
 
 import torch
 
-from fsla.engine.plan import DecodeLaunch
-from fsla.ops._ext import call_passes, extension
+from fsla._state import FSLAState, stored_width
+from fsla.ops._ext import call_passes, device_index, extension
 from fsla.ops.constants import READOUT_EPS
-
-__all__ = ["MAX_VALUE_WIDTH", "DecodeScratch", "arms", "fold_levels", "guard_no_grad", "step"]
-
+from fsla.ops.descriptor import Descriptor, _decode_descriptor
+from fsla.ops.prefill import VALUE_PIECE
+from fsla.ops.trace import span
+from fsla.ops.validation import refuse_backward
 
 #: The widest stored value row served by the decode arms.
 MAX_VALUE_WIDTH = 128
@@ -68,49 +52,140 @@ class DecodeScratch:
                              arrivals=torch.zeros(write_heads, dtype=torch.int32, device=device))
 
 
-def _fold(t: torch.Tensor) -> torch.Tensor:
-    """``[B, 1, H, W] -> [B*H, W]`` with ``bh = b * H + h``: the consumer's own order (``h = bh % H`` in the kernel)."""
-    B, T, H, W = t.shape
-    if T != 1:
-        raise ValueError(f"the decode op consumes exactly one token, got T={T}")
-    return t.permute(0, 2, 1, 3).reshape(B * H, W).contiguous()
+# Scratch follows state ownership. Cold graph allocations remain private to capture.
+_SCRATCH: WeakKeyDictionary = WeakKeyDictionary()
 
 
-def fold_levels(levels) -> list[torch.Tensor]:
-    """The per-level RAW coefficient values, in torch: ``[BH, width_l]`` fp32, each stored u8 digit as its integer, the
-    values the step kernel's fold sums and scales. AN ENUMERATED REFERENCE -- ITS ONLY CALLERS ARE GATES: the shipped path
-    folds inside the step kernel (docs/specs/kernels/decode.md)."""
-    return [_fold(rows).float() for rows in levels]
+def descriptor_of(routes, values, state, *, stamp=0):
+    """THE STEP'S DESCRIPTOR, from what the step is handed: the declaration, the value width, the term count, the state's level
+    order, ``B H_w`` and the device. Memoized by the call
+    (:func:`fsla.ops.descriptor._decode_descriptor`): after a call's first, a host dictionary lookup, no
+    device memory read and no allocation, which keeps the step capturable."""
+    device = device_index(routes.device)
+    return _decode_descriptor(routes.aligned_topology, values.shape[-1], routes.read_terms, state.format.order,
+                              routes.batch * routes.write_heads, device, stamp)
 
 
-def guard_no_grad(operands) -> None:
-    if not torch.is_grad_enabled():
-        return
-    if any(t is not None and torch.is_tensor(t) and t.requires_grad for t in operands):
-        from fsla.interface import BackwardNotImplemented
+def scratch(state, descriptor, write_heads: int, channels: int, device):
+    """Reuse eager scratch. Zeroing captured on a cold miss executes only on replay, so it stays private."""
+    held = _SCRATCH.get(state)
+    if held is not None and descriptor in held:
+        return held[descriptor]
+    with span("scratch"):
+        made = DecodeScratch.build(write_heads, channels, device)
+    if torch.device(device).type == "cuda":
+        with torch.cuda.device(device):
+            if torch.cuda.is_current_stream_capturing():
+                return made
+    _SCRATCH.setdefault(state, {})[descriptor] = made
+    return made
 
-        raise BackwardNotImplemented(
-            "fsla decode is forward-only: the single-token arm has no reverse pass. Reaching it from a grad-requiring "
-            "context would return a tensor with no grad_fn and silently sever the graph (the x.grad-is-None failure "
-            "class). Use eval mode / torch.no_grad.")
+
+def backing(state, routes, values):
+    """The state's own plane, which the kernel updates in place, after the state checks the step against its format."""
+    with span("backing"):
+        return state._entry(routes, d_v=values.shape[-1])
 
 
-def step(  #: reserved: ``ctas`` is a gate's forced CTA count (None: the launch's own grid), ``eps`` the readout's constant
-    launch: DecodeLaunch, *, ctas: int | None = None, eps: float = READOUT_EPS, dependent: bool = False
+def prepare(routes, values, state, *, stamp=0):
+    """Bind reusable scratch and the state plane to the selected descriptor."""
+    descriptor = descriptor_of(routes, values, state, stamp=stamp)
+    held = scratch(state, descriptor, routes.batch * routes.write_heads, stored_width(values.shape[-1]), routes.device)
+    return descriptor, held, backing(state, routes, values)
+
+
+@dataclass(frozen=True, slots=True)
+class DecodeLaunch:
+    """One prepared token, reusable by the kernel timing boundary."""
+
+    descriptor: Descriptor
+    scratch: DecodeScratch
+    state_plane: torch.Tensor
+    read: tuple[torch.Tensor, ...]
+    write: tuple[torch.Tensor, ...]
+    read_scale: tuple[torch.Tensor, ...]
+    write_scale: tuple[torch.Tensor, ...]
+    v: torch.Tensor
+
+
+def build_launch(descriptor, routes, values, plane, held):
+    """Bind stored rows and scales directly, copying strided values only when required."""
+    with span("build_launch"):
+        return DecodeLaunch(
+            descriptor=descriptor, scratch=held, state_plane=plane,
+            read=tuple(block.data for block in routes.read), write=tuple(block.data for block in routes.write),
+            read_scale=routes.scales("read"), write_scale=routes.scales("write"), v=values.contiguous())
+
+
+def step(
+    launch: DecodeLaunch,
+    *,
+    ctas: int | None = None,  #: reserved: geometry checks force distinct grid sizes for identical operands
+    dependent: bool = False,
 ) -> torch.Tensor:
-    """THE STEP, in ONE launch, in place on ``launch.operands.state_plane``: ``y`` bf16 ``[B, 1, H_w, d_v]`` over the write
+    """THE STEP, in ONE launch, in place on ``launch.state_plane``: ``y`` bf16 ``[B, 1, H_w, d_v]`` over the write
     heads (docs/specs/kernels/decode.md)."""
-    operands, scratch = launch.operands, launch.workspace.scratch
+    scratch = launch.scratch
     # The caller orders consecutive steps. A continuation can be dropped as soon
     # as this step is enqueued, even if its buffers were allocated on another stream.
-    if operands.state_plane.is_cuda:
-        stream = torch.cuda.current_stream(operands.state_plane.device)
-        operands.state_plane.record_stream(stream)
+    if launch.state_plane.is_cuda:
+        stream = torch.cuda.current_stream(launch.state_plane.device)
+        launch.state_plane.record_stream(stream)
         scratch.joint.record_stream(stream)
         scratch.arrivals.record_stream(stream)
-    y = torch.empty_like(operands.v)
-    run = partial(extension().decode, y, operands.state_plane, scratch.joint, scratch.arrivals, list(operands.read),
-                  list(operands.write), list(operands.read_scale), list(operands.write_scale), operands.v, eps, ctas or 0,
+    y = torch.empty_like(launch.v)
+    run = partial(extension().decode, y, launch.state_plane, scratch.joint, scratch.arrivals, list(launch.read),
+                  list(launch.write), list(launch.read_scale), list(launch.write_scale), launch.v, READOUT_EPS, ctas or 0,
                   list(launch.descriptor.words), dependent)
-    call_passes(launch.descriptor, run)
+    with span("step"):
+        call_passes(launch.descriptor, run)
     return y
+
+
+def validate_context(routes, values, state, decay) -> None:
+    """Validate the token and gradient contract before selecting a kernel."""
+    if decay is not None:
+        raise NotImplementedError(
+            f"decode_step refuses a decay (got {type(decay).__name__}): no FSLA v1 call runs a decaying recurrence -- "
+            "decay is in the interface and outside the first paper's scope (docs/specs/interface/decay.md). Pass decay=None.")
+    if routes.tokens != 1:
+        raise ValueError(f"the decode step consumes exactly one token, got T={routes.tokens}")
+    if not isinstance(values, torch.Tensor) or values.dtype != torch.bfloat16:
+        raise TypeError("the decode step's values are v_proj's output RAW: a bf16 torch.Tensor [B, 1, H_w, d_v] "
+                        f"(docs/specs/precision/formats.md), got {getattr(values, 'dtype', type(values).__name__)}")
+    expected = (routes.batch, 1, routes.write_heads)
+    if values.dim() != 4 or tuple(values.shape[:3]) != expected:
+        raise ValueError(f"the decode step's values are [B, 1, H_w, d_v] with [B, 1, H_w]={expected} (a write head's) to "
+                         f"match the routing bundle, got {tuple(values.shape)}")
+    d_v = values.shape[-1]
+    if not VALUE_PIECE <= d_v <= MAX_VALUE_WIDTH or d_v % VALUE_PIECE:
+        hint = (" Pad each head's values with zero channels and use the same width for the state."
+                if 0 < d_v < MAX_VALUE_WIDTH else "")
+        raise ValueError(
+            f"decode_step takes a value width d_v that is a multiple of {VALUE_PIECE} up to {MAX_VALUE_WIDTH}, "
+            f"got d_v={d_v}.{hint}")
+    if values.device != routes.device:
+        raise ValueError(f"the values are on {values.device} but the routing bundle is on {routes.device}")
+    if not isinstance(state, FSLAState):
+        raise TypeError(f"the decode step's state is a fsla.FSLAState (fsla.dense_state(...), or a layer's new_state), got "
+                        f"{type(state).__name__}")
+    if state.shape[:2] != (routes.batch, routes.write_heads):
+        raise ValueError(f"decode_step needs state [B, H_w]={(routes.batch, routes.write_heads)} to match the routing "
+                         f"bundle, got {state.shape[:2]}")
+    refuse_backward(routes, values, operation="decode")
+
+
+def decode_step(routes, values, state, *, decay=None):
+    """Advance the state in place and return the token output and the same state.
+
+    Values are raw bf16 ``[B, 1, H_w, d_v]`` with ``d_v`` a multiple of 8 through 128. The state must
+    match the routing, batch, write heads and value width. A decay is refused by name.
+    """
+    return run_step(routes, values, state, decay=decay, dependent=False)
+
+
+def run_step(routes, values, state, *, decay, dependent):
+    """Only the layer chains this launch to its token producer on the same stream."""
+    validate_context(routes, values, state, decay)
+    descriptor, held, plane = prepare(routes, values, state)
+    return step(build_launch(descriptor, routes, values, plane, held), dependent=dependent), state

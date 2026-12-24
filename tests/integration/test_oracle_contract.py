@@ -30,7 +30,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from fsla.routing.types import (
     LeafMassDecay,
     Topology,
@@ -187,5 +187,3 @@ def test_both_outputs_are_fp64_whatever_the_inputs_were(dtype):
 def test_the_dtype_policy_is_stated_where_a_caller_reads_it():
     """A contract nobody can find is a convention. It is in the docstring."""
     assert "float64" in naive_fsla.__doc__
-
-
