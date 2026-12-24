@@ -27,6 +27,7 @@ from fsla_devtools.compare import assert_slots_close
 import fsla
 from fsla.execution.context import context_of
 from fsla.execution.geometry import _shape
+from fsla.ops.produce import produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.quant import ScaledBlock, tile_major
@@ -53,7 +54,8 @@ def _bundles(tokens: int, heads: int = 2):
     layer = _layer(heads=heads).cuda().eval()
     with torch.no_grad():
         #: the shipped producer (the fused kernel): the torch composition's solve is not a kernel every line builds
-        routes, _values, masks, _density = layer._produce(torch.randn(1, tokens, 64, device="cuda"))
+        x = torch.randn(1, tokens, 64, device="cuda")
+        routes, _values, masks, _density = produce_prefill(x, layer.routing, layer._weights(x))
         values = torch.randn(1, tokens, heads, 64, device="cuda").bfloat16()
     return routes, values, masks
 

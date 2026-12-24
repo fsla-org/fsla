@@ -100,7 +100,7 @@ class Support:
 
 def _layer_support(layer, x, shape, decode: bool) -> Support:
     """Regenerate one block and segment at a time from the timed input and weights outside capture."""
-    from fsla.ops.produce import produce_decode
+    from fsla.ops.produce import produce_decode, produce_prefill
 
     support = Support()
     weights = layer._weights(x)
@@ -111,7 +111,8 @@ def _layer_support(layer, x, shape, decode: bool) -> Support:
         for block in shape.blocks(x.shape[0], layer.num_heads):
             selected = block_weights(weights, block, layer.op_d_v)
             for start, end in shape.bounds(x.shape[1]):
-                routes = layer._produce(x[slice(*block.batch), start:end], selected, whole_tiles=True)[0]
+                part = x[slice(*block.batch), start:end]
+                routes = produce_prefill(part, layer.routing, selected, whole_tiles=True)[0]
                 support.add(routes, end - start, block.heads[0])
                 del routes
     return support

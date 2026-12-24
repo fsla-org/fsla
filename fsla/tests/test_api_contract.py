@@ -26,6 +26,7 @@ import pytest
 import torch
 
 import fsla
+from fsla.ops.produce import produce_prefill
 from fsla.routing import quant
 from fsla.routing.factors import RouteFactors
 from fsla.routing.quant import ScaledBlock
@@ -47,7 +48,8 @@ def _x(layer, *, B=2, T=6, dtype=torch.float64):
 
 def _factors(layer, **kwargs) -> RouteFactors:
     """The routes of a stretch of tokens, from the layer's producer."""
-    return layer._produce(_x(layer, **kwargs))[0]
+    x = _x(layer, **kwargs)
+    return produce_prefill(x, layer.routing, layer._weights(x))[0]
 
 
 def _validate(routes, v) -> None:
@@ -166,7 +168,8 @@ def test_a_grouped_layer_produces_its_read_terms_each_by_its_own_tuple():
     producer's bundle is the grouped one the prefill admits."""
     layer = _routes(read=((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.softmax()))).double()
     assert layer.read_terms == 2 and layer.o_proj.in_features == 2 * 32
-    routes, values, masks, density = layer._produce(_x(layer))
+    x = _x(layer)
+    routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     assert (routes.term_planes, routes.write_heads, routes.read_terms) == (4, 2, 2)
     read, write = routes.dequantized()
     #: term plane w * 2 + 1 shares its first solve with write head w. Their gains can differ.

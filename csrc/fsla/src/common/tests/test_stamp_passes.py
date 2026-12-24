@@ -24,6 +24,7 @@ from torch.utils._python_dispatch import TorchDispatchMode
 import fsla
 from fsla.ops.descriptor import Descriptor
 from fsla.ops.prefill import PrefillContext
+from fsla.ops.produce import produce_prefill
 
 PROBE = pathlib.Path(__file__).resolve().parents[5] / "tests" / "stamp_passes_probe"
 #: the composed call's launch sites, each `(kernel, CTAs, unit)`: the planning launch's and the carry's in the carry's one
@@ -113,7 +114,8 @@ def _inputs():
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=64)
-    routes, values, masks, density = layer._produce(torch.randn(1, 64, 32))
+    x = torch.randn(1, 64, 32)
+    routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     operands = PrefillContext(routes, values, masks, density)
     #: the stamped extension stands in for the ops, so the call's descriptor is only carried to them: its words are none,
     #: and its stamp level, coarse, is what makes the call a stamped one

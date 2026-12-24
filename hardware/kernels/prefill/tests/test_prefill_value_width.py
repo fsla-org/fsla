@@ -21,6 +21,7 @@ import torch
 
 import fsla
 from fsla._state import stored_width
+from fsla.ops.produce import produce_prefill
 
 B, T, H = 1, 64, 2
 #: the op's value widths: 8-channel pieces on and off the 32-channel group, from one piece to the widest
@@ -37,7 +38,8 @@ def _bundle(d_v: int):
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v)
-    routes, _values, masks, density = layer._produce(torch.randn(B, T, 32))
+    x = torch.randn(B, T, 32)
+    routes, _values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     values = torch.randn(B, T, routes.write_heads, d_v).bfloat16()
     return routes, values, masks, density
 
@@ -133,7 +135,7 @@ def test_the_layers_producer_writes_the_values_at_the_next_piece_with_zero_chann
     layer = _layer(d_v)
     x = torch.randn(B, T, 32)
     with torch.no_grad():
-        _routes, values, _masks, _density = layer._produce(x)
+        _routes, values, _masks, _density = produce_prefill(x, layer.routing, layer._weights(x))
         plain = torch.nn.functional.linear(x.bfloat16(), layer.state_dict()["v_proj.weight"]).reshape(B, T, H, d_v)
     assert layer.op_d_v == op_value_width(d_v) == -(-d_v // 8) * 8
     assert tuple(values.shape) == (B, T, H, layer.op_d_v)

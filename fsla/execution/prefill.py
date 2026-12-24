@@ -13,6 +13,7 @@ from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import HeadBlock, _shape, _StepShape
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst
 from fsla.ops.prefill import prefill
+from fsla.ops.produce import produce_prefill
 from fsla.routing.projection import ProducerWeights
 
 _observer: ContextVar[list[tuple[ExecutionContext, ExecutionStrategy, _StepShape]] | None] = ContextVar(
@@ -130,6 +131,6 @@ def _block_step(layer, x, weights, block, start, end, state):
 
 
 def step(layer, x: torch.Tensor, weights: ProducerWeights, state):
-    routes, values, masks, density = layer._produce(x, weights, whole_tiles=True)
+    routes, values, masks, density = produce_prefill(x, layer.routing, weights, whole_tiles=True)
     out, _ = prefill(routes, values, masks, density, state=state)
     return out if out.shape[1] == x.shape[1] else out[:, :x.shape[1]]

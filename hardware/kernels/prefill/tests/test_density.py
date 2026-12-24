@@ -14,6 +14,7 @@ import pytest
 import torch
 
 import fsla
+from fsla.ops.produce import produce_prefill
 from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks, density_of_masks, mask_digits, masks_and_density, pack_tokens
 from fsla.routing.types import OpaqueActivation, Topology, entmax, softmax, tied
@@ -328,7 +329,8 @@ def test_the_prefill_producer_makes_a_mask_for_a_side_that_can_make_zeros_and_no
     softmax and write entmax has its write mask only; the density byte of an absent entry is 255."""
     mixed = [(entmax(1.5), softmax()), (entmax(1.5), tied())]
     layer = build_layer(hidden_size=32, num_heads=2, d_v=32, widths=(16, 16), routing=mixed)
-    routes, _values, masks, density = layer._produce(torch.randn(2, 40, 32, dtype=torch.float64))
+    x = torch.randn(2, 40, 32, dtype=torch.float64)
+    routes, _values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     masks.check(routes)
     assert masks.read[0][0] is None and masks.write[0] is not None and masks.read[0][1] is masks.write[1] is not None
     assert int(density[0, 0]) == 255
@@ -343,7 +345,8 @@ def test_each_read_term_has_its_own_mask_a_tied_one_the_write_sides():
     routing = Routing(topology=(16, 16), write=RoutingTerm((softmax(), entmax(1.5))),
                       read=(RoutingTerm((entmax(1.5), softmax())), RoutingTerm((softmax(), tied()))))
     layer = FSLA(routing, hidden_size=32, num_heads=2, d_v=32).double()
-    routes, _values, masks, density = layer._produce(torch.randn(2, 40, 32, dtype=torch.float64))
+    x = torch.randn(2, 40, 32, dtype=torch.float64)
+    routes, _values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     masks.check(routes)
     assert _absent(masks) == ((False, True), (True, False), (True, False))
     assert masks.read[1][1] is masks.write[1]

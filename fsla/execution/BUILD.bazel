@@ -52,6 +52,7 @@ filegroup(
     srcs = [
         "prefill.py",
         "//fsla/ops:prefill",
+        "//fsla/ops:produce",
         "//fsla/routing:projection",
         "//fsla:_state",
         ":context",

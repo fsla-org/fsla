@@ -17,7 +17,7 @@ from fsla.execution.selectors import default_execution
 from fsla.execution.strategies import ExecutionStrategy
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
-from fsla.ops.produce import produce_decode, produce_prefill
+from fsla.ops.produce import produce_decode
 from fsla.ops.validation import BackwardNotImplemented
 from fsla.projections import Projection
 from fsla.routing.decay import validate_decay_source
@@ -101,7 +101,6 @@ class FSLA(nn.Module):
             self.register_parameter("route_bias", None)
         gain_bias = 0.0 if routing.gain_bias_init is None else init_side_gain_bias(routing.gain_bias_init)
         self.gain_bias = nn.Parameter(torch.full((num_heads, routing.gain_columns), gain_bias, dtype=torch.float32))
-        self.value_dim = num_heads * d_v
         self.v_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=True)
         self.o_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=False)
 
@@ -139,10 +138,6 @@ class FSLA(nn.Module):
         """The routing topology, the declaration's."""
         return self.routing.topology
 
-    @property
-    def head_v_dim(self) -> int:
-        return self.d_v
-
     def new_state(self, batch: int, device) -> DenseState:
         """A zeroed state for ``batch`` sequences of this layer (:func:`fsla.dense_state` over its routing, write heads
         and value width): only a convenience over the constructor."""
@@ -178,12 +173,6 @@ class FSLA(nn.Module):
         context = context_of(self, x, stateful=state is not None, output=output)
         return execute(self, context, x, state), state
 
-    def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
-        """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads
-        ``weights`` hold (every head's, the layer's own, where left out), the masks in the prefill's layout and their density.
-        The forward's one producer path: each step calls it with its head block's weights."""
-        return produce_prefill(x, self.routing, self._weights(x) if weights is None else weights, whole_tiles=whole_tiles)
-
     def _weights(self, x: torch.Tensor) -> ProducerWeights:
         """The producer reads the parameters directly. The fp64 reference widens them when requested."""
         route, value = self.route_W, self.v_proj.weight
@@ -192,9 +181,9 @@ class FSLA(nn.Module):
         return ProducerWeights(route_W=route, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=value)
 
     def get_stats(self):
-        cols = self.head_v_dim + 1  # the mass column is unconditional
+        cols = self.d_v + 1  # the mass column is unconditional
         return {
-            "d_v": self.head_v_dim,
+            "d_v": self.d_v,
             "n_heads": self.num_heads,
             "num_chunks": self.topology.N,
             "state_floats": self.num_heads * self.topology.N * cols,

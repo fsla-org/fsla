@@ -14,7 +14,7 @@ import dataclasses
 import pytest
 import torch
 
-from fsla.ops.produce import launch_decode, launch_prefill
+from fsla.ops.produce import launch_decode, launch_prefill, produce_prefill
 from tests.oracle.producer_inputs import biased_layer
 
 pytestmark = [pytest.mark.cuda,
@@ -246,7 +246,7 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
         x = torch.randn(2, tokens, 72, device="cuda", dtype=torch.bfloat16)
         weights = layer._weights(x)
         direct = launch_prefill(x, routing, weights)
-        routes, values, masks, density = layer._produce(x, weights, whole_tiles=True)
+        routes, values, masks, density = produce_prefill(x, layer.routing, weights, whole_tiles=True)
         training = launch_prefill(x, routing, weights, lo=True, whole_tiles=True)
     assert direct.routes.tokens == tokens and routes.tokens == physical
     assert values.shape == (2, physical, 2, 16)

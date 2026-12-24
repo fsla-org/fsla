@@ -323,6 +323,7 @@ def _forward(layer, x, state) -> Callable:
 def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool) -> Launch:
     """A whole prompt or continuation. Only the public op takes one precomputed bundle."""
     import fsla
+    from fsla.ops.produce import produce_prefill
 
     spec, layer = fx["cell"], fx["layer"]
     prefix = spec.context if continued else 0
@@ -334,7 +335,7 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool) -> Launch:
         if prefix:
             layer._prefill(fx["x"][:, :prefix].contiguous(), state, output="projected")
         if scope == "op":
-            bundle = layer._produce(x)
+            bundle = produce_prefill(x, layer.routing, layer._weights(x))
 
     if scope == "op":
         def run():
@@ -357,12 +358,14 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool) -> Launch:
 def produce(fx) -> Launch:
     """Time prefill production on the layer's tokens. This includes the projection, every level's
     solve and format, the masks, the raw values, the density -- the bundle the op takes, no gradient."""
+    from fsla.ops.produce import produce_prefill
+
     spec, layer = fx["cell"], fx["layer"]
     x = _compact(fx["x"], 0, spec.tokens)
 
     def run():
         with torch.no_grad():
-            return layer._produce(x)
+            return produce_prefill(x, layer.routing, layer._weights(x))
 
     return Launch(call=run, inputs=(x,))
 

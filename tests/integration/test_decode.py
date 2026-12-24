@@ -8,7 +8,7 @@ import torch
 import fsla
 from fsla.ops.carry import fold
 from fsla.ops.prefill import PrefillContext, descriptor_of
-from fsla.ops.produce import produce_decode
+from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.state_format import bytes_equal
 from tests.integration.stream_discipline import (
     allocator_pressure,
@@ -29,7 +29,7 @@ def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
     prefix = torch.randn(1, 256, 256, device="cuda", dtype=torch.bfloat16)
     state = layer.new_state(1, prefix.device)
-    routes, values, masks, density = layer._produce(prefix)
+    routes, values, masks, density = produce_prefill(prefix, layer.routing, layer._weights(prefix))
     call = descriptor_of(PrefillContext(routes, values, masks, density, state=state), serving="carry")
     fold(routes, values, masks, density, call, state_out=state._plane)
     assert torch.count_nonzero(state._plane)

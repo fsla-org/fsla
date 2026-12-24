@@ -23,6 +23,7 @@ import fsla  # noqa: E402
 from fsla.execution.context import context_of  # noqa: E402
 from fsla.execution.geometry import HeadBlock, _plan, _shape, _StepShape  # noqa: E402
 from fsla.execution.prefill import block_weights  # noqa: E402
+from fsla.ops.produce import produce_prefill  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 W = 1024
@@ -434,17 +435,17 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     choice = order(max_heads=most, max_tokens=65)
     layer.execution = lambda c: contexts.append(c) or choice
     state = layer.new_state(3, "cpu") if retained else None
-    original, project = layer._produce, layer.o_proj.project
+    project = layer.o_proj.project
 
-    def step(part, weights, *, whole_tiles):
+    def step(part, routing, weights, *, whole_tiles):
         calls.append((part.storage_offset(), weights.route_W.storage_offset()))
-        return original(part, weights, whole_tiles=whole_tiles)
+        return produce_prefill(part, routing, weights, whole_tiles=whole_tiles)
 
     def output(part, dtype):
         projections.append(tuple(part.shape))
         return project(part, dtype)
 
-    monkeypatch.setattr(layer, "_produce", step)
+    monkeypatch.setattr("fsla.execution.prefill.produce_prefill", step)
     monkeypatch.setattr(layer.o_proj, "project", output)
     with torch.no_grad(), _observe_execution() as records:
         result, after = layer(x, continuation=fsla.LayerContinuation(state))
@@ -508,7 +509,7 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     x = torch.randn(1, 65, 32)
     state = layer.new_state(1, "cpu")
     state._plane.fill_(7)
-    monkeypatch.setattr(layer, "_produce", lambda *args, **kwargs: pytest.fail("producer ran"))
+    monkeypatch.setattr("fsla.execution.prefill.produce_prefill", lambda *args, **kwargs: pytest.fail("producer ran"))
     for choice, error in [(None, TypeError), (object(), TypeError),
                           (fsla.TokenFirst(63), fsla.InfeasibleStrategy)]:
         layer.execution = lambda context, choice=choice: choice
@@ -616,7 +617,7 @@ def test_selector_failure_preserves_state(monkeypatch):
         raise ValueError("request refused")
 
     layer.execution = reject
-    monkeypatch.setattr(layer, "_produce", lambda *args, **kwargs: pytest.fail("producer ran"))
+    monkeypatch.setattr("fsla.execution.prefill.produce_prefill", lambda *args, **kwargs: pytest.fail("producer ran"))
     with pytest.raises(ValueError, match="request refused"):
         layer(torch.randn(1, 5, 32), continuation=fsla.LayerContinuation(state))
     assert (state._plane == 11).all()

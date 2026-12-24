@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import alternating_routing, build_layer  # noqa: E402
 
 import fsla  # noqa: E402
+from fsla.ops.produce import produce_prefill  # noqa: E402
 
 pytestmark = [
     pytest.mark.cuda,
@@ -39,7 +40,7 @@ def _producer(seed=0, widths=_WIDTHS):
     #: under no_grad: a gradient to carry takes the composition (produce.py `_fused`)
     def produce(x):
         with torch.no_grad():
-            return layer._produce(x)[0]
+            return produce_prefill(x, layer.routing, layer._weights(x))[0]
 
     return produce
 

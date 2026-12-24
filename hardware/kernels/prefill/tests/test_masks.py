@@ -73,7 +73,7 @@ def test_the_prefill_producer_returns_its_masks_in_the_prefill_layout():
 def test_the_producer_covers_each_nonzero_digit_in_sparse_and_tied_levels():
     torch.manual_seed(137)
     layer, x = _layer_and_x(70, routing=[(entmax(1.5), tied()), (entmax(2.0), entmax(1.5))])
-    routes, _, masks, _ = layer._produce(x)
+    routes, _, masks, _ = produce_prefill(x, layer.routing, layer._weights(x))
     for row in range(routes.read_terms + 1):
         for level in range(routes.topology.D):
             live = masks.live(routes, row, level)
@@ -103,7 +103,7 @@ def test_the_producers_read_their_geometry_off_the_arguments_and_refuse_by_name(
 
 def test_masks_are_validated_for_shape_and_dtype_and_never_for_values():
     layer, x = _layer_and_x(40, routing=(entmax(1.5), tied()))
-    routes, _values, masks, _density = layer._produce(x)
+    routes, _values, masks, _density = produce_prefill(x, layer.routing, layer._weights(x))
     everything_dead = Masks(PREFILL, tuple(tuple(torch.zeros_like(m) for m in head) for head in masks.read), masks.write)
     everything_dead.check(routes)
     short = Masks(PREFILL, ((masks.read[0][0][:, :, :1], *masks.read[0][1:]),), masks.write)

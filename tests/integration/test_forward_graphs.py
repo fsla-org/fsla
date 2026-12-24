@@ -15,7 +15,7 @@ from fsla_devtools.timing.stopwatch import Replay
 
 import fsla
 from fsla.ops.carry import bind_fold, output_planes, scale_products
-from fsla.ops.produce import produce_decode
+from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.composition import compose
@@ -215,7 +215,7 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
 def test_fold_graph(prepared, timed, evidence):
     layer, tokens = _fixture(64, False, "cuda")
     x = tokens[0].repeat(1, 64, 1)
-    routes, values, masks, density = layer._produce(x)
+    routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     state = layer.new_state(1, x.device)
     descriptor = call_descriptor(routes, values, state, serving="carry")
     plan = call_descriptor(routes, values, state, serving="carry_plan") if prepared else None
@@ -303,7 +303,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
     entry = None if state is None else state._plane.clone()
     initial = None if state is None else state.materialize().double()
     eager = None if state is None else state.clone()
-    operands = layer._produce(x) if scope == "op" else None
+    operands = produce_prefill(x, layer.routing, layer._weights(x)) if scope == "op" else None
 
     def call(target):
         if scope == "op":

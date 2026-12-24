@@ -31,7 +31,7 @@ from fsla_devtools.compare import Cell, Layout
 
 import fsla
 from fsla.ops.constants import READOUT_EPS
-from fsla.ops.produce import _admitted
+from fsla.ops.produce import _admitted, produce_prefill
 from fsla.ops.window import window_of
 from fsla.routing.composition import compose
 from fsla.routing.projection import ProducerWeights
@@ -120,12 +120,13 @@ def _carry_call(cell) -> Call:
 def _layer_call(cell) -> Call:
     fixture = build_layer(cell)
     layer, x = fixture["layer"], fixture["x"][:, :cell.tokens]
-    routes, values, masks, density = layer._produce(x)
+    weights = layer._weights(x)
+    routes, values, masks, density = produce_prefill(x, layer.routing, weights)
     entry = _bound_state(cell, routes, values, None)
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
                 entry_plane=None if entry is None else entry._plane.clone(), floating=None, fixture=fixture,
-                slices=lambda part: layer._produce(x[:, part]))
+                slices=lambda part: produce_prefill(x[:, part], layer.routing, weights))
 
 
 def _floating(call: Call):

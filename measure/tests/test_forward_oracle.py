@@ -17,7 +17,7 @@ import torch
 from fsla_devtools.compare import Cell, assert_slots_close
 
 from fsla.ops import decode as decode_ops
-from fsla.ops.produce import _admitted
+from fsla.ops.produce import _admitted, produce_prefill
 from fsla.routing.composition import compose
 from fsla.routing.projection import ProducerWeights
 from measure import forward_facts as facts
@@ -106,7 +106,7 @@ def test_logical_output_map_and_stored_operands_are_independent_references(terms
     assert torch.all(state[..., -1] > 0)
     assert y[..., 45:].count_nonzero() == 0
     assert torch.all(y[:, 1:, :, :45] > y[:, :-1, :, :45])
-    op_y, op_state, _ = _reference(layer, layer._produce(x), "op")
+    op_y, op_state, _ = _reference(layer, produce_prefill(x, layer.routing, layer._weights(x)), "op")
     torch.testing.assert_close(op_y, y, rtol=BF16_RTOL, atol=0)
     torch.testing.assert_close(op_state, state, rtol=BF16_RTOL, atol=0)
 
@@ -291,8 +291,10 @@ def test_metadata_deduplicates_storage_and_merges_segment_histograms():
         "inputs": x.nbytes, "scratch": 0, "snapshot": x.nbytes}
     fx = _fixture("stateless")
     support = facts.Support()
+    layer = fx["layer"]
+    weights = layer._weights(fx["x"])
     for begin, end in ((0, 3), (3, 4)):
-        routes = fx["layer"]._produce(fx["x"][:, begin:end], whole_tiles=True)[0]
+        routes = produce_prefill(fx["x"][:, begin:end], layer.routing, weights, whole_tiles=True)[0]
         support.add(routes, end - begin, 0)
     rows = support.report(2)
     assert len(rows) == 2 * 5 * 3
