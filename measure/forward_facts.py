@@ -11,6 +11,7 @@ import dataclasses
 from collections import Counter, defaultdict
 
 import torch
+from fsla_devtools.timing.memory import inventory
 
 from fsla._state import stored_width
 from fsla.execution.geometry import HeadBlock
@@ -65,35 +66,6 @@ def scope(subject) -> str:
     if subject.level == "layer":
         return "full" if subject.name.startswith("forward_") else "projected"
     return subject.level
-
-
-def _tensors(value):
-    if isinstance(value, torch.Tensor):
-        yield value
-    elif isinstance(value, (tuple, list)):
-        for v in value:
-            yield from _tensors(v)
-    elif value is not None:
-        if hasattr(value, "tensors"):
-            yield from value.tensors()
-        else:
-            for field in dataclasses.fields(value):
-                yield from _tensors(getattr(value, field.name))
-
-
-def storage(**categories) -> dict:
-    """Physical bytes. Attribute shared backing to the first category that holds it, including compact-looking views."""
-    seen = set()
-    sizes = {}
-    for key, values in categories.items():
-        sizes[key] = 0
-        for value in _tensors(values):
-            backing = value.untyped_storage()
-            identity = (backing.device, backing.data_ptr())
-            if identity not in seen:
-                seen.add(identity)
-                sizes[key] += backing.nbytes()
-    return sizes
 
 
 def _stats(counts: Counter) -> dict:
@@ -255,9 +227,11 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         del result
 
     holds_layer = projected or name in ("produce", "produce_decode")
-    memory = storage(state=launch.plane, snapshot=launch.snapshot, scratch=launch.scratch,
-                     inputs=launch.inputs, parameters=tuple(layer.parameters()) if holds_layer else ())
-    memory["outside_allocator"] = launch.outside_allocator() if launch.outside_allocator else 0
+    # Store byte counts alone. Holding the setup tensors would change what the worker measures.
+    layout = inventory(state=launch.plane, inputs=launch.inputs,
+                       parameters=tuple(layer.parameters()) if holds_layer else (),
+                       outputs=launch.outputs, workspace=launch.scratch, benchmark_only=launch.snapshot)
+    memory = layout["physical_bytes"]
     padded = Topology.opaque(spec.routing.topology, spec.group).padded_widths
     #: Useful state bytes at logical widths, with one s24 mantissa per value, a float mass and the
     #: exponent bytes actually used by each leaf. All extra channels, leaves and unused tail bytes are padding.
@@ -275,9 +249,9 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         "op_d_v": width, "stored_d_v": stored_width(width), "padded_widths": list(padded),
         "backend": backend if boundary in ("op", "full", "projected") else name,
         "output_projection": full, "input_projection": holds_layer, "prefix_source": source,
-        "retained": retained, "state_bytes": memory["state"], "fixture_bytes": memory,
+        "retained": retained, "state_bytes": memory["state"], "inventory": layout,
         "logical_state_bytes": logical, "state_padding_bytes": memory["state"] - logical,
-        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **plan,
+        "prefix_plan": prefix, **plan,
         "support": None if support is None else support.report(spec.routing.D),
         "stages": _sequence(name, boundary, decode), "oracle": oracle_requirement(subject, spec),
     }

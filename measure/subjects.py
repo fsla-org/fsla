@@ -51,6 +51,7 @@ class Launch:
     #: Setup-only references for the provider's fixture accounting and validation. Only call/reset survive setup.
     inputs: tuple = ()
     scratch: tuple = ()
+    outputs: tuple = ()
     plane: torch.Tensor | None = None
     snapshot: torch.Tensor | None = None
 
@@ -247,7 +248,7 @@ def carry_plan(fx) -> Launch:
     workspace, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
     run()
     #: bind_plan may compact mask views. Report the bound density and packed masks actually retained by its partial.
-    return Launch(call=run, inputs=run.args[1:3], scratch=(workspace,))
+    return Launch(call=run, inputs=run.args[1:3], outputs=(workspace,))
 
 
 def intra(fx) -> Launch:
@@ -275,7 +276,7 @@ def intra(fx) -> Launch:
     launch()
     reset()
     rows = tuple(block.data for block in (*routes.read, *routes.write))
-    return Launch(call=launch, reset=reset, inputs=(rows, products, values), scratch=(num, den))
+    return Launch(call=launch, reset=reset, inputs=(rows, products, values), outputs=(num, den))
 
 
 def readout(fx) -> Launch:
@@ -295,7 +296,7 @@ def readout(fx) -> Launch:
     y = torch.empty_like(values, memory_format=torch.contiguous_format)
     launch = bind_readout(num, den, y, call)
     launch()
-    return Launch(call=launch, inputs=(num, den), scratch=(y,))
+    return Launch(call=launch, inputs=(num, den), outputs=(y,))
 
 
 # ------------------------------------------------------------------ layer cells

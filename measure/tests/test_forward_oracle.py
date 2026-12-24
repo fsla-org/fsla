@@ -170,11 +170,16 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
             assert built["strategy"] is None and built["working_memory_bytes"] is None
         assert built["prefix_source"] == ("production" if prefix else ("none" if case == "stateless" else "empty"))
         assert built["retained"] == (case != "stateless")
+        inventory = built["inventory"]
+        sizes = inventory["physical_bytes"]
+        assert inventory["total_bytes"] == sum(sizes.values())
+        assert sizes["inputs"] > 0 and (sizes["parameters"] > 0) == (built["scope"] != "op")
+        assert sizes["state"] == built["state_bytes"]
         assert built["state_bytes"] == built["logical_state_bytes"] + built["state_padding_bytes"]
         assert (built["state_padding_bytes"] > 0) == built["retained"]
         assert built["op_d_v"] == 48 and built["d_v"] == 45
         assert built["output_projection"] == (built["scope"] == "full")
-        assert built["fixture_bytes"]["snapshot"] == (built["state_bytes"] if prefix else 0)
+        assert built["inventory"]["physical_bytes"]["benchmark_only"] == (built["state_bytes"] if prefix else 0)
         assert all(record["samples"] == steps * batch for record in built["support"])
         assert len(events) == 1 + bool(prefix)
         if prefix:
@@ -280,7 +285,7 @@ def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
 
 def test_metadata_deduplicates_storage_and_merges_segment_histograms():
     x = torch.arange(40)
-    assert facts.storage(inputs=(x[:5], x[6:]), scratch=x[-2:], snapshot=x.clone()) == {
+    assert facts.inventory(inputs=(x[:5], x[6:]), scratch=x[-2:], snapshot=x.clone())["physical_bytes"] == {
         "inputs": x.nbytes, "scratch": 0, "snapshot": x.nbytes}
     fx = _fixture("stateless")
     support = facts.Support()
@@ -319,7 +324,7 @@ def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
     launch, built = facts.prepare(SUBJECTS[name], fx)
     before = launch.plane.clone()
     assert built["prefix_source"] == ("synthetic" if carried else "empty")
-    assert bool(built["fixture_bytes"]["snapshot"]) == carried
+    assert bool(built["inventory"]["physical_bytes"]["benchmark_only"]) == carried
     assert torch.equal(launch.plane, before)
     calls.clear()
     launch.call()

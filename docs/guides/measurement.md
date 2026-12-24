@@ -104,7 +104,10 @@ session follows; sizing a cell to fit is the same arithmetic there.
   near-full card pages and corrupts every time in the session without a message. Estimate each cell's peak footprint on
   paper before launch; the test tiers cap their process's share of the card (`tests/conftest.py`), a session's workers set
   no cap. Each entry's peak memory is a memory pass's sample (`bazel build --gpu_work //measure:memory`, fsla-bench's
-  `memory_<group>`), read beside its times; to fill a grid, raise the CTA count without raising memory (more heads or
+  `memory.<group>`), read beside its times. Each cell and member gets its own process. The entry's
+  `inventory` counts backing bytes once across state, inputs, parameters, outputs, workspace and reset snapshots.
+  The execution estimate and the allocator's observed peak have different scopes. Inspect the eager samples
+  after reset, capture residency, replay samples and teardown separately. To fill a grid, raise the CTA count without raising memory (more heads or
   batch at a shorter `L`).
 * **A foreign consumer of the card inflates every number.** Another context time-slices the card and stretches wall time
   and `clock64` cycles alike (the counter runs while ours is preempted); the clock lock proves the SM clock, not that
@@ -432,7 +435,7 @@ and a timing only compares within the session that interleaved it.
 |---|---|---|---|
 | `@fsla//measure:store_static_manifest` | `bazel build //measure:store_static_manifest` (the store step) | the source, the manifest's name (its architecture) and the content digests of the library and warpline's checker | the manifest |
 | `@fsla//measure:session_entmax`, `@fsla_bench//measure:session_<group>_<arms>` (a session's own) | the session program (`bazel build --gpu_work //measure:session_entmax`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
-| `@fsla//measure:memory`, `@fsla_bench//measure:memory_<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | each entry's peak memory on each cell |
+| `@fsla//measure:memory`, `@fsla_bench//measure:memory.<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | isolated setup, eager, graph capture and replay peaks by entry and cell |
 | `@fsla//measure:store_oracle_tier` | `bazel build --gpu_work //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
 | `@fsla_bench//measure:store_diff_<surface>` | fsla-bench's `store_diff_<surface>` over a `diff_verdict` | the content digests of both sides' bundles, the rule and its environment | the verdict per cell and quantity, never a tensor |
 
