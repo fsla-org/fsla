@@ -12,6 +12,19 @@ The kernel list is derived from the source, never written; no kernel is privileg
 
 A stamped run (a stamped arm of the kernel in the tree's own library, [`measurement/stamps.md`](../../specs/measurement/stamps.md)) is no obligation: a kernel that has one MAY declare it (`stamps` of its `kernel_obligations`, a pointer at `//:library`), and a kernel without one declares nothing for it.
 
+## Local Bazel names
+
+Use `<action>[_<variant>][_<subset>]` inside a kernel package. The package identifies the family.
+Use `check`, `lint`, `oracle`, `sanitize`, `time`, `inspect` and `floor` for the corresponding obligations
+where implemented. Reserve the bare name for the complete operation. A partial implementation names
+its variant consistently across timing, inspection and validation, as in `time_fold`, `inspect_fold` and
+`oracle_fold`. A prepared multi-launch sequence adds `_prepared` to the timing name.
+
+Use `_climb` for the smaller development set, `_sparse` or `_dense` for a routing subset and
+`_sweep_<axis>` for a parameter sweep. Use `_breakdown` for a session with separate CUDA traces.
+Declare these sessions with `kernel_time`. The shared macros check names during package loading.
+Each timing session exposes `.<cell>` for individual results and `.store` for publication.
+
 ## Good
 
 A new kernel lands with a `kernel_obligations` beside it naming each of its gates.

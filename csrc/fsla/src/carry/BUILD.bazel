@@ -122,16 +122,16 @@ kernel_lint(
 )
 
 kernel_time(
-    name = "fold_time",
+    name = "time_fold",
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = CELLS,
     requires = [":check.passed"],
 )
 
-# A climb's working session: the old timing cell and dense cell, the paper's centre at 4 and 16 read terms and its dense twin.
+# The five-cell climb covers sparse and dense routing and the centre at 4 and 16 read terms.
 kernel_time(
-    name = "fold_time_few",
+    name = "time_fold_climb",
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = [
@@ -144,9 +144,9 @@ kernel_time(
     requires = [":check.passed"],
 )
 
-# One change's session: the pair of cells it aims at.
+# Sparse and dense subsets isolate each routing regime on two geometries.
 kernel_time(
-    name = "fold_time_sparse",
+    name = "time_fold_sparse",
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = [
@@ -157,7 +157,7 @@ kernel_time(
 )
 
 kernel_time(
-    name = "fold_time_dense",
+    name = "time_fold_dense",
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = [
@@ -168,7 +168,7 @@ kernel_time(
 )
 
 kernel_time(
-    name = "fold_time_op",
+    name = "time_fold_prepared",
     visibility = ["//:__subpackages__"],
     arm = "prepared_carry_fold",
     cells = CELLS,
@@ -176,7 +176,7 @@ kernel_time(
 )
 
 kernel_inspect(
-    name = "fold_inspect",
+    name = "inspect_fold",
     visibility = ["//:__subpackages__"],
     arm = "kernel_carry_fold",
     cells = CELLS,
@@ -199,7 +199,7 @@ kernel_obligations(
     sanitizer = "//csrc/fsla/src/carry:sanitize",
     phases = {"owed": "the handoffs need a device capture"},
     manifest = "//csrc/fsla/src/carry:check",
-    time = {"owed": "the read phase is not built, so the whole carry has no time: the fold's is :fold_time"},
+    time = {"owed": "the read phase is not built, so the whole carry has no time: the fold's is :time_fold"},
     stored = {"owed": "the data pin holds no isolated B200 carry session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/carry/blackwell/tests/test_storage.py",
@@ -210,7 +210,7 @@ kernel_obligations(
 
 #: THE FOLD'S ORACLE: the state each cell's writes leave, held to the fp64 recurrence's (tests/oracle_pair.py)
 kernel_oracle(
-    name = "fold_oracle",
+    name = "oracle_fold",
     visibility = ["//:__subpackages__"],
     arms = [
         arm("carry-alt-k16-256x256-T1024-s16783"),

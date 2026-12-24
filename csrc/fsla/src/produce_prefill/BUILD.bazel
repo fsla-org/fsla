@@ -2,11 +2,10 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
-load("//bazel:defs.bzl", "device_session", "tree_part")
-load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
+load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "entry_name")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -151,41 +150,37 @@ kernel_time(
     requires = [":check.passed"],
 )
 
-device_session(
-    name = "time_heads16",
+kernel_time(
+    name = "time_sweep_heads16",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_HEADS16_CELLS],
-    needs = TIME_NEEDS,
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_HEADS16_CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
 #: THE PRODUCER ON THE MEASUREMENT SWEEP: its launch on every cell of the sweep, a session a group of its axes.
-device_session(
-    name = "time_sweep",
+kernel_time(
+    name = "time_sweep_geometry",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_CELLS],
-    needs = TIME_NEEDS,
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_SWEEP_CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
-device_session(
+kernel_time(
     name = "time_sweep_state",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_STATE_CELLS],
-    needs = TIME_NEEDS,
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_SWEEP_STATE_CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
-device_session(
+kernel_time(
     name = "time_sweep_length",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_LENGTH_CELLS],
-    needs = TIME_NEEDS,
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_SWEEP_LENGTH_CELLS,
     requires = [":check.passed"],
-    split_store = True,
 )
 
 kernel_inspect(

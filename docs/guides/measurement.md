@@ -461,7 +461,7 @@ rule before citing a result. The record identifies the source commit and the ins
 | Target | Evidence |
 | --- | --- |
 | `//csrc/fsla/src/<kernel>:oracle.store` | Per-cell results of the producer, carry, intra, readout or decode oracle |
-| `//csrc/fsla/src/carry:fold_oracle.store` | Isolated carry fold comparisons |
+| `//csrc/fsla/src/carry:oracle_fold.store` | Isolated carry fold comparisons |
 | `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
 | `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
 | `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |

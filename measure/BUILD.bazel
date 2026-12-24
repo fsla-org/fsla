@@ -171,7 +171,7 @@ instrument(
     data = [
         "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
     ] + [
-        "//csrc/fsla/src/carry:fold_oracle.batch%d" % i for i in range(4)
+        "//csrc/fsla/src/carry:oracle_fold.batch%d" % i for i in range(4)
     ] + [
         "//csrc/fsla/src/decode:oracle.batch%d" % i for i in range(5)
     ] + [

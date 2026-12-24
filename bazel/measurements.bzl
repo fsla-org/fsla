@@ -15,6 +15,7 @@ load("@warpline//:defs.bzl", "warpline_overlap", "warpline_session")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_entry")
 load("//bazel:flags.bzl", "BUILT_ARCHS")
 load("//bazel:floor.bzl", "CARD", "CARD_NEED", "cell_target", "checked_cells")
+load("//bazel:kernel_targets.bzl", "check_kernel_target")
 
 #: what a kernel's timing needs: the card the floors price (`CARD_NEED`: a timing is of one card, never of any card of the built
 #: architecture) and the device to itself
@@ -48,6 +49,7 @@ def time_members(arm, cells):
     return {cell: "//measure:%s_%s" % (arm, cell) for cell in cells}
 
 def _kernel_time_impl(name, visibility, arm, cells, requires):
+    check_kernel_target(name, "time", arm, native.package_name())
     device_session(
         name = name,
         visibility = visibility,
@@ -55,13 +57,14 @@ def _kernel_time_impl(name, visibility, arm, cells, requires):
         needs = TIME_NEEDS,
         requires = requires,
         split_store = True,
+        trace = ["cuda"] if name.endswith("_breakdown") else [],
     )
 
 kernel_time = macro(
     doc = """`:time`, the iterative run and the canonical time: ONE timing session (devtools' `device_session`, `split_store`) whose members are
     the kernel's subject `arm` on each of `cells`, interleaved in one device action on one box. `bazel build --gpu_work :time` measures and prints every
     cell; `:time.store` stores the session once, at `@fsla//<package>:time`; `:time.<cell>` is each cell's own record of that one session (a CPU
-    slice of `:time.measured`), what the cell's `:floor` reads. Every target is `manual`: a pattern never measures.""",
+    slice of `:time.measured`), what the cell's `:floor` reads. A `_breakdown` suite adds separate CUDA traces. Every target is `manual`: a pattern never measures.""",
     implementation = _kernel_time_impl,
     attrs = {
         "arm": attr.string(mandatory = True, configurable = False, doc = "the kernel's timing subject (`measure/subjects.py`)"),
@@ -79,6 +82,7 @@ def session_identity(package, cell):
     return "%s@%s" % (package, cell)
 
 def _kernel_inspect_impl(name, visibility, arm, cells, package, clocks, reps, counter_reps, detail):
+    check_kernel_target(name, "inspect", arm, package)
     for cell in checked_cells(name, cells):
         _cell_sessions(cell_target(name, cells, cell), visibility, arm, cell, package, clocks, reps, counter_reps, detail)
 
@@ -220,6 +224,7 @@ kernel_inspect = macro(
 )
 
 def _kernel_sanitize_impl(name, visibility, tests, exceptions, tool_options, timeout):
+    check_kernel_target(name, "sanitize")
     device_sanitize(
         name = name,
         visibility = visibility,

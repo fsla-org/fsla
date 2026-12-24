@@ -27,10 +27,22 @@ run, and the line. The counting, the pricing and the judging are warpline's (`wa
 
 ## <a id="a-kernels-measurements"></a>A kernel's measurements
 
-A kernel's measurements live next to it, in its own `BUILD.bazel` (`csrc/fsla/src/<kernel>/`), each declared over the
-kernel's CELLS, central cells of the registry: the first is the central one, whose targets keep the unsuffixed names, and every
-cell has its own `<name>.<cell>` (the first cell's an alias of its unsuffixed one), each `manual` but the floors and each
-selectable alone. `:time` is the iterative run and the canonical time: ONE devtools timing session (`kernel_time`,
+The kernel package selects the implementation. Use `:time` and `:inspect` in each producer package.
+To select both producer sessions in Bash, run
+
+```sh
+bazel build --gpu_work //csrc/fsla/src/{produce_prefill,produce_decode}:time
+```
+
+Prefill has `:time_sweep_geometry`, `:time_sweep_heads16`, `:time_sweep_state` and `:time_sweep_length`.
+Decode has `:time_breakdown` for separate traces. Each suite retains its own cells and store label.
+For example, `produce_decode:time_breakdown.<cell>` selects a member of the traced session.
+
+Each package declares its measurements over central cells in its own `BUILD.bazel`.
+For inspection and floors the bare target selects the first cell. For timing it selects the
+entire session. Every cell, including the first, has a `<name>.<cell>` target.
+
+`:time` is ONE devtools timing session (`kernel_time`,
 bazel/measurements.bzl: `device_session(..., members = ..., split_store = True)`) whose members are the kernel's timing entries
 on its cells (`//measure:<arm>_<cell>`), interleaved in one device action on a card to itself at its own clock, which the
 session records -- one box start, one staging, one process for every cell; Modal or a box runs it, whichever the router places
@@ -42,7 +54,7 @@ printed as the session is); `bazel build --gpu_work :time.store` stores the sess
 members the cells (a member names its cell, so a record stored there before, of the central cell alone, reads beside the new
 ones), refusing uncommitted changes and a kernel its own `:check` refuses (the store requires the kernel's `check.passed`,
 `kernel_checks`, so the store step does not run unless its compiled code's check held): the store is the record of what was
-run, and no gate reads it. The op's own `:time` is the same session over the whole call, and has no warpline run.
+run, and no gate reads it. The prepared carry sequence has its own timing session and no isolated kernel profile.
 
 `:floor` and `:floor.<cell>` are the gates on the kernel's time, a test a cell (`kernel_floor`, bazel/floor.bzl: warpline's
 `warpline_run_floor_test` handed the kernel's declarations): the cell's record of the `:time` session, a build output

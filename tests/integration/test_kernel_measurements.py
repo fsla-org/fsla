@@ -7,6 +7,7 @@ See docs/guides/floors.md#a-kernels-measurements.
 from __future__ import annotations
 
 import ast
+import runpy
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,36 @@ def test_a_cells_sessions_are_named_by_the_kernels_package_and_the_cell_and_by_n
 def test_no_measurement_declaration_holds_a_kernels_name(path):
     text = (ROOT / path).read_text()
     assert not [part for part in SYMBOL_PARTS if part in text], f"{path} holds a kernel's name"
+
+
+def _check_target(name, action, arm="", family=""):
+    def fail(reason):
+        raise ValueError(reason)
+
+    check = runpy.run_path(str(ROOT / "bazel/kernel_targets.bzl"), init_globals={"fail": fail})["check_kernel_target"]
+    check(name, action, arm, "csrc/fsla/src/" + family)
+
+
+@pytest.mark.parametrize(("family", "subject", "suite"), [
+    ("produce_decode", "kernel_produce_decode", "time_breakdown"),
+    ("produce_prefill", "kernel_produce_prefill", "time_sweep_length"),
+    ("carry_plan", "kernel_carry_plan", "time"),
+    ("carry", "kernel_carry_fold", "time_fold_sparse"),
+    ("carry", "prepared_carry_fold", "time_fold_prepared"),
+    ("intra", "kernel_intra", "time_climb"),
+])
+def test_timing_target_names_the_measured_boundary(family, subject, suite):
+    _check_target(suite, "time", subject, family)
+
+
+def test_a_fold_cannot_claim_a_complete_carry_or_a_different_scope():
+    _check_target("inspect_fold", "inspect", "kernel_carry_fold", "carry")
+    _check_target("oracle_fold", "oracle")
+    with pytest.raises(ValueError, match="time_fold"):
+        _check_target("time", "time", "kernel_carry_fold", "carry")
+    with pytest.raises(ValueError, match="time_fold_prepared"):
+        _check_target("time_fold", "time", "prepared_carry_fold", "carry")
+    with pytest.raises(ValueError, match="isolated"):
+        _check_target("inspect_fold", "inspect", "prepared_carry_fold", "carry")
+    with pytest.raises(ValueError, match="cannot measure"):
+        _check_target("time", "time", "kernel_carry_plan", "decode")

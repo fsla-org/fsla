@@ -2,11 +2,10 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
-load("//bazel:defs.bzl", "device_session", "tree_part")
-load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
+load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
 load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
-load("//measure:entries.bzl", "entry_name")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -100,14 +99,12 @@ kernel_time(
 
 #: The decode call's launch placed in its timed window: each cell's replay traced apart from the timed ones, the
 #: kernel's own start and end on the device and the window's time outside them.
-device_session(
+kernel_time(
     name = "time_breakdown",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("kernel_produce_decode", cell) for cell in PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5]],
-    needs = TIME_NEEDS,
+    arm = "kernel_produce_decode",
+    cells = PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5],
     requires = [":check.passed"],
-    split_store = True,
-    trace = ["cuda"],
 )
 
 kernel_inspect(

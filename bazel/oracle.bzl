@@ -9,6 +9,7 @@ what its batch recorded on a CPU. No target groups the arms: a run selects them 
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("//bazel:defs.bzl", "comparison", "results_store", _arm = "arm")
 load("//tests:tier.bzl", "DEVICE_NEEDS")
+load("//bazel:kernel_targets.bzl", "check_kernel_target")
 
 #: one arm: a central cell, its parameters, and its form -- `refuses` (the text the kernel's refusal must match), `owed`
 #: (why it fails today, with how: `failing`, the slots whose comparison fails, or `raises`, a pattern its failure matches; it
@@ -16,6 +17,7 @@ load("//tests:tier.bzl", "DEVICE_NEEDS")
 arm = _arm
 
 def _kernel_oracle_impl(name, visibility, pair, arms, data, arm_timeout_s):
+    check_kernel_target(name, "oracle")
     comparison(
         name = name,
         visibility = visibility,
