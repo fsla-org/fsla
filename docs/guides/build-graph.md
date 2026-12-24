@@ -9,7 +9,7 @@ The gate is the whole graph less what needs a device (`bazel test --config=gate 
 test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`docs/guides/building.md#wheels`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
 ([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_100a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
-action (`bazel build --gpu_work //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
+action (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
 the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build --gpu_work //measure:store_oracle_tier`,
 [`measurement.md`](measurement.md#instruments)): an instrument on the device is a device action, routed by its needs,
@@ -532,7 +532,7 @@ names one).
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
     bazel run //:checks.docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
-    bazel build --gpu_work //measure:session_entmax                              # a timing session, measured and stored
+    bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048                              # a timing session, measured and stored
     bazel build --gpu_work //measure:store_oracle_tier                         # an instrument on the device, run and recorded
     bazel build //measure:store_static_manifest                     # a build output recorded, unless the store holds it
     bazel run //:checks.results -- show|history|latest|verdict|commit      # the measurements store

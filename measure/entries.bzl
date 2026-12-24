@@ -88,7 +88,7 @@ def timing_entries():
                 visibility = ["//:__subpackages__"],
                 cells = ["@fsla_cells//:" + cell],
                 executor = "measure.provider:timed",
-                params = json.encode({"arm": arm}),
+                params = json.encode({"arm": arm, "scope": arm.split("_")[0]}),
             )
             names.append(entry_name(arm, cell))
     return names

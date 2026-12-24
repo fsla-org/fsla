@@ -15,7 +15,7 @@ stored with its provenance at the label of the target that produced it. This doc
 | statistics | fsla-devtools' `fsla_devtools.results.verdict` | whether a difference is real |
 | record | `fsla_devtools.results` (the measurements store) over the data repository, fsla-results | where a number lives afterwards, and which stored samples are a baseline |
 
-fsla times itself with `bazel build --gpu_work //measure:session_entmax` and records its instruments with their store targets
+fsla times itself with `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048` and records its instruments with their store targets
 (`bazel build --gpu_work //measure:store_oracle_tier`, `bazel build //measure:store_static_manifest`); fsla-bench consumes this
 package's entries of two commits as BUNDLES -- each commit built in its own workspace by its own pins -- and times them
 beside its attention reference in sessions of the same rules. Every session runs one program
@@ -39,7 +39,7 @@ on. `fsla` and the extension must load from inside the bundle (its `binds`), whi
 
 ## <a id="sessions"></a>The method
 
-A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session_entmax`
+A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
@@ -61,7 +61,7 @@ never walk one order. An entry that cannot set up (a kernel this binary lacks), 
 session and the rest are timed; two stopwatches in one session fail it, and so does a session in which nothing set up,
 naming the first refusal.
 
-The session is stored as ONE sample at its own label (`@fsla//measure:session_entmax`): its semantics are what ran --
+The session is stored as ONE sample at its own label (`@fsla//measure:session.kernel-produce-prefill-h512-t2048`): its semantics are what ran --
 each entry's executor, parameters, cells, bundle digest and environment, the rounds, reps and warm-up, the claim, the
 clock it ran at, and the machine's devices -- and its provenance each bundle's stamp and the host it ran on; a session
 that fails stores nothing.
@@ -122,7 +122,8 @@ Use `kernel` for one isolated launch. Internal carry sequences that combine seve
 their own `prepared` diagnostic boundary. The three forward scopes below share the same layer workload.
 The verdict checks `Subject.level` before pairing two members.
 
-The subject prefix gives both `scope` and `level`. Compare the same
+The subject prefix gives both `scope` and `level`. Export the scope alongside the arm
+so a cross-build session can check its boundary before admitting an entry. Compare the same
 scope, causal workload and retention. The op receives ready operands. A projected call starts from hidden inputs
 and stops before the output map. A layer call includes head assembly and one output projection per token.
 Token-first execution projects each completed range. Head-first execution projects the assembled prompt.
@@ -244,7 +245,7 @@ the checkout the run names, and each group's session
 holds both bundles' entries of its arms (below, [bundles](#bundles)):
 
 ```bash
-bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
+bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
 ```
 
 Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
@@ -432,7 +433,7 @@ and a timing only compares within the session that interleaved it.
 | label | writer | the semantics | a sample's output |
 |---|---|---|---|
 | `@fsla//measure:store_static_manifest` | `bazel build //measure:store_static_manifest` (the store step) | the source, the manifest's name (its architecture) and the content digests of the library and warpline's checker | the manifest |
-| `@fsla//measure:session_entmax`, `@fsla_bench//measure:session_<group>_<arms>` (a session's own) | the session program (`bazel build --gpu_work //measure:session_entmax`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
+| `@fsla//measure:session.kernel-produce-prefill-h512-t2048`, `@fsla_bench//measure:session.<group>` (a session's own) | the session program (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
 | `@fsla//measure:memory`, `@fsla_bench//measure:memory.<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | isolated setup, eager, graph capture and replay peaks by entry and cell |
 | `@fsla//measure:store_oracle_tier` | `bazel build --gpu_work //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
 | `@fsla_bench//measure:store_diff_<surface>` | fsla-bench's `store_diff_<surface>` over a `diff_verdict` | the content digests of both sides' bundles, the rule and its environment | the verdict per cell and quantity, never a tensor |
