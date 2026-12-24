@@ -28,23 +28,14 @@ filegroup(
     name = "core",
     srcs = [
         "memory.py",
+        "prefill.py",
         "strategies.py",
         "//fsla/ops:_ext",
-        "//fsla/routing:quant",
-        ":context",
-        ":init",
-    ],
-)
-
-filegroup(
-    name = "prefill",
-    srcs = [
-        "prefill.py",
         "//fsla/ops:prefill",
-        "//fsla/routing:producer",
         "//fsla/routing:projection",
+        "//fsla/routing:quant",
         "//fsla:_state",
-        ":core",
+        ":context",
         ":init",
     ],
 )

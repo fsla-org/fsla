@@ -12,8 +12,7 @@ import torch.nn as nn
 
 from fsla._state import DenseState, dense_state
 from fsla.execution.context import ExecutionContext, context_of
-from fsla.execution.prefill import Prefill
-from fsla.execution.strategies import ExecutionStrategy, _select, default_execution
+from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst, Unsegmented, default_execution
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode, produce_prefill
@@ -171,15 +170,14 @@ class FSLA(nn.Module):
         out, _ = run_step(routes, values, state, decay=decay, dependent=True)
         return self.o_proj.project(out.flatten(2), x.dtype) if output == "full" else out
 
-    def _execution(self, x, stateful, output):
-        return _select(context_of(self, x, stateful=stateful, output=output), self.execution)
-
     def _prefill(self, x: torch.Tensor, state, *, output: str):
         if self.decay is not None:
             raise NotImplementedError("FSLA prefill refuses a decay. Pass decay=None.")
-        execution = self._execution(x, state is not None, output)
-        traversal = Prefill(self.routing, self._produce, self.o_proj.project)
-        return traversal.run(execution, x, self._weights(x), state), state
+        context = context_of(self, x, stateful=state is not None, output=output)
+        strategy = self.execution(context)
+        if type(strategy) not in (Unsegmented, HeadFirst, TokenFirst):
+            raise TypeError("execution must return a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
+        return strategy.run(context, self, x, state), state
 
     def _produce(self, x: torch.Tensor, weights: ProducerWeights | None = None, *, whole_tiles: bool = False):
         """One stretch of tokens into the format: ``(routes, values, masks, density)``, from one producer call over the heads

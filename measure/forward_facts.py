@@ -14,7 +14,7 @@ import torch
 
 from fsla._state import stored_width
 from fsla.execution.prefill import block_weights
-from fsla.execution.strategies import SegmentPlan, _observe_execution
+from fsla.execution.strategies import HeadBlock, _observe_execution
 from fsla.ops.prefill import op_value_width
 from fsla.routing.types import Topology
 from fsla.state_format import page_layout
@@ -133,7 +133,7 @@ class Support:
                 for (side, head, term, level), hist in sorted(self.counts.items())]
 
 
-def _layer_support(layer, x, plan, decode: bool) -> Support:
+def _layer_support(layer, x, shape, decode: bool) -> Support:
     """Regenerate one block and segment at a time from the timed input and weights outside capture."""
     from fsla.ops.produce import produce_decode
 
@@ -143,20 +143,24 @@ def _layer_support(layer, x, plan, decode: bool) -> Support:
         routes, _ = produce_decode(x, layer.routing, weights)
         support.add(routes, 1, 0)
     else:
-        for block in plan.blocks():
+        for block in shape.blocks(x.shape[0], layer.num_heads):
             selected = block_weights(weights, block, layer.op_d_v)
-            for start, end in plan.bounds():
+            for start, end in shape.bounds(x.shape[1]):
                 routes = layer._produce(x[slice(*block.batch), start:end], selected, whole_tiles=True)[0]
                 support.add(routes, end - start, block.heads[0])
                 del routes
     return support
 
 
-def _plan(plan, record=None) -> dict:
-    bounds, blocks = plan.bounds(), plan.blocks()
-    return {"strategy": type(record.strategy).__name__ if record else None,
-            "strategy_limits": dataclasses.asdict(record.strategy) if record else None,
-            "working_memory_bytes": record.working_memory_bytes if record else None,
+def _plan(context, strategy, shape) -> dict:
+    from fsla.execution.memory import _peak
+
+    return _ranges(shape.bounds(context.length), shape.blocks(context.batch, context.write_heads),
+                   type(strategy).__name__, dataclasses.asdict(strategy), _peak(context, strategy, shape)[0])
+
+
+def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> dict:
+    return {"strategy": strategy, "strategy_limits": limits, "working_memory_bytes": working_bytes,
             "segments": [end - start for start, end in bounds], "segment_count": len(bounds),
             "segment_bounds": bounds, "head_blocks": [dataclasses.asdict(block) for block in blocks],
             "split_owner": "layer" if len(bounds) > 1 or len(blocks) > 1 else "none"}
@@ -228,16 +232,19 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     # Each layer prefill selects one execution plan. A decode bypasses the selector, even after a prefix.
     if len(prefixes) != int(context > 0) or len(observed) != int(projected and not decode):
         raise ValueError(f"{name} recorded {len(prefixes)} prefixes and {len(observed)} timed prefills")
-    prefix = _plan(prefixes[0].plan, prefixes[0]) if prefixes else None
-    record = observed[0] if observed else None
-    plan = record.plan if record else SegmentPlan.whole(tokens, spec.B, spec.H)
-    if record:
-        if record.context.output != boundary or record.context.stateful != retained or plan.length != tokens:
+    prefix = _plan(*prefixes[0]) if prefixes else None
+    if observed:
+        call, strategy, shape = observed[0]
+        if call.output != boundary or call.stateful != retained or call.length != tokens:
             raise ValueError(f"{name} prefill context disagrees with requested boundary")
-        launch = dataclasses.replace(launch, call=_consistent(launch.call, record))
+        launch = dataclasses.replace(launch, call=_consistent(launch.call, observed[0]))
+        plan = _plan(call, strategy, shape)
+    else:
+        shape = None
+        plan = _ranges([(0, tokens)], [HeadBlock((0, spec.B), (0, spec.H))])
     support = None
     if projected:
-        support = _layer_support(layer, launch.inputs[0], plan, decode)
+        support = _layer_support(layer, launch.inputs[0], shape, decode)
     elif boundary == "op" or name == "decode_step":
         support = Support()
         support.add(launch.inputs[0], tokens, 0)
@@ -270,7 +277,7 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         "output_projection": full, "input_projection": holds_layer, "prefix_source": source,
         "retained": retained, "state_bytes": memory["state"], "fixture_bytes": memory,
         "logical_state_bytes": logical, "state_padding_bytes": memory["state"] - logical,
-        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **_plan(plan, record),
+        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **plan,
         "support": None if support is None else support.report(spec.routing.D),
         "stages": _sequence(name, boundary, decode), "oracle": oracle_requirement(subject, spec),
     }

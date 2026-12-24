@@ -2,7 +2,7 @@
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/density.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/masks.md"}
-{"pinned_at": "51cbd24284f0", "reviewed": true, "sha256": "99d6c33884c11c24", "target": "docs/specs/interface/segments.md#op-unaware"}
+{"pinned_at": "50cc31de4647", "reviewed": true, "sha256": "528c5fb2e35ba4ac", "target": "docs/specs/interface/segments.md#op-unaware"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}
 {"pinned_at": "0d1ce16a098d", "reviewed": true, "sha256": "dd052ba080bf1fd9", "target": "docs/specs/kernels/carry/blackwell.md#irreducible-work"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/planning-launch.md"}

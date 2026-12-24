@@ -219,7 +219,9 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
         return fsla.TokenFirst(max_tokens=2, max_heads=1)
 
     def simulated_plan(length, strategy, batch, heads, window):
-        return facts.SegmentPlan(length, batch, heads, steps=2, tokens=2, block_sequences=1, block_heads=1)
+        from fsla.execution.strategies import _StepShape
+
+        return _StepShape(steps=2, tokens=2, block_sequences=1, block_heads=1)
 
     def prefill(routes, v, masks, density, *, state=None, decay=None):
         state._plane.add_(1)

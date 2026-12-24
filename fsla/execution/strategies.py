@@ -35,40 +35,25 @@ class HeadBlock:
 
 
 @dataclass(frozen=True, slots=True)
-class SegmentPlan:
-    """THE PLAN OF A CALL of ``length`` tokens of ``batch`` sequences of ``heads`` write heads: head blocks of
-    ``block_sequences`` whole sequences, or of ``block_heads`` write heads of one sequence; in each, ``steps`` calls of the
-    op of ``tokens`` tokens but the last, which holds the rest. Blocks are independent; a block's steps run in order,
-    carrying its state."""
+class _StepShape:
+    """The native planner's four integers. Call dimensions belong to the context."""
 
-    length: int
-    batch: int
-    heads: int
     steps: int
     tokens: int
     block_sequences: int
     block_heads: int
 
-    @classmethod
-    def whole(cls, length: int, batch: int, heads: int) -> SegmentPlan:
-        """The plan of one op call: one block of every head, one step of every token."""
-        return cls(length=length, batch=batch, heads=heads, steps=1, tokens=length, block_sequences=batch, block_heads=heads)
+    def last(self, length: int) -> int:
+        return length - (self.steps - 1) * self.tokens
 
-    @property
-    def last(self) -> int:
-        """The last step's tokens."""
-        return self.length - (self.steps - 1) * self.tokens
+    def bounds(self, length: int) -> list[tuple[int, int]]:
+        return [(start, min(start + self.tokens, length)) for start in range(0, length, self.tokens)]
 
-    def bounds(self) -> list[tuple[int, int]]:
-        """Each step's ``(start, end)`` in the sequence."""
-        return [(s * self.tokens, min((s + 1) * self.tokens, self.length)) for s in range(self.steps)]
-
-    def blocks(self) -> list[HeadBlock]:
-        """Each head block, batch-major: the sequences first, then a sequence's write heads."""
+    def blocks(self, batch: int, heads: int) -> list[HeadBlock]:
         return [
-            HeadBlock(batch=(b, min(b + self.block_sequences, self.batch)), heads=(h, min(h + self.block_heads, self.heads)))
-            for b in range(0, self.batch, self.block_sequences)
-            for h in range(0, self.heads, self.block_heads)
+            HeadBlock(batch=(b, min(b + self.block_sequences, batch)), heads=(h, min(h + self.block_heads, heads)))
+            for b in range(0, batch, self.block_sequences)
+            for h in range(0, heads, self.block_heads)
         ]
 
 
@@ -76,14 +61,12 @@ def _plan(length, strategy: HeadFirst | TokenFirst, batch, heads, window):
     whole_tokens = strategy.max_tokens is None or length <= strategy.max_tokens
     whole_heads = strategy.max_heads is None or batch * heads <= strategy.max_heads
     if whole_tokens and whole_heads:
-        return SegmentPlan.whole(length, batch, heads)
+        return _StepShape(1, length, batch, heads)
     from fsla.ops._ext import extension
 
-    steps, tokens, sequences, block_heads = extension().fsla_segment_plan(
+    return _StepShape(*extension().fsla_segment_plan(
         length, 0 if whole_tokens else strategy.max_tokens, 0 if whole_heads else strategy.max_heads,
-        batch, heads, window)
-    return SegmentPlan(length=length, batch=batch, heads=heads, steps=int(steps), tokens=int(tokens),
-                       block_sequences=int(sequences), block_heads=int(block_heads))
+        batch, heads, window))
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,9 +105,49 @@ class InfeasibleStrategy(RuntimeError):
 class ExecutionStrategy:
     """A library traversal. Custom selection belongs in the function passed to `FSLA(execution=...)`."""
 
+    def _shape(self, context: ExecutionContext) -> _StepShape:
+        length, batch, heads = context.length, context.batch, context.write_heads
+        if min(length, batch, heads) < 1:
+            raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
+        try:
+            if type(self) is Unsegmented:
+                shape = _StepShape(1, length, batch, heads)
+            elif type(self) in (HeadFirst, TokenFirst):
+                shape = _plan(length, self, batch, heads, context.window)
+            else:
+                raise TypeError("expected a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
+        except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
+            raise InfeasibleStrategy(str(exc)) from exc
+        if _physical(shape.tokens) >= 2 ** 31:
+            raise InfeasibleStrategy("one prefill step's tiled token count must fit a signed int32")
+        return shape
+
     def working_memory_bytes(self, context: ExecutionContext) -> int:
-        """Peak modeled simultaneous internal tensor storage at the requested boundary."""
-        return _resolve(context, self).working_memory_bytes
+        """Peak simultaneous internal tensor storage at the requested boundary."""
+        from fsla.execution.memory import _peak
+
+        return _peak(context, self, self._shape(context))[0]
+
+    def run(self, context: ExecutionContext, layer, x, state):
+        """Execute the selected prefill on the layer's operands. Decode bypasses this method."""
+        from fsla.execution.prefill import check_state, head_first, step, token_first
+
+        shape = self._shape(context)
+        if state is not None:
+            check_state(layer.routing, state, context)
+        observer = _observer.get()
+        if observer is not None:
+            observer.append((context, self, shape))
+
+        weights = layer._weights(x)
+        full = context.output == "full"
+        if shape.steps == 1 and (shape.block_sequences, shape.block_heads) == (context.batch, context.write_heads):
+            y = step(layer, x, weights, state)
+        elif isinstance(self, TokenFirst) and shape.steps > 1:
+            return token_first(layer, context, shape, x, weights, state)
+        else:
+            y = head_first(layer, context, shape, x, weights, state)
+        return layer.o_proj.project(y.flatten(2), x.dtype) if full else y
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,20 +187,8 @@ def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     return HeadFirst(max_tokens=65_536)
 
 
-@dataclass(frozen=True, slots=True)
-class _Execution:
-    context: ExecutionContext
-    strategy: ExecutionStrategy
-    plan: SegmentPlan
-
-    @property
-    def working_memory_bytes(self) -> int:
-        from fsla.execution.memory import _peak
-
-        return _peak(self)[0]
-
-
-_observer: ContextVar[list[_Execution] | None] = ContextVar("fsla_execution", default=None)
+_observer: ContextVar[list[tuple[ExecutionContext, ExecutionStrategy, _StepShape]] | None] = ContextVar(
+    "fsla_execution", default=None)
 
 
 @contextmanager
@@ -189,31 +200,6 @@ def _observe_execution():
         yield records
     finally:
         _observer.reset(token)
-
-
-def _resolve(context: ExecutionContext, strategy: ExecutionStrategy) -> _Execution:
-    if context.length < 1 or context.batch < 1 or context.write_heads < 1:
-        raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
-    try:
-        if type(strategy) is Unsegmented:
-            plan = SegmentPlan.whole(context.length, context.batch, context.write_heads)
-        elif type(strategy) in (HeadFirst, TokenFirst):
-            plan = _plan(context.length, strategy, context.batch, context.write_heads, context.window)
-        else:
-            raise TypeError("execution must return a library ExecutionStrategy (Unsegmented, HeadFirst or TokenFirst)")
-    except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
-        raise InfeasibleStrategy(str(exc)) from exc
-    if _physical(plan.tokens) >= 2 ** 31:
-        raise InfeasibleStrategy("one prefill step's tiled token count must fit a signed int32")
-    return _Execution(context, strategy, plan)
-
-
-def _select(context: ExecutionContext, selector) -> _Execution:
-    selected = _resolve(context, selector(context))
-    observer = _observer.get()
-    if observer is not None:
-        observer.append(selected)
-    return selected
 
 
 def _physical(tokens: int) -> int:

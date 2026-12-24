@@ -14,10 +14,9 @@ from fsla.execution.strategies import (
     InfeasibleStrategy,
     TokenFirst,
     Unsegmented,
-    _Execution,
     _physical,
     _positive,
-    _resolve,
+    _StepShape,
 )
 
 
@@ -42,16 +41,15 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
     return workspace, inputs
 
 
-def _peak(execution: _Execution) -> tuple[int, str]:
+def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
     """Peak over producer, op and output map. Each stage releases its temporaries before the next.
 
     At fixed geometry, the largest block and range dominate the smaller tails. A partial final tile can
     require a contiguous projection input even when earlier ranges do not, so check the tail separately.
     """
-    c, p = execution.context, execution.plan
     if c.input_dtype == torch.float64:
         raise InfeasibleStrategy("the working memory model covers fused inference, not the FP64 reference")
-    token_first = isinstance(execution.strategy, TokenFirst)
+    token_first = isinstance(strategy, TokenFirst)
     writers = p.block_sequences * p.block_heads
     total = c.batch * c.write_heads
     blocked = writers != total
@@ -64,7 +62,7 @@ def _peak(execution: _Execution) -> tuple[int, str]:
     density = (1 + c.read_terms) * len(c.widths)
     counts = (1 + c.producer_rows) * 8
     peaks = []
-    for length in {p.tokens, p.last}:
+    for length in {p.tokens, p.last(c.length)}:
         try:
             workspace, inputs = step_bytes(block, length)
         except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
@@ -128,7 +126,7 @@ def _under_budget(context: ExecutionContext, limit: int) -> ExecutionStrategy:
     def fits(choice):
         nonlocal minimum
         try:
-            peak = _peak(_resolve(context, choice))
+            peak = _peak(context, choice, choice._shape(context))
         except InfeasibleStrategy:
             return False
         if minimum is None or peak < minimum:

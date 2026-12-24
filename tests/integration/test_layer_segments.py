@@ -210,7 +210,8 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
         _, whole = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         y_whole, whole = layer(more, continuation=whole)
         layer.execution = lambda context: policy(context.window)
-        plan = layer._execution(x, True, "full").plan
+        context = context_of(layer, x, stateful=True, output="full")
+        plan = layer.execution(context)._shape(context)
         _, segmented = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         layer.execution = lambda _: fsla.Unsegmented()
         y_segmented, segmented = layer(more, continuation=segmented)
@@ -234,7 +235,7 @@ def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state()
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert fsla.HeadFirst(1, window_of()).working_memory_bytes(context) > limit
     layer.execution = fsla.max_memory(limit)
-    plan = layer._execution(x, False, "full").plan
+    plan = layer.execution(context)._shape(context)
     assert (plan.steps, plan.block_sequences, plan.block_heads) == (1, 1, 1)
     with torch.no_grad():
         segmented, _ = layer(x)
@@ -255,11 +256,12 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     limit = fsla.HeadFirst(1).working_memory_bytes(context)
     assert limit > sum(step_bytes(one, 64))
     layer.execution = fsla.max_memory(limit)
-    plan = layer._execution(x, False, "full").plan
-    assert plan.bounds() == [(0, 17)] and plan.block_heads == 1 and len(plan.blocks()) == 4
+    plan = layer.execution(context)._shape(context)
+    assert plan.bounds(context.length) == [(0, 17)] and plan.block_heads == 1
+    assert len(plan.blocks(context.batch, context.write_heads)) == 4
     layer.execution = fsla.max_memory(limit - 1)
     with pytest.raises(RuntimeError, match=rf"requiring {limit} bytes"):
-        layer._execution(x, False, "full")
+        layer.execution(context)
 
 
 def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_sequence_must_be_split():
@@ -269,7 +271,8 @@ def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_seq
     with torch.no_grad(), pytest.raises(RuntimeError, match=rf"the window is {window_of()} tokens"):
         layer(torch.randn(2, 3 * window_of(), 64, device="cuda"))
     short = torch.empty(2, window_of() - 1, 64, device="cuda")
-    assert layer._execution(short, False, "full").plan.steps == 1
+    context = context_of(layer, short, stateful=False, output="full")
+    assert layer.execution(context)._shape(context).steps == 1
 
 
 @pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])

@@ -22,14 +22,14 @@ sys.path.insert(0, str(ROOT))
 import fsla  # noqa: E402
 from fsla.execution.context import context_of  # noqa: E402
 from fsla.execution.prefill import block_weights  # noqa: E402
-from fsla.execution.strategies import HeadBlock, SegmentPlan  # noqa: E402
+from fsla.execution.strategies import HeadBlock, _StepShape  # noqa: E402
 
 TOOL = ROOT / "csrc" / "fsla" / "plan_tool"
 W = 1024
 _ON_A_CARD = pytest.mark.skipif(not torch.cuda.is_available(), reason="the library's planner reads the card")
 
 
-def _planned(calls: list[tuple], window: int = W) -> list[SegmentPlan]:
+def _planned(calls: list[tuple], window: int = W) -> list[_StepShape]:
     """The planner's plans of ``(length, max_tokens, max_heads, batch, heads)`` calls at ``window`` (a maximum ``None``: no
     limit); ``steps`` 0 where a call has none."""
     text = ";".join(
@@ -39,18 +39,7 @@ def _planned(calls: list[tuple], window: int = W) -> list[SegmentPlan]:
     assert run.returncode == 0, run.stderr
     out = [json.loads(line) for line in run.stdout.splitlines()]
     assert len(out) == len(calls)
-    return [
-        SegmentPlan(
-            length=length,
-            batch=batch,
-            heads=heads,
-            steps=o["steps"],
-            tokens=o["tokens"],
-            block_sequences=o["sequences"],
-            block_heads=o["heads"],
-        )
-        for o, (length, _, _, batch, heads) in zip(out, calls, strict=True)
-    ]
+    return [_StepShape(o["steps"], o["tokens"], o["sequences"], o["heads"]) for o in out]
 
 
 # --- the token axis -------------------------------------------------------------
@@ -69,9 +58,9 @@ REFUSED = [(10_000, 500), (800, 500), (1_025, 1_023)]
 @pytest.mark.parametrize("length,maximum,steps,tokens,last", CASES)
 def test_the_plan_is_the_largest_whole_windows_under_the_token_maximum(length, maximum, steps, tokens, last):
     (plan,) = _planned([(length, maximum, None, 2, 4)])
-    assert (plan.steps, plan.tokens, plan.last) == (steps, tokens, last)
-    assert plan.blocks() == [HeadBlock(batch=(0, 2), heads=(0, 4))], "no head maximum: one block of every head"
-    bounds = plan.bounds()
+    assert (plan.steps, plan.tokens, plan.last(length)) == (steps, tokens, last)
+    assert plan.blocks(2, 4) == [HeadBlock(batch=(0, 2), heads=(0, 4))], "no head maximum: one block of every head"
+    bounds = plan.bounds(length)
     assert len(bounds) == steps and bounds[0][0] == 0 and bounds[-1][1] == length
     assert all(a_end == b_start for (_, a_end), (b_start, _) in zip(bounds, bounds[1:], strict=False))
     assert all(start % W == 0 for start, _ in bounds), "every step starts on a window boundary"
@@ -99,7 +88,7 @@ HEAD_CASES = [
 @pytest.mark.parametrize("batch,heads,most,blocks", HEAD_CASES)
 def test_a_head_block_is_whole_sequences_or_a_range_of_one_sequences_write_heads(batch, heads, most, blocks):
     (plan,) = _planned([(300, None, most, batch, heads)])
-    assert plan.steps == 1 and [(b.batch, b.heads) for b in plan.blocks()] == blocks
+    assert plan.steps == 1 and [(b.batch, b.heads) for b in plan.blocks(batch, heads)] == blocks
 
 
 def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_under_both_maxima():
@@ -107,7 +96,7 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
              for most in (None, 1, 2, 3, 5, 8, 13, 64) for batch in (1, 3) for heads in (1, 4, 6)]
     for (length, tokens, most, batch, heads), plan in zip(calls, _planned(calls), strict=True):
         covered = []
-        for block in plan.blocks():
+        for block in plan.blocks(batch, heads):
             (b0, b1), (h0, h1) = block.batch, block.heads
             assert b1 - b0 == 1 or (h0, h1) == (0, heads), "a block of several sequences holds all their write heads"
             assert (b1 - b0) * (h1 - h0) <= (most or batch * heads), "no block passes the head maximum"
@@ -116,20 +105,21 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
         if most is not None and most < batch * heads:
             whole = most // heads if most >= heads else 0
             assert (plan.block_sequences, plan.block_heads) == ((whole, heads) if whole else (1, most)), "the most a block"
-        assert plan.bounds()[-1][1] == length and 0 < plan.last <= plan.tokens <= (tokens or length)
+        assert plan.bounds(length)[-1][1] == length and 0 < plan.last(length) <= plan.tokens <= (tokens or length)
 
 
 def test_execution_is_the_only_selector_and_the_default_is_bounded_head_first():
     layer = _host_layer()
     assert layer.execution is fsla.default_execution
-    record = layer._execution(torch.empty(2, 300, 32), False, "full")
-    assert record.strategy == fsla.HeadFirst(max_tokens=65_536)
-    assert record.plan == SegmentPlan.whole(300, 2, 4)
+    context = context_of(layer, torch.empty(2, 300, 32), stateful=False, output="full")
+    strategy = layer.execution(context)
+    assert strategy == fsla.HeadFirst(max_tokens=65_536)
+    assert strategy._shape(context) == _StepShape(1, 300, 2, 4)
     layer.execution = fsla.max_tokens(300)
-    record = layer._execution(torch.empty(2, 300, 32), False, "full")
-    assert record.strategy == fsla.HeadFirst(max_tokens=300)
+    choice = layer.execution(context)
+    assert choice == fsla.HeadFirst(max_tokens=300)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        record.strategy.max_tokens = 1
+        choice.max_tokens = 1
 
 
 @pytest.mark.parametrize("invalid", [0, -1, True, 1.5])
@@ -269,9 +259,9 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     assert whole.shape == cut.shape == (batch, length, layer.num_heads, layer.op_d_v)
     assert calls == [
         (b1 - b0, h1 - h0, -(-(end - start) // 64) * 64)
-        for block in plan.blocks()
+        for block in plan.blocks(batch, layer.num_heads)
         for (b0, b1), (h0, h1) in [(block.batch, block.heads)]
-        for start, end in plan.bounds()
+        for start, end in plan.bounds(length)
     ], "each head block, then each token range in it"
     torch.testing.assert_close(cut, whole, rtol=2 ** -8, atol=0)
 
@@ -398,8 +388,8 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
 
     def plan_for(length, strategy, batch, heads):
         layer = _host_layer(heads=heads).cuda()
-        layer.execution = lambda _: strategy
-        return layer._execution(torch.empty(batch, length, 32, device="cuda"), False, "full").plan
+        x = torch.empty(batch, length, 32, device="cuda")
+        return strategy._shape(context_of(layer, x, stateful=False, output="full"))
 
     scale = lambda n: None if n is None else n * window // W  # noqa: E731
     for length, maximum, steps, tokens, _ in CASES:
@@ -407,7 +397,7 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
         assert (plan.steps, plan.tokens, plan.block_sequences, plan.block_heads) == (steps, scale(tokens), 1, 3)
     for batch, heads, most, blocks in HEAD_CASES:
         plan = plan_for(300, fsla.HeadFirst(max_heads=most), batch=batch, heads=heads)
-        assert [(b.batch, b.heads) for b in plan.blocks()] == blocks
+        assert [(b.batch, b.heads) for b in plan.blocks(batch, heads)] == blocks
     with pytest.raises(RuntimeError, match=rf"the window is {window} tokens") as refused:
         plan_for(3 * window, fsla.HeadFirst(max_tokens=window - 1), batch=1, heads=1)
     assert f"maximum of {window - 1}" in str(refused.value)
@@ -437,6 +427,7 @@ def _host_planner(monkeypatch, *, window=64, fill=2):
 @pytest.mark.parametrize("retained", [False, True])
 @pytest.mark.parametrize("most", [1, 4, 6])
 def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, order, retained, most):
+    from fsla.execution.memory import _peak
     from fsla.execution.strategies import _observe_execution
 
     _host_planner(monkeypatch)
@@ -465,17 +456,18 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     with torch.no_grad(), _observe_execution() as records:
         result, after = layer(x, continuation=fsla.LayerContinuation(state))
     context, = contexts
-    record, = records
-    assert record.context == context and record.strategy == choice
+    (observed, strategy, shape), = records
+    assert observed is context and strategy is choice
     assert context.output == "full" and context.stateful == retained
     assert context.length == 129 and context.read_terms == 2
     assert context.capability == (0, 0) and context.multiprocessors == 0
     assert context.logical_widths == _HOST_WIDTHS and context.hidden_width == 32
-    assert record.working_memory_bytes == choice.working_memory_bytes(context)
-    plan = record.plan
-    assert plan.bounds() == [(0, 64), (64, 128), (128, 129)]
-    visits = ([(b, i) for b in plan.blocks() for i, _ in plan.bounds()] if order is fsla.HeadFirst else
-              [(b, i) for i, _ in plan.bounds() for b in plan.blocks()])
+    assert strategy.working_memory_bytes(context) == _peak(context, strategy, shape)[0]
+    bounds = shape.bounds(context.length)
+    blocks = shape.blocks(context.batch, context.write_heads)
+    assert bounds == [(0, 64), (64, 128), (128, 129)]
+    visits = ([(b, i) for b in blocks for i, _ in bounds] if order is fsla.HeadFirst else
+              [(b, i) for i, _ in bounds for b in blocks])
     assert calls == [(x[b.batch[0], i].storage_offset(), layer.route_W[b.heads[0]].storage_offset()) for b, i in visits]
     assert projections == ([(3, 129, 128)] if order is fsla.HeadFirst else [(3, 64, 128)] * 2 + [(3, 1, 128)])
     torch.testing.assert_close(result, reference, rtol=2 ** -7, atol=2 ** -7)

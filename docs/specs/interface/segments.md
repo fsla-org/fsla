@@ -17,7 +17,10 @@ Capture runs the Python selector once. CUDA Graph replays use the captured geome
 write heads, read terms, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
-Choose a library `ExecutionStrategy`. Invalid bounds fail before any caller state changes.
+The selector returns a library `ExecutionStrategy`. The layer runs that strategy directly on the same context.
+Execution and working memory estimation use the same calculation for the step count, tokens per step,
+sequences per block and heads per block. Only the measurement harness records the realized traversal.
+Invalid bounds fail before any caller state changes.
 
 | Strategy | Traversal | Output |
 | --- | --- | --- |
