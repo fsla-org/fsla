@@ -122,12 +122,11 @@ def test_the_packed_layout_is_the_write_levels_then_each_read_terms_untied_level
     assert RouterLayout(Topology(widths=(4,), write=(softmax(),), read=((softmax(),),) * 3)).packed_router_width == 16
 
 
-def test_the_support_words_hold_a_column_for_every_solve_that_makes_zeros():
+def test_only_untied_sparse_read_levels_allocate_mask_storage():
     topology = Topology(widths=(4, 2, 3), write=(entmax(1.5), softmax(), softmax()),
                         read=((tied(), entmax(2.0), softmax()),))
     layout = RouterLayout(topology)
-    assert layout.write_support_offsets == (0, -1, -1) and layout.write_support_width == 4
-    assert layout.read_support_offsets == (-1, 0, -1) and layout.read_support_width == 2
+    assert [layout.has_read_mask_storage(i) for i in range(3)] == [False, True, False]
 
 
 def test_the_projection_validates_the_packed_parameter_against_the_layout():
@@ -156,3 +155,8 @@ def test_the_projection_validates_the_packed_parameter_against_the_layout():
 
 def test_a_wide_level_is_bounded_without_limiting_total_capacity():
     assert Topology(widths=(256,) * 3, write=(softmax(),) * 3, read=((SoftmaxActivation(),) * 3,)).N == 256 ** 3
+
+
+def test_production_routing_width_limit_rejects_at_the_level():
+    with pytest.raises(ValueError, match="width must be <= 256"):
+        Topology(widths=(257,), write=(softmax(),), read=((softmax(),),))

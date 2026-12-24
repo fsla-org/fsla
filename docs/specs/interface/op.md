@@ -4,7 +4,7 @@ spec: The op is `prefill(routes, values, masks, density, *, state, decay)` and `
 applies-to:
   - "fsla/ops/prefill.py"
   - "fsla/ops/decode.py"
-  - "fsla/interface.py"
+  - "fsla/ops/prefill.py"
   - "fsla/__init__.py"
 ---
 ## What

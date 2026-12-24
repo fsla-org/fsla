@@ -39,7 +39,7 @@ initialized. Each window adds to the preceding window's result in place. A tile 
 After the last update completes, the CTA encodes the result if the caller supplied an exit buffer. Entry and
 exit can use the same buffer.
 
-Across [segment boundaries](../../interface/segments.md#plan-once) only the page-format state persists.
+Across [segment boundaries](../../interface/execution.md#plan-once) only the page-format state persists.
 Each launch maps its own fold order to the [stored width and level order](../../state/format.md#stored-width).
 A whole-window cut preserves pair membership. The segmented comparison includes the extra rounding at the cut.
 

@@ -15,8 +15,7 @@ import pytest
 import torch
 
 import fsla
-from fsla.engine import decode_step
-from fsla.ops import decode as bodies
+from fsla.ops import decode as decode_ops
 from fsla.ops.descriptor import Descriptor
 from fsla.ops.produce import produce_decode
 from fsla.routing.quant import tile_shape
@@ -47,8 +46,8 @@ def test_decode_accepts_the_layer_producers_padded_values_and_state(logical, wid
     state = layer.new_state(1, values.device)
     assert values.shape == (1, 1, 2, width) and state.shape[-1] == width + 1
     assert not values[..., logical:].count_nonzero()
-    decode_step.validate_context(routes, values, state, None)
-    decode_step.backing(state, routes, values)
+    decode_ops.validate_context(routes, values, state, None)
+    decode_ops.backing(state, routes, values)
 
 
 def test_decode_refuses_a_state_with_the_same_head_count_split_across_different_sequences():
@@ -87,11 +86,11 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
     assert read_terms * H_w == H and H != 1, "the case tells the term planes from the write heads"
 
     entry = _Entry()
-    monkeypatch.setattr(bodies, "extension", lambda: entry, raising=False)
-    held = bodies.DecodeScratch.build(B * H_w, 32, "cpu")
+    monkeypatch.setattr(decode_ops, "extension", lambda: entry, raising=False)
+    held = decode_ops.DecodeScratch.build(B * H_w, 32, "cpu")
     descriptor = Descriptor(kernel="decode", device=-1, call=(("stamp", 0),), words=(1, 2, 3))
-    launch = decode_step.build_launch(descriptor, routes, values, torch.empty(0), held)
-    y = bodies.step(launch)
+    launch = decode_ops.build_launch(descriptor, routes, values, torch.empty(0), held)
+    y = decode_ops.step(launch)
 
     (call,) = entry.calls
     for side, heads in (("read", H), ("write", H_w)):
@@ -107,21 +106,21 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
 
     assert tuple(y.shape) == (B, 1, H_w, d_v)
     assert y is call["out"] and torch.equal(y.float().flatten(), torch.arange(B * H_w * d_v).bfloat16().float())
-    assert tuple(call["joint"].shape) == (B * H_w, 32 + bodies.ROW_PAD) and tuple(call["arrivals"].shape) == (B * H_w,)
-    assert call["ctas"] == 0 and call["eps"] == bodies.READOUT_EPS and not call["dependent"]
+    assert tuple(call["joint"].shape) == (B * H_w, 32 + decode_ops.ROW_PAD) and tuple(call["arrivals"].shape) == (B * H_w,)
+    assert call["ctas"] == 0 and call["eps"] == decode_ops.READOUT_EPS and not call["dependent"]
 
     # A token sliced out of a multi-sequence chain has a gap between batches.
     token = torch.stack((values, values), dim=1)[:, 0]
     assert not token.is_contiguous()
-    strided = decode_step.build_launch(descriptor, routes, token, launch.operands.state_plane, held)
-    assert strided.operands.v.is_contiguous() and torch.equal(strided.operands.v, token)
+    strided = decode_ops.build_launch(descriptor, routes, token, launch.state_plane, held)
+    assert strided.v.is_contiguous() and torch.equal(strided.v, token)
 
 
 def test_stamped_step_binds_and_plays_the_same_operands_once(monkeypatch):
     _, routes, values = _layer_step(32)
     descriptor = Descriptor(kernel="decode", device=-1, call=(("stamp", 1),), words=(1, 2, 3))
-    held = bodies.DecodeScratch.build(2, 32, "cpu")
-    launch = decode_step.build_launch(descriptor, routes, values, torch.empty(0), held)
+    held = decode_ops.DecodeScratch.build(2, 32, "cpu")
+    launch = decode_ops.build_launch(descriptor, routes, values, torch.empty(0), held)
     events = []
     calls = []
 
@@ -137,9 +136,9 @@ def test_stamped_step_binds_and_plays_the_same_operands_once(monkeypatch):
 
     entry = SimpleNamespace(decode=decode, fsla_trace_hold=hold,
                             fsla_trace_play=lambda: events.append("play"), fsla_trace_done=lambda: events.append("done"))
-    monkeypatch.setattr(bodies, "extension", lambda: entry)
+    monkeypatch.setattr(decode_ops, "extension", lambda: entry)
     monkeypatch.setattr("fsla.ops._ext.extension", lambda: entry)
-    y = bodies.step(launch)
+    y = decode_ops.step(launch)
     assert events == ["hold", "decode", "play", "decode", "done"]
     bind, play = calls
     assert all(a is b for a, b in zip(bind, play, strict=True))

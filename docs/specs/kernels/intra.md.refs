@@ -5,11 +5,11 @@
 {"pinned_at": "afbb1175a5f6", "reviewed": true, "sha256": "97aa85f8814cf27f", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "7a02dba8cd79", "reviewed": true, "sha256": "c111f4de01504800", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "fda65bb34900", "reviewed": true, "sha256": "174205d37a0b9a9b", "target": "docs/specs/kernels/carry.md#oracle-rule"}
-{"pinned_at": "fda65bb34900", "reviewed": true, "sha256": "ca771e2dbed90d13", "target": "docs/specs/kernels/intra.md#readout"}
-{"pinned_at": "fda65bb34900", "reviewed": true, "sha256": "a18e50777ddac39d", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "85afa57b9f2c3a3e", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "b6e3876d26f9cc04", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "61bd241ac307", "reviewed": true, "sha256": "5a2c73d704a2a85e", "target": "fsla/ops/intra.py::intra"}
 {"pinned_at": "07629f523c26", "reviewed": true, "sha256": "", "target": "fsla/ops/prefill.py"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "fsla/ops/readout.py"}
-{"pinned_at": "fda65bb34900", "reviewed": true, "sha256": "101a3bce4b7656e1", "target": "fsla/ops/readout.py::model"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "", "target": "hardware/kernels/prefill/tests/oracle_pair.py"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "101a3bce4b7656e1", "target": "tests/oracle/readout.py::model"}
 {"pinned_at": "be0957ae151e", "reviewed": true, "sha256": "", "target": "tests/oracle/tolerances.py"}

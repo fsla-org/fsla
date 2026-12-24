@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import torch
 
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from tests.oracle.cells import with_gain
 from tests.oracle.draws import _topology as _softmax_topology
 

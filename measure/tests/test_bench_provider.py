@@ -49,42 +49,43 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
 
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
-    assert {"produce", "layer_decode", "layer_decode_populated"} <= names <= {
+    assert names == {
         "produce", "produce_decode", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_prefill_stateful",
-        "layer_op"}
+        "layer_op", "layer_op_stateful", "decode_public_populated", "forward_decode_populated",
+        "forward_decode_empty", "forward_prefill", "forward_prefill_stateful"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
     assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 
 
-def test_a_decode_cells_arm_is_the_decode_step(binary):
-    assert set(provider.arms(by_name(DECODE_CELL))) == {"decode_step"}
+def test_a_decode_cell_has_prepared_and_public_steps(binary):
+    assert set(provider.arms(by_name(DECODE_CELL))) == {"decode_step", "decode_public"}
 
 
 @pytest.mark.parametrize("level", [0, 1])
 def test_decode_timing_uses_the_requested_descriptor_and_resets_the_plane(monkeypatch, level):
     import torch
 
-    from fsla.engine import decode_step as engine
+    from fsla.ops import decode as decode_ops
 
     routes, values, state = object(), object(), object()
-    plane = torch.ones(4, dtype=torch.uint8)
+    plane = torch.zeros(4, dtype=torch.uint8)
     selected = []
     monkeypatch.setattr("measure.cells.decode.step", lambda cell, device: (routes, values, state))
-    monkeypatch.setattr(engine, "validate_context", lambda *args: None)
-    monkeypatch.setattr(engine, "prepare", lambda *args, stamp: (stamp, None, plane))
-    monkeypatch.setattr(engine, "build_launch", lambda descriptor, *args: descriptor)
+    monkeypatch.setattr(decode_ops, "validate_context", lambda *args: None)
+    monkeypatch.setattr(decode_ops, "prepare", lambda *args, stamp: (stamp, None, plane))
+    monkeypatch.setattr(decode_ops, "build_launch", lambda descriptor, *args: descriptor)
 
     def execute(descriptor):
         selected.append(descriptor)
-        plane.zero_()
+        plane.fill_(1)
 
-    monkeypatch.setattr(engine, "step", execute)
+    monkeypatch.setattr(decode_ops, "step", execute)
     launch = SUBJECTS["decode_step"].build({"cell": by_name(DECODE_CELL), "stamp_level": level})
     assert not selected
     launch.call()
-    assert selected == [level] and not plane.any()
+    assert selected == [level] and plane.all()
     launch.reset()
-    assert plane.all()
+    assert not plane.any() and launch.snapshot is None
 
 
 def test_an_arm_is_offered_only_where_the_binary_carries_its_kernel(binary):
@@ -125,7 +126,7 @@ def test_a_subject_applies_by_the_cells_facts_never_its_name():
     assert "layer_prefill_continued" in continued
     assert not continued & {"layer_prefill", "layer_prefill_stateful", "layer_decode", "produce"}
     assert "layer_prefill_continued" not in prefill_only
-    assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step"]
+    assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step", "decode_public"]
     assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
     #: the intra reads one to four levels, each a power of two from 16 to 256, at the caller's d_v of whole 8-channel
     #: pieces up to 128, never padded: a cell outside its law takes no prefill
@@ -242,7 +243,7 @@ def test_fold_timing_boundaries(monkeypatch, arm, mode):
     monkeypatch.setattr("measure.cells.decode.seed", lambda s, x: s._plane.fill_(1))
     monkeypatch.setattr(cells, "realize", lambda _spec: draw)
     descriptor = Descriptor(kernel="prefill", device=-1, call=(("stamp", 0),), words=())
-    monkeypatch.setattr("fsla.engine.prefill_call.descriptor_of", lambda *_a, **_kw: descriptor)
+    monkeypatch.setattr("fsla.ops.prefill.descriptor_of", lambda *_a, **_kw: descriptor)
     state = torch.zeros(8, dtype=torch.uint8)
     monkeypatch.setattr(fsla, "dense_state", lambda *_a, **_kw: SimpleNamespace(_plane=state))
     workspace = torch.zeros(256, dtype=torch.uint8)

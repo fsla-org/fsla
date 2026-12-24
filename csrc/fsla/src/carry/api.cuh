@@ -33,6 +33,6 @@ std::vector<std::vector<std::int64_t>> arms();
 int cluster_bits(const plan::CarryCall& call, std::int64_t heads, int sms);
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int cluster_bits,
-              cudaStream_t stream);
+              bool dependent, cudaStream_t stream);
 
 }  // namespace fsla::carry

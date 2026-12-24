@@ -3,7 +3,8 @@ id: testing/stream-discipline
 rule: A path that crosses a stream instantiates all four stream checks.
 applies-to:
   - "tests/integration/**"
-  - "fsla/engine/**"
+  - "fsla/ops/**"
+  - "fsla/execution/**"
 enforced-by: review: which paths cross a stream
 ---
 ## Good

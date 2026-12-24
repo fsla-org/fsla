@@ -11,7 +11,6 @@
 
 #include <cstdint>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "carry/api.cuh"
@@ -20,7 +19,6 @@
 #include "produce/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
-#include "common/select.cuh"
 #include "common/torch_seam.cuh"
 #include "intra/api.cuh"
 #include "readout/api.cuh"
@@ -29,20 +27,7 @@
 using fsla::check_arch_table;
 using fsla::Tensor;
 
-namespace {
-
-//: A DEVICE'S CARD (`common/select.cuh`): its compute capability and its family's name (`kFamilyNames`, generated from the one
-//: list the `Family` enum is)
-std::tuple<int64_t, std::string> device_card_op(int64_t device) {
-  const fsla::Card& c = fsla::card_of(static_cast<int>(device));
-  return {c.cc, fsla::arch::kFamilyNames[static_cast<int>(c.traits.family)]};
-}
-
-}  // namespace
-
 STABLE_TORCH_LIBRARY(fsla, m) {
-  // ---- the device's card and the stamps -------------------
-  m.def("device_card(int device) -> (int, str)");
   m.def("csrc_build_stamp() -> int");
 
   m.def(
@@ -84,16 +69,9 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "carry_plan_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int tokens) -> int");
   m.def(
       "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int tokens) -> int[]");
-  m.def(
-      "fsla_step_policy(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int batch, "
-      "int length, int limit) -> int[]");
-  m.def(
-      "fsla_segment_plan(int length, int max_tokens, int max_heads, int batch, int heads, "
-      "int window) -> int[]");
 }
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
-  m.impl("device_card", TORCH_BOX(&device_card_op));
   m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));
@@ -112,8 +90,6 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_prefill_window", TORCH_BOX(&fsla::plan::fsla_prefill_window));
   m.impl("carry_plan_bytes", TORCH_BOX(&fsla::plan::carry_plan_bytes));
   m.impl("fsla_step_bytes", TORCH_BOX(&fsla::plan::fsla_step_bytes));
-  m.impl("fsla_step_policy", TORCH_BOX(&fsla::plan::fsla_step_policy));
-  m.impl("fsla_segment_plan", TORCH_BOX(&fsla::plan::fsla_segment_plan));
 
   m.impl("csrc_build_stamp", TORCH_BOX(&fsla::csrc_build_stamp));
 }

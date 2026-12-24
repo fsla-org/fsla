@@ -6,7 +6,7 @@ Until the K31 batch (baseline = tag `baseline/pre-k31`) this file walked the
 whole stateful surface through the prefill op -- bind-then-continue, chained
 halves vs one whole call, clone independence. Those claims are claims about the PREFILL BINDING PATH,
 which is deleted, and they return with it; what remains gated
-here is the engine's state-type refusal.
+here is the prefill state-type refusal.
 """
 from __future__ import annotations
 
@@ -51,12 +51,12 @@ def _inputs(seed=0, T=_T, B=2):
 
 
 def test_a_raw_tensor_is_not_a_state():
-    """The engine's fast-fail refuses a raw tensor where a FSLAState belongs.
+    """Prefill refuses a raw tensor where a FSLAState belongs.
 
     Gated at `validate_context`, the check `prefill` runs on its arguments before it builds its
     descriptor, where the unbuilt kernels are refused by name.
     """
-    from fsla.engine.prefill_call import PrefillContext, validate_context
+    from fsla.ops.prefill import PrefillContext, validate_context
 
     producer, (x, v) = _producer(), _inputs()
     routes = producer(x)

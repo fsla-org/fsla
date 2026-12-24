@@ -71,16 +71,12 @@ _LAUNCHLESS = {
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
     "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
-    "fsla_segment_plan": "a host derivation over a call's length, batch and write heads, a policy's maxima and the device's "
-    "window (common/plan/segments.h); no device work",
     "carry_plan_bytes": "a host derivation over the call's shape and the device's window (the planning launch's workspace "
     "layout, common/plan/carry_plan.h); launches nothing",
     "fsla_decode_launch": "a host derivation over a descriptor, which was made against the contract (the device's read); "
     "no device work",
-    "fsla_step_bytes": "a host derivation over a step's shape and the device's window (common/plan/segments.h); "
+    "fsla_step_bytes": "a host derivation over a step's shape and the device's window (common/plan/step_memory.h); "
     "no device work",
-    "fsla_step_policy": "a host derivation over a step's shape and length, a byte limit and the device's window and SM "
-    "count (common/plan/segments.h); no device work",
     "carry_build_stamp": "returns a compiled-in stamp",
     "intra_build_stamp": "returns a compiled-in stamp",
     "csrc_build_stamp": "returns a compiled-in stamp",
@@ -93,7 +89,6 @@ _LAUNCHLESS = {
     "fsla_trace_play": "a held call's second pass: each launch on its rows (common/stamp_rows.cuh); no device work",
     "fsla_trace_reset": "drains and discards a recording (common/stamp_rows.cuh), launches no kernel",
     "fsla_trace_done": "checks a held call's second pass made every launch (common/stamp_rows.cuh); no device work",
-    "device_card": "admits the device's card (the closed-world checks, common/select.cu) and reads it; no device work",
 }
 
 
@@ -196,7 +191,8 @@ def test_this_device_is_tabulated_and_the_gate_admits_it():
     because the entry is where the call site is. The producer's one launch is that entry.
     """
     from fsla import Routing, RoutingTerm
-    from fsla.ops.produce import ProducerWeights, produce_prefill
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.projection import ProducerWeights
     from fsla.routing.types import softmax
     #: refuses by name where no device part of the registry states this device's architecture: the part is then the one to add
     registry.device_arch(*torch.cuda.get_device_capability())

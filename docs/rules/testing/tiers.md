@@ -20,7 +20,7 @@ keeps its pair and arms beside its descriptors (`hardware/kernels/prefill/tests/
 `tests/tier.bzl`'s `cpu_test` and `device_test`, which take the file from the package they are called in. A tool's, a lint's and a `.bzl` family's
 are beside them (`tools/tests/`, `tools/lint/tests/`, `bazel/tests/`). A test that spans packages or reads the whole build graph, the registry as a whole
 or many packages' sources is an integration test, in `tests/integration/` (its targets tagged `integration`, as `cpu_test` and `device_test` tag a file of that package). The Python package `fsla` and its
-subpackages keep theirs in `fsla/tests/`, `fsla/ops/tests/`, `fsla/engine/tests/` and `fsla/routing/tests/`. `tests/oracle/` is the oracle's shared library: the tolerances, the references, the corner cells and the reference's own checks; `tests/integration/` holds what crosses packages. There is no tests/unit.
+subpackages keep theirs in `fsla/tests/`, `fsla/ops/tests/` and `fsla/routing/tests/`. `tests/oracle/` is the oracle's shared library: the tolerances, the references, the corner cells and the reference's own checks; `tests/integration/` holds what crosses packages. There is no tests/unit.
 No Python under `csrc/` or `hardware/kernels/` sits outside a `tests/` subfolder.
 
 Blake (2026-12-09), on one executor with each kernel's pair beside that kernel and tests/oracle/ reduced to a small shared

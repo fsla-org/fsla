@@ -1,7 +1,7 @@
 {"python": "3.11"}
-{"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "e049ec8d50f4217e", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "06ffa8fc0c7fd4c3", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/build/shipping.md"}
 {"pinned_at": "b00bb7d9379b", "reviewed": true, "sha256": "9dc937226621750c", "target": "docs/specs/kernels/producer.md#decode-mode"}
 {"pinned_at": "8e778e3e57e2", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}
-{"pinned_at": "170a54053135", "reviewed": true, "sha256": "00153951854d1b75", "target": "docs/specs/state/format.md#two-topologies"}
+{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "c6bffe989733d793", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "fsla/ops/produce.py"}

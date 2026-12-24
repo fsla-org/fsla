@@ -1,107 +1,23 @@
-"""A constant that changes the FUNCTION has exactly one home, and this checks it.
-
-The readout epsilon appeared four times as a bare literal -- in the oracle, the
-fused consumer, decode and the then-public `fsla_func` -- and the four defaults
-merely happened to agree (an audit finding). Four agreeing literals are
-indistinguishable from four independent decisions until one of them is edited, at
-which point the oracle and the kernel compute different functions and every Tier 1
-gate reports the difference as a kernel bug.
-
-Three sites remain: the API contract took the `eps` knob off the public
-surface entirely, which is the same conclusion reached from the other end -- a
-number that changes the FUNCTION is not a caller's argument. The grep rule below
-is the one that still covers the whole package, including the entry point that no
-longer has a parameter to check.
-
-Two claims, and the second is the one with teeth:
-
-1. **EVERY SITE READS THE SAME OBJECT** -- checked at runtime, through the
-   signatures a caller actually gets.
-2. **NO SITE COULD DRIFT BACK** -- checked statically. A future edit that
-   re-inlines the literal fails here rather than passing silently, because the
-   default's AST node must be the NAME, not a number.
-
-No device, no build: this reads source and signatures.
-"""
+"""The readout constant is shared by the FP64 oracle, decode and readout."""
 from __future__ import annotations
 
-import ast
 import inspect
 from pathlib import Path
-
-import pytest
 
 from fsla.ops.constants import READOUT_EPS
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: Every entry point that takes the readout epsilon, as (module path, function).
-#: Adding a fifth is fine; adding one that does not appear here is what rule 2
-#: below refuses.
-EPS_SITES = (
-    ("fsla/ops/naive.py", "naive_fsla"),
-    ("fsla/ops/decode.py", "step"),
-)
 
-#: The retired tiled consumer's row is dropped. Its replacement is NOT
-#: another row here, because the chunk arm
-#: takes no epsilon PARAMETER -- the executor passes the constant straight
-#: into the launch. Rule 3 below is what covers it: a literal epsilon anywhere in
-#: the package is refused wherever it appears, parameter or not.
+def test_the_oracle_and_both_cuda_readouts_share_the_definition():
+    from fsla.ops import decode, readout
+    from fsla.oracle.naive import naive_fsla
 
-
-def _function_defs(path: Path):
-    tree = ast.parse(path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield node
-
-
-def _eps_default_node(path: Path, function: str):
-    for node in _function_defs(path):
-        if node.name != function:
-            continue
-        args = node.args
-        for arg, default in zip(args.kwonlyargs, args.kw_defaults):
-            if arg.arg == "eps":
-                return default
-        positional = args.posonlyargs + args.args
-        defaults = args.defaults
-        for arg, default in zip(positional[len(positional) - len(defaults):], defaults):
-            if arg.arg == "eps":
-                return default
-    raise AssertionError(f"{path}::{function} has no `eps` parameter")
-
-
-@pytest.mark.parametrize("relative,function", EPS_SITES)
-def test_every_eps_default_is_the_named_constant_not_a_literal(relative, function):
-    """Rule 2: the default is the NAME. A re-inlined literal fails right here."""
-    node = _eps_default_node(ROOT / relative, function)
-    assert isinstance(node, ast.Name), (
-        f"{relative}::{function} defaults `eps` to "
-        f"{ast.dump(node)} -- it must be the imported name `READOUT_EPS`, so the "
-        f"definition has one home"
-    )
-    assert node.id == "READOUT_EPS"
-
-
-def test_every_eps_default_is_the_same_value_at_runtime():
-    """Rule 1, through the signature a caller actually binds against."""
-    from fsla.ops.decode import step
-    from fsla.ops.naive import naive_fsla
-
-    for fn in (naive_fsla, step):
-        default = inspect.signature(fn).parameters["eps"].default
-        assert default == READOUT_EPS, f"{fn.__qualname__} binds eps={default}"
+    assert inspect.signature(naive_fsla).parameters["eps"].default == READOUT_EPS
+    assert decode.READOUT_EPS == readout.READOUT_EPS == READOUT_EPS
 
 
 def test_no_module_under_fsla_inlines_the_readout_epsilon():
-    """The literal is gone from the package, not merely unused at the four sites.
-
-    Deliberately grep-level over `fsla/`: a fifth call site that spells the number
-    instead of importing it is the drift this file exists to stop, and it would
-    not be in `EPS_SITES` to be found by the AST rule.
-    """
     literal = repr(READOUT_EPS)
     offenders = []
     for path in sorted((ROOT / "fsla").rglob("*.py")):

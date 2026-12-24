@@ -23,12 +23,7 @@ from __future__ import annotations
 #: of a NaN. Changing it changes the function everywhere, not just at zero: the
 #: readout is a ratio, so every output is scaled by ``den/(den + eps)``.
 #:
-#: The value is shared by the oracle (``fsla/ops/naive.py``) and decode
-#: (``fsla/ops/decode.py``); the deleted chunk consumer read it too, and the intra
-#: will again. It is NOT on the public surface: ``fsla.prefill`` takes no ``eps``,
-#: because a number that changes the function is not a caller's argument. The
-#: kernel holds no copy either -- the decode config takes ``eps`` as a runtime
-#: argument -- so this constant is the single origin of the value on every path.
+#: One readout constant for the oracle and both production paths.
 READOUT_EPS = 1e-5
 
 __all__ = ["READOUT_EPS"]

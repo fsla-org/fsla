@@ -40,7 +40,7 @@ def test_a_dense_layer_cell_builds_the_layer_of_its_alternating_partner_of_one_s
         alt = cells.get(name.replace("layer-dense-softmax-", "layer-alt-entmax1.5-", 1)) if "-dense-" in name else None
         if alt is not None and alt.seed == dense.seed and 7400 < dense.seed < 7500:
             pairs.append((dense, alt))
-    assert sorted(d.seed for d, _ in pairs) == [7401, 7410, 7412, 7414]
+    assert sorted(d.seed for d, _ in pairs if not d.decode_steps) == [7401, 7410, 7412, 7414]
     for dense, alt in pairs:
         layers = [Fixture(PARTS, cell=dataclasses.replace(c, tokens=64), device="cpu")["layer"] for c in (dense, alt)]
         assert layers[0].state_dict().keys() == layers[1].state_dict().keys(), dense.name

@@ -2,7 +2,7 @@
 id: semantics/affine-recurrence
 spec: The state update is affine in the input and never reads the state.
 applies-to:
-  - "fsla/ops/naive.py"
+  - "fsla/oracle/naive.py"
   - "csrc/fsla/src/carry/**"
   - "csrc/fsla/src/decode/**"
 ---

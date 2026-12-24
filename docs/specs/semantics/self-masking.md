@@ -2,7 +2,7 @@
 id: semantics/self-masking
 spec: A route not taken is an exact zero and changes nothing: reading too much costs time, never correctness.
 applies-to:
-  - "fsla/ops/naive.py"
+  - "fsla/oracle/naive.py"
   - "csrc/fsla/src/**"
 ---
 ## What

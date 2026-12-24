@@ -113,7 +113,6 @@ def test_a_state_is_on_its_planes_device_as_torch_resolved_it(monkeypatch):
     """A state made on ``"cuda"`` is on its plane's ``cuda:0`` -- the device a call's routing carries -- so the seam's
     device check admits the routing on the state's own device and still refuses another (no CUDA: the plane's
     allocation stands in, resolving ``"cuda"`` as torch does on device 0)."""
-    from fsla.engine.facts import planes
 
     asked = []
 
@@ -122,7 +121,7 @@ def test_a_state_is_on_its_planes_device_as_torch_resolved_it(monkeypatch):
             asked.append(device)
             self.device = torch.device("cuda", 0) if device == torch.device("cuda") else device
 
-    monkeypatch.setattr(planes, "dense_plane", lambda _bh, _atoms, _page_bytes, *, device: _Plane(device))
+    monkeypatch.setattr(torch, "zeros", lambda shape, *, dtype, device: _Plane(device))
     s = fsla.dense_state(ALTERNATING_G4, batch=2, write_heads=3, d_v=40, device="cuda")
     assert asked == [torch.device("cuda")] and s.device == torch.device("cuda", 0)
     routes = types.SimpleNamespace(topology=ALTERNATING_G4, batch=2, write_heads=3, device=torch.device("cuda", 0))
@@ -134,7 +133,7 @@ def test_a_state_is_on_its_planes_device_as_torch_resolved_it(monkeypatch):
 
 def test_materialize_undoes_the_storage_order_alone():
     s = fsla.dense_state(ALTERNATING_G4, batch=1, write_heads=1, d_v=32, device="cpu")
-    from fsla.ops.state_format import encode_pages
+    from fsla.state_format import encode_pages
 
     #: a leaf's value is its storage index; the declared view reads it back at (d0, d1) = storage (d1, d0)
     stored = torch.zeros(1, 256, 33)
@@ -166,7 +165,7 @@ def test_a_state_of_odd_widths_stores_their_aligned_widths_and_reports_the_logic
 def test_materialize_drops_the_digits_past_the_logical_width_and_undoes_the_order():
     """Each stored leaf holds its storage index; the logical leaves read back in the declared order over the logical widths,
     the stored-but-unused digits dropped."""
-    from fsla.ops.state_format import encode_pages
+    from fsla.state_format import encode_pages
 
     s = fsla.dense_state(ODD, batch=1, write_heads=1, d_v=32, device="cpu")
     stored_widths = s.format.stored_widths

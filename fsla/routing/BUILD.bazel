@@ -6,13 +6,31 @@ load("@devtools_tree//:tree.bzl", "TRACKED")
 package(default_visibility = ["//:__subpackages__"])
 
 filegroup(
-    name = "core",
+    name = "init",
     srcs = [
         "__init__.py",
-        "activations.py",
-        "topology.py",
-        "types.py",
         "//fsla:init",
+    ],
+)
+
+filegroup(
+    name = "activations",
+    srcs = [
+        "activations.py",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "composition",
+    srcs = [
+        "composition.py",
+        ":factors",
+        ":init",
+        ":producer",
+        ":projection",
+        ":side_gain",
+        ":types",
     ],
 )
 
@@ -20,7 +38,8 @@ filegroup(
     name = "decay",
     srcs = [
         "decay.py",
-        ":core",
+        ":init",
+        ":types",
     ],
 )
 
@@ -28,8 +47,9 @@ filegroup(
     name = "factors",
     srcs = [
         "factors.py",
-        ":core",
+        ":init",
         ":quant",
+        ":types",
     ],
 )
 
@@ -37,8 +57,9 @@ filegroup(
     name = "masks",
     srcs = [
         "masks.py",
-        ":core",
         ":factors",
+        ":init",
+        ":types",
     ],
 )
 
@@ -46,8 +67,9 @@ filegroup(
     name = "producer",
     srcs = [
         "producer.py",
-        ":core",
+        ":init",
         ":projection",
+        ":types",
     ],
 )
 
@@ -55,7 +77,8 @@ filegroup(
     name = "projection",
     srcs = [
         "projection.py",
-        ":core",
+        ":init",
+        ":types",
     ],
 )
 
@@ -63,17 +86,7 @@ filegroup(
     name = "quant",
     srcs = [
         "quant.py",
-        ":core",
-    ],
-)
-
-filegroup(
-    name = "reference",
-    srcs = [
-        "reference.py",
-        "//fsla/routing/entmax:reference",
-        ":core",
-        ":projection",
+        ":init",
     ],
 )
 
@@ -81,7 +94,25 @@ filegroup(
     name = "side_gain",
     srcs = [
         "side_gain.py",
-        ":core",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "topology",
+    srcs = [
+        "topology.py",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "types",
+    srcs = [
+        "types.py",
+        ":activations",
+        ":init",
+        ":topology",
     ],
 )
 

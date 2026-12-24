@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE PREFILL OP'S PAIR (`fsla_devtools.compare.pair`): `fsla.prefill` over a central carry cell against
-`fsla.ops.naive.naive_fsla` on the bundle's own dequantized levels and values -- the op gate compares on the same
+`fsla.oracle.naive.naive_fsla` on the bundle's own dequantized levels and values -- the op gate compares on the same
 quantized inputs the kernels read (ruling 2026-09-26). The planning launch, the carry dependent on it, the intra dependent
 on the carry and the readout run as one call and the whole answer is compared against the recurrence itself, so a
 window-grid disagreement, a double-counted diagonal, a dropped tile pair or an intra that raced the readout has nowhere to
@@ -30,7 +30,7 @@ from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
 import fsla
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from measure.cells import carry_cells, realize
 from measure.cells.decode import seed
 from measure.subjects import bundle_of
@@ -68,7 +68,7 @@ def entry_of(cell, routes, values):
 
 
 def oracle(routes, values, entry=None):
-    """`fsla.ops.naive.naive_fsla` on the bundle's own operands, chained from ``entry``: ``(y, state)``."""
+    """`fsla.oracle.naive.naive_fsla` on the bundle's own operands, chained from ``entry``: ``(y, state)``."""
     read, write = routes.dequantized()
     return naive_fsla(values.double(), tuple(x.double() for x in read), tuple(x.double() for x in write), routes.topology,
                       None, initial_state=entry, output_final_state=True)

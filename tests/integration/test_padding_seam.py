@@ -14,8 +14,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-from fsla.ops.naive import naive_fsla
-from fsla.ops.state_format import bytes_equal
+from fsla.oracle.naive import naive_fsla
+from fsla.state_format import bytes_equal
 
 
 def test_the_producers_zero_pad_of_a_solved_level_is_the_ruled_inf_logit_pad():
@@ -53,7 +53,8 @@ def _produced(widths, *, read_terms=1, seed=0, B=1, T=3, H_w=1, d_v=4, hidden=8,
     (`fsla.ops.produce.produce_prefill`) over a routing declared at the logical ``widths`` -- entmax 1.5 on the even levels
     (masked), softmax on the odd (dense), both sides, ``G`` read terms per write head."""
     from fsla import Routing, RoutingTerm
-    from fsla.ops.produce import ProducerWeights, produce_prefill
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.projection import ProducerWeights
     from fsla.routing.types import entmax, softmax
 
     row = tuple(entmax(1.5) if level % 2 == 0 else softmax() for level in range(len(widths)))

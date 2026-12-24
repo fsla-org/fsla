@@ -48,7 +48,7 @@ int cluster_bits(const plan::CarryCall& call, std::int64_t heads, int sms) {
 }
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int cluster_bits,
-              cudaStream_t stream) {
+              bool dependent, cudaStream_t stream) {
   const auto arm = call.arm;
   auto operands = args;
   operands.batch.reciprocal = ~0u / args.batch.heads;
@@ -63,7 +63,7 @@ void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int
     using Row = decltype(key);
     const auto status =
         blackwell::launch<Row::values[0], Row::values[1], Row::values[2], Row::values[3]>(
-            operands, blocks, 1 << cluster_bits, stream);
+            operands, blocks, 1 << cluster_bits, dependent, stream);
     FSLA_CUDA_CHECK(status);
   });
 }
@@ -196,7 +196,8 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   args.den = den.mutable_data_ptr<float>();
   const auto stream = current_stream(device);
   if (!planned) carry_plan::dispatch(call, plan_args, card.sms, stream);
-  dispatch(call, args, cluster, stream);
+  //: An isolated fold has a ready plan. Its stream predecessor may be the stopwatch.
+  dispatch(call, args, cluster, !planned, stream);
 }
 
 }  // namespace fsla::carry

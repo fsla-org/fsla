@@ -2,7 +2,7 @@
 
 Validates `fsla.routing.producer` against the ONE canonical
 ground truth this branch authorizes: the Stage 1 fp64 oracle
-(`fsla.ops.naive.naive_fsla`). Per the "matching-the-naive
+(`fsla.oracle.naive.naive_fsla`). Per the "matching-the-naive
 anti-pattern" standing rule, nothing here is checked against a second,
 freshly written reference -- every assertion either (a) feeds the producer's
 output through the oracle and checks numerical properties the oracle itself
@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from fsla.ops.naive import naive_fsla
+from fsla.oracle.naive import naive_fsla
 from fsla.routing.types import Topology, entmax, softmax
 from fsla.routing.types import tied as tied_entry
 from tests.conftest import layout_of, produce_routing, raw_side_gain
@@ -138,7 +138,7 @@ def test_the_levels_are_stored_as_their_solve_produced_them_at_fp64():
     implementation of routing (the "matching-the-naive" standing rule).
     """
     from fsla.routing.projection import router_logits
-    from fsla.routing.reference import routing_factor_levels
+    from tests.oracle.routing import routing_factor_levels
 
     topology = Topology(widths=(4, 5), write=(softmax(), softmax()), read=((entmax(1.5), softmax()),))
     B, L, H, dm = 2, 6, 3, 7
@@ -177,8 +177,9 @@ def test_the_levels_are_stored_as_their_solve_produced_them_at_fp64():
 def test_sparse_projection_preserves_a_sub_ulp_signal_before_biased_addition():
     """A uniform bias of 1024 would erase 3/65536 in absolute FP32 logits. Compare the
     host composition with the unshifted FP64 calculation including the bias gradient."""
-    from fsla.ops.produce import ProducerWeights, _composition
+    from fsla.routing.composition import compose
     from fsla.routing.producer import Routing, RoutingTerm
+    from fsla.routing.projection import ProducerWeights
 
     routing = Routing(topology=(256,), write=RoutingTerm((entmax(2.0),), gain=False),
                       read=(RoutingTerm((tied_entry(),), gain=False),), bias=True)
@@ -189,7 +190,7 @@ def test_sparse_projection_preserves_a_sub_ulp_signal_before_biased_addition():
         weight[0, 0, 0] = 3 / 65536
         bias = torch.full((1, 256), 1024.0, dtype=dtype, requires_grad=True)
         weights = ProducerWeights(weight, bias, torch.empty(1, 0, dtype=dtype), torch.zeros(8, 512, dtype=dtype))
-        routes, _, _, write, _ = _composition(x, routing, routing.layout(), weights)
+        routes, _, _, write = compose(x, routing, routing.layout(), weights)
         gradient, = torch.autograd.grad(write[0][0, 0, 0, 0], bias)
         return routes.write[0], gradient
 

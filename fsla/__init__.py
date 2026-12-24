@@ -43,8 +43,9 @@ and the op decides how it runs, inside the call.
 | recurrence dials | `ConstantDecay`, `LearnedDecay`, `DecaySource`, `LeafMassDecay` | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
-| segmentation | `SegmentPolicy(max_tokens, max_heads)`, `max_tokens(n)`, `max_memory(bytes)`, `segment_plan(length, policy, *,
-batch, heads)` | STABLE |
+| execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `default_execution`,
+`InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `heads_for_full_grid`, `minimum_efficient_tokens`,
+`largest_fitting_tokens`, `maximize_tokens_within_budget`, `minimize_working_memory` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
@@ -62,11 +63,11 @@ from typing import TYPE_CHECKING
 _EXPORTS = {
     "FSLAState": "fsla._state",
     "dense_state": "fsla._state",
-    "decode_step": "fsla.engine.decode_step",
-    "prefill": "fsla.interface",
+    "decode_step": "fsla.ops.decode",
+    "prefill": "fsla.ops.prefill",
     "FSLA": "fsla.layer",
     "LayerContinuation": "fsla.layer",
-    "naive_fsla": "fsla.ops.naive",
+    "naive_fsla": "fsla.oracle.naive",
     "ConstantDecay": "fsla.routing.decay",
     "DecaySource": "fsla.routing.decay",
     "LearnedDecay": "fsla.routing.decay",
@@ -84,25 +85,46 @@ _EXPORTS = {
     "entmax": "fsla.routing.types",
     "softmax": "fsla.routing.types",
     "tied": "fsla.routing.types",
-    "SegmentPolicy": "fsla.segmentation",
-    "max_memory": "fsla.segmentation",
-    "max_tokens": "fsla.segmentation",
-    "segment_plan": "fsla.segmentation",
+    "ExecutionContext": "fsla.execution.context",
+    "ExecutionStrategy": "fsla.execution.strategies",
+    "working_memory_bytes": "fsla.execution.memory",
+    "HeadFirst": "fsla.execution.strategies",
+    "TokenFirst": "fsla.execution.strategies",
+    "InfeasibleStrategy": "fsla.execution.strategies",
+    "heads_for_full_grid": "fsla.execution.memory",
+    "minimum_efficient_tokens": "fsla.execution.memory",
+    "largest_fitting_tokens": "fsla.execution.memory",
+    "default_execution": "fsla.execution.selectors",
+    "maximize_tokens_within_budget": "fsla.execution.selectors",
+    "minimize_working_memory": "fsla.execution.selectors",
 }
 
 if TYPE_CHECKING:
     from fsla._state import FSLAState, dense_state
-    from fsla.engine.decode_step import decode_step
-    from fsla.interface import prefill
+    from fsla.execution.context import ExecutionContext
+    from fsla.execution.memory import (
+        heads_for_full_grid,
+        largest_fitting_tokens,
+        minimum_efficient_tokens,
+        working_memory_bytes,
+    )
+    from fsla.execution.selectors import default_execution, maximize_tokens_within_budget, minimize_working_memory
+    from fsla.execution.strategies import (
+        ExecutionStrategy,
+        HeadFirst,
+        InfeasibleStrategy,
+        TokenFirst,
+    )
     from fsla.layer import FSLA, LayerContinuation
-    from fsla.ops.naive import naive_fsla
+    from fsla.ops.decode import decode_step
+    from fsla.ops.prefill import prefill
+    from fsla.oracle.naive import naive_fsla
     from fsla.routing.decay import ConstantDecay, DecaySource, LearnedDecay
     from fsla.routing.factors import RouteFactors
     from fsla.routing.masks import Masks, density_of_masks, masks_and_density
     from fsla.routing.producer import Routing, RoutingTerm
     from fsla.routing.quant import ScaledBlock
     from fsla.routing.types import EntmaxActivation, LeafMassDecay, SoftmaxActivation, Topology, entmax, softmax, tied
-    from fsla.segmentation import SegmentPolicy, max_memory, max_tokens, segment_plan
 
 
 def __getattr__(name: str):
@@ -121,8 +143,8 @@ def __dir__():
 
 
 __all__ = [
-    # the ops — the prefill, the single autograd boundary (fsla/interface.py), and the decode step
-    # (fsla/engine/decode_step.py)
+    # the ops — the prefill, the single autograd boundary (fsla/ops/prefill.py), and the decode step
+    # (fsla/ops/decode.py)
     "prefill",
     "decode_step",
     # the feature map: the bundle (the whole producer contract) and the shipped producer
@@ -145,11 +167,19 @@ __all__ = [
     # the stateful surface — a fixed-size recurrent state, NOT a KV cache
     "dense_state",
     "FSLAState",
-    # segmentation: the policy a layer is given, its makers, and the one function that plans a call (fsla/segmentation.py)
-    "SegmentPolicy",
-    "max_tokens",
-    "max_memory",
-    "segment_plan",
+    # Prefill execution
+    "ExecutionContext",
+    "ExecutionStrategy",
+    "working_memory_bytes",
+    "HeadFirst",
+    "TokenFirst",
+    "InfeasibleStrategy",
+    "default_execution",
+    "heads_for_full_grid",
+    "minimum_efficient_tokens",
+    "largest_fitting_tokens",
+    "maximize_tokens_within_budget",
+    "minimize_working_memory",
     # oracle — ships in the wheel; it is the definition (docs/guides/testing.md)
     "naive_fsla",
     # configuration

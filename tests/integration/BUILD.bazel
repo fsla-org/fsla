@@ -2,7 +2,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
-load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test")
+load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test", "numerical_evidence")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -24,11 +24,11 @@ DATA = {
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -41,7 +41,7 @@ DATA = {
     "test_layer": [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -51,16 +51,16 @@ DATA = {
         "//tests/oracle:tolerances.py",
         "//tests:conftest.py",
     ],
-    "test_layer_segments": [
+    "test_layer_execution": [
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:masks",
         "//fsla/routing:producer",
@@ -69,9 +69,8 @@ DATA = {
         "//fsla/routing:side_gain",
         "//fsla:_state",
         "//fsla:init",
-        "//fsla:interface",
+        "//fsla/ops:prefill",
         "//fsla:layer",
-        "//fsla:segmentation",
         "//tests:descriptors.py",
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
@@ -83,7 +82,7 @@ DATA = {
         "//fsla/ops:decode",
         "//fsla/ops:init",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -96,7 +95,7 @@ DATA = {
     "test_producer_sweep": [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -114,16 +113,16 @@ DATA = {
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing/entmax:init",
-        "//fsla/routing/entmax:production",
-        "//fsla/routing/entmax:reference",
-        "//fsla/routing:core",
+
+        "//fsla/routing:composition",
+        "//tests/oracle:entmax_reference",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
-        "//fsla/routing:reference",
+        "//tests/oracle:routing_reference",
         "//fsla/routing:side_gain",
         "//fsla:init",
         "//fsla:layer",
@@ -135,10 +134,10 @@ DATA = {
         "//tests:conftest.py",
     ],
     "test_state_facade": [
-        "//fsla/engine:prefill_call",
+        "//fsla/ops:prefill",
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:masks",
         "//fsla/routing:producer",
@@ -152,7 +151,7 @@ DATA = {
     "test_stream_discipline_fixture": [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -166,19 +165,61 @@ DATA = {
 }
 
 cpu_test(
+    name = "test_graph_edges",
+    data = [
+        "//:pyproject.toml",
+        "//tests/integration:graph_edges.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+    ],
+)
+
+cpu_test(
     name = "test_layer",
     data = DATA["test_layer"],
     timeout = "moderate",
 )
 
+_GRAPH_DATA = DATA["test_layer_execution"] + [
+    "//:pyproject.toml",
+    "//fsla/ops:validation",
+    "//fsla/ops:decode",
+    "//fsla/ops:carry_plan",
+    "//fsla/ops:intra",
+    "//fsla/ops:readout",
+    "//fsla/routing:factors",
+    "//measure:__init__.py",
+    "//measure/cells:init",
+    "//measure/cells:decode",
+    "//measure/cells:layer",
+    "//measure:entries.bzl",
+    "//measure:subjects.py",
+    "//tests/integration:graph_edges.py",
+    "//tests/integration:stream_discipline.py",
+    "//tests/oracle:metrics.py",
+    "//tests/oracle:chunked.py",
+]
+
+cpu_test(
+    name = "test_forward_graphs",
+    data = _GRAPH_DATA,
+)
+
+device_test(
+    name = "test_forward_graphs_device",
+    file = "test_forward_graphs",
+    data = _GRAPH_DATA + [
+        "//:library",
+        "@warpline//:facts_files",
+    ],
+)
+
 dir_device_test(
     name = "test_decode",
     dir = "integration",
-    data = DATA["test_layer_segments"] + [
+    data = DATA["test_layer_execution"] + [
         "//:pyproject.toml",
-        "//fsla/engine:core",
-        "//fsla/engine:decode_step",
-        "//fsla/engine:prefill_call",
+        "//fsla/ops:validation",
         "//fsla/ops:decode",
         "//tests/integration:stream_discipline.py",
     ],
@@ -186,9 +227,9 @@ dir_device_test(
 )
 
 dir_device_test(
-    name = "test_layer_segments",
+    name = "test_layer_execution",
     dir = "integration",
-    data = DATA["test_layer_segments"],
+    data = DATA["test_layer_execution"],
     timeout = "moderate",
 )
 
@@ -251,7 +292,7 @@ device_test(
         "//csrc/fsla:plan_tool",
         "//tests/oracle:tolerances.py",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -282,7 +323,7 @@ device_test(
     data = [
         "//:library",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla:init",
         "//csrc/fsla:fsla_api.cpp",
         "//csrc/fsla:sources",
@@ -311,7 +352,7 @@ cpu_test(
     data = [
         "//fsla/ops:_ext",
         "//fsla/ops:produce",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -363,11 +404,11 @@ cpu_test(
         "//fsla/ops:carry",
         "//fsla/ops:constants",
         "//fsla/ops:init",
-        "//fsla/ops:naive",
+        "//fsla/oracle:naive",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -391,9 +432,10 @@ cpu_test(
         "//fsla/ops:init",
         "//fsla/ops:produce",
         "//fsla/ops:readout",
-        "//fsla/ops:state_format",
+        "//tests/oracle:readout.py",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing:core",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
@@ -404,26 +446,6 @@ cpu_test(
         "//tests:conftest.py",
         "//tests/oracle:cells.py",
         "//tests/oracle:reference.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
-cpu_test(
-    name = "test_requires_kernel",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:produce",
-        "//fsla/routing/entmax:init",
-        "//fsla/routing/entmax:production",
-        "//fsla/routing:core",
-        "//fsla/routing:decay",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
-        "//:pyproject.toml",
-        "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
     ],
 )
@@ -472,16 +494,16 @@ cpu_test(
         "//fsla/ops:constants",
         "//fsla/ops:init",
         "//fsla/ops:produce",
-        "//fsla/ops:state_format",
+        "//fsla:state_format",
         "//fsla/ops:window",
-        "//fsla/routing/entmax:init",
-        "//fsla/routing/entmax:production",
-        "//fsla/routing/entmax:reference",
-        "//fsla/routing:core",
+
+        "//fsla/routing:composition",
+        "//tests/oracle:entmax_reference",
+        "//fsla/routing:types",
         "//fsla/routing:decay",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
-        "//fsla/routing:reference",
+        "//tests/oracle:routing_reference",
         "//fsla/routing:side_gain",
         "//fsla:init",
         "//fsla:layer",
@@ -512,6 +534,18 @@ cpu_test(
         "//tools:kernels.py",
     ],
     repos = HOST_TOOLCHAIN,
+)
+
+numerical_evidence(
+    name = "graph_numerics",
+    suite = "tests/integration/test_forward_graphs.py",
+    data = _GRAPH_DATA + ["test_forward_graphs.py", "//:library", "@warpline//:facts_files"],
+)
+
+numerical_evidence(
+    name = "state_stress",
+    suite = "stress",
+    data = _GRAPH_DATA + ["//:library", "//tests/oracle:stress.py"],
 )
 
 #: this package's part of the tree the checks read

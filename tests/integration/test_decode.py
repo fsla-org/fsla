@@ -6,10 +6,10 @@ import pytest
 import torch
 
 import fsla
-from fsla.engine.prefill_call import PrefillContext, descriptor_of
 from fsla.ops.carry import fold
+from fsla.ops.prefill import PrefillContext, descriptor_of
 from fsla.ops.produce import produce_decode
-from fsla.ops.state_format import bytes_equal
+from fsla.state_format import bytes_equal
 from tests.integration.stream_discipline import (
     allocator_pressure,
     assert_capture_rejoins,
@@ -76,7 +76,7 @@ def test_two_sequences_share_a_cold_layer_across_streams():
 @torch.no_grad()
 def test_decode_handoff_keeps_hidden_allocations_alive(monkeypatch):
     """A caller can release a sequence after ordering its last step on another stream."""
-    from fsla.engine import decode_step
+    from fsla.ops import decode as decode_ops
 
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
@@ -87,8 +87,8 @@ def test_decode_handoff_keeps_hidden_allocations_alive(monkeypatch):
     fsla.decode_step(routes, values, state)
     serial = state.clone()
     expected, _ = fsla.decode_step(routes, values, serial)
-    descriptor = decode_step.descriptor_of(routes, values, state)
-    scratch = decode_step.scratch(state, descriptor, 2, 32, token.device)
+    descriptor = decode_ops.descriptor_of(routes, values, state)
+    scratch = decode_ops.scratch(state, descriptor, 2, 32, token.device)
     ids = [id(state._plane), id(scratch.joint), id(scratch.arrivals)]
     reader = torch.cuda.Stream()
     reader.wait_stream(torch.cuda.current_stream())
@@ -107,9 +107,10 @@ def test_decode_handoff_keeps_hidden_allocations_alive(monkeypatch):
 def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
     assert_capture_rejoins("""
         import fsla
-        from fsla.engine import decode_step
+        from fsla.ops import decode as decode_ops
         from fsla.ops.produce import produce_decode
-        from fsla.ops.state_format import bytes_equal
+        from fsla.state_format import bytes_equal
+        from tests.integration.stream_discipline import allocator_pressure
 
         term = fsla.RoutingTerm((fsla.softmax(),) * 2)
         routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
@@ -123,13 +124,20 @@ def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
             graph = torch.cuda.CUDAGraph()
             with torch.cuda.graph(graph):
                 captured, _ = fsla.decode_step(routes, values, state)
-            assert state not in decode_step._SCRATCH
+            assert state not in decode_ops._SCRATCH
             eager, _ = fsla.decode_step(routes, values, state)
             torch.testing.assert_close(eager, expected)
-            assert state in decode_step._SCRATCH
+            assert state in decode_ops._SCRATCH
             assert bytes_equal(state._plane, reference._plane)
             state._plane.zero_()
-            graph.replay()
+            origin = torch.cuda.current_stream()
+            consumer = torch.cuda.Stream()
+            consumer.wait_stream(origin)
+            with torch.cuda.stream(consumer):
+                torch.cuda._sleep(5_000_000)
+                graph.replay()
+            allocator_pressure()
+            origin.wait_stream(consumer)
             torch.testing.assert_close(captured, expected)
             assert bytes_equal(state._plane, reference._plane)
         print("OK")
@@ -145,5 +153,5 @@ def test_output_projection_uses_bf16_under_cuda_fp16_autocast():
     layer.o_proj.weight.fill_(1)
     x = torch.full((1, 1, 32), 4096.0, device="cuda", dtype=torch.bfloat16)
     with torch.autocast("cuda", dtype=torch.float16):
-        y = layer._project(x, torch.float32)
+        y = layer.o_proj.project(x, torch.float32)
     assert y.dtype == torch.float32 and torch.equal(y, torch.full_like(y, 131072.0))
