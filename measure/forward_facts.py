@@ -220,13 +220,12 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
             expected = (spec.B, tokens, spec.hidden_size) if full else (spec.B, tokens, spec.H, width)
             if tuple(output.shape) != expected:
                 raise ValueError(f"{name} returned {tuple(output.shape)}, expected {expected}")
-            if full and layer.last_execution_backend != backend:
-                raise ValueError(f"{name} dispatched {layer.last_execution_backend}, expected {backend}")
             del output
         finally:
             if launch.reset is not None:
                 launch.reset()
 
+    # Each layer prefill selects one execution plan. A decode bypasses the selector, even after a prefix.
     if len(prefixes) != int(context > 0) or len(observed) != int(projected and not decode):
         raise ValueError(f"{name} recorded {len(prefixes)} prefixes and {len(observed)} timed prefills")
     prefix = _plan(prefixes[0].plan, prefixes[0]) if prefixes else None

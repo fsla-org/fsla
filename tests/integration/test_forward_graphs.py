@@ -178,8 +178,6 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
     visits = ("decode",) if scope == "op" else ("produce", "decode")
     _check_graph(graph, visits, timed, evidence, full=scope == "full")
     evidence["configured"] = {"dependent": scope != "op", "test": "test_only_layer_decode_requests_dependent_launch"}
-    if scope == "full":
-        assert layer.last_execution_backend == "decode"
     # Repeat the first token alone from a clean state, then consume the chain with no intervening reset.
     for sequence in (tokens[:1], tokens):
         for target in (state, eager):

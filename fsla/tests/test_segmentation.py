@@ -518,10 +518,16 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
 def test_live_decode_never_calls_the_execution_selector(monkeypatch):
     layer = _host_layer()
     layer.execution = lambda _: pytest.fail("selected on decode")
-    monkeypatch.setattr(layer, "_decode", lambda x, state, *, output: x)
     state = layer.new_state(1, "cpu")
-    _, after = layer(torch.randn(1, 1, 32), fsla.LayerContinuation(state))
-    assert after.state is state and layer.last_execution_backend == "decode"
+    token = torch.randn(1, 1, 32)
+
+    def decode(x, carried, *, output):
+        assert x is token and carried is state and output == "full"
+        return x
+
+    monkeypatch.setattr(layer, "_decode", decode)
+    y, after = layer(token, fsla.LayerContinuation(state))
+    assert y is token and after.state is state
 
 
 def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_once(monkeypatch):

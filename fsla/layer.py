@@ -104,8 +104,6 @@ class FSLA(nn.Module):
         self.v_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=True)
         self.o_proj = Projection(hidden_size, num_heads, d_v, self.op_d_v, value=False)
 
-        self.last_execution_backend: str | None = None
-
     def _apply(self, fn, recurse=True):
         """Keep the native mixed precision on moves and casts. Explicit double precision serves the reference."""
         native = {}
@@ -160,11 +158,8 @@ class FSLA(nn.Module):
             raise BackwardNotImplemented("FSLA requires eval mode for inference. Call layer.eval() before forward.")
         if hidden_states.shape[1] == 1 and state is not None:
             y = self._decode(hidden_states, state, output="full")
-            backend = "decode"
         else:
             y, _ = self._prefill(hidden_states, state, output="full")
-            backend = "prefill"
-        self.last_execution_backend = backend
         return y, LayerContinuation(state=state)
 
     def _decode(self, x: torch.Tensor, state, *, output: str) -> torch.Tensor:

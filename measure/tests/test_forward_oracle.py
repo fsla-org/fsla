@@ -252,14 +252,25 @@ def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
     fx = _fixture("empty")
     fx["cell"] = dataclasses.replace(fx["cell"], tokens=1)
     layer = fx["layer"]
-    monkeypatch.setattr(layer, "_prefill", lambda x, state, *, output: (x, state))
-    monkeypatch.setattr(layer, "_decode", lambda x, state, *, output: x)
+    calls = []
+
+    def prefill(x, state, *, output):
+        calls.append(("prefill", state is not None, output))
+        return x, state
+
+    def decode(x, state, *, output):
+        calls.append(("decode", state is not None, output))
+        return x
+
+    monkeypatch.setattr(layer, "_prefill", prefill)
+    monkeypatch.setattr(layer, "_decode", decode)
     monkeypatch.setattr(decode_ops, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(decode_ops, "scratch", lambda *a: None)
     for name, backend in (("forward_prefill", "prefill"), ("forward_decode_empty", "decode")):
         launch = SUBJECTS[name].build(fx)
         launch.call()
-        assert layer.last_execution_backend == backend
+        assert calls == [(backend, backend == "decode", "full")]
+        calls.clear()
     with pytest.raises(ValueError, match="dispatches to decode"):
         SUBJECTS["forward_prefill_stateful"].build(fx)
 

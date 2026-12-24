@@ -28,12 +28,11 @@ Each `RoutingTerm` controls its own gain. The layer has no global gain flag.
 narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. Decode
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
-`layer.last_execution_backend` names the arm the last forward took (`'prefill'` or `'decode'`).
 
 ### Prefill execution
 
 `execution` selects a [traversal](segments.md) from the call's immutable metadata before the first projection.
-A token with a live state bypasses prefill selection.
+A single token with a live state takes decode. Every other forward takes prefill.
 
 ```python
 def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:
