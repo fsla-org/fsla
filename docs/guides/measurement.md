@@ -116,35 +116,33 @@ session follows; sizing a cell to fit is the same arithmetic there.
   ~0%, stop measuring and tell the owner. The 0x4 clock-event flag under sustained dense load (the card's boost power
   limit) is not this: rule out the repository's own processes first.
 
-## The three levels, and what a comparison may cross
+## Timing boundaries and comparisons
 
-Blake, 2026-09-15: the LAYER holds the projections and produces the routing (FSLA's analogue of QKV); the OP takes those
-bare operands and a state and produces the next state and the readout -- the facts, the storage format, the packing and the
-kernels; a KERNEL runs its own launches and nothing around them. Every subject states the level it prices
-(`Subject.level`) and every member records it, so a reading pairs entries of ONE level and
-`bazel run //:checks.results -- verdict` refuses a pair of two.
+Use `kernel` for one isolated launch. Internal carry sequences that combine several launches have
+their own `prepared` diagnostic boundary. The three forward scopes below share the same layer workload.
+The verdict checks `Subject.level` before pairing two members.
 
-The `scope` in each new result distinguishes the precise boundary within its historical level. Compare the same
+The subject prefix gives both `scope` and `level`. Compare the same
 scope, causal workload and retention. The op receives ready operands. A projected call starts from hidden inputs
-and stops before the output map. A full call includes head assembly and one output projection per token.
+and stops before the output map. A layer call includes head assembly and one output projection per token.
 Token-first execution projects each completed range. Head-first execution projects the assembled prompt.
 Time every head block, token range, intermediate transfer and output assembly in the same call.
 
-| Workload | Public op | Projected | Full |
+| Workload | Public op | Projected | Layer |
 | --- | --- | --- | --- |
-| Stateless | `layer_op` | `layer_prefill` | `forward_prefill` |
-| Retain from zero | `layer_op_stateful` | `layer_prefill_stateful` | `forward_prefill_stateful` |
-| Continue | `layer_op_continued` | `layer_prefill_continued` | `forward_prefill_continued` |
-| Decode after prefill | `decode_public_populated` | `layer_decode_populated` | `forward_decode_populated` |
-| Decode from zero | Separate synthetic control | `layer_decode` | `forward_decode_empty` |
+| Stateless | `op_prefill_stateless` | `projected_prefill_stateless` | `layer_prefill_stateless` |
+| Retain from zero | `op_prefill_retaining` | `projected_prefill_retaining` | `layer_prefill_retaining` |
+| Continue | `op_prefill_continued` | `projected_prefill_continued` | `layer_prefill_continued` |
+| Decode after prefill | `op_decode_populated` | `projected_decode_populated` | `layer_decode_populated` |
+| Decode from zero | `op_decode_empty` | `projected_decode_empty` | `layer_decode_empty` |
 
 For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
 same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
 A one-token call with live state uses decode. Missing carry read prevents a populated result, including decode.
 The isolated fold remains a kernel control.
 
-A synthetic decode cell supplies the ready operands for `decode_public` and the prepared launch for `decode_step`.
-On carry cells `prefill` and `prefill_stateful` take a drawn bundle. These controls have no production prefix.
+A synthetic decode cell supplies the ready operands for `op_decode_synthetic` and the prepared launch for `kernel_decode`.
+On carry cells `op_prefill_synthetic_stateless` and `op_prefill_synthetic_retaining` take a drawn bundle. These controls have no production prefix.
 Kernel and prepared subjects report their stages. The provider records the original cell, timed and prefix plans,
 support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
 Each read term has its own product.
@@ -340,7 +338,7 @@ its front door (`bazel --bundle NAME [PATH]` in the bench, which a run naming th
 checked out under the machine's bundle cache and built by its own pins, the machine's fsla-devtools override dropped;
 a checkout in place, with it, its lockfile held as it is -- and what `//measure:all` holds of `_timing_entry` targets
 (entries, diff sides) is kept by content in the bundle cache with this tree's environment lock
-(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:produce_<cell>`
+(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:kernel_produce_prefill_<cell>`
 is this tree's entry of that commit, its bundle the commit's own, on an environment the bench composes from that lock. A record names each member by that label and by its bundle's digest and stamp. A
 commit older than the `timing_entry` rule is no bundle, and a commit predating an arm contributes none of it to a
 session; the candidate must have every arm the bench's groups name, or the bench's analysis fails.

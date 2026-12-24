@@ -30,13 +30,13 @@ from tests.oracle.forward import prefill_cells
 from tests.oracle.metrics import errors
 from tests.oracle.tolerances import BF16_RTOL, DECODE_STATE, DECODE_Y, PREFILL_READOUT, PREFILL_STATE
 
-#: arm names in op, projected and full order. Empty layer decode has no ready-operand op in the layer family.
+#: Subject names in op, projected and layer order.
 CASES = {
-    "stateless": ("layer_op", "layer_prefill", "forward_prefill"),
-    "retaining": ("layer_op_stateful", "layer_prefill_stateful", "forward_prefill_stateful"),
-    "continued": ("layer_op_continued", "layer_prefill_continued", "forward_prefill_continued"),
-    "populated": ("decode_public_populated", "layer_decode_populated", "forward_decode_populated"),
-    "empty": ("layer_decode", "forward_decode_empty"),
+    "stateless": ("op_prefill_stateless", "projected_prefill_stateless", "layer_prefill_stateless"),
+    "retaining": ("op_prefill_retaining", "projected_prefill_retaining", "layer_prefill_retaining"),
+    "continued": ("op_prefill_continued", "projected_prefill_continued", "layer_prefill_continued"),
+    "populated": ("op_decode_populated", "projected_decode_populated", "layer_decode_populated"),
+    "empty": ("op_decode_empty", "projected_decode_empty", "layer_decode_empty"),
 }
 
 
@@ -86,7 +86,7 @@ def _reference(layer, inputs, scope, entry=None, *, grade_prefill=False):
     rec = recurrence(v, read, write, layer.routing.widths, entry=entry)
     y = rec.y()
     cells = prefill_cells(read, write, v, y, rec.state, entry, layer.read_terms) if grade_prefill else None
-    if scope == "full":
+    if scope == "layer":
         logical = y[..., :layer.d_v].flatten(2)
         y = logical @ layer.state_dict()["o_proj.weight"].double().T
     return y, rec.state, cells
@@ -97,7 +97,7 @@ def test_logical_output_map_and_stored_operands_are_independent_references(terms
     fx = _fixture("stateless", terms=terms)
     layer, x = fx["layer"], fx["x"]
     y, state, _ = _reference(layer, (x,), "projected")
-    full, final, _ = _reference(layer, (x,), "full")
+    full, final, _ = _reference(layer, (x,), "layer")
     torch.testing.assert_close(final, state)
     torch.testing.assert_close(full[..., -1], 2 * y[..., 0, 44])
     torch.testing.assert_close(full[..., -2], 2 * y[..., 1, 44])
@@ -156,6 +156,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
         launch, built = facts.prepare(SUBJECTS[name], fx)
         launches.append(launch)
         json.dumps(built)
+        assert built["scope"] == name.split("_")[0]
         prefix = {"continued": 3, "populated": 4}.get(case, 0)
         steps = 1 if case in ("empty", "populated") else 4
         assert (built["context"], built["tokens"], built["segments"]) == (prefix, steps, [steps])
@@ -178,7 +179,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
         assert built["state_bytes"] == built["logical_state_bytes"] + built["state_padding_bytes"]
         assert (built["state_padding_bytes"] > 0) == built["retained"]
         assert built["op_d_v"] == 48 and built["d_v"] == 45
-        assert built["output_projection"] == (built["scope"] == "full")
+        assert built["output_projection"] == (built["scope"] == "layer")
         assert built["inventory"]["physical_bytes"]["benchmark_only"] == (built["state_bytes"] if prefix else 0)
         assert all(record["samples"] == steps * batch for record in built["support"])
         assert len(events) == 1 + bool(prefix)
@@ -196,7 +197,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
         events.clear()
         actual[built["scope"]] = launch.call()
         assert [e[:2] for e in events] == [(built["backend"], steps)]
-        assert maps == (["map"] if built["scope"] == "full" else [])
+        assert maps == (["map"] if built["scope"] == "layer" else [])
         if launch.reset:
             assert not torch.equal(launch.plane, original)
             launch.reset()
@@ -206,10 +207,10 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
     if "op" in actual:
         torch.testing.assert_close(actual["op"], actual["projected"])
     weight = layer.state_dict()["o_proj.weight"]
-    torch.testing.assert_close(actual["full"], actual["projected"][..., :spec.dv].flatten(2) @ weight.T)
+    torch.testing.assert_close(actual["layer"], actual["projected"][..., :spec.dv].flatten(2) @ weight.T)
 
 
-@pytest.mark.parametrize("arm", ["layer_prefill_continued", "forward_prefill_continued"])
+@pytest.mark.parametrize("arm", ["projected_prefill_continued", "layer_prefill_continued"])
 def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkeypatch, arm):
     import fsla
 
@@ -240,7 +241,8 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
     monkeypatch.setattr("fsla.layer.context_of", with_window)
     monkeypatch.setattr("fsla.execution.memory.step_bytes", lambda context, tokens: (384, 1024))
     launch, info = facts.prepare(SUBJECTS[arm], fx)
-    assert calls == [(spec.context, "projected", True), (spec.tokens, info["scope"], True)]
+    output = "full" if info["scope"] == "layer" else "projected"
+    assert calls == [(spec.context, "projected", True), (spec.tokens, output, True)]
     assert info["prefix_plan"]["strategy"] == "HeadFirst"
     assert info["prefix_plan"]["strategy_limits"] == {"max_tokens": None, "max_heads": None}
     assert info["strategy"] == "TokenFirst" and info["strategy_limits"] == {"max_tokens": 2, "max_heads": 1}
@@ -274,13 +276,13 @@ def test_one_token_public_forward_dispatches_by_live_state(monkeypatch):
     monkeypatch.setattr(layer, "_decode", decode)
     monkeypatch.setattr(decode_ops, "descriptor_of", lambda *a, **k: "step")
     monkeypatch.setattr(decode_ops, "scratch", lambda *a: None)
-    for name, backend in (("forward_prefill", "prefill"), ("forward_decode_empty", "decode")):
+    for name, backend in (("layer_prefill_stateless", "prefill"), ("layer_decode_empty", "decode")):
         launch = SUBJECTS[name].build(fx)
         launch.call()
         assert calls == [(backend, backend == "decode", "full")]
         calls.clear()
     with pytest.raises(ValueError, match="dispatches to decode"):
-        SUBJECTS["forward_prefill_stateful"].build(fx)
+        SUBJECTS["layer_prefill_retaining"].build(fx)
 
 
 def test_metadata_deduplicates_storage_and_merges_segment_histograms():
@@ -297,7 +299,7 @@ def test_metadata_deduplicates_storage_and_merges_segment_histograms():
     assert all(row["samples"] == 4 and row["p99"] == (256 if row["level"] == "product" else 16) for row in rows)
 
 
-@pytest.mark.parametrize("name", ["decode_public", "decode_step"])
+@pytest.mark.parametrize("name", ["op_decode_synthetic", "kernel_decode"])
 @pytest.mark.parametrize("carried", [False, True])
 @pytest.mark.parametrize("draw", ["decode-alt-k4-64x64-q2-dv32-s7102", "decode-dense-16x16-s7101"])
 def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
@@ -314,7 +316,7 @@ def test_synthetic_decode_boundary(monkeypatch, name, carried, draw):
         return values, state
 
     def prepared(launch):
-        calls.append("prepared")
+        calls.append("kernel")
         launch.state_plane.add_(1)
         return launch.v
 
@@ -338,8 +340,8 @@ def test_oracle_plan_never_claims_a_pass(monkeypatch):
     assert set(facts.ORACLES) == set(SUBJECTS)
     for subject in SUBJECTS.values():
         assert facts.oracle_requirement(subject, spec)["status"] == "unverified"
-    monkeypatch.delitem(facts.ORACLES, "forward_decode_empty")
-    assert facts.oracle_requirement(SUBJECTS["forward_decode_empty"], spec)["status"] == "unmapped"
+    monkeypatch.delitem(facts.ORACLES, "layer_decode_empty")
+    assert facts.oracle_requirement(SUBJECTS["layer_decode_empty"], spec)["status"] == "unmapped"
 
 
 @torch.no_grad()
@@ -358,12 +360,12 @@ def _validate(case, terms, dv):
 
         layer.new_state = new_state
         launch = subject.build(fx)
-        boundary = facts.scope(subject)
+        boundary = subject.level
         entry = states[0].materialize().double() if states else None
         y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes)
         actual = launch.call()
         raw = {"output": errors(actual, y)}
-        rules = {"output": {"rtol": BF16_RTOL, "atol": 0} if boundary == "full" else
+        rules = {"output": {"rtol": BF16_RTOL, "atol": 0} if boundary == "layer" else
                  "DECODE_Y" if subject.decodes else "PREFILL_READOUT"}
         if states:
             got = states[0].materialize().double()
@@ -378,7 +380,7 @@ def _validate(case, terms, dv):
             rules["state"] = "DECODE_STATE" if subject.decodes else "PREFILL_STATE"
         passed = False
         try:
-            if boundary == "full":
+            if boundary == "layer":
                 torch.testing.assert_close(actual.double(), y, rtol=BF16_RTOL, atol=0)
             elif subject.decodes:
                 assert_slots_close(actual.double(), y, rule=DECODE_Y, what=name)

@@ -96,7 +96,7 @@ timing_bundle(
     ],
 )
 
-#: EVERY ARM ON EVERY CELL IT TAKES (`entries.bzl`): `produce_<cell>`, `decode_step_<cell>`, ...; an arm whose kernel
+#: EVERY ARM ON EVERY CELL IT TAKES (`entries.bzl`): `kernel_produce_prefill_<cell>`, `kernel_decode_<cell>`, ...; an arm whose kernel
 #: this line does not build records its refusal when a session sets it up
 ENTRIES = timing_entries()
 
@@ -110,7 +110,7 @@ device_session(
     visibility = ["//:__subpackages__"],
     members = {
         arm: ":" + entry_name(arm, "carry-alt-k4-256x256-T65536-s6276")
-        for arm in ["carry_plan", "carry_fold", "carry_fold_op"]
+        for arm in ["kernel_carry_plan", "kernel_carry_fold", "prepared_carry_fold"]
     },
     needs = TIMING_NEEDS,
     requires = [
@@ -123,7 +123,7 @@ device_session(
 device_session(
     name = "session_entmax",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048-s0")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-64x64-T2048-s0")],
     needs = TIMING_NEEDS,
 )
 
@@ -131,7 +131,7 @@ device_session(
 device_session(
     name = "session_entmax_256",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
     needs = TIMING_NEEDS,
 )
 

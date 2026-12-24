@@ -6,7 +6,7 @@
 {"pinned_at": "8750136a5659", "reviewed": true, "sha256": "dabaf3536a6885b5", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "8750136a5659", "reviewed": true, "sha256": "8d47521a48cd7b2b", "target": "docs/guides/floors.md#the-gate-on-the-tree"}
 {"pinned_at": "ee38833ba4b9", "reviewed": true, "sha256": "08ae7c7818b52b55", "target": "docs/guides/measurement.md#a-commit"}
-{"pinned_at": "b3559e17ba5e", "reviewed": true, "sha256": "c00b40d1d6f5d3e9", "target": "docs/guides/measurement.md#bundles"}
+{"pinned_at": "798678671812", "reviewed": true, "sha256": "81cec0cb0a05da09", "target": "docs/guides/measurement.md#bundles"}
 {"pinned_at": "b3559e17ba5e", "reviewed": true, "sha256": "034e24be4a0c83d4", "target": "docs/guides/measurement.md#preconditions"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/pipelining.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}

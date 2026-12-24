@@ -171,7 +171,7 @@ CELLS = CLIMB_CELLS + [
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "intra",
+    arm = "kernel_intra",
     cells = CELLS,
     requires = [":check.passed"],
 )
@@ -180,7 +180,7 @@ kernel_time(
 kernel_time(
     name = "time_climb",
     visibility = ["//:__subpackages__"],
-    arm = "intra",
+    arm = "kernel_intra",
     cells = CLIMB_CELLS,
     requires = [":check.passed"],
 )
@@ -188,7 +188,7 @@ kernel_time(
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "intra",
+    arm = "kernel_intra",
     cells = CELLS,
     package = package_name(),
 )

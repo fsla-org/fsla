@@ -124,7 +124,7 @@ kernel_lint(
 kernel_time(
     name = "fold_time",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold",
+    arm = "kernel_carry_fold",
     cells = CELLS,
     requires = [":check.passed"],
 )
@@ -133,7 +133,7 @@ kernel_time(
 kernel_time(
     name = "fold_time_few",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold",
+    arm = "kernel_carry_fold",
     cells = [
         "carry-alt-k4-256x256-T65536-s6276",
         "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
@@ -148,7 +148,7 @@ kernel_time(
 kernel_time(
     name = "fold_time_sparse",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold",
+    arm = "kernel_carry_fold",
     cells = [
         "carry-alt-k4-256x256-T65536-s6276",
         "carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518",
@@ -159,7 +159,7 @@ kernel_time(
 kernel_time(
     name = "fold_time_dense",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold",
+    arm = "kernel_carry_fold",
     cells = [
         "carry-dense-256x256-T65536-s36208",
         "carry-dense-16x16x16x16-T65536-q4-h4-s30518",
@@ -170,7 +170,7 @@ kernel_time(
 kernel_time(
     name = "fold_time_op",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold_op",
+    arm = "prepared_carry_fold",
     cells = CELLS,
     requires = [":check.passed", "//csrc/fsla/src/carry_plan:check.passed"],
 )
@@ -178,7 +178,7 @@ kernel_time(
 kernel_inspect(
     name = "fold_inspect",
     visibility = ["//:__subpackages__"],
-    arm = "carry_fold",
+    arm = "kernel_carry_fold",
     cells = CELLS,
     package = package_name(),
 )

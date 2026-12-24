@@ -160,7 +160,7 @@ PRODUCE_SWEEP_LENGTH_CELLS = [
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "produce",
+    arm = "kernel_produce_prefill",
     cells = PRODUCE_TIMING_CELLS,
     requires = [":check.passed"],
 )
@@ -168,7 +168,7 @@ kernel_time(
 device_session(
     name = "time_heads16",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_HEADS16_CELLS],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_HEADS16_CELLS],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
     split_store = True,
@@ -178,7 +178,7 @@ device_session(
 device_session(
     name = "time_sweep",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_CELLS],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_CELLS],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
     split_store = True,
@@ -187,7 +187,7 @@ device_session(
 device_session(
     name = "time_sweep_state",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_STATE_CELLS],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_STATE_CELLS],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
     split_store = True,
@@ -196,7 +196,7 @@ device_session(
 device_session(
     name = "time_sweep_length",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce", cell) for cell in PRODUCE_SWEEP_LENGTH_CELLS],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_LENGTH_CELLS],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
     split_store = True,
@@ -205,7 +205,7 @@ device_session(
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "produce",
+    arm = "kernel_produce_prefill",
     cells = PRODUCE_TIMING_CELLS[:3] + PRODUCE_HEADS16_CELLS[:1],
     package = package_name(),
 )
@@ -218,7 +218,7 @@ PRODUCE_DECODE_CELLS = PRODUCE_SWEEP_CELLS[:7] + PRODUCE_SWEEP_CELLS[9:10] + PRO
 kernel_time(
     name = "time_decode",
     visibility = ["//:__subpackages__"],
-    arm = "produce_decode",
+    arm = "kernel_produce_decode",
     cells = PRODUCE_DECODE_CELLS,
     requires = [":check.passed"],
 )
@@ -228,7 +228,7 @@ kernel_time(
 device_session(
     name = "time_decode_breakdown",
     visibility = ["//:__subpackages__"],
-    entries = ["//measure:" + entry_name("produce_decode", cell) for cell in PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5]],
+    entries = ["//measure:" + entry_name("kernel_produce_decode", cell) for cell in PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:5]],
     needs = TIME_NEEDS,
     requires = [":check.passed"],
     split_store = True,
@@ -238,7 +238,7 @@ device_session(
 kernel_inspect(
     name = "inspect_decode",
     visibility = ["//:__subpackages__"],
-    arm = "produce_decode",
+    arm = "kernel_produce_decode",
     cells = PRODUCE_TIMING_CELLS[:1] + PRODUCE_TIMING_CELLS[3:4],
     package = package_name(),
 )

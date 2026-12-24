@@ -27,3 +27,12 @@ change's time contradicted them.
 ## Bad
 
 Two times from two sessions on different days reported as a speedup.
+
+## Naming timing subjects
+
+Use `<scope>_<operation>_<state>` for layer-derived subjects. Use `op` for the public call over ready operands,
+`projected` for the input projections through attention and `layer` for the public forward including output projection.
+Prefill takes `stateless`, `retaining` or `continued`. Decode takes `empty` or `populated`. A populated decode consumes
+a production prefix. Identify synthetic controls explicitly and record their state source in the cell.
+Use `kernel_<name>` for an isolated launch. Reserve `prepared_` for internal multi-launch diagnostics.
+The subject prefix, reported level and scope must agree. A comparison must match scope and state provenance.

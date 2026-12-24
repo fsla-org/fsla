@@ -161,7 +161,7 @@ CELLS = [
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "decode_step",
+    arm = "kernel_decode",
     cells = CELLS,
     requires = [":check.passed"],
 )
@@ -171,7 +171,7 @@ kernel_time(
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "decode_step",
+    arm = "kernel_decode",
     cells = CELLS[2:],
     counter_reps = 60,
     package = package_name(),
