@@ -16,8 +16,7 @@ from __future__ import annotations
 
 def routing(cell, *, bias: bool = False):
     """The cell's routing as an `fsla.Routing`: each entry its activation (`softmax`, `entmax<alpha>`, `tied`), and a
-    learned projection bias where ``bias`` (reserved: the producer's oracle pair, csrc/fsla/src/produce/tests, builds its
-    layer with one)."""
+    learned projection bias when enabled (reserved: both producer oracles request biased layers)."""
     from fsla_devtools.cells.form import entry
 
     from fsla import Routing, RoutingTerm, entmax, softmax, tied

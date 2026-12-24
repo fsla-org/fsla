@@ -2,7 +2,7 @@
 id: precision/lo-plane
 spec: With a gradient on, the producer's forward also writes a signed lo plane at scale 254 beside the u8 rows, saved privately for the backward.
 applies-to:
-  - "csrc/fsla/src/produce/**"
+  - "csrc/fsla/src/produce_prefill/**"
   - "fsla/ops/produce.py"
 ---
 ## What

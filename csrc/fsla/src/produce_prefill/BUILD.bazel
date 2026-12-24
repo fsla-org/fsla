@@ -1,0 +1,267 @@
+"""The producer's host dispatch, its oracle's declarations and its tests."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:checks.bzl", "allow", "kernel_checks", "kernel_lint")
+load("//bazel:defs.bzl", "device_session", "tree_part")
+load("//bazel:measurements.bzl", "TIME_NEEDS", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//csrc/fsla:src.bzl", "cuda_src_units", "header_selfcheck")
+load("//measure:entries.bzl", "entry_name")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh", "*.cu"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+#: Headers exposed to translation units through the shared include root.
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: Only CUDA headers take the double-include check.
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"]),
+)
+
+#: Compile each CUDA header independently.
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+#: The host dispatch unit selects from the generated arms.
+cuda_src_units(
+    name = "units",
+    srcs = ["produce_prefill.cu"],
+)
+
+kernel_checks(
+    name = "check",
+    kernel = "produce_prefill",
+    allow = [
+        allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
+        allow(
+            "loop_convergence",
+            8,
+            "A row's count of live digits is one lane's add of a warp-uniform value, which the assembler makes a vote and its first lane's add inside a convergence region: once a held row and once a row swept in tensor memory. The values' stores of a 16-channel chunk share the token's predicate, which the assembler makes a branch around them: once in each of the sweep's two chunk bodies.",
+        ),
+        allow(
+            "tensor_load_in_trip",
+            4,
+            "A sweep of tensor memory keeps one 16-word chunk in flight: a trip loads the chunk after next, waits and consumes the one its first half loaded. The gains' two chunks are read after their one wait.",
+        ),
+    ],
+    sources = [":sources", "//csrc/fsla/src/produce_prefill/blackwell:sources"],
+    units = [":units"],
+)
+
+kernel_lint(
+    name = "lint",
+    package = package_name(),
+    data = [
+        ":tracked",
+        "//csrc/fsla/src/produce_prefill/blackwell:tracked",
+        "//:.clang-format",
+        "//tools/lint:tracked",
+    ],
+)
+
+#: THE PRODUCER'S ITERATION CELLS, a few of the measurement sweep's: its centre, hidden 1,024 and 4,096, and depths two
+#: and three.
+PRODUCE_TIMING_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
+]
+
+#: THE SIXTEEN-HEAD CELLS: depth four at hidden 4,096, its other hidden widths and its read-term sweep, then depths three
+#: and two at the same three hidden widths.
+PRODUCE_HEADS16_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7308",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7307",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h16-g4-s7309",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h16-g4-s7310",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h16-g4-s7311",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7304",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7305",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h16-g4-s7306",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7301",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7302",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h16-g4-s7303",
+]
+
+#: THE MEASUREMENT SWEEP'S CELLS at 65,536 tokens of one sequence: its centre, then the hidden width, the
+#: factorization, the read terms, dense routing and the logit gain.
+PRODUCE_SWEEP_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7402",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7403",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7404",
+    "layer-alt-entmax1.5-256x256-T65536-q4-h4-g4-s7405",
+    "layer-alt-entmax1.5-32x64x32-T65536-q4-h4-g4-s7406",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q2-h4-g4-s7424",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q8-h4-g4-s7425",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
+    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-s7428",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g16-s7429",
+]
+
+#: The sweep's state sizes at width 16 and 32, alternating and dense.
+PRODUCE_SWEEP_STATE_CELLS = [
+    "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410",
+    "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7410",
+    "layer-alt-entmax1.5-16x16x16-T65536-q4-h4-g4-s7412",
+    "layer-dense-softmax-16x16x16-T65536-q4-h4-g4-s7412",
+    "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
+    "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7414",
+]
+
+#: The sweep's sequence lengths, 4,096 to 1,048,576 tokens, and its batches of 4 and 16.
+PRODUCE_SWEEP_LENGTH_CELLS = [
+    "layer-alt-entmax1.5-16x16x16x16-T4096-q4-h4-g4-s7416",
+    "layer-alt-entmax1.5-16x16x16x16-T8192-q4-h4-g4-s7417",
+    "layer-alt-entmax1.5-16x16x16x16-T16384-q4-h4-g4-s7418",
+    "layer-alt-entmax1.5-16x16x16x16-T32768-q4-h4-g4-s7419",
+    "layer-alt-entmax1.5-16x16x16x16-T131072-q4-h4-g4-s7420",
+    "layer-alt-entmax1.5-16x16x16x16-T262144-q4-h4-g4-s7421",
+    "layer-alt-entmax1.5-16x16x16x16-T524288-q4-h4-g4-s7422",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7426",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7427",
+]
+
+#: THE PRODUCER'S TIME: one timing session of its launch on its iteration cells, the sweep's centre first.
+kernel_time(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_TIMING_CELLS,
+    requires = [":check.passed"],
+)
+
+device_session(
+    name = "time_heads16",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_HEADS16_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+#: THE PRODUCER ON THE MEASUREMENT SWEEP: its launch on every cell of the sweep, a session a group of its axes.
+device_session(
+    name = "time_sweep",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+device_session(
+    name = "time_sweep_state",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_STATE_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+device_session(
+    name = "time_sweep_length",
+    visibility = ["//:__subpackages__"],
+    entries = ["//measure:" + entry_name("kernel_produce_prefill", cell) for cell in PRODUCE_SWEEP_LENGTH_CELLS],
+    needs = TIME_NEEDS,
+    requires = [":check.passed"],
+    split_store = True,
+)
+
+kernel_inspect(
+    name = "inspect",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_produce_prefill",
+    cells = PRODUCE_TIMING_CELLS[:3] + PRODUCE_HEADS16_CELLS[:1],
+    package = package_name(),
+)
+
+kernel_sanitize(
+    name = "sanitize",
+    tests = [
+        "csrc/fsla/src/produce_prefill/tests/test_produce_contract.py::test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_those_rows",
+    ],
+)
+
+kernel_obligations(
+    kernel = "produce_prefill_kernel",
+    oracle = "csrc/fsla/src/produce_prefill/tests/oracle_pair.py",
+    sanitizer = "//csrc/fsla/src/produce_prefill:sanitize",
+    phases = {"owed": "the hand-offs need a device capture"},
+    manifest = "//csrc/fsla/src/produce_prefill:check",
+    time = "//csrc/fsla/src/produce_prefill:time",
+    stored = {"owed": "the data pin holds no producer session"},
+    floor = {"owed": "the card's facts price no tensor step of two shared operands, so the floor of its run is not the kernel's"},
+    unit = "csrc/fsla/src/produce_prefill/tests/test_produce_arms_gen.py",
+    integration = "tests/integration/test_producer_sweep.py",
+    first_run = "oracle",
+    layout = {"owed": "the stage operands are the tensor copies' own swizzle; no round-trip test reads them back"},
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)
+
+#: THE PRODUCER'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the producer's pair (tests/oracle_pair.py) on each of its
+#: oracle cells: the representative depths at three hidden widths, the odd-width and sixteen-term corners, and five
+#: small routings at two alphas and two layer shapes
+
+kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
+    arms = [
+        arm("layer-alt-entmax1.5-12x100x20-T300-q4-dv32-h3-g4-s7321"),
+        arm("layer-alt-entmax1.5-16x16-T300-q16-h3-g4-s7322"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7318"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7319"),
+        arm("layer-alt-entmax1.5-16x16x16x16-T2048-q4-h16-g4-s7320"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7312"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7313"),
+        arm("layer-alt-entmax1.5-256x256-T2048-q4-h16-g4-s7314"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7315"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7316"),
+        arm("layer-alt-entmax1.5-32x64x32-T2048-q4-h16-g4-s7317"),
+        arm("layer-dense-softmax-4-T300-h3-s7"),
+        arm("layer-dense-softmax-4-T40-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T300-q3-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-q3-dv32-h2-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.entmax2.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T300-q3-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.entmax2-r.softmax.softmax-r.entmax2.tied-4x5-T40-q3-dv32-h2-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T300-h3-s7"),
+        arm("layer-w.entmax2.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7"),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T300-h3-s7"),
+        arm("layer-w.softmax.entmax1.5-r.entmax1.5.softmax-3x5-T40-dv32-h2-s7"),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T300-h3-s7"),
+        arm("layer-w.softmax.entmax2-r.entmax2.softmax-3x5-T40-dv32-h2-s7"),
+    ],
+    data = ["//csrc/fsla/src/produce_prefill/tests:oracle_pair"],
+    pair = "csrc.fsla.src.produce_prefill.tests.oracle_pair:produce_prefill",
+)

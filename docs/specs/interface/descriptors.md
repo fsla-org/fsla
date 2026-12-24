@@ -41,13 +41,15 @@ point of it; the arms the descriptors reach are the family's arms, so a listed a
 the call's descriptor. An op's kernels share its descriptors. The prefill's four descriptors
 serve its matchers, each on its own terms.
 
-The producer uses a single registry (`hardware/kernels/produce`). Its `width_k` facts are logical widths
-from 1 to 256, or zero for absent levels. The shared padding function computes the aligned widths.
-The matcher (`common/plan/produce_arms.h`) selects the compiled key `(residues, decode, stamp)`.
-In prefill mode, the training forward requests `residues=1` through `lo=True` to save the low-order
-planes and gains. Ordinary prefill uses zero. Both are unstamped. [Decode mode](../kernels/producer.md#decode-mode)
-requires zero residuals and admits [stamps](../measurement/stamps.md) only for internal calls.
-The launch checks that the supplied planes and gains agree with the descriptor before it writes any output.
+The producer entries have independent registries and matchers. Both take logical `width_k` from 1 to 256,
+or zero for absent levels, and use the same alignment rule.
+
+* `produce_prefill` takes the token count. Its matcher (`common/plan/produce_prefill_arms.h`) selects
+  `residues`. Training forward requests `residues=1` through `lo=True` to save low-order planes and gains.
+  The launch checks the supplied planes and gains against the descriptor before writing any output.
+* `produce_decode` requires [one token per sequence](../kernels/producer.md#decode-mode) at the call boundary.
+  Its matcher (`common/plan/produce_decode_arms.h`) selects `stamp`. Public calls are unstamped.
+  Internal measurements can request [stamps](../measurement/stamps.md).
 
 A descriptor field that states a choice names an ACTION (a side of a level walked by its lists), never a property of the
 data (dense, sparse, an activation, a count of live digits). Everything derived from the facts -- the window, the grid,

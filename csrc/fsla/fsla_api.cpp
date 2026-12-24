@@ -16,7 +16,8 @@
 #include "carry/api.cuh"
 #include "carry_plan/api.cuh"
 #include "decode/api.cuh"
-#include "produce/api.cuh"
+#include "produce_decode/api.cuh"
+#include "produce_prefill/api.cuh"
 #include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
 #include "common/torch_seam.cuh"
@@ -41,14 +42,19 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "int read_terms, int writers, int tokens, int channels, int[] descriptor) -> ()");
 
   m.def(
-      "produce(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
+      "produce_decode(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
+      "Tensor[] digits, Tensor[] scales, Tensor(a!) values, int[] widths, int[] codes, "
+      "int[] gain_slots, int[] descriptor) -> ()");
+  m.def(
+      "produce_prefill(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor[] digits, Tensor[] scales, Tensor[] masks, Tensor(a!) values, Tensor(b!) density, "
       "Tensor(c!) counts, Tensor[] lo, Tensor(d!)? gains, int[] widths, int[] codes, "
       "int[] gain_slots, int[] descriptor) -> ()");
 
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
-  m.def("fsla_produce_arms() -> int[][]");
+  m.def("fsla_produce_decode_arms() -> int[][]");
+  m.def("fsla_produce_prefill_arms() -> int[][]");
   m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_readout_arms() -> int[][]");
   m.def("readout(Tensor num, Tensor den, Tensor(a!) y, float eps, int[] descriptor) -> ()");
@@ -75,8 +81,10 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));
-  m.impl("produce", TORCH_BOX(&fsla::produce::run));
-  m.impl("fsla_produce_arms", TORCH_BOX(&fsla::produce::arms));
+  m.impl("produce_decode", TORCH_BOX(&fsla::produce_decode::run));
+  m.impl("produce_prefill", TORCH_BOX(&fsla::produce_prefill::run));
+  m.impl("fsla_produce_decode_arms", TORCH_BOX(&fsla::produce_decode::arms));
+  m.impl("fsla_produce_prefill_arms", TORCH_BOX(&fsla::produce_prefill::arms));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_intra_arms", TORCH_BOX(&fsla::intra::arms));
   m.impl("intra", TORCH_BOX(&fsla::intra::run));

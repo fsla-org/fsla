@@ -24,17 +24,17 @@ def test_repeated_visits_are_ordered_by_edges_and_projection_follows_readout():
 
 @pytest.mark.parametrize("edge", [Edge(0, 1), Edge(0, 1, 1, 0), Edge(0, 1, 1, 2), Edge(0, 1, 1, 1, 1)])
 def test_only_the_programmatic_port_and_dependency_qualify(edge):
-    nodes = (kernel("produce_kernel"), kernel("decode_kernel"))
+    nodes = (kernel("produce_decode_kernel"), kernel("decode_kernel"))
     with pytest.raises(AssertionError):
-        Graph(nodes, (edge,)).check(("produce", "decode"), timed=False)
+        Graph(nodes, (edge,)).check(("produce_decode", "decode"), timed=False)
 
 
 def test_an_intervening_node_cannot_replace_the_producer():
-    nodes = (kernel("produce_kernel"), Node("MEMSET"), kernel("decode_kernel"))
+    nodes = (kernel("produce_decode_kernel"), Node("MEMSET"), kernel("decode_kernel"))
     with pytest.raises(AssertionError, match="missing direct"):
-        Graph(nodes, (Edge(0, 1), Edge(1, 2))).check(("produce", "decode"), timed=False)
+        Graph(nodes, (Edge(0, 1), Edge(1, 2))).check(("produce_decode", "decode"), timed=False)
     with pytest.raises(AssertionError):
-        Graph(nodes, (Edge(0, 1), Edge(1, 2, 1, 1))).check(("produce", "decode"), timed=False)
+        Graph(nodes, (Edge(0, 1), Edge(1, 2, 1, 1))).check(("produce_decode", "decode"), timed=False)
 
 
 def test_stopwatch_cannot_signal_a_public_decode_or_leave_work_unbounded():
@@ -78,8 +78,8 @@ def test_driver_reader_keeps_typed_edges_and_child_graphs(monkeypatch):
 
 
 def test_only_the_full_output_gemm_can_request_an_implicit_grid_exit_trigger():
-    nodes = (kernel("produce_kernel"), kernel("decode_kernel"), kernel("nvjet_sm100_gemm"))
-    visits = ("produce", "decode")
+    nodes = (kernel("produce_decode_kernel"), kernel("decode_kernel"), kernel("nvjet_sm100_gemm"))
+    visits = ("produce_decode", "decode")
     for final in (Edge(1, 2), Edge(1, 2, 1, 1)):
         Graph(nodes, (Edge(0, 1, 1, 1), final)).check(visits, timed=False, projected_out=True)
     edges = (Edge(0, 1, 1, 1), Edge(1, 2, 1, 1))

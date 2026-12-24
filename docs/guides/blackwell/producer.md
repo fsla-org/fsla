@@ -187,11 +187,11 @@ Each component's line is stated here before its code: who executes it, how often
 ## The decode form
 
 What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form) rests on, as
-`csrc/fsla/src/produce/blackwell/decode_arm.cuh` builds it.
+`csrc/fsla/src/produce_decode/blackwell/produce_decode_arm.cuh` builds it.
 
 ### The launch's decisions
 
-`produce.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
+`produce_decode.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
 the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
 PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
 and then its gains'.
@@ -329,8 +329,8 @@ row's eight logits, its eight values and eight gains.
 
 ### The stamps
 
-The stamped decode arm (`produce_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
-cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce/blackwell/decode_stamps.h`
+The stamped decode arm (`produce_decode_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
+cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce_decode/blackwell/decode_stamps.h`
 states the sites, their names in a record and the warps' roles. `DecodeCursor` is the cursor at the arm's level, every
 call of it nothing in the unstamped arm.
 

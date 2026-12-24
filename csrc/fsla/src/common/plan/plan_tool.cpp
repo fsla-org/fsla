@@ -20,7 +20,8 @@ namespace {
 using fsla::plan::Named;
 using Decode = fsla::plan::decode::Kernel;
 using Prefill = fsla::plan::prefill::Kernel;
-using Produce = fsla::plan::produce::Kernel;
+using ProduceDecode = fsla::plan::produce_decode::Kernel;
+using ProducePrefill = fsla::plan::produce_prefill::Kernel;
 
 [[noreturn]] void refuse(const std::string& why) {
   std::fprintf(stderr, "plan_tool: %s\n", why.c_str());
@@ -68,14 +69,27 @@ void print_descriptor(const Named& device_facts, const Named& call_facts, const 
 }
 
 //: The producer descriptor and the arm selected for a concrete call.
-void print_produce(const Named& device_facts, const Named& call_facts, const std::string& model) {
-  const auto device = fsla::plan::device_descriptor<Produce>(device_facts, model);
+void print_produce_decode(const Named& device_facts, const Named& call_facts,
+                          const std::string& model) {
+  const auto device = fsla::plan::device_descriptor<ProduceDecode>(device_facts, model);
   if (!device.ok()) refuse(device.refusal);
-  const auto call = fsla::plan::describe<Produce>(device.descriptor, call_facts, model);
+  const auto call = fsla::plan::describe<ProduceDecode>(device.descriptor, call_facts, model);
   if (!call.ok()) refuse(call.refusal);
-  std::printf("descriptor: %s\n", fsla::plan::spell<Produce>(call.descriptor).c_str());
-  const auto arm = fsla::plan::produce_arm(call.descriptor);
-  std::printf("arm: residues=%d decode=%d stamp=%d\n", arm.residues, arm.decode, arm.stamp);
+  std::printf("descriptor: %s\n", fsla::plan::spell<ProduceDecode>(call.descriptor).c_str());
+  const auto arm = fsla::plan::produce_decode_arm(call.descriptor);
+  std::printf("arm: stamp=%d\n", arm.stamp);
+}
+
+//: The producer descriptor and the arm selected for a concrete call.
+void print_produce_prefill(const Named& device_facts, const Named& call_facts,
+                           const std::string& model) {
+  const auto device = fsla::plan::device_descriptor<ProducePrefill>(device_facts, model);
+  if (!device.ok()) refuse(device.refusal);
+  const auto call = fsla::plan::describe<ProducePrefill>(device.descriptor, call_facts, model);
+  if (!call.ok()) refuse(call.refusal);
+  std::printf("descriptor: %s\n", fsla::plan::spell<ProducePrefill>(call.descriptor).c_str());
+  const auto arm = fsla::plan::produce_prefill_arm(call.descriptor);
+  std::printf("arm: residues=%d\n", arm.residues);
 }
 
 //: A COMMA LIST of numbers
@@ -137,7 +151,7 @@ int main(int argc, char** argv) {
   }
   if (argc % 2 == 0 || kernel.empty() || device_text.empty() || call_text.empty()) {
     refuse(
-        "usage: plan_tool --kernel decode|prefill|produce --device name=v,... --call name=v,... "
+        "usage: plan_tool --kernel decode|prefill|produce_decode|produce_prefill --device name=v,... --call name=v,... "
         "[--model text] [--serving kernel] (the kernel's descriptor of the call, and the producer's arm) | "
         "plan_tool --step tokens,sms,batch_terms,writers,channels,read_mask,write_mask,widths...");
   }
@@ -150,10 +164,13 @@ int main(int argc, char** argv) {
     print_descriptor<Decode>(device_facts, call_facts, model, serving);
   } else if (kernel == "prefill") {
     print_descriptor<Prefill>(device_facts, call_facts, model, serving);
-  } else if (kernel == "produce") {
-    print_produce(device_facts, call_facts, model);
+  } else if (kernel == "produce_decode") {
+    print_produce_decode(device_facts, call_facts, model);
+  } else if (kernel == "produce_prefill") {
+    print_produce_prefill(device_facts, call_facts, model);
   } else {
-    refuse("no kernel '" + kernel + "': the kernels are decode, prefill and produce");
+    refuse("no kernel '" + kernel
+           + "': the kernels are decode, prefill, produce_decode and produce_prefill");
   }
   return 0;
 }

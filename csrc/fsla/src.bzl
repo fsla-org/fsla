@@ -7,11 +7,11 @@ load("//bazel/private:selfcheck.bzl", "header_selfcheck_sources")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 
 #: the directories of `src/`, each its own package
-SRC_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce", "produce/blackwell", "readout", "readout/blackwell"]
+SRC_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "readout", "readout/blackwell"]
 
 #: the directories of `src/` that hold headers, each with its headers' self-check units: a family whose kernel is not built holds its
 #: `arms.bzl` alone
-HEADER_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce", "produce/blackwell", "readout", "readout/blackwell"]
+HEADER_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "readout", "readout/blackwell"]
 
 #: what every unit of the tree compiles against: the include roots (`//csrc/fsla:headers`, every directory's headers), the planner's headers, the vendored
 #: CUTLASS, the generated headers and the interpreters' and torch's headers

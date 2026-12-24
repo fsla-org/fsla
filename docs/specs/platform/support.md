@@ -21,11 +21,17 @@ fails if it drifts): change the contract, not the table.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `sm_100a` | B200 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | 1, 2, 3, 4 | 1..536870911 | 1, 2, 4, 8, 16 | 4..8 | 0, 4..8 | 0, 4..8 | 0, 4..8 | 1, 1..2, 1..3, 1..4 | 0, 1..2, 1..3, 1..4 | 0, 1..3, 1..4 | 0, 1..4 | 0 | `cu13` | ptxas 13.5.37 | built |
 
-**`produce`**
+**`produce_decode`**
 
-| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | mode | residues | stamp | Toolchain | Assembler | Status |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 2..256 | 1, 1..2147483647 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0, 1 | 0, 0..1 | 0 | `cu13` | ptxas 13.5.37 | built |
+| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | stamp | Toolchain | Assembler | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 2..256 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0 | `cu13` | ptxas 13.5.37 | built |
+
+**`produce_prefill`**
+
+| Compute capability | GPUs | levels | width_1 | width_2 | width_3 | width_4 | read_terms | write_heads | hidden | d_v | tokens | batch_terms | solve_softmax | solve_entmax_15 | solve_entmax_2 | copy_tied | residues | Toolchain | Assembler | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `sm_100a` | B200 | 1, 2, 3, 4 | 1..256 | 0, 1..256 | 0, 1..256 | 0, 1..256 | 1..16 | 1..2147483647 | 8..2147483647 | 2..256 | 1..2147483647 | 1..536870911 | 0..1 | 0..1 | 0..1 | 0..1 | 0..1 | `cu13` | ptxas 13.5.37 | built |
 <!-- END GENERATED: tools/supported.py --contract -->
 
 ## Why

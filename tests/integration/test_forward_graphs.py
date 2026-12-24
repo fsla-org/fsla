@@ -175,7 +175,7 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
     output = None
     graph = _capture(launch, lambda: state._plane.copy_(entry), timed)
     addresses = output.data_ptr(), state._plane.data_ptr()
-    visits = ("decode",) if scope == "op" else ("produce", "decode")
+    visits = ("decode",) if scope == "op" else ("produce_decode", "decode")
     _check_graph(graph, visits, timed, evidence, full=scope == "layer")
     evidence["configured"] = {"dependent": scope != "op", "test": "test_only_layer_decode_requests_dependent_launch"}
     # Repeat the first token alone from a clean state, then consume the chain with no intervening reset.
@@ -263,13 +263,13 @@ def test_public_step_after_producer_is_an_ordinary_launch(intervening):
     graph = _capture(call, state._plane.zero_, False)
     observed = inspect_graph(graph)
     order = observed.order()
-    producers = [j for j, i in enumerate(order) if observed.nodes[i].family == "produce"]
+    producers = [j for j, i in enumerate(order) if observed.nodes[i].family == "produce_decode"]
     decoders = [j for j, i in enumerate(order) if observed.nodes[i].family == "decode"]
     assert len(producers) == len(decoders) == 1
     assert decoders[0] - producers[0] == 1 + int(intervening)
     assert all((e.dependency, e.from_port, e.to_port) == (0, 0, 0) for e in observed.edges)
     with pytest.raises(AssertionError):
-        observed.check(("produce", "decode"), timed=False)
+        observed.check(("produce_decode", "decode"), timed=False)
 
 
 @pytest.mark.cuda
@@ -334,7 +334,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
         read, write = routes.dequantized()
         visits = body
     else:
-        visits = (("produce",) + body) * (layer.num_heads * (-(-length // window)))
+        visits = (("produce_prefill",) + body) * (layer.num_heads * (-(-length // window)))
         x64 = x.double()
         routes, v, read, write = compose(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
     _check_graph(graph, visits, timed, evidence, full=scope == "layer")
@@ -373,8 +373,8 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
 _CARRY = "carry-alt-k4-16x16-T1024-s59245"
 _LAYER = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
 _SUBJECTS = (
-    ("kernel_produce_prefill", _LAYER, ("produce",)),
-    ("kernel_produce_decode", _LAYER, ("produce",)),
+    ("kernel_produce_prefill", _LAYER, ("produce_prefill",)),
+    ("kernel_produce_decode", _LAYER, ("produce_decode",)),
     ("kernel_decode", "decode-alt-k4-64x64-q2-dv32-s7102", ("decode",)),
     ("kernel_carry_plan", _CARRY, ("carry_plan",)),
     ("kernel_carry_fold", _CARRY, ("carry",)),

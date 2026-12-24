@@ -1,0 +1,9 @@
+{
+  "name": "blackwell_produce_prefill_d2",
+  "gpus": "B200",
+  "compose": [
+    "device/blackwell_sm100a",
+    "call",
+    "depth2"
+  ]
+}

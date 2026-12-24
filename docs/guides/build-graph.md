@@ -157,7 +157,8 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
   (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
   matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry, its planner and the intra
-  and by `produce_arms.h` for the producer) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
+  and by `produce_prefill_arms.h` and `produce_decode_arms.h` for their respective producers)
+  `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
   (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
   ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
   kernel reads the rows file its plan writes (`arms_file`, `<family>_arm_rows.json`): no arm is written in the tree. Its units are
@@ -395,7 +396,8 @@ its lints among it, and `bazel/` holds only the graph's own machinery:
 - the root package: the build's parameters, the extension, the
   repo-wide checks and the gate;
 - `csrc/fsla`: the kernel tree's units and its own lints, the include roots and the arm families; each directory of `csrc/fsla/src`
-  (`carry`, `carry_plan`, `common`, `common/atoms`, `common/plan`, `decode`, `intra`, `produce`, `readout`) has a BUILD file of its own
+  (`carry`, `carry_plan`, `common`, `common/atoms`, `common/plan`, `common/produce`, `decode`, `intra`, `produce_prefill`,
+  `produce_decode`, `readout`) has a BUILD file of its own
   (`csrc/fsla/src.bzl`): its files as targets (`:sources`, `:headers`), its hand units (`:units`, `:runtime`, `:stamp_unit`) and a self-check
   unit for each of its headers (a directory of `HEADER_DIRS`; a family whose kernel is not built holds its `arms.bzl` alone), so a test
   names the directory it reads (`//csrc/fsla/src/common:sources`) and an edit reruns only the tests that read it;

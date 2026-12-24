@@ -1,0 +1,69 @@
+{
+  "name": "call",
+  "doc": "Decode produces the bundle and values for one token per sequence. It omits masks, density and residuals.",
+  "facts": {
+    "read_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 16
+      },
+      "declared_by": "The producer schema admits 1 to 16 read terms per write head."
+    },
+    "write_heads": {
+      "value": {
+        "lo": 1,
+        "hi": 2147483647
+      },
+      "declared_by": "produce_decode.cu: route_W's write heads, 1 or more; the grid's B x tiles x H_w CTAs are under 2^31, refused by name past it"
+    },
+    "hidden": {
+      "value": {
+        "lo": 8,
+        "hi": 2147483647
+      },
+      "declared_by": "common/produce/operands.cuh: x's hidden width 8 or more, a multiple of 8 (a row's 16-byte stride: a range states no granule, so the producer refuses another by name), its rows addressed by the tensor map"
+    },
+    "d_v": {
+      "value": {
+        "lo": 2,
+        "hi": 256
+      },
+      "declared_by": "common/produce/operands.cuh: the values' channels even and at most 256 (common/plan/produce_geometry.h kTileColumns), refused otherwise by name"
+    },
+    "batch_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 536870911
+      },
+      "declared_by": "declared as wide as the prefill's and decode's (docs/specs/interface/op.md)"
+    },
+    "solve_softmax": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "produce_decode/blackwell/solve.cuh: the producer solves softmax"
+    },
+    "solve_entmax_15": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "produce_decode/blackwell/solve.cuh: the producer solves entmax at alpha 1.5"
+    },
+    "solve_entmax_2": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "produce_decode/blackwell/solve.cuh: the producer solves entmax at alpha 2"
+    },
+    "copy_tied": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "common/produce/operands.cuh: a tied read entry is its write level's copy (code -1)"
+    }
+  }
+}

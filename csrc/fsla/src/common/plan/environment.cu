@@ -13,8 +13,10 @@
 #include "plan/plan_api.cuh"
 #include "plan/prefill/contract.h"
 #include "plan/prefill_arms.h"
-#include "plan/produce_arms.h"
-#include "plan/produce/contract.h"
+#include "plan/produce_decode_arms.h"
+#include "plan/produce_decode/contract.h"
+#include "plan/produce_prefill_arms.h"
+#include "plan/produce_prefill/contract.h"
 #include "plan/step_memory.h"
 
 namespace fsla::plan {
@@ -52,8 +54,11 @@ DeviceFacts read_device(int device) {
   if (!prefill::Kernel::contract().empty() || !prefill::Kernel::owed().empty()) {
     settle_device<prefill::Kernel>(facts);
   }
-  if (!produce::Kernel::contract().empty() || !produce::Kernel::owed().empty()) {
-    settle_device<produce::Kernel>(facts);
+  if (!produce_decode::Kernel::contract().empty() || !produce_decode::Kernel::owed().empty()) {
+    settle_device<produce_decode::Kernel>(facts);
+  }
+  if (!produce_prefill::Kernel::contract().empty() || !produce_prefill::Kernel::owed().empty()) {
+    settle_device<produce_prefill::Kernel>(facts);
   }
   return facts;
 }
@@ -83,10 +88,12 @@ const typename K::Descriptor& kernel_device(int device) {
 template <typename Run>
 auto with_kernel(const std::string& kernel, Run run) {
   if (kernel == decode::Kernel::name) return run(decode::Kernel{});
-  if (kernel == produce::Kernel::name) return run(produce::Kernel{});
+  if (kernel == produce_decode::Kernel::name) return run(produce_decode::Kernel{});
+  if (kernel == produce_prefill::Kernel::name) return run(produce_prefill::Kernel{});
   STD_TORCH_CHECK(kernel == prefill::Kernel::name, "no kernel '", kernel,
                   "' is planned: the kernels are ", decode::Kernel::name, ", ",
-                  prefill::Kernel::name, ", ", produce::Kernel::name);
+                  prefill::Kernel::name, ", ", produce_decode::Kernel::name, ", ",
+                  produce_prefill::Kernel::name);
   return run(prefill::Kernel{});
 }
 
@@ -142,9 +149,13 @@ template prefill::Kernel::Descriptor descriptor_of<prefill::Kernel>(int, const N
                                                                     std::string_view);
 template prefill::Kernel::Descriptor checked_descriptor<prefill::Kernel>(
     const std::vector<std::int64_t>&, int, std::string_view);
-template produce::Kernel::Descriptor descriptor_of<produce::Kernel>(int, const Named&,
-                                                                    std::string_view);
-template produce::Kernel::Descriptor checked_descriptor<produce::Kernel>(
+template produce_decode::Kernel::Descriptor descriptor_of<produce_decode::Kernel>(int, const Named&,
+                                                                                  std::string_view);
+template produce_decode::Kernel::Descriptor checked_descriptor<produce_decode::Kernel>(
+    const std::vector<std::int64_t>&, int, std::string_view);
+template produce_prefill::Kernel::Descriptor descriptor_of<produce_prefill::Kernel>(
+    int, const Named&, std::string_view);
+template produce_prefill::Kernel::Descriptor checked_descriptor<produce_prefill::Kernel>(
     const std::vector<std::int64_t>&, int, std::string_view);
 
 namespace {
@@ -243,10 +254,8 @@ std::string fsla_owed_kernels(std::string kernel, int64_t device, std::vector<in
   });
 }
 
-ProduceSelection select_produce(const std::vector<std::int64_t>& words, int device,
-                                const ProduceCall& call) {
-  using R = produce::Reader;
-  const auto d = checked_descriptor<produce::Kernel>(words, device);
+template <class R, class Descriptor>
+static void check_producer(const Descriptor& d, const ProduceCall& call) {
   same_fact(R::levels(d), static_cast<std::int64_t>(call.widths.size()), "levels");
   const Interval stated[4] = {R::width_1(d), R::width_2(d), R::width_3(d), R::width_4(d)};
   for (std::size_t l = 0; l < 4; ++l)
@@ -256,15 +265,30 @@ ProduceSelection select_produce(const std::vector<std::int64_t>& words, int devi
   same_fact(R::write_heads(d), call.write_heads, "write heads");
   same_fact(R::hidden(d), call.hidden, "hidden width");
   same_fact(R::d_v(d), call.d_v, "d_v");
-  same_fact(R::tokens(d), call.tokens, "tokens");
   same_fact(R::batch_terms(d), call.batch_terms, "batch terms");
   same_fact(R::solve_softmax(d), call.solves[0], "softmax solve");
   same_fact(R::solve_entmax_15(d), call.solves[1], "entmax 1.5 solve");
   same_fact(R::solve_entmax_2(d), call.solves[2], "entmax 2 solve");
   same_fact(R::copy_tied(d), call.tied, "tied copy");
-  same_fact(R::residues(d), call.residues, "residues");
-  const auto arm = produce_arm(d);
-  return {arm.residues, arm.decode, arm.stamp, R::mode(d).lo, R::l2_bytes(d).lo, R::sm_count(d).lo};
+}
+
+ProducePrefillSelection select_produce_prefill(const std::vector<std::int64_t>& words, int device,
+                                               const ProduceCall& call, std::int64_t tokens,
+                                               bool residues) {
+  using R = produce_prefill::Reader;
+  const auto d = checked_descriptor<produce_prefill::Kernel>(words, device);
+  check_producer<R>(d, call);
+  same_fact(R::tokens(d), tokens, "tokens");
+  same_fact(R::residues(d), residues, "residues");
+  return {produce_prefill_arm(d).residues, R::l2_bytes(d).lo, R::sm_count(d).lo};
+}
+
+ProduceDecodeSelection select_produce_decode(const std::vector<std::int64_t>& words, int device,
+                                             const ProduceCall& call) {
+  using R = produce_decode::Reader;
+  const auto d = checked_descriptor<produce_decode::Kernel>(words, device);
+  check_producer<R>(d, call);
+  return {produce_decode_arm(d).stamp, R::sm_count(d).lo};
 }
 
 }  // namespace fsla::plan

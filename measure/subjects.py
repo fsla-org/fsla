@@ -355,7 +355,7 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool) -> Launch:
 
 
 def produce(fx) -> Launch:
-    """THE PRODUCER'S ONE LAUNCH on the layer's stretch of tokens (`fsla.ops.produce.launch`): the projection, every level's
+    """Time prefill production on the layer's tokens. This includes the projection, every level's
     solve and format, the masks, the raw values, the density -- the bundle the op takes, no gradient."""
     spec, layer = fx["cell"], fx["layer"]
     x = _compact(fx["x"], 0, spec.tokens)
@@ -368,10 +368,8 @@ def produce(fx) -> Launch:
 
 
 def produce_decode(fx) -> Launch:
-    """THE PRODUCER'S DECODE CALL on the layer cell's first token a sequence (`fsla.ops.produce.launch` in its
-    descriptor's decode mode, as `produce_decode` makes it): the projection, every level's solve and format and the raw
-    values, no mask and no density. A stamped session's entry states the call's stamp level."""
-    from fsla.ops.produce import launch
+    """The decode producer on the first token of each sequence, optionally stamped."""
+    from fsla.ops.produce import launch_decode
 
     layer = fx["layer"]
     token = fx["x"][:, :1].clone(memory_format=torch.contiguous_format)
@@ -379,7 +377,7 @@ def produce_decode(fx) -> Launch:
 
     def run():
         with torch.no_grad():
-            return launch(token, layer.routing, layer._weights(token), decode=True, stamp=level)
+            return launch_decode(token, layer.routing, layer._weights(token), stamp=level)
 
     return Launch(call=run, inputs=(token,))
 

@@ -2,20 +2,26 @@
 id: kernels/producer
 spec: The producer is one launch a call from a stretch of tokens to the bundle -- every level's projection, its exact solve, its unit-max rows, the term gains and the values -- with optional saved residuals for training.
 applies-to:
-  - "csrc/fsla/src/produce/**"
+  - "csrc/fsla/src/produce_prefill/**"
+  - "csrc/fsla/src/produce_decode/**"
+  - "csrc/fsla/src/common/produce/**"
+  - "csrc/fsla/src/common/plan/produce_geometry.h"
   - "fsla/ops/produce.py"
 ---
 ## What
 
-ONE LAUNCH (`fsla.ops.produce.launch`), compiled from the layer's declared `Routing` so every width, kind and offset is a
-run-time field. <a id="aligned"></a>IT WRITES THE ALIGNED TOPOLOGY ([two topologies](../state/format.md#two-topologies)): a level of
+Each entry launches one kernel. `fsla.ops.produce.launch_prefill` and `fsla.ops.produce.launch_decode` have
+separate descriptors, argument lists and compiled arms. Both take widths, activation kinds and projection
+offsets from the layer's declared `Routing` at run time.
+
+<a id="aligned"></a>IT WRITES THE ALIGNED TOPOLOGY ([two topologies](../state/format.md#two-topologies)): a level of
 any logical width from 1 to 256 is projected and solved at that width (the solve pads its columns from there to the width
 class, so no threshold counts them and no exponent sums them, and each solves to a zero digit) and written at
 its aligned width, its width class -- every 16-digit block and every mask column of it; the density counts the live digits over the
-aligned width (a level with no mask is its logical width's digits live of it). Its CTA's form is its implementation's
-(`csrc/fsla/src/produce/<family>/`, [families](families.md)); Blackwell's is [built](producer/blackwell.md). It writes each plane in the layout its
-consumers want (the rows tile-major, the scales head-major, the values token-major), the masks and the density beside them.
-For a training forward, `lo=True` sets `residues=1` on the same `produce` descriptor and saves the
+aligned width (a level with no mask is its logical width's digits live of it). The two [families](families.md) have their own CTA schedules
+([Blackwell](producer/blackwell.md)). Both write head-major scales and token-major values. Prefill writes
+tile-major rows, masks and density.
+For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the
 [lo plane](../precision/lo-plane.md) and gains. Gradient-bearing calls through
 `fsla.ops.produce.produce_prefill` and `produce_decode` use the PyTorch composition, which also
 provides the fp64 reference.
@@ -44,23 +50,24 @@ Carry, intra and decode receive the scaled blocks without separate gain operands
 half precision -- chosen by measured speed and held to the producer's accuracy against the fp64 oracle; it has its own
 floor, its compiled solve's instruction stream at the card's issue rate.
 
-<a id="decode-mode"></a>A DECODE CALL IS THE SAME LAUNCH IN THE DESCRIPTOR'S DECODE MODE: one token a sequence, the bundle
-and the values, no mask and no density. It writes [one line per block](../interface/bundle.md#decode-tile)
-directly. The mode is a call fact of the one producer descriptor (`mode`, prefill or
-decode), set by the entry the caller took (`produce_prefill`, `produce_decode`) and read by the matcher, so an
-implementation may serve a decode call with a form of its own; the caller names no kernel. A decode-mode call of another
-length is refused by name.
+<a id="decode-mode"></a>Decode accepts one token per sequence and refuses any other length before launch.
+It writes [one line per block](../interface/bundle.md#decode-tile) directly and returns only the bundle
+and values. Its descriptor selects the stamp level. A one-token prefill call still uses full routing tiles
+and the prefill descriptor.
 
 <a id="the-solve"></a>THE SOLVE'S PASS CAP IS ITS PRECISION DIAL, a count its implementation fixes: a row the cap ends keeps its last bound, a valid bound near tau but not exact, with no refusal.
 
 <a id="quantization-rule"></a>THE QUANTIZATION IS HELD AT ITS OWN SEAM. Every kernel's rule compares on the dequantized
-rows, so the rows against the floating levels are the producer's pair's (`csrc/fsla/src/produce/tests/oracle_pair.py`):
+rows, so the rows against the floating levels are checked by both families against the same reference (`tests/oracle/producer.py`):
 each level as the rows dequantize it (`digit / 255 x scale` in fp32) against the fp64 level it quantizes, under
 `tests/oracle/tolerances.py`'s `PRODUCE_LEVELS`, derived from the digit's and the scale's clauses: `rint`'s half digit, the
 digit's one, the scale's `1e-3` and the fp32 roundings, `0.006889` of the row's largest. A level under `1 / 510` of its
 row's largest reads as an exact zero inside that share, and an exact zero reads exactly zero.
 
 ## Why
+
+Blake (2026-12-23) approved separate kernels and descriptors so each entry compiles only its own choices.
+This supersedes the shared mode decision of 2026-12-21.
 
 Blake (2026-12-15): "I agree gain belongs to term".
 

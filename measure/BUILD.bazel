@@ -177,7 +177,9 @@ instrument(
     ] + [
         "//csrc/fsla/src/intra:oracle.batch%d" % i for i in range(4)
     ] + [
-        "//csrc/fsla/src/produce:oracle.batch%d" % i for i in range(2)
+        "//csrc/fsla/src/produce_prefill:oracle.batch%d" % i for i in range(2)
+    ] + [
+        "//csrc/fsla/src/produce_decode:oracle.batch%d" % i for i in range(2)
     ] + [
         "//csrc/fsla/src/readout:oracle.batch%d" % i for i in range(4)
     ] + [

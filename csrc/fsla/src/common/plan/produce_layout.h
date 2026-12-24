@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include "plan/produce_geometry.h"
 
 #if defined(__CUDACC__)
 #define FSLA_PRODUCE_LAYOUT_FN __host__ __device__
@@ -13,9 +14,6 @@
 #endif
 
 namespace fsla::plan {
-
-//: FIXED by the schema's mode codes (hardware/kernels/produce/schema.json): a prefill call, and a decode call.
-inline constexpr int kProducePrefill = 0, kProduceDecode = 1;
 
 //: A projected row of a head, in the projection's order: a level of the write or an untied level of a read term.
 struct ProduceRow {
@@ -54,7 +52,7 @@ struct ProduceTile {
   std::uint32_t copy[kCopies];
 };
 
-struct ProduceLayout {
+struct ProduceLayout : ProduceGeometry {
   //: FIXED by the bundle's routing tiles. Layer prefill requests this many rows for every operand.
   static constexpr int kRowTokens = 64;
 
@@ -62,28 +60,16 @@ struct ProduceLayout {
     return (tokens + kRowTokens - 1) / kRowTokens * kRowTokens;
   }
 
-  //: FIXED by the producer's schema: four levels of the write and of each of sixteen read terms.
-  static constexpr int kMaxLevels = 4, kMaxTerms = 16;
-  static constexpr int kMaxRows = kMaxLevels * (1 + kMaxTerms), kMaxGains = 1 + kMaxTerms;
   //: FIXED by a tile a row, and one each the gains and the values may need to themselves.
   static constexpr int kMaxTiles = kMaxRows + 2;
-  //: FIXED by the tensor step's widest N and by two accumulators in 512 columns of tensor memory.
-  static constexpr int kTileColumns = 256;
-  //: FIXED by the tensor step's N granule and the eight lines of a swizzle period a weight run starts on.
-  static constexpr int kColumnGranule = 8;
   //: FIXED by the boxes of 8 << k lines up to a tile's 256.
   static constexpr int kBoxes = 6;
-  //: FIXED by the fields of a tile's copy word: its line and its map a byte each, its column above them.
-  static constexpr int kCopyMapShift = 8, kCopyColumnShift = 16;
-  //: FIXED by a byte, the copy word's line field and its map field.
-  static constexpr std::uint32_t kCopyField = 0xff;
   //: FIXED by a tensor memory load's sixteen words a lane.
   static constexpr int kChunk = 16;
   static constexpr int kChunks = ProduceTile::kChunks;
   static constexpr std::uint8_t kInPlace = 255;
-  static constexpr std::uint8_t kRouting = 0, kValues = 1;
-  //: FIXED by a stage of 64 of the hidden width as one 128-byte swizzled line an operand row.
-  static constexpr int kStageK = 64, kStepK = 16, kLineBytes = 128;
+  //: FIXED by the BF16 tensor step's reduction dimension.
+  static constexpr int kStepK = 16;
   //: FIXED by a token block's 128 lanes of tensor memory.
   static constexpr int kBlockTokens = 128, kMaxBlocks = 2;
   //: FIXED by the barriers the controls tile declares for the ring.
@@ -92,10 +78,6 @@ struct ProduceLayout {
   int rows, tiles, gains;
   ProduceRow row[kMaxRows];
   ProduceTile tile[kMaxTiles];
-
-  FSLA_PRODUCE_LAYOUT_FN static constexpr int rounded(int columns, int granule = kColumnGranule) {
-    return (columns + granule - 1) / granule * granule;
-  }
 
   FSLA_PRODUCE_LAYOUT_FN static constexpr int chunks(int width) {
     return (width + kChunk - 1) / kChunk;
@@ -141,10 +123,6 @@ struct ProduceLayout {
                                                             std::int64_t pairs) {
     const std::int64_t fit = sms / heads;
     return fit < 1 ? 1 : fit < pairs ? fit : pairs;
-  }
-
-  FSLA_PRODUCE_LAYOUT_FN static constexpr int stages(int hidden) {
-    return 1 + (hidden - 1) / kStageK;
   }
 
   //: The cut: the fewest tiles; of those the fewest rows left in tensor memory; of those the narrowest widest tile.

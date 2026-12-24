@@ -3,8 +3,12 @@ id: kernels/producer/blackwell
 spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread; a decode call has a form of its own, a CTA a tile of a head's rows for up to 16 sequences, projected by register tensor steps and solved across a warp's lanes.
 applies-to:
   - "fsla/ops/produce.py"
-  - "csrc/fsla/src/produce/blackwell/**"
-  - "csrc/fsla/src/produce/produce.cu"
+  - "csrc/fsla/src/produce_prefill/blackwell/**"
+  - "csrc/fsla/src/produce_decode/blackwell/**"
+  - "csrc/fsla/src/produce_prefill/produce_prefill.cu"
+  - "csrc/fsla/src/produce_decode/produce_decode.cu"
+  - "csrc/fsla/src/common/produce/**"
+  - "csrc/fsla/src/common/plan/produce_geometry.h"
   - "csrc/fsla/src/common/plan/produce_layout.h"
 guide: docs/guides/blackwell/producer.md
 ---
@@ -159,8 +163,8 @@ stage at a time. No path depends on a density, a mask or a row's values.
 
 ### The decode form
 
-A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The matcher
-maps its descriptor's `mode` to the decode arm, and every other call to the form above. An OCTET is eight of a head's
+A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The decode
+kernel has its own launch arguments, storage and stamp matcher. An OCTET is eight of a head's
 projection columns. A DECODE TILE is a run of a head's rows, each whole and a first level's with the head's gain
 columns, or a run of the head's value octets. A PASS is up to twelve octets of a row or of the values.
 
@@ -211,8 +215,8 @@ barrier of every warp but the supply's, so a waiting warp is parked and issues n
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
 
-**Stamps.** The decode arm is compiled unstamped and at the [stamp level](../../measurement/stamps.md) coarse, which a
-call at detail also takes; every other call of the producer runs its unstamped arm. A stamped warp marks its launch's
+**Stamps.** The public decode descriptor selects the unstamped kernel. Internal measurements can request
+[coarse stamps](../../measurement/stamps.md). Prefill has no stamp field. A stamped warp marks its launch's
 two edges and, over its tile's first four units, its role's phases: the supply a unit's first copies as it issues
 them, a projector its wait for each of them and its arrival with the unit's sums, a solver its wait for those sums. In
 the stamped arm warps 4–19 take 80 registers, the rest the CTA has.

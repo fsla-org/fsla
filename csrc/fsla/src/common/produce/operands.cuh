@@ -1,0 +1,146 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// Validate packed routing, gains and the disjoint byte ranges before either launch.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <vector>
+#include "common/torch_seam.cuh"
+#include "common/produce/routing.cuh"
+#include "plan/environment.h"
+
+namespace fsla::produce {
+using I64 = std::int64_t;
+using Layout = plan::ProduceGeometry;
+inline constexpr int kBlockDigits = 16, kTied = -1;
+
+//: An operand's base is aligned to what reads it: 16 bytes for a plane's lines and a tile copy's source, an element
+//: for a bias, which a head block's slice starts anywhere on.
+inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
+                    std::size_t alignment = alignof(uint4)) {
+  check_operand(tensor, dtype, device, name);
+  const auto dims = tensor.sizes();
+  STD_TORCH_CHECK(
+      dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
+      name, " needs ", shape(expected), ", got ", shape(dims));
+  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignment == 0, name,
+                  " requires a base aligned to ", alignment, " bytes");
+}
+
+//: Contiguous views can start inside another operand, even across dtypes. Read-only inputs may
+//: share storage. Each output must be disjoint from all inputs and every earlier output.
+struct OperandRanges {
+  struct Range {
+    std::uintptr_t start;
+    std::size_t bytes;
+  };
+
+  //: FIXED by five inputs, values, density, counts, gains and four pairs of planes per level.
+  Range ranges[5 + 4 + 4 * 2 * Layout::kMaxLevels];
+  int used = 0;
+
+  void add(const Tensor& tensor, bool writable, std::size_t alignment = 1) {
+    const auto elements = tensor.numel();
+    if (elements == 0) return;
+    const auto address = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
+    const auto prefix = address % alignment;
+    const Range next{address - prefix,
+                     static_cast<std::size_t>(elements) * tensor.element_size() + prefix};
+    if (writable) {
+      for (int i = 0; i < used; ++i) {
+        const auto& other = ranges[i];
+        const bool apart = next.start < other.start ? other.start - next.start >= next.bytes
+                                                    : next.start - other.start >= other.bytes;
+        STD_TORCH_CHECK(apart, "producer writable storage overlaps another operand");
+      }
+    }
+    ranges[used++] = next;
+  }
+};
+
+//: A level's aligned width: the next power of two at or above 16.
+inline int aligned(I64 width) {
+  int out = kBlockDigits;
+  while (out < width) out *= 2;
+  return out;
+}
+
+struct Routing {
+  plan::ProduceCall call;
+  int row_widths[Layout::kMaxRows]{};
+  RowTarget target[Layout::kMaxRows]{};
+  std::int8_t gain_slot[1 + Layout::kMaxTerms]{};
+  int rows = 0, gain_count = 0;
+  I64 routing = 0;
+};
+
+inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
+                               const std::optional<Tensor>& route_bias, const Tensor& gain_bias,
+                               const Tensor& v_W, const std::vector<I64>& widths,
+                               const std::vector<I64>& codes, const std::vector<I64>& gain_slots,
+                               int device) {
+  STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
+                  "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
+                  "[H d_v, hidden]");
+  const I64 batch = x.size(0), input_tokens = x.size(1), hidden = x.size(2),
+            heads = route_W.size(0);
+  const I64 levels = static_cast<I64>(widths.size());
+  STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
+                  "the producer takes one to four levels and a solve code a side and level");
+  for (const I64 width : widths)
+    STD_TORCH_CHECK(width >= 1 && width <= Layout::kTileColumns,
+                    "the producer's level width is 1 to 256, got ", width);
+  const I64 sides = static_cast<I64>(codes.size()) / levels, terms = sides - 1;
+  STD_TORCH_CHECK(
+      terms >= 1 && terms <= Layout::kMaxTerms && static_cast<I64>(gain_slots.size()) == sides,
+      "the producer takes 1 to 16 read terms and a gain slot a side");
+  STD_TORCH_CHECK(heads >= 1 && v_W.size(0) % heads == 0, "v_W holds a whole d_v a write head");
+  const I64 channels = v_W.size(0) / heads;
+  STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
+                  "the producer's value channels are even and at most 256, got ", channels);
+  STD_TORCH_CHECK(hidden >= Layout::kColumnGranule && hidden % Layout::kColumnGranule == 0,
+                  "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
+
+  Routing result{};
+  auto& [call, row_widths, target, gain_slot, rows, gain_count, routing] = result;
+  call = {widths, terms, heads, hidden, channels, batch * heads * terms, {false, false, false},
+          false};
+  for (I64 side = 0; side < sides; ++side) {
+    for (I64 level = 0; level < levels; ++level) {
+      const I64 code = codes[side * levels + level];
+      const I64 solve = code == kTied ? codes[level] : code;
+      STD_TORCH_CHECK(
+          solve >= kSoftmax && solve <= kSparsemax && (code != kTied || side != 0),
+          "the producer solves softmax and entmax at 1.5 and 2; a read level may be tied");
+      const bool masked = solve != kSoftmax;
+      if (code == kTied) {
+        call.tied = true;
+        target[level].tied |= 1u << (side - 1);
+        continue;
+      }
+      call.solves[solve] = true;
+      target[rows] = {0, static_cast<std::uint8_t>(level), static_cast<std::uint8_t>(side),
+                      static_cast<std::uint8_t>(solve), masked};
+      row_widths[rows++] = static_cast<int>(widths[level]);
+      routing += widths[level];
+    }
+    const I64 slot = gain_slots[side];
+    STD_TORCH_CHECK(slot == -1 || slot == gain_count,
+                    "the gain columns follow the routing columns in write then read-term order");
+    gain_slot[side] = static_cast<std::int8_t>(slot);
+    gain_count += slot >= 0;
+  }
+  operand(x, device, Dtype::BFloat16, {batch, input_tokens, hidden},
+          "the producer's hidden states");
+  operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
+          "the producer's routing weights");
+  operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");
+  operand(gain_bias, device, Dtype::Float, {heads, gain_count}, "the producer's gain bias",
+          alignof(float));
+  if (route_bias)
+    operand(*route_bias, device, Dtype::Float, {heads, routing}, "the producer's routing bias",
+            alignof(float));
+  return result;
+}
+}  // namespace fsla::produce

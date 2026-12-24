@@ -23,8 +23,8 @@ from fsla.state_format import page_layout
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"
 ORACLES = {
-    "kernel_produce_prefill": "//csrc/fsla/src/produce:oracle.results",
-    "kernel_produce_decode": "//csrc/fsla/src/produce:oracle.results",
+    "kernel_produce_prefill": "//csrc/fsla/src/produce_prefill:oracle.results",
+    "kernel_produce_decode": "//csrc/fsla/src/produce_decode:oracle.results",
     "kernel_carry_plan": "//csrc/fsla/src/carry_plan/tests:test_carry_plan_oracle",
     "kernel_carry": "//csrc/fsla/src/carry:oracle.results",
     "prepared_carry": "//csrc/fsla/src/carry:oracle.results",
@@ -138,7 +138,7 @@ def _sequence(name: str, boundary: str, decode: bool) -> list[str]:
         return ["scale_products", "carry_plan", name.removeprefix("prepared_")]
     steps = ["decode"] if decode else ["scale_products", "carry_plan", "carry", "intra", "readout"]
     if boundary in ("projected", "layer"):
-        steps.insert(0, "produce_decode" if decode else "produce")
+        steps.insert(0, "produce_decode" if decode else "produce_prefill")
     if boundary == "layer":
         steps.append("output_projection")
     return steps
