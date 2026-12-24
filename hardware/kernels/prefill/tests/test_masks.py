@@ -119,7 +119,7 @@ def test_the_walk_rule_reads_the_declaration_alone():
     masks are made for, in the density's rows (each read term's, then the write side's); no operand is read, and the
     declaration is hashable (the rule's cache key)."""
     layer, _x = _layer_and_x(1)
-    assert mask_rows(layer.topology) == ((False, False), (False, False))
+    assert mask_rows(layer.routing.topology) == ((False, False), (False, False))
     topology = Topology(widths=(256, 256), write=(softmax(), softmax()), read=((softmax(), softmax()),))
     assert mask_rows(topology) == ((False, False), (False, False))
     assert hash(topology) == hash(topology)

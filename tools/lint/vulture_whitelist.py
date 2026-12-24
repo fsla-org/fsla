@@ -77,10 +77,6 @@ class _Whitelist:
     build_sdist = None
     build_editable = None
 
-    # zoology's `Hybrid` reads a layer's `state_size(sequence_length=...)` by name when it sizes a model.
-    state_size = None
-    sequence_length = None
-
     # `zipfile.ZipInfo` FIELDS ARE READ BY THE WRITER, not by us: `tools/wheels.py` sets `external_attr` (the POSIX
     # mode) and `compress_type` on each member and `zipfile` reads them when it writes the entry.
     external_attr = None
@@ -121,8 +117,6 @@ _referenced = (
     _.y_dtype,
     _.token_bit,
     _.Activation,
-    _.state_size,
-    _.sequence_length,
     _.external_attr,
     _.compress_type,
     _.assert_fresh_binary,

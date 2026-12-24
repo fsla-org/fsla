@@ -356,7 +356,7 @@ def test_one_producer_covers_many_levels_in_the_order_they_were_declared():
     were declared in: the bundle's logical topology is the declaration, its blocks written in the aligned one
     (docs/specs/state/format.md#two-topologies)."""
     producer = _routes(widths=(4, 6))
-    assert producer.topology.widths == (4, 6)
+    assert producer.routing.topology.widths == (4, 6)
     factors = _factors(producer)
     assert factors.topology.widths == (4, 6) and factors.aligned_topology.widths == (16, 16)
     assert [block.width for block in factors.read] == [16, 16]

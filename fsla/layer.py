@@ -131,13 +131,6 @@ class FSLA(nn.Module):
                     state_dict[prefix + name] = source.to(parameter.dtype).contiguous()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
-    # --- accessors ----------------------------------------------------------
-
-    @property
-    def topology(self):
-        """The routing topology, the declaration's."""
-        return self.routing.topology
-
     def new_state(self, batch: int, device) -> DenseState:
         """A zeroed state for ``batch`` sequences of this layer (:func:`fsla.dense_state` over its routing, write heads
         and value width): only a convenience over the constructor."""
@@ -179,15 +172,3 @@ class FSLA(nn.Module):
         if x.dtype == torch.float64:
             route, value = route.double(), value.double()
         return ProducerWeights(route_W=route, route_bias=self.route_bias, gain_bias=self.gain_bias, v_W=value)
-
-    def get_stats(self):
-        cols = self.d_v + 1  # the mass column is unconditional
-        return {
-            "d_v": self.d_v,
-            "n_heads": self.num_heads,
-            "num_chunks": self.topology.N,
-            "state_floats": self.num_heads * self.topology.N * cols,
-        }
-
-    def state_size(self, sequence_length: int = None, **kwargs) -> int:
-        return self.get_stats()["state_floats"]
