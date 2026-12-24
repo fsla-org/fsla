@@ -1,6 +1,6 @@
 ---
 id: kernels/readout/blackwell
-spec: One Blackwell CTA an SM takes an even share of the call's joint rows; four identical warps copy runs of rows through shared memory, normalize each by its mass and store it in BF16 from registers.
+spec: One Blackwell CTA an SM takes an even share of the call's joint rows; eight identical warps copy runs of rows through shared memory, normalize each by its mass and store it in BF16 from registers.
 applies-to:
   - "fsla/ops/readout.py"
   - "csrc/fsla/src/readout/blackwell/**"
@@ -25,7 +25,7 @@ for work, and none waits on another. CTAs write disjoint rows.
 
 | CTA warps | Owned work | Why warps of its own |
 | --- | --- | --- |
-| 0–3 | Four warps, all alike, one a sub-partition. Each takes every fourth run of the CTA's stretch: it copies the run, normalizes its rows and stores them. | None is split off. A warp's copies wait only on the slots its own runs free, so its supply and its arithmetic are one chain. |
+| 0–7 | Each warp takes every eighth run of the CTA's stretch, copies the run, normalizes its rows and stores them. | A second worker per sub-partition can issue while its peer waits. Each warp owns its slots and their completion barriers. |
 
 ### A run
 
