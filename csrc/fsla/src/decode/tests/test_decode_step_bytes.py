@@ -68,31 +68,22 @@ def _launch(routes, values, state):
 
 
 @pytest.mark.parametrize("name", [STEPS[0], *GROUPED[:2]])
-def test_compact_and_full_digit_blocks_give_identical_steps(name):
-    """One CTA fixes addition order. Poison the unused token lines to catch incorrect strides."""
+def test_decode_refuses_prefill_rows_and_misaligned_views_before_updating(name):
     from fsla.ops import decode as decode_ops
     from fsla.state_format import bytes_equal
 
     routes, values, state = _step(name)
-    assert routes.compact
     launch, _ = _launch(routes, values, state)
     entry = launch.state_plane.clone()
-    expected = decode_ops.step(launch, ctas=1)
-    updated = launch.state_plane.clone()
-    launch.state_plane.copy_(entry)
-
-    def full(rows):
-        tile = rows.new_full((*rows.shape[:-2], 64, 16), 173)
-        tile[..., :1, :].copy_(rows)
-        return tile
-
-    mixed = replace(launch, read=tuple(map(full, launch.read)))
-    with pytest.raises(RuntimeError, match="decode read"):
-        decode_ops.step(mixed, ctas=1)
-    assert bytes_equal(launch.state_plane, entry)
-    tiled = replace(mixed, write=tuple(map(full, launch.write)))
-    assert bytes_equal(decode_ops.step(tiled, ctas=1), expected)
-    assert bytes_equal(launch.state_plane, updated)
+    for side in ("read", "write"):
+        rows, *rest = getattr(launch, side)
+        padded = rows.new_full((*rows.shape[:-2], 64, rows.shape[-1]), 173)
+        padded[..., :1, :].copy_(rows)
+        view = rows.new_empty(rows.numel() + 64)[64:].view_as(rows)
+        for invalid, message in ((padded, f"decode {side} needs"), (view, "128-byte alignment")):
+            with pytest.raises(RuntimeError, match=message):
+                decode_ops.step(replace(launch, **{side: (invalid, *rest)}), ctas=1)
+            assert bytes_equal(launch.state_plane, entry)
 
 
 def test_raw_decode_rejects_overlapping_views_before_writing():
@@ -151,7 +142,7 @@ def test_large_joint_mass_preserves_the_quotient(exponent, width):
     topology = Topology.opaque((16,))
     row = torch.zeros((1, 1, 1, 16), device="cuda")
     row[..., 0] = 1
-    routes = RouteFactors.from_levels(topology, (row * 2.0**(exponent - 63),), (row * 2.0**63,))
+    routes = RouteFactors.from_levels(topology, (row * 2.0**(exponent - 63),), (row * 2.0**63,), decode=True)
     values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
     state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
     y, _ = fsla.decode_step(routes, values, state)
@@ -170,7 +161,7 @@ def test_digit_scaling_preserves_small_coefficients(exponent, width):
     topology = Topology.opaque((16,) * 4)
     row = torch.zeros((1, 1, 1, 16), device="cuda")
     row[..., 0] = 1
-    routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4)
+    routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4, decode=True)
     values = torch.ones((1, 1, 1, width), dtype=torch.bfloat16, device="cuda")
     state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
     read, write = routes.dequantized()
@@ -232,7 +223,7 @@ def test_read_only_negative_endpoint(width, ctas):
     row = torch.zeros((1, 1, 1, 64), device="cuda")
     row[..., :32] = 1
     weight = (2 - 2.0**-22) * 2.0**63
-    routes = RouteFactors.from_levels(topology, (torch.zeros_like(row),), (row * weight,))
+    routes = RouteFactors.from_levels(topology, (torch.zeros_like(row),), (row * weight,), decode=True)
     values = torch.full((1, 1, 1, width), -2.0**64, dtype=torch.bfloat16, device="cuda")
     state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=width, device=values.device)
     fsla.decode_step(routes, values, state)
@@ -241,7 +232,7 @@ def test_read_only_negative_endpoint(width, ctas):
 
     other = torch.zeros_like(row)
     other[..., 32] = 1
-    read = RouteFactors.from_levels(topology, (row * 2.0**-64,), (other,))
+    read = RouteFactors.from_levels(topology, (row * 2.0**-64,), (other,), decode=True)
     launch, _ = _launch(read, torch.zeros_like(values), state)
     y = decode_ops.step(launch, ctas=ctas)
     assert torch.equal(state._plane[:, :2], before[:, :2])
@@ -349,18 +340,24 @@ def test_walk_with_one_piece_in_the_last_batch(width):
     assert torch.equal(plane, expected)
 
 
+@pytest.mark.parametrize("whole_heads", [False, True], ids=["split", "whole"])
 @pytest.mark.parametrize("projected", [False, True], ids=["step", "layer"])
 @pytest.mark.parametrize("width", [45, 64, 71, 101, 128])
 @torch.no_grad()
-def test_decode_graph_replays_a_chain(projected, width):
-    """Every replay consumes a new token and the state from the previous replay."""
+def test_decode_graph_replays_a_chain(projected, width, whole_heads, monkeypatch):
+    """State bytes always match. A single CTA per head also fixes the output reduction order."""
+    from functools import partial
+
     import fsla
+    from fsla.ops import decode as decode_ops
     from fsla.ops.produce import produce_decode
 
     torch.manual_seed(7433)
     routing = fsla.Routing(topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
+    if whole_heads:
+        monkeypatch.setattr(decode_ops, "step", partial(decode_ops.step, ctas=layer.num_heads))
     tokens = torch.randn(6, 1, 1, 256, device="cuda", dtype=torch.bfloat16)
     replay = layer.new_state(1, tokens.device)
     eager = layer.new_state(1, tokens.device)
@@ -404,5 +401,9 @@ def test_decode_graph_replays_a_chain(projected, width):
                 target.copy_(source)
             values.copy_(v)
         graph.replay()
-        assert torch.equal(actual, expected)
+        if whole_heads:
+            assert torch.equal(actual, expected)
+        else:
+            # Concurrent CTAs can add their FP32 partials to the joint row in either order.
+            torch.testing.assert_close(actual, expected)
         assert torch.equal(replay._plane, eager._plane)

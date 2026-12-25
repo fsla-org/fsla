@@ -27,8 +27,8 @@ std::vector<std::vector<std::int64_t>> arms() { return DecodeArmSet::rows(); }
 namespace {
 
 using I64 = std::int64_t;
-//: FIXED by the tile-major routing contract, a digit's largest byte and the four-wide reductions of a joint row.
-constexpr int kRowTokens = 64, kDigits = 16, kDigitMost = 255, kRowPad = 4;
+//: FIXED by the contiguous routing contract, a digit's largest byte and the four-wide reductions of a joint row.
+constexpr int kDigits = 16, kDigitMost = 255, kRowPad = 4;
 //: What a 32-bit index reaches, and the CTAs whose products with one another it holds.
 constexpr I64 kAddressed = I64{1} << 32, kMostCtas = I64{1} << 16;
 
@@ -41,14 +41,15 @@ struct Operand {
   }
 };
 
-Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
+                std::size_t alignment = alignof(uint4)) {
   check_operand(tensor, dtype, device, name);
   const auto dims = tensor.sizes();
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
   const auto begin = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
-  STD_TORCH_CHECK(begin % alignof(uint4) == 0, name, " requires a 16-byte aligned base");
+  STD_TORCH_CHECK(begin % alignment == 0, name, " requires ", alignment, "-byte alignment");
   return {begin, begin + tensor.numel() * tensor.element_size(), name};
 }
 
@@ -67,7 +68,7 @@ unsigned jobs(blackwell::Arguments& args,
       const unsigned set = side ? 1 + run : 0;
       const std::size_t lines = static_cast<std::size_t>(run) << bits;
       args.jobs[count++] = {
-          rows[side][at] + lines * args.row_block_bytes,
+          rows[side][at] + lines * kDigits,
           scales[side][at],
           {half(planes << bits),
            half(args.at.rows + (args.sets * first + (set << bits)) * blackwell::kChunkBytes),
@@ -148,26 +149,24 @@ void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Te
       operand(arrivals, device, Dtype::Int, {call.heads}, "decode arrivals")};
   for (std::size_t i = 0; i < outputs.size(); ++i)
     for (std::size_t j = 0; j < i; ++j) outputs[i].disjoint(outputs[j]);
-  const auto input = [&](const Tensor& t, Dtype type, Shape shape, const char* name) {
-    const auto range = operand(t, device, type, shape, name);
+  const auto input = [&](const Tensor& t, Dtype type, Shape shape, const char* name,
+                         std::size_t alignment = alignof(uint4)) {
+    const auto range = operand(t, device, type, shape, name, alignment);
     for (const auto& output : outputs) output.disjoint(range);
   };
   input(values, Dtype::BFloat16, {batch, 1, heads, call.channels}, "decode values");
 
   blackwell::Arguments args{};
-  //: All levels and both sides use the same tile height. A direct call may supply a full prefill tile.
-  const I64 lines = write.front().dim() == 6 ? write.front().size(4) : 0;
-  STD_TORCH_CHECK(lines == 1 || lines == kRowTokens,
-                  "decode routing blocks require one or 64 token lines");
-  args.row_block_bytes = static_cast<unsigned>(lines * kDigits);
   args.place = blackwell::Placement::of(call.bits, static_cast<int>(depth));
   const std::uint8_t* rows[2][plan::DecodeLayout::kMaxLevels]{};
   const float* scales[2][plan::DecodeLayout::kMaxLevels]{};
   for (std::size_t at = 0; at < depth; ++at) {
     const int level = call.level[at];
     const I64 blocks = (I64{1} << call.bits[at]) / kDigits;
-    input(write[level], Dtype::Byte, {batch, heads, 1, blocks, lines, kDigits}, "decode write");
-    input(read[level], Dtype::Byte, {batch, planes, 1, blocks, lines, kDigits}, "decode read");
+    input(write[level], Dtype::Byte, {batch, heads, 1, blocks * kDigits}, "decode write",
+          kRoutingAlignment);
+    input(read[level], Dtype::Byte, {batch, planes, 1, blocks * kDigits}, "decode read",
+          kRoutingAlignment);
     input(write_scale[level], Dtype::Float, {batch, heads, 1}, "decode write scale");
     input(read_scale[level], Dtype::Float, {batch, planes, 1}, "decode read scale");
     STD_TORCH_CHECK(batch * planes * blocks <= kAddressed,

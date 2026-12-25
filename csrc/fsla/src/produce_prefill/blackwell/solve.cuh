@@ -266,28 +266,34 @@ struct Row {
   }
 
   //: @region store
-  //: A chunk's lines into the row's own plane and each tied term's.
+  //: A single chunk at width 16, otherwise two consecutive chunks on the odd visit.
   __device__ __forceinline__ static void store(const Arguments& args, const Job& job,
-                                               const Token& at, const Lines& out, int j) {
+                                               const Token& at, const Lines& out, int j,
+                                               Lines& previous) {
     const auto& level = args.level[job.target.level];
-    const unsigned blocks = args.aligned[job.target.level] / kChunk;
     const unsigned tiles = (static_cast<unsigned>(args.tokens) + kTileTokens - 1) / kTileTokens;
+    const bool single = job.aligned == 1;
+    const bool paired = (j & 1) != 0;
     each_side(job, [&](int side) {
       const auto plane = Plane::of(args, at, side);
-      const unsigned tile = (plane.index * tiles + at.token / kTileTokens) * blocks + j;
-      const unsigned line = tile * kTileTokens + at.token % kTileTokens;
-      ops::store_global_u128_if(ops::gather_wide(level.digits[plane.kind], line, sizeof(uint4)),
-                                out.digits, at.stored);
-      if constexpr (Residues != 0)
-        ops::store_global_u128_if(ops::gather_wide(level.lo[plane.kind], line, sizeof(uint4)),
-                                  out.residues, at.stored);
+      const unsigned token = plane.index * tiles * kTileTokens + at.token;
+      const unsigned line = token * job.aligned + (j & ~1u);
+      const auto emit = [&](void* base, uint4 lo, uint4 hi) {
+        void* address = ops::gather_wide(base, line, sizeof(uint4));
+        ops::store_global_u128_if(address, hi, at.stored && single);
+        ops::store_global_u256_if(address, lo, hi, at.stored && paired);
+      };
+      emit(level.digits[plane.kind], previous.digits, out.digits);
+      if constexpr (Residues != 0) emit(level.lo[plane.kind], previous.residues, out.residues);
     });
+    previous.digits = out.digits;
+    if constexpr (Residues != 0) previous.residues = out.residues;
   }
 
   //: A chunk past the row's logical width, up to its aligned width: zero lines and zero mask words.
   __device__ __forceinline__ static void store_zeros(const Arguments& args, const Job& job,
-                                                     const Token& at, int j) {
-    store(args, job, at, Lines{}, j);
+                                                     const Token& at, int j, Lines& previous) {
+    store(args, job, at, Lines{}, j, previous);
     if (job.target.code == kSoftmax) return;
     const auto words = Words::of(args, job, at, j);
     static_for<kChunk / 4>([&](auto g) {
@@ -316,7 +322,7 @@ struct Row {
   __device__ __forceinline__ static void run(const Arguments& args, const Job& job, const Token& at,
                                              const Held& held, Access access) {
     const bool masked = job.target.code != kSoftmax;
-    Lines out{};
+    Lines out{}, previous{};
     float top = -INFINITY;
     access.each(job, [&](Chunk& x, int) { top = greatest(x, ops::opaque(top)); });
 
@@ -345,7 +351,7 @@ struct Row {
           sum[kAt % 4] += y;
           return y;
         });
-        store(args, job, at, out, j);
+        store(args, job, at, out, j, previous);
       });
       value = ops::rcp_approx((sum[0] + sum[1]) + (sum[2] + sum[3]));
     } else if (job.target.code == kEntmax15) {
@@ -382,7 +388,7 @@ struct Row {
           const float t = fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
           return t * t;
         });
-        store(args, job, at, out, j);
+        store(args, job, at, out, j, previous);
       });
       value = 0.25f * reach * reach;
     } else {
@@ -411,14 +417,14 @@ struct Row {
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
           return fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
         });
-        store(args, job, at, out, j);
+        store(args, job, at, out, j, previous);
       });
       value = reach;
     }
 
     scale(args, job, at, held, value);
 #pragma unroll 1
-    for (int j = job.chunks; j < job.aligned; ++j) store_zeros(args, job, at, j);
+    for (int j = job.chunks; j < job.aligned; ++j) store_zeros(args, job, at, j, previous);
     //: @region density
     if (masked) ops::fan_in_count_if(args.counts + job.row, ops::lane_sum(out.live), at.first);
   }

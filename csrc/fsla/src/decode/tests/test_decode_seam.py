@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE DECODE OP'S SEAM, WITHOUT A DEVICE (fsla/ops/decode.py's ``step``, the extension's decode entry,
-docs/specs/kernels/decode.md): the step hands the extension the bundle's own tile-major rows and plane-major scales, in
+docs/specs/kernels/decode.md): the step hands the extension the bundle's own compact rows and plane-major scales, in
 the shape the entry admits, its scratch a joint row and an arrival count a write head, and returns the ``[B, 1, H_w, d_v]``
 rows the entry wrote. The extension is a recorder here, so a shape the op misreads fails on the host, before a card runs.
 
@@ -19,13 +19,12 @@ from fsla.ops import decode as decode_ops
 from fsla.ops.descriptor import Descriptor
 from fsla.ops.produce import produce_decode
 from fsla.routing.quant import tile_shape
-from tests.conftest import reference_produce
 
 
 @pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 95, 97, 127, 129, 136])
 def test_direct_decode_refuses_unsupported_widths_before_dispatch(d_v):
     values = torch.empty(1, 1, 2, d_v, dtype=torch.bfloat16)
-    routes = SimpleNamespace(tokens=1, batch=1, write_heads=2, device=values.device)
+    routes = SimpleNamespace(tokens=1, compact=True, batch=1, write_heads=2, device=values.device)
     with pytest.raises(ValueError, match=rf"multiple of 8 up to 128.*d_v={d_v}\b"):
         fsla.decode_step(routes, values, None)
 
@@ -73,7 +72,7 @@ class _Entry:
 
 
 @pytest.mark.parametrize("widths, read_terms", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
-def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_write_head(monkeypatch, widths, read_terms):
+def test_the_step_hands_the_entry_the_compact_rows_and_reads_its_output_by_write_head(monkeypatch, widths, read_terms):
     routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * read_terms)
     torch.manual_seed(5)
@@ -81,7 +80,7 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=d_v).double()
     x = torch.randn(3, 1, 32, dtype=torch.float64)
     with torch.no_grad():
-        routes, values, _masks = reference_produce(layer, x)
+        routes, values = produce_decode(x, routing, layer._weights(x))
     B, H, H_w = routes.batch, routes.term_planes, routes.write_heads
     assert read_terms * H_w == H and H != 1, "the case tells the term planes from the write heads"
 
@@ -98,8 +97,8 @@ def test_the_step_hands_the_entry_the_tile_major_rows_and_reads_its_output_by_wr
         assert len(handed) == len(widths)
         for level, (rows, block) in enumerate(zip(handed, routes.side(side))):
             assert rows is block.data, f"{side} level {level}: the step handed a copy, not the bundle's own rows"
-            assert tuple(rows.shape) == tile_shape(B, heads, 1, widths[level]), (
-                f"{side} level {level}: rows {tuple(rows.shape)} are not the entry's tile-major law")
+            assert tuple(rows.shape) == tile_shape(B, heads, 1, widths[level], decode=True), (
+                f"{side} level {level}: rows {tuple(rows.shape)} are not the entry's compact law")
         for level, scale in enumerate(call[f"{side}_scale"]):
             assert tuple(scale.shape) == (B, heads, 1), f"{side} level {level}: a scale is not plane-major [B, heads, 1]"
     assert call["v"] is values and call["descriptor"] == [1, 2, 3]

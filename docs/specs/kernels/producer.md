@@ -20,7 +20,8 @@ class, so no threshold counts them and no exponent sums them, and each solves to
 its aligned width, its width class -- every 16-digit block and every mask column of it; the density counts the live digits over the
 aligned width (a level with no mask is its logical width's digits live of it). The two [families](families.md) have their own CTA schedules
 ([Blackwell](producer/blackwell.md)). Both write head-major scales and token-major values. Prefill writes
-tile-major rows, masks and density.
+contiguous routing rows, masks and density. The raw launch checks the effective 128-byte alignment of
+each digit and saved residue tensor before clearing counters or writing outputs.
 For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the
 [lo plane](../precision/lo-plane.md) and gains. Gradient-bearing calls through
 `fsla.ops.produce.produce_prefill` and `produce_decode` use the PyTorch composition, which also
@@ -51,7 +52,7 @@ half precision -- chosen by measured speed and held to the producer's accuracy a
 floor, its compiled solve's instruction stream at the card's issue rate.
 
 <a id="decode-mode"></a>Decode accepts one token per sequence and refuses any other length before launch.
-It writes [one line per block](../interface/bundle.md#decode-tile) directly and returns only the bundle
+It writes [one row per plane](../interface/bundle.md#decode-tile) directly and returns only the bundle
 and values. Its descriptor selects the stamp level. A one-token prefill call still uses full routing tiles
 and the prefill descriptor.
 

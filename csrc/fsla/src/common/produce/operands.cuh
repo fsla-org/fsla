@@ -15,8 +15,7 @@ using I64 = std::int64_t;
 using Layout = plan::ProduceGeometry;
 inline constexpr int kBlockDigits = 16, kTied = -1;
 
-//: An operand's base is aligned to what reads it: 16 bytes for a plane's lines and a tile copy's source, an element
-//: for a bias, which a head block's slice starts anywhere on.
+//: Routing planes require kRoutingAlignment. A bias view can start at any float.
 inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
                     std::size_t alignment = alignof(uint4)) {
   check_operand(tensor, dtype, device, name);
@@ -24,8 +23,8 @@ inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expecte
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
-  STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr()) % alignment == 0, name,
-                  " requires a base aligned to ", alignment, " bytes");
+  const auto address = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
+  STD_TORCH_CHECK(address % alignment == 0, name, " requires ", alignment, "-byte alignment");
 }
 
 //: Contiguous views can start inside another operand, even across dtypes. Read-only inputs may

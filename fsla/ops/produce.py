@@ -28,7 +28,7 @@ __all__ = [
 
 def _tile_tokens(data: torch.Tensor) -> int:
     """The capacity of the bundle's allocated routing tiles, shared by all of the layer's prefill operands."""
-    return data.shape[2] * quant.TILE_TOKENS
+    return data.shape[2]
 
 
 def produce_prefill(

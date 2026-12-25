@@ -139,7 +139,7 @@ def _routing(sparse: tuple[str | None, str | None] = ("write", "read"), widths: 
 
 
 def _block_tensors(routes, values):
-    """The rows, scales and values a step holds as stored: the rows tile-major ``[B, H, ...]``, the scales ``[B, H, T]``, the
+    """The rows, scales and values a step holds as stored: the rows plane-major ``[B, H, ...]``, the scales ``[B, H, T]``, the
     raw values ``[B, T, H_w, d_v]``."""
     return [*(b.data for b in routes.read), *(b.data for b in routes.write), *routes.scales("read"), *routes.scales("write"),
             values]
@@ -203,7 +203,7 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
 
 def _leaves(bundle, read_terms: int) -> list[tuple[torch.Tensor | None, int, int]]:
     """Every tensor of a ``(routes, values, masks)`` bundle with its head axis and its heads a write head (``read_terms`` on
-    the read side, the term planes'): the rows tile-major ``[B, H, ...]``, the scales ``[B, H, T]`` (plane-major), the values
+    the read side, the term planes'): the rows plane-major ``[B, H, ...]``, the scales ``[B, H, T]`` (plane-major), the values
     ``[B, T, H_w, d_v]`` and the masks ``[B, H_w, words, width]`` (one a (head, level))."""
     routes, values, masks = bundle
     D = routes.topology.D

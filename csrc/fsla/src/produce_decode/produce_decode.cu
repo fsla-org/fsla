@@ -27,7 +27,6 @@ namespace {
 using I64 = std::int64_t;
 using blackwell::Layout;
 using produce::aligned;
-using produce::kBlockDigits;
 using produce::operand;
 using produce::OperandRanges;
 }  // namespace
@@ -61,8 +60,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     auto& planes = to.level[level];
     for (int read = 0; read < 2; ++read) {
       const I64 held = read ? heads * terms : heads;
-      const I64 rows_shape[] = {batch, held, 1, width / kBlockDigits, 1, kBlockDigits};
-      operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows");
+      const I64 rows_shape[] = {batch, held, 1, width};
+      operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows",
+              kRoutingAlignment);
       operand(scales[2 * level + read], device, Dtype::Float, {batch, held, 1},
               "the producer's scales");
       planes.digits[read] = digits[2 * level + read].mutable_data_ptr<std::uint8_t>();

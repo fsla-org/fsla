@@ -189,9 +189,9 @@ def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms,
         made = launch_prefill(x, routing, layer._weights(x))
         torch.cuda.synchronize()
     for block in (*made.routes.write, *made.routes.read):
-        rows = block.data.reshape(batch, -1, block.data.shape[2], block.data.shape[3], 64, 16)
-        first, last = rows[:, :, 0, :, 0, :], rows[:, :, (tokens - 1) // 64, :, (tokens - 1) % 64, :]
-        assert bool((first.amax(dim=(-1, -2)) == 255).all()) and bool((last.amax(dim=(-1, -2)) == 255).all())
+        assert block.data.shape == (batch, block.planes, tokens, block.width)
+        assert block.data.data_ptr() % 128 == 0
+        assert bool((block.data[:, :, [0, tokens - 1]].amax(dim=-1) == 255).all())
 
 
 @pytest.mark.parametrize("decode", [False, True])
@@ -261,7 +261,7 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
             assert not block.rows()[:, tokens:].any() and not block.scale[..., tokens:].any()
             assert torch.equal(training.routes.side(side)[level].scale, block.scale)
             if tokens % 64:
-                assert not residues[level][:, :, -1, :, tokens % 64:, :].any()
+                assert not residues[level][:, :, tokens:].any()
     masks.check(routes)
     for row in range(masks.read_terms + 1):
         for level in range(routes.topology.D):
@@ -291,7 +291,7 @@ def test_only_the_declared_routing_and_value_channels_are_live(decode):
         for block, width in zip(made.routes.side(side), (13, 35), strict=True):
             assert not block.rows()[..., width:].any()
             if not decode:
-                assert not block.data[:, :, -1, :, 1:, :].any()
+                assert not block.data[:, :, tokens:].any()
     if not decode:
         for words, width in ((made.masks.entry(1, 0), 13), (made.masks.entry(0, 1), 35)):
             assert not words[..., width:].any()
@@ -327,7 +327,7 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
     x = buffer[:64].view(1, 1, 64)
     start = {"same": 0, "offset": 56, "outputs": 64, "adjacent": 64}[case]
     values = buffer[start:start + 64].view(1, 1, 1, 64)
-    shape = (1, 1, 1, 1, 1 if decode else 64, 16)
+    shape = (1, 1, 1 if decode else 64, 16)
     digits = [torch.empty(shape, device="cuda", dtype=torch.uint8) for _ in range(2)]
     scales = [torch.empty((1, 1, 1), device="cuda") for _ in range(2)]
     if case == "outputs":
@@ -349,7 +349,7 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
             with pytest.raises(RuntimeError, match="descriptor"):
                 run(*args[:-1], list(other.words))
             assert bool((counts == 73).all()) and bool((buffer == 1).all())
-            digits[1] = digits[1].new_empty((1, 1, 1, 1, 64 if decode else 1, 16))
+            digits[1] = digits[1].new_empty((1, 1, 64 if decode else 1, 16))
             with pytest.raises(RuntimeError, match="producer's rows"):
                 run(*args)
             digits[1] = torch.empty_like(digits[0])
@@ -377,7 +377,7 @@ def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
     shared[0] = 73
     bias = shared[first:].view(1, width)
     scales = [torch.full((1, 1, 1), 73.0, device="cuda"), shared[:1].view(1, 1, 1)]
-    shape = (1, 1, 1, 1, 1 if decode else 64, 16)
+    shape = (1, 1, 1 if decode else 64, 16)
     digits = [torch.full(shape, 73, device="cuda", dtype=torch.uint8) for _ in range(2)]
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
     values = torch.full((1, 1, 1, 8), 73, device="cuda", dtype=torch.bfloat16)
@@ -401,6 +401,51 @@ def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
         assert not bias.any()
 
 
+@pytest.mark.parametrize("decode, residue", [(True, False), (False, False), (False, True)])
+@pytest.mark.parametrize("side", [0, 1])
+def test_raw_routing_views_check_the_effective_base_before_any_write(decode, residue, side):
+    """Exercise both output planes with views into an aligned allocation, including the lo planes."""
+    from fsla.ops._ext import extension
+    from fsla.ops.produce import decode_descriptor, prefill_descriptor
+    from fsla.routing.types import softmax
+
+    layer, routing = biased_layer((35,), (softmax(),), ((softmax(),),), hidden=64, heads=1, d_v=8, seed=81)
+    x = torch.ones(1, 1, 64, device="cuda", dtype=torch.bfloat16)
+
+    def output(shape, dtype):
+        return torch.full(shape, 73, device="cuda", dtype=dtype)
+
+    shape = (1, 1, 1 if decode else 64, 64)
+    digits = [output(shape, torch.uint8) for _ in range(2)]
+    scales = [output((1, 1, 1), torch.float32) for _ in range(2)]
+    values = output((1, 1, 1, 8), torch.bfloat16)
+    density, counts = output((2, 1), torch.uint8), output((3,), torch.int64)
+    masks = [output((0,), torch.int32) for _ in range(2)]
+    lo = [output(shape, torch.uint8) for _ in range(2)] if residue else []
+    gains = output((1, 1, 2, 1), torch.float32) if residue else None
+    outputs = (values,) if decode else (masks, values, density, counts, lo, gains)
+    target = lo if residue else digits
+    n = digits[0].numel()
+    arena = output((n + 256,), torch.uint8)
+    with torch.no_grad():
+        weights = layer._weights(x)
+        desc = decode_descriptor(x, routing, weights) if decode else prefill_descriptor(x, routing, weights, lo=residue)
+        run = extension().produce_decode if decode else extension().produce_prefill
+        args = (x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W,
+                digits, scales, *outputs, [35], [0, 0], [0, 1], list(desc.words))
+        for offset in (16, 32, 64, 112):
+            target[side] = arena[offset:offset + n].view(shape)
+            with pytest.raises(RuntimeError, match="128-byte alignment"):
+                run(*args)
+            for tensor in (arena, *digits, *scales, values, density, counts, *lo, gains):
+                assert tensor is None or bool((tensor == 73).all())
+        target[side] = arena[128:128 + n].view(shape)
+        run(*args)
+        assert bool((arena[:128] == 73).all()) and bool((arena[-128:] == 73).all())
+        for plane in (*digits, *lo):
+            assert not plane[..., 35:].any() and not plane[:, :, 1:].any()
+
+
 @pytest.mark.parametrize("saved, planes, gains", [
     (False, 2, True), (False, 2, False), (False, 0, True),
     (True, 0, False), (True, 0, True), (True, 1, True), (True, 3, True), (True, 2, False),
@@ -419,7 +464,7 @@ def test_raw_producer_refuses_residue_mismatches_before_any_write(saved, planes,
     def output(shape, dtype):
         return torch.full(shape, 73, device="cuda", dtype=dtype)
 
-    digits = [output((1, 1, 1, 1, 64, 16), torch.uint8) for _ in range(2)]
+    digits = [output((1, 1, 64, 16), torch.uint8) for _ in range(2)]
     scales = [output((1, 1, 1), torch.float32) for _ in range(2)]
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
     values = output((1, 1, 1, 8), torch.bfloat16)

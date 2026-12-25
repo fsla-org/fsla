@@ -30,7 +30,7 @@ using produce::aligned;
 using produce::kBlockDigits;
 using produce::operand;
 using produce::OperandRanges;
-//: FIXED by the tile-major routing contract and the token-packed masks.
+//: FIXED by the physical routing extent and the token-packed masks.
 constexpr int kRowTokens = Layout::kRowTokens, kWordTokens = 32;
 
 //: The byte of a level-side with no mask: its logical over its aligned width (docs/specs/interface/density.md).
@@ -108,8 +108,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     auto& planes = args.level[level];
     for (int read = 0; read < 2; ++read) {
       const I64 held = read ? heads * terms : heads;
-      const I64 rows_shape[] = {batch, held, tiles, width / kBlockDigits, kRowTokens, kBlockDigits};
-      operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows");
+      const I64 rows_shape[] = {batch, held, tiles * kRowTokens, width};
+      operand(digits[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's rows",
+              kRoutingAlignment);
       operand(scales[2 * level + read], device, Dtype::Float, {batch, held, tokens},
               "the producer's scales");
       planes.digits[read] = digits[2 * level + read].mutable_data_ptr<std::uint8_t>();
@@ -126,7 +127,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         planes.mask[read] = reinterpret_cast<std::uint32_t*>(mask.mutable_data_ptr<std::int32_t>());
       }
       if (with_lo) {
-        operand(lo[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's lo plane");
+        operand(lo[2 * level + read], device, Dtype::Byte, rows_shape, "the producer's lo plane",
+                kRoutingAlignment);
         planes.lo[read] =
             reinterpret_cast<std::int8_t*>(lo[2 * level + read].mutable_data_ptr<std::uint8_t>());
       }

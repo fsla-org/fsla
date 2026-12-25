@@ -1,14 +1,15 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE INTERNAL FORMAT: scaled blocks in their storage form, tile-major, and the straight-through view.
+"""THE INTERNAL FORMAT: scaled blocks in their storage form, plane-major, and the straight-through view.
 
 A SCALED BLOCK is unit-max rows in a storage FORM and each row's max as its fp32 scale (docs/specs/interface/operands.md): a
 routing level's rows on either side -- one type, :class:`ScaledBlock`. A :class:`Form` states the storage type and
 whether an entry may be negative, and quantizing into it and dequantizing out of it are written once, on it. The form is
 ``ROWS`` (u8, the row max at 255, a zero a zero -- every routing level, dense or sparse); the values are raw bf16 and no
 block (docs/specs/interface/operands.md). A routing form is nonnegative, because the den, the liveness words and the decay's
-shares need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE TILE-MAJOR
-(docs/specs/interface/bundle.md). A prefill tile has 64 token lines per 16-digit block. Decode has one.
+shares need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE PLANE-MAJOR
+(docs/specs/interface/bundle.md). Each token has a contiguous row. Prefill reserves whole 64-token tiles.
+Decode reserves one token.
 ``straight_through`` hands a consumer the DEQUANTIZED values with an identity gradient, which is how the format trains
 (docs/specs/interface/bundle.md).
 """
@@ -18,17 +19,19 @@ from dataclasses import dataclass
 
 import torch
 
+from fsla.routing.topology import padded_level_width
+
 __all__ = [
     "AMP_LEVELS",
-    "BLOCK_DIGITS",
     "ROWS",
+    "ROW_ALIGNMENT",
     "ROW_DTYPE",
     "TILE_TOKENS",
     "Form",
     "ScaledBlock",
+    "plane_major",
     "refuse_unheld",
     "straight_through",
-    "tile_major",
     "tile_shape",
     "token_major",
 ]
@@ -37,41 +40,35 @@ __all__ = [
 AMP_LEVELS = 255.0
 #: the stored coefficient form: u8 at every depth.
 ROW_DTYPE = torch.uint8
-#: A TILE'S TOKENS AND A BLOCK'S DIGITS: the tile-major layout's two grains (docs/specs/interface/bundle.md)
+#: Prefill reserves whole token tiles, independent of the aligned digit width.
 TILE_TOKENS = 64
-BLOCK_DIGITS = 16
+#: Each CUDA routing tensor starts on a 128-byte boundary, including views.
+ROW_ALIGNMENT = 128
 
 
 def tile_shape(B: int, H: int, T: int, width: int, *, decode: bool = False) -> tuple[int, ...]:
-    """A one-token prefill keeps a full tile. Only a decode call requests one line per block."""
+    """Physical [batch, planes, stored tokens, digits]. Even one prefill token reserves 64 rows."""
     if decode and T != 1:
         raise ValueError(f"a decode call of the producer is one token a sequence, got {T}")
-    lines = 1 if decode else TILE_TOKENS
-    return (B, H, -(-T // lines), -(-width // BLOCK_DIGITS), lines, BLOCK_DIGITS)
+    tokens = 1 if decode else -(-T // TILE_TOKENS) * TILE_TOKENS
+    return B, H, tokens, padded_level_width(width)
 
 
-def tile_major(rows: torch.Tensor, *, decode: bool = False) -> torch.Tensor:
-    """Token-major ``[B, T, H, width]`` -> its tile-major copy, contiguous, a padded token and digit zero."""
+def plane_major(rows: torch.Tensor, *, decode: bool = False) -> torch.Tensor:
+    """Pack logical [B, T, P, W] rows with zero token and digit tails."""
     B, T, H, W = rows.shape
     shape = tile_shape(B, H, T, W, decode=decode)
-    if decode and W % BLOCK_DIGITS == 0:
-        return rows.contiguous().view(shape)
-    lines = shape[-2]
-    padded = rows.new_zeros((B, shape[2] * lines, H, shape[3] * BLOCK_DIGITS))
-    padded[:, :T, :, :W] = rows
-    return padded.view(B, shape[2], lines, H, shape[3], BLOCK_DIGITS).permute(0, 3, 1, 4, 2, 5).contiguous()
+    data = rows.transpose(1, 2)
+    if shape == data.shape:
+        return data.contiguous()
+    padded = rows.new_zeros(shape)
+    padded[:, :, :T, :W] = data
+    return padded
 
 
 def token_major(data: torch.Tensor, tokens: int, width: int) -> torch.Tensor:
-    """Read the logical tokens of either layout as ``[B, T, H, width]`` for the references."""
-    B, H, _, blocks, lines, _ = data.shape
-    whole, rest = divmod(tokens, lines)
-    tiles = data.permute(0, 2, 4, 1, 3, 5)
-    parts = [tiles[:, :whole].reshape(B, whole * lines, H, blocks * BLOCK_DIGITS)] if whole else []
-    if rest:
-        parts.append(tiles[:, whole, :rest].reshape(B, rest, H, blocks * BLOCK_DIGITS))
-    rows = parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
-    return rows[..., :width]
+    """Copy just the requested tokens and digits in [B, T, P, W] order for the references."""
+    return data[:, :, :tokens, :width].transpose(1, 2).clone(memory_format=torch.contiguous_format)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +92,7 @@ class Form:
 
     def quantize(self, x: torch.Tensor, *, checked: bool = False, decode: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """``(rows, scale fp32 [B, T, H])`` of a floating ``[B, T, H, width]``: each row against its own max, rounded
-        once to the nearest digit, the rows tile-major (:func:`tile_major`); an all-zero row stays zero. Refuses an
+        once to the nearest digit, the rows plane-major (:func:`plane_major`); an all-zero row stays zero. Refuses an
         entry the form does not hold (:func:`refuse_unheld`), unless the caller ``checked`` the block already."""
         if not checked:
             refuse_unheld([(self, x)])
@@ -103,7 +100,7 @@ class Form:
         scale = exact.abs().amax(dim=-1)
         # Only an all-zero row needs a substitute divisor. Keep its stored scale zero.
         unit = exact / scale.masked_fill(scale == 0, 1.0).unsqueeze(-1)
-        return tile_major(torch.round(unit * self.top).to(self.dtype), decode=decode), scale
+        return plane_major(torch.round(unit * self.top).to(self.dtype), decode=decode), scale
 
     def dequantize(self, data: torch.Tensor, scale: torch.Tensor, width: int) -> torch.Tensor:
         """The block's values, fp32 ``[B, T, H, width]``: each stored entry over ``top`` times its row's scale
@@ -139,8 +136,8 @@ def _described(t) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ScaledBlock:
-    """ONE SCALED BLOCK: a routing level-side's ``width``-digit rows, ``data`` u8 TILE-MAJOR
-    and contiguous with 64 or one token line per block (docs/specs/interface/bundle.md), ``scale`` fp32
+    """ONE SCALED BLOCK: a routing level-side's ``width``-digit rows, ``data`` u8 PLANE-MAJOR
+    and contiguous in [B, P, stored tokens, width] order (docs/specs/interface/bundle.md), ``scale`` fp32
     ``[B, H, T]`` each row's max PLANE-MAJOR (a (sequence, plane)'s scales one contiguous run, the producer's form), and
     ``source`` the floating original ``[B, T, H, width]``, held ONLY when it requires a gradient (the straight-through
     anchor of :meth:`dequantized`), ``None`` otherwise. ``__post_init__`` checks the structure -- dtype, shapes, one
@@ -162,13 +159,15 @@ class ScaledBlock:
             raise ValueError(f"ScaledBlock.scale is the rows' maxima, fp32 [B, P, T], got {_described(self.scale)}")
         B, H, T = self.scale.shape
         data = self.data
-        compact = T == 1 and isinstance(data, torch.Tensor) and data.ndim == 6 and data.shape[-2] == 1
+        compact = T == 1 and isinstance(data, torch.Tensor) and data.ndim == 4 and data.shape[2] == 1
         want = tile_shape(B, H, T, self.width, decode=compact)
         if (not isinstance(data, torch.Tensor) or data.dtype is not self.form.dtype or tuple(data.shape) != want
                 or not data.is_contiguous()):
-            raise ValueError(f"ScaledBlock.data is the {self.form.name} form's contiguous tile-major {self.form.dtype} "
+            raise ValueError(f"ScaledBlock.data is the {self.form.name} form's contiguous plane-major {self.form.dtype} "
                              f"{want} (docs/specs/interface/bundle.md), "
                              f"got {_described(data)}")
+        if data.is_cuda and data.data_ptr() % ROW_ALIGNMENT:
+            raise ValueError(f"ScaledBlock.data requires {ROW_ALIGNMENT}-byte alignment")
         if self.source is not None and tuple(self.source.shape) != (B, T, H, self.width):
             raise ValueError(f"ScaledBlock.source is the rows' floating original, {(B, T, H, self.width)}, "
                              f"got {_described(self.source)}")

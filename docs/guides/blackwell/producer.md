@@ -170,6 +170,13 @@ The [spec](../../specs/kernels/producer/blackwell.md#registers) fixes each warpg
 
 ## Components
 
+The final sweep visits increasing 16-digit chunks in both register and tensor-memory rows.
+`Row::store` keeps the preceding four packed words per lane and four more when saving residues.
+Width 16 writes immediately. At larger widths an odd chunk writes the pair at the even chunk's
+offset. `store_zeros` continues the same sequence, so a partial even chunk is emitted with its
+zero neighbor. Only the digit and residue stores are paired. Each chunk keeps its ballots and live count.
+The last store happens before the accumulator release for an in-place row.
+
 Each component's line is stated here before its code: who executes it, how often, and what a trip issues.
 
 | Component | Executes | A trip |
@@ -178,8 +185,8 @@ Each component's line is stated here before its code: who executes it, how often
 | Supply, the bias lines | Warp 9's lanes, once a tile | One wait, a fence and one arrival. Rebuilding the lines takes eight loads per lane when biased, a maximum per biased row, the splits and eight 16-byte stores per lane |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One slot wait, four hidden steps per live block and a slot commit. The first stage waits for each reused accumulator. The last adds a bias step per live block, commits both hand-overs and releases the bias lines |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, a tensor fence, a warp barrier and one arrival |
-| Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
-| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
+| Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; one digit store per 32 aligned columns rounded up and one scale store |
+| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There is one digit store per 32 aligned columns rounded up, four mask stores per 16 columns and a scale store. |
 | Solver, a sparsemax row of w logits | The same | The same centering, sum, count, vote, reciprocal, packing and stores. The threshold uses the sum alone and the normalized excess gives the digit directly. |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and two 16-byte stores, a 16 channels |
 | Solver, the density | One lane a solver warp, a row that can make zeros | One integer reduction |

@@ -125,7 +125,7 @@ struct Arguments {
   Task tasks[kWarps];
   unsigned job_count;
   unsigned pairs, drops_step, digits_step, mask_row;
-  unsigned digits, set_chunks, row_block_bytes;
+  unsigned digits, set_chunks;
   const __nv_bfloat16* values;
   std::uint8_t* state;
   //: a write head's joint row, its channels' sums then its mass, and the CTAs that have added into it

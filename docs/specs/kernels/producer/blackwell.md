@@ -84,8 +84,11 @@ time, and within a stage the pair's live blocks.
    its rows until every row's count of such logits repeats, 16 sweeps at most
    ([the pass cap](../producer.md#the-solve)), and a row the cap ends keeps its last bound. The row's largest value is
    its scale.
-5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
-   a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
+5. **Quantize and store.** A thread writes a contiguous row at the [aligned width](../producer.md#aligned).
+   Width 16 takes one 16-byte store. For wider rows the thread pairs consecutive chunks in a 32-byte
+   store. The last partial chunk can pair with a wholly padded chunk. Saved residues follow the same
+   layout. Each chunk still produces its own mask words before the paired store.
+   A term's first level multiplies its scale
    by the term's gain, the softplus of its gain column's sum with its bias; the gain columns ride in the head's first
    tile and a thread holds its tokens' gains for the head's other tiles. A [tied](../../interface/routing.md#tied-copies)
    level's digits are the write level's, stored again in the term's plane with the term's own scale. A level whose

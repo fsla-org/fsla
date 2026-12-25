@@ -30,7 +30,7 @@ from fsla.execution.geometry import _shape
 from fsla.ops.produce import produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.quant import ScaledBlock, tile_major
+from fsla.routing.quant import ScaledBlock, plane_major
 from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
 
@@ -103,7 +103,7 @@ def _cut_masks(masks, span: slice):
 
 def _cut_block(block: ScaledBlock, span: slice) -> ScaledBlock:
     """One stretch of tokens of a level-side: its rows re-tiled from the stretch, its scales sliced."""
-    return ScaledBlock(data=tile_major(block.rows()[:, span]), scale=block.scale[:, :, span].contiguous(), form=block.form,
+    return ScaledBlock(data=plane_major(block.rows()[:, span]), scale=block.scale[:, :, span].contiguous(), form=block.form,
                        width=block.width)
 
 

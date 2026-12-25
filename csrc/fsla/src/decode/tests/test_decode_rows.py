@@ -8,14 +8,13 @@ import torch
 
 import fsla
 from fsla.ops.produce import produce_decode
-from fsla.routing.quant import BLOCK_DIGITS, TILE_TOKENS
+from fsla.routing.quant import TILE_TOKENS
 from tests.conftest import reference_produce
 
 
 def _row_at(flat: list[int], data: torch.Tensor, b: int, h: int, d: int) -> int:
-    """The kernel's read of a digit: the flat tile-major storage at the step's own address."""
-    block = (b * data.shape[1] + h) * data.shape[3] + d // BLOCK_DIGITS
-    return flat[block * data.shape[-2] * BLOCK_DIGITS + d % BLOCK_DIGITS]
+    """Decode has exactly one contiguous row per plane."""
+    return flat[(b * data.shape[1] + h) * data.shape[3] + d]
 
 
 def _step_digits(block) -> torch.Tensor:
@@ -40,10 +39,10 @@ def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_term
     assert compact.compact and not routes.compact
     for side in ("read", "write"):
         for level, block in enumerate(routes.side(side)):
-            digits = _step_digits(block)
+            digits = block.data[:, :, :1].transpose(1, 2)
             packed = compact.side(side)[level]
             assert block.data.shape[-2] == TILE_TOKENS
-            assert packed.data.shape == (*block.data.shape[:-2], 1, BLOCK_DIGITS)
+            assert packed.data.shape == (*block.data.shape[:-2], 1, block.width)
             assert packed.data.untyped_storage().nbytes() == x.shape[0] * block.planes * block.width
             assert torch.equal(packed.data, block.data[..., :1, :])
             assert torch.equal(packed.scale, block.scale)
@@ -51,7 +50,9 @@ def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_term
             assert torch.equal(packed.dequantized(), block.dequantized())
             assert torch.equal(digits, block.rows()), f"{side} level {level}: the step's address reads another digit"
             assert int((digits != 0).sum()) > 0, f"{side} level {level}: the check reads a nonzero digit"
-    with pytest.raises(ValueError, match="same number of token lines"):
+    with pytest.raises(ValueError, match="requires compact routing rows"):
+        fsla.decode_step(routes, values.bfloat16(), layer.new_state(3, values.device))
+    with pytest.raises(ValueError, match="same number of stored token rows"):
         type(routes)(routes.topology, compact.read, routes.write)
     with pytest.raises(ValueError, match="one token"):
         produce_decode(x.expand(-1, 2, -1), routing, layer._weights(x))

@@ -113,7 +113,6 @@ def test_any_logical_width_written_aligned_equals_the_oracle_at_the_logical_widt
     -- every byte and mask bit past the logical width zero. The fp64 oracle over the aligned data equals the oracle at
     the logical widths -- ``y`` to fp64 summation order, the logical leaves of the state BIT FOR BIT -- and every aligned
     leaf past a logical digit is exactly zero, value and mass: such a digit is never routed."""
-    from fsla.routing.quant import BLOCK_DIGITS
     from fsla.routing.topology import padded_level_width
 
     routes, masks, (y_al, leaves_al), (y_lo, leaves_lo) = _both(widths)
@@ -121,7 +120,7 @@ def test_any_logical_width_written_aligned_equals_the_oracle_at_the_logical_widt
     assert len(widths) == depth and routes.topology.widths == widths and routes.aligned_topology.widths == aligned
     for side in ("read", "write"):
         for level, (b, block) in enumerate(zip(widths, routes.side(side), strict=True)):
-            assert block.width == aligned[level] and block.data.shape[3] == aligned[level] // BLOCK_DIGITS
+            assert block.width == aligned[level] and block.data.shape[3] == aligned[level]
             assert not block.rows()[..., b:].any() and routes.rows(level, side).shape[-1] == b
     for row in range(masks.read_terms + 1):
         for level, b in enumerate(widths):

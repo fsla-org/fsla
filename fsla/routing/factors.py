@@ -90,8 +90,8 @@ class RouteFactors:
                     raise ValueError(f"a side's routing levels share one [B, T, H]; {side}[{level}] is "
                                      f"{shape} against {prefix}")
                 first = block if first is None else first
-                if block.data.shape[-2] != first.data.shape[-2]:
-                    raise ValueError("every routing level and side must have the same number of token lines per block")
+                if block.data.shape[2] != first.data.shape[2]:
+                    raise ValueError("every routing level and side must have the same number of stored token rows")
                 if block.device != first.device:
                     raise ValueError(f"every routing level lives on one device; {side}[{level}] is on "
                                      f"{block.device} against {first.device}")
@@ -108,7 +108,7 @@ class RouteFactors:
         """THE FACTORY: any nonnegative, finite floating levels at the LOGICAL widths in, the format out -- each level
         written at its ALIGNED width (exact zero digits past the logical one) and quantized into the rows' form against
         its own row max (`fsla.routing.quant.ROWS`: u8), refusing an entry the form does not hold, with one host read for
-        them all. Set ``decode`` to store a single token in one line per digit block."""
+        them all. Set ``decode`` to store a single token in one physical row."""
         read, write = tuple(read), tuple(write)
         quant.refuse_unheld((quant.ROWS, level) for level in read + write)
         aligned = topology.padded_widths
@@ -129,8 +129,8 @@ class RouteFactors:
 
     @property
     def compact(self) -> bool:
-        """Whether every digit block holds one token line."""
-        return self.write[0].data.shape[-2] == 1
+        """Whether storage holds just one row per plane."""
+        return self.write[0].data.shape[2] == 1
 
     @property
     def batch(self) -> int:
@@ -167,7 +167,7 @@ class RouteFactors:
 
     def rows(self, level: int, side: str) -> torch.Tensor:
         """``level``'s rows on ``side`` token-major at its LOGICAL width, ``[B, T, H, width_l]``: a copy, for the references
-        (a kernel reads the block's tile-major ``data``, at the aligned width)."""
+        (a kernel reads the block's plane-major ``data``, at the aligned width)."""
         return self.side(side)[level].rows()[..., :self.topology.widths[level]]
 
     def scales(self, side: str) -> tuple[torch.Tensor, ...]:

@@ -28,9 +28,8 @@ def _planes(made):
 
 def _check_token_tail(data, tokens, name):
     """Only prefill defines the last tile's unused token lines."""
-    used = tokens % data.shape[-2]
-    if used:
-        assert not data[:, :, -1, :, used:, :].any(), f"{name}: a padded token is not zero"
+    if tokens < data.shape[2]:
+        assert not data[:, :, tokens:].any(), f"{name}: a padded token is not zero"
 
 
 def _rebuilt(block, lo, logical):

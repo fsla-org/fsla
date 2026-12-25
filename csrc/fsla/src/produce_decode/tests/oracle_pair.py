@@ -35,7 +35,7 @@ def decode_planes(made, again, batch: int) -> dict:
             out[f"{side}.{level}.scale"] = as_tokens(got.scale, batch, plane_major=True)
             out[f"{side}.{level}.digits"] = as_tokens(checked_digits(routes, side, level), batch)
             out[f"{side}.{level}.levels"] = as_tokens(dequantized[side][level], batch)
-            assert got.data.shape[-2] == 1, "a decode block has a single token line"
+            assert got.data.shape == (got.batch, got.planes, 1, got.width), "decode stores one row per plane"
             assert torch.equal(got.data, twin.data) and torch.equal(got.scale, twin.scale), \
                 "a second decode launch writes the same"
     out["values"] = as_tokens(made.values, batch)
