@@ -132,6 +132,13 @@ __device__ __forceinline__ uint4 load_vec16(const void* p) {
   return *reinterpret_cast<const uint4*>(p);
 }
 
+//: Two consecutive lines from one 32-byte aligned address, returned in increasing word order.
+__device__ __forceinline__ void load_vec32(const void* p, uint4& low, uint4& high) {
+  const auto v = *reinterpret_cast<const ulonglong4_32a*>(p);
+  low = make_uint4(v.x, v.x >> 32, v.y, v.y >> 32);
+  high = make_uint4(v.z, v.z >> 32, v.w, v.w >> 32);
+}
+
 __device__ __forceinline__ void store_vec16(void* p, const uint4& v) {
   *reinterpret_cast<uint4*>(p) = v;
 }

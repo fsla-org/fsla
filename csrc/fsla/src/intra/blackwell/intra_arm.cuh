@@ -113,7 +113,7 @@ cudaError_t launch(const Arguments& args, std::int64_t batch, bool dependent, cu
     const bool opens = alone ? l % 2 == 0 : l == 0;
     const unsigned steps = static_cast<unsigned>(level_steps(args.widths[l]));
     if (opens) bytes = 0;
-    call.level[l] = {steps, before, bytes / S::kLineBytes, args.widths[l] <= Layout::kBlockDigits};
+    call.level[l] = {steps, before, bytes / S::kLineBytes, args.level[l].upper};
     before += steps;
     bytes += Layout::widened(Widest) * static_cast<unsigned>(args.widths[l]) * Layout::kWriteTile;
   }

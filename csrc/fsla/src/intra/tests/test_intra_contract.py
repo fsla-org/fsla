@@ -89,3 +89,41 @@ def test_writes_cannot_overlap_inputs_or_each_other():
     with pytest.raises(RuntimeError, match="intra den overlaps intra values"):
         intra_ops.intra(routes, values, num, values.view(torch.float32).flatten()[-den.numel():].view_as(den),
                         descriptor)
+
+
+@pytest.mark.parametrize("side", ["read", "write"])
+def test_native_routing_views_are_checked_before_either_add(side):
+    """Bypass ScaledBlock validation and give the native entry a view at the last level."""
+    from fsla.ops.carry import output_planes
+    from fsla.ops.intra import bind_intra
+    from fsla.routing.quant import ROW_ALIGNMENT
+    from measure.cells import realize
+    from measure.subjects import bundle_of
+    from tests.descriptors import call_descriptor
+
+    spec = shaped("carry-alt-k4-256x256-T1024-s26361", 0)
+    routes, values, _, _ = bundle_of(spec, realize(spec))
+    num, den = output_planes(routes, values)
+    launch = bind_intra(routes, values, num, den, call_descriptor(routes, values, serving="intra"))
+    launch()
+    expected = num.clone(), den.clone()
+    num.zero_()
+    den.zero_()
+    levels = launch.args[2 if side == "read" else 3]
+    data = levels[-1]
+    batch, planes, tokens, width = data.shape
+    levels[-1] = data.view(batch, planes, tokens // 64, width // 16, 64, 16)
+    with pytest.raises(RuntimeError, match=f"intra {side} needs"):
+        launch()
+    storage = data.new_empty(data.numel() + ROW_ALIGNMENT)
+    for offset in (16, 32, 64, 112):
+        levels[-1] = storage[offset:offset + data.numel()].view_as(data).copy_(data)
+        with pytest.raises(RuntimeError, match=f"intra {side} requires {ROW_ALIGNMENT}-byte alignment"):
+            launch()
+        assert not num.any() and not den.any()
+    levels[-1] = storage[ROW_ALIGNMENT:].view_as(data).copy_(data)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        launch()
+    graph.replay()
+    assert torch.equal(num, expected[0]) and torch.equal(den, expected[1])

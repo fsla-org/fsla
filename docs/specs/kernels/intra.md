@@ -28,13 +28,17 @@ materialized. It reads no state. Its ruled form:
 - <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. The contiguous numerator is `[B, H_w, T, d_v]`
   and the mass is `[B, H_w, T]`. Each token and write head has one numerator and one mass.
   Both kernels weight partials before reduction. Intra adds at most one contribution per term and output slot.
-- The intra loads the write rows once for the G products. Tied levels are materialized copies.
-- THE LEVELS TILE-MAJOR, THE VALUES TOKEN-MAJOR, the values raw bf16, the den a ones column beside the values in the value
-  product.
+- The intra loads a write tile once per group of read terms. Tied levels are materialized copies.
+- Routing digits are contiguous within each token row. Values are token-major raw bf16. The value product
+  includes a column of ones for the mass.
 - A CONSTANT COST IS LAWFUL, and the masks are a suggestion: the intra reads no mask and no density for its sums.
 
 <a id="contract"></a>THE KERNEL'S CONTRACT (`fsla.ops.intra.intra`): it adds into planes its caller holds (the
-carry's, or zeroed ones), from the bundle's tile-major rows, the prepared writer and read products and the raw values.
+carry's, or zeroed ones), from the bundle's [contiguous rows](../interface/bundle.md#contiguous-rows), the prepared writer and read products and the raw values.
+The call covers whole 64-token tiles including prefill padding. Each level supplies contiguous u8
+`[B, P, T, W]` digits at its aligned width W and physical token count T. P is H_w for writes and
+H_w × G for reads, with read term varying fastest. Both digit bases must be 128-byte aligned after
+any view offset. Other operands retain 16-byte alignment.
 Each output plane must be disjoint from the other plane and every input. The entry rejects overlapping byte ranges
 before launch. The intra has no stamp rows, so on a stamped call it adds only in the play pass. It takes depth 1 to 4,
 every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-channel pieces up to 128 -- its values read

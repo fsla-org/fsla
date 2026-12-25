@@ -9,6 +9,7 @@
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
+#include "common/atoms/mma.cuh"
 #include "common/select.cuh"
 #include "common/tensor_map.cuh"
 #include "intra/blackwell/launch.cuh"
@@ -49,15 +50,28 @@ struct Operand {
   }
 };
 
-Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name) {
+Operand operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
+                std::size_t alignment = alignof(uint4)) {
   check_operand(tensor, dtype, device, name);
   const auto dims = tensor.sizes();
   STD_TORCH_CHECK(
       dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
       name, " needs ", shape(expected), ", got ", shape(dims));
   const auto begin = reinterpret_cast<std::uintptr_t>(tensor.const_data_ptr());
-  STD_TORCH_CHECK(begin % alignof(uint4) == 0, name, " requires a 16-byte aligned base");
+  STD_TORCH_CHECK(begin % alignment == 0, name, " requires ", alignment, "-byte alignment");
   return {begin, begin + tensor.numel() * tensor.element_size(), name};
+}
+
+//: Both panels of a wide write tile share a map. The issuer takes its stride and swizzle from the same width.
+template <int Panel>
+void write_panel(blackwell::Arguments& args, int level, I64 rows) {
+  constexpr auto swizzle = Panel == blackwell::kPanelDigits       ? CU_TENSOR_MAP_SWIZZLE_128B
+                           : Panel == blackwell::kPanelDigits / 2 ? CU_TENSOR_MAP_SWIZZLE_64B
+                                                                  : CU_TENSOR_MAP_SWIZZLE_32B;
+  encode_map_3d(args.write_map[level], CU_TENSOR_MAP_DATA_TYPE_UINT8, sizeof(std::uint8_t),
+                const_cast<std::uint8_t*>(args.write[level]), args.widths[level], rows, 1, Panel,
+                Layout::kWriteTile, swizzle);
+  args.level[level].upper = ops::MatrixDescriptor::k_panel<Panel>(0).value >> 32;
 }
 
 }  // namespace
@@ -97,8 +111,9 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
       operand(num, device, Dtype::Float, {batch, heads, call.tokens, call.channels}, "intra num");
   const auto mass = operand(den, device, Dtype::Float, {batch, heads, call.tokens}, "intra den");
   numerator.disjoint(mass);
-  const auto input = [&](const Tensor& tensor, Dtype dtype, Shape expected, const char* name) {
-    const auto range = operand(tensor, device, dtype, expected, name);
+  const auto input = [&](const Tensor& tensor, Dtype dtype, Shape expected, const char* name,
+                         std::size_t alignment = alignof(uint4)) {
+    const auto range = operand(tensor, device, dtype, expected, name, alignment);
     numerator.disjoint(range);
     mass.disjoint(range);
   };
@@ -115,17 +130,24 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   args.read_factor = read_factor.const_data_ptr<float>();
   args.num = num.mutable_data_ptr<float>();
   args.den = den.mutable_data_ptr<float>();
-  const int tiles = call.tokens / Layout::kWriteTile;
+  const I64 rows = batch * heads * call.tokens;
   for (int i = 0; i < levels; ++i) {
-    const int blocks = call.widths[i] / Layout::kBlockDigits;
-    args.widths[i] = call.widths[i];
-    input(read[i], Dtype::Byte,
-          {batch, term_planes, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits},
-          "intra read");
-    input(write[i], Dtype::Byte,
-          {batch, heads, tiles, blocks, Layout::kWriteTile, Layout::kBlockDigits}, "intra write");
+    const int width = call.widths[i];
+    args.widths[i] = width;
+    input(read[i], Dtype::Byte, {batch, term_planes, call.tokens, width}, "intra read",
+          kRoutingAlignment);
+    input(write[i], Dtype::Byte, {batch, heads, call.tokens, width}, "intra write",
+          kRoutingAlignment);
     args.read[i] = read[i].const_data_ptr<std::uint8_t>();
     args.write[i] = write[i].const_data_ptr<std::uint8_t>();
+    if (width == Layout::kBlockDigits)
+      args.level[i].upper = ops::MatrixDescriptor::k_planes(0, 0).value >> 32;
+    else if (width == blackwell::kPanelDigits / 4)
+      write_panel<blackwell::kPanelDigits / 4>(args, i, rows);
+    else if (width == blackwell::kPanelDigits / 2)
+      write_panel<blackwell::kPanelDigits / 2>(args, i, rows);
+    else
+      write_panel<blackwell::kPanelDigits>(args, i, rows);
   }
   dispatch(call.arm, args, batch, dependent, current_stream(device));
 }

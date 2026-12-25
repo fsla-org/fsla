@@ -56,8 +56,10 @@ struct Issue {
     values.advance(args.fit.depth);
   }
 
-  //: A step's write digits are a fixed number of lines on from the step before: one descriptor a level, then adds.
-  static constexpr unsigned kStepLines = 2 * S::kBlock / S::kLineBytes;
+  //: A K step advances by two 16-byte lines inside a panel. The next panel starts after all 64 rows.
+  static constexpr int kPanelSteps = kPanelDigits / Layout::kSliceDigits;
+  static constexpr unsigned kPanelLines = Layout::kWriteTile * kPanelDigits / S::kLineBytes;
+  static constexpr unsigned kStepLines = Layout::kSliceDigits / S::kLineBytes;
   static constexpr auto kGram =
       kNarrow ? ops::TensorInstruction::bf16_rows<Layout::kWriteTile>(Layout::kReadBlock)
               : ops::TensorInstruction::u8<Layout::kWriteTile>(Layout::kReadBlock);
@@ -65,7 +67,7 @@ struct Issue {
   //: A level's operands that no tile pair changes: its rows' descriptor word in the ring's first write stage and
   //: what a line on adds to it, its first slice's column in the term's and its steps.
   struct Rows {
-    std::uint32_t word, slope;
+    std::uint32_t word, slope, upper;
     int before, steps;
   };
 
@@ -73,25 +75,22 @@ struct Issue {
   //: rows move on.
   __device__ __forceinline__ Rows rows(int level, unsigned ring) const {
     const LevelPlan plan = args.level[level];
-    const bool padded = !kNarrow && plan.narrow;
+    const bool padded = !kNarrow && args.widths[level] == Layout::kBlockDigits;
     const unsigned line = ring + plan.lines;
-    const unsigned leading = padded ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
-                                    : static_cast<unsigned>(S::kBlock / S::kLineBytes);
-    const auto first =
-        ops::MatrixDescriptor::mn<0>(line, leading, Layout::kLineBytes / S::kLineBytes);
-    return {static_cast<std::uint32_t>(first.value), padded ? 1u - (1u << 16) : 1u,
+    const unsigned leading = padded    ? static_cast<unsigned>(S::zeros()) / S::kLineBytes - line
+                             : kNarrow ? static_cast<unsigned>(S::kBlock / S::kLineBytes)
+                                       : 1u;
+    const auto first = ops::MatrixDescriptor::k_planes(line, leading);
+    return {static_cast<std::uint32_t>(first.value), padded ? 1u - (1u << 16) : 1u, plan.upper,
             static_cast<int>(plan.before), static_cast<int>(plan.steps)};
-  }
-
-  __device__ __forceinline__ static ops::MatrixDescriptor at_word(std::uint32_t word) {
-    constexpr auto kUpper = ops::MatrixDescriptor::mn<0>(0, 0, Layout::kLineBytes / S::kLineBytes);
-    return {kUpper.value | word};
   }
 
   //: One Gram step, off where it is not `live`.
   __device__ __forceinline__ void score(ops::TensorAddress scores, ops::TensorAddress slice,
-                                        std::uint32_t word, int step, bool live) const {
-    const auto write = at_word(word + step * kStepLines);
+                                        std::uint32_t word, std::uint32_t upper, int step,
+                                        bool live) const {
+    const unsigned advance = step / kPanelSteps * kPanelLines + step % kPanelSteps * kStepLines;
+    const ops::MatrixDescriptor write{(std::uint64_t{upper} << 32) | (word + advance)};
     if constexpr (kNarrow)
       ops::tensor_mma<0>(scores, slice, write, kGram, uint4{}, false, lead, live);
     else
@@ -116,7 +115,7 @@ struct Issue {
     constexpr int kMost = level_steps(Widest);
 #pragma unroll
     for (int step = 0; step < kMost; ++step)
-      score(scores, slices + step * Layout::kSliceColumns, word, step,
+      score(scores, slices + step * Layout::kSliceColumns, word, level.upper, step,
             (kMost == 1 && !kSwaps) || step < held);
 
     if constexpr (kSwaps) {
@@ -126,7 +125,7 @@ struct Issue {
         const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
         Turn{swap >> 1}.wait(ready(edges, slot));
         ops::after_tensor_handoff();
-        score(scores, column(S::layout().slice(place)), word, step, true);
+        score(scores, column(S::layout().slice(place)), word, level.upper, step, true);
         commit(released(edges, slot));
       }
     }

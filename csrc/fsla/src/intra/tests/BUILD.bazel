@@ -98,6 +98,7 @@ device_test(
     file = "test_intra_first_run",
     data = [
         "shapes.py",
+        "//tests/oracle:producer_inputs.py",
         "//:library",
         "//fsla/ops:decode",
         "//fsla/ops:prefill",

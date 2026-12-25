@@ -61,12 +61,10 @@ struct Drain {
     }
   };
 
-  //: A slice in registers: its place in the group, none below zero, whether its level has a second digit block,
-  //: and the two blocks' words as loaded.
+  //: One token's slice in registers. A negative index marks an empty slot.
   struct Slot {
     int slice;
-    bool wide;
-    std::uint32_t w0, w1, w2, w3, w4, w5, w6, w7;
+    uint4 low, high;
   };
 
   //: A batch of slots with no array among them, so each word is a register.
@@ -119,23 +117,20 @@ struct Drain {
     at.width = all.width(at.level);
   }
 
-  //: A slice's two digit blocks of the lane's token; a 16-digit level has the first alone.
+  //: The host bounds the flattened row index. Widen before converting it to a byte offset.
   __device__ __forceinline__ void lines(Slot& slot, const Cursor& at, const Levels& all,
                                         unsigned plane, int line) const {
-    const bool wide = at.width > Layout::kBlockDigits;
-    const unsigned blocks = at.width / Layout::kBlockDigits;
-    const unsigned tile =
-        (plane + at.term) * (args.tokens / Layout::kWriteTile) + line / Layout::kWriteTile;
-    const unsigned block = tile * blocks + 2 * at.step;
-    const std::uint8_t* const first = all.rows(at.level) + std::uint64_t{block} * S::kBlock
-                                      + line % Layout::kWriteTile * S::kLineBytes;
-    const uint4 low = ops::load_vec16(first);
-    const uint4 high =
-        Widest > Layout::kBlockDigits ? ops::load_vec16(wide ? first + S::kBlock : first) : uint4{};
-    //: the block's bytes are made digits at the store: a batch's loads are issued with no use between them
-    slot.wide = wide;
-    slot.w0 = low.x, slot.w1 = low.y, slot.w2 = low.z, slot.w3 = low.w;
-    slot.w4 = high.x, slot.w5 = high.y, slot.w6 = high.z, slot.w7 = high.w;
+    const unsigned row = (plane + at.term) * args.tokens + line;
+    const auto* first = all.rows(at.level) + std::uint64_t{row} * static_cast<unsigned>(at.width)
+                        + at.step * Layout::kSliceDigits;
+    if constexpr (Widest > Layout::kBlockDigits) {
+      if (at.width > Layout::kBlockDigits) {
+        ops::load_vec32(first, slot.low, slot.high);
+        return;
+      }
+    }
+    slot.low = ops::load_vec16(first);
+    slot.high = {};
   }
 
   template <int N>
@@ -148,7 +143,7 @@ struct Drain {
         batch.head.slice = at.slice;
         advance(at, all);
       } else {
-        batch.head = Slot{-1, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+        batch.head = Slot{-1, {}, {}};
       }
       load(batch.tail, at, all, terms, past, plane, line);
     }
@@ -166,7 +161,7 @@ struct Drain {
   template <int N>
   __device__ __forceinline__ void clear(Slots<N>& batch) const {
     if constexpr (N > 0) {
-      batch.head = Slot{-1, false, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+      batch.head = Slot{-1, {}, {}};
       clear(batch.tail);
     }
   }
@@ -238,12 +233,11 @@ struct Drain {
   //: whose every level has 16 digits, its one block widened to BF16.
   __device__ __forceinline__ static ops::TensorWords8 digits(const Slot& in) {
     if constexpr (Widest == Layout::kBlockDigits) {
-      const uint2 a = ops::scaled_byte_pairs(in.w0), b = ops::scaled_byte_pairs(in.w1);
-      const uint2 c = ops::scaled_byte_pairs(in.w2), d = ops::scaled_byte_pairs(in.w3);
+      const uint2 a = ops::scaled_byte_pairs(in.low.x), b = ops::scaled_byte_pairs(in.low.y);
+      const uint2 c = ops::scaled_byte_pairs(in.low.z), d = ops::scaled_byte_pairs(in.low.w);
       return {{a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y}};
     } else {
-      return {{in.w0, in.w1, in.w2, in.w3, in.wide ? in.w4 : 0u, in.wide ? in.w5 : 0u,
-               in.wide ? in.w6 : 0u, in.wide ? in.w7 : 0u}};
+      return {{in.low.x, in.low.y, in.low.z, in.low.w, in.high.x, in.high.y, in.high.z, in.high.w}};
     }
   }
 

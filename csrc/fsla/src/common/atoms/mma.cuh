@@ -15,19 +15,26 @@ struct MatrixDescriptor {
   template <int Swizzle>
   __host__ __device__ static constexpr MatrixDescriptor mn(unsigned line, unsigned leading,
                                                            unsigned stride) {
-    //: FIXED by the two swizzle modes with 16-byte atomicity used here.
+    //: FIXED by the descriptor's swizzle modes with 16-byte atomicity.
     constexpr int kWideBytes = 128;
-    static_assert(Swizzle == 0 || Swizzle == kWideBytes / 2 || Swizzle == kWideBytes);
-    constexpr std::uint64_t kMode = Swizzle == 0 ? 0 : (Swizzle == kWideBytes / 2 ? 4 : 2);
+    static_assert(Swizzle == 0 || Swizzle == kWideBytes / 4 || Swizzle == kWideBytes / 2
+                  || Swizzle == kWideBytes);
+    constexpr std::uint64_t kMode =
+        Swizzle == 0 ? 0 : (Swizzle == kWideBytes ? 2 : (Swizzle == kWideBytes / 2 ? 4 : 6));
     return {line | (leading << 16) | (static_cast<std::uint64_t>(stride) << 32) | (1ull << 46)
             | (kMode << 61)};
   }
 
+  //: A K-major panel with one swizzle span per row and eight rows per stride.
+  template <int Swizzle>
+  __host__ __device__ static constexpr MatrixDescriptor k_panel(unsigned line) {
+    static_assert(Swizzle > 0);
+    return mn<Swizzle>(line, 1, 8 * Swizzle / 16);
+  }
+
   //: A K-major operand under the 128-byte swizzle, a line a row's 64 BF16 elements; a step's 16 are two 16-byte lines.
   __host__ __device__ static constexpr MatrixDescriptor k(unsigned line) {
-    //: FIXED by the swizzle's period of eight 128-byte lines.
-    constexpr std::uint64_t kPeriodLines = 8 * 128 / 16;
-    return {line | (1u << 16) | (kPeriodLines << 32) | (1ull << 46) | (2ull << 61)};
+    return k_panel<128>(line);
   }
 
   //: A K-major operand of 16-byte lines: a step's first eight elements a row, its last eight `leading` lines on.

@@ -16,10 +16,10 @@ struct Supply {
   const Walk& walk;
   bool lead;
 
-  //: A write stage: each of its levels' rows of the write tile, as the bundle stores them, one bulk copy a level.
+  //: A narrow level lands as one block. Wider rows land as one or two swizzled panels.
   __device__ __forceinline__ void write() const {
     const auto& fit = args.fit;
-    const unsigned row = walk.plane * (args.tokens / Layout::kWriteTile) + walk.tile;
+    const unsigned first = walk.plane * args.tokens + walk.token;
     Ring ring{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
 #pragma unroll 1
@@ -36,10 +36,18 @@ struct Supply {
         ops::SmemAddr to = S::write(fit, ring.index);
 #pragma unroll 1
         for (int l = from; l < past; ++l) {
-          const unsigned level = args.widths[l] * Layout::kWriteTile;
-          const std::uint64_t at_row = std::uint64_t{row + at.tile} * level;
-          if (lead) ops::stage_bulk(to, args.write[l] + at_row, {level}, full);
-          to += Layout::widened(Widest) * level;
+          const unsigned width = args.widths[l];
+          const unsigned token = first + at.tile * Layout::kWriteTile;
+          const bool narrow = width == Layout::kBlockDigits;
+          ops::stage_bulk_if(to, args.write[l] + std::uint64_t{token} * Layout::kBlockDigits,
+                             {S::kBlock}, full, lead && narrow);
+          if constexpr (Widest > Layout::kBlockDigits) {
+            ops::stage_box_3d_if(to, args.write_map[l], 0, token, 0, full, lead && !narrow);
+            if constexpr (Widest > kPanelDigits)
+              ops::stage_box_3d_if(to + Layout::kWriteTile * kPanelDigits, args.write_map[l],
+                                   kPanelDigits, token, 0, full, lead && width > kPanelDigits);
+          }
+          to += Layout::widened(Widest) * width * Layout::kWriteTile;
         }
         ring.advance(fit.depth * fit.pair_stages);
       }

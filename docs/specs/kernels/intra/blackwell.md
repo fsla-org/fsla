@@ -44,9 +44,10 @@ tile pair the group's terms, and within a term the levels two at a time.
    brought once and stay for its whole pass over the write tiles; the next group's, or the next read block's, follow
    once the last Gram that reads the old ones has committed. Where one term's slices alone exceed the columns,
    those that fit stay and the rest pass through two swap slots, each brought again for every tile pair ahead of the
-   steps that read it: one slot is stepped while the other is filled. Each write tile's
-   coefficients and values are copied as the bundle and the caller hold them, the values through a tensor map in one or
-   two 64-channel slices. Nothing is transposed. In a call whose every level has 16 digits
+   steps that read it: one slot is stepped while the other is filled. A read thread loads one contiguous
+   32-byte slice, or 16 bytes for a 16-digit level. On the write side the supply lane copies a 16-digit level
+   as one block. Wider levels land directly in swizzled panels through a tensor map. The values use a separate
+   tensor map in one or two 64-channel slices. In a call whose every level has 16 digits
    both sides' digits are widened to BF16 on their way, exactly: the read side by the drain warps as they store it, the write side in
    its stage by the widening warp. In any other call nothing is widened.
 2. **Score.** For a term and a pair of levels the issuer issues both levels' Grams, each level into its own score tile,
@@ -84,9 +85,11 @@ Both steps are single-CTA with M = 128, one lane a read token.
 | Gram, a call whose every level has 16 digits | BF16, exact FP32 sums | 64 write tokens | 16 digits, a level's one step | The read slice in tensor memory | Write coefficients in shared memory | The level's score tile |
 | Value | BF16, FP32 sums | The arm's stored width plus eight | 16 write tokens a step, four steps a tile pair | Weights in tensor memory | Values and the ones behind them in shared memory | The read block's accumulator |
 
-The write coefficients are K-major and unswizzled, a 16-digit block of the bundle as it is stored, or, widened, its first
-eight digits in their own place and its last eight a block on. Beside a wider level a 16-digit level's one step takes zeros as
-its second K half. A widened digit is its byte times a power of two, which the launch puts back into the digits' unit.
+The write coefficients are K-major. A level of 32, 64 or 128 digits occupies one 64-row panel
+swizzled at its row width. A 256-digit level occupies two consecutive panels of 128 digits.
+A 16-digit level stays unswizzled. Beside a wider level its step takes zeros as its second K half.
+When widened, the first eight digits occupy the original line and the last eight lie one block farther on.
+The launch restores the power of two used to widen each digit in the digits' unit.
 The first of the value step's eight mass columns is live. One lane is elected
 for the call and issues every step. A commit group is one pair of levels' steps of one term, or one tile pair's value steps.
 
@@ -162,7 +165,7 @@ Every call of the contract fits, and its cost grows a slice or a group at a time
 - Tensor memory of 128 lanes and 512 columns, its loads and stores a warp's lane quarter.
 - tcgen05 single-CTA steps from an operand in tensor memory: integer u8 with s32 sums at K = 32, and BF16 with FP32
   sums at K = 16; commit groups arriving on barriers.
-- Bulk copies from global to shared memory and tensor-map tile copies with a 128-byte swizzle.
+- Bulk copies from global to shared memory and tensor-map copies with 32-, 64- and 128-byte swizzles.
 - Four-wide FP32 reductions from registers into global memory.
 - A 32-bit integer to FP32 conversion; packed FP32 to BF16 rounding; a packed BF16 multiply.
 - Per-warpgroup register reallocation, transaction barriers, a warp's sleep of a stated time and programmatic dependent

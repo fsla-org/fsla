@@ -42,16 +42,38 @@ def _reference(read, write, values, widths, window):
 @pytest.mark.parametrize(("cell", "tokens"), CELLS)
 def test_a_launch_returns_the_within_window_term(cell, tokens):
     """Into zeroed planes, against the reference at the window the intra's arms are compiled for."""
-    from fsla.ops import intra as intra_ops
-    from fsla.ops.window import window_of
     from measure.cells import realize
     from measure.subjects import bundle_of
+
+    spec = shaped(cell, tokens)
+    routes, values, _masks, _density = bundle_of(spec, realize(spec))
+    _check_intra(routes, values)
+
+
+@pytest.mark.parametrize("widths", [(13, 35), (25, 95), (129, 193)])
+@torch.no_grad()
+def test_intra_consumes_padded_producer_rows(widths):
+    """A tied term, two planes per sequence and a partial tile. Two 256-wide levels force separate term groups."""
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.types import entmax, softmax, tied
+    from tests.oracle.producer_inputs import biased_layer
+
+    layer, routing = biased_layer(widths, (entmax(1.5), softmax()),
+                                  ((tied(), entmax(2.0)), (softmax(), entmax(1.5))),
+                                  hidden=72, heads=2, d_v=32, seed=53)
+    x = torch.randn(2, 143, 72, device="cuda", dtype=torch.bfloat16)
+    routes, values, _, _ = produce_prefill(x, routing, layer._weights(x), whole_tiles=True)
+    assert routes.tokens == 192
+    _check_intra(routes, values)
+
+
+def _check_intra(routes, values):
+    from fsla.ops import intra as intra_ops
+    from fsla.ops.window import window_of
     from tests.descriptors import call_descriptor
     from tests.oracle.cells import sum_terms
     from tests.oracle.tolerances import INTRA_MAGNITUDE
 
-    spec = shaped(cell, tokens)
-    routes, values, _masks, _density = bundle_of(spec, realize(spec))
     B, T, H = routes.batch, routes.tokens, routes.write_heads
     num = torch.zeros((B, H, T, values.shape[-1]), dtype=torch.float32, device=values.device)
     den = torch.zeros((B, H, T), dtype=torch.float32, device=values.device)

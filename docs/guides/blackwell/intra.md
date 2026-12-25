@@ -54,11 +54,16 @@ slots, the slots are the last two slices' columns.
 | Controls | Every barrier below and the tensor memory base | At entry |
 | Stages | The two rings: a tile pair's write stages and its values stage, the ring depth of each; then, at the tile's end, one 16-digit block of zeros | By the supply lanes' copies; the ones and the zeros at entry |
 
-The stages tile is the one run-time tile. A write stage holds a write tile's levels as the bundle stores them: 16-digit
-blocks of 64 token lines of 16 bytes. A Gram step reads two consecutive blocks as its two K halves, 1,024 bytes apart. In a
-call whose every level has 16 digits a level's stage holds two such blocks and its copy fills the first: the widening warp
-makes them its two halves, eight BF16 digits a line. Beside a wider level
-a 16-digit level's step takes the zeroed block as its second half, which is why it lies past every write stage. A values stage holds the write tile's 64 token lines of
+The stages tile is the one run-time tile. Each write level starts on a 1,024-byte boundary.
+The ring origin is rounded up to this boundary and the pitches of both rings and each level's size
+are multiples of it. Rows of 32, 64 and 128 digits land in a panel swizzled at the row width. Rows
+of 256 digits land in two consecutive 8,192-byte panels. Each panel's swizzle base offset is zero.
+
+A 16-digit level takes a bulk copy of 64 lines of 16 bytes. When every level is this narrow,
+the stage reserves twice the bytes and the widening warp writes eight BF16 digits per line into each
+half. Beside wider levels a 16-digit step reads the zero block past the ring as its second half.
+
+A values stage holds the write tile's 64 token lines of
 each 64-channel slice, 128 bytes a line under the 128-byte swizzle, then 64 lines of BF16 ones, then its 64 write factors.
 A value step reads its columns in blocks of 64, each one slice's distance past the last, so at stored widths 64 and 128
 its mass columns are the ones one slice past its last slice of values. At 32 and 96 the mass columns are columns 32 to 39
@@ -72,7 +77,7 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 
 | Work | Role | Waits on | In flight ahead of use | Its completion hands off |
 | --- | --- | --- | --- | --- |
-| A write stage's bulk copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
+| A write stage's coefficient copies | Supply lane, warp 13 | The stage's release | Every stage the consumer does not hold | The stage full, on the copies' bytes |
 | A values stage's tensor-map copy and its factors' copy | Supply lane, warp 14 | The stage's release | The same | The tile pair's first write stage full, on its bytes and these copies' |
 | A write stage's rows widened | The widening warp, warp 15 | The stage full | A token line's load behind the line before it | The stage widened |
 | A group's read slices: global loads, then stores to tensor memory | Drain warps | The stores wait on the old slices' release; the loads wait on nothing | The loads run a batch of slices ahead of the stores; a group's first batch, and the later read block's, is loaded at the last tile pair of the group before and held in registers across the tick | The slices stored |
@@ -105,12 +110,15 @@ test of their own. At 16 the arm steps BF16, one step a level with no test, and 
 steps u8. No role tests the format. Whether a term has a slice past the resident ones is a test a term, which picks the plain body or the
 one that takes the swap slots; inside a body no level tests it.
 
-What a level's Grams take of the call is formed once: the launch gives its steps, the slices of its term before it, its
-rows' lines on from its write stage's first line and whether it is a 16-digit level (`LevelPlan`), and at its entry the
-issuer turns them into the low word of the level's matrix descriptor in the ring's first stage and what a line on adds to
-it. That is one for a level whose second K half is its own next block. For a 16-digit level beside a wider one the second half is the zeroed
-block, whose distance shrinks as the rows move on, so a line on also takes one off the distance field. For a tile pair a
-level's descriptor is then one multiply-add.
+The launch records the step count, starting read slice, offset in the write stage and descriptor upper
+word in `LevelPlan`. The upper word holds the stride of eight panel rows and the swizzle mode. The
+issuer forms the low word at the first write stage and advances it by the ring index times the stage
+pitch. For a 16-digit level beside a wider level, each line of advance also subtracts one from the
+distance to the zero block.
+
+For a swizzled panel the leading offset is one 16-byte line. K step s adds
+`512 × floor(s / 4) + 2 × (s mod 4)` lines. Only width 256 reaches step four, where the offset
+jumps from six lines to 512. Resident and swapped steps use the same calculation.
 
 ### A scale warp's order
 
@@ -133,8 +141,11 @@ The launch multiplies the digits' unit by 2^12 a level.
 
 ### A drain warp's order
 
-Slices go through registers in two alternating batches: a trip stores one batch and loads it again, then the other, so a
-batch's global loads, 16 bytes a lane a digit block, are read a trip after they are issued. A group's resident slices are
+A lane loads a 32-byte slice at byte offset `row × width + 32 × step`. The row index includes the
+batch and read plane, with physical token count as the plane pitch. The byte product is wide.
+For 16 digits the lane loads 16 bytes and supplies zeros for the upper half or widens the bytes to BF16.
+Two batches overlap in registers. A trip loads the next batch before storing the previous one.
+A group's resident slices are
 brought at its first tile pair; its swapped slices at every tile pair, each stored once its slot is released. The
 first batch of a group, or of the later read block, is loaded a tile pair early: after a group's last tile pair has its
 slices, the thread loads the next group's first batch and holds it, so the first stores wait on no
@@ -168,9 +179,12 @@ term of the next group, or of the later read block's first, since the loads at a
 
 ### A supply lane's order
 
-One elected lane a warp. For each stage in turn: wait for its release, state the bytes its barrier expects, issue its
-copies. A write stage is one bulk copy a level; a values stage is one tensor-map copy a 64-channel slice and one bulk copy
-of the factors.
+An elected lane waits for each stage's release and states the total bytes expected before issuing its
+copies. Each write level contributes 64 times its digit width in bytes, including both panels at width
+256. The level's tensor map has dimensions `(width, batch × write heads × tokens, 1)` and box
+`(min(width, 128), 64, 1)`. Both panels use that map at digit coordinates 0 and 128 with global
+row stride 256. The value lane issues one tensor-map copy per 64-channel slice and one bulk copy
+of the factors. These contribute to the first write stage's barrier as before.
 
 ## Hand-offs
 
@@ -225,13 +239,13 @@ Each component's line is stated here before its code: who executes it, how often
 
 | Component | Executes | A trip |
 | --- | --- | --- |
-| Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy a level the stage holds: 64 bytes a digit from the bundle's rows of the write tile |
+| Supply, write lane | One elected lane of warp 13, once a write stage | One wait for the stage's release, one arrival stating the stage's bytes, one bulk copy at width 16 or one tensor copy per panel at larger widths |
 | Issuer, a level's Gram | One elected lane of warp 12, once a level a term a tile pair | At a pair's first level one wait for the score tiles' release, then the arm's step instructions in a straight block, each live where the level has that slice resident; a swapped slice's step alone behind its slot's wait, with its slot's commit; one commit after a pair's last level |
 | Issuer, a tile pair's values | The same lane, once a tile pair a group | Waits for the weights and, first in a read block, the accumulator; four step instructions; two commits, and a third at a read block's end |
 | Widening | Warp 15, once a write stage where the call widens | One wait for the stage full; two 16-byte loads, 16 permutes, 16 packed multiplies and four 16-byte stores a level; a fence, an arrival |
 | Scale, a pair of levels | Eight warps, once a pair of levels a term a tile pair | One wait, one fence, two loads of 32 words, one wait for them, one arrival; 32 multiplies and, in an arm that steps u8, 64 conversions |
 | Scale, a tile pair | Eight warps, once a tile pair a group | A global load a term; 32 multiply-adds a term; eight 16-byte shared loads of the write factors and 32 multiplies; 32 selects on the two diagonal tile pairs; 16 packs; one store of 16 words, its wait, a fence, an arrival |
-| Drain, slices | Four warps, once a group, and once a tile pair for swapped slices | Two 16-byte global loads and one store of eight words a slice a thread |
+| Drain, slices | Four warps, once a group, and once a tile pair for swapped slices | One 32-byte global load (16 bytes at width 16) and one store of eight words per slice per thread |
 | Drain, a read block | Four warps, once a read block | One load of eight words and a reduction for the mass; a load of 32 words a 32 channels; one four-wide reduction a four channels of the value width |
 | Supply, values lane | One elected lane of warp 14, once a tile pair | One wait, one arrival stating the bytes, one tensor-map copy a 64-channel slice (8,192 bytes, zeros past the value width) and one bulk copy of the tile's 256 bytes of write factors |
 
