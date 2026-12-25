@@ -3,7 +3,7 @@
 The stage graph of the [Blackwell readout](../../specs/kernels/readout/blackwell.md): what a warp does in its steady state, what
 it waits on, what is in flight ahead of use and the registers that holds. The spec names the units used here: a plane, a row and
 a run. A PIECE is 8 consecutive channels of one row: 32 bytes of numerators in, 16 bytes of output. A TRIP is 32 pieces, one a
-lane. Every figure below is arithmetic on the design, not a measurement.
+lane. The counts below describe the design and the compiled instruction path. They do not predict elapsed time.
 
 ## Launch decisions
 
@@ -14,28 +14,33 @@ lane. Every figure below is arithmetic on the design, not a measurement.
 | CTAs | The card's SMs, or the runs where they are fewer |
 | CTA i's stretch | Runs `i R / C` to `(i + 1) R / C` of the call's R runs over C CTAs, using the quotient and remainder of R by C |
 
-Warp j takes the stretch's runs j, j + 4 and on. At 65,536 tokens, four write heads and 64 channels a CTA has 55 or 56 runs.
+Warp j takes the stretch's runs j, j + 8 and on. At 65,536 tokens, four write heads and 64 channels a CTA has 55 or 56 runs.
+Each warp owns six or seven. Assuming warp index modulo four selects the sub-partition, warps 0 and 4 share one.
+Warp 0 primes runs 0, 8 and 16 while warp 4 primes 4, 12 and 20. Either can process a landed run while the other waits.
+At 4,096 tokens and four heads the cut has only three or four runs. Warps without a run exit before barrier setup.
 
 ## Shared memory
 
 | Tile | Holds | Written |
 | --- | --- | --- |
 | Barriers | One a slot | At entry; then armed by the run's issue and completed by its copies' bytes |
-| Slots | 24, six a warp: 8,192 bytes of numerators, then 1,024 of masses | By the run's two bulk copies |
+| Slots | 24, three a warp: 8,192 bytes of numerators, then 1,024 of masses | By the run's two bulk copies |
 
 A slot's two edges are its own warp's. The warp waits on the slot's transaction barrier before its first load.
 After the last store, if the slot will be reused, each lane orders its shared reads with `ops::async_fence()`.
 The lanes then meet at `ops::warp_sync()` before the elected lane issues both copies into the slot.
+The slot for local run i next holds i + 24. The barrier phase flips after every three runs of the warp.
+Only a unanimous ready vote lets all lanes load the next run early, and only if i + 8 lies inside the cut.
 
 ## The stage graph
 
 | Work | Waits on | In flight ahead of use |
 | --- | --- | --- |
-| A run's two bulk copies | All lanes fenced and synchronized after the last loads from this slot | Five runs, behind the one being worked on |
+| A run's two bulk copies | All lanes fenced and synchronized after the last loads from this slot | Up to two later runs while the warp works on the current run |
 | A trip's loads: two of 16 bytes a lane from the numerators, one word from the masses | The slot's barrier, once a run | One trip: a trip's loads are issued before the trip before it is worked on |
 | The inverse: eps added, then `rcp_rn_positive` with scaling for a denominator at least `2^126` | The mass's load | Nothing: the numerators' multiplies follow it |
 | Eight multiplies, four roundings to BF16 pairs | The inverse | Nothing |
-| One 16-byte store a lane into the output | The pairs | Never waited for |
+| One 16-byte store a lane into the output | The pairs | Reuse of the source registers can stall on the store |
 
 The loop alternates two register banks. It loads the second bank before using the first, then reloads the first
 before using the second. A pair starts only if the second load has at least one live lane, so the first load
@@ -52,6 +57,10 @@ empty the chain.
   row times the head count and forms its byte address with a wide product by the row width plus 16 a group.
 - A lane past the run's last piece loads inside its slot and stores nothing: the store is predicated in the instruction.
 
+At 24 channels, 256 tokens split into runs of 80, 80, 80 and 16 rows. The final run has 48 pieces.
+On its second trip, lanes 0–15 store pieces 32–47. Lane 0 takes the last eight channels of row 10 and
+lane 15 takes the last eight of row 15. Lanes 16–31 load piece zero and suppress their stores.
+
 ## Bank conflicts
 
 Lanes 32 bytes apart that all load their first 16 bytes put eight lanes on each bank they touch, 8 wavefronts a load. So lanes
@@ -60,7 +69,8 @@ bytes. Four selects a trip put the rounded pairs back in order. A trip's mass wo
 
 ## The stated line
 
-A trip's warp instructions, and what a run costs beside its trips. A run at 64 channels is eight trips.
+The useful work budget below counts a trip before loop control and the large-denominator correction.
+A run at 64 channels is eight trips.
 
 | Class | A trip |
 | --- | ---: |
@@ -70,11 +80,17 @@ A trip's warp instructions, and what a run costs beside its trips. A run at 64 c
 | Pack and conversion | 4 |
 | Global store | 1 |
 
-- A trip is 38, a run about 330 with its issue, its wait and its bases.
-- At the centre an SM has about 443 trips: about 18,000 warp instructions in the 29,800 cycles its bytes take at the card's
-  mixed HBM rate, 0.6 a cycle against a ceiling of 3.3.
-- The shared-memory port moves about 17 wavefronts a trip, landing and loading: a quarter of those cycles.
-- A warp has about 270 cycles a trip and needs about 38 to issue it. A trip's longest chain, load to store, is under 100.
-- Live registers: two trips' loads, 18; the inverse, products and pairs, 13; the walk and the bases, about 20. Under 64.
+A full run moves 12,416 bytes, or 388 aligned 32-byte sectors. The copies bring in 8,320 bytes.
+The warp uses 72 shared read wavefronts and eight global stores. Each of the 32 masses supplies eight
+lanes by broadcast. Those lanes compute their own inverses to avoid a lane exchange.
 
-So HBM binds, and what is left to the kernel is the launch, the first copies' latency and the last run's tail.
+For a warp with n full runs let p = min(n, 3). With each next run ready and one initial wait attempt,
+the paired schedule costs `98 + 554 n + 43 p + 41 (n − p)` instruction positions including NOPs.
+The 43 and 41 count each prime and refill respectively. An empty warp exits after 29 positions.
+At the centre a full warp has seven runs, 56 trips and 4,269 positions. Two such warps share a
+sub-partition's issue capacity under the mapping above. A peer can cover a wait only while it has
+independent work ready to issue.
+
+Two trips hold 18 input words per lane. The compiled kernel uses 52 registers per lane, or 13,312
+register words per CTA before allocation rounding. The 24 slots and barriers use 221,376 bytes
+of shared memory, limiting the B200 to one CTA per SM.

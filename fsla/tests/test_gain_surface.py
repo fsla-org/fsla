@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from fsla.layer import FSLA
+from fsla.ops.produce import produce_prefill
 from fsla.routing.producer import Routing, RoutingTerm
 from fsla.routing.types import entmax, softmax, tied
 
@@ -30,7 +31,7 @@ def _side(factors, name):
 
 
 def _factors(layer: FSLA, x: torch.Tensor):
-    return layer._produce(x)[0]
+    return produce_prefill(x, layer.routing, layer._weights(x))[0]
 
 
 def _gain(layer: FSLA, x: torch.Tensor):

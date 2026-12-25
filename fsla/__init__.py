@@ -10,7 +10,7 @@ and everything else is linear attention's own contract.
 
     y, state = fsla.prefill(routes, values, masks, density, state=state, decay=decay)
 
-``routes`` is the ``(q, k)`` pair after the map -- a ``RouteFactors`` bundle, a scaled block a level-side, its rows tile-major
+``routes`` is the ``(q, k)`` pair after the map -- a ``RouteFactors`` bundle, a scaled block a level-side, its rows plane-major
 -- ``values`` is the value stream RAW, ``v_proj``'s bf16 ``[B, T, H_w, d_v]`` output as it is -- ``masks`` gives hints beside
 the rows (a bit per (head, level), digit and token; a bit of 0 is the caller's guarantee that the row is zero; a (head,
 level)'s mask may be absent, ``None``, which means dense), ``density`` is how full each level is for each head (a uint8 ``[1 +

@@ -1,6 +1,6 @@
 ---
 id: interface/bundle
-spec: The bundle is the internal format: one scaled block a level-side, its u8 rows tile-major and its scales plane-major, and nothing floating stored.
+spec: The bundle is the internal format: one scaled block a level-side, its contiguous u8 rows and scales plane-major, and nothing floating stored.
 applies-to:
   - "fsla/routing/types.py"
   - "fsla/routing/quant.py"
@@ -14,13 +14,21 @@ Term g of head w comes from entry g of `routing.read`. The read side has logical
 as h = w G + g for storage, with g varying fastest. The write side has only w. Let P be H_w G for the read
 side and H_w for the write side.
 
-<a id="tile-major"></a>THE ROWS ARE TILE-MAJOR: a level-side's `data` is u8 `[B, P, ceil(T / 64), ceil(width / 16), 64, 16]`, `width` the level's ALIGNED
-width ([two topologies](../state/format.md#two-topologies): the bundle's `aligned_topology`, its `topology` the logical) -- a (sequence,
-plane)'s 64-token tiles one after another, each tile its 16-digit blocks, each block its 64 tokens' 16 bytes, a token a line.
-A stream's last tile is whole, its tokens past `T` zero rows; a row's digits past the level's logical width are zero.
-<a id="decode-tile"></a>A [decode call](../kernels/producer.md#decode-mode)'s bundle is the exception: its one token's line of
-each block is written, and the tile's other 63 lines are not, whatever they hold. THE
-<a id="scales-layout"></a>SCALES ARE PLANE-MAJOR, fp32 `[B, P, T]`. A token-major view (`RouteFactors.rows(level, side)`) is a copy for the references.
+<a id="contiguous-rows"></a>Each side of each level stores one contiguous u8 tensor
+`[B, P, T_storage, W]`. W is the [aligned width](../state/format.md#two-topologies).
+The byte offset for a digit is `((batch * P + plane) * T_storage + token) * W + digit`.
+The plane order is the same for digits and scales. Positions past the logical digit width are zero.
+
+Prefill rounds T_storage up to a multiple of 64 tokens, including a single-token call. Every extra
+row is zero. The tensor base of every CUDA digit and saved residue plane must be 128-byte aligned.
+Check the effective address after the storage offset before launching. This is a base requirement.
+Adjacent token rows are W bytes apart even when W is smaller than 128.
+
+<a id="decode-tile"></a>Decode requires `[B, P, 1, W]`. Use
+`produce_decode` or `RouteFactors.from_levels(..., decode=True)`. A padded prefill bundle is refused
+before updating state. Both sides and every level use the same physical token count.
+
+<a id="scales-layout"></a>THE SCALES ARE PLANE-MAJOR, fp32 `[B, P, T]`. A token-major view (`RouteFactors.rows(level, side)`) is a copy for the references.
 <a id="layout-follows-consumers"></a>The order of a plane's bytes follows its consumers' access: the values stay token-major.
 
 Nothing floating is stored. `RouteFactors.dequantized()` computes the levels at a call for a consumer that computes on
@@ -32,6 +40,9 @@ stream's, read off `v.shape[-1]`.
 
 ## Why
 
+Blake (2026-12-25) chose contiguous rows, 128-byte tensor bases on both sides, and compact-only
+decode. This supersedes the earlier support for padded prefill input at the decode step.
+
 Blake (2026-12-15): "ok lets use read_terms".
 
 Blake (2026-11-28), on a level's public form: the layout follows the consumers' access ("The layout should follow the
@@ -39,3 +50,6 @@ optimal access patterns", 2026-11-13); the scales' layout is a free axis, the fa
 
 Blake (2026-12-21), on a decode call leaving its routing tile's other 63 lines unwritten, where writing their zeros was
 1.4 of the launch's 9.2 microseconds: "2 a is fine".
+
+Blake (2026-12-23), on compact one-line decode tiles, retaining the 64-line prefill layout and accepting
+both at the decode step without conversion: "approve".

@@ -170,6 +170,13 @@ The [spec](../../specs/kernels/producer/blackwell.md#registers) fixes each warpg
 
 ## Components
 
+The final sweep visits increasing 16-digit chunks in both register and tensor-memory rows.
+`Row::store` keeps the preceding four packed words per lane and four more when saving residues.
+Width 16 writes immediately. At larger widths an odd chunk writes the pair at the even chunk's
+offset. `store_zeros` continues the same sequence, so a partial even chunk is emitted with its
+zero neighbor. Only the digit and residue stores are paired. Each chunk keeps its ballots and live count.
+The last store happens before the accumulator release for an in-place row.
+
 Each component's line is stated here before its code: who executes it, how often, and what a trip issues.
 
 | Component | Executes | A trip |
@@ -178,8 +185,8 @@ Each component's line is stated here before its code: who executes it, how often
 | Supply, the bias lines | Warp 9's lanes, once a tile | One wait, a fence and one arrival. Rebuilding the lines takes eight loads per lane when biased, a maximum per biased row, the splits and eight 16-byte stores per lane |
 | Issuer, a stage | One elected lane of warp 8, once a stage | One slot wait, four hidden steps per live block and a slot commit. The first stage waits for each reused accumulator. The last adds a bias step per live block, commits both hand-overs and releases the bias lines |
 | Solver, the hand-over | Each solver warp, once a tile | One wait, eleven loads of 16 words, one wait, a tensor fence, a warp barrier and one arrival |
-| Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; w / 16 digit stores and a scale store: 88 at w = 16 |
-| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There are w / 16 digit stores, four mask stores per 16 columns and a scale store. |
+| Solver, a softmax row of w logits | Each solver warp, a row it holds | w / 2 for the max; a logit a multiply-add, an exponential, an add and a round; three a packed word of four digits; a reciprocal; one digit store per 32 aligned columns rounded up and one scale store |
+| Solver, an entmax 1.5 row of w logits | The same | w / 2 for the max. Center each held logit once. Each sweep takes its part above the threshold, accumulates the sum, sum of squares and count, and votes on whether any count moved. A square root and reciprocal give the next threshold. Quantization squares the normalized excess. Four digits share a packed word. Each digit has a ballot and a live count. There is one digit store per 32 aligned columns rounded up, four mask stores per 16 columns and a scale store. |
 | Solver, a sparsemax row of w logits | The same | The same centering, sum, count, vote, reciprocal, packing and stores. The threshold uses the sum alone and the normalized excess gives the digit directly. |
 | Solver, the values | Each solver warp, once a head | A load of 16 words, eight conversions to BF16 pairs and two 16-byte stores, a 16 channels |
 | Solver, the density | One lane a solver warp, a row that can make zeros | One integer reduction |
@@ -187,11 +194,11 @@ Each component's line is stated here before its code: who executes it, how often
 ## The decode form
 
 What the [decode form](../../specs/kernels/producer/blackwell.md#the-decode-form) rests on, as
-`csrc/fsla/src/produce/blackwell/decode_arm.cuh` builds it.
+`csrc/fsla/src/produce_decode/blackwell/produce_decode_arm.cuh` builds it.
 
 ### The launch's decisions
 
-`produce.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
+`produce_decode.cu` turns the head into UNITS, a row each (a first level's with the head's gain columns as further octets) and
 the values two octets at a time, and cuts them into tiles (`decode_tiles`: a CTA an SM, at most a tile a unit). A unit's
 PASSES are twelve octets each. A pass's weight columns are listed as boxes of 8, 16, 32 or 64 columns, its logits' run
 and then its gains'.
@@ -316,7 +323,9 @@ largest, its sums, its count) cross the lanes by halving distances from the unit
 logits and the lanes that hold the head's gains; a logit past the width is absent from every total and its digit is
 zero. Each lane subtracts the maximum once and keeps the centered logits through the sweeps.
 A lane stores eight digits into the token's line. The lane that holds a gain's column stores that plane's scale
-with its gain, and the first lane the scale of a plane with no gain. The tile's other 63 lines are not written. What the
+with its gain, and the first lane the scale of a plane with no gain. For each output the warp stores one
+8-byte word per active lane at the plane index times the aligned octet count plus the lane index.
+Each pair of lanes fills one 16-byte block. Consecutive blocks have no intervening token lines. What the
 warp branches on is voted across it.
 
 ### Registers
@@ -327,8 +336,8 @@ row's eight logits, its eight values and eight gains.
 
 ### The stamps
 
-The stamped decode arm (`produce_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
-cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce/blackwell/decode_stamps.h`
+The stamped decode arm (`produce_decode_kernel`'s `Stamp` at 1, [stamps](../../specs/measurement/stamps.md)) holds warpline's
+cursor in registers: a row is `DecodeStamps::kCap` entries, and `csrc/fsla/src/produce_decode/blackwell/decode_stamps.h`
 states the sites, their names in a record and the warps' roles. `DecodeCursor` is the cursor at the arm's level, every
 call of it nothing in the unstamped arm.
 

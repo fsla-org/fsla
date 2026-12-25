@@ -8,12 +8,6 @@
    "count": 1
   },
   {
-   "path": "fsla/layer.py",
-   "message": "state_size(..., sequence_length=) is only ever None -- across every call in this tree, nothing moves it",
-   "line_sha256": "708b6daa1e3f39d4",
-   "count": 1
-  },
-  {
    "path": "tools/lint/constant_parameters.py",
    "message": "findings(..., files=) is only ever None -- across every call in this tree, nothing moves it",
    "line_sha256": "0a81c4e7fb530607",

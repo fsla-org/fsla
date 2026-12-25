@@ -101,7 +101,7 @@ def routing_levels(logits: torch.Tensor, layout: RouterLayout):
     return _solve(logits, layout)
 
 
-def compose(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: ProducerWeights):
+def compose(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: ProducerWeights, *, decode: bool = False):
     """Compute the stored bundle and raw values alongside the floating levels used by the oracle."""
     B, T, _ = x.shape
     H_w, d_v = geometry(x, weights)
@@ -110,7 +110,7 @@ def compose(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: Pr
 
     read_levels = _public(read_bh, B=B, H=H_w * layout.read_terms)
     write_levels = _public(write_bh, B=B, H=H_w)
-    routes = RouteFactors.from_levels(routing.topology, read_levels, write_levels)
+    routes = RouteFactors.from_levels(routing.topology, read_levels, write_levels, decode=decode)
     if gain_logits is not None:
         gains = softplus_side_gain(gain_logits, weights.gain_bias.to(gain_logits.dtype))
         write_column, *read_columns = layout.gain_offsets

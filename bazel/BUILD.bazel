@@ -49,6 +49,7 @@ exports_files([
     "flags.py",
     "floor.bzl",
     "kernel_declarations.py",
+    "kernel_targets.bzl",
     "gates.py",
     "verdicts.py",
     "headers.py",

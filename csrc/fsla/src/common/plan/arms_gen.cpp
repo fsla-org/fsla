@@ -344,9 +344,11 @@ int with_family(const std::string& family, Run run) {
   if (family == family::Decode::name) return run(family::Decode{});
   if (family == family::Intra::name) return run(family::Intra{});
   if (family == family::Readout::name) return run(family::Readout{});
-  if (family == family::Produce::name) return run(family::Produce{});
-  refuse("no matcher '" + family
-         + "': expected carry, carry_plan, decode, intra, produce or readout");
+  if (family == family::ProduceDecode::name) return run(family::ProduceDecode{});
+  if (family == family::ProducePrefill::name) return run(family::ProducePrefill{});
+  refuse(
+      "no matcher '" + family
+      + "': expected carry, carry_plan, decode, intra, produce_decode, produce_prefill or readout");
 }
 
 }  // namespace

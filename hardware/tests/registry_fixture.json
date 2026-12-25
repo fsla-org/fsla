@@ -231,7 +231,7 @@
    "carry_plan"
   ]
  },
- "kernels/produce/descriptors/hopper_produce_d1.json": {
+ "kernels/produce_decode/descriptors/hopper_produce_decode_d1.json": {
   "compose": [
    "device/hopper_sm90a",
    "call",
@@ -239,9 +239,18 @@
    "unstamped"
   ],
   "gpus": "H100",
-  "name": "hopper_produce_d1"
+  "name": "hopper_produce_decode_d1"
  },
- "kernels/produce/descriptors/hopper_produce_d2.json": {
+ "kernels/produce_prefill/descriptors/hopper_produce_prefill_d1.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth1"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_prefill_d1"
+ },
+ "kernels/produce_decode/descriptors/hopper_produce_decode_d2.json": {
   "compose": [
    "device/hopper_sm90a",
    "call",
@@ -249,9 +258,18 @@
    "unstamped"
   ],
   "gpus": "H100",
-  "name": "hopper_produce_d2"
+  "name": "hopper_produce_decode_d2"
  },
- "kernels/produce/descriptors/hopper_produce_d3.json": {
+ "kernels/produce_prefill/descriptors/hopper_produce_prefill_d2.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth2"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_prefill_d2"
+ },
+ "kernels/produce_decode/descriptors/hopper_produce_decode_d3.json": {
   "compose": [
    "device/hopper_sm90a",
    "call",
@@ -259,9 +277,18 @@
    "unstamped"
   ],
   "gpus": "H100",
-  "name": "hopper_produce_d3"
+  "name": "hopper_produce_decode_d3"
  },
- "kernels/produce/descriptors/hopper_produce_d4.json": {
+ "kernels/produce_prefill/descriptors/hopper_produce_prefill_d3.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth3"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_prefill_d3"
+ },
+ "kernels/produce_decode/descriptors/hopper_produce_decode_d4.json": {
   "compose": [
    "device/hopper_sm90a",
    "call",
@@ -269,7 +296,16 @@
    "unstamped"
   ],
   "gpus": "H100",
-  "name": "hopper_produce_d4"
+  "name": "hopper_produce_decode_d4"
+ },
+ "kernels/produce_prefill/descriptors/hopper_produce_prefill_d4.json": {
+  "compose": [
+   "device/hopper_sm90a",
+   "call",
+   "depth4"
+  ],
+  "gpus": "H100",
+  "name": "hopper_produce_prefill_d4"
  },
  "parts/device/hopper_sm90a.json": {
   "arch": "sm_90a",

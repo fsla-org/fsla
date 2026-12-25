@@ -11,6 +11,7 @@ import dataclasses
 from collections import Counter, defaultdict
 
 import torch
+from fsla_devtools.timing.memory import inventory
 
 from fsla._state import stored_width
 from fsla.execution.geometry import HeadBlock
@@ -22,78 +23,42 @@ from fsla.state_format import page_layout
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"
 ORACLES = {
-    "produce": "//csrc/fsla/src/produce:oracle.results",
-    "produce_decode": "//csrc/fsla/src/produce:oracle.results",
-    "carry_plan": "//csrc/fsla/src/carry_plan/tests:test_carry_plan_oracle",
-    "carry": "//csrc/fsla/src/carry:oracle.results",
-    "carry_op": "//csrc/fsla/src/carry:oracle.results",
-    "carry_fold": "//csrc/fsla/src/carry:fold_oracle.results",
-    "carry_fold_op": "//csrc/fsla/src/carry:fold_oracle.results",
-    "intra": "//csrc/fsla/src/intra:oracle.results",
-    "readout": "//csrc/fsla/src/readout:oracle.results",
-    "prefill": "//tests/oracle:forward.results",
-    "prefill_stateful": "//tests/oracle:forward.results",
-    "decode_step": "//csrc/fsla/src/decode:oracle.results",
-    "decode_public": "//csrc/fsla/src/decode:oracle.results",
-    "layer_op": _FORWARD,
-    "layer_op_stateful": _FORWARD,
-    "layer_op_continued": _FORWARD,
-    "decode_public_populated": _FORWARD,
-    "layer_prefill": _FORWARD,
-    "layer_prefill_stateful": _FORWARD,
+    "kernel_produce_prefill": "//csrc/fsla/src/produce_prefill:oracle.results",
+    "kernel_produce_decode": "//csrc/fsla/src/produce_decode:oracle.results",
+    "kernel_carry_plan": "//csrc/fsla/src/carry_plan/tests:test_carry_plan_oracle",
+    "kernel_carry": "//csrc/fsla/src/carry:oracle.results",
+    "prepared_carry": "//csrc/fsla/src/carry:oracle.results",
+    "kernel_carry_fold": "//csrc/fsla/src/carry:oracle_fold.results",
+    "prepared_carry_fold": "//csrc/fsla/src/carry:oracle_fold.results",
+    "kernel_intra": "//csrc/fsla/src/intra:oracle.results",
+    "kernel_readout": "//csrc/fsla/src/readout:oracle.results",
+    "op_prefill_synthetic_stateless": "//tests/oracle:forward.results",
+    "op_prefill_synthetic_retaining": "//tests/oracle:forward.results",
+    "kernel_decode": "//csrc/fsla/src/decode:oracle.results",
+    "op_decode_synthetic": "//csrc/fsla/src/decode:oracle.results",
+    "op_prefill_stateless": _FORWARD,
+    "op_prefill_retaining": _FORWARD,
+    "op_prefill_continued": _FORWARD,
+    "op_decode_empty": _FORWARD,
+    "op_decode_populated": _FORWARD,
+    "projected_prefill_stateless": _FORWARD,
+    "projected_prefill_retaining": _FORWARD,
+    "projected_prefill_continued": _FORWARD,
+    "projected_decode_empty": _FORWARD,
+    "projected_decode_populated": _FORWARD,
+    "layer_prefill_stateless": _FORWARD,
+    "layer_prefill_retaining": _FORWARD,
     "layer_prefill_continued": _FORWARD,
-    "layer_decode": _FORWARD,
+    "layer_decode_empty": _FORWARD,
     "layer_decode_populated": _FORWARD,
-    "forward_prefill": _FORWARD,
-    "forward_prefill_stateful": _FORWARD,
-    "forward_prefill_continued": _FORWARD,
-    "forward_decode_empty": _FORWARD,
-    "forward_decode_populated": _FORWARD,
 }
 
 
 def oracle_requirement(subject, cell) -> dict:
     """A missing mapping stays visible. Even a mapped entry needs a passing, separately stored validation record."""
     target = ORACLES.get(subject.name)
-    return {"target": target, "subject": subject.name, "cell": cell.name, "scope": scope(subject),
+    return {"target": target, "subject": subject.name, "cell": cell.name, "scope": subject.level,
             "status": "unverified" if target else "unmapped"}
-
-
-def scope(subject) -> str:
-    if subject.name in ("decode_step", "carry_op", "carry_fold_op"):
-        return "prepared"
-    if subject.level == "layer":
-        return "full" if subject.name.startswith("forward_") else "projected"
-    return subject.level
-
-
-def _tensors(value):
-    if isinstance(value, torch.Tensor):
-        yield value
-    elif isinstance(value, (tuple, list)):
-        for v in value:
-            yield from _tensors(v)
-    elif value is not None:
-        if hasattr(value, "tensors"):
-            yield from value.tensors()
-        else:
-            for field in dataclasses.fields(value):
-                yield from _tensors(getattr(value, field.name))
-
-
-def storage(**categories) -> dict:
-    """Physical bytes. Attribute shared backing to the first category that holds it, including compact-looking views."""
-    seen = set()
-    sizes = {}
-    for key, values in categories.items():
-        sizes[key] = 0
-        for value in _tensors(values):
-            backing = value.untyped_storage()
-            identity = (backing.device, backing.data_ptr())
-            if identity not in seen:
-                seen.add(identity)
-                sizes[key] += backing.nbytes()
-    return sizes
 
 
 def _stats(counts: Counter) -> dict:
@@ -135,7 +100,7 @@ class Support:
 
 def _layer_support(layer, x, shape, decode: bool) -> Support:
     """Regenerate one block and segment at a time from the timed input and weights outside capture."""
-    from fsla.ops.produce import produce_decode
+    from fsla.ops.produce import produce_decode, produce_prefill
 
     support = Support()
     weights = layer._weights(x)
@@ -146,7 +111,8 @@ def _layer_support(layer, x, shape, decode: bool) -> Support:
         for block in shape.blocks(x.shape[0], layer.num_heads):
             selected = block_weights(weights, block, layer.op_d_v)
             for start, end in shape.bounds(x.shape[1]):
-                routes = layer._produce(x[slice(*block.batch), start:end], selected, whole_tiles=True)[0]
+                part = x[slice(*block.batch), start:end]
+                routes = produce_prefill(part, layer.routing, selected, whole_tiles=True)[0]
                 support.add(routes, end - start, block.heads[0])
                 del routes
     return support
@@ -168,13 +134,13 @@ def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> d
 
 def _sequence(name: str, boundary: str, decode: bool) -> list[str]:
     if boundary == "kernel":
-        return [name]
-    if name in ("carry_op", "carry_fold_op"):
-        return ["scale_products", "carry_plan", name.removesuffix("_op")]
+        return [name.removeprefix("kernel_")]
+    if boundary == "prepared":
+        return ["scale_products", "carry_plan", name.removeprefix("prepared_")]
     steps = ["decode"] if decode else ["scale_products", "carry_plan", "carry", "intra", "readout"]
-    if boundary in ("projected", "full"):
-        steps.insert(0, "produce_decode" if decode else "produce")
-    if boundary == "full":
+    if boundary in ("projected", "layer"):
+        steps.insert(0, "produce_decode" if decode else "produce_prefill")
+    if boundary == "layer":
         steps.append("output_projection")
     return steps
 
@@ -201,25 +167,25 @@ def prepare(subject, fx: dict) -> tuple:
 @torch.no_grad()
 def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     """Validate the measured boundary once and restore its entry bytes before the stopwatch takes ownership."""
-    spec, name, boundary = fx["cell"], subject.name, scope(subject)
+    spec, name, boundary = fx["cell"], subject.name, subject.level
     layer = fx["layer"] if spec.kind == "layer" else None
-    decode = subject.decodes or spec.kind == "decode" or name == "produce_decode"
+    decode = subject.decodes or spec.kind == "decode" or name == "kernel_produce_decode"
     context = spec.tokens if name.endswith("_populated") else spec.context
     tokens = 1 if decode else spec.tokens
     retained = launch.state_bytes is not None
     source = "none"
     if retained:
         source = "production" if context else ("synthetic" if spec.state == "carried" else "empty")
-    projected = boundary in ("projected", "full")
-    full = boundary == "full"
+    projected = boundary in ("projected", "layer")
+    full = boundary == "layer"
     backend = "decode" if decode else "prefill"
     width = op_value_width(spec.dv) if layer is not None else spec.dv
     observed = []
-    if boundary in ("projected", "full", "op"):
+    if boundary in ("projected", "layer", "op"):
         try:
             with _observe_execution() as observed:
                 output = launch.call()
-            if name == "prefill":
+            if name == "op_prefill_synthetic_stateless":
                 output = output[0]
             expected = (spec.B, tokens, spec.hidden_size) if full else (spec.B, tokens, spec.H, width)
             if tuple(output.shape) != expected:
@@ -235,7 +201,7 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     prefix = _plan(*prefixes[0]) if prefixes else None
     if observed:
         call, strategy, shape = observed[0]
-        if call.output != boundary or call.stateful != retained or call.length != tokens:
+        if call.output != ("full" if full else boundary) or call.stateful != retained or call.length != tokens:
             raise ValueError(f"{name} prefill context disagrees with requested boundary")
         launch = dataclasses.replace(launch, call=_consistent(launch.call, observed[0]))
         plan = _plan(call, strategy, shape)
@@ -245,19 +211,21 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     support = None
     if projected:
         support = _layer_support(layer, launch.inputs[0], shape, decode)
-    elif boundary == "op" or name == "decode_step":
+    elif boundary == "op" or name == "kernel_decode":
         support = Support()
         support.add(launch.inputs[0], tokens, 0)
-    elif name in ("produce", "produce_decode"):
+    elif name in ("kernel_produce_prefill", "kernel_produce_decode"):
         result = launch.call()
         support = Support()
         support.add(result.routes if decode else result[0], tokens, 0)
         del result
 
-    holds_layer = projected or name in ("produce", "produce_decode")
-    memory = storage(state=launch.plane, snapshot=launch.snapshot, scratch=launch.scratch,
-                     inputs=launch.inputs, parameters=tuple(layer.parameters()) if holds_layer else ())
-    memory["outside_allocator"] = launch.outside_allocator() if launch.outside_allocator else 0
+    holds_layer = projected or name in ("kernel_produce_prefill", "kernel_produce_decode")
+    # Store byte counts alone. Holding the setup tensors would change what the worker measures.
+    layout = inventory(state=launch.plane, inputs=launch.inputs,
+                       parameters=tuple(layer.parameters()) if holds_layer else (),
+                       outputs=launch.outputs, workspace=launch.scratch, benchmark_only=launch.snapshot)
+    memory = layout["physical_bytes"]
     padded = Topology.opaque(spec.routing.topology, spec.group).padded_widths
     #: Useful state bytes at logical widths, with one s24 mantissa per value, a float mass and the
     #: exponent bytes actually used by each leaf. All extra channels, leaves and unused tail bytes are padding.
@@ -273,11 +241,11 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         "slots": spec.routing.N, "terms": spec.group, "gain": spec.gain, "seed": spec.seed, "causal": True,
         "routing": dataclasses.asdict(spec.routing), "cell_fields": dataclasses.asdict(spec),
         "op_d_v": width, "stored_d_v": stored_width(width), "padded_widths": list(padded),
-        "backend": backend if boundary in ("op", "full", "projected") else name,
+        "backend": backend if boundary in ("op", "layer", "projected") else name,
         "output_projection": full, "input_projection": holds_layer, "prefix_source": source,
-        "retained": retained, "state_bytes": memory["state"], "fixture_bytes": memory,
+        "retained": retained, "state_bytes": memory["state"], "inventory": layout,
         "logical_state_bytes": logical, "state_padding_bytes": memory["state"] - logical,
-        "peak_basis": "eager allocator including fixtures", "prefix_plan": prefix, **plan,
+        "prefix_plan": prefix, **plan,
         "support": None if support is None else support.report(spec.routing.D),
         "stages": _sequence(name, boundary, decode), "oracle": oracle_requirement(subject, spec),
     }

@@ -540,7 +540,7 @@ repo_checks(
         ":static_manifest",
         ":support_update",
         "//measure:memory.program",
-        "//measure:session_entmax.program",
+        "//measure:session.kernel-produce-prefill-h512-t2048.program",
         "//measure:side_oracle",
         "//tests:host_abi",
         "//tools:format",

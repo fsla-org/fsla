@@ -235,6 +235,17 @@ __device__ __forceinline__ void store_global_u128_if(void* p, uint4 v, bool live
       : "memory");
 }
 
+//: Two consecutive 16-byte lines at a 32-byte aligned address.
+__device__ __forceinline__ void store_global_u256_if(void* p, uint4 lo, uint4 hi, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %9, 0;\n"
+      "@p st.global.v8.b32 [%0], {%1, %2, %3, %4, %5, %6, %7, %8};\n}\n" ::"l"(
+          __cvta_generic_to_global(p)),
+      "r"(lo.x), "r"(lo.y), "r"(lo.z), "r"(lo.w), "r"(hi.x), "r"(hi.y), "r"(hi.z), "r"(hi.w),
+      "r"(static_cast<int>(live))
+      : "memory");
+}
+
 //: ONE 8-BYTE WORD PAIR from shared memory. -- see docs/guides/atoms.md
 __device__ __forceinline__ uint2 load_shared_u64(SmemAddr a) {
   uint2 v;

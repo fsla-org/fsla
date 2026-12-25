@@ -15,7 +15,7 @@ stored with its provenance at the label of the target that produced it. This doc
 | statistics | fsla-devtools' `fsla_devtools.results.verdict` | whether a difference is real |
 | record | `fsla_devtools.results` (the measurements store) over the data repository, fsla-results | where a number lives afterwards, and which stored samples are a baseline |
 
-fsla times itself with `bazel build --gpu_work //measure:session_entmax` and records its instruments with their store targets
+fsla times itself with `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048` and records its instruments with their store targets
 (`bazel build --gpu_work //measure:store_oracle_tier`, `bazel build //measure:store_static_manifest`); fsla-bench consumes this
 package's entries of two commits as BUNDLES -- each commit built in its own workspace by its own pins -- and times them
 beside its attention reference in sessions of the same rules. Every session runs one program
@@ -39,7 +39,7 @@ on. `fsla` and the extension must load from inside the bundle (its `binds`), whi
 
 ## <a id="sessions"></a>The method
 
-A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session_entmax`
+A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`
 builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
 to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
 outlives the run. Its entries --
@@ -61,7 +61,7 @@ never walk one order. An entry that cannot set up (a kernel this binary lacks), 
 session and the rest are timed; two stopwatches in one session fail it, and so does a session in which nothing set up,
 naming the first refusal.
 
-The session is stored as ONE sample at its own label (`@fsla//measure:session_entmax`): its semantics are what ran --
+The session is stored as ONE sample at its own label (`@fsla//measure:session.kernel-produce-prefill-h512-t2048`): its semantics are what ran --
 each entry's executor, parameters, cells, bundle digest and environment, the rounds, reps and warm-up, the claim, the
 clock it ran at, and the machine's devices -- and its provenance each bundle's stamp and the host it ran on; a session
 that fails stores nothing.
@@ -104,7 +104,10 @@ session follows; sizing a cell to fit is the same arithmetic there.
   near-full card pages and corrupts every time in the session without a message. Estimate each cell's peak footprint on
   paper before launch; the test tiers cap their process's share of the card (`tests/conftest.py`), a session's workers set
   no cap. Each entry's peak memory is a memory pass's sample (`bazel build --gpu_work //measure:memory`, fsla-bench's
-  `memory_<group>`), read beside its times; to fill a grid, raise the CTA count without raising memory (more heads or
+  `memory.<group>`), read beside its times. Each cell and member gets its own process. The entry's
+  `inventory` counts backing bytes once across state, inputs, parameters, outputs, workspace and reset snapshots.
+  The execution estimate and the allocator's observed peak have different scopes. Inspect the eager samples
+  after reset, capture residency, replay samples and teardown separately. To fill a grid, raise the CTA count without raising memory (more heads or
   batch at a shorter `L`).
 * **A foreign consumer of the card inflates every number.** Another context time-slices the card and stretches wall time
   and `clock64` cycles alike (the counter runs while ours is preempted); the clock lock proves the SM clock, not that
@@ -113,35 +116,34 @@ session follows; sizing a cell to fit is the same arithmetic there.
   ~0%, stop measuring and tell the owner. The 0x4 clock-event flag under sustained dense load (the card's boost power
   limit) is not this: rule out the repository's own processes first.
 
-## The three levels, and what a comparison may cross
+## Timing boundaries and comparisons
 
-Blake, 2026-09-15: the LAYER holds the projections and produces the routing (FSLA's analogue of QKV); the OP takes those
-bare operands and a state and produces the next state and the readout -- the facts, the storage format, the packing and the
-kernels; a KERNEL runs its own launches and nothing around them. Every subject states the level it prices
-(`Subject.level`) and every member records it, so a reading pairs entries of ONE level and
-`bazel run //:checks.results -- verdict` refuses a pair of two.
+Use `kernel` for one isolated launch. Internal carry sequences that combine several launches have
+their own `prepared` diagnostic boundary. The three forward scopes below share the same layer workload.
+The verdict checks `Subject.level` before pairing two members.
 
-The `scope` in each new result distinguishes the precise boundary within its historical level. Compare the same
+The subject prefix gives both `scope` and `level`. Export the scope alongside the arm
+so a cross-build session can check its boundary before admitting an entry. Compare the same
 scope, causal workload and retention. The op receives ready operands. A projected call starts from hidden inputs
-and stops before the output map. A full call includes head assembly and one output projection per token.
+and stops before the output map. A layer call includes head assembly and one output projection per token.
 Token-first execution projects each completed range. Head-first execution projects the assembled prompt.
 Time every head block, token range, intermediate transfer and output assembly in the same call.
 
-| Workload | Public op | Projected | Full |
+| Workload | Public op | Projected | Layer |
 | --- | --- | --- | --- |
-| Stateless | `layer_op` | `layer_prefill` | `forward_prefill` |
-| Retain from zero | `layer_op_stateful` | `layer_prefill_stateful` | `forward_prefill_stateful` |
-| Continue | `layer_op_continued` | `layer_prefill_continued` | `forward_prefill_continued` |
-| Decode after prefill | `decode_public_populated` | `layer_decode_populated` | `forward_decode_populated` |
-| Decode from zero | Separate synthetic control | `layer_decode` | `forward_decode_empty` |
+| Stateless | `op_prefill_stateless` | `projected_prefill_stateless` | `layer_prefill_stateless` |
+| Retain from zero | `op_prefill_retaining` | `projected_prefill_retaining` | `layer_prefill_retaining` |
+| Continue | `op_prefill_continued` | `projected_prefill_continued` | `layer_prefill_continued` |
+| Decode after prefill | `op_decode_populated` | `projected_decode_populated` | `layer_decode_populated` |
+| Decode from zero | `op_decode_empty` | `projected_decode_empty` | `layer_decode_empty` |
 
 For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
 same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
 A one-token call with live state uses decode. Missing carry read prevents a populated result, including decode.
 The isolated fold remains a kernel control.
 
-A synthetic decode cell supplies the ready operands for `decode_public` and the prepared launch for `decode_step`.
-On carry cells `prefill` and `prefill_stateful` take a drawn bundle. These controls have no production prefix.
+A synthetic decode cell supplies the ready operands for `op_decode_synthetic` and the prepared launch for `kernel_decode`.
+On carry cells `op_prefill_synthetic_stateless` and `op_prefill_synthetic_retaining` take a drawn bundle. These controls have no production prefix.
 Kernel and prepared subjects report their stages. The provider records the original cell, timed and prefix plans,
 support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
 Each read term has its own product.
@@ -243,7 +245,7 @@ the checkout the run names, and each group's session
 holds both bundles' entries of its arms (below, [bundles](#bundles)):
 
 ```bash
-bazel build --gpu_work //measure:session_<group>_<arms> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
+bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
 ```
 
 Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
@@ -337,7 +339,7 @@ its front door (`bazel --bundle NAME [PATH]` in the bench, which a run naming th
 checked out under the machine's bundle cache and built by its own pins, the machine's fsla-devtools override dropped;
 a checkout in place, with it, its lockfile held as it is -- and what `//measure:all` holds of `_timing_entry` targets
 (entries, diff sides) is kept by content in the bundle cache with this tree's environment lock
-(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:produce_<cell>`
+(`requirements.lock`) and its fsla_devtools, and read into a repository of the bench: `@baseline//:kernel_produce_prefill_<cell>`
 is this tree's entry of that commit, its bundle the commit's own, on an environment the bench composes from that lock. A record names each member by that label and by its bundle's digest and stamp. A
 commit older than the `timing_entry` rule is no bundle, and a commit predating an arm contributes none of it to a
 session; the candidate must have every arm the bench's groups name, or the bench's analysis fails.
@@ -431,8 +433,8 @@ and a timing only compares within the session that interleaved it.
 | label | writer | the semantics | a sample's output |
 |---|---|---|---|
 | `@fsla//measure:store_static_manifest` | `bazel build //measure:store_static_manifest` (the store step) | the source, the manifest's name (its architecture) and the content digests of the library and warpline's checker | the manifest |
-| `@fsla//measure:session_entmax`, `@fsla_bench//measure:session_<group>_<arms>` (a session's own) | the session program (`bazel build --gpu_work //measure:session_entmax`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
-| `@fsla//measure:memory`, `@fsla_bench//measure:memory_<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | each entry's peak memory on each cell |
+| `@fsla//measure:session.kernel-produce-prefill-h512-t2048`, `@fsla_bench//measure:session.<group>` (a session's own) | the session program (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
+| `@fsla//measure:memory`, `@fsla_bench//measure:memory.<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | isolated setup, eager, graph capture and replay peaks by entry and cell |
 | `@fsla//measure:store_oracle_tier` | `bazel build --gpu_work //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
 | `@fsla_bench//measure:store_diff_<surface>` | fsla-bench's `store_diff_<surface>` over a `diff_verdict` | the content digests of both sides' bundles, the rule and its environment | the verdict per cell and quantity, never a tensor |
 
@@ -459,7 +461,7 @@ rule before citing a result. The record identifies the source commit and the ins
 | Target | Evidence |
 | --- | --- |
 | `//csrc/fsla/src/<kernel>:oracle.store` | Per-cell results of the producer, carry, intra, readout or decode oracle |
-| `//csrc/fsla/src/carry:fold_oracle.store` | Isolated carry fold comparisons |
+| `//csrc/fsla/src/carry:oracle_fold.store` | Isolated carry fold comparisons |
 | `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
 | `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
 | `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |

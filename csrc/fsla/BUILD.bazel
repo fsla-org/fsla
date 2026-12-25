@@ -11,7 +11,8 @@ load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode/blackwell:arms.bzl", "DECODE_KERNEL", "DECODE_KEY")
 load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
-load("//csrc/fsla/src/produce/blackwell:arms.bzl", "PRODUCE_KERNEL", "PRODUCE_KEY")
+load("//csrc/fsla/src/produce_decode/blackwell:arms.bzl", "PRODUCE_DECODE_KERNEL", "PRODUCE_DECODE_KEY")
+load("//csrc/fsla/src/produce_prefill/blackwell:arms.bzl", "PRODUCE_PREFILL_KERNEL", "PRODUCE_PREFILL_KEY")
 load("//csrc/fsla/src/readout/blackwell:arms.bzl", "READOUT_KERNEL", "READOUT_KEY")
 load(":src.bzl", "HEADER_DIRS", "SRC_DIRS", "UNIT_DEPS")
 load(":units.bzl", "HAND_UNITS")
@@ -167,16 +168,32 @@ kernel_arms(
 )
 
 kernel_arms(
-    name = "produce",
-    arms_file = ":produce_arm_plan",
+    name = "produce_decode",
+    arms_file = ":produce_decode_arm_plan",
     built_archs = BUILT_ARCHS,
     impls = ["blackwell"],
-    includer = "produce/produce.cu and the producer's arm units",
-    kernel = PRODUCE_KERNEL,
-    key = PRODUCE_KEY,
+    includer = "produce_decode/produce_decode.cu and the decode producer's arm units",
+    kernel = PRODUCE_DECODE_KERNEL,
+    key = PRODUCE_DECODE_KEY,
     unit = json.encode({
-        "arm_header": "produce/blackwell/produce_arm.cuh",
-        "define": "FSLA_PRODUCE_ARM_DEFINE",
+        "arm_header": "produce_decode/blackwell/produce_decode_arm.cuh",
+        "define": "FSLA_PRODUCE_DECODE_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
+)
+
+kernel_arms(
+    name = "produce_prefill",
+    arms_file = ":produce_prefill_arm_plan",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "produce_prefill/produce_prefill.cu and the prefill producer's arm units",
+    kernel = PRODUCE_PREFILL_KERNEL,
+    key = PRODUCE_PREFILL_KEY,
+    unit = json.encode({
+        "arm_header": "produce_prefill/blackwell/produce_prefill_arm.cuh",
+        "define": "FSLA_PRODUCE_PREFILL_ARM_DEFINE",
         "copts": NVCC_FLAGS,
         "deps": UNIT_DEPS,
     }),

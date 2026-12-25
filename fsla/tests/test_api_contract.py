@@ -26,6 +26,7 @@ import pytest
 import torch
 
 import fsla
+from fsla.ops.produce import produce_prefill
 from fsla.routing import quant
 from fsla.routing.factors import RouteFactors
 from fsla.routing.quant import ScaledBlock
@@ -47,7 +48,8 @@ def _x(layer, *, B=2, T=6, dtype=torch.float64):
 
 def _factors(layer, **kwargs) -> RouteFactors:
     """The routes of a stretch of tokens, from the layer's producer."""
-    return layer._produce(_x(layer, **kwargs))[0]
+    x = _x(layer, **kwargs)
+    return produce_prefill(x, layer.routing, layer._weights(x))[0]
 
 
 def _validate(routes, v) -> None:
@@ -104,7 +106,7 @@ def test_a_well_formed_hand_built_bundle_is_legal():
     ("levels", "one block per routing level"),
     ("prefix", "a side's routing levels share one"),
     ("form", "in the u8 rows form"),
-    ("dtype", "tile-major torch.uint8"),
+    ("dtype", "plane-major torch.uint8"),
     ("scale_shape", "is the rows' maxima"),
 ])
 def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, message):
@@ -166,7 +168,8 @@ def test_a_grouped_layer_produces_its_read_terms_each_by_its_own_tuple():
     producer's bundle is the grouped one the prefill admits."""
     layer = _routes(read=((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.softmax()))).double()
     assert layer.read_terms == 2 and layer.o_proj.in_features == 2 * 32
-    routes, values, masks, density = layer._produce(_x(layer))
+    x = _x(layer)
+    routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     assert (routes.term_planes, routes.write_heads, routes.read_terms) == (4, 2, 2)
     read, write = routes.dequantized()
     #: term plane w * 2 + 1 shares its first solve with write head w. Their gains can differ.
@@ -217,13 +220,13 @@ def test_tiny_positive_rows_keep_their_maximum_digit_beside_zero_rows():
     expected = torch.tensor([[0, 0, 0]] + [[255, 128, 0]] * (len(maxima) - 1), dtype=torch.uint8)
     for block in (bundle.read[0], bundle.write[0]):
         assert torch.equal(block.scale[0, 0], maxima)
-        assert torch.equal(block.data[0, 0, 0, 0, :len(maxima), :3], expected)
+        assert torch.equal(block.data[0, 0, :len(maxima), :3], expected)
 
 
 def test_the_form_checks_low_precision_signs_even_without_a_native_comparison():
     row = torch.tensor([0., 0.5, 1.], dtype=torch.float8_e4m3fn).view(1, 1, 1, 3)
     data, _ = quant.ROWS.quantize(row)
-    assert data[0, 0, 0, 0, 0, :3].tolist() == [0, 128, 255]
+    assert data[0, 0, 0, :3].tolist() == [0, 128, 255]
     with pytest.raises(ValueError, match="form holds nonnegative, finite entries"):
         quant.ROWS.quantize((-row.float()).to(row.dtype))
 
@@ -234,7 +237,7 @@ def test_a_zero_digit_is_a_zero_at_every_level():
     from fsla.routing import quant
 
     scale = torch.tensor([2.0, 0.0]).view(1, 1, 2)
-    data = quant.tile_major(torch.tensor([[255, 0, 3], [0, 0, 0]], dtype=torch.uint8).view(1, 2, 1, 3))
+    data = quant.plane_major(torch.tensor([[255, 0, 3], [0, 0, 0]], dtype=torch.uint8).view(1, 2, 1, 3))
     rows = quant.ROWS.dequantize(data, scale, 3)[0, :, 0]
     assert rows[0, 1] == 0.0 and rows[0, 0] == 2.0 and torch.equal(rows[1], torch.zeros(3))
 
@@ -253,6 +256,16 @@ def test_rows_are_u8_at_every_depth():
         assert ((got.double() - level).abs() <= top / 510 * (1 + 2 ** -20)).all()
     with pytest.raises(ValueError, match="torch.uint8"):
         ScaledBlock(data=bundle.read[1].data.to(torch.float16), scale=bundle.read[1].scale, form=quant.ROWS, width=4)
+
+
+def test_one_token_prefill_requires_the_full_routing_layout():
+    layer = _routes(widths=(13, 35))
+    tiled = _factors(layer, T=1)
+    compact = RouteFactors.from_levels(tiled.topology, *tiled.dequantized(), decode=True)
+    values = torch.ones(2, 1, 2, 8, dtype=torch.bfloat16)
+    _admitted(tiled, values)
+    with pytest.raises(ValueError, match="prefill requires full routing tiles"):
+        _validate(compact, values)
 
 
 def test_the_op_refuses_anything_that_is_not_a_bundle():
@@ -343,7 +356,7 @@ def test_one_producer_covers_many_levels_in_the_order_they_were_declared():
     were declared in: the bundle's logical topology is the declaration, its blocks written in the aligned one
     (docs/specs/state/format.md#two-topologies)."""
     producer = _routes(widths=(4, 6))
-    assert producer.topology.widths == (4, 6)
+    assert producer.routing.topology.widths == (4, 6)
     factors = _factors(producer)
     assert factors.topology.widths == (4, 6) and factors.aligned_topology.widths == (16, 16)
     assert [block.width for block in factors.read] == [16, 16]
@@ -558,23 +571,28 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
         f"must not: {out.stdout!r}")
 
 
+def test_the_old_block_major_representation_is_rejected_even_at_identical_byte_count():
+    scale = torch.ones(2, 3, 17)
+    old = torch.zeros(2, 3, 1, 4, 64, 16, dtype=torch.uint8)
+    with pytest.raises(ValueError, match="plane-major"):
+        ScaledBlock(data=old, scale=scale, form=quant.ROWS, width=64)
+
+
 @pytest.mark.parametrize("tokens", [1, 63, 64, 65, 128, 200])
-def test_the_token_major_rows_are_the_whole_tiles_conversion_trimmed_and_read_only_the_calls_lines(tokens):
-    """`token_major` returns what converting every whole tile and then trimming to the call's tokens returns, the
-    definition the references read, for a call of one token, of part of a tile, of whole tiles and of both. It reads
-    no line past the call's tokens: the same rows come back whatever those lines hold, as a decode call's tile holds
-    its one token's line and nothing else that is written."""
-    B, H, width, blocks = 2, 3, 20, 2
-    tiles = -(-tokens // quant.TILE_TOKENS)
-    generator = torch.Generator().manual_seed(tokens)
-    data = torch.randint(0, 256, (B, H, tiles, blocks, quant.TILE_TOKENS, quant.BLOCK_DIGITS), generator=generator,
-                         dtype=torch.uint8)
-    whole = data.permute(0, 2, 4, 1, 3, 5).reshape(B, tiles * quant.TILE_TOKENS, H, blocks * quant.BLOCK_DIGITS)
+@pytest.mark.parametrize("width", [3, 16, 17, 35, 79, 193, 256])
+def test_contiguous_routing_rows_have_only_token_and_digit_padding(tokens, width):
+    B, P = 2, 3
+    aligned = next(w for w in (16, 32, 64, 128, 256) if w >= width)
+    shape = (B, P, -(-tokens // 64) * 64, aligned)
+    source = torch.randint(0, 256, (B, tokens, P, width), generator=torch.Generator().manual_seed(tokens),
+                           dtype=torch.uint8)
+    data = quant.plane_major(source)
+    assert data.shape == shape and data.is_contiguous()
+    assert torch.equal(data[:, :, :tokens, :width], source.transpose(1, 2))
+    assert not data[:, :, tokens:].any() and not data[..., width:].any()
     rows = quant.token_major(data, tokens, width)
-    assert torch.equal(rows, whole[:, :tokens, :, :width])
+    assert rows.is_contiguous() and torch.equal(rows, source)
     past = data.clone()
-    lines = past.permute(0, 2, 4, 1, 3, 5)
-    for tile in range(tiles):
-        first = max(tokens - tile * quant.TILE_TOKENS, 0)
-        lines[:, tile, first:] = 0xAB
+    past[:, :, tokens:] = 0xAB
+    past[..., width:] = 0xCD
     assert torch.equal(quant.token_major(past, tokens, width), rows)

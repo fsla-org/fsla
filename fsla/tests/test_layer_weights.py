@@ -110,6 +110,7 @@ def test_reset_parameters_draws_only_the_logical_width_and_restores_zero_padding
         projection.weight.fill_(1)
         projection.reset_parameters()
     logical = layer.state_dict()
-    assert logical["v_proj.weight"].shape == (layer.value_dim, layer.hidden_size)
-    assert logical["o_proj.weight"].shape == (layer.hidden_size, layer.value_dim)
+    width = layer.num_heads * layer.d_v
+    assert logical["v_proj.weight"].shape == (width, layer.hidden_size)
+    assert logical["o_proj.weight"].shape == (layer.hidden_size, width)
     _check(layer, logical)

@@ -69,7 +69,8 @@ _LAUNCHLESS = {
     "fsla_decode_arms": "returns the compiled decode arm keys on the host, no device work",
     "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",
     "fsla_intra_arms": "returns the compiled intra arm keys on the host, no device work",
-    "fsla_produce_arms": "returns the compiled producer arm keys on the host, no device work",
+    "fsla_produce_decode_arms": "returns the compiled decode producer arm keys on the host, no device work",
+    "fsla_produce_prefill_arms": "returns the compiled prefill producer arm keys on the host, no device work",
     "fsla_prefill_window": "the prefill matcher on the admitted card (common/plan/prefill_arms.h), no device work",
     "carry_plan_bytes": "a host derivation over the call's shape and the device's window (the planning launch's workspace "
     "layout, common/plan/carry_plan.h); launches nothing",

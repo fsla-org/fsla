@@ -1,0 +1,130 @@
+"""THE FUSED PRODUCER'S TESTS beside it (docs/rules/testing/tiers.md): its oracle pair (`oracle_pair.py`), which its
+`kernel_oracle` names, and what the pair imports and reads on a device, and its unit tests (tests/tier.bzl): a
+file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+
+exports_files(
+    glob(["*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE FUSED PRODUCER'S PAIR and what it imports and reads on a device, which its `kernel_oracle` hands its arms
+#: (bazel/oracle.bzl)
+filegroup(
+    name = "oracle_pair",
+    srcs = [
+        "oracle_pair.py",
+        "//tests/oracle:producer.py",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/ops:produce",
+        "//fsla:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:types",
+        "//fsla/routing:decay",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//measure:__init__.py",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+        "//tests:conftest.py",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
+cpu_test(
+    name = "test_produce_decode_arms_gen",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:arms_gen",
+        "//csrc/fsla:produce_decode_arm_plan",
+        "//hardware:contract.bzl",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_produce_decode_oracle",
+    data = [
+        "//csrc/fsla/src/produce_decode/tests:oracle_pair.py",
+        "//tests/oracle:producer.py",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/oracle:naive",
+        "//fsla/ops:produce",
+        "//fsla:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:types",
+        "//fsla/routing:decay",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:quant",
+        "//fsla/routing:side_gain",
+        "//fsla:init",
+        "//fsla:layer",
+        "//measure:__init__.py",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:reference.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_produce_decode_contract_device",
+    file = "test_produce_decode_contract",
+    data = [
+        "//:library",
+        "//tests/oracle:producer_inputs.py",
+        "//fsla/ops:validation",
+        "//fsla/ops:_ext",
+        "//fsla/ops:carry",
+        "//fsla/ops:constants",
+        "//fsla/ops:init",
+        "//fsla/oracle:naive",
+        "//fsla/ops:produce",
+        "//fsla:state_format",
+        "//fsla/ops:window",
+        "//fsla/routing:types",
+        "//fsla/routing:decay",
+        "//fsla/routing:factors",
+        "//fsla/routing:masks",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla/routing:side_gain",
+        "//fsla:_state",
+        "//fsla:init",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+#: this package's part of the tree the checks read
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

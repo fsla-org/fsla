@@ -1,5 +1,5 @@
-"""The decode subjects' set-up (measure/subjects.py's `decode_step` on a decode cell and `layer_decode` on a layer cell, the
-timing entries fsla-bench's decode sessions time) calls the library's decode path as the library defines it: they prepare a
+"""The decode subjects' set-up (measure/subjects.py's `kernel_decode` on a decode cell and `projected_decode_empty` on a
+layer cell) calls the library's decode path as the library defines it: they prepare a
 sequence by the step's own `prepare` (`fsla.ops.decode`), whose calls into `descriptor_of` and `scratch` are bound
 here against the real functions' signatures, as are their calls into `decode_ops.step` and into the layer (`new_state`,
 `_decode`), on the CPU, so a set-up that would fail on the card the moment a session sets it up fails here first. Their
@@ -97,7 +97,7 @@ def fixture(monkeypatch):
 
 def test_the_layers_set_up_calls_the_decode_path_as_the_library_defines_it_and_the_reset_zeroes_only_the_plane(fixture):
     fx, calls, states = fixture
-    launch = subjects.layer_decode(fx)
+    launch = subjects.SUBJECTS["projected_decode_empty"].build(fx)
     (state,) = states
     #: the scratch is made once, by the step's own preparation, and held for every call
     (made,) = calls["scratch"]
@@ -128,7 +128,7 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
         return "y"
 
     monkeypatch.setattr(decode_ops, "step", bound(decode_ops.step, step))
-    launch = subjects.decode_step({"cell": cell, "device": "cpu"})
+    launch = subjects.SUBJECTS["kernel_decode"].build({"cell": cell, "device": "cpu"})
     (made,) = calls["scratch"]
     held = made[0]
     seeded = held._plane.clone()
@@ -176,7 +176,7 @@ def test_the_populated_layer_decode_prefills_once_and_its_reset_restores_the_pla
             return self.plane
 
     fx["layer"].new_state = lambda batch, device: states.append(Held()) or states[-1]
-    launch = subjects.layer_decode_populated(fx)
+    launch = subjects.SUBJECTS["projected_decode_populated"].build(fx)
     (state,) = states
     (prefix, prefilled) = calls["prefill"][0]
     assert prefilled is state and prefix.shape[1] == TOKENS
@@ -203,7 +203,7 @@ def test_the_continued_prefill_prefills_the_context_once_and_its_reset_restores_
     fx["layer"].new_state = lambda batch, device: states.append(Held()) or states[-1]
     fx["cell"] = SimpleNamespace(B=B, tokens=2, context=context)
     fx["x"] = torch.zeros(B, context + 2, 8)
-    launch = subjects.layer_prefill_continued(fx)
+    launch = subjects.SUBJECTS["projected_prefill_continued"].build(fx)
     (state,) = states
     assert calls["prefill"][0][1] is state and calls["prefill"][0][0].shape[1] == context
     assert launch.state_bytes == plane.numel() * plane.element_size()
@@ -230,7 +230,7 @@ def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zero
         new_state=lambda batch, device: state,
         _prefill=lambda x, given, *, output: prefills.append((x, given)) or (x, given))
     fx = {"cell": SimpleNamespace(B=B, tokens=2), "layer": layer, "x": torch.zeros(B, 3, 8)}
-    launch = subjects.layer_prefill_stateful(fx)
+    launch = subjects.SUBJECTS["projected_prefill_retaining"].build(fx)
     assert launch.state_bytes == plane.numel() * plane.element_size()
     for _ in range(3):
         launch.call()
@@ -239,7 +239,7 @@ def test_the_stateful_layer_prefill_runs_from_one_fresh_state_and_its_reset_zero
         assert not held.any()
     assert [(x.shape[1], given) for x, given in prefills] == [(2, state)] * 3
     stateless = SimpleNamespace(new_state=layer.new_state, _prefill=layer._prefill)
-    subjects.layer_prefill({**fx, "layer": stateless}).call()
+    subjects.SUBJECTS["projected_prefill_stateless"].build({**fx, "layer": stateless}).call()
     assert prefills[-1][1] is None
 
 
@@ -270,7 +270,7 @@ def test_the_stateful_op_prefill_runs_from_the_cells_state_and_its_reset_restore
         seeded.clear()
         calls.clear()
         monkeypatch.setattr(cells, "realize", lambda spec, entry=entry: SimpleNamespace(entry=entry))
-        launch = subjects.prefill_stateful_op(fx)
+        launch = subjects.SUBJECTS["op_prefill_synthetic_retaining"].build(fx)
         held = plane.clone()
         assert len(seeded) == (entry is not None) and launch.state_bytes == plane.numel() * plane.element_size()
         for _ in range(3):
@@ -284,8 +284,9 @@ def test_the_stateful_op_prefill_runs_from_the_cells_state_and_its_reset_restore
 
 @pytest.mark.parametrize("batch", [1, 2])
 @pytest.mark.parametrize("subject,start,count", [
-    (subjects.produce_decode, 0, 1), (subjects.layer_decode, TOKENS, 1),
-    (subjects.layer_decode_populated, TOKENS, 1), (subjects.layer_prefill_continued, 3, TOKENS),
+    (subjects.SUBJECTS["kernel_produce_decode"].build, 0, 1), (subjects.SUBJECTS["projected_decode_empty"].build, TOKENS, 1),
+    (subjects.SUBJECTS["projected_decode_populated"].build, TOKENS, 1),
+    (subjects.SUBJECTS["projected_prefill_continued"].build, 3, TOKENS),
 ])
 def test_timed_slice_owns_only_the_selected_tokens(fixture, batch, subject, start, count):
     fx, _, _ = fixture

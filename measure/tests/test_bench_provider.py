@@ -44,21 +44,22 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
     names = set(provider.arms(by_name("carry-alt-k4-256x256-T1024-s26361")))
     assert all(name in SUBJECTS for name in names)
     #: the prefill and its individual launches are offered on every carry cell the intra reads
-    assert {"prefill", "carry_plan", "intra", "readout"} <= names
+    assert {"op_prefill_synthetic_stateless", "kernel_carry_plan", "kernel_intra", "kernel_readout"} <= names
 
 
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
     assert names == {
-        "produce", "produce_decode", "layer_decode", "layer_decode_populated", "layer_prefill", "layer_prefill_stateful",
-        "layer_op", "layer_op_stateful", "decode_public_populated", "forward_decode_populated",
-        "forward_decode_empty", "forward_prefill", "forward_prefill_stateful"}
+        "kernel_produce_prefill", "kernel_produce_decode", "projected_decode_empty", "projected_decode_populated",
+        "projected_prefill_stateless", "projected_prefill_retaining",
+        "op_prefill_stateless", "op_prefill_retaining", "op_decode_empty", "op_decode_populated", "layer_decode_populated",
+        "layer_decode_empty", "layer_prefill_stateless", "layer_prefill_retaining"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
-    assert "layer_decode" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
+    assert "projected_decode_empty" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
 
 
 def test_a_decode_cell_has_prepared_and_public_steps(binary):
-    assert set(provider.arms(by_name(DECODE_CELL))) == {"decode_step", "decode_public"}
+    assert set(provider.arms(by_name(DECODE_CELL))) == {"kernel_decode", "op_decode_synthetic"}
 
 
 @pytest.mark.parametrize("level", [0, 1])
@@ -80,7 +81,7 @@ def test_decode_timing_uses_the_requested_descriptor_and_resets_the_plane(monkey
         plane.fill_(1)
 
     monkeypatch.setattr(decode_ops, "step", execute)
-    launch = SUBJECTS["decode_step"].build({"cell": by_name(DECODE_CELL), "stamp_level": level})
+    launch = SUBJECTS["kernel_decode"].build({"cell": by_name(DECODE_CELL), "stamp_level": level})
     assert not selected
     launch.call()
     assert selected == [level] and plane.all()
@@ -89,7 +90,7 @@ def test_decode_timing_uses_the_requested_descriptor_and_resets_the_plane(monkey
 
 
 def test_an_arm_is_offered_only_where_the_binary_carries_its_kernel(binary):
-    assert "decode_step" in provider.arms(by_name(DECODE_CELL))
+    assert "kernel_decode" in provider.arms(by_name(DECODE_CELL))
     binary.decode = []
     with pytest.raises(RuntimeError, match="lacks the declared arms.*rebuild it"):
         provider.arms(by_name(DECODE_CELL))
@@ -106,40 +107,44 @@ def test_a_binary_built_under_a_narrowed_contract_is_refused_though_its_own_tabl
 
 
 def test_stamped_entries_require_kernel_or_whole_call_binding(binary):
-    assert set(provider.arms(by_name(DECODE_CELL), stamp_level=1)) == {"decode_step"}
+    assert set(provider.arms(by_name(DECODE_CELL), stamp_level=1)) == {"kernel_decode"}
     assert not provider.arms(by_name(DECODE_CELL), stamp_level=2)
     cell = by_name("carry-alt-k4-256x256-T1024-s26361")
     stamped = set(provider.arms(cell, stamp_level=1))
-    assert {"carry", "carry_plan", "carry_op", "carry_fold", "carry_fold_op"} <= stamped <= set(provider.arms(cell))
-    assert "prefill" not in stamped
+    assert {"kernel_carry", "kernel_carry_plan", "prepared_carry",
+            "kernel_carry_fold", "prepared_carry_fold"} <= stamped <= set(provider.arms(cell))
+    assert "op_prefill_synthetic_stateless" not in stamped
 
 
 def test_a_subject_applies_by_the_cells_facts_never_its_name():
     import dataclasses
 
     layer = by_name(LAYER_DECODE)
-    assert {"layer_decode", "layer_decode_populated"} <= set(subjects.applicable(layer))
+    assert {"projected_decode_empty", "projected_decode_populated"} <= set(subjects.applicable(layer))
     prefill_only = set(subjects.applicable(dataclasses.replace(layer, decode_steps=0)))
-    assert not {"layer_decode", "layer_decode_populated"} & prefill_only
+    assert not {"projected_decode_empty", "projected_decode_populated"} & prefill_only
     #: a cell with a context takes the continued prefill and no other layer subject, and a cell without one never takes it
     continued = set(subjects.applicable(dataclasses.replace(layer, context=64)))
-    assert "layer_prefill_continued" in continued
-    assert not continued & {"layer_prefill", "layer_prefill_stateful", "layer_decode", "produce"}
-    assert "layer_prefill_continued" not in prefill_only
-    assert subjects.applicable(by_name(DECODE_CELL)) == ["decode_step", "decode_public"]
+    assert "projected_prefill_continued" in continued
+    assert not continued & {"projected_prefill_stateless", "projected_prefill_retaining",
+                            "projected_decode_empty", "kernel_produce_prefill"}
+    assert "projected_prefill_continued" not in prefill_only
+    assert set(subjects.applicable(by_name(DECODE_CELL))) == {"kernel_decode", "op_decode_synthetic"}
     assert not subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), backing="paged"))
     #: the intra reads one to four levels, each a power of two from 16 to 256, at the caller's d_v of whole 8-channel
     #: pieces up to 128, never padded: a cell outside its law takes no prefill
-    assert "prefill" in subjects.applicable(by_name("carry-alt-k4-16x16x16-T256-s18771"))
-    assert "prefill" in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=40))
-    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=36))
-    assert "prefill" not in subjects.applicable(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=136))
+    cell = by_name("carry-alt-k4-256x256-T1024-s26361")
+    assert "op_prefill_synthetic_stateless" in subjects.applicable(by_name("carry-alt-k4-16x16x16-T256-s18771"))
+    assert "op_prefill_synthetic_stateless" in subjects.applicable(dataclasses.replace(cell, dv=40))
+    assert "op_prefill_synthetic_stateless" not in subjects.applicable(dataclasses.replace(cell, dv=36))
+    assert "op_prefill_synthetic_stateless" not in subjects.applicable(dataclasses.replace(cell, dv=136))
 
 
 def test_a_cell_is_refused_by_its_facts(binary):
     import dataclasses
 
-    assert "prefill" not in provider.arms(dataclasses.replace(by_name("carry-alt-k4-256x256-T1024-s26361"), dv=136))
+    cell = by_name("carry-alt-k4-256x256-T1024-s26361")
+    assert "op_prefill_synthetic_stateless" not in provider.arms(dataclasses.replace(cell, dv=136))
     with pytest.raises(TypeError, match="fsla's runner takes a central carry, layer or decode cell, got a qkv cell"):
         provider.arms(by_name("qkv-L1024-dv64"))
     binary.decode = []
@@ -209,7 +214,7 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
         topology=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
 
 
-@pytest.mark.parametrize("arm", ["carry", "carry_op"])
+@pytest.mark.parametrize("arm", ["kernel_carry", "prepared_carry"])
 def test_the_whole_carry_records_no_time_before_its_read_phase(monkeypatch, arm):
     """A timing entry of the whole carry is refused by name as it is built, so no session stores one."""
     from fsla.ops._ext import KernelNotBuilt
@@ -222,7 +227,7 @@ def test_the_whole_carry_records_no_time_before_its_read_phase(monkeypatch, arm)
         SUBJECTS[arm].build({"cell": spec})
 
 
-@pytest.mark.parametrize("arm", ["carry_fold", "carry_fold_op"])
+@pytest.mark.parametrize("arm", ["kernel_carry_fold", "prepared_carry_fold"])
 @pytest.mark.parametrize("mode", ["none", "fresh", "carried"])
 def test_fold_timing_boundaries(monkeypatch, arm, mode):
     """The isolated entry plans once, the op on each call. Only a carried call restores its input."""
@@ -272,11 +277,11 @@ def test_fold_timing_boundaries(monkeypatch, arm, mode):
         launch.call()
         launch.reset()
         assert (state == {"none": 0, "fresh": 3, "carried": 1}[mode]).all()
-    assert calls == (["prepare", "fold", "fold", "fold"] if arm == "carry_fold" else ["both"] * 3)
+    assert calls == (["prepare", "fold", "fold", "fold"] if arm == "kernel_carry_fold" else ["both"] * 3)
     assert all(num is buffers[0][0] and den is buffers[0][1] for num, den in buffers)
 
 
-@pytest.mark.parametrize("arm", ["carry_plan", "carry_fold", "carry_fold_op"])
+@pytest.mark.parametrize("arm", ["kernel_carry_plan", "kernel_carry_fold", "prepared_carry_fold"])
 def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch, arm):
     """Exercise the installed Timed interface without creating a CUDA stopwatch or running a launch."""
     from dataclasses import replace
@@ -309,7 +314,7 @@ def test_decode_stamp_rows(monkeypatch, tmp_path, width):
     monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
     monkeypatch.setenv("WARPLINE_RECORD_DIR", str(tmp_path))
     cell = replace(by_name("decode-alt-k2-16x16x16x16-q4-carried-h4-s7433"), dv=width)
-    timed = provider.timed(cell, {"arm": "decode_step", "stamp_level": 1})
+    timed = provider.timed(cell, {"arm": "kernel_decode", "stamp_level": 1})
     run_reps(timed, reps=2, warmup=1, out=str(tmp_path))
     records = sorted(tmp_path.glob("*.record.json"))
     assert [path.name for path in records] == ["rep000.launch0.record.json", "rep001.launch0.record.json"]
@@ -327,7 +332,8 @@ def test_decode_stamp_rows(monkeypatch, tmp_path, width):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize(("arm", "kernel"), [("carry_plan", "carry_plan_kernel"), ("carry_fold", "carry_kernel")])
+@pytest.mark.parametrize(("arm", "kernel"), [("kernel_carry_plan", "carry_plan_kernel"),
+                                              ("kernel_carry_fold", "carry_kernel")])
 def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     """Each kernel session must contain exactly its own CUDA launch inside the measured window."""
     import torch

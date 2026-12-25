@@ -12,6 +12,30 @@ The kernel list is derived from the source, never written; no kernel is privileg
 
 A stamped run (a stamped arm of the kernel in the tree's own library, [`measurement/stamps.md`](../../specs/measurement/stamps.md)) is no obligation: a kernel that has one MAY declare it (`stamps` of its `kernel_obligations`, a pointer at `//:library`), and a kernel without one declares nothing for it.
 
+## Local Bazel names
+
+Use `<action>[_<variant>][_<subset>]` inside a kernel package. The package identifies the family.
+Use `check`, `lint`, `oracle`, `sanitize`, `time`, `inspect` and `floor` for the corresponding obligations
+where implemented. Reserve the bare name for the complete operation. A partial implementation names
+its variant consistently across timing, inspection and validation, as in `time_fold`, `inspect_fold` and
+`oracle_fold`. A prepared multi-launch sequence adds `_prepared` to the timing name.
+
+## Timing suites on master
+
+Keep the complete canonical suite on master. A kernel may also declare one small, representative
+`climb_cells` subset per canonical suite for fast iteration. Explain the important cases it covers in
+the declaration. The shared `kernel_time` macro emits `:time_climb` (or `:time_<variant>_climb`)
+with the same subject and checks. It rejects out-of-suite cells, duplicates and selections as large
+as the canonical suite. Review the selection for coverage of the relevant workloads.
+
+Use the climb to decide what to try next. Run the complete canonical suite before accepting a
+performance claim. A maintained sweep or traced breakdown needs a continuing measurement purpose.
+Use `_sweep_<axis>` for a parameter sweep and `_breakdown` for separate CUDA traces.
+
+Keep one-off diagnostics in the owning worktree. A local experiment can narrow `climb_cells` or
+declare a temporary session. Remove the temporary targets and restore the representative selection
+before submitting the branch. Review the submitted diff for experiment-only cells, targets and scripts.
+
 ## Good
 
 A new kernel lands with a `kernel_obligations` beside it naming each of its gates.

@@ -15,7 +15,7 @@
 #include <string>
 
 #include "common/stamp_rows.cuh"
-#include "produce/blackwell/decode_stamps.h"
+#include "produce_decode/blackwell/decode_stamps.h"
 #include "common/torch_seam.cuh"
 #include "decode/stamps.h"
 
@@ -23,8 +23,8 @@ using fsla::Tensor;
 
 namespace {
 
-//: FIXED by the name the producer's stamped arm binds its rows under (produce/blackwell/produce_arm.cuh).
-constexpr const char* kProducer = "produce_kernel";
+//: FIXED by the name the producer's stamped arm binds its rows under (produce_decode/blackwell/produce_decode_arm.cuh).
+constexpr const char* kProducer = "produce_decode_kernel";
 
 //: A unit's constant is shared by all streams. Only one recording may own it, through
 //: completion of the last queued use. Plain launches never acquire this lock.
@@ -110,11 +110,11 @@ bool trace_write_op(const Tensor& rows, int64_t launch, std::string name, double
       reinterpret_cast<const warpline::Entry*>(rows.const_data_ptr()), launch, name, plain,
       recorded,
       [](warpline::host::Record& rec, const std::string& kernel, int64_t warps) {
-        if (kernel == kProducer) fsla::produce::blackwell::DecodeStamps::declare(rec);
+        if (kernel == kProducer) fsla::produce_decode::blackwell::DecodeStamps::declare(rec);
         fsla::decode::stamps::declare(rec, kernel, warps);
       },
       [](const std::string& kernel, int64_t, int64_t warp) {
-        return kernel == kProducer ? fsla::produce::blackwell::DecodeStamps::role(warp)
+        return kernel == kProducer ? fsla::produce_decode::blackwell::DecodeStamps::role(warp)
                                    : std::string("warp");
       });
 }

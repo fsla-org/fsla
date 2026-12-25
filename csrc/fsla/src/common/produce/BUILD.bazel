@@ -1,0 +1,39 @@
+"""Shared producer primitives and their header checks."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//csrc/fsla:src.bzl", "header_selfcheck")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.cuh"]), visibility = ["//:__subpackages__"])
+
+#: Sources used for the kernel inventory and inspection.
+filegroup(
+    name = "sources",
+    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
+)
+
+#: Headers exposed to translation units through the shared include root.
+filegroup(
+    name = "headers",
+    srcs = glob(["*.h", "*.cuh"], allow_empty = True),
+)
+
+#: Only CUDA headers take the double-include check.
+filegroup(
+    name = "cuh",
+    srcs = glob(["*.cuh"]),
+)
+
+#: Compile each CUDA header independently.
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = glob(["*.cuh"]),
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

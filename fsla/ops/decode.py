@@ -150,6 +150,8 @@ def validate_context(routes, values, state, decay) -> None:
             "decay is in the interface and outside the first paper's scope (docs/specs/interface/decay.md). Pass decay=None.")
     if routes.tokens != 1:
         raise ValueError(f"the decode step consumes exactly one token, got T={routes.tokens}")
+    if not routes.compact:
+        raise ValueError("decode_step requires compact routing rows [B, P, 1, W] from produce_decode or decode=True")
     if not isinstance(values, torch.Tensor) or values.dtype != torch.bfloat16:
         raise TypeError("the decode step's values are v_proj's output RAW: a bf16 torch.Tensor [B, 1, H_w, d_v] "
                         f"(docs/specs/precision/formats.md), got {getattr(values, 'dtype', type(values).__name__)}")
@@ -178,6 +180,7 @@ def validate_context(routes, values, state, decay) -> None:
 def decode_step(routes, values, state, *, decay=None):
     """Advance the state in place and return the token output and the same state.
 
+    Routing digits must have shape [B, P, 1, W]. Use produce_decode or RouteFactors.from_levels(..., decode=True).
     Values are raw bf16 ``[B, 1, H_w, d_v]`` with ``d_v`` a multiple of 8 through 128. The state must
     match the routing, batch, write heads and value width. A decay is refused by name.
     """

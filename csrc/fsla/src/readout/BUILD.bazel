@@ -139,7 +139,7 @@ CELLS = [
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "readout",
+    arm = "kernel_readout",
     cells = CELLS,
     requires = [":check.passed"],
 )
@@ -147,7 +147,7 @@ kernel_time(
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "readout",
+    arm = "kernel_readout",
     cells = CELLS,
     package = package_name(),
 )

@@ -67,7 +67,7 @@ def stress(controlled):
     # Replay just the final range as decode from the penultimate fold. The terminal fold stays independent.
     rows = []
     for j in range((STEPS - 1) * STEP, STEPS * STEP):
-        routes = fsla.RouteFactors.from_levels(topology, (q[:, j:j + 1],), (k[:, j:j + 1],))
+        routes = fsla.RouteFactors.from_levels(topology, (q[:, j:j + 1],), (k[:, j:j + 1],), decode=True)
         row, updated = fsla.decode_step(routes, v[:, j:j + 1], probe)
         assert updated is probe
         rows.append(row.clone())
@@ -75,7 +75,7 @@ def stress(controlled):
     checks = dict(boundaries[-1], output=_screen(y, expected.y()), late=_screen(y[:, -64:], expected.y()[:, -64:]))
 
     one = torch.ones_like(q[:, :1])
-    routes = fsla.RouteFactors.from_levels(topology, (one,), (one,))
+    routes = fsla.RouteFactors.from_levels(topology, (one,), (one,), decode=True)
     got, updated = fsla.decode_step(routes, one, state)
     assert updated is state
     expected = recurrence(one, (one,), (one,), topology.widths, entry=reference)

@@ -17,8 +17,10 @@
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
 #include "plan/prefill_arms.h"
-#include "plan/produce/contract.h"
-#include "plan/produce_arms.h"
+#include "plan/produce_decode/contract.h"
+#include "plan/produce_decode_arms.h"
+#include "plan/produce_prefill/contract.h"
+#include "plan/produce_prefill_arms.h"
 
 namespace fsla::plan {
 
@@ -50,9 +52,14 @@ struct Decode {
   using Kernels = std::tuple<decode::Kernel>;
 };
 
-struct Produce {
-  static constexpr std::string_view name = "produce";
-  using Kernels = std::tuple<produce::Kernel>;
+struct ProduceDecode {
+  static constexpr std::string_view name = "produce_decode";
+  using Kernels = std::tuple<produce_decode::Kernel>;
+};
+
+struct ProducePrefill {
+  static constexpr std::string_view name = "produce_prefill";
+  using Kernels = std::tuple<produce_prefill::Kernel>;
 };
 
 }  // namespace family
@@ -193,26 +200,50 @@ struct ArmFamily<family::Decode> {
   }
 };
 
-//: The producer uses one contract for both forward forms and decode.
 template <>
-struct ArmFamily<family::Produce> {
-  using Facts = produce::Facts;
-  using Arm = ProduceArm;
-  using Reach = ProduceReach;
+struct ArmFamily<family::ProduceDecode> {
+  using Facts = produce_decode::Facts;
+  using Arm = ProduceDecodeArm;
+  using Reach = ProduceDecodeReach;
+  static constexpr std::array<const char*, 1> fields = {"stamp"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/produce_decode_arms.h";
 
-  static constexpr std::array<const char*, 3> fields = {"residues", "decode", "stamp"};
-  static constexpr const char* matcher = "csrc/fsla/src/common/plan/produce_arms.h";
+  static constexpr std::array<int, 1> key(const Arm& a) { return {a.stamp}; }
 
-  static constexpr std::array<int, 3> key(const Arm& a) { return {a.residues, a.decode, a.stamp}; }
+  static constexpr Reach reach(const Facts& d) { return produce_decode_reach(d); }
 
-  static constexpr Reach reach(const Facts& d) { return produce_reach(d); }
+  static constexpr Arm arm(const Facts& d) { return produce_decode_arm(d); }
 
-  static constexpr Arm arm(const Facts& d) { return produce_arm(d); }
+  static std::string read(const Facts& d) {
+    return "stamp=" + spell_interval(produce_decode::Reader::stamp(d));
+  }
 
-  static std::string read(const Facts& d) { return produce_facts_read(d); }
+  static bool launch_reflects(const Facts& d) {
+    return arm(d).stamp == produce_decode::Reader::stamp(d).lo;
+  }
+};
 
-  //: the producer's launch is its op's (`produce.cu`), not the planner's: no launch function here to hold the point to
-  static bool launch_reflects(const Facts&) { return true; }
+template <>
+struct ArmFamily<family::ProducePrefill> {
+  using Facts = produce_prefill::Facts;
+  using Arm = ProducePrefillArm;
+  using Reach = ProducePrefillReach;
+  static constexpr std::array<const char*, 1> fields = {"residues"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/produce_prefill_arms.h";
+
+  static constexpr std::array<int, 1> key(const Arm& a) { return {a.residues}; }
+
+  static constexpr Reach reach(const Facts& d) { return produce_prefill_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return produce_prefill_arm(d); }
+
+  static std::string read(const Facts& d) {
+    return "residues=" + spell_interval(produce_prefill::Reader::residues(d));
+  }
+
+  static bool launch_reflects(const Facts& d) {
+    return arm(d).residues == produce_prefill::Reader::residues(d).lo;
+  }
 };
 
 }  // namespace fsla::plan

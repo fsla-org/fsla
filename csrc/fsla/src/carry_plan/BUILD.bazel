@@ -92,7 +92,7 @@ kernel_checks(
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "carry_plan",
+    arm = "kernel_carry_plan",
     cells = CELLS,
     requires = [":check.passed"],
 )
@@ -100,7 +100,7 @@ kernel_time(
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "carry_plan",
+    arm = "kernel_carry_plan",
     cells = CELLS,
     package = package_name(),
 )

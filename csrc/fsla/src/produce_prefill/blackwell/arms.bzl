@@ -1,0 +1,4 @@
+"""Blackwell produce_prefill arms."""
+
+PRODUCE_PREFILL_KEY = ("residues",)
+PRODUCE_PREFILL_KERNEL = "fsla::produce_prefill::blackwell::produce_prefill_kernel<(int)@cc@, (int)@residues@>"

@@ -25,6 +25,10 @@ A written leaf also needs its lo line ([`format.md`](../state/format.md#value-la
 in place. The Blackwell implementation reads each eight-byte tail independently because a different CTA can
 write the other tail of the pair.
 
+The step takes only [compact routing rows](../interface/bundle.md#decode-tile). The native entry checks
+the shape `[B, P, 1, W]` and 128-byte base alignment of every read and write digit tensor before launch.
+Each staging lane reads one 16-byte chunk. Consecutive chunks and consecutive term rows have no gaps.
+
 The output, state, joint rows and arrival counts each occupy a separate byte range, disjoint from
 all input rows, scales and values. Read-only inputs may alias. A caller handing a sequence to another
 stream orders its steps. The step records use of the state plane and both scratch buffers on the
@@ -37,9 +41,9 @@ one step's input -- the token's routing at a stated density on each level-side (
 depth, its write heads and the `G` read terms a write head, its value width -- and the state it steps from (`fresh`, the
 empty state, or `carried`, a drawn one). An implementation's spec states each decode cell's irreducible work
 ([families](families.md#the-irreducible-work)), and its
-timing entries run on every decode cell (`measure/subjects.py`'s `decode_step`, the cell's operands and state built by
+timing entries run on every decode cell (`measure/subjects.py`'s `kernel_decode`, the cell's operands and state built by
 `measure/cells/decode.py`), and `:time` covers the two 256 × 256 cells and the sparse and dense four-level cells listed in
-the implementation spec. A layer cell's decoded token is the layer's (`layer_decode` from an empty state, `layer_decode_populated` from the state its prefill leaves). The producer and layer subjects copy the timed token or continuation suffix into
+the implementation spec. A layer cell's decoded token is the layer's (`projected_decode_empty` from an empty state, `projected_decode_populated` from the state its prefill leaves). The producer and layer subjects copy the timed token or continuation suffix into
 independent contiguous storage during setup so the launch closure can release the original sequence.
 
 ## Why

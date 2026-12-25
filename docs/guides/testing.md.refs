@@ -12,7 +12,7 @@
 {"pinned_at": "9cac9351068c", "reviewed": true, "sha256": "1579aa96821db2e9", "target": "docs/guides/build-graph.md#committed-files"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "2b1e1740808529fc", "target": "docs/guides/census.md#the-readers-fail-where-they-must"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/measurement.md"}
-{"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "2489387b5354c716", "target": "docs/guides/measurement.md#the-data"}
+{"pinned_at": "88964eedc877", "reviewed": true, "sha256": "e32801ba26085e37", "target": "docs/guides/measurement.md#the-data"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "965c89cfed0f", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/tools/lint.md"}
@@ -20,7 +20,7 @@
 {"pinned_at": "60b982c473ff", "reviewed": true, "sha256": "", "target": "docs/rules/testing/oracle.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/rules/testing/sanitizer.md"}
 {"pinned_at": "6d0d70db5394", "reviewed": true, "sha256": "", "target": "docs/rules/testing/tiers.md"}
-{"pinned_at": "a52dd344984f", "reviewed": true, "sha256": "00d4121607e71de4", "target": "docs/specs/interface/bundle.md#read-terms"}
+{"pinned_at": "4af9f0aa9e54", "reviewed": true, "sha256": "05ed1d14c3b14763", "target": "docs/specs/interface/bundle.md#read-terms"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "", "target": "docs/specs/interface/calls.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}

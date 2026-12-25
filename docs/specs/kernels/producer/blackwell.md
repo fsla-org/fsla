@@ -3,8 +3,12 @@ id: kernels/producer/blackwell
 spec: One Blackwell CTA owns up to two token blocks of a write head, projects each tile of the head's columns with tcgen05 into tensor memory a lane a token, hands the sums to registers and solves each token's rows in a thread; a decode call has a form of its own, a CTA a tile of a head's rows for up to 16 sequences, projected by register tensor steps and solved across a warp's lanes.
 applies-to:
   - "fsla/ops/produce.py"
-  - "csrc/fsla/src/produce/blackwell/**"
-  - "csrc/fsla/src/produce/produce.cu"
+  - "csrc/fsla/src/produce_prefill/blackwell/**"
+  - "csrc/fsla/src/produce_decode/blackwell/**"
+  - "csrc/fsla/src/produce_prefill/produce_prefill.cu"
+  - "csrc/fsla/src/produce_decode/produce_decode.cu"
+  - "csrc/fsla/src/common/produce/**"
+  - "csrc/fsla/src/common/plan/produce_geometry.h"
   - "csrc/fsla/src/common/plan/produce_layout.h"
 guide: docs/guides/blackwell/producer.md
 ---
@@ -80,8 +84,11 @@ time, and within a stage the pair's live blocks.
    its rows until every row's count of such logits repeats, 16 sweeps at most
    ([the pass cap](../producer.md#the-solve)), and a row the cap ends keeps its last bound. The row's largest value is
    its scale.
-5. **Quantize and store.** A row's digits are written at its aligned width ([aligned](../producer.md#aligned)), 16 bytes
-   a thread an instruction, straight from registers into the tile-major rows. A term's first level multiplies its scale
+5. **Quantize and store.** A thread writes a contiguous row at the [aligned width](../producer.md#aligned).
+   Width 16 takes one 16-byte store. For wider rows the thread pairs consecutive chunks in a 32-byte
+   store. The last partial chunk can pair with a wholly padded chunk. Saved residues follow the same
+   layout. Each chunk still produces its own mask words before the paired store.
+   A term's first level multiplies its scale
    by the term's gain, the softplus of its gain column's sum with its bias; the gain columns ride in the head's first
    tile and a thread holds its tokens' gains for the head's other tiles. A [tied](../../interface/routing.md#tied-copies)
    level's digits are the write level's, stored again in the term's plane with the term's own scale. A level whose
@@ -159,8 +166,8 @@ stage at a time. No path depends on a density, a mask or a row's values.
 
 ### The decode form
 
-A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The matcher
-maps its descriptor's `mode` to the decode arm, and every other call to the form above. An OCTET is eight of a head's
+A [decode call](../producer.md#decode-mode) is one token a sequence, and it makes no mask and no density. The decode
+kernel has its own launch arguments, storage and stamp matcher. An OCTET is eight of a head's
 projection columns. A DECODE TILE is a run of a head's rows, each whole and a first level's with the head's gain
 columns, or a run of the head's value octets. A PASS is up to twelve octets of a row or of the values.
 
@@ -194,7 +201,7 @@ at least one. No CTA waits on another, and none joins another.
 4. **Solve.** A solver warp takes its sequence's already biased sums, an octet a lane, and solves the row across its
    lanes: a lane's own sums, then reductions across lanes. The arithmetic and the sweeps' end are the form's above. A
    row's solve runs under the next row's projection.
-5. **Store.** The warp writes its token's line of the row's routing tile and [no other](../../interface/bundle.md#decode-tile),
+5. **Store.** The warp writes adjacent octets of the [compact row](../../interface/bundle.md#decode-tile),
    the scale, each tied term's copy with that term's own scale, and a first level's scale times its term's gain. The
    value octets take no solve: their sums round once to BF16 and are stored.
 
@@ -211,8 +218,8 @@ barrier of every warp but the supply's, so a waiting warp is parked and issues n
 
 **Registers.** The CTA enters at 96 registers a thread. Warps 0–3 take 160 and warps 4–19 take 72.
 
-**Stamps.** The decode arm is compiled unstamped and at the [stamp level](../../measurement/stamps.md) coarse, which a
-call at detail also takes; every other call of the producer runs its unstamped arm. A stamped warp marks its launch's
+**Stamps.** The public decode descriptor selects the unstamped kernel. Internal measurements can request
+[coarse stamps](../../measurement/stamps.md). Prefill has no stamp field. A stamped warp marks its launch's
 two edges and, over its tile's first four units, its role's phases: the supply a unit's first copies as it issues
 them, a projector its wait for each of them and its arrival with the unit's sums, a solver its wait for those sums. In
 the stamped arm warps 4–19 take 80 registers, the rest the CTA has.

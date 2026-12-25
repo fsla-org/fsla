@@ -15,7 +15,7 @@ from fsla_devtools.timing.stopwatch import Replay
 
 import fsla
 from fsla.ops.carry import bind_fold, output_planes, scale_products
-from fsla.ops.produce import produce_decode
+from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.composition import compose
@@ -62,7 +62,7 @@ def _oracle(layer, x, before, allowance, scope, operands=None):
     topology = layer.routing.topology
     y, after = naive_fsla(v.double(), read, write, topology, None, initial_state=before, output_final_state=True)
     state, allowance = stored_step(after, before, topology.D, allowance)
-    if scope == "full":
+    if scope == "layer":
         y = y[..., :layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
     return y, state, allowance
 
@@ -75,7 +75,7 @@ def test_controlled_projection_and_reference_chain(sparse):
     for x in tokens:
         operands = produce_decode(x, layer.routing, layer._weights(x))
         op, op_state, _ = _oracle(layer, x, state, allowance, "op", operands)
-        y, state, allowance = _oracle(layer, x, state, allowance, "full")
+        y, state, allowance = _oracle(layer, x, state, allowance, "layer")
         assert y.dtype == state.dtype == torch.float64
         assert torch.count_nonzero(y)
         assert_slots_close(op_state, state, rule=DECODE_STATE, what="control state")
@@ -145,7 +145,7 @@ def _check_graph(graph, visits, timed, evidence, *, full=False):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("scope", ["op", "projected", "full"])
+@pytest.mark.parametrize("scope", ["op", "projected", "layer"])
 @pytest.mark.parametrize(("width", "sparse"), [(45, True), (64, False), (71, True), (101, False), (128, True)])
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
@@ -175,8 +175,8 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
     output = None
     graph = _capture(launch, lambda: state._plane.copy_(entry), timed)
     addresses = output.data_ptr(), state._plane.data_ptr()
-    visits = ("decode",) if scope == "op" else ("produce", "decode")
-    _check_graph(graph, visits, timed, evidence, full=scope == "full")
+    visits = ("decode",) if scope == "op" else ("produce_decode", "decode")
+    _check_graph(graph, visits, timed, evidence, full=scope == "layer")
     evidence["configured"] = {"dependent": scope != "op", "test": "test_only_layer_decode_requests_dependent_launch"}
     # Repeat the first token alone from a clean state, then consume the chain with no intervening reset.
     for sequence in (tokens[:1], tokens):
@@ -215,7 +215,7 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
 def test_fold_graph(prepared, timed, evidence):
     layer, tokens = _fixture(64, False, "cuda")
     x = tokens[0].repeat(1, 64, 1)
-    routes, values, masks, density = layer._produce(x)
+    routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     state = layer.new_state(1, x.device)
     descriptor = call_descriptor(routes, values, state, serving="carry")
     plan = call_descriptor(routes, values, state, serving="carry_plan") if prepared else None
@@ -263,20 +263,20 @@ def test_public_step_after_producer_is_an_ordinary_launch(intervening):
     graph = _capture(call, state._plane.zero_, False)
     observed = inspect_graph(graph)
     order = observed.order()
-    producers = [j for j, i in enumerate(order) if observed.nodes[i].family == "produce"]
+    producers = [j for j, i in enumerate(order) if observed.nodes[i].family == "produce_decode"]
     decoders = [j for j, i in enumerate(order) if observed.nodes[i].family == "decode"]
     assert len(producers) == len(decoders) == 1
     assert decoders[0] - producers[0] == 1 + int(intervening)
     assert all((e.dependency, e.from_port, e.to_port) == (0, 0, 0) for e in observed.edges)
     with pytest.raises(AssertionError):
-        observed.check(("produce", "decode"), timed=False)
+        observed.check(("produce_decode", "decode"), timed=False)
 
 
 @pytest.mark.cuda
 @pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize(("scope", "order"), [
     ("op", None), ("projected", fsla.HeadFirst), ("projected", fsla.TokenFirst),
-    ("full", fsla.HeadFirst), ("full", fsla.TokenFirst),
+    ("layer", fsla.HeadFirst), ("layer", fsla.TokenFirst),
 ])
 @pytest.mark.parametrize("mode", ["stateless", "retaining", "continued"])
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
@@ -303,7 +303,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
     entry = None if state is None else state._plane.clone()
     initial = None if state is None else state.materialize().double()
     eager = None if state is None else state.clone()
-    operands = layer._produce(x) if scope == "op" else None
+    operands = produce_prefill(x, layer.routing, layer._weights(x)) if scope == "op" else None
 
     def call(target):
         if scope == "op":
@@ -334,10 +334,10 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
         read, write = routes.dequantized()
         visits = body
     else:
-        visits = (("produce",) + body) * (layer.num_heads * (-(-length // window)))
+        visits = (("produce_prefill",) + body) * (layer.num_heads * (-(-length // window)))
         x64 = x.double()
         routes, v, read, write = compose(x64, layer.routing, layer.routing.layout(), layer._weights(x64))
-    _check_graph(graph, visits, timed, evidence, full=scope == "full")
+    _check_graph(graph, visits, timed, evidence, full=scope == "layer")
     selected = len(selections)
     ref = recurrence(v, read, write, routes.topology.widths, entry=initial)
     y = ref.y()
@@ -348,7 +348,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
             reset()
             graph.replay()
         got = direct if label == "eager" else output
-        if scope == "full":
+        if scope == "layer":
             # Invert the fixture's signed permutation to grade the result in the readout's logical slots.
             assert got.shape == x.shape and not got[..., :128].count_nonzero()
             got = -got.flip(-1)[..., :128].reshape(y.shape)
@@ -361,7 +361,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
             assert_slots_close(logical, ref.state, rule=PREFILL_STATE, what=label + " state", cell=state_cell)
     if state is not None and order:
         token = tokens[1]
-        y_next, state_next, allowance = _oracle(layer, token, ref.state, None, "full")
+        y_next, state_next, allowance = _oracle(layer, token, ref.state, None, "layer")
         value, after = layer(token, continuation=fsla.LayerContinuation(state))
         assert after.state is state
         assert_slots_close(value, y_next, rule=DECODE_Y, what="next token")
@@ -373,14 +373,14 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
 _CARRY = "carry-alt-k4-16x16-T1024-s59245"
 _LAYER = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
 _SUBJECTS = (
-    ("produce", _LAYER, ("produce",)),
-    ("produce_decode", _LAYER, ("produce",)),
-    ("decode_step", "decode-alt-k4-64x64-q2-dv32-s7102", ("decode",)),
-    ("carry_plan", _CARRY, ("carry_plan",)),
-    ("carry_fold", _CARRY, ("carry",)),
-    ("carry_fold_op", _CARRY, ("carry_plan", "carry")),
-    ("intra", _CARRY, ("intra",)),
-    ("readout", _CARRY, ("readout",)),
+    ("kernel_produce_prefill", _LAYER, ("produce_prefill",)),
+    ("kernel_produce_decode", _LAYER, ("produce_decode",)),
+    ("kernel_decode", "decode-alt-k4-64x64-q2-dv32-s7102", ("decode",)),
+    ("kernel_carry_plan", _CARRY, ("carry_plan",)),
+    ("kernel_carry_fold", _CARRY, ("carry",)),
+    ("prepared_carry_fold", _CARRY, ("carry_plan", "carry")),
+    ("kernel_intra", _CARRY, ("intra",)),
+    ("kernel_readout", _CARRY, ("readout",)),
 )
 
 

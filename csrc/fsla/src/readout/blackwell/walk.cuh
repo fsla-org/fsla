@@ -11,8 +11,8 @@
 
 namespace fsla::readout::blackwell {
 
-//: FIXED by the Blackwell role split, one warp per sub-partition.
-inline constexpr unsigned kWarps = 4;
+//: FIXED by the Blackwell role split, two warps per sub-partition.
+inline constexpr unsigned kWarps = 8;
 inline constexpr unsigned kThreads = kWarps * ops::kBallotLanes;
 //: FIXED by the 16-byte BF16 store.
 inline constexpr unsigned kPiece = 8;

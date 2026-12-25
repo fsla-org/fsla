@@ -392,6 +392,7 @@ cpu_test(
     name = "test_kernel_measurements",
     data = [
         "//bazel:floor.bzl",
+        "//bazel:kernel_targets.bzl",
         "//bazel:measurements.bzl",
         "//tests:conftest.py",
     ],

@@ -166,11 +166,11 @@ worker holds the card's GPU lock for it, as on every machine. The wall time is
 
 ```bash
 bazel build //measure:store_static_manifest
-bazel build --gpu_work //measure:session_entmax
+bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048
 ```
 
 The first builds the graph's library and records its static manifests. The session builds the entmax solve's timing entry on its layer cell
-(`measure/BUILD.bazel`) and times it as a device action, its worker holding the card, at the card's own clocks, stored as one sample at its label, `@fsla//measure:session_entmax`. A member
+(`measure/BUILD.bazel`) and times it as a device action, its worker holding the card, at the card's own clocks, stored as one sample at its label, `@fsla//measure:session.kernel-produce-prefill-h512-t2048`. A member
 this binary cannot run is recorded as that member's failure in the session's output, not skipped, and a session in
 which nothing set up fails -- which is the check this step stands in for: that the graph's build carries the subjects
 a session measures.

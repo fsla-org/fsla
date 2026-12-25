@@ -69,9 +69,6 @@ PRODUCE_CALL = (
     "solve_entmax_15",
     "solve_entmax_2",
     "copy_tied",
-    "mode",
-    "residues",
-    "stamp",
 )
 
 
@@ -120,21 +117,20 @@ def test_every_file_of_the_registry_holds_its_schema():
 
 
 def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhere():
-    assert registry.kernels() == ["decode", "prefill", "produce"]
+    assert registry.kernels() == ["decode", "prefill", "produce_decode", "produce_prefill"]
     assert tuple(registry.kernel_schema("decode")) == DECODE_CALL
     assert tuple(registry.kernel_schema("prefill")) == PREFILL_CALL
-    assert tuple(registry.kernel_schema("produce")) == PRODUCE_CALL
+    assert tuple(registry.kernel_schema("produce_prefill")) == (*PRODUCE_CALL, "residues")
+    shared = tuple(name for name in PRODUCE_CALL if name != "tokens")
+    assert tuple(registry.kernel_schema("produce_decode")) == (*shared, "stamp")
     assert "prefill" not in registry.schema() and not any("prefill" in registry.kernel_schema(k) for k in registry.kernels())
 
 
-def test_producer_prefill_allows_either_residue_choice_and_decode_only_zero():
+def test_each_producer_declares_only_its_own_variants():
     for internal in (False, True):
-        choices = {(c.facts["mode"], c.facts["residues"], c.facts["stamp"])
-                   for c in registry.contexts("produce", internal=internal)}
-        want = {((0, 0), (0, 1), (0, 0)), ((1, 1), (0, 0), (0, 0))}
-        if internal:
-            want.add(((1, 1), (0, 0), (1, 1)))
-        assert choices == want
+        assert {c.facts["residues"] for c in registry.contexts("produce_prefill", internal=internal)} == {(0, 1)}
+        stamps = {c.facts["stamp"] for c in registry.contexts("produce_decode", internal=internal)}
+        assert stamps == ({(0, 0), (1, 1)} if internal else {(0, 0)})
 
 
 def test_each_device_part_states_its_architecture_whole_and_the_registry_builds_it():

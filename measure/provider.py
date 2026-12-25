@@ -14,9 +14,8 @@ architectures
 - a cell of another kind.
 `timed`, the timing entries' executor, calls it on the cell an entry names, and builds the arm its `params` name.
 An arm is a subject that applies to the cell (`measure.subjects.applicable`, the cell's own facts) and whose kernel this
-binary carries at the cell's shape (the carry arm the prefill launch function selects for the cell's call for `prefill`, the
-decode arm for `decode_step`): its name is the subject's. Only the arm asked for is built. Building one proves, before anything
-is timed, from a fact the device produces, that this binary carries the subject's family (its stamp entry; a path or a hash
+binary carries at the cell's shape. Only the requested arm is built. Building one proves, before anything is timed,
+from a fact the device produces, that this binary carries the subject's family (its stamp entry; a path or a hash
 cannot catch a stale binary), and refuses the arm by name when it does not. That `fsla` and the extension loaded from inside
 the entry's bundle is the session's check (the bundle's `binds`).
 

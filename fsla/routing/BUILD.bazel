@@ -87,6 +87,7 @@ filegroup(
     srcs = [
         "quant.py",
         ":init",
+        ":topology",
     ],
 )
 

@@ -171,24 +171,16 @@ CELLS = CLIMB_CELLS + [
 kernel_time(
     name = "time",
     visibility = ["//:__subpackages__"],
-    arm = "intra",
+    arm = "kernel_intra",
     cells = CELLS,
-    requires = [":check.passed"],
-)
-
-#: A climb's step: the same session over the climb's four cells.
-kernel_time(
-    name = "time_climb",
-    visibility = ["//:__subpackages__"],
-    arm = "intra",
-    cells = CLIMB_CELLS,
+    climb_cells = CLIMB_CELLS,
     requires = [":check.passed"],
 )
 
 kernel_inspect(
     name = "inspect",
     visibility = ["//:__subpackages__"],
-    arm = "intra",
+    arm = "kernel_intra",
     cells = CELLS,
     package = package_name(),
 )

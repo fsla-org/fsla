@@ -74,6 +74,9 @@ inline Tensor to_cpu(const Tensor& t) {
   return torch::stable::to(t, torch::stable::Device(torch::headeronly::DeviceType::CPU));
 }
 
+//: FIXED by the contiguous CUDA routing format (docs/specs/interface/bundle.md).
+inline constexpr std::size_t kRoutingAlignment = 128;
+
 //: An operand a kernel reads or writes as a contiguous array of `dtype` on the call's card `device`, refused by `name`.
 inline void check_operand(const Tensor& t, Dtype dtype, int32_t device, const char* name) {
   STD_TORCH_CHECK(t.is_cuda() && t.get_device_index() == device, name, " is on the call's card");

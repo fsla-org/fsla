@@ -16,8 +16,7 @@ from __future__ import annotations
 
 def routing(cell, *, bias: bool = False):
     """The cell's routing as an `fsla.Routing`: each entry its activation (`softmax`, `entmax<alpha>`, `tied`), and a
-    learned projection bias where ``bias`` (reserved: the producer's oracle pair, csrc/fsla/src/produce/tests, builds its
-    layer with one)."""
+    learned projection bias when enabled (reserved: both producer oracles request biased layers)."""
     from fsla_devtools.cells.form import entry
 
     from fsla import Routing, RoutingTerm, entmax, softmax, tied
@@ -75,8 +74,11 @@ def _routes(fx):
     """The routes the layer's producer makes for the prefill."""
     import torch
 
+    from fsla.ops.produce import produce_prefill
+
+    layer, x = fx["layer"], fx["x"][:, :fx["cell"].tokens]
     with torch.no_grad():
-        return fx["layer"]._produce(fx["x"][:, :fx["cell"].tokens])[0]
+        return produce_prefill(x, layer.routing, layer._weights(x))[0]
 
 
 #: each part of a layer fixture, built from the parts it reads; the inputs come from the cell's own generator, so the order

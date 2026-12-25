@@ -11,6 +11,7 @@ kernel's `kernel_obligations` `floor` (bazel/measurements.bzl) points at the tes
 
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("@warpline//:defs.bzl", "warpline_run_floor_test")
+load("//bazel:kernel_targets.bzl", "check_kernel_target")
 
 #: THE LINE (docs/guides/pipelining.md): a kernel's time at most 1.15x the floor of what it executed
 FACTOR = "1.15"
@@ -50,6 +51,7 @@ def checked_cells(macro, cells):
     return cells
 
 def _kernel_floor_impl(name, visibility, cells, owed):
+    check_kernel_target(name, "floor")
     for cell in checked_cells(name, cells):
         warpline_run_floor_test(
             name = cell_target(name, cells, cell),

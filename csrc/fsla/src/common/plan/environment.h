@@ -31,18 +31,25 @@ typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words
 //: the producer's call as its operands state it
 struct ProduceCall {
   std::vector<std::int64_t> widths;
-  std::int64_t read_terms, write_heads, hidden, d_v, tokens, batch_terms;
+  std::int64_t read_terms, write_heads, hidden, d_v, batch_terms;
   bool solves[3];
-  bool tied, residues;
+  bool tied;
 };
 
-//: The producer's compiled key, call mode and device facts for sizing the launch.
-struct ProduceSelection {
-  int residues, decode, stamp;
-  std::int64_t mode, l2_bytes, sm_count;
+struct ProducePrefillSelection {
+  int residues;
+  std::int64_t l2_bytes, sm_count;
 };
 
-ProduceSelection select_produce(const std::vector<std::int64_t>& words, int device,
-                                const ProduceCall& call);
+struct ProduceDecodeSelection {
+  int stamp;
+  std::int64_t sm_count;
+};
+
+ProducePrefillSelection select_produce_prefill(const std::vector<std::int64_t>& words, int device,
+                                               const ProduceCall& call, std::int64_t tokens,
+                                               bool residues);
+ProduceDecodeSelection select_produce_decode(const std::vector<std::int64_t>& words, int device,
+                                             const ProduceCall& call);
 
 }  // namespace fsla::plan

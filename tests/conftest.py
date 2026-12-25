@@ -61,7 +61,7 @@ def reference_produce(layer, x):
     """THE REFERENCE PRODUCER: ``(routes, values, masks)`` of a layer's prefill producer by the torch composition
     (`fsla.routing.composition.compose`, the fp64, host and gradient path), never the CUDA produce kernel: the values raw,
     the masks one a (head, level), token-packed. A test that makes operands for a kernel it tests takes them from here; a
-    test of the producer calls `layer._produce`."""
+    test of the producer calls `fsla.ops.produce.produce_prefill`."""
     from fsla.routing.composition import compose
 
     layout = layer.routing.layout()
@@ -295,7 +295,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
     ``decay`` takes ``None`` (no decay), ``'learned'`` or ``'constant'`` -- the two
     shipped decay SOURCES -- rather than a rate, because which source a model uses is
     the choice the slot exists to express. A test that needs a bundle takes it from
-    the layer's producer: ``layer._produce(x)``.
+    the prefill producer via ``produce_prefill(x, layer.routing, layer._weights(x))``.
     """
     from fsla import FSLA, ConstantDecay, LearnedDecay
 
@@ -311,7 +311,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
 # Driving the producer from bare parameter tensors
 # -----------------------------------------------------------------------------
 #
-# The low-level producer gates in csrc/fsla/src/produce/tests/test_producer.py and
+# The low-level producer gates in csrc/fsla/src/produce_prefill/tests/test_producer.py and
 # tests/integration/test_production_levels.py drive raw parameter tensors directly
 # (route_W, gain_W, ... as bare leaves) rather than a module's parameters, which
 # is what lets them isolate a backward-through-every-tensor gate. The producer is a

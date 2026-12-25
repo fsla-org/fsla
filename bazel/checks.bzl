@@ -11,6 +11,7 @@ whenever its code compiles, a kernel's `:time` and `:inspect` run while a check 
 load("//bazel:defs.bzl", "kernel_check", "library_verdict_test", "tree_test")
 load("@warpline//:defs.bzl", "warpline_compare_test")
 load("//bazel:arms.bzl", "KERNELS")
+load("//bazel:kernel_targets.bzl", "check_kernel_target")
 
 #: the checks whose verdict the library's rule captures (bazel/private/extension.bzl's `_captured`), each read by a test
 #: (bazel/verdicts.py): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1, 3 and 5
@@ -62,6 +63,7 @@ def bound(figure, why, at_most = None, at_least = None, exactly = None, where = 
     return json.encode({"figure": figure, "comparison": comparison, "value": value, "reason": why, "where": where, "arch": arch, "kernel": kernel})
 
 def _kernel_checks_impl(name, visibility, kernel, sources, units, allow, bounds):
+    check_kernel_target(name, "check")
     kernel_check(
         name = name + ".txt",
         visibility = visibility,
@@ -105,6 +107,7 @@ kernel_checks = macro(
 )
 
 def _kernel_lint_impl(name, visibility, package, data):
+    check_kernel_target(name, "lint")
     tree_test(
         name = name,
         visibility = visibility,

@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Four warps drain independent rings of joint rows (docs/guides/blackwell/readout.md).
+// Eight warps drain independent rings of joint rows (docs/guides/blackwell/readout.md).
 #pragma once
 
 #include <cuda_runtime.h>

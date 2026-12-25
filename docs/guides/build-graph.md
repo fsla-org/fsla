@@ -9,7 +9,7 @@ The gate is the whole graph less what needs a device (`bazel test --config=gate 
 test tiers are the graph's targets too (each test tagged with its tier, [below](#checks)), and so are the two wheels (`bazel run //:wheels`,
 [`docs/guides/building.md#wheels`](building.md#wheels)); the census reads the graph's compiles and compiles nothing
 ([below](#census)). Nothing builds outside the graph: `pip install .` refuses (`tools/no_source_build.py`). CI runs the gate, `bazel test --config=gate //...` (the whole graph less what needs a device, built for sm_100a), through the graph, on each push to master (`.github/workflows/gate.yml`, fsla-devtools' reusable gate, on a fresh runner as its `.github/actions/graph` sets one up). A timing session is a device
-action (`bazel build --gpu_work //measure:session_entmax`, [`measurement.md`](measurement.md#sessions)): the graph builds every
+action (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, [`measurement.md`](measurement.md#sessions)): the graph builds every
 entry's bundle and the session's manifest, and its worker holds what the session's needs name -- the card to itself,
 the quiet lock, a clock where one is declared -- for the program it runs, which takes no lock. An instrument's record is a build target (`bazel build --gpu_work //measure:store_oracle_tier`,
 [`measurement.md`](measurement.md#instruments)): an instrument on the device is a device action, routed by its needs,
@@ -157,7 +157,8 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
   (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
   matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry, its planner and the intra
-  and by `produce_arms.h` for the producer) `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
+  and by `produce_prefill_arms.h` and `produce_decode_arms.h` for their respective producers)
+  `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
   (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
   ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
   kernel reads the rows file its plan writes (`arms_file`, `<family>_arm_rows.json`): no arm is written in the tree. Its units are
@@ -395,7 +396,8 @@ its lints among it, and `bazel/` holds only the graph's own machinery:
 - the root package: the build's parameters, the extension, the
   repo-wide checks and the gate;
 - `csrc/fsla`: the kernel tree's units and its own lints, the include roots and the arm families; each directory of `csrc/fsla/src`
-  (`carry`, `carry_plan`, `common`, `common/atoms`, `common/plan`, `decode`, `intra`, `produce`, `readout`) has a BUILD file of its own
+  (`carry`, `carry_plan`, `common`, `common/atoms`, `common/plan`, `common/produce`, `decode`, `intra`, `produce_prefill`,
+  `produce_decode`, `readout`) has a BUILD file of its own
   (`csrc/fsla/src.bzl`): its files as targets (`:sources`, `:headers`), its hand units (`:units`, `:runtime`, `:stamp_unit`) and a self-check
   unit for each of its headers (a directory of `HEADER_DIRS`; a family whose kernel is not built holds its `arms.bzl` alone), so a test
   names the directory it reads (`//csrc/fsla/src/common:sources`) and an edit reruns only the tests that read it;
@@ -532,7 +534,7 @@ names one).
     bazel run //tools:<tool> -- <its arguments>                     # a tree tool, in the checkout (on the graph's environment, but `wheels` and `supported`)
     bazel run //:ratchet_<lint>_baseline -- --shrink                # a ratchet's baseline, shrunk with its fixes
     bazel run //:checks.docrefs -- accept <doc>                            # a doc's citations pinned, read against their targets
-    bazel build --gpu_work //measure:session_entmax                              # a timing session, measured and stored
+    bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048                              # a timing session, measured and stored
     bazel build --gpu_work //measure:store_oracle_tier                         # an instrument on the device, run and recorded
     bazel build //measure:store_static_manifest                     # a build output recorded, unless the store holds it
     bazel run //:checks.results -- show|history|latest|verdict|commit      # the measurements store

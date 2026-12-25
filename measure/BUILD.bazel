@@ -6,7 +6,7 @@ each store one `bazel build` that records a build output -- an instrument on the
 through the store step, the one action that writes into the store. Another workspace (fsla-bench) consumes this package's entries and sides
 as a bundle of this commit (fsla-devtools' `bundle` tag), so two commits time in one session.
 
-    bazel build --gpu_work //measure:session_entmax                     # measure and store (at @fsla//measure:session_entmax)
+    bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048                     # measure and store (at @fsla//measure:session.kernel-produce-prefill-h512-t2048)
     bazel build --gpu_work //measure:memory                             # every entry alone, its peak (at @fsla//measure:memory)
     bazel build //measure:store_static_manifest              # the static manifests, recorded at their store's label
     bazel build --gpu_work //measure:store_oracle_tier                  # the oracle tier on a platform its needs route it to, recorded
@@ -96,7 +96,7 @@ timing_bundle(
     ],
 )
 
-#: EVERY ARM ON EVERY CELL IT TAKES (`entries.bzl`): `produce_<cell>`, `decode_step_<cell>`, ...; an arm whose kernel
+#: EVERY ARM ON EVERY CELL IT TAKES (`entries.bzl`): `kernel_produce_prefill_<cell>`, `kernel_decode_<cell>`, ...; an arm whose kernel
 #: this line does not build records its refusal when a session sets it up
 ENTRIES = timing_entries()
 
@@ -104,13 +104,13 @@ ENTRIES = timing_entries()
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
 
-#: Interleave the two isolated launches and the steady-state op on the same main input.
+#: Interleave the two isolated launches and the prepared sequence on the same main input.
 device_session(
-    name = "session_carry",
+    name = "session.carry-fold-t65536",
     visibility = ["//:__subpackages__"],
     members = {
         arm: ":" + entry_name(arm, "carry-alt-k4-256x256-T65536-s6276")
-        for arm in ["carry_plan", "carry_fold", "carry_fold_op"]
+        for arm in ["kernel_carry_plan", "kernel_carry_fold", "prepared_carry_fold"]
     },
     needs = TIMING_NEEDS,
     requires = [
@@ -121,17 +121,17 @@ device_session(
 )
 
 device_session(
-    name = "session_entmax",
+    name = "session.kernel-produce-prefill-h512-t2048",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-64x64-T2048-s0")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-64x64-T2048-s0")],
     needs = TIMING_NEEDS,
 )
 
 #: THE PRODUCER AT 256 COLUMNS: its one launch on the 65,536-token, four-head cell whose levels are 256 wide, entmax 1.5 and softmax on each side
 device_session(
-    name = "session_entmax_256",
+    name = "session.kernel-produce-prefill-h256-t65536",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("produce", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
     needs = TIMING_NEEDS,
 )
 
@@ -171,13 +171,15 @@ instrument(
     data = [
         "//csrc/fsla/src/carry:oracle.batch%d" % i for i in range(4)
     ] + [
-        "//csrc/fsla/src/carry:fold_oracle.batch%d" % i for i in range(4)
+        "//csrc/fsla/src/carry:oracle_fold.batch%d" % i for i in range(4)
     ] + [
         "//csrc/fsla/src/decode:oracle.batch%d" % i for i in range(5)
     ] + [
         "//csrc/fsla/src/intra:oracle.batch%d" % i for i in range(4)
     ] + [
-        "//csrc/fsla/src/produce:oracle.batch%d" % i for i in range(2)
+        "//csrc/fsla/src/produce_prefill:oracle.batch%d" % i for i in range(2)
+    ] + [
+        "//csrc/fsla/src/produce_decode:oracle.batch%d" % i for i in range(2)
     ] + [
         "//csrc/fsla/src/readout:oracle.batch%d" % i for i in range(4)
     ] + [

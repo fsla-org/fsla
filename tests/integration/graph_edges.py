@@ -12,8 +12,8 @@ from fsla_devtools.timing.sm_clock import KERNEL as STAMP
 _PDL = (int(driver.CUgraphDependencyType.CU_GRAPH_DEPENDENCY_TYPE_PROGRAMMATIC),
         driver.CU_GRAPH_KERNEL_NODE_PORT_PROGRAMMATIC, driver.CU_GRAPH_KERNEL_NODE_PORT_DEFAULT)
 _ORDINARY = (0, 0, 0)
-_FAMILIES = ("produce", "decode", "carry_plan", "carry", "intra", "readout")
-_EARLY = {("produce", "decode"), ("carry_plan", "carry"), ("carry", "intra")}
+_FAMILIES = ("produce_decode", "produce_prefill", "decode", "carry_plan", "carry", "intra", "readout")
+_EARLY = {("produce_decode", "decode"), ("carry_plan", "carry"), ("carry", "intra")}
 
 
 @dataclass(frozen=True)

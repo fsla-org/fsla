@@ -7,6 +7,7 @@ import pytest
 import torch
 
 import fsla
+from fsla.ops.produce import produce_prefill
 from fsla.ops.validation import BackwardNotImplemented, requires_backward
 from tests.conftest import build_layer
 
@@ -45,7 +46,7 @@ def _tiny_routing(requires_grad: bool, device: str = "cpu"):
     B, T, H, d_v, hidden, w = 1, 8, 1, 32, 8, 16
     layer = build_layer(hidden_size=hidden, num_heads=H, widths=(w,), d_v=d_v, routing=_dense_routing()).to(device)
     x = torch.randn(B, T, hidden, device=device, requires_grad=requires_grad)
-    routes, _values, masks, density = layer._produce(x)
+    routes, _values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     v = torch.randn(B, T, H, d_v, device=device, requires_grad=requires_grad)
     return v, routes, masks, density
 
