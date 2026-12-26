@@ -35,6 +35,11 @@ width-16 levels with matching one-hot rows, each with read scale 2²⁵ and writ
 weight is 2¹⁰⁰ × 2⁻⁹² = 256. Intra applies the read factor first, so the weighted score reaches
 approximately 2¹⁰⁰ × 255⁴, beyond fp32 range, before the writer factor 2⁻⁹² × 255⁻⁴ can bring it back down.
 
+Carry rounds the fp32 state to bf16 when publishing the readout image. A finite state value near the
+fp32 limit can round to infinity even when applying the read weight first would give a finite result.
+For example, (2²³ − 1) × 2¹⁰⁵ is finite in fp32 and rounds to infinity in bf16. The persistent state
+write reads the fp32 accumulator directly, so this conversion affects only the readout image.
+
 A u8 byte is exact in bf16. The [joint readout rule](../kernels/intra.md#tolerances) charges the weighted sum
 on both planes before division and one final narrowing. THE OUTPUT LINE IS FP32: a CTA's partials and its adds across CTAs are fp32, with no
 per-channel bound, no state-carried maximum and no line choice on the device; an f16 line is taken only if a measurement

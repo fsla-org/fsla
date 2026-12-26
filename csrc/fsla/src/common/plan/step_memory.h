@@ -50,11 +50,10 @@ struct StepShape {
     return {workspace, count * per_head};
   }
 
-  //: THE CARRY'S CTAs A WRITE HEAD: the carry's launch grid is the write heads times this (`CarryCall::blocks_per_writer`); the arm's share is the narrow one up to its width and the wide one above (`carry_reach`'s ladder over the value width)
+  //: Each fold box occupies a pair of channel partners.
   constexpr std::int64_t ctas_per_head(std::int64_t total_bits) const {
     CarryCall call{};
-    call.arm = {static_cast<int>(carry.levels),
-                channels <= CarryLayout::kNarrow ? CarryLayout::kNarrow : CarryLayout::kWide, 0, 0};
+    call.arm = {static_cast<int>(carry.levels), CarryPair::width(static_cast<int>(channels)), 0, 0};
     call.channels = static_cast<int>(channels);
     call.total_bits = static_cast<int>(total_bits);
     return call.blocks_per_writer();

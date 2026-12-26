@@ -13,6 +13,15 @@ A kernel is measured by its time, its counters and warpline's floor of its own i
 
 Count times rate is a floor, never a prediction. Real-world time is measured at the card's own clocks.
 
+## Comparing timings during a climb
+
+Use the fast timing cells to guide iteration. Runs on different physical GPUs of the same model can
+support a decision when the workloads and settings are comparable. Keep the device and spread with
+each result. A change of GPU alone is no reason to repeat a control. If noise or a change in conditions
+could reverse the decision, repeat only the comparison needed to resolve it.
+
+Reserve same-card runs primarily for final head-to-head numbers, such as comparisons with FlashAttention.
+
 ## Good
 
 A kernel's time read against warpline's floor of what its launch executed, at the time's clock; its HBM bytes and MMAs read against the bytes and flops its implementation spec says the cell requires.

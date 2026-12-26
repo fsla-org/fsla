@@ -4,7 +4,7 @@ are `<file>`, its rows marked `cuda` `<file>_device`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//tests:tier.bzl", "device_test")
+load("//tests:tier.bzl", "cpu_test", "device_test")
 
 exports_files(
     glob(["*.py"]),
@@ -55,11 +55,22 @@ filegroup(
 
 #: THE UNIT TESTS of this package (tests/tier.bzl): each file's CPU rows are `<file>`, its rows marked `cuda` `<file>_device`
 
+cpu_test(
+    name = "test_entry",
+    data = [
+        ":oracle_pair",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "@warpline//:facts_files",
+    ],
+)
+
 device_test(
     name = "test_carry_contract_device",
     file = "test_carry_contract",
     data = [
         ":oracle_pair",
+        "//:pyproject.toml",
         "//:library",
         "//fsla/ops:decode",
         "//fsla/ops:prefill",
@@ -84,6 +95,7 @@ device_test(
         "//hardware:registry",
         "//tests:conftest.py",
         "//tests:descriptors.py",
+        "//tests/oracle:producer_inputs.py",
         "//tests/oracle:tolerances.py",
         "@warpline//:facts_files",
     ],

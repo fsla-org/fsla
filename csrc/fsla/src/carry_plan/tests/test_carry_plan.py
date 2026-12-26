@@ -45,10 +45,10 @@ def test_read_terms_and_offset_mask_storage_reach_the_launch(monkeypatch):
     monkeypatch.setattr("fsla.ops.carry_plan.plan_workspace", lambda *a: torch.empty(256, dtype=torch.uint8))
     out = plan_carry(masks, density, (16, 32), (2, 1), 1, 72, SimpleNamespace(words=(123,)))
     assert len(seen) == 1 and seen[0] is out
-    _, launch = bind_plan(masks, density, (16, 32), (2, 1), 1, 72, SimpleNamespace(words=(123,)), workspace=out)
+    bound, launch = bind_plan(masks, density, (16, 32), (2, 1), 1, 72, SimpleNamespace(words=(123,)))
     launch()
     launch()
-    assert retained[1] is retained[2] and all(workspace is out for workspace in seen)
+    assert retained[1] is retained[2] and all(workspace is bound for workspace in seen[1:])
     with pytest.raises(ValueError, match="read_terms"):
         plan_carry(masks, density, (16, 32), (3, 1), 1, 72, None)
     with pytest.raises(ValueError, match="level"):
@@ -94,7 +94,7 @@ def test_dense_ties_fill_the_innermost_axis_first(widths, dv):
     order = tuple(reversed(range(len(widths))))
     box, fold, read, f_order, r_order, _ = _check(widths, dv, 65, [[255] * len(widths)] * 2, order=order)
     assert fold == read == box and f_order == r_order == tuple(reversed(order))
-    volume = min(math.prod(widths), 1024 if dv <= 32 else 512)
+    volume = min(math.prod(widths), 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
     for w, b in zip(widths, box, strict=True):
         assert b == min(w, volume)
         volume //= b

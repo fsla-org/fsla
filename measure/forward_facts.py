@@ -27,9 +27,6 @@ ORACLES = {
     "kernel_produce_decode": "//csrc/fsla/src/produce_decode:oracle.results",
     "kernel_carry_plan": "//csrc/fsla/src/carry_plan/tests:test_carry_plan_oracle",
     "kernel_carry": "//csrc/fsla/src/carry:oracle.results",
-    "prepared_carry": "//csrc/fsla/src/carry:oracle.results",
-    "kernel_carry_fold": "//csrc/fsla/src/carry:oracle_fold.results",
-    "prepared_carry_fold": "//csrc/fsla/src/carry:oracle_fold.results",
     "kernel_intra": "//csrc/fsla/src/intra:oracle.results",
     "kernel_readout": "//csrc/fsla/src/readout:oracle.results",
     "op_prefill_synthetic_stateless": "//tests/oracle:forward.results",
@@ -135,8 +132,6 @@ def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> d
 def _sequence(name: str, boundary: str, decode: bool) -> list[str]:
     if boundary == "kernel":
         return [name.removeprefix("kernel_")]
-    if boundary == "prepared":
-        return ["scale_products", "carry_plan", name.removeprefix("prepared_")]
     steps = ["decode"] if decode else ["scale_products", "carry_plan", "carry", "intra", "readout"]
     if boundary in ("projected", "layer"):
         steps.insert(0, "produce_decode" if decode else "produce_prefill")

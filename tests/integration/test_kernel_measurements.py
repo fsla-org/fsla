@@ -66,30 +66,27 @@ def _check_target(name, action, arm="", family=""):
     ("produce_decode", "kernel_produce_decode", "time_breakdown"),
     ("produce_prefill", "kernel_produce_prefill", "time_sweep_length"),
     ("carry_plan", "kernel_carry_plan", "time"),
-    ("carry", "kernel_carry_fold", "time_fold"),
-    ("carry", "prepared_carry_fold", "time_fold_prepared"),
+    ("carry", "kernel_carry", "time"),
     ("intra", "kernel_intra", "time"),
 ])
 def test_timing_target_names_the_measured_boundary(family, subject, suite):
     _check_target(suite, "time", subject, family)
 
 
-def test_a_fold_cannot_claim_a_complete_carry_or_a_different_scope():
-    _check_target("inspect_fold", "inspect", "kernel_carry_fold", "carry")
-    _check_target("oracle_fold", "oracle")
-    with pytest.raises(ValueError, match="time_fold"):
-        _check_target("time", "time", "kernel_carry_fold", "carry")
-    with pytest.raises(ValueError, match="time_fold_prepared"):
-        _check_target("time_fold", "time", "prepared_carry_fold", "carry")
-    with pytest.raises(ValueError, match="isolated"):
-        _check_target("inspect_fold", "inspect", "prepared_carry_fold", "carry")
+def test_kernel_targets_require_an_isolated_launch_of_their_family():
+    _check_target("inspect", "inspect", "kernel_carry", "carry")
+    _check_target("oracle", "oracle")
+    with pytest.raises(ValueError, match="expected time"):
+        _check_target("time_other", "time", "kernel_carry", "carry")
     with pytest.raises(ValueError, match="cannot measure"):
         _check_target("time", "time", "kernel_carry_plan", "decode")
+    with pytest.raises(ValueError, match="cannot measure"):
+        _check_target("time", "time", "op_carry", "carry")
 
 
 @pytest.mark.parametrize(("family", "arm", "name"), [
     ("intra", "kernel_intra", "time"),
-    ("carry", "kernel_carry_fold", "time_fold"),
+    ("carry", "kernel_carry", "time"),
 ])
 def test_climb_is_a_separate_strict_subset_of_one_canonical_suite(family, arm, name):
     suites = _target_rules()["timing_suites"]

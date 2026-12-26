@@ -132,6 +132,34 @@ def test_the_helpers_equal_a_brute_force_count_and_the_masks_are_the_rows_nonzer
                 assert bit == int(rows[b, t, h, d] != 0), "a bit is 1 exactly where the row is not zero"
 
 
+def test_a_level_the_caller_knows_is_dense_gets_no_mask_and_the_dense_byte():
+    """``dense`` names (head, level)s in the density's rows: each has no mask and the byte of an absent one, whatever its
+    rows hold, and every other (head, level) is what the call without the word makes."""
+    routes, _ = _bundle((4, 16), 2, 45, 4, 2, keep=0.4)
+    dense = ((True, False), (False, False), (False, True))
+    whole, counted = masks_and_density(routes)
+    masks, density = masks_and_density(routes, dense=dense)
+    masks.check(routes)
+    for row, known in enumerate(dense):
+        for level, absent in enumerate(known):
+            entry = masks.entry(row, level)
+            assert (entry is None) == absent
+            if absent:
+                assert int(density[row, level]) == _dense_byte(routes, level)
+            else:
+                assert torch.equal(entry, whole.entry(row, level)) and density[row, level] == counted[row, level]
+    same, unchanged = masks_and_density(routes, dense=((False, False),) * 3)
+    assert torch.equal(unchanged, counted) and all(torch.equal(same.entry(r, c), whole.entry(r, c))
+                                                   for r in range(3) for c in range(2))
+
+
+@pytest.mark.parametrize("dense", [((True, False),), ((True,), (False,), (True,)), (True, False)])
+def test_dense_levels_of_another_shape_are_refused(dense):
+    routes, _ = _bundle((4, 8), 1, 33, 2, 1, keep=0.4)
+    with pytest.raises((TypeError, ValueError)):
+        masks_and_density(routes, dense=dense)
+
+
 def test_a_level_all_live_is_exactly_255_and_a_level_all_dead_is_one_in_256_the_byte_0():
     routes, _ = _bundle((4, 8), 2, 45, 2, 2, keep=1.0)
     _, density = masks_and_density(routes)

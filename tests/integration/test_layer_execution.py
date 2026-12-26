@@ -60,17 +60,18 @@ def _bundles(tokens: int, heads: int = 2):
     return routes, values, masks
 
 
+@pytest.mark.requires_kernel("carry")
 @pytest.mark.parametrize("tokens", [17, 40, 65])
 def test_only_real_tokens_contribute_to_the_carry_fold(monkeypatch, tokens):
     """Every input contributes one unit of mass and one in each value channel to the first leaf.
     A nonzero bias would route a zero input there too. The layer must request inert extra positions."""
-    from fsla.ops.carry import fold
+    from fsla.ops.carry import carry
     from tests.descriptors import call_descriptor
 
     def fold_step(routes, values, masks, density, *, state):
         assert routes.tokens == (tokens + 63) // 64 * 64
         descriptor = call_descriptor(routes, values, state, serving="carry")
-        fold(routes, values, masks, density, descriptor, state_in=state._plane, state_out=state._plane)
+        carry(routes, values, masks, density, descriptor, state_in=state._plane, state_out=state._plane)
         return values, state
 
     monkeypatch.setattr("fsla.execution.prefill.prefill", fold_step)

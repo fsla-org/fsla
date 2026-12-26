@@ -28,16 +28,33 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     box = struct.unpack_from("<4H", record)[:depth]
     fold, f_order = _traversal(record, 8, depth)
     read, r_order = _traversal(record, 24, depth)
-    assert math.prod(box) == min(math.prod(widths), 1024 if dv <= 32 else 512)
+    assert math.prod(box) == min(math.prod(widths), 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
     cluster, read_box = (struct.unpack_from("<4H", record, at)[:depth] for at in (_BOXES_AT, _BOXES_AT + 8))
     assert math.prod(read_box) == math.prod(box)
+    #: the cluster box is the CTAs that exchange rows: a level, the larger of the two boxes
+    assert cluster == tuple(max(b, s) for b, s in zip(box, read_box, strict=True))
     for w, c, b, s, f, r in zip(widths, cluster, box, read_box, fold, read, strict=True):
         assert min(c, b, s, f, r) > 0 and w % c == 0 and c % b == 0 and c % s == 0 and b % f == 0 and s % r == 0
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    first, second, read_units, batch, remaining = struct.unpack_from("<5i", record, 40)
-    assert batch in (16, 32, 64, 128) and first * 16 == 2 * batch and read_units == 24 and remaining >= 0
-    assert second == 0 if fold == box else second * 16 >= 2 * batch
+    windows, slots, mask_bytes, digit_bytes, spare = struct.unpack_from("<5i", record, 40)
+    share = 16 if dv <= 32 else 32 if dv <= 64 else 64
+    n = min(math.prod(fold), 64 if share == 64 else 128)
+    assert math.prod(cluster) // math.prod(box) in (1, 2, 4)
+    assert windows == 2 and mask_bytes == 16384 and spare >= 0
+    assert slots == (4 if share == 64 or n == 128 else 8)
+    code, fs, rs, a, b, f_raw, r_raw, end = struct.unpack_from("<8I", record, 352)
+    assert end and (16 << (code & 3)) == n
+    assert (16 << (code >> 2 & 7)) == math.prod(fold)
+    assert (16 << (code >> 5 & 7)) == math.prod(read)
+    band, group = 16 << (code >> 8 & 7), 1 << (code >> 11 & 3)
+    assert band <= math.prod(read) and 16 * group <= band
+    assert (16 << (code >> 19 & 7)) == math.prod(box)
+    assert a == 56 * 1024 + math.prod(box) * (2 * share + 24)
+    assert b == a + 4096 * group and f_raw == b + slots * n * 32
+    assert r_raw == f_raw + fs * (2 << (code >> 13 & 3))
+    assert end == r_raw + rs * (2 << (code >> 15 & 3))
+    assert digit_bytes == n * 32
     bases = _BASES.unpack_from(record, _BASES_AT)
     output = packed[_RECORD:].view(torch.int32)
     offset = 0

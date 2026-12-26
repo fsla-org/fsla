@@ -9,18 +9,20 @@ measured prices.
 
 ## Components and the skeleton
 
-A COMPONENT is a device function with one job (a head, a ring's issue, a step's body, a relayout, a sweep) -- whatever
-the kernel's `@region` markers name: a function, a struct or a struct's method. Each is stated before code: its floors (tensor: its MMAs at the card's rate; bandwidth: bytes over the stream's rate; latency: chain depth at the
-stated prefetch distance), its instructions by class derived from the design's own operation count, and who executes it
-how many times (a per-window job is done once a CTA, by one warp or split across warps -- never replicated on every
-warp).
+A component is a complete piece of the kernel that can be built and timed with the other pieces stubbed.
+In the carry, the scheduler, fold and readout are components. One component can span several warp roles and
+many `@region` markers. The markers attribute work within the component. For example, the fold includes saving
+the rows that its tensor steps will overwrite and forwarding the rows needed by peers.
 
-The kernel is composed from STUB components before any is implemented: each stub has the real signature, the real
-shared-memory tenants and edges, and does the cheapest thing that keeps the composition correct in shape (a zero fold, a
-pass-through head), so the final form and its phase structure compile before the first real component lands. Components
-are then implemented one at a time into the skeleton, each read against its floor in its region of the kernel's instruction stream (its stamped run too, where the kernel has one) before the
-next begins; a cross-phase lever (an overlap, a reorder around a barrier, a parallel form) is taken only after every
-phase it composes is at its floor, sparse and dense.
+Before writing code, state the tensor work at the card's MMA rate, bytes at each stream's rate and chain depth at
+the chosen prefetch distance. Derive instruction counts by class from the design. Name the warps that do the work
+and how often they do it. Split a CTA's per-window work among warps only when each warp has a distinct part.
+
+Build the skeleton with all signatures, shared-memory allocations and hand-offs in place. Each stub does the
+cheapest work that keeps the shape correct, such as a zero fold or a pass-through head. Predict the time of
+the next complete component, time it in that skeleton, then time it with its predecessors. Use its regions to
+locate the gap to its floor. Bring each component near its floor before starting the next. Tune overlap across
+phases once the participating phases reach their floors on both sparse and dense cells.
 
 ## Stating a component
 
@@ -37,6 +39,35 @@ phase it composes is at its floor, sparse and dense.
 5. HOIST BY FREQUENCY: every value is computed at the outermost level its inputs allow -- once a kernel, a window, a
    digit or list, a token, a step, an element -- and never again below it, within the register line
    ([registers](registers.md#budgeted-per-phase)).
+
+## From a scheduled item to an issue group
+
+Write a lane's program through its last local use. Mark where another lane, a collective operation or
+a hardware restriction first needs the result. For each scheduled instruction, separate the work that
+occurs at each frequency.
+
+| Frequency | What to account for |
+|---|---|
+| Instruction | Snapshot the fields the role reads. Resolve fixed geometry, destinations and strides. |
+| Repetition | Advance references and apply first and last flags only on the specified iterations. |
+| Input item | Load each ID and derive its reusable address terms. State which consumers need them. |
+| Hardware request | Form the final operands, including any moves to uniform registers. |
+| Completion group | Count readiness, issue, commit and the last read that permits each overwrite. |
+
+Trace a partial batch as well as a full one. Count parallel setup once per warp trip and a serialized
+loop once per live request. Time the role with a fixed amount of work. Hold the storage budget fixed
+when comparing batch widths, then hold batch width fixed when measuring the benefit of another stage.
+Compare independent warp progress, preparation of a later batch in registers and transfers in flight
+separately. A pipeline can overlap all three while still competing for instruction issue and memory
+bandwidth. A consumer that waits for a later operand before releasing the current one can stall its
+own producer.
+
+In carry, distinguish the writer packet, the physical leaf fragment and the set of copies needed by
+the packet. A lane can prepare four token positions across levels while a single thread issues a
+whole packet. A value loader can instead keep a channel slice for the transpose. For expansion, test
+reuse of a token's outside factors only across leaves that keep those coordinates fixed. At reduction,
+count the tag lookup once per owned vector and preserve the single contribution of mass. The same
+analysis applies to the scheduler's list cursor and to state capture before overwrite.
 
 ## Checking it
 

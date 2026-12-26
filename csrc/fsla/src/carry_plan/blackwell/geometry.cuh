@@ -104,10 +104,10 @@ struct Work {
 };
 
 struct Reuse {
-  int writer, read, slices;
+  int writer, read;
 
   __device__ __forceinline__ float score(float visits, int volume, int cost) const {
-    return visits * (cost + 2 * slices * volume);
+    return visits * (cost + 2 * volume);
   }
 
   __device__ __forceinline__ float gain(const Work& prev, const Work& next) const {
@@ -156,11 +156,11 @@ __device__ __forceinline__ int line_count(Shape tile) {
   return lines;
 }
 
-template <int Depth, int Share, class Bt, class Policy = Reuse>
+template <int Depth, int Share, int Window, class Bt, class Policy = Reuse>
 __device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
   using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
   auto& table = *Tiles::template get<ProbabilityTile>();
-  constexpr plan::CarryLayout layout{Depth, Share};
+  constexpr plan::CarryPair layout{Share};
   constexpr int kLevels = plan::kCarryMaxLevels;
 
   const int level = lane % kLevels;
@@ -191,7 +191,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   const int storage = args.order[level % Depth];
   const auto fold = rank_levels<Depth>(w, storage, lane);
   const auto read = rank_levels<Depth>(sum, storage, lane);
-  const Policy policy{2 * args.channels, 4 * (args.channels + 1), layout.slices(args.channels)};
+  const Policy policy{2 * args.channels, 4 * (args.channels + 1)};
   const Candidates<Depth, Policy> choices{table, fold, read, policy, read_terms, lane};
 
   Shape box = (kSeedBits << (8 * fold.level(0))) | (kSeedBits << (8 * read.level(0)));
@@ -199,9 +199,9 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   const int limit = ops::last_set(args.widths[grow]);
   const int total = ops::lane_sum(writer ? ops::last_set(args.widths[level]) : 0);
   const int target = layout.volume_bits(total);
-  //: The box grown is the cluster's: a CTA's volume times the cluster's CTAs, within the leaves.
-  //: A side's tile stays inside a CTA's own box, so it is scored up to a CTA's volume.
-  const int region = min(total, target + args.cluster_bits);
+  //: The box grown is the cluster's: a pair's volume times the cluster's pairs, within the leaves.
+  //: A side's tile stays inside a pair's own box, so it is scored up to the pair's volume.
+  const int region = min(total, target + args.cluster_bits - 1);
   int bits = fold.level(0) == read.level(0) ? kSeedBits : 2 * kSeedBits;
   ops::warp_sync();
   auto best = choices.evaluate(box, min(bits, target));
@@ -220,17 +220,16 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
 
   const int f = line_count<Depth>(best.fold.tile);
   const int t = line_count<Depth>(best.read.tile);
-  //: The cluster box cut the fold side's way is a CTA's fold box; cut the read side's way, its
-  //: read box. With one CTA a cluster both are the cluster box.
+  //: The cluster box cut the fold side's way is a pair's fold box; cut the read side's way, its
+  //: read box. With one pair per cluster both are the cluster box.
   const Shape fold_box = fold.template prefix<Depth>(box, target);
   const Shape read_box = read.template prefix<Depth>(box, target);
-  const auto rings =
-      layout.partition(Bt::kTraits.caps.smem_per_cta_optin, best.fold.tile == fold_box ? 1 : 2);
-
   auto& out = *args.record;
   if (writer) {
     out.box[level] = 1 << exponent(fold_box, level);
-    out.cluster[level] = 1 << exponent(box, level);
+    //: The pairs that hand rows to each other: a level both cuts split alike takes none across, so
+    //: the published cluster box is the larger of the two boxes a level, within the box grown.
+    out.cluster[level] = 1 << max(exponent(fold_box, level), exponent(read_box, level));
     out.read_box[level] = 1 << exponent(read_box, level);
     out.fold.order[level] = fold.level(level);
     out.read.order[level] = read.level(level);
@@ -240,7 +239,16 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   if (lane == 0) {
     out.fold.lines = f;
     out.read.lines = t;
-    out.rings = rings;
+  }
+  //: Geometry fields come from different lanes of this warp.
+  ops::warp_sync();
+  if (lane == 0) {
+    constexpr int capacity = Bt::kTraits.caps.smem_per_cta_optin;
+    const auto route = plan::carry_route<Depth, Share>(out, capacity);
+    out.route = route;
+    const int n = route.fragment();
+    out.rings = {2, 2 * layout.steps(n), layout.kMaskBytes, n * layout.kK,
+                 capacity - static_cast<int>(route.end)};
   }
   static_for<kLaneTerms>([&](auto i) {
     const int row = term(i);

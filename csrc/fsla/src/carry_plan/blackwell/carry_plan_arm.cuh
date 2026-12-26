@@ -37,7 +37,8 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
     stamps.stamp(warpline::id(warpline::kPhaseBegin, 0));
   }
   const int rank = ops::warp_uniform(thread / ops::kBallotLanes);
-  if (block == 0 && blockIdx.y == 0 && rank == 0) select_geometry<Levels, Share, Bt>(args, thread);
+  if (block == 0 && blockIdx.y == 0 && rank == 0)
+    select_geometry<Levels, Share, Window, Bt>(args, thread);
   if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));
   //: @region publication
   ops::grid_publish();

@@ -168,7 +168,7 @@ kernel_obligations(
     stored = "@fsla//csrc/fsla/src/readout:time",
     floor = "//csrc/fsla/src/readout:floor",
     unit = "csrc/fsla/src/readout/tests/test_readout_contract.py",
-    integration = {"owed": "the composed prefill waits on the carry's read phase"},
+    integration = {"owed": "the composed prefill waits on numerical carry"},
     first_run = "unit",
     layout = "csrc/fsla/src/readout/tests/test_readout_storage.py::test_round_trip_of_the_warp_walk_to_token_major_pieces",
 )

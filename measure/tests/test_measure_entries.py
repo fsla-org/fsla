@@ -36,7 +36,7 @@ def test_every_subject_is_one_entry_on_every_cell_of_its_kind_it_takes():
     for entry in entries:
         params = json.loads(entry["params"])
         assert params["scope"] == SUBJECTS[params["arm"]].level
-        assert params["scope"] in {"kernel", "prepared", "op", "projected", "layer"}
+        assert params["scope"] in {"kernel", "op", "projected", "layer"}
     declared = {(json.loads(e["params"])["arm"], e["cells"][0].removeprefix("@fsla_cells//:")) for e in entries}
     for arm, name in declared:
         plan = oracle_requirement(SUBJECTS[arm], cell(name))

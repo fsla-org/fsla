@@ -6,7 +6,7 @@ import pytest
 import torch
 
 import fsla
-from fsla.ops.carry import fold
+from fsla.ops.carry import carry
 from fsla.ops.prefill import PrefillContext, descriptor_of
 from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.state_format import bytes_equal
@@ -18,6 +18,7 @@ from tests.integration.stream_discipline import (
 )
 
 
+@pytest.mark.requires_kernel("carry")
 @pytest.mark.cuda
 @pytest.mark.parametrize("width", [45, 65, 96, 97, 128])
 @torch.no_grad()
@@ -31,7 +32,7 @@ def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
     state = layer.new_state(1, prefix.device)
     routes, values, masks, density = produce_prefill(prefix, layer.routing, layer._weights(prefix))
     call = descriptor_of(PrefillContext(routes, values, masks, density, state=state), serving="carry")
-    fold(routes, values, masks, density, call, state_out=state._plane)
+    carry(routes, values, masks, density, call, state_out=state._plane)
     assert torch.count_nonzero(state._plane)
     serial = layer.new_state(1, prefix.device)
     serial._plane.copy_(state._plane)

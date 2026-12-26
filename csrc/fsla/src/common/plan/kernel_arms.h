@@ -93,11 +93,10 @@ struct CarryMatcher {
 
   static bool launch_reflects(const Facts& d) {
     const auto a = arm(d);
-    const int share =
-        Read::d_v(d).lo <= CarryLayout::kNarrow ? CarryLayout::kNarrow : CarryLayout::kWide;
+    const int share = CarryPair::width(static_cast<int>(Read::d_v(d).lo));
     return a.levels == Read::levels(d).lo && a.share == share && a.stamp == Read::stamp(d).lo
            && a.window == prefill_window(d)
-           && CarryLayout{a.levels, a.share}.minimum_bytes() <= Read::smem_per_cta_optin(d).lo;
+           && CarryPair::kRequiredBytes <= Read::smem_per_cta_optin(d).lo;
   }
 };
 

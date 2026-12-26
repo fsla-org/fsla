@@ -1,3 +1,3 @@
 {"python": "3.11"}
 {"pinned_at": "4af9f0aa9e54", "reviewed": true, "sha256": "9568fd5ef91e1dcc", "target": "docs/specs/kernels/decode.md#joint-coefficient"}
-{"pinned_at": "eabeb24a5340", "reviewed": true, "sha256": "18f6e2e5c90762ae", "target": "docs/specs/precision/formats.md#scale-range"}
+{"pinned_at": "307d24c4fc21", "reviewed": true, "sha256": "4193c66b3a805d9b", "target": "docs/specs/precision/formats.md#scale-range"}

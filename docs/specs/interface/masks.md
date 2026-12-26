@@ -19,9 +19,11 @@ exposed: <a id="suggestion"></a>the masks are a suggestion the kernels may take.
 
 <a id="mask-bit"></a>The producer emits the prefill's masks, its bit saying the quantized u8 digit is nonzero (balloted in the epilogue that
 writes it). <a id="no-mask-dense"></a>A write level or read term's level whose declared activation cannot make exact zeros has no mask (absent, dense) and the density
-byte of its logical over its aligned width (255 where they are one), from the declaration and never from the data; one that can make zeros always gets its mask. The helpers
+byte of its logical over its aligned width (255 where they are one), from the declaration and never from the data; one that can make zeros always gets its mask from the producer. The helpers
 `fsla.masks_and_density(routes)` and `fsla.density_of_masks(routes, masks)` build them on the operands' device with no
-host read.
+host read. <a id="known-dense"></a>A caller of `fsla.masks_and_density` can name the levels it knows are dense, its optional argument
+`dense`: they get no mask. Nothing is skipped where there is no mask, so naming a level that has zeros costs time and
+changes no result.
 
 ## Why
 
@@ -30,3 +32,6 @@ Blake (2026-12-15): "I mean the oracle also shouldn't take masks".
 Blake (2026-11-24): "if it's zero you are guaranting to use this value is zero. If it's not zero, you will get a wrong
 answer. If it's 1, it can be anything"; (2026-11-28) "one mask per (head, level) including write"; (2026-11-29)
 "1. suggestion"; (2026-11-24) "like if it's declared no zeroes, we just don't make the masks".
+
+Blake (2026-12-21), on a caller with no declared activation whose levels are dense: the helpers we expose "should take in a
+param that says skip building mask here i know its dense, and we just pass that in".

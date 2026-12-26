@@ -14,7 +14,7 @@ from fsla_devtools.compare import Cell, assert_slots_close
 from fsla_devtools.timing.stopwatch import Replay
 
 import fsla
-from fsla.ops.carry import bind_fold, output_planes, scale_products
+from fsla.ops.carry import carry
 from fsla.ops.produce import produce_decode, produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
@@ -209,33 +209,27 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("prepared", [False, True], ids=["op", "kernel"])
+@pytest.mark.requires_kernel("carry")
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
-def test_fold_graph(prepared, timed, evidence):
+def test_carry_state_graph(timed, evidence):
     layer, tokens = _fixture(64, False, "cuda")
     x = tokens[0].repeat(1, 64, 1)
     routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     state = layer.new_state(1, x.device)
     descriptor = call_descriptor(routes, values, state, serving="carry")
-    plan = call_descriptor(routes, values, state, serving="carry_plan") if prepared else None
-    products = scale_products(routes)
-    fold = bind_fold(routes, values, masks, density, descriptor, *output_planes(routes, values),
-                     None, state._plane, plan_descriptor=plan, products=products)
 
     def launch():
-        if not prepared:
-            scale_products(routes, out=products)
-        fold()
+        carry(routes, values, masks, density, descriptor, state_out=state._plane)
 
     read, write = routes.dequantized()
     _, reference = naive_fsla(values, read, write, routes.topology, None, output_final_state=True)
     cell = carry_rule_cells(routes, values, reference)[2]
-    evidence["configured"] = {"dependent": not prepared, "planned": prepared}
+    evidence["configured"] = {"dependent": True, "planned": False}
     launch()
     eager = state.materialize()
     graph = _capture(launch, state._plane.zero_, timed)
-    _check_graph(graph, ("carry",) if prepared else ("carry_plan", "carry"), timed, evidence)
+    _check_graph(graph, ("carry_plan", "carry"), timed, evidence)
     for label in ("eager", "replay", "reset"):
         if label != "eager":
             state._plane.zero_()
@@ -377,8 +371,7 @@ _SUBJECTS = (
     ("kernel_produce_decode", _LAYER, ("produce_decode",)),
     ("kernel_decode", "decode-alt-k4-64x64-q2-dv32-s7102", ("decode",)),
     ("kernel_carry_plan", _CARRY, ("carry_plan",)),
-    ("kernel_carry_fold", _CARRY, ("carry",)),
-    ("prepared_carry_fold", _CARRY, ("carry_plan", "carry")),
+    ("kernel_carry", _CARRY, ("carry",)),
     ("kernel_intra", _CARRY, ("intra",)),
     ("kernel_readout", _CARRY, ("readout",)),
 )
@@ -393,7 +386,10 @@ def test_diagnostic_cases_name_registered_subjects():
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize(("arm", "name", "visits"), _SUBJECTS, ids=[arm for arm, _, _ in _SUBJECTS])
+@pytest.mark.parametrize(("arm", "name", "visits"), [
+    pytest.param(arm, name, visits, id=arm, marks=pytest.mark.requires_kernel("carry") if "carry" in visits else ())
+    for arm, name, visits in _SUBJECTS
+])
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_registered_launch_graph(arm, name, visits, timed, evidence):

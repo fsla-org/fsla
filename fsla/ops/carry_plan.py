@@ -26,19 +26,19 @@ LEVELS = 4
 
 
 def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
-               descriptor, *, workspace: torch.Tensor | None = None) -> torch.Tensor:
+               descriptor) -> torch.Tensor:
     """The workspace the planning launch wrote for ``masks``, zeroed when made. ``widths`` are the digits of each of the
-    call's levels; ``heads`` is ``(batch terms, batch heads)``, 1 to 8 read terms per write head; ``tokens`` the
+    call's levels; ``heads`` is ``(batch terms, batch heads)``, 1 to 16 read terms per write head; ``tokens`` the
     call's tokens a head; ``dv`` the true value width. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
     (head, level); ``density`` is ``[1 + G, D]``. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the
     prefill's), whose arm the planning launch's matcher picks."""
-    workspace, launch = bind_plan(masks, density, widths, heads, tokens, dv, descriptor, workspace=workspace)
+    workspace, launch = bind_plan(masks, density, widths, heads, tokens, dv, descriptor)
     launch()
     return workspace
 
 
 def bind_plan(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
-              descriptor, *, workspace: torch.Tensor | None = None):
+              descriptor):
     """Validate and pack the input planes once, retaining their aligned storage for repeated launches."""
     batch_terms, writers = heads
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
@@ -46,8 +46,7 @@ def bind_plan(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, d
     if batch_terms != writers * masks.read_terms:
         raise ValueError("carry_plan mask read_terms disagrees with batch terms and heads")
     tensors, slots, masked = present_masks(masks)
-    if workspace is None:
-        workspace = plan_workspace(widths, masked, heads, tokens, density.device)
+    workspace = plan_workspace(widths, masked, heads, tokens, density.device)
     planes = [mask if mask.is_contiguous() and mask.data_ptr() % 16 == 0
               else mask.clone(memory_format=torch.contiguous_format) for mask in tensors]
     launch = partial(extension().carry_plan, workspace, density.contiguous(), planes, slots, list(widths),

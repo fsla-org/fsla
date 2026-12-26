@@ -6,13 +6,9 @@ def check_kernel_target(name, action, arm = "", package = ""):
     if arm:
         family = package.split("/")[-1]
         scope, _, subject = arm.partition("_")
-        if scope not in ("kernel", "prepared") or (subject != family and not subject.startswith(family + "_")):
+        if scope != "kernel" or (subject != family and not subject.startswith(family + "_")):
             fail("%s:%s cannot measure %s" % (package, name, arm))
         base += subject[len(family):]
-        if scope == "prepared":
-            if action != "time":
-                fail("%s requires an isolated kernel" % action)
-            base += "_prepared"
 
     if name == base:
         return

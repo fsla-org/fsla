@@ -39,6 +39,26 @@ ones: `address_unfused` (an unfused wide address), `uniform_waterfall` (a value 
 shared by independent loads), with `branch_around_access` for a guarded reduction. Fix the lowering or the source until the
 compiled count is the target's plus ptxas's dummies, and the kernel's `:check` passes.
 
+### Checking a single-thread burst
+
+A fixed source order does not guarantee a single election. On Blackwell, inspect the back edge around
+each tensor transfer. An ELECT followed by register broadcasts, a transfer and BRA.U.ANY can execute
+once per participating lane. A lane-number predicate can still produce this loop. A warp join orders
+the participating threads but does not move their private operands to the issuer.
+
+For example, let four lanes each prepare four row coordinates for one 16-token packet. Compare giving
+each lane the transfer with having one elected lane drain all four requests. In the latter form, compare
+shuffling the coordinates with storing one vector per lane in warp-private shared memory. Join before
+reading those vectors and before reusing the scratch. The issuer can release coordinates after reading
+them even while the copies are in flight. Landing storage has its own completion and last-reader edges.
+
+Locate the election relative to the packet loop. Check whether the compiler loads several coordinate
+vectors before their first use, gives successive issues independent uniform-register tuples and waits
+before overwriting a tuple still in use. Count the selection loop, address arithmetic, spills and
+synchronization in addition to the transfers. Encoded waits show dependencies. Measure exposed stalls
+before attributing time to them. Repeat this analysis for contiguous inputs, where computing the start
+address directly can remove the entire coordinate handoff.
+
 ## 5. Schedule
 
 Model the whole CTA: each role's positions per window, its hand-offs, credits and waits, on the card's facts

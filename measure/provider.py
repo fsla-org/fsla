@@ -119,7 +119,7 @@ def arms(data, stamp_level: int = 0) -> dict:
         raise TypeError(f"fsla's runner takes a central carry, layer or decode cell, got a {data.kind} cell")
     out = {}
     for subject in SUBJECTS.values():
-        if stamp_level and subject.level != "kernel" and not subject.stamps_call:
+        if stamp_level and subject.level != "kernel":
             continue
         if subject.name in applicable(data) and _kernel_carried(subject.name, data, stamp_level):
             out[subject.name] = partial(_build, subject.name, data, stamp_level)

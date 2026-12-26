@@ -12,6 +12,13 @@ A kernel's oracle is its `kernel_oracle` (`bazel/oracle.bzl`): its arms are cent
 
 Blake (2026-12-08): "I think the validation framework is not needed, we just need tests. thats the standard way, we can do that in a structured way, even as oracle tests and then we also get correctness guarantees for free".
 
+## Correctness during a climb
+
+Use small timings to judge individual changes. Keep each change reproducible so a failure can be traced to the
+step that introduced it. Run the full kernel oracle on the accumulated changes at a correctness checkpoint,
+such as before committing and merging the batch. A timing miss calls for a performance investigation.
+The oracle checks the answers. First-run timeouts and targeted checks of a changed hand-off still apply.
+
 ## Good
 
 A component lands with its unit test, its oracle arms and its `:sanitize` tests; the oracle arms include a cell of every corner draw, each a real call of the op, a corner the kernel does not serve an owed arm with its reason.

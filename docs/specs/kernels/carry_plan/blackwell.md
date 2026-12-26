@@ -17,16 +17,33 @@ density and mask data. All CTAs of the call consume the same geometry. The priva
 
 ### Launch envelope
 
-Let d be the true value width, s the number of slices and N the product of the aligned level widths. Through 32 channels
-use share 32, otherwise share 64. Set s to the ceiling of d divided by the share. At these shares the box capacities
-are 1,024 and 512 leaves respectively. The volume V is the lesser of capacity and N. Thus each write batch-head
-needs s × N/V carry CTAs, independently of the box shape. The [window](../window.md) is common to the prefill arms.
+Let d be the true value width and N the product of aligned level widths. A pair owns both
+channel shares. The [window](../window.md) is common to the prefill arms.
 
 Reserve a fixed record and aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
 before alignment, is ceil(T/32) times the sum of aligned widths over present write and per-term masks. If only the union
 of the read terms' presence bits is available when sizing, charge every term for each present read level.
 Use checked arithmetic for the full allocation, launch dimensions and strides. The bound covers extent one and
 does not rely on a density estimate.
+
+### Paired launch envelope
+
+One pair owns one box and both channel halves. Divide the true width into two equal upper bounds S,
+choosing S = 16, 32, 64 for d through 32, 64, 128 respectively. A pair holds V = min(N, 32768 / S)
+leaves. A head has N / V boxes and twice that many CTAs. The low bit selects the channel half.
+All CTAs in a pair see the same execution tiles. A wide pair consumes the same slot twice, once per
+32-channel pass. The planner charges coefficient generation once at all widths.
+
+A cluster holds one, two or four whole pairs. The hardware cluster and the number of pairs that exchange
+are distinct. Grow the region by the log count of pairs, cap each traversal at V, and compute each
+level's published extent as the larger of its two cuts. The partner bit never contributes a leaf bit.
+Where the grid fits fewer pairs than a cluster can hold, reduce the cluster to a whole divisor of the grid
+within one head. Reject a card with no resident pair before launching either kernel.
+
+Keep the selected logical tile even when its physical steps are narrower. The maximum fold N is 128 at
+shares 16 and 32 and 64 at share 64. For larger tiles, consecutive N-wide fragments consume the same list.
+A pair uses a single persistent state image per CTA. The mask and range layout and call workspace are
+independent of the inner tensor steps.
 
 ### Segmented calls
 
@@ -71,28 +88,26 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
 3. **Choose execution tiles.** Within the box each side starts with its batch line and grows by powers of two
    along its density order. Exhaust each level's extent before growing the next. Check all legal prefixes,
    including the initial line. At L leaves let F and R be the
-   respective predicted visits. Minimize F × (2d + 2sL) for fold and R × (4(d+1) + 2sL) for readout. These
-   compare bytes gathered or reduced plus BF16 operands generated across slices. This is a reuse heuristic.
+   respective predicted visits. Minimize F × (2d + 2L) for fold and R × (4(d+1) + 2L) for readout. These
+   compare bytes gathered or reduced plus BF16 operands generated once across the pair. This is a reuse heuristic.
    Prefer the smaller tile on equal scores. Use the same rule when estimating potential reuse in step 2.
-4. **Divide storage.** Reserve controls, headers, index arrays, packets, publication offsets, the image,
-   batch lists and fixed staging space. Include alignment padding and the tile of ones in
-   `CarryLayout::fixed_bytes`. Budget one writer for a single fold tile and two otherwise.
-   `partition` chooses the largest power of two up to `kMaxUnits` strips per header that fits
-   `kHeaders` headers for every active writer. Each strip holds 16 token values across the channel share.
-   The fold pools the strips. Each burst slot needs two strips and room for its factors and digits.
-   `Sync::make` limits the slot count to the largest power of two up to `kBurstSlots` that fits both
-   allocations, including any remaining bytes that `Staging::spare` makes available to the tile.
-   Every admissible geometry must fit the arm's minimum layout.
+4. **Divide storage.** Use the paired resource calculation for both admission and ring sizing. Reserve
+   the image, mask slabs and directories, additional input strips, control and row tags. Grant two
+   complete fold groups, one page per scheduler and two read stages before spending spare capacity.
+   Fund at least two raw slots for each side. Halve the physical read band when necessary
+   without changing the logical read tile. Publish the band, team group size, depths, strides
+   and operand offsets with the geometry in the same record. Each role selects its register
+   program from that route. No actual mask population can exhaust a list.
 
-Publish the extents of the cluster box, of a CTA's fold box and of its read box
-([the three boxes](../carry/blackwell.md)), both tile shapes and traversals, range locations and ring configuration.
-The box the selection grows is the cluster's: step 2 runs until the volume is V times the cluster's CTAs, a number
-the host's launch gives the planner, each side's tile still scored within a CTA's volume V. A CTA's fold box is the
-first V leaves of the cluster box in the fold side's order, and its read box the first V in the read side's. With one
-CTA a cluster the three boxes are one and nothing is transferred. The carry's launch chooses the cluster, the largest
-that runs in the unclustered launch's waves on the device, and gives the planner and its own launch the same one. Every offset is
-relative to a declared allocation. The record fixes capacities for the call. Actual listed rows determine each
-reservation. A long list continues through successive batches, including when every token qualifies.
+The launch chooses the largest supported cluster that fits the unclustered wave count. Step 2 grows a box of
+V leaves per pair in that cluster, capped by the head size. Each side takes the first V leaves in its own
+order to obtain its pair box. Step 3 scores tiles inside those pair boxes.
+
+Publish [the three boxes](../carry/blackwell.md), the tile shapes and traversals, range locations and ring
+configuration. The published cluster extent at each level is the larger of the fold and read pair extents.
+This gives the smallest group of pairs closed under row exchange. Equal boxes give a group of one even
+when the launch cluster is larger. Every offset is relative to a declared allocation. The record fixes
+capacities for the call. Actual listed rows determine each reservation. A long list continues through successive batches, including when every token qualifies.
 
 ### Irreducible work
 

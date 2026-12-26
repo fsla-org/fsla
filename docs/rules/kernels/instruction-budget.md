@@ -34,6 +34,23 @@ Keep the trace with the implementation guide or the code. Reuse the component's 
 Apply the component development order before combining phases. Identify any stand-in consumers in the evidence
 and limit the conclusion to the work measured.
 
+## Scheduled work and single-thread issue
+
+For each role, start with a lane that takes an independent item from its first lookup through its last
+local use. Compare wider batches with splitting the item at the hardware operations that need cooperation.
+State the lane's item, the warp's batch, the issuing thread or group, the register stages in flight and
+the depth of each storage ring separately. Justify any coupling between them.
+
+Charge each consumer for interpreting the schedule. Bind a field at the longest lifetime its inputs and
+register budget permit. An independent instruction carries or references everything needed to interpret
+it. Pipelining may overlap instructions. Reuse across them requires an explicit dependency and lifetime.
+A repeated body can reuse its decoding even when its input references advance.
+
+For an operation issued by one thread, evaluate keeping the same elected issuer across a run of ready
+operations. Check the compiled loop for repeated elections, operand moves, convergence and waits on
+register reuse. Price the whole path through preparation, handoff, issue and retirement, including the
+slowest participating lane and any work serialized per request.
+
 ## Good
 
 Eight lanes each load a pair of IDs once. The trace shows which channel lanes use each pair, how the warp

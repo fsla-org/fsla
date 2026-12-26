@@ -170,8 +170,8 @@ tree_part(
 )
 
 #: THE PREFILL OP'S ORACLE (bazel/oracle.bzl): `:oracle.<cell>`, the op's pair on each oracle cell that enters fresh and the multi-window cells that enter carried, the four-window
-#: cell also chained over its halves. The composed prefill awaits the carry's read phase.
-_NOT_BUILT = "the composed prefill waits on the carry's read phase"
+#: cell also chained over its halves. The composed prefill awaits numerical carry.
+_NOT_BUILT = "the composed prefill waits on numerical carry"
 _NOT_BUILT_RAISES = "KernelNotBuilt: the call lies inside a descriptor owed to the prefill kernel"
 
 kernel_oracle(

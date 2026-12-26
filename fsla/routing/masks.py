@@ -192,7 +192,7 @@ def _density(rows, device: torch.device) -> torch.Tensor:
                                      for live, total in row]) for row in rows]).to(torch.uint8)
 
 
-def masks_and_density(routes: RouteFactors) -> tuple[Masks, torch.Tensor]:
+def masks_and_density(routes: RouteFactors, dense=None) -> tuple[Masks, torch.Tensor]:
     """THE PREFILL'S MASKS AND DENSITY from a bundle's rows: a digit is live where its row is not zero. Returns the
     :data:`PREFILL`-layout :class:`Masks` and ``density`` ``[1 + G, D]`` uint8 on the rows' device,
     one row per read term and one for the write, an entry a level: a byte ``b`` for the share ``(b + 1) / 256`` of the (head,
@@ -204,16 +204,28 @@ def masks_and_density(routes: RouteFactors) -> tuple[Masks, torch.Tensor]:
     (head, level) whose declared activation cannot make exact zeros (softmax) gets NO mask (``None``: dense) and the
     byte of its LOGICAL over its ALIGNED width (255 where they are one), decided from the declaration with no read of the
     rows; every other gets its mask, however dense its rows
-    are, and a tied read term the write side's. Torch operations on the rows' device; no host read."""
+    are, and a tied read term the write side's.
+
+    ``dense`` is the caller's word on the (head, level)s it knows are dense: ``1 + G`` rows of a bool a level, the
+    density's rows. One it names gets no mask, as softmax's gets none, and its rows are not read for one. With no mask
+    nothing is skipped, so naming a (head, level) that has zeros costs time and changes no result.
+    Torch operations on the rows' device; no host read."""
     topology, read_terms = routes.topology, routes.read_terms
     can_zero, aligned = mask_rows(topology), routes.aligned_topology.widths
+    if dense is not None:
+        dense = tuple(tuple(row) for row in dense)
+        if len(dense) != read_terms + 1 or any(len(row) != topology.D for row in dense):
+            raise ValueError(f"masks_and_density takes dense as {read_terms + 1} rows (each read term's, then the write's) of "
+                             f"{topology.D} levels, got rows of {[len(row) for row in dense]}")
+        can_zero = tuple(tuple(zero and not known for zero, known in zip(*rows, strict=True))
+                         for rows in zip(can_zero, dense, strict=True))
 
     def made(row: int, level: int) -> torch.Tensor:
         return aligned_words(pack_tokens(mask_digits(routes, row, level) != 0), aligned[level])
 
     write = tuple(made(read_terms, level) if can_zero[read_terms][level] else None for level in range(topology.D))
-    read = tuple(tuple(write[level] if type(topology.read[g][level]) is Tied
-                       else made(g, level) if can_zero[g][level] else None
+    read = tuple(tuple(None if not can_zero[g][level]
+                       else write[level] if type(topology.read[g][level]) is Tied else made(g, level)
                        for level in range(topology.D)) for g in range(read_terms))
     masks = Masks(PREFILL, read, write)
     return masks, density_of_masks(routes, masks)

@@ -134,7 +134,7 @@ The test runs under a strict expected failure. Only `fsla.ops._ext.KernelNotBuil
 kernel qualifies. A different error or an unexpected pass fails the test. The summary counts missing
 coverage by kernel. Individual kernel tests can request a descriptor scoped to their kernel.
 An owed descriptor refuses only the affected launches through `fsla.ops._ext.owed_descriptor`.
-The full prefill depends on carry read. Separate planning, carry fold, intra and readout tests
+The full prefill depends on numerical carry. Separate planning, intra and readout tests
 exercise the available work. The [intra tolerances](../specs/kernels/intra.md#tolerances)
 also define the checks on the composed prefill.
 

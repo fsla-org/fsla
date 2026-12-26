@@ -46,3 +46,16 @@ def test_a_dense_layer_cell_builds_the_layer_of_its_alternating_partner_of_one_s
         assert layers[0].state_dict().keys() == layers[1].state_dict().keys(), dense.name
         for key, value in layers[0].state_dict().items():
             assert torch.equal(value, layers[1].state_dict()[key]), (dense.name, key)
+
+
+def test_a_cells_dense_levels_are_those_its_routing_states():
+    """What `bundle_of` tells the masks' helper: a row a read term and the write's, a level dense where the cell says so,
+    and no word at all where the cell states no pattern."""
+    from measure.cells import carry_cells
+    from measure.subjects import dense_levels
+
+    named = {cell.name: cell for cell in carry_cells()}
+    centre = named["carry-alt-k2-16x16x16x16-T65536-q4-h4-s30518"]
+    assert dense_levels(centre, 4) == ((True, False, True, False),) * 4 + ((False, True, False, True),)
+    corners = [cell for cell in named.values() if not cell.routing.write]
+    assert corners and all(dense_levels(cell, 1) is None for cell in corners)

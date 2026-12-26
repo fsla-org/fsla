@@ -16,9 +16,10 @@ A stamped run (a stamped arm of the kernel in the tree's own library, [`measurem
 
 Use `<action>[_<variant>][_<subset>]` inside a kernel package. The package identifies the family.
 Use `check`, `lint`, `oracle`, `sanitize`, `time`, `inspect` and `floor` for the corresponding obligations
-where implemented. Reserve the bare name for the complete operation. A partial implementation names
-its variant consistently across timing, inspection and validation, as in `time_fold`, `inspect_fold` and
-`oracle_fold`. A prepared multi-launch sequence adds `_prepared` to the timing name.
+where implemented. Use the bare action for the kernel's primary launch throughout development.
+Document incomplete work in the kernel guide and keep its outstanding correctness obligations explicit.
+Name a variant only for a distinct measurement or validation scope, such as a state-only oracle.
+Use the same isolated launch for the canonical timing suite and its climb subset.
 
 ## Timing suites on master
 

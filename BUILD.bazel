@@ -16,10 +16,9 @@ load("//bazel:defs.bzl", "checkout_test", "committed_file", "compile_database", 
 load("@warpline//:defs.bzl", "warpline_listing")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 
-#: what fsla-devtools' macros read of this repository by default -- the hook files and the Bazel release for `checks`, the lock and `.bazelrc`
+#: what fsla-devtools' macros read of this repository by default -- the Bazel release for `checks`, the lock and `.bazelrc`
 #: for the hermetic checks, the tree -- is visible to its macro package, which declares those targets
 exports_files([
-    ".claude/hooks/rules.py",
     ".bazelversion",
     #: the hermetic check's inputs, which each package's `package_hermetic_test` reads too
     ".bazelrc",

@@ -1,6 +1,6 @@
 ---
 id: kernels/carry
-spec: The carry computes the inter-window term: per window, the readout of the state as of the window's start, then the fold of the window's writes, a CTA owning a box of leaves of one batch-head for the whole call.
+spec: The carry computes the inter-window term: per window, the readout of the state as of the window's start, then the fold of the window's writes, a CTA pair owning a box of leaves of one batch-head for the whole call.
 applies-to:
   - "csrc/fsla/src/carry/**"
   - "fsla/ops/carry.py"
@@ -8,15 +8,16 @@ applies-to:
 ## What
 
 A window at a time, global to every CTA: THE READOUT of the state as of the window's start by the window's terms into
-`num` and `den`, then THE FOLD of the window's writes into the state. A CTA owns a BOX of one batch and write
+`num` and `den`, then THE FOLD of the window's writes into the state. A CTA pair owns a box of one batch and write
 head's leaves for the whole call. Without entry state it starts at zero and loads nothing. Without exit state it stores nothing.
 All G terms use the same state image. Increasing G introduces
 no leaf groups and no additional folds. Each side has its own loop order over the levels, by its own densities.
 The fold uses write densities and the readout uses read densities. The
 carry is an op of its own ([op](../interface/op.md)): its operands, its outputs and its refusals are its op module's
 (`fsla/ops/carry.py`), and an implementation for an architecture's family is `csrc/fsla/src/carry/<family>/`
-([families](families.md)). The Blackwell entry checks the operands, binds the masks and workspace once, then launches the
-planner and the dependent carry on the same stream.
+([families](families.md)). The Blackwell planner runs independently. Until numerical carry is built, its public call raises
+`KernelNotBuilt` before changing state. A caller that only needs the final state supplies the output
+state plane to the same carry call and discards the numerator and denominator.
 
 <a id="cost-model"></a>THE BOX is chosen once per call by the [planning launch](planning-launch.md). Its policy balances
 reuse on both sides, then selects each side's dense execution tile within the box. The carry consumes that record.

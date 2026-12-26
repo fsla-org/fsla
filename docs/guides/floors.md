@@ -59,7 +59,7 @@ printed as the session is); `bazel build --gpu_work :time.store` stores the sess
 members the cells (a member names its cell, so a record stored there before, of the central cell alone, reads beside the new
 ones), refusing uncommitted changes and a kernel its own `:check` refuses (the store requires the kernel's `check.passed`,
 `kernel_checks`, so the store step does not run unless its compiled code's check held): the store is the record of what was
-run, and no gate reads it. The prepared carry sequence has its own timing session and no isolated kernel profile.
+run, and no gate reads it.
 
 `:floor` and `:floor.<cell>` are the gates on the kernel's time, a test a cell (`kernel_floor`, bazel/floor.bzl: warpline's
 `warpline_run_floor_test` handed the kernel's declarations): the cell's record of the `:time` session, a build output

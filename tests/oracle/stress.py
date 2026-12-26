@@ -6,7 +6,7 @@ from __future__ import annotations
 import torch
 
 import fsla
-from fsla.ops.carry import fold
+from fsla.ops.carry import carry
 from tests.descriptors import call_descriptor
 from tests.oracle.chunked import recurrence
 from tests.oracle.metrics import errors
@@ -56,7 +56,7 @@ def stress(controlled):
         if i == STEPS - 1:
             probe = state.clone()
         descriptor = call_descriptor(routes, values, state, serving="carry")
-        fold(routes, values, *fsla.masks_and_density(routes), descriptor, state_in=state._plane, state_out=state._plane)
+        carry(routes, values, *fsla.masks_and_density(routes), descriptor, state_in=state._plane, state_out=state._plane)
         read, write = routes.dequantized()
         expected = recurrence(values, read, write, topology.widths, entry=reference)
         reference = expected.state

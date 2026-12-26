@@ -68,8 +68,6 @@ class Subject:
     stamp: str
     #: whether it takes only a cell with decode steps (a fact of the cell: `decode_steps`)
     decodes: bool = False
-    #: Whether a prepared pipeline binds all its launches on the same stamped timeline.
-    stamps_call: bool = False
     #: whether it takes only a cell with a context (`context`), a layer cell's prefix, and no other layer subject does
     continues: bool = False
 
@@ -131,9 +129,24 @@ def op_prefill_synthetic_retaining(fx) -> Launch:
     return launch
 
 
+def dense_levels(spec, read_terms: int):
+    """The (head, level)s the cell states are dense, in the density's rows, or ``None`` where it states none: a corner
+    draw names no level's pattern, and a support under one leaves a dense level zeros past its live digits."""
+    from fsla_devtools.cells import form
+
+    routing = spec.routing
+    if not routing.write or spec.support < 1:
+        return None
+    write = tuple(word == "dense" for word in routing.write)
+    reads = [tuple(write[level] if form.entry(word)[0] == "tied" else word == "dense" for level, word in enumerate(term))
+             for term in routing.read]
+    return (*(reads[g % len(reads)] for g in range(read_terms)), write)
+
+
 def bundle_of(spec, drawn, tokens: slice = slice(None)):
     """``(routes, values, masks, density)``: the cell's draw over ``tokens`` in the format the kernels read, the
-    masks and the density the library's own from the bundle's rows (``fsla.masks_and_density``)."""
+    masks and the density the library's own from the bundle's rows (``fsla.masks_and_density``), with no mask on a level
+    the cell states is dense, as a producer hands none on a level that cannot make zeros."""
     from fsla.routing.factors import RouteFactors
     from fsla.routing.masks import masks_and_density
     from fsla.routing.types import Topology
@@ -144,80 +157,16 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
     write = [x[:, tokens] for x in drawn.write]
     write[0] = write[0] * drawn.gain[:, tokens, :, None].float()
     routes = RouteFactors.from_levels(topology, read, write)
-    masks, density = masks_and_density(routes)
+    masks, density = masks_and_density(routes, dense=dense_levels(spec, routes.read_terms))
     values = drawn.v[:, tokens].to(torch.bfloat16)
     return routes, values, masks, density
 
 
 def carry(fx) -> Launch:
-    """The whole carry, alone or with its planning launch: refused by name while its read phase is not built
-    (`fsla.ops.carry.carry`), so no record stands for it."""
-    from fsla.ops.carry import carry as whole
-    from measure.cells import realize
+    """Do not time the occupancy stub."""
+    from fsla.ops._ext import KernelNotBuilt
 
-    whole(*bundle_of(fx["cell"], realize(fx["cell"])), None)
-    raise AssertionError("the carry's read phase is built: this subject times the call")
-
-
-def carry_fold(fx) -> Launch:
-    """The carry's fold, one launch over a fixed plan, from the entry state restored between calls."""
-    return _fold(fx, kernel=True)
-
-
-def prepared_carry_fold(fx) -> Launch:
-    """The fold's steady-state call: the scale products refreshed, then the planning launch and the dependent fold."""
-    return _fold(fx, kernel=False)
-
-
-def _fold(fx, *, kernel: bool) -> Launch:
-    import fsla
-    from fsla.ops.carry import bind_fold, output_planes, plan_workspace, present_masks, scale_products
-    from fsla.ops.prefill import PrefillContext, descriptor_of
-    from measure.cells import realize
-    from measure.cells.decode import seed
-
-    spec = fx["cell"]
-    drawn = realize(spec)
-    routes, values, masks, density = bundle_of(spec, drawn)
-    values = values.contiguous()
-    state, plane, entry = None, None, None
-    if spec.state != "none":
-        state = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads,
-                                 d_v=values.shape[-1], device=values.device)
-        if drawn.entry is not None:
-            seed(state, drawn.entry.to(values.device))
-        plane = state._plane
-        if drawn.entry is not None:
-            entry = plane.clone()
-    call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density, state=state,
-                                        stamp=stamp_level(fx)), serving="carry")
-
-    plan = None
-    if kernel:
-        plan = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
-                                            state=state), serving="carry_plan")
-    num, den = output_planes(routes, values)
-    products = scale_products(routes)
-    heads = (routes.batch * routes.term_planes, routes.batch * routes.write_heads)
-    workspace = plan_workspace(routes.aligned_topology.widths, present_masks(masks)[2], heads, routes.tokens,
-                               values.device)
-    launch = bind_fold(routes, values, masks, density, call, num, den, plane if entry is not None else None,
-                       plane, workspace=workspace, plan_descriptor=plan, products=products)
-
-    def run():
-        if not kernel:
-            scale_products(routes, out=products)
-        launch()
-
-    def reset():
-        if entry is not None:
-            plane.copy_(entry)
-
-    run()
-    reset()
-    return Launch(call=run, reset=reset, inputs=(routes, values, masks, density),
-                  scratch=(num, den, workspace, products), plane=plane, snapshot=entry,
-                  state_bytes=None if plane is None else _bytes(plane))
+    raise KernelNotBuilt("the carry kernel is not built")
 
 
 def carry_plan(fx) -> Launch:
@@ -485,10 +434,7 @@ def _subjects() -> dict[str, Subject]:
         "kernel_intra": intra,
         "kernel_readout": readout,
         "kernel_carry_plan": carry_plan,
-        "kernel_carry_fold": carry_fold,
         "kernel_carry": carry,
-        "prepared_carry": carry,
-        "prepared_carry_fold": prepared_carry_fold,
         "op_decode_synthetic": decode_public,
         "op_prefill_synthetic_stateless": prefill_op,
         "op_prefill_synthetic_retaining": op_prefill_synthetic_retaining,
@@ -502,8 +448,7 @@ def _subjects() -> dict[str, Subject]:
 
     if builders.keys() != _ROSTER.keys():
         raise ValueError(f"timing entries and builders disagree on {builders.keys() ^ _ROSTER.keys()}")
-    return {name: Subject(name, kind, builders[name], stamp="csrc_build_stamp", decodes=decodes, continues=continues,
-                          stamps_call=name.startswith("prepared_"))
+    return {name: Subject(name, kind, builders[name], stamp="csrc_build_stamp", decodes=decodes, continues=continues)
             for name, (kind, decodes, continues) in _ROSTER.items()}
 
 

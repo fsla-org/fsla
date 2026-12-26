@@ -118,8 +118,8 @@ session follows; sizing a cell to fit is the same arithmetic there.
 
 ## Timing boundaries and comparisons
 
-Use `kernel` for one isolated launch. Internal carry sequences that combine several launches have
-their own `prepared` diagnostic boundary. The three forward scopes below share the same layer workload.
+Use `kernel` for one isolated launch. Time carry planning and carry separately. The three forward scopes
+below share the same layer workload.
 The verdict checks `Subject.level` before pairing two members.
 
 The subject prefix gives both `scope` and `level`. Export the scope alongside the arm
@@ -139,12 +139,13 @@ Time every head block, token range, intermediate transfer and output assembly in
 
 For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
 same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
-A one-token call with live state uses decode. Missing carry read prevents a populated result, including decode.
-The isolated fold remains a kernel control.
+A one-token call with live state uses decode. A populated result requires numerical carry.
+The isolated `kernel_carry` refuses measurement while numerical carry is unbuilt.
+See the [carry guide](blackwell/carry.md#measurement-boundaries) for its current scope.
 
 A synthetic decode cell supplies the ready operands for `op_decode_synthetic` and the prepared launch for `kernel_decode`.
 On carry cells `op_prefill_synthetic_stateless` and `op_prefill_synthetic_retaining` take a drawn bundle. These controls have no production prefix.
-Kernel and prepared subjects report their stages. The provider records the original cell, timed and prefix plans,
+Kernel subjects report their stages. The provider records the original cell, timed and prefix plans,
 support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
 Each read term has its own product.
 
@@ -461,7 +462,6 @@ rule before citing a result. The record identifies the source commit and the ins
 | Target | Evidence |
 | --- | --- |
 | `//csrc/fsla/src/<kernel>:oracle.store` | Per-cell results of the producer, carry, intra, readout or decode oracle |
-| `//csrc/fsla/src/carry:oracle_fold.store` | Isolated carry fold comparisons |
 | `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
 | `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
 | `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |

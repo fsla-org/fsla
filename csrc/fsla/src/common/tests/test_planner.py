@@ -84,7 +84,7 @@ def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
     arm = re.search(r"arm: levels=(\d+) share=(\d+) window=(\d+) stamp=(\d+)", runs[0].stdout)
     assert arm, runs[0].stdout
     row = list(map(int, arm.groups()))
-    assert (row[0], row[1], row[3]) == (levels, 32 if dv <= 32 else 64, 0)
+    assert (row[0], row[1], row[3]) == (levels, 16 if dv <= 32 else 32 if dv <= 64 else 64, 0)
     assert row in _rows("carry")
 
 
@@ -130,9 +130,9 @@ def test_box_volume_and_channel_slices_follow_true_width_and_topology(dv, bits):
     run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,{widths}", "carry_plan")
     assert run.returncode == 0, run.stderr
     leaves = 1 << sum(bits)
-    volume = min(leaves, 1024 if dv <= 32 else 512)
-    slices = 1 if dv <= 64 else 2
-    count = leaves // volume * slices
+    volume = min(leaves, 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
+    slices = 1
+    count = 2 * (leaves // volume)
     assert f"box: volume={volume} slices={slices} blocks_per_writer={count} inner={levels - 1}" in run.stdout
 
 
