@@ -43,12 +43,13 @@ is red too; a fixture's verdict must hold exactly its expected findings ([below]
 <a id="portable-agent-files"></a>
 ## The agent files are portable
 
-fsla-devtools' tripwire (`fsla_devtools.mirror`, run by this repository's `//:checks.declarations` over the tracked tree and by the commit and
-push hooks over each diff; `docs/rules/structure/self-contained.md`, gating) refuses an agent file -- everything under
-`.claude/` and every `CLAUDE.md` -- that names a machine's own path: a home directory, a mount, a drive. The hooks and
-`CLAUDE.md` ship with the code to every clone and worktree, so they cite repo-relative paths, hooks resolve
-through `$CLAUDE_PROJECT_DIR`, and a site's own locations come from the dev config or the environment
-(`FSLA_SCRATCH`).
+The shared instructions live in `AGENTS.md`. Keep paths relative to the repository. The portability
+check scans tracked files for machine paths. The declarations check also checks the Claude hooks.
+
+Both `.codex/hooks.json` and `.claude/settings.json` print the same short resume section after compaction
+or resumption. The agent uses `tools/agent_rules.py` to discover applicable documents on a change of
+scope. The lookup uses the checkout's devtools and prints each matching path once. File access never
+injects the documents into the session.
 
 <a id="action-hooks"></a>
 ## The agent files: action hooks and their dispatcher
@@ -60,8 +61,8 @@ action hooks, which let a rule the rules table marks `hook` refuse a tool call a
 a `permissionDecision` of `deny` with its reason. One generic dispatcher (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`), fires them from any
 session, runs only checkouts under the dev config's `workspace.hook_roots` (a cloned stranger's manifest never runs) and
 returns the first refusal; the install is [`dev.md`](dev.md#action-hooks), and a hook holds only where it is installed.
-Four exist, each a short script of this checkout's that runs fsla-devtools' `fsla_devtools.hooks.<name>` from the commit this checkout pins (its patterns and its override in that module's docstring): `no_polling.py`,
-`no_verify.py` (`#no-verify`), `graph_only.py` (`docs/rules/build/graph-only.md`: the toolchain is the graph's, so a toolchain or install command typed by hand is refused, and the refusal names the graph target that does the step; a `git worktree add` or `remove` typed by hand is refused the same way, naming the worktree tool, which keeps the machine's cap on live worktrees (Blake, 2026-11-27); a cargo build typed by hand (the NativeLink fork's, which builds outside Bazel) is refused naming fsla-devtools' `bazel --heavy -C <dir> -- cargo ...`, which runs it inside the build's slice, because heavy non-Bazel work ran outside the build's memory bound; `tools/lint/tests/test_graph_only.py`); and `rules.py`, also advisory: on an Edit, MultiEdit, Write or NotebookEdit it runs fsla-devtools' `fsla_devtools.rules` hook from the pinned commit, which puts every rule and spec whose `applies-to` matches the edited path in the agent's context, once a session and agent. The tripwire holds them like every file under `.claude/` ([above](#portable-agent-files)).
+Three exist, each a short script of this checkout's that runs fsla-devtools' `fsla_devtools.hooks.<name>` from the commit this checkout pins (its patterns and its override in that module's docstring): `no_polling.py`,
+`no_verify.py` (`#no-verify`), `graph_only.py` (`docs/rules/build/graph-only.md`: the toolchain is the graph's, so a toolchain or install command typed by hand is refused, and the refusal names the graph target that does the step; a `git worktree add` or `remove` typed by hand is refused the same way, naming the worktree tool, which keeps the machine's cap on live worktrees (Blake, 2026-11-27); a cargo build typed by hand (the NativeLink fork's, which builds outside Bazel) is refused naming fsla-devtools' `bazel --heavy -C <dir> -- cargo ...`, which runs it inside the build's slice, because heavy non-Bazel work ran outside the build's memory bound; `tools/lint/tests/test_graph_only.py`).
 
 <a id="graph-only"></a>
 ## The graph runs the toolchain: `graph_only_test`
@@ -254,7 +255,7 @@ fixture.
 code carries `#pragma unroll 1`, scoped to `__global__`/`__device__` bodies by brace counting), the torch include as a
 text belt to the ast-grep rule, a CTA or grid barrier inside a declared barrier-free region (`__syncwarp` is intra-warp
 and excluded), a committed doc or script wrapping a command in an external `flock` on the GPU lock path (scoped
-to `docs/`, `measure/`, `tools/`, `CLAUDE.md` and `README.md`), the
+to `docs/`, `measure/`, `tools/`, `AGENTS.md` and `README.md`), the
 file-reading checks
 (`check_vendored_pin`, a function of the
 tree's files, never of an imported `fsla`), `check_facts_reader_confined` (no file under `csrc/` outside `csrc/fsla/src/common/plan/` names

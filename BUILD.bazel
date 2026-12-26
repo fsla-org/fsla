@@ -486,7 +486,6 @@ full_contract_test(
 repo_checks(
     name = "checks",
     hooks = "//tools:git-hooks",
-    rules_hook = "//:.claude/hooks/rules.py",
     docrefs_data = "@fsla_data//:root",
     docrefs_packages = {
         "bench": "measure",
@@ -521,8 +520,9 @@ repo_checks(
         "tools/lint/fixtures/**": "each lint's planted-finding fixtures, read by its fixtures test through `tracked`",
         "tools/lint/baselines/**": "each ratchet's baseline (fsla-devtools' `ratchet_test`), read by its ratchet test through the tree",
         "tools/lint/rules/*.yml": "ast-grep's rules, read through `sgconfig.yml`'s `ruleDirs`",
-        "CLAUDE.md": "the agent files",
+        "AGENTS.md": "the agent files",
         ".claude/**": "the agent files",
+        ".codex/**": "the agent files",
         ".github/**": "CI's workflow, read by GitHub",
     },
     hermetic_allowlist = "//tools:hermetic.json",

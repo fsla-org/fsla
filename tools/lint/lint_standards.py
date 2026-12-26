@@ -558,7 +558,7 @@ FLOCK_CHECK_ROOTS = (
     ROOT / "docs",
     ROOT / "measure",
     ROOT / "tools",
-    ROOT / "CLAUDE.md",
+    ROOT / "AGENTS.md",
     ROOT / "README.md",
 )
 FLOCK_CHECK_SUFFIXES = (".md", ".py", ".sh")
@@ -1031,7 +1031,6 @@ _HANDOFFS = {
     "FSLA_DEV_CONFIG": "which config directory a child reads (set by a check of the commit from the checkout's "
     "`.bazel/dev-config`, the front door's link; by a test tier to the machine's or its platform's backend's "
     "config, an input; or by a test; never by a setting)",
-    "FSLA_SCRATCH": "the agent harness's campaign directory (.claude/settings.json), outside the repository",
     "FSLA_CUDA_HOME": "the graph's copy of the pinned CUDA toolkit, which a test tier hands its tests (fsla-devtools' "
                       "pytest_tier)",
     "FSLA_DEVTOOLS": "the root of fsla-devtools' module in a test tier's runfiles, whose `pins/` a test reads (the tier's "

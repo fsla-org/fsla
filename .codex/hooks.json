@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^(resume|compact)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sed -n '/^## Resuming work$/,$p' \"$(git rev-parse --show-toplevel)/AGENTS.md\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

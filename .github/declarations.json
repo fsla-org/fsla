@@ -17,7 +17,7 @@
   "NOTICE",
   "README.md",
   "README.md.refs",
-  "CLAUDE.md.refs",
+  "AGENTS.md.refs",
   "measure",
   "csrc",
   "docs",
@@ -31,7 +31,8 @@
   "tests",
   "tools",
   ".claude",
-  "CLAUDE.md"
+  ".codex",
+  "AGENTS.md"
  ],
  "allow": {},
  "agent_files": false,

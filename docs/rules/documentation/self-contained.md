@@ -4,8 +4,9 @@ rule: Docs reference nothing outside the repository -- no ledger, card, plan, sc
 applies-to:
   - "docs/**"
   - "README.md"
-  - "CLAUDE.md"
+  - "AGENTS.md"
   - ".claude/**"
+  - ".codex/**"
 enforced-by: //:lint_standards (check_repo_portability), //:checks.declarations (the tripwire's agent-file paths); review: a plan or tracker named in other words is a reading
 ---
 A doc is the repository's own current state. A reference out of it -- a tracker, a session's notes, a path on one machine -- is unreadable to every other reader and rots unseen; another project's design is cited only as the reason ours differs.

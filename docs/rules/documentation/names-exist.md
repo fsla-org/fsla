@@ -4,7 +4,7 @@ rule: A doc names only paths and identifiers the tree holds, each citation pinne
 applies-to:
   - "docs/**"
   - "README.md"
-  - "CLAUDE.md"
+  - "AGENTS.md"
   - "measure/README.md"
 enforced-by: //:checks.docrefs
 ---
