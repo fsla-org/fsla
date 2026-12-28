@@ -202,7 +202,25 @@ _POLICIES = [
     lambda w: fsla.HeadFirst(max_heads=4),
     lambda w: fsla.HeadFirst(max_heads=3),
     lambda w: fsla.HeadFirst(max_tokens=w, max_heads=1),
+    lambda w: fsla.TokenFirst(max_tokens=w, max_heads=3),
 ]
+
+
+@torch.no_grad()
+def test_projected_views_replay_into_a_packed_logical_result():
+    """Exercise both a final one-head block and the one-token tail of a second range."""
+    layer = _layer(heads=3, execution=lambda c: fsla.TokenFirst(max_tokens=c.window, max_heads=2)).cuda().eval()
+    x = torch.randn(2, window_of() + 1, 64, device="cuda", dtype=torch.bfloat16)
+    expected, _ = layer._prefill(x, None, output="projected")
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        y, _ = layer._prefill(x, None, output="projected")
+    assert y.is_contiguous() and y.untyped_storage().nbytes() == y.nbytes
+    graph.replay()
+    torch.testing.assert_close(y, expected, rtol=2 ** -7, atol=float(expected.abs().max()) * 2 ** -7)
+    x.zero_()
+    graph.replay()
+    assert not y.any()
 
 
 @pytest.mark.parametrize("policy", _POLICIES)
@@ -315,16 +333,15 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     def requested():
         return torch.cuda.memory_stats(x.device)["requested_bytes.all.current"]
 
-    def allocations(routes, values, masks, density, *, state=None, decay=None):
+    def allocations(routes, values, masks, density, *, state, out):
         workspace = _build_workspace(routes, masks)
         products = scale_products(routes)
         joint = output_planes(routes, values)
-        y = torch.empty_like(values)
         observed.append(requested() - initial)
         assert workspace.nbytes and density.nbytes and len(products) == len(joint) == 2
-        return y, state
+        return out.zero_()
 
-    monkeypatch.setattr("fsla.execution.prefill.prefill", allocations)
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", allocations)
     initial = requested()
     layer._prefill(x, state, output=output)
     initial = requested()

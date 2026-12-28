@@ -45,7 +45,10 @@ its write head. <a id="largest-segment"></a>`max_tokens` limits logical tokens p
 calculation takes the largest whole number of windows under that limit whenever a split is required.
 <a id="below-window"></a>A sequence within the limit needs no split. A required split below one window raises
 `InfeasibleStrategy`. Every step prices and requests whole 64-token tiles. A partial tail contributes no
-extra values or mass, and only the logical output slice is returned.
+extra values or mass. Readout writes only logical tokens directly into the layer's attention vectors.
+For a full token-first call these span the current range. For a head-first call or projected endpoint
+they span the whole prompt. Each block owns a disjoint view of its sequences, tokens and write heads.
+Standalone prefill still returns a packed tensor at the physical length supplied by the caller.
 
 ### Selectors
 
@@ -80,10 +83,11 @@ them as working storage. Track retained state and allocator peaks separately.
 
 The producer phase includes aligned routing, scales, values, mask backing allocations, density, counts
 and any input conversion to contiguous BF16. A tied mask shares storage. The op adds the planning
-workspace, prepared products, FP32 numerator and mass, and any intermediate op output. The output map
-reads clipped batches at their actual strides. A split token-first projection writes BF16 results into
-the public output slice directly. For another output dtype, it holds one BF16 intermediate and converts
-directly into that slice. The peak includes any live private state and assembly buffers.
+workspace, prepared products, FP32 numerator and mass. Count a full forward's logical BF16 vectors once,
+from their allocation through projection. A single block can allocate them after the producer. Multiple
+blocks or head-first ranges share a destination allocated before the first producer. A split token-first
+projection writes BF16 results into the public output slice directly. For another output dtype, it holds
+one BF16 intermediate and converts directly into that slice. The peak includes any live private state.
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
 

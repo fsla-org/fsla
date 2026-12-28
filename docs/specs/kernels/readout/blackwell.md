@@ -35,7 +35,16 @@ for work, and none waits on another. CTAs write disjoint rows.
    a row, and the warp's 32 lanes 32 such pieces in order. The lane adds eps to its row's mass, takes the reciprocal once,
    rounded to nearest, and multiplies its 8 numerators by it in FP32.
 3. **Store.** The lane rounds the 8 products to BF16 and stores them as one 16-byte store at their place in the token-major
-   output. A lane past the run's last piece stores nothing.
+   output. A lane past the run's last piece or the destination's logical length stores nothing.
+
+### Destination
+
+The input planes have physical length T. The writable BF16 view has shape `[B, L, H, d_v]` with
+`T - 64 < L <= T`. A packed standalone result uses L = T. The layer can bind a slice of a packed
+parent. Its base includes the slice origin and must be 16-byte aligned. Channels and heads are
+consecutive. The token stride spans at least H whole heads and the batch stride at least L whole
+token strides. Both are positive. The address span, including any gaps, must fit without overflow
+and be disjoint from both inputs. Each call receives only its local view and physical planes.
 
 There is no tensor step and no reduction.
 

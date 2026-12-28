@@ -149,33 +149,41 @@ def prefill(
     decay: DecayConfig = None,
 ) -> tuple[torch.Tensor, FSLAState | None]:
     """Run a single segment and return its output and the caller's state, updated in place."""
+    return _prefill_into(routes, values, masks, density, state=state, decay=decay, out=None), state
+
+
+def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None, decay=None) -> torch.Tensor:
+    """Bind a layer-owned vector view, or allocate a physical result for the standalone op."""
     ctx = PrefillContext(routes, values, masks, density, decay=decay, state=state)
     validate_context(ctx)
+    if out is not None and out.requires_grad:
+        raise BackwardNotImplemented("FSLA prefill requires a destination without gradients")
     descriptor = descriptor_of(ctx)
-    y = _PrefillNode.apply(ctx, descriptor, *operands_of(routes, values, decay), density)
-    return y, state
+    return _PrefillNode.apply(ctx, descriptor, out, *operands_of(routes, values, decay), density)
 
 
 class _PrefillNode(torch.autograd.Function):
     """Expose every tensor to autograd and refuse a reverse pass if validation is bypassed."""
 
     @staticmethod
-    def forward(_node, ctx, descriptor, *_operands):
+    def forward(_node, ctx, descriptor, out, *_operands):
         with span("backing"):
             plane = None if ctx.state is None else ctx.state._entry(ctx.routes, d_v=ctx.values.shape[-1])
         workspace = _build_workspace(ctx.routes, ctx.masks)
         with span("launch"):
-            return _launch(ctx, descriptor, workspace, plane)
+            if out is not None:
+                _node.mark_dirty(out)
+            return _launch(ctx, descriptor, workspace, plane, out)
 
     @staticmethod
     def backward(_node, *_grads):
         raise BackwardNotImplemented("FSLA prefill has no reverse pass.")
 
 
-def _launch(ctx, descriptor, workspace, plane):
+def _launch(ctx, descriptor, workspace, plane, out=None):
     """Prepare shared operands once before binding the ordered carry, intra and readout launches."""
     routes, values = ctx.routes, ctx.values
-    y = torch.empty_like(values, dtype=torch.bfloat16)
+    y = values.new_empty(values.shape, dtype=torch.bfloat16) if out is None else out
     products = scale_products(routes)
 
     def run():

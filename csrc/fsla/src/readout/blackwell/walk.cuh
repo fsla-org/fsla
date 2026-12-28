@@ -39,8 +39,15 @@ struct Piece {
   unsigned row, group;
 };
 
+//: Pitches in 16-byte pieces, relative to the first element of the destination view.
+struct Destination {
+  std::uint64_t batch_pitch, token_pitch;
+  unsigned tokens;
+};
+
 struct Run {
-  unsigned input, output, rows;
+  std::uint64_t output;
+  unsigned input, rows, store_rows;
 };
 
 struct Walk {
@@ -48,9 +55,10 @@ struct Walk {
   Stride runs, heads, groups, blocks;
   unsigned whole, extra;
   Piece step;
+  Destination destination;
 
   static constexpr Walk open(unsigned batch, unsigned tokens, unsigned heads, unsigned channels,
-                             unsigned sms) {
+                             unsigned sms, Destination destination) {
     const unsigned rows = kRowGroup * (kMaxChannels / channels);
     const unsigned runs = 1 + (tokens - 1) / rows;
     const unsigned count = batch * heads * runs;
@@ -64,7 +72,8 @@ struct Walk {
             Stride::of(blocks),
             count / blocks,
             count % blocks,
-            {ops::kBallotLanes / groups, ops::kBallotLanes % groups}};
+            {ops::kBallotLanes / groups, ops::kBallotLanes % groups},
+            destination};
   }
 
   __host__ __device__ constexpr unsigned cut(unsigned block) const {
@@ -75,8 +84,19 @@ struct Walk {
     const unsigned plane = runs.quotient(index);
     const unsigned token = (index - plane * runs.size) * rows;
     const unsigned batch = heads.quotient(plane);
-    const unsigned first = (batch * (tokens - 1) + token) * heads.size + plane;
-    return {plane * tokens + token, first, tokens - token < rows ? tokens - token : rows};
+    const unsigned head = plane - batch * heads.size;
+    //: Clamp before forming an address, even for a run entirely in the padded suffix.
+    const unsigned start = token < destination.tokens ? token : destination.tokens - 1;
+    const unsigned left = token < destination.tokens ? destination.tokens - token : 0;
+    const auto first = batch * destination.batch_pitch + start * destination.token_pitch
+                       + std::uint64_t{head} * groups.size;
+    return {first, plane * tokens + token, tokens - token < rows ? tokens - token : rows,
+            left < rows ? left : rows};
+  }
+
+  __host__ __device__ constexpr std::uint64_t offset(Run run, Piece piece) const {
+    const unsigned row = piece.row < run.store_rows ? piece.row : 0;
+    return run.output + row * destination.token_pitch + piece.group;
   }
 
   __host__ __device__ constexpr Piece start(unsigned lane) const {

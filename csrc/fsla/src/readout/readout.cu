@@ -4,6 +4,7 @@
 #include "readout/api.cuh"
 
 #include <algorithm>
+#include <limits>
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
@@ -31,6 +32,42 @@ void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, cons
                   name, " requires a 16-byte aligned base");
 }
 
+//: The layer slices a packed [batch, token, head, channel] parent. The view pointer
+//: already includes every slice origin. Include pitch gaps when checking for aliasing.
+blackwell::Destination destination(const Tensor& y, int device, std::int64_t batch,
+                                   std::int64_t tokens, std::int64_t heads, std::int64_t channels,
+                                   const Tensor& num, const Tensor& den) {
+  STD_TORCH_CHECK(
+      y.is_cuda() && y.get_device_index() == device && y.scalar_type() == Dtype::BFloat16,
+      "readout y needs BF16 on the call's CUDA device");
+  const auto dims = y.sizes();
+  STD_TORCH_CHECK(
+      dims.size() == 4 && dims[0] == batch && dims[2] == heads && dims[3] == channels
+          && dims[1] <= tokens && dims[1] > tokens - plan::IntraLayout::kWriteTile,
+      "readout y needs [batch, logical tokens, write heads, d_v] within the final tile");
+  const auto strides = y.strides();
+  STD_TORCH_CHECK(strides[3] == 1 && strides[2] == channels && strides[1] >= heads * channels
+                      && strides[1] % channels == 0 && strides[0] / strides[1] >= dims[1]
+                      && strides[0] % strides[1] == 0,
+                  "readout y needs contiguous heads and nonoverlapping token and batch pitches");
+  const auto out = reinterpret_cast<std::uintptr_t>(y.const_data_ptr());
+  STD_TORCH_CHECK(out % alignof(uint4) == 0, "readout y requires a 16-byte aligned base");
+  const auto sb = static_cast<std::uint64_t>(strides[0]);
+  const auto st = static_cast<std::uint64_t>(strides[1]);
+  //: The stride checks bound the last sequence's span by sb.
+  const auto tail = (dims[1] - 1) * st + heads * channels;
+  const auto room = (std::numeric_limits<std::uintptr_t>::max() - out) / sizeof(__nv_bfloat16);
+  STD_TORCH_CHECK(tail <= room && static_cast<std::uint64_t>(batch - 1) <= (room - tail) / sb,
+                  "readout y address span overflows");
+  const auto end = out + ((batch - 1) * sb + tail) * sizeof(__nv_bfloat16);
+  for (const auto* input : {&num, &den}) {
+    const auto in = reinterpret_cast<std::uintptr_t>(input->const_data_ptr());
+    STD_TORCH_CHECK(end <= in || (in <= out && input->numel() * sizeof(float) <= out - in),
+                    "readout output overlaps an input plane");
+  }
+  return {sb / blackwell::kPiece, st / blackwell::kPiece, static_cast<unsigned>(dims[1])};
+}
+
 }  // namespace
 
 void run(Tensor num, Tensor den, Tensor y, double eps, std::vector<std::int64_t> descriptor) {
@@ -55,22 +92,14 @@ void run(Tensor num, Tensor den, Tensor y, double eps, std::vector<std::int64_t>
                   "readout token rows exceed the index range");
   operand(num, device, Dtype::Float, {batch, heads, tokens, channels}, "readout num");
   operand(den, device, Dtype::Float, {batch, heads, tokens}, "readout den");
-  operand(y, device, Dtype::BFloat16, {batch, tokens, heads, channels}, "readout y");
-
-  const auto out = reinterpret_cast<std::uintptr_t>(y.const_data_ptr());
-  for (const auto* input : {&num, &den}) {
-    const auto in = reinterpret_cast<std::uintptr_t>(input->const_data_ptr());
-    STD_TORCH_CHECK(
-        out + y.numel() * sizeof(__nv_bfloat16) <= in || in + input->numel() * sizeof(float) <= out,
-        "readout output overlaps an input plane");
-  }
+  const auto output = destination(y, device, batch, tokens, heads, channels, num, den);
 
   arm_switch<ReadoutArmSet>({arm.stamp}, [&](auto key) {
     using Row = decltype(key);
     const auto status = blackwell::launch<Row::values[0]>(
         num.const_data_ptr<float>(), den.const_data_ptr<float>(),
         static_cast<__nv_bfloat16*>(y.mutable_data_ptr()), static_cast<float>(eps), batch, tokens,
-        heads, channels, sms, current_stream(device));
+        heads, channels, sms, output, current_stream(device));
     STD_TORCH_CHECK(status == cudaSuccess, "readout launch failed: ", cudaGetErrorString(status));
   });
 }

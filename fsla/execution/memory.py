@@ -57,7 +57,6 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     split = p.steps > 1
     full = c.output == "full"
     assembled = blocked or (split and not token_first)
-    op_public = not full and not blocked and not split
     state = 0 if c.stateful or not split else (total if token_first else writers) * c.state_bytes_per_head
     block = p.block_context(c)
     density = (1 + c.read_terms) * len(c.widths)
@@ -71,22 +70,23 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
         # C++ prices the workspace's mask union on both sides. The producer shares a tied read mask with its write.
         inputs -= c.aliased_mask_digits * rows // 8
         factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
-        step_output = rows * c.value_width * 2
         joint = rows * (c.value_width + 1) * 4
         sb, st, sd = c.input_strides
         contiguous = (sd == 1 and (length == 1 or st == c.hidden_width)
                       and (p.block_sequences == 1 or sb == length * c.hidden_width))
         cast = 0 if contiguous and c.input_dtype == torch.bfloat16 else p.block_sequences * length * c.hidden_width * 2
         span = length if token_first else c.length
-        assembly = total * span * c.value_width * 2 if full and assembled else 0
-        fixed = state + assembly + density + inputs
-        common = f"state {state}, assembly {assembly}"
-        peaks.append((fixed - factors + counts + cast, f"producer ({common}, cast {cast}, counts {counts})"))
-        peaks.append((fixed + workspace + joint + (0 if op_public else step_output),
-                      f"prefill ({common}, workspace {workspace}, joint {joint}, operands {inputs + density})"))
+        vectors = total * span * c.value_width * 2 if full else 0
+        assembly = vectors if assembled else 0
+        fixed = state + density + inputs
+        peaks.append((fixed + assembly - factors + counts + cast,
+                      f"producer (state {state}, assembly {assembly}, cast {cast}, counts {counts})"))
+        peaks.append((fixed + vectors + workspace + joint,
+                      f"prefill (state {state}, vectors {vectors}, workspace {workspace}, joint {joint}, "
+                      f"operands {inputs + density})"))
         if full:
             # At the output map the block loop has released its state. Token-first still owns all live heads.
-            projection = assembly if assembled else step_output
+            projection = vectors
             if token_first:
                 projection += state
             tokens = c.batch * span

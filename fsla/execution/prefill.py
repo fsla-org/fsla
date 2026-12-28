@@ -13,7 +13,7 @@ from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import HeadBlock, _shape, _StepShape
 from fsla.execution.memory import step_bytes
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst
-from fsla.ops.prefill import prefill
+from fsla.ops.prefill import _prefill_into
 from fsla.ops.produce import produce_prefill
 from fsla.routing.projection import ProducerWeights
 
@@ -96,7 +96,7 @@ def _assemble(layer, context, shape, x, weights, state):
             live = dense_state(layer.routing, batch=batch.stop - batch.start, write_heads=heads.stop - heads.start,
                                d_v=width, device=x.device)
         for start, end in bounds:
-            out[batch, start:end, heads] = _block_step(layer, x, weights, block, start, end, live)
+            _block_step(layer, x, weights, block, start, end, live, out=out[batch, start:end, heads])
         del live
     return out
 
@@ -121,7 +121,7 @@ def token_first(layer, context, shape, x, weights, state):
             for block in blocks:
                 target = vectors[slice(*block.batch), :, slice(*block.heads)]
                 view = live._view(block.batch, block.heads)
-                target.copy_(_block_step(layer, x, weights, block, start, end, view))
+                _block_step(layer, x, weights, block, start, end, view, out=target)
                 del target
         if full:
             layer.o_proj.project(vectors.flatten(2), x.dtype, out[:, start:end])
@@ -129,12 +129,13 @@ def token_first(layer, context, shape, x, weights, state):
     return out
 
 
-def _block_step(layer, x, weights, block, start, end, state):
+def _block_step(layer, x, weights, block, start, end, state, *, out=None):
     part = x[slice(*block.batch), start:end]
-    return step(layer, part, block_weights(weights, block, layer.op_d_v), state)
+    return step(layer, part, block_weights(weights, block, layer.op_d_v), state, out=out)
 
 
-def step(layer, x: torch.Tensor, weights: ProducerWeights, state):
+def step(layer, x: torch.Tensor, weights: ProducerWeights, state, *, out=None):
     routes, values, masks, density = produce_prefill(x, layer.routing, weights, whole_tiles=True)
-    out, _ = prefill(routes, values, masks, density, state=state)
-    return out if out.shape[1] == x.shape[1] else out[:, :x.shape[1]]
+    if out is None:
+        out = values.new_empty((x.shape[0], x.shape[1], routes.write_heads, layer.op_d_v), dtype=torch.bfloat16)
+    return _prefill_into(routes, values, masks, density, state=state, out=out)

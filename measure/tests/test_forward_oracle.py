@@ -137,11 +137,15 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
     def prefill(route, v, masks, density, *, state=None, decay=None):
         return observe(route, v, state, "prefill")
 
+    def into(route, v, masks, density, *, state, out):
+        observe(route, v, state, "prefill")
+        return out.copy_(v[:, :out.shape[1]])
+
     def step(route, v, state, **kwargs):
         return observe(route, v, state, "decode")
 
     monkeypatch.setattr(fsla, "prefill", prefill)
-    monkeypatch.setattr("fsla.execution.prefill.prefill", prefill)
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", into)
     monkeypatch.setattr(fsla, "decode_step", step)
     monkeypatch.setattr(fsla.layer, "run_step", step)
     actual, launches = {}, []
@@ -228,15 +232,15 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
             return fsla.HeadFirst()
         return fsla.TokenFirst(max_tokens=2, max_heads=1)
 
-    def prefill(routes, v, masks, density, *, state=None, decay=None):
+    def prefill(routes, v, masks, density, *, state, out):
         state._plane.add_(1)
-        return v, state
+        return out.copy_(v[:, :out.shape[1]])
 
     layer = fsla.FSLA(fx["layer"].routing, hidden_size=spec.hidden_size, num_heads=spec.H, d_v=spec.dv,
                       execution=select).bfloat16().eval()
     layer.load_state_dict(fx["layer"].state_dict())
     fx["layer"] = layer
-    monkeypatch.setattr("fsla.execution.prefill.prefill", prefill)
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", prefill)
     from fsla.execution.context import context_of
 
     def with_window(*args, **kwargs):

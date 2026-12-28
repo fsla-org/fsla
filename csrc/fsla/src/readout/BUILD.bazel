@@ -2,7 +2,7 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
-load("//bazel:checks.bzl", "kernel_checks")
+load("//bazel:checks.bzl", "allow", "kernel_checks")
 load("//bazel:floor.bzl", "kernel_floor")
 load("//bazel:measurements.bzl", "kernel_inspect", "kernel_obligations", "kernel_sanitize", "kernel_time")
 load("//bazel:oracle.bzl", "arm", "kernel_oracle")
@@ -116,11 +116,21 @@ kernel_checks(
     kernel = "readout",
     sources = [":sources", "//csrc/fsla/src/readout/blackwell:sources"],
     units = [":units"],
+    allow = [
+        allow(
+            "expansion_wide_integer",
+            6,
+            "A small block can write into a much larger parent. Batch and token pitches can exceed 32 bits even in 16-byte units. Two products form the run base and one at each of four store sites advances the row.",
+        ),
+    ],
 )
 
 kernel_sanitize(
     name = "sanitize",
-    tests = ["csrc/fsla/src/readout/tests/test_readout_contract.py::test_token_major_output"],
+    tests = [
+        "csrc/fsla/src/readout/tests/test_readout_contract.py::test_token_major_output",
+        "csrc/fsla/src/readout/tests/test_readout_contract.py::test_destination_view",
+    ],
     timeout = "moderate",
     #: Up to 148 CTAs with 24 transaction barriers each.
     tool_options = {"synccheck": ["--num-cuda-barriers", "4096"]},
