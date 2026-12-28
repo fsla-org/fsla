@@ -60,6 +60,20 @@ struct ProduceLayout : ProduceGeometry {
     return (tokens + kRowTokens - 1) / kRowTokens * kRowTokens;
   }
 
+  //: Every tiled digit line spans 16 digits. Its count also bounds the mask words
+  //: (32 tokens per word) and the per-plane scales. Values are addressed in pairs.
+  static constexpr bool planes_fit(std::int64_t writers, std::int64_t terms, std::int64_t tokens,
+                                   std::int64_t widest, std::int64_t channels, std::int64_t gains) {
+    const auto lines = tiled_tokens(tokens) * (widest / kBlockDigits);
+    const auto columns = channels / 2 > gains ? channels / 2 : gains;
+    return writers <= UINT32_MAX / lines / terms && writers <= UINT32_MAX / tokens / columns;
+  }
+
+  //: Tiled tensor maps encode the BF16 hidden batch stride in fewer than 40 bits.
+  static constexpr bool hidden_stride_fits(std::int64_t length, std::int64_t hidden) {
+    return length * hidden < (std::int64_t{1} << 39);
+  }
+
   //: FIXED by a tile a row, and one each the gains and the values may need to themselves.
   static constexpr int kMaxTiles = kMaxRows + 2;
   //: FIXED by the boxes of 8 << k lines up to a tile's 256.

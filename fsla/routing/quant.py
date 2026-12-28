@@ -157,6 +157,10 @@ class ScaledBlock:
         if (not isinstance(self.scale, torch.Tensor) or self.scale.dtype is not torch.float32
                 or self.scale.ndim != 3):
             raise ValueError(f"ScaledBlock.scale is the rows' maxima, fp32 [B, P, T], got {_described(self.scale)}")
+        if not self.scale.is_contiguous():
+            raise ValueError("ScaledBlock.scale must be contiguous in [B, P, T] order")
+        if self.scale.is_cuda and self.scale.data_ptr() % 16:
+            raise ValueError("ScaledBlock.scale requires 16-byte alignment")
         B, H, T = self.scale.shape
         data = self.data
         compact = T == 1 and isinstance(data, torch.Tensor) and data.ndim == 4 and data.shape[2] == 1

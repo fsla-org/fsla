@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
@@ -96,7 +95,7 @@ void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> w
   const auto batch = dims[0], heads = dims[2], term_planes = call.batch_terms / batch;
   STD_TORCH_CHECK(term_planes % heads == 0 && term_planes >= heads,
                   "intra needs a whole number of read terms per head");
-  STD_TORCH_CHECK(batch * term_planes * call.tokens <= std::numeric_limits<int>::max(),
+  STD_TORCH_CHECK(plan::token_rows_fit(call.batch_terms, call.tokens),
                   "intra token rows exceed the index range");
 
   blackwell::Arguments args{};

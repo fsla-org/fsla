@@ -58,6 +58,7 @@ filegroup(
         ":context",
         ":geometry",
         ":init",
+        ":memory",
         ":strategies",
     ],
 )

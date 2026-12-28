@@ -11,6 +11,7 @@ import torch
 from fsla._state import dense_state, format_of
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import HeadBlock, _shape, _StepShape
+from fsla.execution.memory import step_bytes
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst
 from fsla.ops.prefill import prefill
 from fsla.ops.produce import produce_prefill
@@ -35,6 +36,9 @@ def execute(layer, context: ExecutionContext, x, state):
     """Select once, validate the whole call, and dispatch the requested traversal."""
     strategy = layer.execution(context)
     shape = _shape(context, strategy)
+    if context.device.type == "cuda" and context.input_dtype != torch.float64:
+        # Also cover explicit choices. Every smaller block and tail fits the same index bounds.
+        step_bytes(shape.block_context(context), shape.tokens)
     if state is not None:
         check_state(layer.routing, state, context)
     observer = _observer.get()
@@ -120,7 +124,7 @@ def token_first(layer, context, shape, x, weights, state):
                 target.copy_(_block_step(layer, x, weights, block, start, end, view))
                 del target
         if full:
-            out[:, start:end].copy_(layer.o_proj.project(vectors.flatten(2), x.dtype))
+            layer.o_proj.project(vectors.flatten(2), x.dtype, out[:, start:end])
         del vectors
     return out
 

@@ -27,7 +27,6 @@ namespace {
 using I64 = std::int64_t;
 using blackwell::Layout;
 using produce::aligned;
-using produce::kBlockDigits;
 using produce::operand;
 using produce::OperandRanges;
 //: FIXED by the physical routing extent and the token-packed masks.
@@ -194,13 +193,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.run = blackwell::Divisor::of(static_cast<unsigned>(runs));
   //: A plane's lines, words and elements are indexed in 32 bits.
   const I64 widest = *std::max_element(args.aligned, args.aligned + levels);
-  STD_TORCH_CHECK(batch * heads * terms
-                              * std::max(tiles * (widest / kBlockDigits) * kRowTokens,
-                                         std::max(words * widest, tokens))
-                          <= std::numeric_limits<std::uint32_t>::max()
-                      && batch * tokens * heads * std::max<I64>(channels / 2, gain_count)
-                             <= std::numeric_limits<std::uint32_t>::max(),
+  STD_TORCH_CHECK(Layout::planes_fit(batch * heads, terms, tokens, widest, channels, gain_count),
                   "a plane of the producer's call passes a 32-bit index");
+  STD_TORCH_CHECK(Layout::hidden_stride_fits(input_tokens, hidden),
+                  "the producer's hidden batch stride exceeds the tensor map range");
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
                 const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
                 args.blocks * Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);

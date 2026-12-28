@@ -13,7 +13,7 @@
 namespace fsla::produce {
 using I64 = std::int64_t;
 using Layout = plan::ProduceGeometry;
-inline constexpr int kBlockDigits = 16, kTied = -1;
+inline constexpr int kTied = -1;
 
 //: Routing planes require kRoutingAlignment. A bias view can start at any float.
 inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
@@ -60,7 +60,7 @@ struct OperandRanges {
 
 //: A level's aligned width: the next power of two at or above 16.
 inline int aligned(I64 width) {
-  int out = kBlockDigits;
+  int out = Layout::kBlockDigits;
   while (out < width) out *= 2;
   return out;
 }
@@ -98,7 +98,7 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
   const I64 channels = v_W.size(0) / heads;
   STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
                   "the producer's value channels are even and at most 256, got ", channels);
-  STD_TORCH_CHECK(hidden >= Layout::kColumnGranule && hidden % Layout::kColumnGranule == 0,
+  STD_TORCH_CHECK(Layout::valid_hidden(hidden),
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   Routing result{};

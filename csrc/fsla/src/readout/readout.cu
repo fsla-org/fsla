@@ -4,7 +4,6 @@
 #include "readout/api.cuh"
 
 #include <algorithm>
-#include <limits>
 
 #include "common/arch_runtime.cuh"
 #include "common/arm_switch.cuh"
@@ -52,7 +51,7 @@ void run(Tensor num, Tensor den, Tensor y, double eps, std::vector<std::int64_t>
                   "readout takes whole 64-token row tiles");
   STD_TORCH_CHECK(terms % batch == 0 && terms / batch >= heads && (terms / batch) % heads == 0,
                   "readout needs a whole number of read terms per head");
-  STD_TORCH_CHECK(batch * heads * tokens <= std::numeric_limits<int>::max(),
+  STD_TORCH_CHECK(plan::token_rows_fit(batch * heads, tokens),
                   "readout token rows exceed the index range");
   operand(num, device, Dtype::Float, {batch, heads, tokens, channels}, "readout num");
   operand(den, device, Dtype::Float, {batch, heads, tokens}, "readout den");

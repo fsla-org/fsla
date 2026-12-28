@@ -14,14 +14,20 @@ applies-to:
 Capture runs the Python selector once. CUDA Graph replays use the captured geometry.
 
 `ExecutionContext` contains immutable metadata about the batch, logical tokens per sequence, hidden width,
-write heads, read terms, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
+write heads, read terms, enabled gain columns, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
 The selector returns an immutable value of type `ExecutionStrategy = HeadFirst | TokenFirst`.
 Prefill matches the returned class to choose the traversal. Both classes contain only their limits.
 Execution and working memory estimation use the same calculation for the step count, tokens per step,
 sequences per block and heads per block. Only the measurement harness records the realized traversal.
-Invalid bounds fail before any caller state changes.
+Planning enforces the physical step limits before the first projection, including for an explicit strategy.
+The native size probe and the launches share the producer index limits, token row bounds and carry grid
+geometry. The largest block and span bound these limits for every remainder. An oversized candidate
+is skipped during search. An explicit oversized choice or exhausted search raises `InfeasibleStrategy`
+and leaves this layer's continuation unchanged. The caller may choose different bounds and try again.
+Backend and import failures propagate with their own types. See [continuation](continuation.md) for
+failures after execution starts.
 
 | Strategy | Traversal | Output |
 | --- | --- | --- |
@@ -75,8 +81,9 @@ them as working storage. Track retained state and allocator peaks separately.
 The producer phase includes aligned routing, scales, values, mask backing allocations, density, counts
 and any input conversion to contiguous BF16. A tied mask shares storage. The op adds the planning
 workspace, prepared products, FP32 numerator and mass, and any intermediate op output. The output map
-accounts for physical backing storage of clipped views, contiguous copies, casts and the projected
-temporary copied into each output slice. The peak includes any live private state and assembly buffers.
+reads clipped batches at their actual strides. A split token-first projection writes BF16 results into
+the public output slice directly. For another output dtype, it holds one BF16 intermediate and converts
+directly into that slice. The peak includes any live private state and assembly buffers.
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
 
@@ -100,9 +107,9 @@ def choose(context):
 `largest_fitting_tokens(context, memory_budget_bytes, order=HeadFirst, max_heads=4)` returns the largest
 legal logical span for the specified order and head bound, or `None` when no span fits. Order is required
 and the head bound defaults to all writers. Test the whole prompt separately since a split introduces
-temporary state. For splits the regular step gives a lower bound on the peak. Search that cost, then
-check the actual tail including any layout copy. Overlapping batch strides can make the cost of a cast
-nonmonotone, so check those spans directly.
+temporary state. For disjoint input batches the regular step bounds each shorter
+tail. Its cost and index requirements grow monotonically with the span, allowing binary search.
+Overlapping batch strides can make input packing nonmonotone, so check those spans and tails directly.
 
 ## Why
 

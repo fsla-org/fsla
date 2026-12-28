@@ -108,6 +108,7 @@ def test_a_well_formed_hand_built_bundle_is_legal():
     ("form", "in the u8 rows form"),
     ("dtype", "plane-major torch.uint8"),
     ("scale_shape", "is the rows' maxima"),
+    ("scale_stride", "scale must be contiguous"),
 ])
 def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, message):
     """Check the structural invariants of a hand-built bundle.
@@ -138,6 +139,8 @@ def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, mes
         elif break_it == "dtype":
             #: every level's rows have one stored type, u8: plant another
             write[0] = rebuilt(write[0], data=write[0].data.to(torch.float16))
+        elif break_it == "scale_stride":
+            write[0] = rebuilt(write[0], scale=torch.stack([write[0].scale] * 2, dim=-1)[..., 0])
         elif break_it == "scale_shape":
             write[0] = rebuilt(write[0], scale=write[0].scale[0])
         RouteFactors(topology=f.topology, read=read, write=write)

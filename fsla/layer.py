@@ -18,7 +18,7 @@ from fsla.execution.strategies import ExecutionStrategy
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode
-from fsla.ops.validation import BackwardNotImplemented
+from fsla.ops.validation import BackwardNotImplemented, requires_backward
 from fsla.projections import Projection
 from fsla.routing.decay import validate_decay_source
 from fsla.routing.producer import Routing, _init_packed_router
@@ -151,10 +151,15 @@ class FSLA(nn.Module):
             y, _ = self._prefill(hidden_states, state, output="full")
         return y, LayerContinuation(state=state)
 
-    def _decode(self, x: torch.Tensor, state, *, output: str) -> torch.Tensor:
-        """The token producer and dependent decode run on the caller's stream."""
+    def _check_output(self, output: str) -> None:
         if output not in ("full", "projected"):
             raise ValueError(f"unknown output boundary {output!r}")
+        if output == "full" and requires_backward(self.o_proj.weight):
+            raise BackwardNotImplemented("FSLA inference has no reverse pass. Run under torch.no_grad().")
+
+    def _decode(self, x: torch.Tensor, state, *, output: str) -> torch.Tensor:
+        """The token producer and dependent decode run on the caller's stream."""
+        self._check_output(output)
         decay = None if self.decay is None else self.decay()
         routes, values = produce_decode(x, self.routing, self._weights(x))
         out, _ = run_step(routes, values, state, decay=decay, dependent=True)
@@ -163,6 +168,7 @@ class FSLA(nn.Module):
     def _prefill(self, x: torch.Tensor, state, *, output: str):
         if self.decay is not None:
             raise NotImplementedError("FSLA prefill refuses a decay. Pass decay=None.")
+        self._check_output(output)
         context = context_of(self, x, stateful=state is not None, output=output)
         return execute(self, context, x, state), state
 

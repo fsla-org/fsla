@@ -26,7 +26,8 @@ int64_t carry_plan_bytes(int64_t device, std::vector<int64_t> widths, std::vecto
 
 std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths,
                                      std::vector<int64_t> masked, int64_t batch_terms,
-                                     int64_t writers, int64_t channels, int64_t tokens);
+                                     int64_t writers, int64_t channels, int64_t hidden,
+                                     int64_t gains, int64_t tokens);
 
 }  // namespace plan
 }  // namespace fsla

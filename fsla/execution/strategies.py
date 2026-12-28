@@ -13,7 +13,7 @@ def _positive(name: str, value) -> int:
 
 
 class InfeasibleStrategy(RuntimeError):
-    """A requested bound, shape or working memory budget cannot be met."""
+    """Planning rejected a shape or bound before this call updated the supplied state."""
 
 
 @dataclass(frozen=True, slots=True)

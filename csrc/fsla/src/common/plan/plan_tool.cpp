@@ -107,22 +107,23 @@ std::vector<std::int64_t> parse_numbers(const std::string& text) {
 
 void print_step(const std::string& text) {
   const auto v = parse_numbers(text);
-  if (v.size() < 8 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[4] < 1 || v[4] > 128
-      || v[4] % 8)
-    refuse("--step takes tokens,sms,batch_terms,writers,channels,read_mask,write_mask,widths...");
-  const std::vector<std::int64_t> widths(v.begin() + 7, v.end()),
-      masks(v.begin() + 5, v.begin() + 7);
+  if (v.size() < 10 || v[0] < 1 || v[0] > INT32_MAX || v[1] < 1 || v[4] < 1 || v[4] > 128
+      || !fsla::plan::ProduceLayout::valid_hidden(v[5]) || v[4] % 8)
+    refuse(
+        "--step takes tokens,sms,batch_terms,writers,channels,hidden,gains,read_mask,write_mask,widths...");
+  const std::vector<std::int64_t> widths(v.begin() + 9, v.end()),
+      masks(v.begin() + 7, v.begin() + 9);
   const auto carry = fsla::plan::carry_shape(widths, masks, v[2], v[3]);
   if (!carry.levels) refuse("invalid carry shape");
-  const fsla::plan::StepShape step{carry, v[4]};
-  const auto size = step.bytes(v[3], v[0]);
-  if (!size.workspace) refuse("step exceeds int64 bytes");
+  if (v[6] < 0 || v[6] > carry.read_terms + 1) refuse("invalid step gain count");
+  const fsla::plan::StepShape step{carry, v[4], v[5], v[6]};
+  const auto size = step.bytes(v[3], v[0], widths);
   const auto bits = fsla::plan::width_bits(widths);
   std::printf(
       "{\"workspace\":%lld,\"inputs\":%lld,\"fill\":%lld,\"ctas\":%lld,\"intra_tokens\":%d}\n",
       static_cast<long long>(size.workspace), static_cast<long long>(size.inputs),
       static_cast<long long>(step.fill_heads(bits, v[1])),
-      static_cast<long long>(step.ctas_per_head(bits)), step.kIntraTokens);
+      static_cast<long long>(step.launch(bits).blocks_per_writer()), step.kIntraTokens);
 }
 
 }  // namespace
@@ -153,7 +154,7 @@ int main(int argc, char** argv) {
     refuse(
         "usage: plan_tool --kernel decode|prefill|produce_decode|produce_prefill --device name=v,... --call name=v,... "
         "[--model text] [--serving kernel] (the kernel's descriptor of the call, and the producer's arm) | "
-        "plan_tool --step tokens,sms,batch_terms,writers,channels,read_mask,write_mask,widths...");
+        "plan_tool --step tokens,sms,batch_terms,writers,channels,hidden,gains,read_mask,write_mask,widths...");
   }
 
   std::vector<std::string> keep;
