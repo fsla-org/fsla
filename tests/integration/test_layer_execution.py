@@ -31,6 +31,7 @@ from fsla.ops.produce import produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.quant import ScaledBlock, plane_major
+from fsla.state_format import bytes_equal
 from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
 
@@ -302,3 +303,31 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     # The full head-first projection is made after the last prefill. The other paths preallocate their public output.
     public = 0 if output == "full" and order is fsla.HeadFirst else result.nbytes
     assert max(observed) - public == budget
+
+
+@pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("singleton", [False, True])
+@torch.no_grad()
+def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, order, singleton):
+    """Both traversals see gaps across sequences, a clipped final range and a nonzero batch origin."""
+    from fsla.ops import produce
+
+    window = window_of()
+    batch, length, hidden = 4, window + 17, 64
+    choice = order(max_tokens=window, max_heads=1 if singleton else 2)
+    term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
+    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+    layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=16, execution=lambda _: choice).cuda().eval()
+    pitch = (length + 2) * hidden + int(singleton)
+    storage = torch.full((batch + 1, pitch), torch.nan, dtype=torch.bfloat16, device="cuda")
+    x = storage[1:, hidden:(length + 1) * hidden].view(batch, length, hidden).normal_()
+    fresh = layer.new_state(batch, x.device)
+    pack = produce._inputs
+    with monkeypatch.context() as control:
+        control.setattr(produce, "_inputs", lambda part, w: pack(part.clone(memory_format=torch.contiguous_format), w))
+        expected, after = layer._prefill(x, fresh.clone(), output="projected")
+
+    actual, state = layer._prefill(x, fresh, output="projected")
+    assert state is fresh
+    assert torch.equal(actual, expected)
+    assert bytes_equal(state._plane, after._plane)

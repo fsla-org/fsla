@@ -5,6 +5,17 @@ state, what it waits on, what is in flight ahead of use and the registers that h
 token block, a row, a column tile, a group and a stage. A stage is the steady-state window of the supply and the issuer, a
 tile that of the solver warps.
 
+## Hidden input slices
+
+The prefill map uses the slice pointer and dimensions `[hidden, input_tokens, batch]`, fastest
+first. Its byte strides are twice the hidden width and the distance between sequence starts.
+Only the pitch sees the original prompt length. The supply warp addresses token and batch
+separately, so a box crossing the local token bound reads zeros even in the middle of a prompt.
+
+Decode addresses the sequence on the third axis of its four-dimensional map. The second stride
+is the input batch pitch and the last is the batch size times that pitch. Weight maps retain their
+packed strides. For a single sequence both producers supply the packed pitch to the encoder.
+
 ## Launch decisions
 
 The launch function (`csrc/fsla/src/common/plan/produce_layout.h`, `ProduceLayout::cut`) decides these from the call's
@@ -236,9 +247,8 @@ is the slowest way to fill a stage.
 
 The maps are four-dimension views of the caller's tensors (`encode_map_4d`). The WIDE view cuts the hidden width into
 stages, a stage's stride 128 bytes, so one box brings several stages of each of its lines and lands them as 128-byte
-lines under the 128-byte swizzle, a row's stages on consecutive lines. The driver takes a view only where each stride
-is a multiple of the one before it, which a row of the hidden width is only when the width is a multiple of 64; the
-PLAIN view, the tensor as it is with a box one stage, serves every other width. The launch passes just the selected
+lines under the 128-byte swizzle, a row's stages on consecutive lines. The WIDE view splits each row into whole stages
+and so requires a hidden width divisible by 64. The PLAIN view uses a single stage per box for every other width. The launch passes just the selected
 view. The four routing maps and four value maps occupy one array indexed by the copy's map field.
 
 THE PROJECTOR'S LOAD AND THE BANKS ([bank conflicts](../bank-conflicts.md#the-bank-model)). A load is 16 bytes a lane,

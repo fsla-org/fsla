@@ -411,3 +411,35 @@ def test_registered_launch_graph(arm, name, visits, timed, evidence):
             launch.reset()
         graph.replay()
     torch.cuda.synchronize()
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("decode", [False, True])
+@pytest.mark.parametrize("offset", [0, 1])
+@torch.no_grad()
+def test_hidden_slice_graph_reloads_each_sequence(decode, offset):
+    """Replay after changing both sequences. The offset case captures the alignment copy too."""
+    layer, _ = _fixture(64, True, "cuda")
+    length = 1 if decode else 65
+    source = torch.full((2, length + 2, 256), torch.nan, dtype=torch.bfloat16, device="cuda")
+    x = source.flatten(1)[:, 256 + offset:256 * (length + 1) + offset].view(2, length, 256).normal_()
+    weights = layer._weights(x)
+    produce = produce_decode if decode else produce_prefill
+
+    def planes(part):
+        routes, values, *extra = produce(part, layer.routing, weights)
+        blocks = routes.read + routes.write
+        masks = [] if decode else [*extra[0].tensors(), extra[1]]
+        return [values, *(b.data for b in blocks), *(b.scale for b in blocks), *masks]
+
+    def launch():
+        nonlocal captured
+        captured = planes(x)
+
+    captured = None
+    graph = _capture(launch, None, False)
+    for _ in range(2):
+        x.normal_()
+        graph.replay()
+        for got, want in zip(captured, planes(x.contiguous()), strict=True):
+            assert torch.equal(got, want)

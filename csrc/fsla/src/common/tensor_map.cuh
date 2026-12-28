@@ -34,11 +34,11 @@ inline TensorMapEncode tensor_map_encoder() {
 //: edge zeros, into `out` (a kernel's 128-byte map)
 inline void encode_map_3d(void* out, CUtensorMapDataType type, int element, void* base, int64_t d0,
                           int64_t d1, int64_t d2, int b0, int b1, CUtensorMapSwizzle swizzle,
-                          int b2 = 1) {
+                          int b2 = 1, cuuint64_t pitch = 0) {
   static_assert(sizeof(CUtensorMap) == 128, "a kernel's map is the driver's");
   const cuuint64_t dims[3] = {static_cast<cuuint64_t>(d0), static_cast<cuuint64_t>(d1),
                               static_cast<cuuint64_t>(d2)};
-  const cuuint64_t strides[2] = {dims[0] * element, dims[1] * dims[0] * element};
+  const cuuint64_t strides[2] = {dims[0] * element, pitch ? pitch : dims[1] * dims[0] * element};
   const cuuint32_t boxes[3] = {static_cast<cuuint32_t>(b0), static_cast<cuuint32_t>(b1),
                                static_cast<cuuint32_t>(b2)};
   const cuuint32_t steps[3] = {1, 1, 1};

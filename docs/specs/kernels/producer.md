@@ -14,6 +14,15 @@ Each entry launches one kernel. `fsla.ops.produce.launch_prefill` and `fsla.ops.
 separate descriptors, argument lists and compiled arms. Both take widths, activation kinds and projection
 offsets from the layer's declared `Routing` at run time.
 
+Both raw entries read BF16 hidden states shaped `[batch, tokens, hidden]` from a 16-byte aligned
+base. Hidden width is a positive multiple of eight. Each sequence occupies consecutive rows.
+Sequences may have gaps between them. For multiple sequences the batch pitch in bytes must
+cover a sequence, be a multiple of 16 and be below 2^40. Decode also encodes the product of
+batch and pitch as a stride, subject to the same limit. Singleton axes impose no condition on
+the caller's unused strides. The layer passes compatible views directly and otherwise prepares
+aligned contiguous BF16 storage in a single copy, including any dtype conversion. The raw
+entries reject incompatible layouts before writing outputs.
+
 <a id="aligned"></a>IT WRITES THE ALIGNED TOPOLOGY ([two topologies](../state/format.md#two-topologies)): a level of
 any logical width from 1 to 256 is projected and solved at that width (the solve pads its columns from there to the width
 class, so no threshold counts them and no exponent sums them, and each solves to a zero digit) and written at

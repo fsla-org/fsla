@@ -42,7 +42,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const auto& card = card_of(device);
   const auto checked = produce::checked_routing(x, route_W, route_bias, gain_bias, v_W, widths,
                                                 codes, gain_slots, device);
-  const auto& [call, row_widths, target, gain_slot, rows, gain_count, routing] = checked;
+  const auto& [call, row_widths, target, gain_slot, rows, gain_count, routing, input] = checked;
   const I64 batch = x.size(0), input_tokens = x.size(1), hidden = call.hidden,
             heads = call.write_heads;
   const I64 levels = static_cast<I64>(widths.size()), terms = call.read_terms, channels = call.d_v;
@@ -70,7 +70,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     }
   }
   OperandRanges storage;
-  storage.add(x, false);
+  storage.add_hidden(x, input);
   storage.add(route_W, false);
   //: Decode's bias maps read the leading floats back to the aligned origin. Prefill uses scalar reads.
   constexpr auto bias_alignment = alignof(uint4);
@@ -193,19 +193,22 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   to.step[0] = wide ? 0 : static_cast<int>(stage);
   to.step[1] = wide ? to.stride : 0;
   const I64 element = sizeof(__nv_bfloat16), row = hidden * element;
-  const auto encode = [&](CUtensorMap* map, const Tensor& tensor, I64 outer, I64 inner, int box) {
+  const auto encode = [&](CUtensorMap* map, const Tensor& tensor, I64 outer, I64 inner, int box,
+                          I64 pitch) {
     const std::int64_t dims[4] = {wide ? stage : hidden, wide ? hidden / stage : 1, inner, outer};
-    const std::int64_t strides[3] = {wide ? stage * element : row, row, inner * row};
+    const std::int64_t strides[3] = {wide ? stage * element : row, pitch, inner * pitch};
     const int boxes[4] = {static_cast<int>(stage), to.stride, box, 1};
     encode_map_4d(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(tensor.const_data_ptr()),
                   dims, strides, boxes, CU_TENSOR_MAP_SWIZZLE_128B);
   };
-  encode(&to.maps.states, x, 1, batch, F::kSequences);
+  STD_TORCH_CHECK(batch <= ((I64{1} << 40) - 1) / input.pitch,
+                  "the decode producer requires a batch extent below 2^40 bytes");
+  encode(&to.maps.states, x, 1, batch, F::kSequences, input.pitch);
   for (int box = 0; box < F::kBoxes; ++box) {
     encode(&to.maps.weights[Layout::kRouting * F::kBoxes + box], route_W, heads,
-           routing + gain_count, F::kOctet << box);
+           routing + gain_count, F::kOctet << box, row);
     encode(&to.maps.weights[Layout::kValues * F::kBoxes + box], v_W, heads, channels,
-           F::kOctet << box);
+           F::kOctet << box, row);
   }
   to.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
   to.per_tiles = blackwell::Divisor::of(static_cast<unsigned>(cut));

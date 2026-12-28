@@ -14,7 +14,7 @@ applies-to:
 Capture runs the Python selector once. CUDA Graph replays use the captured geometry.
 
 `ExecutionContext` contains immutable metadata about the batch, logical tokens per sequence, hidden width,
-write heads, read terms, logical and aligned level widths, maskable levels, input layout, dtypes, value widths
+write heads, read terms, logical and aligned level widths, maskable levels, input strides and base address modulo 16, dtypes, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
 The selector returns an immutable value of type `ExecutionStrategy = HeadFirst | TokenFirst`.
@@ -73,7 +73,10 @@ continuation, are excluded. A projected call's assembled vectors are public outp
 them as working storage. Track retained state and allocator peaks separately.
 
 The producer phase includes aligned routing, scales, values, mask backing allocations, density, counts
-and any input conversion to contiguous BF16. A tied mask shares storage. The op adds the planning
+and the largest simultaneous hidden input copy. A compatible BF16 slice keeps the prompt's batch
+pitch across token ranges. When blocks contain one sequence each, an unused batch stride can
+leave a later block misaligned even if the first starts aligned. The estimate includes that block's
+copy. Whole-window token offsets preserve alignment. A tied mask shares storage. The op adds the planning
 workspace, prepared products, FP32 numerator and mass, and any intermediate op output. The output map
 accounts for physical backing storage of clipped views, contiguous copies, casts and the projected
 temporary copied into each output slice. The peak includes any live private state and assembly buffers.
@@ -101,8 +104,8 @@ def choose(context):
 legal logical span for the specified order and head bound, or `None` when no span fits. Order is required
 and the head bound defaults to all writers. Test the whole prompt separately since a split introduces
 temporary state. For splits the regular step gives a lower bound on the peak. Search that cost, then
-check the actual tail including any layout copy. Overlapping batch strides can make the cost of a cast
-nonmonotone, so check those spans directly.
+check the actual tail including any layout copy. For a fixed batch pitch, a slice that
+exceeds the available space between sequences needs a copy at every larger regular span too.
 
 ## Why
 

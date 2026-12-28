@@ -203,10 +203,29 @@ def _bundle(layout: RouterLayout, digits: list[torch.Tensor], scales: list[torch
     return RouteFactors(topology, blocks(True), blocks(False))
 
 
-def _inputs(x: torch.Tensor, weights: ProducerWeights) -> tuple:
-    """Cast straight into the layout read by the projection, even for a strided input."""
-    return (x.to(dtype=torch.bfloat16, memory_format=torch.contiguous_format).contiguous(),
-            weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W)
+# BF16 tensor maps require a 16-byte effective base and byte strides below 2**40.
+HIDDEN_ALIGNMENT = 16
+
+
+def hidden_copy_bytes(dtype: torch.dtype, strides: tuple[int, ...], address: int,
+                      batch: int, tokens: int, hidden: int, *, decode: bool = False) -> int:
+    """Bytes to prepare one hidden slice. Only the low address bits matter, including the slice offset."""
+    sb, st, sd = strides
+    size = 2 * batch * tokens * hidden
+    if dtype != torch.bfloat16 or address % HIDDEN_ALIGNMENT or sd != 1 or (tokens > 1 and st != hidden):
+        return size
+    if batch > 1:
+        pitch = 2 * sb
+        if sb < tokens * hidden or pitch % HIDDEN_ALIGNMENT or pitch * (batch if decode else 1) >= 2 ** 40:
+            return size
+    return 0
+
+
+def _inputs(x: torch.Tensor, weights: ProducerWeights, *, decode: bool = False) -> tuple:
+    """Keep representable slices, otherwise cast and pack directly into one aligned allocation."""
+    if hidden_copy_bytes(x.dtype, x.stride(), x.data_ptr(), *x.shape, decode=decode):
+        x = x.to(dtype=torch.bfloat16, memory_format=torch.contiguous_format, copy=True)
+    return x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W
 
 
 def _routing(layout: RouterLayout) -> tuple:
@@ -227,7 +246,8 @@ def launch_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *
             digits.append(torch.empty(shape, dtype=quant.ROWS.dtype, device=device))
             scales.append(torch.empty((batch, planes, 1), dtype=torch.float32, device=device))
     values = torch.empty((batch, 1, heads, channels), dtype=torch.bfloat16, device=device)
-    extension().produce_decode(*_inputs(x, weights), digits, scales, values, *_routing(layout), list(made.words))
+    extension().produce_decode(*_inputs(x, weights, decode=True), digits, scales, values, *_routing(layout),
+                               list(made.words))
     return Decoded(_bundle(layout, digits, scales), values)
 
 

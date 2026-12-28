@@ -61,7 +61,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   const auto& card = card_of(device);
   const auto checked = produce::checked_routing(x, route_W, route_bias, gain_bias, v_W, widths,
                                                 codes, gain_slots, device);
-  const auto& [call, row_widths, target, gain_slot, rows, gain_count, routing] = checked;
+  const auto& [call, row_widths, target, gain_slot, rows, gain_count, routing, input] = checked;
   const I64 batch = x.size(0), input_tokens = x.size(1), hidden = call.hidden,
             heads = call.write_heads;
   const I64 levels = static_cast<I64>(widths.size()), terms = call.read_terms, channels = call.d_v;
@@ -145,7 +145,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
             "the producer's gains");
 
   OperandRanges storage;
-  storage.add(x, false);
+  storage.add_hidden(x, input);
   storage.add(route_W, false);
   if (route_bias) storage.add(*route_bias, false, alignof(float));
   storage.add(gain_bias, false, alignof(float));
@@ -203,7 +203,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
                   "a plane of the producer's call passes a 32-bit index");
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
                 const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
-                args.blocks * Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B);
+                args.blocks * Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B, 1, input.pitch);
   encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
   encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
 

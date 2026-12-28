@@ -640,3 +640,80 @@ def test_a_gain_far_below_zero_keeps_its_small_value():
     routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=True),
                            read=(fsla.RoutingTerm((softmax(),), gain=True),), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.zeros(32), gain_bias=-18.0)
+
+
+@pytest.mark.parametrize("decode", [False, True])
+@pytest.mark.parametrize("hidden,gap", [(64, 64), (72, 72), (64, 8), (72, 8)])
+def test_hidden_slice_keeps_batch_pitch_and_stops_at_the_token_boundary(monkeypatch, decode, hidden, gap):
+    """A nonzero batch and token origin, distinct sequences and poison immediately past the slice."""
+    from fsla.ops import produce
+    from fsla.routing.types import entmax, softmax
+
+    layer, routing = biased_layer((16,), (entmax(1.5),), ((softmax(),),), hidden=hidden, heads=1, d_v=8, seed=38)
+    tokens = 1 if decode else 65
+    pitch = (tokens + 2) * hidden + gap
+    backing = torch.full((4, pitch), torch.nan, device="cuda", dtype=torch.bfloat16)
+    x = backing[1:, hidden:(tokens + 1) * hidden].view(3, tokens, hidden).normal_()
+    run = launch_decode if decode else launch_prefill
+    options = {} if decode else {"whole_tiles": True}
+    with torch.no_grad():
+        weights = layer._weights(x)
+        control = run(x.contiguous(), routing, weights, **options)
+        native = produce.extension()
+        seen = []
+
+        def record(part, *args):
+            seen.append((part.data_ptr(), part.stride(0)))
+            return (native.produce_decode if decode else native.produce_prefill)(part, *args)
+
+        from types import SimpleNamespace
+        monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_decode=record, produce_prefill=record))
+        actual = run(x, routing, weights, **options)
+    assert seen == [(x.data_ptr(), pitch)]
+    assert torch.equal(actual.values, control.values)
+    for side in ("read", "write"):
+        got, want = actual.routes.side(side)[0], control.routes.side(side)[0]
+        assert torch.equal(got.data, want.data) and torch.equal(got.scale, want.scale)
+    if not decode:
+        assert torch.equal(actual.density, control.density)
+        assert torch.equal(actual.masks.entry(1, 0), control.masks.entry(1, 0))
+
+
+@pytest.mark.parametrize("decode", [False, True])
+@torch.no_grad()
+def test_raw_hidden_refusals_precede_every_write(monkeypatch, decode):
+    """The last sequence lies beyond the packed byte span. Reject an output there before clearing counters."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import softmax
+
+    layer, routing = biased_layer((16,), (softmax(),), ((softmax(),),), hidden=64, heads=1, d_v=8, seed=11)
+    tokens = 1 if decode else 3
+    backing = torch.ones(1024, device="cuda", dtype=torch.bfloat16)
+    x = backing.as_strided((2, tokens, 64), (512, 64, 1))
+    native = produce.extension()
+    raw = native.produce_decode if decode else native.produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(
+        produce_decode=lambda *a: args.extend(a), produce_prefill=lambda *a: args.extend(a)))
+    (launch_decode if decode else launch_prefill)(x, routing, layer._weights(x))
+    index = 7 if decode else 8
+    values = args[index]
+    values.fill_(73)
+    if not decode:
+        args[10].fill_(73)
+    for offset, strides, message in [(1, (512, 64, 1), "16-byte alignment"),
+                                     (0, (513, 64, 1), "batch pitch"),
+                                     (0, (0, 64, 1), "batch pitch"),
+                                     (0, (512, 128, 2), "contiguous hidden")]:
+        args[0] = backing.as_strided(x.shape, strides, offset)
+        with pytest.raises(RuntimeError, match=message):
+            raw(*args)
+    args[0] = x
+    args[index] = backing[512:512 + values.numel()].view_as(values)
+    with pytest.raises(RuntimeError, match="overlap"):
+        raw(*args)
+    assert bool((backing == 1).all()) and bool((values == 73).all())
+    if not decode:
+        assert bool((args[10] == 73).all())

@@ -622,15 +622,19 @@ def test_selector_failure_preserves_state(monkeypatch):
     assert (state._plane == 11).all()
 
 
-@pytest.mark.parametrize("length,minimum", [(17, 65), (192, 64), (257, 65), (409, 1)])
+@pytest.mark.parametrize("length,minimum,pitch", [(17, 65, None), (192, 64, None), (257, 65, None), (409, 1, None),
+                                                   (257, 1, 128), (257, 65, 128)])
 @pytest.mark.parametrize("stateful,output", [(False, "full"), (True, "full"), (False, "projected")])
-def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum, stateful, output):
+def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum, pitch, stateful, output):
     """Exhaust all physical blocks and ranges on a small grid, including short final ranges."""
     from fsla.execution import memory
 
     layer = _host_layer(heads=3)
     x = torch.empty(2, length, 32, dtype=torch.bfloat16)
     c = dataclasses.replace(context_of(layer, x, stateful=stateful, output=output), window=64)
+    if pitch is not None:
+        # Wide hidden rows make the producer dominate when a slice crosses the batch pitch.
+        c = dataclasses.replace(c, hidden_width=2048, input_strides=(pitch * 2048, 2048, 1))
     # Use a cheap monotone workspace so the search can be compared at every budget boundary.
     monkeypatch.setattr(memory, "step_bytes", lambda b, t: (384, b.batch * b.write_heads * (1024 + 32 * t)))
     table = []
@@ -696,3 +700,93 @@ def test_policy_bounds_and_order_are_explicit(policy):
             policy(*args, **invalid)
     selector = policy(*args, min_heads=2, min_tokens=64, order=fsla.TokenFirst)
     assert pickle.loads(pickle.dumps(selector)).keywords == selector.keywords
+
+
+@pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("batch,heads,span", [(2, None, 4096), (4, 8, 4096), (2, 2, 4096), (2, 4, 4096), (2, None, 8192)])
+def test_batched_token_views_reach_the_native_producer_without_packing(monkeypatch, order, batch, heads, span):
+    """Exercise the real traversal and launch preparation with a host stand-in at the extension boundary."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+
+    _host_planner(monkeypatch, window=4096)
+    layer = fsla.FSLA(_routing(widths=(16, 16)), hidden_size=64, num_heads=4, d_v=8).eval()
+    x = torch.empty(batch, 8192, 64, dtype=torch.bfloat16)
+    choice = order(max_tokens=span, max_heads=heads)
+    layer.execution = lambda _: choice
+    plan = _plan(x.shape[1], choice, batch, 4, 4096)
+    expected = [x[slice(*block.batch), start:end] for block in plan.blocks(batch, 4)
+                for start, end in plan.bounds(8192)]
+    seen = []
+
+    def record(part, *args):
+        seen.append((part.data_ptr(), part.shape, part.stride()))
+
+    monkeypatch.setattr(produce, "_fused", lambda *_: True)
+    monkeypatch.setattr(produce, "prefill_descriptor", lambda *a, **kw: SimpleNamespace(words=()))
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=record))
+    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in([]))
+    with torch.no_grad():
+        layer._prefill(x, None, output="projected")
+    assert sorted(seen) == sorted((v.data_ptr(), v.shape, v.stride()) for v in expected)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
+def test_hidden_preparation_and_pricing_agree_for_offsets_strides_and_tails(dtype):
+    from fsla.execution.memory import _input_bytes
+    from fsla.ops.produce import _inputs
+
+    layer = _host_layer()
+    backing = torch.randn(4 * 160 * 32, dtype=dtype)
+    for sb, st, sd, offset in [(129 * 32, 32, 1, 0), (129 * 32 + 1, 32, 1, 0), (129 * 32, 32, 1, 1),
+                               (129 * 32, 33, 1, 0), (128 * 32, 32, 1, 0), (129 * 32, 32, 2, 0)]:
+        x = backing.as_strided((3, 129, 32), (sb, st, sd), offset)
+        c = context_of(layer, x, stateful=True, output="projected")
+        weights = layer._weights(x)
+        for batch in (1, 2, 3):
+            for lo, hi in ((0, 64), (64, 128), (128, 129), (0, 129)):
+                copies = []
+                for b in range(0, c.batch, batch):
+                    part = x[b:b + batch, lo:hi]
+                    made = _inputs(part, weights)[0]
+                    assert made.dtype == torch.bfloat16 and made.data_ptr() % 16 == 0
+                    assert torch.equal(made, part.bfloat16())
+                    direct = (dtype == torch.bfloat16 and part.data_ptr() % 16 == 0 and sd == 1
+                              and (hi == lo + 1 or st == 32)
+                              and (len(part) == 1 or (sb >= (hi - lo) * 32 and sb % 8 == 0)))
+                    assert (made.data_ptr() == part.data_ptr()) == direct
+                    if not direct:
+                        assert made.is_contiguous()
+                    copies.append(0 if direct else made.nbytes)
+                assert _input_bytes(c, batch, hi - lo) == max(copies)
+
+
+@pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
+def test_misaligned_second_sequence_is_charged_before_the_first_write(monkeypatch, order):
+    """An odd batch pitch can hide a later singleton copy. Choose a producer-dominated peak."""
+    from fsla.execution import memory
+
+    layer = fsla.FSLA(_routing(widths=(16, 16)), hidden_size=2048, num_heads=1, d_v=8)
+    x = torch.empty_strided((2, 64, 2048), (64 * 2048 + 1, 2048, 1), dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="projected"), window=64)
+    monkeypatch.setattr(memory, "step_bytes", lambda b, t: (384, b.batch * t * 128))
+    choice = order(max_tokens=64, max_heads=1)
+    peak = fsla.working_memory_bytes(c, choice)
+    assert peak == 4 + 64 * (128 - 8) + 8 * (1 + c.producer_rows) + x[1].nbytes
+    assert fsla.largest_fitting_tokens(c, peak, order=order, max_heads=1) == 64
+    assert fsla.largest_fitting_tokens(c, peak - 1, order=order, max_heads=1) is None
+
+
+def test_hidden_map_stride_limits_and_unused_dimensions():
+    from fsla.ops.produce import hidden_copy_bytes
+
+    def cost(batch, pitch, *, decode=False):
+        return hidden_copy_bytes(torch.bfloat16, (pitch, 1, 1), 0, batch, 1, 64, decode=decode)
+
+    limit = 2 ** 39  # BF16 elements
+    assert cost(1, limit) == 0
+    assert cost(2, limit - 8) == 0
+    assert cost(2, limit) == 256
+    assert cost(2, limit // 2 - 8, decode=True) == 0
+    assert cost(2, limit // 2, decode=True) == 256

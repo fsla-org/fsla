@@ -4,6 +4,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 #include "common/torch_seam.cuh"
@@ -27,6 +28,42 @@ inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expecte
   STD_TORCH_CHECK(address % alignment == 0, name, " requires ", alignment, "-byte alignment");
 }
 
+//: A slice keeps the distance between sequence starts. Its map ends at the local token count.
+struct HiddenLayout {
+  I64 pitch;
+  std::size_t span;
+};
+
+inline HiddenLayout checked_hidden(const Tensor& x, int device) {
+  constexpr auto kName = "the producer's hidden states";
+  constexpr I64 kElement = sizeof(std::uint16_t);
+  //: FIXED by cuTensorMapEncodeTiled for non-interleaved BF16.
+  constexpr I64 kLimit = I64{1} << 40;
+  const auto batch = x.size(0), tokens = x.size(1), hidden = x.size(2);
+  STD_TORCH_CHECK(
+      x.is_cuda() && x.get_device_index() == device && x.scalar_type() == Dtype::BFloat16, kName,
+      " must be BF16 on the call's card");
+  const auto address = reinterpret_cast<std::uintptr_t>(x.const_data_ptr());
+  STD_TORCH_CHECK(address % alignof(uint4) == 0, kName, " requires 16-byte alignment");
+  const auto strides = x.strides();
+  STD_TORCH_CHECK(strides[2] == 1 && (tokens == 1 || strides[1] == hidden), kName,
+                  " require contiguous hidden rows and tokens");
+  STD_TORCH_CHECK(batch > 0 && tokens > 0 && tokens <= (kLimit - 1) / kElement / hidden, kName,
+                  " require a representable sequence size");
+  const I64 sequence = tokens * hidden;
+  const I64 step = batch == 1 ? sequence : strides[0];
+  STD_TORCH_CHECK(
+      step >= sequence && step < kLimit / kElement && step % Layout::kColumnGranule == 0, kName,
+      " require a nonoverlapping 16-byte aligned batch pitch below 2^40 bytes");
+  const I64 pitch = step * kElement;
+  const auto bytes = static_cast<std::size_t>(sequence * kElement);
+  const auto available = std::numeric_limits<std::uintptr_t>::max() - address;
+  STD_TORCH_CHECK(
+      bytes <= available && static_cast<std::size_t>(batch - 1) <= (available - bytes) / pitch,
+      kName, " exceed the address range");
+  return {pitch, static_cast<std::size_t>(batch - 1) * pitch + bytes};
+}
+
 //: Contiguous views can start inside another operand, even across dtypes. Read-only inputs may
 //: share storage. Each output must be disjoint from all inputs and every earlier output.
 struct OperandRanges {
@@ -38,6 +75,11 @@ struct OperandRanges {
   //: FIXED by five inputs, values, density, counts, gains and four pairs of planes per level.
   Range ranges[5 + 4 + 4 * 2 * Layout::kMaxLevels];
   int used = 0;
+
+  //: Include the gaps so even an output in the last sequence is checked before any write.
+  void add_hidden(const Tensor& x, HiddenLayout input) {
+    ranges[used++] = {reinterpret_cast<std::uintptr_t>(x.const_data_ptr()), input.span};
+  }
 
   void add(const Tensor& tensor, bool writable, std::size_t alignment = 1) {
     const auto elements = tensor.numel();
@@ -72,6 +114,7 @@ struct Routing {
   std::int8_t gain_slot[1 + Layout::kMaxTerms]{};
   int rows = 0, gain_count = 0;
   I64 routing = 0;
+  HiddenLayout input;
 };
 
 inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
@@ -82,8 +125,7 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
   STD_TORCH_CHECK(x.dim() == 3 && route_W.dim() == 3 && v_W.dim() == 2,
                   "the producer takes x [B, T, hidden], route_W [H, columns, hidden] and v_W "
                   "[H d_v, hidden]");
-  const I64 batch = x.size(0), input_tokens = x.size(1), hidden = x.size(2),
-            heads = route_W.size(0);
+  const I64 batch = x.size(0), hidden = x.size(2), heads = route_W.size(0);
   const I64 levels = static_cast<I64>(widths.size());
   STD_TORCH_CHECK(levels >= 1 && levels <= Layout::kMaxLevels && codes.size() % levels == 0,
                   "the producer takes one to four levels and a solve code a side and level");
@@ -102,7 +144,7 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   Routing result{};
-  auto& [call, row_widths, target, gain_slot, rows, gain_count, routing] = result;
+  auto& [call, row_widths, target, gain_slot, rows, gain_count, routing, input] = result;
   call = {widths, terms, heads, hidden, channels, batch * heads * terms, {false, false, false},
           false};
   for (I64 side = 0; side < sides; ++side) {
@@ -130,8 +172,7 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
     gain_slot[side] = static_cast<std::int8_t>(slot);
     gain_count += slot >= 0;
   }
-  operand(x, device, Dtype::BFloat16, {batch, input_tokens, hidden},
-          "the producer's hidden states");
+  input = checked_hidden(x, device);
   operand(route_W, device, Dtype::BFloat16, {heads, routing + gain_count, hidden},
           "the producer's routing weights");
   operand(v_W, device, Dtype::BFloat16, {heads * channels, hidden}, "the producer's value weights");

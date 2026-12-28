@@ -12,7 +12,6 @@ from fsla.execution.geometry import _blocks, _physical, _shape
 from fsla.execution.memory import (
     _candidate,
     _grid_limits,
-    _overlap,
     _peak,
     _split_windows,
     largest_fitting_tokens,
@@ -52,14 +51,12 @@ def _minimum(context, *, min_tokens, min_heads, orders):
                 key = (size, 1, -heads, rank)
                 if best is None or key < best[0]:
                     best = key, choice
-                # The regular step grows with span. Only a clipped, unassembled projection can
-                # increase the tail's peak, or overlapping batch rows remove a later input copy.
-                if not _overlap(context):
-                    if order is HeadFirst or heads < total or context.batch == 1 or context.output != "full":
-                        break
-                    shape = _shape(context, choice)
-                    if _peak(context, choice, shape, regular_only=True)[0] >= best[0][0]:
-                        break
+                # Only a clipped, unassembled projection can increase the tail's peak.
+                if order is HeadFirst or heads < total or context.batch == 1 or context.output != "full":
+                    break
+                shape = _shape(context, choice)
+                if _peak(context, choice, shape, regular_only=True)[0] >= best[0][0]:
+                    break
     if best is None:
         raise InfeasibleStrategy("no legal prefill satisfies the requested minimums")
     return best[1]

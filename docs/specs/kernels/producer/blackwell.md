@@ -21,8 +21,10 @@ run of one write head's projection columns, whole rows, at most 256 wide. A GROU
 blocks, an accumulator a block. A STAGE is 64 of the hidden width: a group's slice of each block's hidden states and of
 the tile's weights.
 
-The raw launch checks the byte ranges of the contiguous operands before clearing counters or
-launching either form. Every nonempty output must be disjoint from all inputs and other outputs.
+The raw launch checks operand byte ranges before clearing counters or launching either form.
+The hidden input range extends from the slice origin through the end of the last sequence,
+including any gaps between sequences. Every nonempty output must be disjoint from all input
+ranges and other outputs.
 Read-only inputs can share storage. Decode's routing and gain bias reads extend back to the
 16-byte boundary of each map's origin. No output may occupy that prefix. The read ends at
 the logical end of the slice. Prefill reads only the declared bias elements. Disjoint byte

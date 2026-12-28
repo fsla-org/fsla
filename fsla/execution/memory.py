@@ -10,6 +10,7 @@ import torch
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import _blocks, _physical, _shape, _StepShape
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
+from fsla.ops.produce import hidden_copy_bytes
 
 
 def _step_shape(context: ExecutionContext):
@@ -36,6 +37,20 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
 def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy) -> int:
     """Peak live working tensor bytes for a candidate, excluding parameters and public inputs and outputs."""
     return _peak(context, strategy, _shape(context, strategy))[0]
+
+
+def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
+    """Largest preparation over the blocks of a range. Whole windows preserve alignment at every token origin."""
+    def cost(offset):
+        return hidden_copy_bytes(c.input_dtype, c.input_strides, c.input_base_mod_16 + offset,
+                                 sequences, length, c.hidden_width)
+
+    first = cost(0)
+    # A direct multi-sequence block already requires aligned pitch, including the start of a short last block.
+    # For singleton blocks the pitch is unused. If the first two origins are aligned, every origin is.
+    if not first and sequences == 1 and c.batch > 1:
+        return cost(c.input_strides[0] * c.input_dtype.itemsize)
+    return first
 
 
 def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, *, regular_only=False) -> tuple[int, str]:
@@ -72,10 +87,7 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, *, re
         factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
         step_output = rows * c.value_width * 2
         joint = rows * (c.value_width + 1) * 4
-        sb, st, sd = c.input_strides
-        contiguous = (sd == 1 and (length == 1 or st == c.hidden_width)
-                      and (p.block_sequences == 1 or sb == length * c.hidden_width))
-        cast = 0 if contiguous and c.input_dtype == torch.bfloat16 else p.block_sequences * length * c.hidden_width * 2
+        cast = _input_bytes(c, p.block_sequences, length)
         span = length if token_first else c.length
         assembly = total * span * c.value_width * 2 if full and assembled else 0
         fixed = state + assembly + density + inputs
@@ -136,11 +148,6 @@ def _candidate(context, order, heads, tokens):
     return order(max_heads=heads, max_tokens=tokens)
 
 
-def _overlap(context):
-    # With overlapping batch rows an intermediate slice can avoid a copy at one special length.
-    return context.batch > 1 and 0 < context.input_strides[0] < context.length * context.hidden_width
-
-
 def _split_windows(context):
     if context.window < 1:
         raise InfeasibleStrategy("token search requires the device's prefill window")
@@ -166,15 +173,15 @@ def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, 
     if _physical(context.length) < 2 ** 31 and fits(context.length):
         return context.length
     hi = _split_windows(context)
-    if not _overlap(context):
-        # Only the regular step is monotone. A clipped last range can require an extra copy.
-        lo = 0
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if fits(mid * context.window, regular_only=True):
-                lo = mid
-            else:
-                hi = mid - 1
+    # For a fixed batch pitch, growing the regular span can require packing once it crosses
+    # that pitch. Further growth cannot remove the copy. Check the clipped output separately.
+    lo = 0
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(mid * context.window, regular_only=True):
+            lo = mid
+        else:
+            hi = mid - 1
     for windows in range(hi, 0, -1):
         if fits(windows * context.window):
             return windows * context.window
