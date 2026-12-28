@@ -174,7 +174,7 @@ class _PrefillNode(torch.autograd.Function):
 
 def _launch(ctx, descriptor, workspace, plane):
     """Prepare shared operands once before binding the ordered carry, intra and readout launches."""
-    routes, values = ctx.routes, ctx.values.contiguous()
+    routes, values = ctx.routes, ctx.values
     y = torch.empty_like(values, dtype=torch.bfloat16)
     products = scale_products(routes)
 

@@ -201,7 +201,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     encode_map_4d(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(tensor.const_data_ptr()),
                   dims, strides, boxes, CU_TENSOR_MAP_SWIZZLE_128B);
   };
-  STD_TORCH_CHECK(batch <= ((I64{1} << 40) - 1) / input.pitch,
+  STD_TORCH_CHECK(batch <= Layout::kMaxMapStride / input.pitch,
                   "the decode producer requires a batch extent below 2^40 bytes");
   encode(&to.maps.states, x, 1, batch, F::kSequences, input.pitch);
   for (int box = 0; box < F::kBoxes; ++box) {

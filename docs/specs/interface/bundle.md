@@ -28,7 +28,7 @@ Adjacent token rows are W bytes apart even when W is smaller than 128.
 `produce_decode` or `RouteFactors.from_levels(..., decode=True)`. A padded prefill bundle is refused
 before updating state. Both sides and every level use the same physical token count.
 
-<a id="scales-layout"></a>THE SCALES ARE PLANE-MAJOR, fp32 `[B, P, T]`. A token-major view (`RouteFactors.rows(level, side)`) is a copy for the references.
+<a id="scales-layout"></a>THE SCALES ARE CONTIGUOUS PLANE-MAJOR, fp32 `[B, P, T]`. A token-major view (`RouteFactors.rows(level, side)`) is a copy for the references.
 <a id="layout-follows-consumers"></a>The order of a plane's bytes follows its consumers' access: the values stay token-major.
 
 Nothing floating is stored. `RouteFactors.dequantized()` computes the levels at a call for a consumer that computes on

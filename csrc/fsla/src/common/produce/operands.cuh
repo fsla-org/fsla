@@ -14,7 +14,7 @@
 namespace fsla::produce {
 using I64 = std::int64_t;
 using Layout = plan::ProduceGeometry;
-inline constexpr int kBlockDigits = 16, kTied = -1;
+inline constexpr int kTied = -1;
 
 //: Routing planes require kRoutingAlignment. A bias view can start at any float.
 inline void operand(const Tensor& tensor, int device, Dtype dtype, Shape expected, const char* name,
@@ -37,8 +37,6 @@ struct HiddenLayout {
 inline HiddenLayout checked_hidden(const Tensor& x, int device) {
   constexpr auto kName = "the producer's hidden states";
   constexpr I64 kElement = sizeof(std::uint16_t);
-  //: FIXED by cuTensorMapEncodeTiled for non-interleaved BF16.
-  constexpr I64 kLimit = I64{1} << 40;
   const auto batch = x.size(0), tokens = x.size(1), hidden = x.size(2);
   STD_TORCH_CHECK(
       x.is_cuda() && x.get_device_index() == device && x.scalar_type() == Dtype::BFloat16, kName,
@@ -48,13 +46,13 @@ inline HiddenLayout checked_hidden(const Tensor& x, int device) {
   const auto strides = x.strides();
   STD_TORCH_CHECK(strides[2] == 1 && (tokens == 1 || strides[1] == hidden), kName,
                   " require contiguous hidden rows and tokens");
-  STD_TORCH_CHECK(batch > 0 && tokens > 0 && tokens <= (kLimit - 1) / kElement / hidden, kName,
+  STD_TORCH_CHECK(batch > 0 && Layout::hidden_stride_fits(tokens, hidden), kName,
                   " require a representable sequence size");
   const I64 sequence = tokens * hidden;
   const I64 step = batch == 1 ? sequence : strides[0];
-  STD_TORCH_CHECK(
-      step >= sequence && step < kLimit / kElement && step % Layout::kColumnGranule == 0, kName,
-      " require a nonoverlapping 16-byte aligned batch pitch below 2^40 bytes");
+  STD_TORCH_CHECK(step >= sequence && step <= Layout::kMaxMapStride / kElement
+                      && step % Layout::kColumnGranule == 0,
+                  kName, " require a nonoverlapping 16-byte aligned batch pitch below 2^40 bytes");
   const I64 pitch = step * kElement;
   const auto bytes = static_cast<std::size_t>(sequence * kElement);
   const auto available = std::numeric_limits<std::uintptr_t>::max() - address;
@@ -102,7 +100,7 @@ struct OperandRanges {
 
 //: A level's aligned width: the next power of two at or above 16.
 inline int aligned(I64 width) {
-  int out = kBlockDigits;
+  int out = Layout::kBlockDigits;
   while (out < width) out *= 2;
   return out;
 }
@@ -140,7 +138,7 @@ inline Routing checked_routing(const Tensor& x, const Tensor& route_W,
   const I64 channels = v_W.size(0) / heads;
   STD_TORCH_CHECK(channels % 2 == 0 && channels >= 2 && channels <= Layout::kTileColumns,
                   "the producer's value channels are even and at most 256, got ", channels);
-  STD_TORCH_CHECK(hidden >= Layout::kColumnGranule && hidden % Layout::kColumnGranule == 0,
+  STD_TORCH_CHECK(Layout::valid_hidden(hidden),
                   "the producer's hidden width is a multiple of 8, at least 8, got ", hidden);
 
   Routing result{};

@@ -28,6 +28,9 @@ Each `RoutingTerm` controls its own gain. The layer has no global gain flag.
 narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. Decode
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
+Evaluation also refuses gradient-bearing operands, including a trainable output weight when the call
+uses it. Run inference under `torch.no_grad()` or with all participating operands frozen.
+Batched projection reads across gaps left by clipping and can write into a slice of the final output.
 
 ### Prefill execution
 

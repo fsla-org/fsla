@@ -109,12 +109,12 @@ class DecodeLaunch:
 
 
 def build_launch(descriptor, routes, values, plane, held):
-    """Bind stored rows and scales directly, copying strided values only when required."""
+    """Bind the supplied values, stored rows and scales directly for native validation."""
     with span("build_launch"):
         return DecodeLaunch(
             descriptor=descriptor, scratch=held, state_plane=plane,
             read=tuple(block.data for block in routes.read), write=tuple(block.data for block in routes.write),
-            read_scale=routes.scales("read"), write_scale=routes.scales("write"), v=values.contiguous())
+            read_scale=routes.scales("read"), write_scale=routes.scales("write"), v=values)
 
 
 def step(

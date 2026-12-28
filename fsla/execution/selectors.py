@@ -8,12 +8,12 @@ from functools import partial
 import torch
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.geometry import _blocks, _physical, _shape
+from fsla.execution.geometry import _blocks, _physical
 from fsla.execution.memory import (
     _candidate,
     _grid_limits,
-    _peak,
     _split_windows,
+    _StepTooLarge,
     largest_fitting_tokens,
     working_memory_bytes,
 )
@@ -38,25 +38,26 @@ def _minimum(context, *, min_tokens, min_heads, orders):
         # The full span has the same costs and visits in both orders.
         if _physical(context.length) < 2 ** 31:
             choice = _candidate(context, orders[0], heads, context.length)
-            size = working_memory_bytes(context, choice)
-            key = (size, 0, -heads, 0)
-            if best is None or key < best[0]:
-                best = key, choice
-        if not last:
-            continue
-        for rank, order in enumerate(orders):
-            for windows in range(first, last + 1):
-                choice = _candidate(context, order, heads, windows * context.window)
+            try:
                 size = working_memory_bytes(context, choice)
-                key = (size, 1, -heads, rank)
+            except _StepTooLarge:
+                pass
+            else:
+                key = (size, 0, -heads, 0)
                 if best is None or key < best[0]:
                     best = key, choice
-                # Only a clipped, unassembled projection can increase the tail's peak.
-                if order is HeadFirst or heads < total or context.batch == 1 or context.output != "full":
-                    break
-                shape = _shape(context, choice)
-                if _peak(context, choice, shape, regular_only=True)[0] >= best[0][0]:
-                    break
+        if not last or first > last:
+            continue
+        # Both storage and launch requirements grow with the regular span.
+        for rank, order in enumerate(orders):
+            choice = _candidate(context, order, heads, first * context.window)
+            try:
+                size = working_memory_bytes(context, choice)
+            except _StepTooLarge:
+                continue
+            key = (size, 1, -heads, rank)
+            if best is None or key < best[0]:
+                best = key, choice
     if best is None:
         raise InfeasibleStrategy("no legal prefill satisfies the requested minimums")
     return best[1]

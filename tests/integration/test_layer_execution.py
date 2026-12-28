@@ -104,6 +104,37 @@ def _cut(routes, span: slice):
                                write=tuple(_cut_block(b, span) for b in routes.write))
 
 
+@torch.no_grad()
+def test_direct_ops_reject_strided_operands_without_repacking():
+    from fsla.ops.produce import produce_decode
+
+    term = fsla.RoutingTerm((fsla.entmax(),))
+    layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=64, num_heads=2).cuda().eval()
+    x = torch.randn(2, 64, 64, dtype=torch.bfloat16, device="cuda")
+    state = layer.new_state(2, x.device)
+    routes, v, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
+
+    def strided(t):
+        return torch.stack((t, t), dim=-1)[..., 0]
+
+    scale = routes.read[0].scale
+    shifted = scale.new_empty(scale.numel() + 1)[1:].view_as(scale)
+    with pytest.raises(ValueError, match="16-byte alignment"):
+        dataclasses.replace(routes.read[0], scale=shifted)
+    with pytest.raises(RuntimeError, match="contiguous"):
+        fsla.prefill(routes, strided(v), masks, density, state=state)
+    with pytest.raises(RuntimeError, match="contiguous"):
+        fsla.prefill(routes, v, masks, strided(density), state=state)
+    mask = masks.write[0]
+    offset = mask.new_zeros(mask.numel() + 1)[1:].view_as(mask)
+    with pytest.raises(RuntimeError, match="aligned"):
+        fsla.prefill(routes, v, dataclasses.replace(masks, write=(offset,)), density, state=state)
+    routes, v = produce_decode(x[:, :1], layer.routing, layer._weights(x))
+    with pytest.raises(RuntimeError, match="contiguous"):
+        fsla.decode_step(routes, strided(v), state)
+    assert not state._plane.any()
+
+
 def test_the_op_matches_the_fp64_oracle_per_slot():
     routes, values, masks = _bundles(2 * window_of())
     with torch.no_grad():

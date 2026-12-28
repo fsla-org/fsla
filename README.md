@@ -68,6 +68,7 @@ output projection takes one value vector per head. The first-class configuration
 each level one side is entmax and the other softmax, alternating by level.
 
 ```python
+import torch
 import fsla
 
 # two levels of 256 digits: N = 65,536 features; level 0 sparse on the write side, level 1 on the read side
@@ -77,9 +78,14 @@ routing = fsla.Routing(topology=(256, 256),
 layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64, layer_idx=0).cuda().eval()
 
 cont = fsla.LayerContinuation(state=layer.new_state(batch=B, device="cuda"))
-y, cont = layer(prompt, continuation=cont)   # prompt: [B, T, 1024]; planning, carry, intra and readout
-y, cont = layer(token, continuation=cont)    # token:  [B, 1, 1024]; one decode step against the fixed-size state
+with torch.no_grad():
+    y, cont = layer(prompt, continuation=cont)  # [B, T, 1024]
+    y, cont = layer(token, continuation=cont)   # [B, 1, 1024]
 ```
+
+If prefill planning raises `fsla.InfeasibleStrategy`, this layer has left the supplied state untouched.
+You can adjust the bounds and retry. If execution fails after it starts, discard or restore the state
+before retrying. See [execution](docs/specs/interface/execution.md) for the working memory budget.
 
 The same call through the op: the producer makes a call's factors, values and masks (`produce_prefill`, `produce_decode`), and each call takes only its
 inputs. A call builds its own descriptor and workspace inside; there is no plan object.
@@ -87,14 +93,15 @@ inputs. A call builds its own descriptor and workspace inside; there is no plan 
 ```python
 import torch
 import fsla
-from fsla.ops.produce import ProducerWeights, produce_prefill, produce_decode, projection_dtype
+from fsla.ops.produce import produce_prefill, produce_decode
+from fsla.routing.projection import ProducerWeights
 
 H, hidden, d_v = 8, 1024, 64
 x = ...                                        # [B, T, hidden], CUDA
 weights = ProducerWeights(
-    route_W=torch.randn(H, routing.columns(), hidden, device="cuda", dtype=projection_dtype(x)) * hidden ** -0.5,
+    route_W=torch.randn(H, routing.columns(), hidden, device="cuda", dtype=torch.bfloat16) * hidden ** -0.5,
     route_bias=None,                           # Routing(bias=False)
-    gain_bias=torch.zeros(H, routing.gain_columns, device="cuda", dtype=projection_dtype(x)),
+    gain_bias=torch.zeros(H, routing.gain_columns, device="cuda", dtype=torch.float32),
     v_W=torch.randn(H * d_v, hidden, device="cuda", dtype=torch.bfloat16))
 
 # Complete the last 64-token tile with zero rows that leave state unchanged.

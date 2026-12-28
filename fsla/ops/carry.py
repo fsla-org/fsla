@@ -62,12 +62,10 @@ def _bind_carry(routes, values, masks, density, descriptor, num, den, state_in=N
     if workspace is None:
         heads = routes.batch * routes.term_planes, routes.batch * routes.write_heads
         workspace = plan_workspace(widths, masked, heads, routes.tokens, values.device)
-    planes = [mask if mask.is_contiguous() and mask.data_ptr() % 16 == 0
-              else mask.clone(memory_format=torch.contiguous_format) for mask in tensors]
     read = [block.data for block in routes.read]
     write = [block.data for block in routes.write]
     writer, reader = scale_products(routes) if products is None else products
-    return partial(extension().carry, num, den, workspace, density.contiguous(), planes, slots,
+    return partial(extension().carry, num, den, workspace, density, tensors, slots,
                    read, write, writer, reader, values, state_in, state_out, list(descriptor.words),
                    prepared=False)
 
@@ -84,7 +82,7 @@ def scale_products(routes):
         reader = torch.mul(reader, read[1])
         for scale in read[2:]:
             reader.mul_(scale)
-    return writer.contiguous(), reader.contiguous()
+    return writer, reader
 
 
 def output_planes(routes, values):

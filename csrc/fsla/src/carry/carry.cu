@@ -28,8 +28,8 @@ FSLA_DEFINE_ARM_SET(CarryArmSet, CARRY);
 std::vector<std::vector<std::int64_t>> arms() { return CarryArmSet::rows(); }
 
 unsigned cluster_width(const plan::CarryCall& call, std::int64_t writers, int sms) {
-  const auto per_writer = (std::int64_t{1} << call.total_bits) / call.volume();
-  STD_TORCH_CHECK(per_writer <= INT32_MAX / writers, "carry cluster grid exceeds the launch range");
+  const auto per_writer = call.boxes_per_writer();
+  STD_TORCH_CHECK(call.grid_fits(writers), "carry cluster grid exceeds the launch range");
   const auto boxes = static_cast<unsigned>(writers * per_writer);
   const auto blocks = std::int64_t{boxes} * call.slices();
   const auto waves = (blocks + sms - 1) / sms;
@@ -135,13 +135,13 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   const I64 writers = batch * heads, tokens = call.tokens, dv = call.channels;
   STD_TORCH_CHECK(dv > 0 && dv <= 2 * plan::CarryLayout::kWide && dv % 8 == 0,
                   "carry needs an eight-channel multiple, got d_v=", dv);
-  STD_TORCH_CHECK(I64{call.batch_terms} * tokens <= INT32_MAX,
+  STD_TORCH_CHECK(plan::token_rows_fit(call.batch_terms, tokens),
                   "carry digit rows exceed signed coordinates");
   STD_TORCH_CHECK(call.stateful == (entry.has_value() || exit.has_value()),
                   "carry state must match its descriptor");
   const I64 leaves = I64{1} << call.total_bits;
-  const I64 boxes = writers * (leaves / call.volume());
-  STD_TORCH_CHECK(boxes > 0 && boxes <= INT32_MAX, "carry grid exceeds the launch range");
+  STD_TORCH_CHECK(call.grid_fits(writers), "carry grid exceeds the launch range");
+  const I64 boxes = writers * call.boxes_per_writer();
   std::vector<I64> widths(call.widths, call.widths + levels);
   const auto planning =
       carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths);

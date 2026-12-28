@@ -288,8 +288,8 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     assert bool((state._plane == (5 if carrying else 0) + plan.steps).all())
 
 
-def _step(tokens, sms, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2), channels=40):
-    values = (tokens, sms, heads * read_terms, heads, channels, *masks, *widths)
+def _step(tokens, sms, *, heads=6, read_terms=3, widths=(16, 128), masks=(1, 2), channels=40, hidden=32, gains=0):
+    values = (tokens, sms, heads * read_terms, heads, channels, hidden, gains, *masks, *widths)
     run = subprocess.run([str(TOOL), "--step", ",".join(map(str, values))],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
@@ -347,15 +347,27 @@ def test_the_fill_bound_is_the_cards_sms_over_the_carrys_ctas_a_write_head():
 @pytest.mark.parametrize("suffix", ["7,2,64,1,1,16", "2,2,64,2,0,16", "2,2,64,0,0,48",
                                     "34,2,64,1,1,16", "2,2,64,1,1,16,16,16,16,16"])
 def test_step_refuses_invalid_groups_masks_and_aligned_widths(suffix):
-    run = subprocess.run([str(TOOL), "--step", f"1024,1,{suffix}"],
+    groups, writers, channels, rest = suffix.split(",", 3)
+    run = subprocess.run([str(TOOL), "--step", f"1024,1,{groups},{writers},{channels},32,0,{rest}"],
                          capture_output=True, text=True, timeout=60)
     assert run.returncode == 1 and "invalid carry shape" in run.stderr
 
 
-def test_step_refuses_a_size_that_would_wrap_its_byte_count():
-    run = subprocess.run([str(TOOL), "--step", "2147483647,1,4000000000,500000000,128,15,15,256,256,256,256"],
-                         capture_output=True, text=True, timeout=60)
-    assert run.returncode == 1 and "int64 bytes" in run.stderr
+def test_step_disqualifies_oversized_tiles_planes_rows_grids_and_hidden_strides():
+    # These are native metadata probes. None allocates the tensors in the example.
+    def fits(length, heads=1, terms=1, widths=(16,), channels=8, hidden=32):
+        step = _step(length, 148, heads=heads, read_terms=terms, widths=widths, masks=(0, 0),
+                     channels=channels, hidden=hidden)
+        return bool(step["workspace"])
+
+    assert not fits(2**31 - 1, 500_000_000, 8, (256,) * 4, 128)
+    assert fits(2**20 - 64, 64, channels=128)
+    assert not fits(2**20 - 63, 64, channels=128)
+    assert not fits(2**20, 16, 16, (256,))
+    assert not fits(2**20, 128, 16)
+    assert fits(64, 511, widths=(256,) * 4)
+    assert not fits(64, 512, widths=(256,) * 4)
+    assert not fits(2**20, hidden=2**19)
 
 
 def test_step_sizing_forwards_all_read_terms(monkeypatch):
@@ -364,7 +376,7 @@ def test_step_sizing_forwards_all_read_terms(monkeypatch):
     class Planner:
         @staticmethod
         def fsla_step_bytes(*args):
-            assert args == (1, [16, 32], [2, 1], 18, 6, 64, 33)
+            assert args == (1, [16, 32], [2, 1], 18, 6, 64, 32, context.gain_columns, 33)
             return [111, 222, 1]
 
     layer = _host_layer(heads=3, read_terms=3)
@@ -440,9 +452,9 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
         calls.append((part.storage_offset(), weights.route_W.storage_offset()))
         return produce_prefill(part, routing, weights, whole_tiles=whole_tiles)
 
-    def output(part, dtype):
+    def output(part, dtype, destination=None):
         projections.append(tuple(part.shape))
-        return project(part, dtype)
+        return project(part, dtype, destination)
 
     monkeypatch.setattr("fsla.execution.prefill.produce_prefill", step)
     monkeypatch.setattr(layer.o_proj, "project", output)
@@ -500,6 +512,7 @@ def test_estimating_both_orders_records_only_the_selected_single_range(monkeypat
     assert result.shape == (1, 17, 32) and after.state is None
 
 
+@torch.no_grad()
 def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     _host_planner(monkeypatch)
     with pytest.raises(TypeError, match="callable"):
@@ -603,10 +616,74 @@ def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monke
         raise RuntimeError("unsupported device")
 
     monkeypatch.setattr("fsla.ops._ext.extension", unsupported)
-    with pytest.raises(fsla.InfeasibleStrategy, match="unsupported device"):
-        fsla.heads_for_full_grid(dataclasses.replace(context, window=64, multiprocessors=4))
+    sized = dataclasses.replace(context, window=64, multiprocessors=4)
+    for choose in (fsla.heads_for_full_grid, fsla.minimize_working_memory(), fsla.maximize_tokens_within_budget(1)):
+        with pytest.raises(RuntimeError, match="unsupported device") as error:
+            choose(sized)
+        assert type(error.value) is RuntimeError
 
 
+def test_native_infeasibility_skips_only_the_candidate_and_never_runs_an_explicit_oversized_step(monkeypatch):
+    from fsla.execution.prefill import execute
+
+    class Native:
+        @staticmethod
+        def fsla_step_bytes(device, widths, masks, planes, writers, channels, hidden, gains, tokens):
+            row = _step(tokens, 148, heads=writers, read_terms=planes // writers, widths=widths,
+                        masks=masks, channels=channels, hidden=hidden, gains=gains)
+            return row["workspace"], row["inputs"], row["fill"], row["intra_tokens"]
+
+    monkeypatch.setattr("fsla.ops._ext.extension", Native)
+    term = fsla.RoutingTerm((fsla.softmax(),))
+    layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=64, num_heads=64, d_v=128).eval()
+    x = torch.empty(1, 2**20, 64, dtype=torch.bfloat16, device="meta")
+    c = dataclasses.replace(context_of(layer, x, stateful=False, output="full"),
+                            window=4096, multiprocessors=148, device=torch.device("cuda:0"))
+    budget = 90_000_000_000
+    assert fsla.maximize_tokens_within_budget(budget)(c) == fsla.HeadFirst(63)
+    assert fsla.maximize_tokens_within_budget(budget, min_heads=64)(c) == fsla.HeadFirst(max_tokens=c.length - c.window)
+    assert fsla.minimize_working_memory(min_heads=64)(c).max_tokens == c.window
+    assert fsla.largest_fitting_tokens(c, budget, order=fsla.HeadFirst) == c.length - c.window
+    limits = dict(min_tokens=c.length, min_heads=64)
+    for choose in (fsla.minimize_working_memory(**limits), fsla.maximize_tokens_within_budget(budget, **limits)):
+        with pytest.raises(fsla.InfeasibleStrategy):
+            choose(c)
+    layer.execution = lambda _: fsla.HeadFirst()
+    monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("projection reached"))
+    with pytest.raises(fsla.InfeasibleStrategy, match="native limits"):
+        execute(layer, c, x, None)
+
+
+@pytest.mark.parametrize("length", [1, 64])
+def test_trainable_output_map_refuses_before_the_first_state_update(monkeypatch, length):
+    from fsla.ops.validation import BackwardNotImplemented
+
+    layer = _host_layer().requires_grad_(False)
+    layer.o_proj.weight.requires_grad_(True)
+    state = layer.new_state(1, "cpu")
+    x = torch.randn(1, length, 32)
+    monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("producer reached"))
+    with pytest.raises(BackwardNotImplemented, match="reverse pass"):
+        layer(x, fsla.LayerContinuation(state))
+    assert not state._plane.any()
+
+
+def test_split_projection_budget_excludes_the_public_output_and_prices_the_bf16_intermediate(monkeypatch):
+    _host_planner(monkeypatch)
+    term = fsla.RoutingTerm((fsla.softmax(),))
+    layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=256, num_heads=1, d_v=8).eval()
+    x = torch.empty(2, 12287, 256)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=4096)
+    choice = fsla.TokenFirst(4096)
+    # Input conversion and all producer operands are live together. The output cast writes the public buffer.
+    size = fsla.working_memory_bytes(c, choice)
+    assert size == 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 + 24
+    assert fsla.maximize_tokens_within_budget(size, min_heads=2, order=fsla.TokenFirst)(c) == choice
+    with pytest.raises(fsla.InfeasibleStrategy):
+        fsla.maximize_tokens_within_budget(size - 1, min_heads=2, order=fsla.TokenFirst)(c)
+
+
+@torch.no_grad()
 def test_selector_failure_preserves_state(monkeypatch):
     layer = _host_layer()
     state = layer.new_state(1, "cpu")

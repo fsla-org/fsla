@@ -73,7 +73,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "carry_plan_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int tokens) -> int");
   m.def(
-      "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int tokens) -> int[]");
+      "fsla_step_bytes(int device, int[] widths, int[] masked, int read_terms, int writers, int channels, int hidden, int gains, int tokens) -> int[]");
 }
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {

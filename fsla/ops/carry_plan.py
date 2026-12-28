@@ -39,7 +39,7 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
 
 def bind_plan(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, dv: int,
               descriptor):
-    """Validate and pack the input planes once, retaining their aligned storage for repeated launches."""
+    """Bind the supplied planes and workspace directly for repeated launches."""
     batch_terms, writers = heads
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
         raise ValueError("carry_plan requires one mask entry per level and head")
@@ -47,9 +47,7 @@ def bind_plan(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, d
         raise ValueError("carry_plan mask read_terms disagrees with batch terms and heads")
     tensors, slots, masked = present_masks(masks)
     workspace = plan_workspace(widths, masked, heads, tokens, density.device)
-    planes = [mask if mask.is_contiguous() and mask.data_ptr() % 16 == 0
-              else mask.clone(memory_format=torch.contiguous_format) for mask in tensors]
-    launch = partial(extension().carry_plan, workspace, density.contiguous(), planes, slots, list(widths),
+    launch = partial(extension().carry_plan, workspace, density, tensors, slots, list(widths),
                      batch_terms, writers, tokens, dv, list(descriptor.words))
     return workspace, launch
 

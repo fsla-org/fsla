@@ -38,6 +38,11 @@ with term count `G` in {1, 2, 4, 8, 16}. The descriptor's `batch_heads` counts t
 one joint row and one arrival count per write head. A step whose addressing passes 32 bits is refused by name
 at the entry.
 
+Direct calls supply ready operands. Values and scales are contiguous with effective 16-byte aligned
+bases. A present mask also requires contiguous storage and a 16-byte aligned base. Density must be
+contiguous. The ops pass these tensors to the kernels as supplied and reject incompatible layouts.
+The routing digit planes have their own [bundle alignment](bundle.md#contiguous-rows).
+
 The prefill is the single autograd boundary, and a refusal rather than a branch: a call carrying a gradient anywhere in
 its operands is refused by name (`BackwardNotImplemented`) before anything else, and the prefill's autograd node raises
 it too. A call outside the contract is refused by name when it is made: the device, the widths, `d_v`, a decay. The fp64

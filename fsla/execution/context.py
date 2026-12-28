@@ -42,6 +42,7 @@ class ExecutionContext:
     capability: tuple[int, int]
     multiprocessors: int
     window: int
+    gain_columns: int
     producer_rows: int
     aliased_mask_digits: int
     projection_dtype: torch.dtype
@@ -76,4 +77,4 @@ def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> Execut
         capability=(props.major, props.minor) if props else (0, 0),
         multiprocessors=props.multi_processor_count if props else 0,
         window=_window_of(device_index(x.device)) if x.is_cuda else 0,
-        producer_rows=rows, aliased_mask_digits=shared * layer.read_terms)
+        gain_columns=layout.gain_columns, producer_rows=rows, aliased_mask_digits=shared * layer.read_terms)

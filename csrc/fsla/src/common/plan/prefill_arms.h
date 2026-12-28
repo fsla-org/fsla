@@ -15,6 +15,11 @@
 
 namespace fsla::plan {
 
+//: Carry and intra address term rows. Readout addresses the subset of writer rows.
+constexpr bool token_rows_fit(std::int64_t planes, std::int64_t tokens) {
+  return tokens > 0 && planes > 0 && planes <= INT32_MAX / tokens;
+}
+
 struct CarryArm {
   int levels, share, window, stamp;
 
@@ -86,9 +91,15 @@ struct CarryCall {
     return (channels + CarryBlock::kQuarter - 1) / CarryBlock::kQuarter;
   }
 
-  constexpr std::int64_t blocks_per_writer() const {
-    return (std::int64_t{1} << total_bits) / volume() * slices();
+  constexpr std::int64_t boxes_per_writer() const {
+    return (std::int64_t{1} << total_bits) / volume();
   }
+
+  constexpr bool grid_fits(std::int64_t writers) const {
+    return writers > 0 && writers <= INT32_MAX / boxes_per_writer();
+  }
+
+  constexpr std::int64_t blocks_per_writer() const { return boxes_per_writer() * slices(); }
 };
 
 //: A point descriptor has one stored permutation, reversed here for innermost-first traversal.

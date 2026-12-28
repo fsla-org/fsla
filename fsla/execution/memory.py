@@ -3,14 +3,16 @@
 """Peak live storage at the selected prefill boundary."""
 from __future__ import annotations
 
-from dataclasses import replace
-
 import torch
 
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import _blocks, _physical, _shape, _StepShape
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
 from fsla.ops.produce import hidden_copy_bytes
+
+
+class _StepTooLarge(InfeasibleStrategy):
+    """This candidate exceeds a native limit. A smaller block or token span may fit."""
 
 
 def _step_shape(context: ExecutionContext):
@@ -21,7 +23,7 @@ def _step_shape(context: ExecutionContext):
     writers = batch * _positive("write_heads", context.write_heads)
     batch_terms = writers * _positive("read_terms", context.read_terms)
     return (device_index(context.device), list(context.widths), list(context.masked), batch_terms, writers,
-            context.value_width)
+            context.value_width, context.hidden_width, context.gain_columns)
 
 
 def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
@@ -31,6 +33,9 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
 
     _positive("tokens", tokens)
     workspace, inputs = extension().fsla_step_bytes(*_step_shape(context), tokens)[:2]
+    if not workspace:
+        raise _StepTooLarge(f"prefill step exceeds native limits for {context.batch * context.write_heads} writers "
+                            f"and {tokens} tokens")
     return workspace, inputs
 
 
@@ -53,11 +58,11 @@ def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
     return first
 
 
-def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, *, regular_only=False) -> tuple[int, str]:
+def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
     """Peak over producer, op and output map. Each stage releases its temporaries before the next.
 
-    At fixed geometry, the largest block and range dominate the smaller tails. A partial final tile can
-    require a contiguous projection input even when earlier ranges do not, so check the tail separately.
+    A shorter tail fits any pitch that holds the regular step. Its token origin is window aligned,
+    so the regular step also bounds its input preparation.
     """
     if c.input_dtype == torch.float64:
         raise InfeasibleStrategy("the working memory model covers fused inference, not the FP64 reference")
@@ -70,46 +75,38 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, *, re
     assembled = blocked or (split and not token_first)
     op_public = not full and not blocked and not split
     state = 0 if c.stateful or not split else (total if token_first else writers) * c.state_bytes_per_head
-    block = replace(c, batch=p.block_sequences, write_heads=p.block_heads)
+    block = p.block_context(c)
     density = (1 + c.read_terms) * len(c.widths)
     counts = (1 + c.producer_rows) * 8
     peaks = []
-    lengths = (p.tokens,) if regular_only or p.steps == 1 else (p.tokens, p.last(c.length))
-    for length in dict.fromkeys(lengths):
-        try:
-            workspace, inputs = step_bytes(block, length)
-        except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
-            raise InfeasibleStrategy(str(exc)) from exc
-        tiled = _physical(length)
-        rows = tiled * writers
-        # C++ prices the workspace's mask union on both sides. The producer shares a tied read mask with its write.
-        inputs -= c.aliased_mask_digits * rows // 8
-        factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
-        step_output = rows * c.value_width * 2
-        joint = rows * (c.value_width + 1) * 4
-        cast = _input_bytes(c, p.block_sequences, length)
-        span = length if token_first else c.length
-        assembly = total * span * c.value_width * 2 if full and assembled else 0
-        fixed = state + assembly + density + inputs
-        common = f"state {state}, assembly {assembly}"
-        peaks.append((fixed - factors + counts + cast, f"producer ({common}, cast {cast}, counts {counts})"))
-        peaks.append((fixed + workspace + joint + (0 if op_public else step_output),
-                      f"prefill ({common}, workspace {workspace}, joint {joint}, operands {inputs + density})"))
-        if full:
-            # At the output map the block loop has released its state. Token-first still owns all live heads.
-            projection = assembly if assembled else step_output
-            if token_first:
-                projection += state
-            tokens = c.batch * span
-            if not assembled and tiled != length and c.batch > 1:
-                projection += total * length * c.value_width * 2
-            if c.projection_dtype != torch.bfloat16:
-                projection += c.hidden_width * c.write_heads * c.value_width * 2
-            if token_first and split:
-                projection += tokens * c.hidden_width * c.output_dtype.itemsize
-            if c.output_dtype != torch.bfloat16:
-                projection += tokens * c.hidden_width * 2
-            peaks.append((projection, "output projection"))
+    length = p.tokens
+    workspace, inputs = step_bytes(block, length)
+    tiled = _physical(length)
+    rows = tiled * writers
+    # C++ prices the workspace's mask union on both sides. The producer shares a tied read mask with its write.
+    inputs -= c.aliased_mask_digits * rows // 8
+    factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
+    step_output = rows * c.value_width * 2
+    joint = rows * (c.value_width + 1) * 4
+    cast = _input_bytes(c, p.block_sequences, length)
+    span = length if token_first else c.length
+    assembly = total * span * c.value_width * 2 if full and assembled else 0
+    fixed = state + assembly + density + inputs
+    common = f"state {state}, assembly {assembly}"
+    peaks.append((fixed - factors + counts + cast, f"producer ({common}, cast {cast}, counts {counts})"))
+    peaks.append((fixed + workspace + joint + (0 if op_public else step_output),
+                  f"prefill ({common}, workspace {workspace}, joint {joint}, operands {inputs + density})"))
+    if full:
+        # At the output map the block loop has released its state. Token-first still owns all live heads.
+        projection = assembly if assembled else step_output
+        if token_first:
+            projection += state
+        tokens = c.batch * span
+        if c.projection_dtype != torch.bfloat16:
+            projection += c.hidden_width * c.write_heads * c.value_width * 2
+        if c.output_dtype != torch.bfloat16:
+            projection += tokens * c.hidden_width * 2
+        peaks.append((projection, "output projection"))
     return max(peaks)
 
 
@@ -119,10 +116,7 @@ def _grid_limits(context: ExecutionContext) -> tuple[int, int]:
 
     if context.window < 1 or context.multiprocessors < 1:
         raise InfeasibleStrategy("grid sizing requires a device prefill window and SM count")
-    try:
-        required, pair = extension().fsla_step_bytes(*_step_shape(context), 1)[2:]
-    except (ValueError, RuntimeError, OverflowError, ImportError) as exc:
-        raise InfeasibleStrategy(str(exc)) from exc
+    required, pair = extension().fsla_step_bytes(*_step_shape(context), 1)[2:]
     total = context.batch * context.write_heads
     writers = min(_blocks(context, min(total, required)))
     tokens = -(-context.multiprocessors // writers) * pair
@@ -164,25 +158,23 @@ def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, 
     if max_heads is not None:
         _positive("max_heads", max_heads)
 
-    def fits(tokens, *, regular_only=False):
+    def fits(tokens):
         choice = _candidate(context, order, max_heads, tokens)
-        shape = _shape(context, choice)
-        return _peak(context, choice, shape, regular_only=regular_only)[0] <= budget
+        try:
+            return working_memory_bytes(context, choice) <= budget
+        except _StepTooLarge:
+            return False
 
-    # Removing the split can release state, assembly and projection storage at once.
+    # Removing the split can release state and assembly storage at once.
     if _physical(context.length) < 2 ** 31 and fits(context.length):
         return context.length
     hi = _split_windows(context)
-    # For a fixed batch pitch, growing the regular span can require packing once it crosses
-    # that pitch. Further growth cannot remove the copy. Check the clipped output separately.
+    # Growing the span past the batch pitch adds a copy that every larger regular span also needs.
     lo = 0
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if fits(mid * context.window, regular_only=True):
+        if fits(mid * context.window):
             lo = mid
         else:
             hi = mid - 1
-    for windows in range(hi, 0, -1):
-        if fits(windows * context.window):
-            return windows * context.window
-    return None
+    return lo * context.window or None

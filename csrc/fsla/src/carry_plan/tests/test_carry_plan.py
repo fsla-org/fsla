@@ -36,7 +36,7 @@ def test_read_terms_and_offset_mask_storage_reach_the_launch(monkeypatch):
     def record(workspace, supplied, planes, slots, widths, *shape):
         assert supplied is density and slots == [0, 5, 8] and widths == [16, 32]
         assert planes[0] is regular and planes[2] is regular
-        assert torch.equal(planes[1], misaligned) and planes[1].data_ptr() % 16 == 0
+        assert planes[1] is misaligned, "the native alignment check must see the original address"
         assert shape == (2, 1, 1, 72, [123])
         seen.append(workspace)
         retained.append(planes[1])

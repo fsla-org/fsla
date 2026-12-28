@@ -112,7 +112,7 @@ def test_the_step_hands_the_entry_the_compact_rows_and_reads_its_output_by_write
     token = torch.stack((values, values), dim=1)[:, 0]
     assert not token.is_contiguous()
     strided = decode_ops.build_launch(descriptor, routes, token, launch.state_plane, held)
-    assert strided.v.is_contiguous() and torch.equal(strided.v, token)
+    assert strided.v is token, "the native operand check must see the original strides"
 
 
 def test_stamped_step_binds_and_plays_the_same_operands_once(monkeypatch):

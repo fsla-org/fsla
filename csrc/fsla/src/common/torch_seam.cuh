@@ -81,7 +81,7 @@ inline constexpr std::size_t kRoutingAlignment = 128;
 inline void check_operand(const Tensor& t, Dtype dtype, int32_t device, const char* name) {
   STD_TORCH_CHECK(t.is_cuda() && t.get_device_index() == device, name, " is on the call's card");
   STD_TORCH_CHECK(t.scalar_type() == dtype, name, " has the wrong dtype, got ", t.scalar_type());
-  STD_TORCH_CHECK(t.is_contiguous(), name, " is contiguous");
+  STD_TORCH_CHECK(t.is_contiguous(), name, " must be contiguous");
 }
 
 //: The one value a one-element tensor holds, read on the host.

@@ -183,11 +183,16 @@ void check_tokens(int64_t tokens) {
 }
 
 StepShape checked_step(const std::vector<int64_t>& widths, const std::vector<int64_t>& masked,
-                       int64_t batch_terms, int64_t writers, int64_t channels) {
+                       int64_t batch_terms, int64_t writers, int64_t channels, int64_t hidden,
+                       int64_t gains) {
   constexpr int max_channels = 2 * CarryLayout::kWide;
   STD_TORCH_CHECK(channels > 0 && channels <= max_channels && channels % 8 == 0,
                   "step value width must be a multiple of 8 from 8 to 128, got ", channels);
-  return {checked_shape(widths, masked, batch_terms, writers), channels};
+  const auto shape = checked_shape(widths, masked, batch_terms, writers);
+  STD_TORCH_CHECK(ProduceLayout::valid_hidden(hidden),
+                  "step hidden width must be a positive int32 multiple of 8");
+  STD_TORCH_CHECK(gains >= 0 && gains <= shape.read_terms + 1, "invalid step gain count");
+  return {shape, channels, hidden, gains};
 }
 
 }  // namespace
@@ -209,12 +214,12 @@ int64_t carry_plan_bytes(int64_t device, std::vector<int64_t> widths, std::vecto
 
 std::vector<int64_t> fsla_step_bytes(int64_t device, std::vector<int64_t> widths,
                                      std::vector<int64_t> masked, int64_t batch_terms,
-                                     int64_t writers, int64_t channels, int64_t tokens) {
+                                     int64_t writers, int64_t channels, int64_t hidden,
+                                     int64_t gains, int64_t tokens) {
   fsla_prefill_window(device);
   check_tokens(tokens);
-  const auto step = checked_step(widths, masked, batch_terms, writers, channels);
-  const auto bytes = step.bytes(writers, tokens);
-  STD_TORCH_CHECK(bytes.workspace, "step workspace and projected inputs exceed int64 bytes");
+  const auto step = checked_step(widths, masked, batch_terms, writers, channels, hidden, gains);
+  const auto bytes = step.bytes(writers, tokens, widths);
   const auto sms = device_facts(static_cast<int>(device)).sms;
   return {bytes.workspace, bytes.inputs, step.fill_heads(width_bits(widths), sms),
           StepShape::kIntraTokens};

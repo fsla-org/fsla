@@ -3,7 +3,7 @@
 """Physical ranges shared by prefill and working memory estimation."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fsla.execution.context import ExecutionContext
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst
@@ -27,6 +27,9 @@ class _StepShape:
     tokens: int
     block_sequences: int
     block_heads: int
+
+    def block_context(self, context: ExecutionContext) -> ExecutionContext:
+        return replace(context, batch=self.block_sequences, write_heads=self.block_heads)
 
     def last(self, length: int) -> int:
         return length - (self.steps - 1) * self.tokens
