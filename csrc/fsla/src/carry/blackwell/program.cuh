@@ -13,9 +13,26 @@
 namespace fsla::carry::blackwell {
 
 //: The instruction and its prepared coordinates occupy separate uint4 planes.
-//: A reader snapshots one word per thread and returns the page before execution.
+//: Each rank returns its credit after its last use of the record and token IDs.
 struct Instruction {
   uint4 work, operands;
+};
+
+//: Phase positions are fold 2w and read 2w+1. A dedicated producer
+//: visits only the positions assigned to its physical worker.
+struct PhaseStream {
+  unsigned first, step, local;
+
+  __host__ __device__ static constexpr PhaseStream of(unsigned team, unsigned workers,
+                                                      unsigned fresh) {
+    const bool shared = workers == plan::CarryBlock::kSchedulers;
+    const bool reader = team >= workers;
+    return {reader ? 2 * fresh + 1 : 0, shared ? 1u : 2u, reader ? team - workers : team};
+  }
+
+  __host__ __device__ constexpr unsigned next(unsigned position, unsigned fresh) const {
+    return position + step + unsigned(step == 1 && position == 0 && fresh);
+  }
 };
 
 struct InstructionBatch {
@@ -37,10 +54,10 @@ static_assert(sizeof(InstructionBatch)
 struct TokenPayload {
   uint4 lines[2 * InstructionBatch::kPackets];
 
-  //: Each group of eight producer lanes writes distinct bank quartets.
+  //: Adjacent packets stay together. Each four-packet group flips the
+  //: two vector halves so eight publishing lanes hit eight bank quartets.
   __host__ __device__ static constexpr unsigned line(unsigned packet, unsigned half) {
-    const unsigned mix = ((packet >> 2) ^ (packet >> 4)) & 3;
-    return 32 * half + (packet ^ mix ^ (4 * half));
+    return 2 * packet + (half ^ ((packet >> 2) & 1));
   }
 
   __host__ __device__ static constexpr unsigned word(unsigned packet, unsigned pair) {
@@ -94,20 +111,20 @@ struct ReadStripe {
 struct ReadAssignment {
   unsigned first, step, width, part, parts;
 
-  __host__ __device__ static constexpr ReadAssignment of(
-      unsigned tiles, unsigned terms, unsigned stream,
-      unsigned streams = plan::CarryBlock::kSchedulers) {
+  __host__ __device__ static constexpr ReadAssignment of(unsigned tiles, unsigned terms,
+                                                         unsigned stream, unsigned streams) {
     const unsigned lists = tiles * terms;
     if (lists < streams) {
       //: For three lists the last two producers split the last list.
-      const unsigned list = ((stream + 1) * lists - 1) / streams;
+      //: Both supported counts have log2(streams) equal to streams / 2.
+      const unsigned list = ((stream + 1) * lists - 1) >> (streams >> 1);
       const unsigned parts = lists == 3 ? 1 + unsigned(list == 2) : streams >> (lists >> 1);
       const unsigned begin = lists == 3 ? list : list * parts;
       return {list, lists, 1, stream - begin, parts};
     }
-    const unsigned width = tiles >= 4 && lists % (4 * streams) == 0   ? 4
-                           : tiles >= 2 && lists % (2 * streams) == 0 ? 2
-                                                                      : 1;
+    const unsigned width = tiles >= 4 && !(lists & (4 * streams - 1))   ? 4
+                           : tiles >= 2 && !(lists & (2 * streams - 1)) ? 2
+                                                                        : 1;
     return {stream * width, streams * width, width, 0, 1};
   }
 

@@ -1,6 +1,6 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// One physical worker alternates two independently credited instruction streams.
+// One persistent four-warp worker per instruction stream.
 #pragma once
 
 #include "carry/blackwell/fold_worker.cuh"
@@ -17,99 +17,56 @@ struct Snapshot {
     return ops::lane_broadcast(record, InstructionBatch::index(run, column));
   }
 
-  unsigned words[8];
+  ops::SmemAddr payload;
 
-  __device__ unsigned pair(unsigned index, unsigned lane) const {
-    unsigned word = index < 4 ? words[0] : words[1];
-    if (index >= 8) {
-      word = words[2];
-      static_for<5>([&](auto i) {
-        if (index / 4 == i + 3) word = words[i + 3];
-      });
-    }
-    return ops::lane_broadcast(word, 8 * (index & 3) + (lane >> 2));
+  __device__ unsigned pair(unsigned column, unsigned index, bool live) const {
+    return ops::load_shared_u32_if(payload + 4 * TokenPayload::word(column, index), live);
   }
 };
 
 template <int Levels, unsigned Share>
 struct Worker {
   using Shape = plan::CarryShapeLayout<Share>;
-  using Image = ReadImage<Share>;
   using Band = ReadBand<Levels>;
   static constexpr unsigned kBanks = Shape::kBanks, kParts = Shape::kParts;
   static constexpr unsigned kRows = Shape::kReadWarp;
-  static_assert(FoldTiles::kPartial + Layout::kTeams * (Share + 8)
-                <= FoldTiles::mass_column(Layout::kSchedulers - 1));
+  static_assert(FoldTiles::kPartial + Shape::kPartialSlots * (Share + 8) <= FoldTiles::kColumns);
   CarryPrefix& arena;
+  WorkerScratch& scratch;
   unsigned team, rank, lane, slice;
   const ScheduleInputs& args;
   bool issuer;
+  PageCursor page;
+  unsigned folded = 0, read = 0, loaded = 0;
 
-  //: Page and TMA parity belong to one stream and rank. Operand visit
-  //: counts belong to the physical worker, shared across its two streams.
-  unsigned pages[Layout::kContexts]{}, loaded[Layout::kContexts]{};
-  unsigned folded = 0, read = 0;
-
-  __device__ unsigned stream(unsigned side) const { return team + Layout::kTeams * side; }
-
-  struct FoldPhase {
-    FoldValues::Rows values;
-    plan::CarryRoute route;
-    FoldPackets packets;
-    unsigned tensor;
-    ops::SmemAddr panel, landing;
-    unsigned row_lane;
-  };
-
-  __device__ unsigned coords(unsigned side) const {
-    return ops::smem_addr(&arena) + FoldTiles::kSelectors + 1024
-           + Layout::kCoordinates * (stream(side) * Layout::kStreamWarps + rank);
+  //: One setup lane per rank. Both tables are immutable after the entry join.
+  __device__ static void prepare(CarryPrefix& arena, WorkerScratch& scratch, FoldGeometry geometry,
+                                 unsigned team, unsigned rank) {
+    const auto& route = arena.route;
+    const auto base = ops::smem_addr(&arena);
+    auto& stage = arena.stage[team];
+    const auto coords = base + FoldTiles::kSelectors + 1024
+                        + Layout::kCoordinates * (team * Layout::kStreamWarps + rank);
+    const auto raw_done = ops::smem_addr(&stage.digits[rank]);
+    const auto ids = FoldPackets::of(geometry, rank);
+    const auto input = FoldTiles::input(team);
+    scratch.fold[rank] = {
+        {base + route.base(team), base + route.landing(team, rank, false), coords, raw_done},
+        {arena.tensor + input, ops::smem_addr(&stage.done[0]), rank & (geometry.banks - 1),
+         ids.first | (ids.shift << 8)}};
+    const auto owner = team & (route.workers - 1);
+    const auto partial =
+        arena.tensor + FoldTiles::partial_column(shard_index(owner, Shape::kPartialSlots), Share);
+    scratch.read[rank] = {{base + route.landing(team, rank, true), coords, raw_done, partial},
+                          {arena.tensor + input, ops::smem_addr(&stage.read_done), rank ^ owner,
+                           unsigned(ops::last_set(min(route.read, Shape::kSegment)))}};
   }
 
-  __device__ unsigned barrier(unsigned side) const {
-    return ops::smem_addr(&arena.stage[team].digits[side][rank]);
-  }
-
-  //: @region instruction_delivery
-  template <bool Read>
-  __device__ unsigned take(unsigned side, Snapshot& item, FoldPackets packets = {}) {
-    auto& page = arena.ring.stream.slots[stream(side)][0];
-    page.credit.ready.acquire(pages[side]);
-    const auto& batch = page.storage;
-    const auto h = ops::load_shared_v4(ops::smem_addr(&batch.control.header));
-    const BatchHeader header{static_cast<unsigned>(ops::warp_uniform(h.x)), h.y};
-    item.record = ops::load_shared_u32_if(ops::smem_addr(&batch.control.work[0]) + 4 * lane,
-                                          ((lane % 16) >> 2) < header.count);
-    if (ops::lane_any(header.packets != 0)) {
-      const auto word = [&](unsigned column) {
-        return ops::load_shared_u32_if(
-            ops::smem_addr(&batch.data) + 4 * TokenPayload::word(column, lane & 7),
-            header.live(column));
-      };
-      if constexpr (Read) {
-        const unsigned quarter = rank ^ stream(side);
-        static_for<2>([&](auto j) {
-          const unsigned k = 4 * j + lane / 8;
-          item.words[j] = word((k / 2) * 8 + 2 * quarter + (k % 2));
-        });
-      } else {
-        const unsigned first = packets.packet(lane / 8);
-        //: Use the final occupied column to bound every rank's snapshot.
-        const unsigned last = packets.last_word(ops::last_set(header.packets));
-#pragma unroll
-        for (unsigned j = 0; j < 8; ++j) {
-          if (j > last) break;
-          item.words[j] = word(first + ((4 * j) << packets.shift));
-        }
-      }
-    }
-    page.release(lane, 1);
-    pages[side] ^= 1;
-    return header.count;
-  }
-
+  //: Panel origins and mass geometry are fixed through the run. Only packet
+  //: validity and the mass substep change the issue operands.
   struct FoldIssue {
     unsigned base, dest, value, input, panel, second, mass, selectors, steps, stride;
+    unsigned mass_slot;
 
     __device__ static FoldIssue bind(const plan::CarryRoute& route, unsigned destination,
                                      unsigned tensor, unsigned input, unsigned panel,
@@ -117,16 +74,19 @@ struct Worker {
       const unsigned n = route.fragment;
       const auto panel_line = ops::MatrixDescriptor::local_line(panel);
       const auto selector_line = ops::MatrixDescriptor::local_line(selectors);
+      const auto mass_rows = n == 16 ? 64u : 128u;
+      const auto value = ops::TensorInstruction::bf16_shared(n, 128).value | 4u | (1u << 16);
       return {tensor,
               tensor + n * destination,
-              ops::TensorInstruction::bf16_shared(n, 128).value | 4u | (1u << 16),
+              value,
               input,
               panel_line,
               panel_line + 4 * n,
-              ops::TensorInstruction::bf16_shared(8, n == 16 ? 64 : 128).value | (3u << 15),
-              selector_line + 16 * (destination / Layout::kSchedulers),
+              ops::TensorInstruction::bf16_shared(8, mass_rows).value | (3u << 15),
+              selector_line + 16 * (destination / 4),
               max(1u, min(kBanks, n / 32)),
-              n < 64 ? 16u : 32u};
+              n < 64 ? 16u : 32u,
+              destination % Layout::kSchedulers};
     }
   };
 
@@ -164,529 +124,410 @@ struct Worker {
             ops::MatrixDescriptor::mn<0>(mma.panel + 16 * (m % 2) + 512 * (m / 2), 8, mma.stride);
         const auto b =
             ops::MatrixDescriptor::mn<0>(mma.selectors + 16 * MassCell::selector(m), 8, 16);
-        ops::tensor_mma_shared(
-            {mma.base + FoldTiles::mass_column(run.destination % Layout::kSchedulers)}, a, b,
-            {mma.mass}, true, issuer);
+        ops::tensor_mma_shared({mma.base + FoldTiles::mass_column(mma.mass_slot)}, a, b, {mma.mass},
+                               true, issuer);
       }
     }
     ops::commit_tensor(completion, issuer);
   }
 
-  //: Coordinate and barrier addresses belong to the executing stream.
-  //: Rebind at execution instead of carrying them through the other run.
-  struct FoldPort {
-    unsigned coords, slot, done;
-    bool writes;
-  };
-
-  struct FoldHead {
-    Snapshot snapshot;
-    FoldRun run;
-    unsigned origin, scale;
-    FoldValues first;
-    DigitTransfer<Levels> transfer;
-    unsigned x[Levels];
-    unsigned length, digits;
-
-    __device__ FoldPacket packet(unsigned turn, unsigned at, unsigned lane,
-                                 unsigned initial) const {
-      const unsigned count = min(InstructionBatch::kPacket, max(at, length) - at);
-      unsigned pair = FoldPacket::advance(initial, turn);
-      if (!identity() && count) pair = snapshot.pair(turn, lane);
-      return {pair, at, count};
-    }
-
-    __device__ bool identity() const { return length == Layout::kWindow; }
-  };
-
-  __device__ auto partition(bool identity) const {
-    return FoldPartition::of(kBanks, rank / kBanks, identity);
-  }
-
-  __device__ const DigitLayout& fold_layout(const FoldPartition& owner) const {
-    return owner.paired ? arena.paired_fold : arena.layouts[0];
-  }
-
-  __device__ FoldPort bind_port(unsigned side, const FoldPartition& owner,
-                                const FoldHead& work) const {
-    const auto coord = coords(side);
-    //: A scale supplier also provides the coordinate, even for a
-    //: channel tail. Paired ranks each store only their own parity.
-    const auto scale = work.scale;
-    const auto index = scale >> owner.paired;
-    return {ops::taken_here(coord), ops::taken_here(coord + 4 * index),
-            ops::taken_here(barrier(side)),
-            bool(ops::taken_here((scale < InstructionBatch::kPacket) & !work.identity()))};
-  }
-
-  __device__ void start_fold(const FoldPort& port, const FoldHead& work, const FoldValues& values,
-                             FoldPacket packet, unsigned count) const {
-    ops::store_shared_u32_if(port.slot, values.coordinate, port.writes);
-    ops::async_fence();
-    ops::warp_sync();
-    if (count && issuer)
-      work.transfer.start(work.x, count, work.identity(), work.origin + packet.first, port.coords,
-                          port.done);
-    ops::warp_sync();
-  }
-
-  //: A lookahead context occupies its private raw landing and one value bank.
-  //: Tensor and shared coefficient stages are acquired only by the executing context.
-  __device__ bool prime_fold(unsigned side, const FoldPhase& phase, FoldHead& work) {
-    if (!take<false>(side, work.snapshot, phase.packets)) return false;
-    const auto& source = phase.values;
-    const auto& item = work.snapshot;
-    const unsigned origin = item.field(0, 0);
-    work.run = FoldRun::decode({origin, item.field(0, 1), item.field(0, 2), item.field(0, 3)});
-    work.length = work.run.length(rank % kBanks);
-    const auto owner = partition(work.identity());
-    work.digits = item.field(0, 4 + (owner.paired ? rank % kBanks : rank));
-    work.origin = origin;
-    work.scale = owner.supplies(lane) ? source.scale : InstructionBatch::kPacket;
-    const auto packet = work.packet(0, work.run.first * InstructionBatch::kPacket, lane,
-                                    FoldPacket::consecutive(work.run.first, lane));
-    work.first = FoldValues::fetch(source, packet, work.origin, work.scale);
-    DigitProjection<Levels, 16> data{};
-    data.use(fold_layout(owner), phase.landing + side * phase.route.fold_pitch, work.digits);
-    work.transfer.bind(data, args.writers.maps, work.identity());
-    static_for<Levels>([&](auto i) { work.x[i] = ops::taken_here(data.source[i].panel.x); });
-    start_fold(bind_port(side, owner, work), work, work.first, packet, owner.rows(packet.count));
-    return true;
-  }
-
   //: @region fold_run
-  __device__ void fold(unsigned side, const FoldPhase& phase, const FoldHead& work) {
-    const auto& run = work.run;
-    const auto& route = phase.route;
-    const auto& source = phase.values;
-    const auto rounds = ops::warp_uniform(run.rounds);
-    const unsigned bank = rank % kBanks;
+  __device__ void fold(const Snapshot& item, unsigned row, const PhaseRecord& phase) {
+    const auto& route = arena.route;
+    const auto origin = item.field(0, 0);
+    const auto run =
+        FoldRun::decode({origin, item.field(0, 1), item.field(0, 2), item.field(0, 3)});
+    const unsigned rounds = ops::warp_uniform(run.rounds);
+    const unsigned n = route.fragment;
     const unsigned span = route.span();
-    const auto geometry = partition(work.identity());
-    const FoldPartition owner{ops::taken_here(geometry.paired), ops::taken_here(geometry.side)};
-    const auto raw_port = bind_port(side, owner, work);
-    const auto packet_lane = ops::taken_here(lane);
-    const auto first_pair = ops::taken_here(FoldPacket::consecutive(run.first, lane));
-    const unsigned offset = owner.paired ? 0 : (rank / kBanks) * span;
-    const auto input = phase.tensor + FoldTiles::fold_input(team, Stages<2>::stage(folded));
-    const auto panel_bytes = route.panel_bytes;
-    const auto& layout = fold_layout(owner);
-    const unsigned lead_mask = layout.axes[Levels - 1] & 127;
-    const auto row_lane = phase.row_lane;
-    const bool contributes = span >= 16 || lane < 16;
-    const auto k = owner.k(row_lane);
+    const unsigned part = rank / kBanks;
+    const unsigned bank = phase.control.z;
+    const unsigned length = run.length(bank);
+    const bool identity = length == Layout::kWindow;
+    const auto owner = FoldPartition::of(route.banks, part, identity);
+    const auto offset = owner.paired ? 0 : part * span;
+    const bool contributes = ops::lane_all(offset < n);
+    const unsigned digits = item.field(0, 4 + (owner.paired ? bank : rank));
+    const auto& layout = owner.paired ? arena.paired_fold : arena.layouts[0];
+    DigitProjection<Levels, 16> projection{};
+    projection.use(layout, phase.address.y, digits);
+    DigitTransfer<Levels> transfer{};
+    transfer.bind(projection, args.writers.maps, identity);
+    unsigned x[Levels];
+    static_for<Levels>([&](auto i) { x[i] = ops::taken_here(projection.source[i].panel.x); });
+    auto rows = FoldValues::Rows::bind(args.writers, lane, slice * kParts + part, origin, row);
+    if (!owner.supplies(lane)) rows.scale = InstructionBatch::kPacket;
+    const unsigned coords = phase.address.z;
+    const unsigned bar = phase.address.w;
+    const auto coord = ops::taken_here(coords + 4 * (rows.scale >> owner.paired));
+    const bool writes = ops::taken_here((rows.scale < InstructionBatch::kPacket) & !identity);
+    const auto start = [&](const FoldValues& v, FoldPacket pkt, unsigned count) {
+      ops::store_shared_u32_if(coord, v.coordinate, writes);
+      ops::async_fence();
+      ops::warp_sync();
+      if (contributes && count && issuer)
+        transfer.start(x, count, identity, origin + pkt.first, coords, bar);
+      ops::warp_sync();
+    };
+    const FoldPackets ids{phase.control.w & 255, phase.control.w >> 8};
+    const auto initial = ops::taken_here(FoldPacket::consecutive(run.first, lane));
+    const auto packet = [&](unsigned turn, unsigned at) {
+      const auto count = min(InstructionBatch::kPacket, max(at, length) - at);
+      unsigned pair = FoldPacket::advance(initial, turn);
+      if (!identity && count) pair = item.pair(ids.packet(turn), lane >> 2, true);
+      return FoldPacket{pair, at, count};
+    };
+    unsigned at = run.first * InstructionBatch::kPacket;
+    const auto first = packet(0, at);
+    auto current = FoldValues::fetch(rows, first);
+    unsigned count = owner.rows(first.count);
+    start(current, first, count);
+
+    const auto panel = phase.address.x;
+    const auto input = phase.control.x;
+    const auto lead = layout.axes[Levels - 1] & 127;
+    const auto u = FoldPartition::expand_lane(lane, lead + 1, route.split);
+    const auto k = owner.k(u);
+    const auto src = ops::taken_here(FoldPacket::owner(k));
+    const auto token = ops::taken_here(owner.row(u));
     Expansion<Levels, Share> expansion{};
-    expansion.bind(layout, work.transfer, work.digits, owner.row(row_lane), work.identity());
-    expansion.place(route, lead_mask, k, owner.leaf(row_lane, span, route.split), bank,
-                    phase.panel + 64 * (offset + route.fragment * (bank / 2)));
-    auto mma = FoldIssue::bind(route, run.destination, phase.tensor, input, phase.panel,
+    expansion.bind(layout, transfer, digits, token, identity);
+    expansion.place(route, lead, k, owner.leaf(u, span, route.split), bank,
+                    panel + 64 * (offset + n * (bank / 2)));
+    auto mma = FoldIssue::bind(route, run.destination, arena.tensor, input, panel,
                                ops::smem_addr(&arena) + FoldTiles::kSelectors);
     const bool owns_issue = ops::lane_all(rank == team);
-    auto target = ops::taken_here(input + (rank << 21));
-    unsigned delta = Stages<2>::stage(folded) * panel_bytes;
-    const auto done_base = ops::taken_here(ops::smem_addr(&arena.stage[team].done[0]));
-    const auto ready_base = ops::taken_here(1 + 2 * team);
-    const auto scale_lane = ops::taken_here(FoldPacket::owner(k));
-    const auto row = ops::taken_here(contributes ? owner.row(row_lane) : InstructionBatch::kPacket);
-    //: Only completed transfers advance this side's epoch.
-    auto& parity_raw = loaded[side];
-    auto current = work.first;
-    //: Give both turns a defined inactive path. Otherwise partially written
-    //: vectors can occupy registers across the other turn and even readout.
-    typename Expansion<Levels, Share>::Captured digits{};
-    FoldPacket packet{};
+    const auto ready = ops::taken_here(1 + 2 * team);
+    const auto done_base = phase.control.y;
+    const auto target = ops::taken_here(input + (rank << 21));
+    auto delta = Stages<2>::stage(folded) * route.panel_bytes;
+    typename Expansion<Levels, Share>::Captured captured{};
     FoldValues pending{};
-    //: The snapshot index is local to the run. The packet's first
-    //: token ordinal also includes earlier pages of this list.
-    unsigned at = run.first * InstructionBatch::kPacket;
-    unsigned count = owner.rows(min(InstructionBatch::kPacket, max(at, work.length) - at));
+    FoldPacket next{};
+    if (rounds > 1) next = packet(1, at + InstructionBatch::kPacket);
 #pragma unroll 1
     for (unsigned i = 0; i < rounds; ++i) {
-      const unsigned key = Stages<2>::stage(folded);
-      const unsigned parity = Stages<2>::parity(folded);
+      const auto key = Stages<2>::stage(folded);
+      const auto parity = Stages<2>::parity(folded) ^ 1;
       const auto done = done_base + 8 * key;
-      const auto free = ops::mbar_test(done, parity ^ 1);
-      if (i + 1 < rounds) {
-        packet = work.packet(i + 1, at + InstructionBatch::kPacket, packet_lane, first_pair);
-        pending = FoldValues::fetch(source, packet, work.origin, work.scale);
+      const auto free = ops::mbar_test(done, parity);
+      //: Consume the current scale before the refill can reuse its
+      //: scoreboard. Keep the transpose independent of the pending LDGs.
+      const auto product = ops::lane_broadcast(current.product, src);
+      if (i + 1 < rounds) pending = FoldValues::fetch(rows, next);
+      if (contributes) {
+        if (count) {
+          ops::mbar_wait_suspended(bar, loaded);
+          loaded ^= 1;
+        }
+        expansion.capture(captured, token < count);
       }
-      if (count) {
-        ops::mbar_wait_suspended(raw_port.done, parity_raw);
-        parity_raw ^= 1;
-      }
-      expansion.capture(digits, row < count);
       if (i + 1 < rounds) {
-        count = ops::taken_here(owner.rows(packet.count));
-        start_fold(raw_port, work, pending, packet, count);
+        count = owner.rows(next.count);
+        start(pending, next, count);
+        if (i + 2 < rounds) next = packet(i + 2, at + 2 * InstructionBatch::kPacket);
       }
       current.transpose();
-      const auto product = ops::lane_broadcast(current.product, scale_lane);
-      ops::mbar_wait_asked(free, done, parity ^ 1);
+      ops::mbar_wait_asked(free, done, parity);
       ops::after_tensor_handoff();
-      current.publish({target});
-      expansion.publish(digits, span, product, delta, contributes);
+      current.publish({target + 8 * key});
+      if (contributes) expansion.publish(captured, span, product, delta, span >= 16 || lane < 16);
       ops::async_fence();
       ops::tensor_writes_done();
-      if (operands_ready(owns_issue, ready_base + key, 128)) {
+      if (operands_ready(owns_issue, ready + key, 128)) {
         auto port = mma;
+        port.input += 8 * key;
         port.panel += delta / 16;
         port.second += delta / 16;
         accumulate(run, port, at, done);
       }
-      constexpr unsigned toggle = FoldTiles::fold_input(0, 0) ^ FoldTiles::fold_input(0, 1);
-      static_assert(FoldTiles::kPort == 32 && toggle == 24);
-      target ^= toggle;
-      mma.input ^= toggle;
-      delta ^= panel_bytes;
+      delta ^= route.panel_bytes;
       ++folded;
       at += InstructionBatch::kPacket;
       if (i + 1 < rounds) current = pending;
     }
   }
 
-  //: Two private cursor snapshots survive between visits to a stream. One
-  //: record may cover several full stripes before its final partial stripe.
-  struct ReadCursor {
-    Snapshot item;
-    unsigned count, index, repeat;
-    ReadRun run;
-    uint4 aligned;
-    unsigned origin, row;
-  };
-
-  struct ReadHead {
-    ReadRows rows;
-    unsigned tile, origin, row, scale;
-    bool active;
-    uint4 entry;
-  };
-
-  using ReadProjection = DigitProjection<Levels, kRows>;
-
-  __device__ ReadProjection read_projection(unsigned side) const {
-    ReadProjection data{};
-    data.use(arena.layouts[1],
-             ops::smem_addr(&arena) + arena.route.landing(stream(side), rank, true), 0);
-    return data;
-  }
-
-  struct ReadPhase {
-    unsigned leaves, band, segment, steps, tensor;
-    ReadProjection digits[Layout::kContexts];
-    DigitTransfer<Levels> transfer[Layout::kContexts];
-  };
-
-  __device__ ReadPhase read_phase() const {
-    const auto n = arena.route.read;
-    const auto band = arena.route.band;
-    ReadPhase phase{n,
-                    band,
-                    static_cast<unsigned>(ops::warp_uniform(min(n, Shape::kSegment))),
-                    static_cast<unsigned>(ops::warp_uniform(min(band / 16, Layout::kReadBatch))),
-                    arena.tensor,
-                    {},
-                    {}};
-    static_for<Layout::kContexts>([&](auto i) {
-      phase.digits[i] = read_projection(i);
-      phase.transfer[i].bind(phase.digits[i], args.readers, false);
-    });
-    return phase;
-  }
-
-  __device__ void start_read(unsigned side, const DigitTransfer<Levels>& projection,
-                             const ReadHead& head, uint4 aligned) const {
-    ops::async_fence();
-    ops::warp_sync();
-    if (issuer) {
-      const unsigned fields[4] = {aligned.x, aligned.y, aligned.z, aligned.w};
-      unsigned x[Levels];
-      static_for<Levels>([&](auto i) { x[i] = fields[i]; });
-      //: The physical plane and row width stay fixed. Rectangle maps
-      //: follow the gather maps for that plane in DigitMaps::slot.
-      auto transfer = projection;
-      static_for<Levels>(
-          [&](auto i) { transfer.handle[i] += head.rows.implicit * DigitMaps::kWidths; });
-      transfer.start(x, head.rows.count, head.rows.implicit, head.origin + head.rows.first,
-                     coords(side), barrier(side));
-    }
-  }
-
-  __device__ bool prime_read(unsigned side, const ReadPhase& phase, ReadCursor& cursor,
-                             ReadHead& head) {
-    if (!cursor.repeat) {
-      auto& item = cursor.item;
-      if (cursor.index == cursor.count) {
-        cursor.index = 0;
-        cursor.count = take<true>(side, item);
-        if (!cursor.count) return false;
-      }
-      const auto i = cursor.index++;
-      cursor.run = ReadRun::decode(item.field(i, 0));
-      cursor.origin = item.field(i, 1);
-      cursor.row = item.field(i, 2);
-      cursor.aligned = {item.field(i, 4), item.field(i, 5), item.field(i, 6), item.field(i, 7)};
-    }
-    const auto& run = cursor.run;
-    const unsigned ref = run.ref + cursor.repeat * ReadStripe<Layout::kReadRows>::kPackets;
-    const auto packed = ops::lane_broadcast(
-        (ref & 16) ? cursor.item.words[1] : cursor.item.words[0], 2 * (ref & 15) + lane / 2);
-    const bool last = ++cursor.repeat == run.repeats;
-    if (last) cursor.repeat = 0;
-    head.rows =
-        ReadRows::of(ref, last ? run.last : Layout::kReadRows, rank ^ stream(side), lane, packed);
-    head.origin = cursor.origin;
-    head.row = cursor.row;
-    head.tile = run.tile * phase.leaves;
-    const bool live = lane < head.rows.count;
-    head.active = ops::lane_any(live);
-    head.scale = ops::load_global_u32_if(reinterpret_cast<const unsigned*>(args.reader_products)
-                                             + cursor.origin + (live ? head.rows.id : 0),
-                                         live, 0);
-    if (head.active) {
-      const auto coordinate = PacketRows::coordinate(cursor.origin, head.rows.id, live);
-      ops::store_shared_u32_if(coords(side) + 4 * lane, coordinate, !head.rows.implicit);
-      head.entry = arena.bands[head.tile >> ops::last_set(phase.band)];
-      start_read(side, phase.transfer[side], head, cursor.aligned);
-    }
-    return true;
+  //: A private slot needs no turn barrier. Only the result is shared.
+  __device__ ops::SmemAddr result_gate() const {
+    if constexpr (Shape::kPartialSlots == Layout::kSchedulers) return 0;
+    return arena.route.concurrent() ? 0 : ops::smem_addr(&arena.turns[team].barrier);
   }
 
   //: @region read_run
-  __device__ void read_stripe(unsigned side, const ReadPhase& phase, const ReadHead& head,
-                              unsigned version, bool wait_image) {
-    const auto n = phase.leaves, band = phase.band;
-    const auto segment = phase.segment;
-    const auto seg_start = head.tile >> ops::last_set(segment);
-    const auto tensor = phase.tensor;
-    const auto partial = tensor + FoldTiles::partial_column(team, Share);
-    const bool owns_issue = ops::lane_all(rank == team);
-    const auto step =
-        ops::TensorInstruction::bf16<Share + plan::CarryLayout::kDen>(Layout::kReadRows);
-    const auto steps = phase.steps;
-    auto descriptor =
+  __device__ void read_run(const Snapshot& item, unsigned i, unsigned version, bool wait_image,
+                           const PhaseRecord& phase,
+                           const DigitProjection<Levels, kRows>& projection) {
+    const auto gate = ops::taken_here(result_gate());
+    const auto previous_turn = ops::taken_here(1u ^ (team / StripeTurn::kPairs));
+    const auto run = ReadRun::decode(item.field(i, 0));
+    const unsigned origin = item.field(i, 1), row = item.field(i, 2);
+    const unsigned n = arena.route.read, band = arena.route.band;
+    const auto segment = 1u << phase.control.w;
+    const auto tile = run.tile * n;
+    const auto band_start = tile >> ops::last_set(band);
+    const auto seg_start = tile >> phase.control.w;
+    const auto raw = phase.address.x, coords = phase.address.y, bar = phase.address.z,
+               partial = phase.address.w;
+    const auto quarter = phase.control.z;
+    const bool owns_issue = ops::lane_all(quarter == 3);
+    const auto step = ops::TensorInstruction::bf16<Share + plan::CarryLayout::kDen>(4 * kRows);
+    const unsigned steps = ops::warp_uniform(min(band / 16, Layout::kReadBatch));
+    const auto first_desc =
         ops::load_shared_u32_if(ops::smem_addr(&arena.descriptors[seg_start]), owns_issue);
-    using Stage = Stages<2>;
-    const auto input_port = tensor + FoldTiles::read_input(team, 0);
-    //: The full 512-column reservation starts at column zero. The two
-    //: inputs of this worker differ only in bit four of the column.
-    static_assert(FoldTiles::kPort == 32 && !(FoldTiles::kInput & 16));
-    unsigned inputs = input_port + 16 * Stage::stage(read);
-    unsigned target = inputs + (rank << 21);
-    const auto done_base = ops::taken_here(ops::smem_addr(&arena.stage[team].read_done[0]));
-    const auto ready_base = ops::taken_here(1 + 2 * team);
-    auto entry = head.entry;
-    unsigned retained = 0;
-    const bool active = head.active;
-    auto& parity_raw = loaded[side];
-    const auto raw_done = ops::taken_here(barrier(side));
-    DigitPrefix<Levels> prefix{};
-    const auto& data = phase.digits[side];
-    prefix.bind(data.source);
-    Band digits{};
-    digits.bind(data, head.rows, lane);
+    using Stage = Stages<1>;
+    const unsigned repeats = ops::warp_uniform(run.repeats);
+    DigitTransfer<Levels> transfer{};
+    const bool implicit = run.ref >= InstructionBatch::kPackets;
+    transfer.bind(projection, args.readers, implicit);
+    const auto ready = ops::taken_here(1 + 2 * team);
 #pragma unroll 1
-    for (unsigned at = 0; at < n; at += band) {
-      typename Band::LeadingVector first{};
-      const bool repeat = Levels > 1 && (entry.x & ReadLanding::kRepeat);
-      if (active) {
-        if (ReadLanding::starts(entry.x)) {
-          ops::mbar_wait_suspended(raw_done, parity_raw);
-          parity_raw ^= 1;
+    for (unsigned rep = 0; rep < repeats; ++rep) {
+      constexpr unsigned packets = kRows / InstructionBatch::kPacket;
+      const auto ref = run.ref + rep * 4 * packets;
+      const auto length = rep + 1 == repeats ? run.last : 4 * kRows;
+      const auto col = ref + quarter * packets + lane / InstructionBatch::kPacket;
+      const bool live = quarter * kRows + lane < length;
+      const auto packed = item.pair(col, (lane / 2) & 7, live && !implicit);
+      const auto rows = ReadRows::of(ref, length, quarter, lane, packed);
+      const bool active = ops::lane_any(live);
+      const unsigned scale = ops::load_global_u32_if(
+          reinterpret_cast<const unsigned*>(args.reader_products) + origin + (live ? rows.id : 0),
+          live, 0);
+      ops::store_shared_u32_if(coords + 4 * lane, PacketRows::coordinate(origin, rows.id, live),
+                               active & !implicit);
+      auto descriptor = first_desc;
+      auto send = [&](uint4 at) {
+        ops::async_fence();
+        ops::warp_sync();
+        if (issuer) {
+          const unsigned fields[4] = {at.x, at.y, at.z, at.w};
+          unsigned x[Levels];
+          static_for<Levels>([&](auto j) { x[j] = fields[j]; });
+          transfer.start(x, rows.count, implicit, origin + rows.first, coords, bar);
         }
-        digits.capture(entry);
-        //: Consume the first vector before loading the next band entry.
-        //: This releases its scoreboard slot while the other scale is pending.
-        first = Band::LeadingVector::of(digits.vectors[0]);
-        if (at + band < n) {
-          entry = arena.bands[(head.tile + at + band) >> ops::last_set(band)];
-          if (ReadLanding::starts(entry.x)) {
-            const auto x = entry.x;
-            start_read(side, phase.transfer[side], head,
-                       {x & 240u, (x >> 8) & 240u, (x >> 16) & 240u, (x >> 24) & 240u});
-          }
-        }
-      }
-      const auto width = active ? digits.width : band;
-      const auto paired = width == 16 && steps == 2;
-
-      //: Two factors for a split pair, one for a common leading vector.
-      //: The stripe retains its prefix across band changes.
-      const auto prepare = [&](unsigned offset) {
-        const unsigned tuple = offset >> ops::last_set(width);
-        const auto f = digits.factor(tuple, args.byte_unit, at + offset, prefix);
-        //: The second K16 is always 16 modulo 32. A power-of-two
-        //: parent stride divides that position exactly when it divides 16.
-        const auto g = paired ? digits.factor(tuple + 1, args.byte_unit, 16, prefix) : f;
-        return make_uint2(f, g);
+        ops::warp_sync();
       };
-      auto factors = make_uint2(retained, retained);
-      if (active && !repeat) factors = prepare(0);
-      retained = factors.x;
+      uint4 entry{};
+      if (active) {
+        entry = arena.bands[band_start];
+        send({item.field(i, 4), item.field(i, 5), item.field(i, 6), item.field(i, 7)});
+      }
+      DigitPrefix<Levels> prefix{};
+      prefix.bind(projection.source);
+      Band data{};
+      data.bind(projection, rows, lane);
+      unsigned retained = 0;
 #pragma unroll 1
-      for (unsigned offset = 0; offset < band; offset += 32) {
-        const unsigned k = at + offset;
-        const unsigned key = Stage::stage(read);
-        const unsigned done = done_base + 8 * key;
-        const unsigned previous = Stage::parity(read) ^ 1;
-        const auto free = ops::mbar_test(done, previous);
-        const auto current = factors;
-        const ReadPair pair{offset, width};
-        if (active && pair.advance(band)) factors = prepare(offset + 32);
+      for (unsigned at = 0; at < n; at += band) {
+        const bool repeat = Levels > 1 && (entry.x & ReadLanding::kRepeat);
         if (active) {
-          const auto low = pair.upper()
-                               ? Band::LeadingVector::of(digits.vectors[2]).scale(current.x)
-                               : first.scale(current.x);
-          if (steps == 2) {
-            const auto high = paired ? first.scale(current.y)
-                                     : Band::LeadingVector::of(pair.upper() ? digits.vectors[3]
-                                                                            : digits.vectors[1])
-                                           .scale(current.x);
-            ops::mbar_wait_asked(free, done, previous);
-            ops::after_tensor_handoff();
-            ops::write_tensor_words({target}, low);
-            ops::write_tensor_words({target + 8}, high);
-          } else {
-            ops::mbar_wait_asked(free, done, previous);
-            ops::after_tensor_handoff();
-            ops::write_tensor_words({target}, low);
+          if (ReadLanding::starts(entry.x)) {
+            ops::mbar_wait_suspended(bar, loaded);
+            loaded ^= 1;
           }
-          ops::tensor_writes_done();
-        } else {
-          ops::mbar_wait_asked(free, done, previous);
-          ops::after_tensor_handoff();
-          if (k < 64) {
-            ops::write_tensor_words({target}, ops::TensorWords16{});
-            ops::tensor_writes_done();
+          data.capture(entry);
+          if (at + band < n) {
+            entry = arena.bands[band_start + ((at + band) >> ops::last_set(band))];
+            if (ReadLanding::starts(entry.x)) {
+              const auto x = entry.x;
+              send({x & 240u, (x >> 8) & 240u, (x >> 16) & 240u, (x >> 24) & 240u});
+            }
           }
         }
-        if (wait_image && !k) arena.publication.acquire(version);
-        if (operands_ready(owns_issue, ready_base + key, 128)) {
-          if (k && !(k & (segment - 1)))
-            descriptor = arena.descriptors[seg_start + (k >> ops::last_set(segment))];
-          const auto b = ops::MatrixDescriptor::mn<2 * Share>(descriptor, 0, Share);
-          ops::tensor_mma<0>({partial}, {inputs}, b, step, {}, k != 0, issuer, 1);
-          ops::tensor_mma<1>({partial}, {inputs + 8},
-                             ops::MatrixDescriptor::mn<2 * Share>(descriptor + 2 * Share, 0, Share),
-                             step, {}, true, issuer, steps);
-          ops::commit_tensor(done, issuer);
-          descriptor += 4 * Share;
+        const auto width = active ? data.width : band;
+        typename Band::LeadingVector first{};
+        if (active) first = Band::LeadingVector::of(data.vectors[0]);
+#pragma unroll 1
+        for (unsigned outer = 0; outer < band; outer += max(32u, width)) {
+          const auto tuple = outer >> ops::last_set(width);
+          unsigned factor = retained;
+          if (active && !repeat) {
+            factor = data.factor(tuple, args.byte_unit, at + outer, prefix);
+            retained = factor;
+          }
+#pragma unroll 1
+          for (unsigned inner = 0; inner < width; inner += 32) {
+            const unsigned k = at + outer + inner;
+            const unsigned key = Stage::stage(read);
+            const ops::SmemAddr done = phase.control.y + 8 * key;
+            const unsigned inputs = phase.control.x;
+            const unsigned target = inputs + (rank << 21);
+            const unsigned previous = Stage::parity(read) ^ 1;
+            const auto free = ops::mbar_ask(done, previous);
+            ops::TensorWords8 operand{};
+            if (active) {
+              if (inner)
+                operand = Band::LeadingVector::of(data.vectors[2]).scale(factor);
+              else
+                operand = first.scale(factor);
+            }
+            ops::mbar_wait_asked(free, done, previous);
+            ops::after_tensor_handoff();
+            if (!k || active) {
+              ops::write_tensor_words({target}, operand);
+              if (steps == 2) {
+                if (active)
+                  operand = width == 16
+                                ? first.scale(data.factor(tuple + 1, args.byte_unit,
+                                                          at + outer + 16, prefix))
+                                : Band::LeadingVector::of(inner ? data.vectors[3] : data.vectors[1])
+                                      .scale(factor);
+                ops::write_tensor_words({target + 8}, operand);
+              }
+              ops::tensor_writes_done();
+            }
+            if (wait_image && !k) arena.publication.acquire(version);
+            if (operands_ready(owns_issue, ready + key, 128)) {
+              if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
+                if (!k && gate) StripeTurn::acquire(gate, previous_turn);
+              }
+              if (k && !(k & (segment - 1)))
+                descriptor = arena.descriptors[seg_start + (k >> ops::last_set(segment))];
+              const auto b = ops::MatrixDescriptor::mn<2 * Share>(descriptor, 0, Share);
+              ops::tensor_mma<0>({partial}, {inputs}, b, step, {}, k != 0, issuer, 1);
+              ops::tensor_mma<1>(
+                  {partial}, {inputs + 8},
+                  ops::MatrixDescriptor::mn<2 * Share>(descriptor + 2 * Share, 0, Share), step, {},
+                  true, issuer, steps);
+              ops::commit_tensor(done, issuer);
+              descriptor += 4 * Share;
+            }
+            ++read;
+          }
         }
-        inputs ^= 16;
-        target ^= 16;
-        ++read;
+      }
+      wait_image = false;
+      const unsigned last = read - 1;
+      ops::mbar_wait_suspended(phase.control.y + 8 * Stage::stage(last), Stage::parity(last));
+      ops::after_tensor_handoff();
+      if (active) {
+        const auto result = partial + (rank << 21);
+        ReadDrain::run<kParts>(args, result, raw, slice, lane, rows, row, __uint_as_float(scale),
+                               gate);
+      } else if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
+        if (gate) {
+          ops::before_tensor_handoff();
+          StripeTurn::release(gate, lane);
+        }
       }
     }
-    const unsigned last = read - 1;
-    ops::mbar_wait_suspended(ops::smem_addr(&arena.stage[team].read_done[Stage::stage(last)]),
-                             Stage::parity(last));
-    ops::after_tensor_handoff();
-    if (active) {
-      const auto result = partial + (rank << 21);
-      ReadDrain::run<kParts>(args, result, data.source[0].raw, slice, lane, head.rows, head.row,
-                             __uint_as_float(head.scale));
-    }
-    //: Rejoin after the conditional drain, including empty quarters.
-    ops::warp_sync();
   }
 
-  //: A turn primes one stream before executing the other. A close retires
-  //: only that stream for this phase. No future-phase page can enter the pair.
+  //: @region instruction_delivery
   template <bool Read>
   __device__ void consume(unsigned version, unsigned row = 0) {
-    using Head = std::conditional_t<Read, ReadHead, FoldHead>;
-    //: Neither the route nor the two landing bases change within the phase.
-    //: Keep them out of the alternating instruction heads.
-    std::conditional_t<Read, ReadPhase, FoldPhase> phase;
-    if constexpr (Read) {
-      phase = read_phase();
-    } else {
-      const auto& route = arena.route;
-      const auto base = ops::smem_addr(&arena);
-      const auto panel = base + route.base(team);
-      const auto landing = base + route.landing(stream(0), rank, false);
-      //: The lane permutation uses min(width, split). The split fits
-      //: even the narrower of the paired and unpaired projections.
-      const auto width = 1 + (arena.layouts[0].axes[Levels - 1] & 127);
-      phase = {FoldValues::Rows::bind(args.writers, lane, slice * kParts + rank / kBanks, row),
-               route,
-               arena.packets[rank],
-               arena.tensor,
-               ops::taken_here(panel),
-               landing,
-               ops::taken_here(FoldPartition::expand_lane(lane, width, route.split))};
-    }
-    //: The two calls in StreamPair::run have constant indices. The head
-    //: and page cursor stay with their stream through every repeat.
-    static_assert(Layout::kContexts == 2);
-    ReadCursor cursors[Layout::kContexts]{};
-    Head heads[Layout::kContexts]{};
     bool wait_image = Read;
-    StreamPair::run(
-        [&](unsigned side) {
-          if constexpr (Read)
-            return prime_read(side, phase, cursors[side], heads[side]);
-          else
-            return prime_fold(side, phase, heads[side]);
-        },
-        [&](unsigned side) {
-          if constexpr (Read) {
-            read_stripe(side, phase, heads[side], version, wait_image);
+    //: Only the control word lives in a lane. Explicit ID reads use
+    //: the page directly until every rank has returned its credit.
+    const auto& record = Read ? scratch.read[rank] : scratch.fold[rank];
+    const PhaseRecord phase{ops::load_shared_v4(ops::smem_addr(&record.address)),
+                            ops::load_shared_v4(ops::smem_addr(&record.control))};
+    DigitProjection<Levels, kRows> projection{};
+    if constexpr (Read) projection.use(arena.layouts[1], phase.address.x, 0);
+    const auto record_offset = ops::taken_here(4 * lane);
+    const auto record_index = ops::taken_here((lane % 16) >> 2);
+#pragma unroll 1
+    for (;;) {
+      page.acquire();
+      const unsigned count = ops::warp_uniform(ops::load_shared_u32(page.base));
+      if (count) {
+        const Snapshot item{
+            ops::load_shared_u32_if(page.base + offsetof(InstructionBatch, work) + record_offset,
+                                    record_index < count),
+            page.payload()};
+        if constexpr (Read) {
+#pragma unroll 1
+          for (unsigned i = 0; i < count; ++i) {
+            read_run(item, i, version, wait_image, phase, projection);
             wait_image = false;
-          } else {
-            fold(side, phase, heads[side]);
           }
-        });
+        } else
+          fold(item, row, phase);
+      }
+      page.release(issuer);
+      if (!count) break;
+    }
     if constexpr (Read) {
       if (wait_image) arena.publication.acquire(version);
+      if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
+        if (!arena.route.concurrent()) {
+          join_team();
+          if (!rank) arena.turns[team].finish(team / StripeTurn::kPairs, lane);
+        }
+      }
     } else {
       const auto last = folded - 1;
-      ops::mbar_wait_suspended(ops::smem_addr(&arena.stage[team].done[Stages<2>::stage(last)]),
+      ops::mbar_wait_suspended(phase.control.y + 8 * Stages<2>::stage(last),
                                Stages<2>::parity(last));
       ops::after_tensor_handoff();
     }
   }
 
+  //: Pair the two publishers of each fold owner's state. These joins
+  //: protect the source independently of remote delivery and image reuse.
+  __device__ void join_publishers() const {
+    ops::before_tensor_handoff();
+    ops::rendezvous_group(13 + team % 2, 256);
+    ops::after_tensor_handoff();
+  }
+
+  __device__ void join_team() const {
+    ops::before_tensor_handoff();
+    ops::rendezvous_group(9 + team, 128);
+    ops::after_tensor_handoff();
+  }
+
   //: @region state_handoff
   __device__ void run(unsigned windows, unsigned fresh) {
     const auto& route = arena.route;
+    const auto workers = ops::warp_uniform(route.workers);
+    const bool concurrent = workers < Layout::kSchedulers;
+    const auto reader_first = Layout::kSchedulers - workers;
+    const StateOwner<Share> owner{team, rank, lane, slice};
 #pragma unroll 1
     for (unsigned w = 0; w < windows; ++w) {
-      if (w >= fresh) {
-        const unsigned version = (w - fresh) & 1;
+      const bool prior = w >= fresh;
+      const unsigned version = (w - fresh) & 1;
+      if (prior) {
         arena.publication.reserve(version);
+        if (concurrent) join_publishers();
         ops::after_tensor_handoff();
-#pragma unroll 1
-        for (unsigned i = 0; i < Layout::kContexts; ++i) {
-          const StateOwner<Share> owner{stream(i), rank, lane, slice};
-          owner.publish(arena, route);
-        }
+        owner.publish(arena, route);
         arena.publication.image.ready.publish(lane);
+        if (concurrent)
+          join_publishers();
+        else
+          join_team();
+      }
+      if (team < workers) {
+        if (!slice) {
+          const unsigned used = 32 * route.banks * route.fragment;
+          const unsigned padding = ops::warp_uniform(route.panel_bytes - used);
+          if (padding) {
+            const auto base = ops::smem_addr(&arena) + route.base(team) + used;
+            const unsigned local = 16 * (rank * 32 + lane);
+#pragma unroll 1
+            for (unsigned j = 0; j < padding; j += 16 * 128) {
+              ops::store_shared_u128_if(base + j + local, {}, j + local < padding);
+              ops::store_shared_u128_if(base + route.panel_bytes + j + local, {},
+                                        j + local < padding);
+            }
+            ops::async_fence();
+          }
+        }
+        consume<false>(0, arena.value_origin + w * Layout::kWindow * args.writers.heads);
+      }
+      if (prior && team >= reader_first) {
+        if constexpr (kParts == 1) owner.save_mass(arena, route);
         consume<true>(version);
         if (w + 1 < windows)
-          arena.publication.release(version, team * Layout::kStreamWarps + rank, lane,
-                                    Shape::kImageBytes);
+          arena.publication.release(version, (team - reader_first) * Layout::kStreamWarps + rank,
+                                    lane, Shape::kImageBytes);
+        if constexpr (kParts == 1) owner.restore_mass(arena, route);
         ops::async_fence();
-        ops::before_tensor_handoff();
-        ops::rendezvous_group(9 + team, 128);
-        ops::after_tensor_handoff();
+        join_team();
       }
-      if (!slice) {
-        const unsigned used = 32 * kBanks * route.fragment;
-        const unsigned padding = ops::warp_uniform(route.panel_bytes - used);
-        if (padding) {
-          const auto base = ops::smem_addr(&arena) + route.base(team) + used;
-          const unsigned local = 16 * (rank * 32 + lane);
-#pragma unroll 1
-          for (unsigned j = 0; j < padding; j += 16 * 128) {
-            ops::store_shared_u128_if(base + j + local, {}, j + local < padding);
-            ops::store_shared_u128_if(base + route.panel_bytes + j + local, {},
-                                      j + local < padding);
-          }
-          ops::async_fence();
-          ops::rendezvous_group(9 + team, 128);
-        }
-      }
-      consume<false>(0, arena.value_origin + w * Layout::kWindow * args.writers.heads);
     }
   }
 };

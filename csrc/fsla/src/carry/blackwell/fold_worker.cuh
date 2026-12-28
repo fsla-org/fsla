@@ -48,7 +48,8 @@ struct DigitMaps {
   }
 
   __host__ __device__ static constexpr unsigned height(bool read) {
-    return read ? plan::CarryBlock::kQuarter : InstructionBatch::kPacket;
+    return read ? plan::CarryBlock::kReadRows / plan::CarryBlock::kStreamWarps
+                : InstructionBatch::kPacket;
   }
 
   void encode(unsigned level, void* base, unsigned width, std::uint64_t rows, bool read);
@@ -81,20 +82,15 @@ struct FoldInputs {
 struct FoldTiles {
   //: FIXED by four state banks, eight metadata columns and the tensor allocation.
   static constexpr unsigned kColumns = 512, kState = 256, kInput = 264;
-  static constexpr unsigned kPort = 2 * 8 * plan::CarryBlock::kReadBatch;
-  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kTeams * kPort;
+  static constexpr unsigned kStage = 8 * plan::CarryBlock::kSchedulers;
+  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kReadBatch * kStage;
 
-  __host__ __device__ static constexpr unsigned mass_column(unsigned stream) {
-    return kColumns - 8 * (stream + 1);
+  __host__ __device__ static constexpr unsigned mass_column(unsigned team) {
+    return kColumns - 8 * (team + 1);
   }
 
-  __host__ __device__ static constexpr unsigned fold_input(unsigned team, unsigned slot) {
-    return kInput + kPort * team + 8 * slot;
-  }
-
-  __host__ __device__ static constexpr unsigned read_input(unsigned team, unsigned slot) {
-    return kInput + kPort * team + 16 * slot;
-  }
+  //: One input port per physical worker. Fold uses it as two stages.
+  __host__ __device__ static constexpr unsigned input(unsigned team) { return kInput + 16 * team; }
 
   __host__ __device__ static constexpr unsigned partial_column(unsigned team, unsigned share) {
     return kPartial + (share + plan::CarryLayout::kDen) * team;
@@ -390,10 +386,8 @@ struct DigitPrefix {
 //: outside products from the slowest varying digit to the fastest.
 template <int Levels, unsigned Share>
 struct Expansion {
-  //: A rank's largest leading vector is the same split that carry_route
-  //: assigns at the largest fragment supported by the channel share.
   static constexpr unsigned kMaxSpan =
-      plan::CarryBlock::kMaxFragment / plan::CarryShapeLayout<Share>::kParts;
+      (2 * Share) * plan::CarryShapeLayout<Share>::kBanks / plan::CarryBlock::kStreamWarps;
   static constexpr unsigned kVectors = plan::fold_split(kMaxSpan) / 16;
 
   struct Outside {
@@ -430,16 +424,17 @@ struct Expansion {
   //: byte can be displaced by a sub-line origin or the rank's leaf cut.
   struct Captured {
     uint2 first, second;
-    uint4 more[kVectors - 1];
+    uint4 more[kVectors > 1 ? kVectors - 1 : 1];
     uint2 digits[Levels > 1 ? Levels - 1 : 1];
   };
 
-  static constexpr unsigned pitch = 2 * plan::CarryBlock::kPacket * sizeof(std::uint16_t);
+  unsigned pitch;
   unsigned octets, step, dst, rotation;
   unsigned picks[Levels > 1 ? Levels - 1 : 1];
 
   __device__ void place(const plan::CarryRoute& route, unsigned lead_mask, unsigned k,
                         unsigned leaf, unsigned rank, unsigned target) {
+    pitch = 2 * plan::CarryBlock::kPacket * sizeof(std::uint16_t);
     octets = ops::warp_uniform(FoldTiles::octets(lead_mask + 1, route.split));
     step = lead_mask + 1;
     rotation = FoldTiles::rotation(k, octets);
@@ -466,11 +461,8 @@ struct Expansion {
       raw.first = {vector.x, vector.y};
       raw.second = {vector.z, vector.w};
     }
-    if (octets > 2) raw.more[0] = ops::snapshot_shared_if(leading ^ 16u, live);
-    if (octets > 4) {
-      static_for<kVectors - 2>([&](auto i) {
-        raw.more[i + 1] = ops::snapshot_shared_if(leading ^ (16u * (i + 2)), live);
-      });
+    if constexpr (kVectors > 1) {
+      if (octets > 2) raw.more[0] = ops::snapshot_shared_if(leading ^ 16u, live);
     }
   }
 
@@ -483,45 +475,33 @@ struct Expansion {
     return ops::pack_bf16x2(f, f);
   }
 
-  //: The run fixes the width. Define optional octets once and refresh
-  //: every one that this packet publishes, including on empty ranks.
-  ByteOctet second{}, third{}, fourth{};
-
+  //: The only repeated leading vector is a 16-leaf pair. Widen other
+  //: octets at their store, after the pending value bank has been issued.
   //: @region fold_expansion
   __device__ void publish(const Captured& raw, unsigned n, float product, unsigned delta,
-                          bool store) {
+                          bool store) const {
     DigitPrefix<Levels> prefix{};
     prefix.bind(other);
+    unsigned f = factor(raw, 0, 0, product, prefix);
     const auto a = ByteOctet::exact(raw.first);
-    if (octets > 1) second = ByteOctet::exact(raw.second);
-    if (octets > 2) {
-      const auto x = raw.more[0];
-      third = ByteOctet::exact({x.x, x.y});
-      fourth = ByteOctet::exact({x.z, x.w});
+    const auto base = dst + delta + pitch * rotation;
+    ops::store_shared_u128_if(base, a.scale(f), store);
+    if (octets > 1) {
+      const auto b = ByteOctet::exact(raw.second);
+      ops::store_shared_u128_if(base + pitch * 8, b.scale(f), true);
+      if constexpr (kVectors > 1) {
+        if (octets > 2) {
+          const auto v = raw.more[0];
+          const unsigned next = dst + delta + pitch * (rotation ^ 16);
+          ops::store_shared_u128_if(next, ByteOctet::exact({v.x, v.y}).scale(f), true);
+          ops::store_shared_u128_if(next + pitch * 8, ByteOctet::exact({v.z, v.w}).scale(f), true);
+        } else if (n > 2 * step) {
+          f = factor(raw, 1, step, product, prefix);
+          ops::store_shared_u128_if(base + pitch * step, a.scale(f), true);
+          ops::store_shared_u128_if(base + pitch * (step + 8), b.scale(f), true);
+        }
+      }
     }
-    unsigned leaf = 0, j = 0, tuple = 0;
-#pragma unroll 1
-    do {
-      const unsigned f = factor(raw, tuple++, leaf, product, prefix);
-      const unsigned panel = dst + delta + pitch * leaf;
-      const unsigned base = panel + pitch * rotation;
-      ops::store_shared_u128_if(base, a.scale(f), store);
-      if (octets > 1) ops::store_shared_u128_if(base + pitch * 8, second.scale(f), true);
-      if (octets > 2) {
-        ops::store_shared_u128_if(panel + pitch * (rotation ^ 16), third.scale(f), true);
-        ops::store_shared_u128_if(panel + pitch * ((rotation ^ 16) + 8), fourth.scale(f), true);
-      }
-      if (octets > 4) {
-        static_for<kVectors - 2>([&](auto i) {
-          const auto v = raw.more[i + 1];
-          const unsigned dest = panel + pitch * (rotation ^ (16 * (i + 2)));
-          ops::store_shared_u128_if(dest, ByteOctet::exact({v.x, v.y}).scale(f), true);
-          ops::store_shared_u128_if(dest + pitch * 8, ByteOctet::exact({v.z, v.w}).scale(f), true);
-        });
-      }
-      leaf += step;
-      j += octets;
-    } while (j < n / 16);
   }
 };
 
@@ -546,24 +526,25 @@ struct FoldValues {
   struct Rows {
     const std::uint16_t* base;
     const unsigned* products;
-    unsigned first, heads, stride;
+    unsigned first, heads, stride, origin;
     unsigned value, scale;
 
-    __device__ static Rows bind(const FoldInputs& in, unsigned lane, unsigned slice, unsigned row) {
+    __device__ static Rows bind(const FoldInputs& in, unsigned lane, unsigned slice,
+                                unsigned origin, unsigned row) {
       const auto slot = FoldLane::at(lane, slice, in.channels);
       return {ops::pin_address(in.values + slot.column),
               ops::pin_address(reinterpret_cast<const unsigned*>(in.products)),
               row,
               static_cast<unsigned>(ops::warp_uniform(in.heads)),
               static_cast<unsigned>(ops::warp_uniform(in.value_stride)),
+              origin,
               ops::taken_here(slot.value),
               ops::taken_here(slot.scale)};
     }
   };
 
   //: @region fold_values
-  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet, unsigned origin,
-                                     unsigned supplier) {
+  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet) {
     const unsigned even = packet.pair & 65535, odd = packet.pair >> 16;
     const auto address = [&](unsigned id) {
       return ops::gather_wide_here(rows.base, rows.first + id * rows.heads, rows.stride);
@@ -571,9 +552,9 @@ struct FoldValues {
 
     const auto* a = address(even);
     const auto* b = address(odd);
-    const bool live = supplier < packet.count;
-    const unsigned id = (supplier & 1) ? odd : even;
-    const auto offset = origin + id;
+    const bool live = rows.scale < packet.count;
+    const unsigned id = (rows.scale & 1) ? odd : even;
+    const auto offset = rows.origin + id;
     const auto* scale =
         static_cast<const unsigned*>(ops::gather_wide_here(rows.products, offset, 4u));
 
@@ -582,7 +563,7 @@ struct FoldValues {
     const bool y = rows.value + 1 < packet.count;
     const auto lo = ops::load_global_vector_if(a, x);
     const auto hi = ops::load_global_vector_if(b, y);
-    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(origin, id, live)};
+    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(rows.origin, id, live)};
   }
 
   __device__ void transpose() {

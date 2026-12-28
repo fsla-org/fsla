@@ -2,9 +2,10 @@
 
 The [planner](../../specs/kernels/carry_plan/blackwell.md) publishes a fold box, a read box and their traversals.
 The [carry](../../specs/kernels/carry/blackwell.md) holds its fold box and channel slice across
-all windows. Four producers each own a queue. Each worker consumes two queues per phase. It imports any
-entry state, captures the entry image for each read, reduces its assigned stripes, folds
-the writers into persistent FP32 storage and exports its share of any requested exit state.
+all windows. Four producers each own a queue. Each four-warp worker consumes one queue.
+The workers import any entry state and cooperatively capture the old state at fold entry.
+They update FP32 state and reduce the snapshot's read stripes, concurrently or in that
+order according to the plan. They export the final state when requested.
 
 ## Measurement boundaries
 
@@ -132,7 +133,7 @@ from the compiled region on the card. A static instruction count over every alte
 
 Use the [instruction contract](../../specs/kernels/carry/blackwell.md#instructions-and-services).
 The single-producer queue is the only producer-to-worker handoff. The producer does
-not compute hardware addresses for the worker. Each lane advances one page epoch across both phases, including each close.
+not compute hardware addresses for the worker. Each lane advances one page epoch across assigned phases, including each close.
 One immutable per-CTA traversal binding is visible after initialization. After that a
 producer can proceed all the way through a window without waiting on another producer.
 
@@ -178,45 +179,32 @@ neighbor's page, parity or progress.
 
 ### Publication and snapshot
 
-Each of four streams has one 1,184-byte slot. Reserve a 144-byte control block,
-a 1,024-byte payload and a 16-byte credit. Each 32-byte instruction occupies the
-same slot in two four-element vector planes. Thread 16h+4s+i snapshots word i
-of plane h for record s. The worker retains one control word per thread and
-broadcasts only the fields its rank consumes. Fold delivers one record per run.
-Read delivers one contiguous range per list per page. At most four lists
-contribute, regardless of how many stripes the page covers. A full identity
-run advances its Y origin through as many as 32 stripes without ID loads.
+Each stream has two 1,184-byte slots. A slot contains a 144-byte header
+and record block, 1,024 bytes of explicit IDs and two 64-bit barriers.
+Lane 16h+4s+i reads word i from plane h of record s. Carry the page base
+and the XOR of its two possible addresses across visits. The slots have
+different strides. Precompute the XOR once for both endpoints.
 
-For W consecutive lists, stage 1024/W IDs per list. Clip each range to the
-page of 512 IDs before assigning the output record index by ballot. Full-window
-identity lists publish separately. First and last stripes of different lists
-cannot share token positions. A partial last window always supplies explicit IDs.
+For visit p select slot p mod 2 with parity floor(p/2) mod 2. Reserve
+against the opposite free parity. The producer loads both halves of its
+packet before reserving the page. It stores records, header and valid
+vectors, orders the writes, synchronizes its warp and publishes once.
+A reader waits on ready, reads count and holds one word of the record
+plane in each participating thread. It reads explicit IDs directly from
+the slot. The four ranks each synchronize locally and return one arrival
+at the common release point after consuming the page. A close has no
+payload. It follows the same acquire, release and advance path.
+Never reset the cursor between phases or at a window boundary.
 
-For packet p and eight-ID half h the
-physical 16-byte line relative to the payload is
-
-    32h + (p XOR (((p >> 2) XOR (p >> 4)) AND 3) XOR (4h)).
-
-A producer first copies its live packet into two private vectors. Reserve the delivery
-at the first conflicting store, order all writers, publish once and advance on close as
-on data. Fold and read share the same FIFO and ready epoch within a lane.
-The free barrier counts four arrivals. Each worker warp returns one
-after its snapshot. All four producers emit a close after every phase they
-enter, including empty phases. The following
-page can be prepared while the four warps execute from their snapshots.
-
-The worker distributes each packet's eight packed words over eight lanes. For a
-fold stream with L lists per round, every worker takes its assigned bank of round i. Lane 8r+k holds word k of local repeat i = 4j+r in register j.
-At phase entry bind the first packet column for that lane and the stride of
-4L columns between registers. For a nonempty packet bitmap, divide the highest
-occupied column by 4L to get the last snapshot register for this page. Stop
-there even if the page has space for more packets. Predicate each individual
-load by its own bit. Identity references use no packet.
-The repeat loop indexes the private snapshot by i. For local repeats 0 through 7
-select the first or second word. Later repeats select one of the other six.
-Only live explicit packets need a shuffle to supply both adjacent token IDs to a
-four-lane value group. Each read rank takes two packets per stripe, retaining
-its token ordinal through every K=16 step. Full identity records supply consecutive IDs.
+Place half h of packet c at vector index 2c + (h XOR ((c >> 2) AND 1)).
+The two halves of adjacent packets remain within their own 32-byte
+range. Eight consecutive publishing lanes hit distinct bank quartets.
+For a fold, a group of four lanes reads a single pair of IDs. Select
+packet (local repeat << list shift) + first bank list. For readout, use
+the run reference plus stripe and logical-quarter offsets. Lane p reads
+pair (p mod 16)/2 of packet floor(p/16) within its quarter. Integer
+divisions round down. Mask the load on absent packets, empty rows and
+implicit runs. Identity references synthesize consecutive token IDs.
 
 ### Accounting for worker setup
 
@@ -237,122 +225,63 @@ lanes, its representation, the live interval and the instruction that permits re
 | Physical batch | Ready arrivals, issuer wait, descriptor increments, tensor operations and completion |
 | Version or stripe | State preservation, capture, publication, reductions and retirement |
 
-Trace one token through each projected band. Each rank has 32 rows. The same
-thread forms both K=16 vectors of a pair for its token. A 16-digit leading
-vector can need two distinct factors. A longer leading vector reuses one
-factor. Count both thread evaluations and issued warp instructions.
-
-For a field shared by workers, compare the cost of deriving it in each warp with computing
-it in the producer and snapshotting it with the page. Include producer arithmetic, bytes,
-stores, loads, broadcasts, register lifetimes and any change in page capacity or backpressure.
-Keep worker-local progress and physical barrier generations out of the logical instruction.
-For a field shared by many instructions, charge a phase or CTA binding over its actual uses.
-An issuer-only field needs no copy in other warps.
+Trace page acquisition and release on a nonempty page and a close.
+Count producer stores and worker loads separately. Check the payload
+address arithmetic inside the fold repeat and read stripe. Include the
+first successful wait, and account for retries separately. Compare the
+compiled table reads with two vector loads per rank and phase.
 
 ### Resource lifetime
 
-Separate the resource owner, physical depth and visit parity. For sequential use j of
-a private shard of depth D, the slot is j modulo D and its parity is floor(j/D) modulo
-two. Wait for free at opposite parity and ready at current parity. Count only actual
-transactions. An armed zero-byte arrival is a transaction. Never recycle the slot
-because the instruction ended. A modulo address by itself cannot arbitrate a shared
-writer. Keep page, operand, raw and image counters independent. Carry them across
-fold/read boundaries. Preserve a single writer and the full fixed participant set
-throughout each generation.
+The first four warps each produce one stream. Worker t comprises warps
+4+4t to 7+4t. Only the fixed issuer waits for all 128 participants at
+the operand handoff. The other ranks arrive after ordering stores.
+The last tensor consumer commits to the stage's completion barrier.
+Read and fold carry separate stage counters. Advance the raw parity only
+for a real transfer. Keep it across both phases. A TMA landing can be
+refilled once the rank has captured its inputs and ordered the reads.
 
-| Storage | Admission and publication | Last use before reuse |
-|---|---|---|
-| Mask and ID staging | One producer owns the projection and compacted IDs | Last private load of the data needed for publication |
-| Delivery page | Producer takes the free credit before its first store and publishes the completed record and payload | Every assigned reader has snapshotted its references and IDs, including the close handoff |
-| Transfer coordinates | Rank writes the coordinates and orders the warp before the elected issuer reads them | Issuer has consumed the coordinates and the warp can safely overwrite them |
-| Raw digit landing | Rank issues TMA after the prior readers release the bytes. Wait for transfer completion before capture | Final source load into private registers and warp ordering before refill |
-| Tensor input and shared coefficient panel | Each writer waits before its first overwrite. Publish after stores, tensor waits and proxy ordering | Hardware completion of the final consuming MMA, including mass |
-| Persistent state | Single owner initializes or imports it. Protect each version before its first destructive update | Last required exact capture, including any requested export |
-| Published image | All sources have reuse credit. Each receiver observes local arrivals and the expected transfer bytes | Final tensor read has completed for every consumer. Empty streams also retire |
-| Read partial | One issuer initializes the stripe and orders its updates | All assigned ranks have captured the result before another stripe overwrites it |
-| Transpose scratch | A rank takes the retired landing of the current stream | Last vector read and warp synchronization |
-
-Worker t owns streams t and t+2. Use two statically indexed heads and two
-read cursors. One trip primes the first head, executes the pending second
-head, primes the second head and executes the first. Only the second head
-can cross the back edge ready to execute. Skip a closed stream's future
-primes. Its sibling may run alone. Each successful prime covers one whole
-fold run or read stripe and claims no operand port. Keep the decoded read
-record through all its stripes. Initialize the heads once per phase because
-the snapshot leaves unused ID columns untouched. A skipped prime can never
-reactivate an old head.
-
-Keep each stream's page and raw-transfer parity in its own register across
-windows. Keep operand visits with the physical worker across both turns.
-A close advances only page parity. A zero-row rank with live peers still
-advances each operand visit. Bind fold geometry, packet layout, tensor base
-and value strides at phase entry. Read binds both private landing projections,
-tensor-map bases, the segment and K batch width at phase entry. Only the
-addresses and fields selected by the actual run need to vary between heads.
-A blocked page acquisition can delay its sibling. Progress relies on independent
-producers and release at snapshot, including for a close.
-
-For each storage class, trace the old reader's release, new writer's admission,
-publication and consumer wait in order. Check the first visit and wraparound, an
-empty phase, an odd tail, a delayed producer and a delayed reader. If the required
-readers change, prove how the last old generation excludes the next writer. An
-unused slot requires no fictitious transaction. A page snapshot releases the page
-only. Any separate object it references must stay live until its own readers finish.
-
-Keep register buffers separate from SMEM depth. A second value bank permits prefetch
-of the next packet while the current packet is in use. A raw digit landing is free
-immediately after its final completed register load and required ordering. Start
-the next TMA before the end of the current expansion when all remaining inputs are
-private. The operand ready arrival requires complete SMEM writes visible to the
-asynchronous proxy and complete TMEM stores. Its matching hardware completion covers
-all consumers. A later A or B store waits at its first overwrite.
-
-Reserve barrier zero for the CTA. For worker t and operand stage j use
-1+2t+j. Rank t waits for all 128 threads, then its elected lane commits after
-both value and mass or the last read step in a pair. Other ranks only arrive.
-Keep two physical stages for each phase across streams and windows. Query reuse
-with a nonblocking test before private work and suspend only at the conflicting
-store. The last commit covers earlier work by the same issuer.
-
-Use 9+t to join four ranks after import, after the read drain and after clearing
-selector padding when present. The two workers have disjoint operand ports.
-Each publishes both streams before its four image arrivals. All eight ranks
-participate even when their streams have no work.
+The page slot, raw landing and tensor inputs have independent lifetimes.
+The next page can be written during numerical work. Never wait for it
+to finish the present instruction. Acquire the image before the first
+dependent read MMA or at empty close. Capture the last stripe after
+its final commit and join the worker before reusing read storage for fold.
+Concurrent workers 0 and 1 fold intervals of matching parity. Workers 2
+and 3 read with local indices 0 and 1. Each producer visits only its assigned
+phase and emits one close per window containing that phase. In sequential
+mode all four streams visit fold then read, retaining their physical epochs.
+A fresh first window only folds. All subsequent windows and the first
+window of a continuation begin with cooperative publication.
 
 ## Storage and register grants
 
-A CTA has 384 threads and 224 KiB of budgeted shared storage. At 168 registers
-per thread the entry reservation is 64,512 registers. After the entry rendezvous,
-warps 0–3 release to 96 and warps 4–7 and 8–11 acquire 192 per thread.
-This uses 61,440 registers across three warpgroups. Neither phase changes the grant.
-Inspect the register allocation instructions and the live ranges separately.
+640 threads share 96 registers per thread, a maximum of 61,440 registers.
+The launch uses the card's shared tile budget. The layout must fit within
+224 KiB. Keep the first 112 KiB for the 16 KiB control prefix, 92 KiB image
+and route reservation and 4 KiB selector and coordinate area.
 
-The first 16 KiB contains four independent 2,176-byte ID staging regions, four
-delivery slots, traversal data and barriers. After the dependency wait one lane
-of warp 3 copies the 48-byte route into this prefix. The entry rendezvous publishes it
-before any worker binds a run or stripe. Reserve 92 KiB for the read image and its routes. The 32-channel
-layout uses 80 and 12 KiB. The 64-channel layout uses 72 and 6 KiB. Keep the
-next 4 KiB fixed for narrow selectors and control. Reserve 128 bytes
-of coordinate scratch per stream and rank after the first 1,024 bytes of selectors.
+Starting at 112 KiB allocate 1,536 bytes per team. Offsets 0 and 128
+hold four 32-byte rank records each for fold and read. Offset 256 holds
+the second page. Pad 96 bytes at the end. The first page remains in the
+control prefix. Sixteen lanes prepare the phase records before the entry
+rendezvous. Each rank reads its own two vectors at phase entry.
 
-At entry use up to 64 immutable band entries of four words each, 64 low
-descriptor words, 16 vectors of fold rank origins and the phase layouts.
-The first segment seed includes the image base line, the start K position
-and the leading offset. The upper descriptor fields are fixed for each share.
-Advance the low word by 2S lines per K=16 step within a segment. Reload a
-seed only at the start of another segment. Keep the term and output Y origins
-in the read record. The value plane interleaves heads, so the worker derives
-the current value row from the CTA's separately prepared value origin.
+| Phase | First vector | Second vector |
+|---|---|---|
+| Fold | Panel, landing, coordinates, raw barrier | TMEM input, completion base, bank, first list and stride shift |
+| Read | Landing, coordinates, raw barrier, partial | TMEM input, completion base, logical quarter, segment shift |
 
-Divide the remaining 112 KiB between two workers. Project the fold rank span
-and candidate read band onto each level. Charge at least 32 bytes per level
-per row. Use the longest read band between 16 and min(128,R) fitting 28
-packed words. A fold panel costs 128N bytes below N128 and 32bN at N128
-with b = 128/S. Two panels share the arena with one raw landing per
-active context. A landing holds 64 projected fold rows. Allocate the second
-when more than two streams own intervals. Overlay the fold allocation with
-two read landings, each holding 128 projected rows and at least 4 KiB.
-The larger allocation sets the worker stride.
+Start operand arenas at 118 KiB. Use B=128/S banks, N=min(F,2S) and
+span=max(8,NB/4). Reserve 64 times the projected pitch for fold digits.
+Two ranks may project N digits on eight rows. A panel uses 128N bytes
+except at N128 where two banks occupy 8 KiB. Include both panels and the
+raw landing in the fold footprint. Read needs max(4096,128 × band pitch)
+bytes. Limit projected words to 28 and the band to 128 leaves.
+For concurrency allocate two fold footprints followed by two read footprints.
+For sequential execution take the larger footprint per group, adding
+4 KiB to the last group's read footprint before taking that maximum.
+Fold needs at most 26 KiB and read at most 20 KiB per group. The totals
+are at most 210 KiB concurrent and 222 KiB sequential.
 
 ### Tensor maps and execution
 
@@ -398,86 +327,58 @@ one gather per level. A wide address calculation in that loop pays once per requ
 The width, offset, traversal and tail remain data. Only the level count controls
 the number of issue sites.
 
-Reserve 512 TMEM columns. Persistent FP32 values use columns 0–255, sparse metadata 256–263.
-Worker t has a private port at 264+32t. Fold uses two eight-column slots
-and read uses two sixteen-column slots in the same port. A read partial
-starts at 328+(S+8)t. The largest ends before column 472. The four stream
-mass octets start at 504−8s, so even overlapping phases keep mass intact.
+Reserve 512 TMEM columns. State occupies 0–255 and metadata 256–263.
+Group t owns a 16-column input port at 264+16t, used as two fold K16
+stages or one read K32 stage. For W workers in the phase use P = min(W,128/S)
+partial slots. Read partials start at 328 + (S+8) × (i mod P) for
+phase-local index i. The quarter assignment still uses i, including when
+the partial is shared.
+Mass octet i starts at 504−8i. At S32 in sequential mode, rank-local
+vectors of the last group's newly folded mass overlap its read result.
+Save them after fold completion and restore them after the last read
+capture. Join the group before new fold writes or state export.
 
-For an operation with b banks, warp rank q owns bank q mod b and
-channel fragment floor(q/b). It supplies 32 channels. Let the rank span be max(8,Nb/4). For an explicit list on
-a two-rank bank with two contributing ranks, use the bank origin for both
-projections and stage eight rows per rank across the full bank. Rank part s
-takes physical K positions 8s+t and ordinal 2t+s for t from 0 through 7.
-Give each rank's distinct tokens their own lanes. Distribute remaining lanes
-by halving contiguous leaf ranges in traversal order. For example, splitting
-a token four ways across extents 2 × 2 × 16 (slowest first) assigns one
-16-leaf subtree to each lane. If the slower axes are exhausted, split the
-leading vector in octets. The last cut is max(8, rank span / 2). At span
-eight only lanes 0–15 capture and write coefficients.
+### Alternating accumulator ownership
 
-Map physical lane l to u = l XOR ((l AND 6) << 2). When the smaller of the
-projected leading width and last cut is 16 or 32, also XOR (l AND 4) << 1
-into u. Use u for K, token row and leaf cut. Its low three bits still cover
-the eight panel store bank groups. In a paired bank, bit three selects
-adjacent spans. Bit four selects the two halves when the span exceeds eight.
-Keep the original lanes for values, scale suppliers and coordinate stores.
-Same-word reads within a warp allow shared-memory broadcast. The two ranks retain distinct channel fragments
-of both token parities for the value transpose. All other projections start
-at the fragment index times the rank span within the bank. Ranks beyond the leaf extent supply
-only values. Each participating rank stages the current digit panel
-privately. Rank t of worker t issues both phases.
-This assigns issue across physical ranks while leaving each chain fixed.
+Only a sequential 64-channel call has more workers than result slots.
+Pair workers 0 and 2, and 1 and 3. Each pair has a four-arrival barrier and
+one close word. The low worker takes phase zero. The first K batch prepares
+its private input and joins the four ranks as usual. Only its issuer waits
+for the pair turn, directly before writing the accumulator. A rank signals
+once after completing its final tensor load, before reducing the final part.
+An empty rank signals after the last commit. Keep the turn through every
+K step of the stripe. A worker cannot take another turn until all its ranks
+have reached the next operand handoff or joined at close.
 
-The fold coefficient offset for an eight-leaf vector uses 16-byte lines.
-With two interleaved banks use
-32 × floor(leaf/8) + 4 × floor(k/2) + 2 × (bank parity XOR bit 2 of k) + k mod 2.
-Initialize the unused tail
-of both panels before mass can consume it. Match value and coefficient K
-positions by the permutation 2 × (k mod 8) + floor(k/8).
+At read close the four ranks join. Rank zero passes empty turns if its
+peer has more stripes. On an empty low turn mark the close word as one.
+On an empty high turn seeing one, acknowledge with two and pass the turn
+back. The low worker observes two, clears the word and retains phase zero.
+The close word is touched only during close. Both sides finish the protocol
+before the next version can reuse the image. Check both-empty, uneven and
+alternating tails as well as the balanced path.
 
 ## Worked instruction and lifetime checks
 
-With a 32-channel share and a 16-leaf fold tile, batch 5 covers leaves 320 through 383. Producer 1 owns
-the four lists 20 through 23. With counts 33, 0, 16 and 17, its single run takes
-three rounds. The first uses both sparse pairs, the second uses both with one
-bank each and the third uses only bank zero. Only the first pair is live in
-round three. All four ranks participate in each generation. At N=128 a full box has two intervals. Each worker serves one live fold stream.
-For a five-round run with two stages, its four ranks supply all five rounds.
-The operand visits use stages 0, 1, 0, 1 and 0. The next run begins at stage 1.
+A fold packet represents sixteen adjacent list positions. For a two-bank
+explicit operation split token parity between ranks and preserve the
+value-channel assignment. Otherwise partition the leaves. Split the rank
+span at max(8,span/2), cutting the slowest varying extent first. Use
+u = lane XOR ((lane AND 6) << 2). For a leading width clamped to the cut
+of 16 or 32 also XOR ((lane AND 4) << 1). Only the coefficient row,
+K and leaf cut use u. Value and scale ownership use the original lane.
+For example lanes 12 through 15 take adjacent token positions 6 and 7.
+A seven-token tail disables the odd value and its scale load.
 
-Within a fold bank, lanes 12 through 15 take positions 6 and 7 together. They
-read channel groups 0, 8, 16 and 24. Lanes 12 and 13 supply scale and
-coordinate for the even and odd rows respectively. Under a token split,
-only the matching parity supplies the coefficient input on each rank. Physical K positions 3 and 11 consume those same two
-rows. A seven-token tail suppresses position 7. In the last slice of a 40-channel
-call only the first channel vector is valid, but the scale for position 7 still
-comes from lane 13 whenever the token exists.
-
-Bind the value and scale bases, head count, byte stride and channel ordinals
-at the start of the fold window. Keep the team's panel base and the rank's
-first landing address through both turns. The other landing is one fold
-pitch away. Access it only when that side actually has a run.
-
-Derive the expansion lane once per phase from the ordinary projection.
-Its width covers at least the lane split or the entire leading level,
-whichever is smaller. A paired projection may extend the width, but the
-minimum with the split stays the same. The run still selects the digit
-layout, displacement and physical K assignment. Compute the number of
-eight-leaf groups from the selected leading width and the route's split
-in leaves.
-
-A run supplies its writer origin and chooses
-which scale lanes also supply coordinates. Ordinal 16
-disables an owner independently of the packet count. For implicit packets form
-the first adjacent ID pair once and add 16 to each halfword per turn. A live
-explicit packet replaces the pair with the corresponding snapshot shuffle.
-Keep the local repeat number for that shuffle. Advance a separate token
-ordinal from the run's first packet in steps of sixteen. The current ordinal
-controls the accumulator masks and the next ordinal bounds the prefetch.
-The repeat index is warp-uniform. Keep both value loads and the scale
-load together. Check that the next bank's first scoreboard wait stays after
-the current transpose, at the take of that bank.
+A fold run of five rounds starting at stage zero visits 0,1,0,1,0.
+The next begins at stage one. Bind the first pair and issue its value,
+scale and digit transfers. Bind the expansion rows, descriptor and scale
+supplier, then load the next ID pair. For each round probe stage reuse,
+broadcast the current scale before issuing the next value loads, capture
+current digits and refill their landing. Request the following ID pair.
+Transpose the current value bank and wait on reuse only at publication.
+Use the pending bank after the issue path commits the current stage.
+Keep the list ordinal and page-local packet index distinct across cuts.
 
 Keep the projection fixed through one run. Bind the digit and completion
 barrier addresses, coordinate store address and predicate, tensor destination,
@@ -514,43 +415,10 @@ digit at shift s changes only at multiples of 2ˢ leaves. Start at zero and
 refresh each affected ancestor before its child. The lane's range is
 power-of-two aligned, so this rule also applies from a nonzero leaf cut.
 
-Widen the first four octets when present. A longer leading vector fits
-only one tuple. Rotate fold input addresses between the two eight-column
-slots by XOR with 24. Toggle the panel displacement by XOR with its stride.
-Seed both from the worker's physical visit at the start of each run.
-
-Bind transfer handles once when priming a run. Retain them through its last
-refill. Bind the coordinate store slot and predicate from the scale ordinal at
-prime and at execution. An explicit supplier writes to its scale ordinal
-shifted right by the paired flag. Do not rederive ownership inside a repeat.
-Keep the digit barrier address, expansion row, scale source lane, initial ID
-pair, stage bases and ready ID base through the repeat loop. Only a successful
-transfer wait flips the stream's raw parity.
-
-Keep two eight-word value banks within the executing run plus a head
-for the sibling stream when present. Derive the widest leading capture
-from the maximum fragment divided by the number of 32-channel parts.
-The lane split limits it to four 16-byte vectors at share 32 and two at
-share 64. Up to six outside words survive the same refill.
-
-Define pending values, captured storage and optional widened octets once
-per run. Leaving their missing paths undefined can make the allocator reserve
-fold temporaries across readout. The run-wide width selects the same vectors
-for capture and publication. Refresh every selected octet from the current
-packet, including when the active rows change at a tail. Masked rows
-supply zeros. Only a real successor consumes a pending value.
-For repeat i, use this order.
-
-1. Probe stage reuse and issue both value loads and the scale for i+1 if present.
-2. Wait for the private transfer for i when present. Capture all projected
-   digits in registers. Order the warp's reads before the refill of this
-   landing. Issue the transfer for i+1 when that repeat has rows.
-3. Transpose i with eight MOVM instructions. Wait for reuse at the first
-   conflicting write. Publish the values and expand from the private capture.
-4. Order the stores and arrive at readiness. The issuer commits all consumers
-   of i. Keep the pending value bank independent until the back edge. An empty
-   rank contributes zeros and advances operand generations. Only real transfers
-   advance the digit barrier.
+Widen each octet at its first consuming store. Only a leading pair
+covering two tuples needs to stay live after its first stores. The largest
+rank span is 64 leaves. Each lane handles at most 32 leaves.
+The minimum leading extent of 16 bounds the number of tuples by two. The same rounded panel supplies mass.
 
 ### State and publication
 
@@ -563,7 +431,7 @@ Use the [mirrored page geometry](../../specs/state/format.md#value-layout) for
 every address. Load the three parts of a channel in batches of eight leaves.
 After conversion the current TMEM store frees those input registers for the next
 batch. At exit process four leaf columns per thread, then reduce the absolute maximum across each 32-channel group.
-Quantize the current octet before prefetching the next while storing the current
+Quantize the current quartet before prefetching the next while storing the current
 mantissas and exponents. Only the low mass partial receives the entry value.
 The other partial starts at zero. For full-row fold at N=16 and N=32 combine rows eight lanes apart.
 At N=16 only lanes 0 through 7 own the combined result, at N=32 those with bit 3 clear.
@@ -573,14 +441,14 @@ selector pages target column pairs (0,1), (2,3), (4,5) and (6,7). Visit pages 0 
 panel as the corresponding value update. At capture, add the high four columns
 of the loaded octet to the low four in registers. Publish columns 0 and 1 at N=64. Never write the combined result back to TMEM.
 
-At N=128 each row selects one leaf per bank. Two banks use selectors 0 and 2.
-Four banks use selectors 0, 2, 1 and 3. Combine the low and high four columns
-only on capture. Only the channel-zero member of each 32-channel group stores
-its exponent. Each stream has its own persistent mass octet.
+At N128 use a whole tensor column per leaf offset, two full banks,
+and selectors 0 and 2. All four ranks publish the two live mass columns
+for their 32 rows. Split the value columns between groups t and t XOR 2
+at offset 64. Preserve whole intervals for state import and export.
 
 For publication, convert the source rank and fold index to physical level
 coordinates. Split these into the destination rank and read index y. Each
-worker thread binds 128/S routes at entry. One pair of words names the value
+worker lane binds 64/S routes at entry. One pair of words names the value
 row and ready barrier, and a third word names the mass octet. Use the
 mapped cluster addresses for a distributed group.
 
@@ -601,65 +469,34 @@ Each capture covers eight leaves. Publish each live mass in the low
 element of a full vector store with seven zeros. Guard local boxes by
 the true leaf count.
 
-Use a byte-counted arrival for the full image on distributed groups.
-The receiving warp waits just before its first MMA, or at empty close,
-and orders tensor consumption after publication. The first worker
-aggregates local retirements and rearms the byte count before its
-lanes send credits to the source CTAs. The final version needs no reuse
-credit. Keep the cluster resident until all readers have finished.
+Reserve the single image before writing. Concurrent pairs (0,2) and (1,3)
+join on barriers 13 and 14 before capture and again before source reuse.
+All four groups publish intervals congruent to their group modulo four,
+except for the N128 split above. Each of 16 ranks arrives once. Use byte
+completion for distributed stores, including self stores. In sequential mode
+a four-rank team protects its own sources. Fold is free to update after
+local capture. The first dependent read MMA or an empty close observes
+image readiness. Retire eight reader ranks in concurrent mode or sixteen
+in sequential mode. Rank zero of the first reader rearms distributed
+arrivals before returning credits. The final image needs no return.
+Join concurrent pairs before any helper exports the owner's last update.
 
 ### Read stripe
 
-For 60 tokens in stream 2, ranks 2 and 3 cover 32 and 28 tokens.
-Worker 0 issues from rank 0 even when that rank has no rows. An empty
-rank initializes both visited operands and participates in every handoff.
-Write the two K=16 vectors eight columns apart. A band of sixteen uses
-only the first. Drain after the last commit and clear on the next stripe's
-first step. Bind the first transfer coordinates from the record. Use the
-band table for selectors and later coordinates.
+A rank owns 32 tokens, one per lane. Each lane supplies its scale and
+transfer coordinate and expands both K16 vectors. For 60 tokens with
+local index 2, ranks 2 and 3 own 32 and 28 tokens. The issuer owns
+logical quarter three even when empty.
 
-Keep prefix products for the full stripe, including across band boundaries.
-Bit zero of the first origin byte in the private table marks raw panel reuse.
-Bit one marks a complete factor repeated within the leading extent. Reset both
-lifetimes at the first band of each stripe. Each rank advances the same
-operand stages even if its rows are empty.
-
-For a 128-leaf band with eight outside tuples and sixteen leading digits,
-the first two fixed outside digits contribute two multiplies per token.
-The varying digit contributes eight more. With multiple varying axes refresh
-each prefix on its own boundary. For the second vector of a K32 pair all
-positions are 16 modulo 32, so the power-of-two boundary test can use 16.
-
-Prime the first pair of factors at band entry or retain the shared factor
-when advancing within the leading extent. Keep the current pair and prepare
-the next only at a new tuple boundary. For H=64 and a 128-leaf band, offsets
-0 and 32 share a factor, as do 64 and 96. The second pair of each tuple
-uses the upper leading vectors. For H=16 each complete pair takes two
-successive factors.
-
-Seed the issuer input column and rank store address from the current
-physical visit at stripe entry. Carry the rank’s raw parity locally until the stripe retires.
-Only bands requiring a fresh transfer advance that parity. Toggle bit four of both addresses after
-each batch. The full tensor allocation starts at column zero. The two
-16-column slots per worker start at 264+32t and 280+32t, so the toggle
-preserves the row and worker. Keep readiness and completion on the same visit.
-
-Probe the next operand slot before forming the vectors. Hold both eight-word
-operands in registers before the reuse wait, then issue two adjacent x8
-stores. The K16 tail prepares and stores one vector. An inactive rank clears
-a visited slot on its first use. Keep the collective handoff outside the
-active-rank branch. Include the initial factor preparation in the batch cost.
-
-Place the outside level panels in reverse traversal order. Their projected
-widths fit a 16-byte transfer because the leading level covers at least
-16 of at most 128 leaves. The last panel holds the leading run. Capture one
-eight-byte word pair per outside level. Each band entry supplies one packed
-X origin and up to three words of four-bit byte selectors. PRMT consumes the
-low selector nibble for the only byte used. Apply the factors in
-the same order as the panels. Advance only to the next prepared
-band entry at the band boundary. A private raw transfer can start as soon
-as the last capture retires. Observe image publication before first issue
-or at the empty close.
+Read the stripe's first transfer coordinates from the record. Capture
+a resident panel once per band and transfer again only if the aligned X
+coordinates change. Keep slowest-first prefix products through the stripe.
+When a parent wraps, refresh it before updating its descendants. Keep the
+leading factor through repeated tuples. A missing rank initializes a
+visited slot to zero on first use, participates in every handoff, and
+skips digit loads and reductions. A batch issues two consecutive K16
+operations, or one on a band of 16. Retire the partial after the final
+completion. The rank can then reuse its retired raw landing for reduction.
 
 The BF16 bit pattern formed by placing byte b in the low eight bits is
 exactly b × 2⁻¹³³ for all 256 byte values. Scale the rounded read unit by
@@ -671,34 +508,23 @@ and zero stays zero. Eight packed multiplies per step recover the specified
 coefficients. Fold uses the unshifted writer product and exact byte conversion
 because the caller's writer scales have no such bound.
 
-Capture the stripe in one or two 32-channel register fragments. Issue both
-loads before the first transpose and load the mass octet only on slice zero.
+Load the output in 32-channel parts and the mass octet only once on slice zero.
 Transpose eight channels at a time through 1 KiB of the rank's retired landing.
 Store vector h of row r at 2r + (h XOR bit 2 of r). In turn t, lane l reads
-the vector for row 16t + floor(l/2) and half l mod 2. Broadcast its token
-and scale once. Retain the output row base across the 32-channel fragments.
-Index each captured fragment at compile time and add its constant channel offset
-to that base. Drain the registers in place so a second fragment never rotates
-into the first fragment's register range. Guard each turn's rows and multiply the live channel vectors
-by that row's scale before reduction. Each 32-channel fragment has eight
-vector reductions per full warp. Guard the single denominator separately.
-Rejoin all lanes after the optional drain, including ranks with no live rows.
-This warp join protects the next turn from a divergent reduction tail. It
-does not replace the team join before reusing the read landing for fold.
+the vector for row 16t + floor(l/2) and half l mod 2. Keep both turns in registers
+until all four channel groups are transposed. Guard each turn's live rows once
+for up to four vector reductions per part. Guard mass separately. Reuse
+the same registers and scratch for the next 32 channels. Predicate
+every padded channel or row.
 
 ### Compiled guards
 
-Each of the two fixed turns has a prime and a refill transfer site in
-each phase. Count eight elected TMA regions in total. Each drain adds a
-denominator range and two numerator ranges per captured fragment. The
-two drains therefore contribute six regions for share 32 and ten for
-share 64. Mass publication has one common region and one per bank. Count
-five at share 32 and three at share 64. Including the matching join gives
-38 and 42 convergence positions respectively.
-
-Inspect both copies of the K loop and the fold packet loop. Check for a
-single issuer per site, no stack, no collective fallback paths and no
-backedge copy of an instruction head or drain fragment. Verify the pending
-values' first scoreboard wait against the tensor commit. Check the next
-head's scale and value loads separately from those within a repeat. The
-issue order alone cannot establish the exposed stall.
+Check the two phase-record loads outside each page loop, the pending value
+loads ahead of the current commit, and the operand handoff before reuse.
+For a 64-channel share keep one 32-channel part in registers at a time.
+The reduction consumes the part and the optional mass load in the same loop trip.
+Check that the last capture precedes the turn arrival and that the other worker
+can begin issue before the remaining reductions finish.
+Inspect register pressure, local memory, convergence and independent load
+scoreboards in every depth and share. Compare active visits rather than
+adding alternative paths. Price both pair joins and all image credits.

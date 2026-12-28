@@ -44,11 +44,13 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
         assert all(min(f, r) == 1 for f, r in zip(fold, read, strict=True))
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    v, f, r, n, active, split, band, banks, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
+    v, f, r, n, workers, split, band, banks, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
     assert (v, f, r) == tuple(map(math.prod, (box, fold, read)))
-    assert banks == 4 // parts
-    assert n == min(f, 128) and panel == (32 * banks if n == 128 else 128) * n
-    assert active == min(4, -(-v // (banks * n)))
+    full = 4 // parts
+    assert banks == full
+    assert n == min(f, 64 * parts) and panel == (32 * banks * n if n == 128 else 128 * n)
+    intervals = -(-v // (banks * n))
+    assert workers == (2 if intervals < 4 else 4)
     span = max(8, n * banks // 4)
     assert split == max(8, span // 2)
     assert band in (16, 32, 64, 128) and band <= r
@@ -64,8 +66,9 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     assert rp == max(4096, 128 * row_bytes(read, r_order, band))
     assert fp == 64 * row_bytes(fold, f_order, span)
 
-    pitch = max(2 * panel + (1 + int(active > 2)) * fp, 2 * rp)
-    assert end == 112 * 1024 + 2 * pitch
+    pitch = max(2 * panel + fp, rp)
+    footprint = 2 * (2 * panel + fp + rp) if workers == 2 else 3 * pitch + max(pitch, rp + 4096 * (parts == 1))
+    assert end == 118 * 1024 + footprint
     bases = _BASES.unpack_from(record, _BASES_AT)
     output = packed[_RECORD:].view(torch.int32)
     offset = 0

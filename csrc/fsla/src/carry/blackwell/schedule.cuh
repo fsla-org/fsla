@@ -11,17 +11,13 @@ namespace fsla::carry::blackwell {
 using Layout = plan::CarryBlock;
 
 struct TeamStage {
-  std::uint64_t done[2], read_done[2], digits[Layout::kContexts][Layout::kStreamWarps];
+  std::uint64_t done[2], read_done, digits[Layout::kStreamWarps];
 
   __device__ void initialize() {
-    static_for<2>([&](auto i) {
-      ops::mbar_init(ops::smem_addr(&done[i]), 1);
-      ops::mbar_init(ops::smem_addr(&read_done[i]), 1);
-    });
-    static_for<Layout::kContexts>([&](auto i) {
-      static_for<Layout::kStreamWarps>(
-          [&](auto q) { ops::mbar_init(ops::smem_addr(&digits[i][q]), 1); });
-    });
+    static_for<2>([&](auto i) { ops::mbar_init(ops::smem_addr(&done[i]), 1); });
+    ops::mbar_init(ops::smem_addr(&read_done), 1);
+    static_for<Layout::kStreamWarps>(
+        [&](auto q) { ops::mbar_init(ops::smem_addr(&digits[q]), 1); });
   }
 };
 
@@ -95,11 +91,13 @@ struct ImageCredit {
   std::uint64_t retired;
   unsigned group, first_peer;
 
-  __device__ void initialize(unsigned count, unsigned first, unsigned image_bytes) {
+  __device__ void initialize(unsigned count, unsigned first, unsigned image_bytes,
+                             unsigned workers) {
     group = count;
     first_peer = first;
-    image.initialize(Layout::kWorkers + unsigned(count > 1), count > 1 ? count : Layout::kWorkers);
-    ops::mbar_init(ops::smem_addr(&retired), Layout::kWorkers);
+    const auto readers = workers * Layout::kStreamWarps;
+    image.initialize(Layout::kWorkers + unsigned(count > 1), count > 1 ? count : readers);
+    ops::mbar_init(ops::smem_addr(&retired), readers);
     if (count > 1) ops::mbar_expect_bytes(ops::smem_addr(&image.ready), {image_bytes});
   }
 
@@ -172,20 +170,70 @@ __host__ __device__ uint4 read_entry(const MaskBox& box, unsigned list, unsigned
   return {head, spec[0], spec[1], spec[2]};
 }
 
+//: Two workers alternate on a single result. Arrival from all four
+//: ranks advances the turn. Only a closing worker reads the close word.
+struct StripeTurn {
+  static constexpr unsigned kPairs = Layout::kSchedulers / 2;
+  std::uint64_t barrier;
+  unsigned closed;
+
+  struct Pass {
+    unsigned next;
+    bool signal, finished;
+  };
+
+  __host__ __device__ static constexpr Pass close(unsigned side, unsigned state) {
+    if (!side) return state == 2 ? Pass{0, false, true} : Pass{1, true, false};
+    return state == 1 ? Pass{2, true, true} : Pass{0, true, false};
+  }
+
+  __device__ void initialize() {
+    closed = 0;
+    ops::mbar_init(ops::smem_addr(&barrier), Layout::kStreamWarps);
+  }
+
+  __device__ static void acquire(ops::SmemAddr gate, unsigned previous) {
+    ops::mbar_wait_suspended(gate, previous);
+    ops::after_tensor_handoff();
+  }
+
+  __device__ static void release(ops::SmemAddr gate, unsigned lane) {
+    ops::warp_sync();
+    ops::mbar_arrive_if(gate, lane == 0);
+  }
+
+  //: All prior real turns have been released before the team's close
+  //: rendezvous. One warp can supply all four arrivals for an empty turn.
+  __device__ void finish(unsigned side, unsigned lane) {
+    const auto gate = ops::smem_addr(&barrier);
+    const auto word = ops::smem_addr(&closed);
+#pragma unroll 1
+    for (;;) {
+      acquire(gate, side ^ 1);
+      const auto state = ops::warp_uniform(ops::load_shared_u32_if(word, lane == 0));
+      const auto pass = close(side, state);
+      ops::store_shared_u32_if(word, pass.next, lane == 0);
+      ops::warp_sync();
+      if (pass.signal) ops::mbar_arrive_if(gate, lane < Layout::kStreamWarps);
+      if (pass.finished) return;
+    }
+  }
+};
+
 struct CarryPrefix {
   Shards<IdStage, Layout::kSchedulers> ids;
   PageRing ring;
-  Shards<TeamStage, Layout::kTeams> stage;
+  Shards<TeamStage, Layout::kSchedulers> stage;
   MaskBox traversal[2];
   StateMap mapping;
   plan::CarryRoute route;
   ImageCredit publication;
   unsigned tensor, value_origin;
   DigitLayout layouts[2], paired_fold;
-  FoldPackets packets[4];
   uint4 bands[64];
   unsigned descriptors[64];
   uint4 fold_origins[16];
+  Shards<StripeTurn, StripeTurn::kPairs> turns;
 };
 
 static_assert(sizeof(CarryPrefix) <= Layout::kPrefixBytes);
@@ -328,17 +376,18 @@ struct Scheduler {
 
   //: @region mask_supply
   template <int Levels>
-  __device__ void phase(const ScheduleInputs& args, FoldGeometry geometry, unsigned position) {
-    const bool read = position % 2 == 0;
+  __device__ void phase(const ScheduleInputs& args, FoldGeometry geometry, unsigned position,
+                        unsigned local, unsigned workers) {
+    const bool read = position % 2 != 0;
     constexpr unsigned rows = Layout::kReadRows;
     const unsigned window = position / 2;
     const auto& box = arena.traversal[read];
     const auto tiles = 1u << box.tile_bits;
-    const auto assignment = ReadAssignment::of(tiles, args.terms, writer.warp);
+    const auto assignment = ReadAssignment::of(tiles, args.terms, local, workers);
     const auto width = read ? assignment.width : min(geometry.lists(), tiles);
     const auto limit = read ? tiles * args.terms : geometry.destinations();
-    const auto step = read ? assignment.step : Layout::kSchedulers;
-    unsigned at = read ? assignment.first : writer.warp;
+    const auto step = read ? assignment.step : workers;
+    unsigned at = read ? assignment.first : local;
     const unsigned y = box.writer * args.tokens + window * Layout::kWindow;
     const MaskSupply supply{args, box, window * Layout::kMaskWords + 4 * writer.lane};
     const auto term = [&](unsigned i) { return read ? i >> box.tile_bits : args.terms; };

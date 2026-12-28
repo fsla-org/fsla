@@ -79,20 +79,13 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
           band.other[i] = {{lo, lo + 0x04040404u}, selectors[i]};
         }
         const unsigned h = std::min<unsigned>(span, side.extent[side.order[0]]);
-        unsigned prepared = 0;
-        for (unsigned at = 0; at < span; at += 32) {
-          const carry::ReadPair pair{at, h};
-          if (prepared != at / h || pair.upper() != (at % h == 32)) return false;
-          if (pair.advance(span)) prepared = (at + 32) / h;
-        }
         if (!start) prefix.bind(projection.source);
         for (unsigned tuple = 0; tuple < span / h; ++tuple) {
           const auto x = projection.origin(box, start + tuple * h, list);
           float expected = 0.3125f;
           for (int i = 0; i < Depth - 1; ++i) expected *= 1 + ((x >> (8 * i)) & 127);
           if (!(entry.x & carry::ReadLanding::kRepeat))
-            last = band.product(tuple, 0.3125f, (h == 16 && (tuple & 1)) ? 16 : start + tuple * h,
-                                prefix);
+            last = band.product(tuple, 0.3125f, start + tuple * h, prefix);
           if (last != expected) {
             std::fprintf(stderr, "product %d %u %u %u %u %u %u %x: %g vs %g\n", Depth, Share, tile,
                          span, list, start, tuple, entry.x, last, expected);
@@ -206,10 +199,12 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
 template <int Depth, unsigned Share = 32>
 bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read) {
   const auto r = fsla::plan::carry_route<Depth, Share>(plan);
-  const auto n = std::min(128u, fold);
+  const auto n = std::min(2u * Share, fold);
   constexpr unsigned banks = 128 / Share;
+  const auto intervals = (volume + banks * n - 1) / (banks * n);
+  const unsigned workers = intervals < 4 ? 2 : 4;
   if (r.volume != volume || r.fold != fold || r.read != read || r.fragment != n || r.banks != banks
-      || r.active != std::min(4u, (volume + banks * n - 1) / (banks * n))
+      || r.workers != workers || r.concurrent() != (workers == 2) || r.reader_first() != 4 - workers
       || r.end > CarryBlock::kRequiredBytes || !std::has_single_bit(r.split) || r.split > n / 2
       || r.band > read || r.band < 16)
     return false;
@@ -222,32 +217,27 @@ bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read)
     }
     return bytes;
   };
-  unsigned end = CarryBlock::kFixedBytes;
-  const auto span = std::max(8u, n * banks / 4);
+  unsigned end = CarryBlock::kFixedBytes + 4 * sizeof(fsla::carry::blackwell::WorkerScratch);
+  if (end != 118 * 1024 || r.split != std::max(8u, r.span() / 2)) return false;
   using Expansion = fsla::carry::blackwell::Expansion<Depth, Share>;
-  if (span > Expansion::kMaxSpan || r.split > 16 * Expansion::kVectors) return false;
+  if (r.span() > Expansion::kMaxSpan || r.split > 16 * Expansion::kVectors) return false;
+  const auto span = std::max(8u, n * banks / 4);
   const auto fp = 64 * pitch(plan.fold, span);
-  const auto rp = 128 * pitch(plan.read, r.band);
+  const auto rp = std::max(4096u, 128u * pitch(plan.read, r.band));
   const auto panel = n == 128 ? 32 * banks * n : 128 * n;
-  const auto slots = r.active > 2 ? 2u : 1u;
-  if (r.split != std::max(8u, span / 2) || r.span() != span || fp != r.fold_pitch
-      || rp != r.read_pitch || r.panel_bytes != panel || slots != r.fold_slots())
+  if (r.span() != span || fp != r.fold_pitch || rp != r.read_pitch || r.panel_bytes != panel)
     return false;
-  for (unsigned team = 0; team < 2; ++team) {
-    if (r.base(team) != end) return false;
-    for (unsigned side = 0; side < 2; ++side)
-      for (unsigned q = 0; q < 4; ++q) {
-        const auto stream = team + 2 * side;
-        if (r.landing(stream, q, true) != end + side * rp + q * rp / 4) return false;
-        if (stream < r.active) {
-          const auto first = r.landing(team, q, false);
-          const auto current = r.landing(stream, q, false);
-          if (current != end + 2 * panel + side * fp + q * fp / 4
-              || current != first + side * r.fold_pitch)
-            return false;
-        }
-      }
-    end += std::max(2 * panel + slots * fp, 2 * rp);
+  for (unsigned i = 0; i < 4; ++i) {
+    const bool save = Share == 32 && workers == 4 && i == 3;
+    if (r.base(i) != end || r.saves_mass(i) != save) return false;
+    for (unsigned q = 0; q < 4; ++q) {
+      if (r.landing(i, q, true) != end + q * rp / 4
+          || r.landing(i, q, false) != end + 2 * panel + q * fp / 4)
+        return false;
+    }
+    const unsigned fold_bytes = i < workers ? 2 * panel + fp : 0;
+    const unsigned read_bytes = i >= 4 - workers ? rp : 0;
+    end += std::max(fold_bytes, read_bytes + (save ? 4096u : 0u));
   }
   if (banks == 2
       && (8 * pitch(plan.fold, n) > fp / 4
@@ -383,35 +373,37 @@ bool origins() {
 
 template <unsigned Rows>
 bool boundaries() {
-  using Stripe = bw::ReadStripe<Rows>;
-  for (unsigned tiles = 1; tiles <= 64; tiles *= 2)
-    for (unsigned terms = 1; terms <= 16; ++terms)
-      for (unsigned n : {0, 1, 127, 128, 129, 257, 4095, 4096}) {
-        const auto count = Stripe::count(n);
-        std::vector<unsigned> seen(tiles * terms * count);
-        for (unsigned s = 0; s < 4; ++s) {
-          const auto a = bw::ReadAssignment::of(tiles, terms, s);
-          if (!a.width || !a.parts || !a.step || a.first % a.width) return false;
-          for (unsigned i = a.first; i < tiles * terms; i += a.step) {
-            if (i / tiles != (i + a.width - 1) / tiles) return false;
-            for (unsigned b = 0; b < a.width; ++b)
-              for (unsigned k = a.start(count); k < a.end(count); ++k) {
-                if (k >= count || ++seen[(i + b) * count + k] != 1) return false;
-                const auto page = k / Stripe::kCapacity * Stripe::kCapacity;
-                auto run = Stripe::clip(i + b, n, 0, count, page);
-                if (n == 4096)
-                  run = {32 + a.start(count) * Stripe::kPackets, Rows, i + b,
-                         a.end(count) - a.start(count)};
-                run.tile %= tiles;
-                const auto v = bw::ReadRun::decode(run.encode());
-                if (v.tile != (i + b) % tiles || v.last != run.last || v.ref != run.ref
-                    || v.repeats != run.repeats || !v.repeats)
-                  return false;
-              }
+  for (unsigned workers : {2u, 4u}) {
+    using Stripe = bw::ReadStripe<Rows>;
+    for (unsigned tiles = 1; tiles <= 64; tiles *= 2)
+      for (unsigned terms = 1; terms <= 16; ++terms)
+        for (unsigned n : {0, 1, 127, 128, 129, 257, 4095, 4096}) {
+          const auto count = Stripe::count(n);
+          std::vector<unsigned> seen(tiles * terms * count);
+          for (unsigned s = 0; s < workers; ++s) {
+            const auto a = bw::ReadAssignment::of(tiles, terms, s, workers);
+            if (!a.width || !a.parts || !a.step || a.first % a.width) return false;
+            for (unsigned i = a.first; i < tiles * terms; i += a.step) {
+              if (i / tiles != (i + a.width - 1) / tiles) return false;
+              for (unsigned b = 0; b < a.width; ++b)
+                for (unsigned k = a.start(count); k < a.end(count); ++k) {
+                  if (k >= count || ++seen[(i + b) * count + k] != 1) return false;
+                  const auto page = k / Stripe::kCapacity * Stripe::kCapacity;
+                  auto run = Stripe::clip(i + b, n, 0, count, page);
+                  if (n == 4096)
+                    run = {32 + a.start(count) * Stripe::kPackets, Rows, i + b,
+                           a.end(count) - a.start(count)};
+                  run.tile %= tiles;
+                  const auto v = bw::ReadRun::decode(run.encode());
+                  if (v.tile != (i + b) % tiles || v.last != run.last || v.ref != run.ref
+                      || v.repeats != run.repeats || !v.repeats)
+                    return false;
+                }
+            }
           }
+          if (std::count(seen.begin(), seen.end(), 1u) != seen.size()) return false;
         }
-        if (std::count(seen.begin(), seen.end(), 1u) != seen.size()) return false;
-      }
+  }
   for (unsigned tokens = 1; tokens <= 8193; ++tokens) {
     bw::ScheduleInputs args{};
     args.tokens = tokens;
@@ -534,36 +526,43 @@ bool panel_coverage() {
   return true;
 }
 
-//: A closing stream never restarts until the next phase. Track its queued
-//: work across every alternating turn, including runs with only one live stream.
-bool paired_streams() {
-  for (unsigned a = 0; a <= 33; ++a)
-    for (unsigned b = 0; b <= 33; ++b) {
-      const unsigned limit[] = {a, b};
-      unsigned taken[2]{}, done[2]{}, closes[2]{};
-      bool valid = true;
-      bw::StreamPair::run(
-          [&](unsigned side) {
-            if (closes[side] || taken[side] != done[side]) valid = false;
-            if (taken[side] == limit[side]) {
-              ++closes[side];
-              return false;
+//: Each source scalar is captured once, including clipped boxes and split N128 ranges.
+template <unsigned Share>
+bool publication() {
+  constexpr unsigned banks = 128 / Share;
+  for (unsigned volume = 16; volume <= 32768 / Share; volume *= 2)
+    for (unsigned n = 16; n <= std::min(volume, 2u * Share); n *= 2) {
+      const unsigned intervals = (volume + n * banks - 1) / (n * banks);
+      const unsigned workers = intervals < 4 ? 2 : 4;
+      std::vector<unsigned> values(volume * Share), mass(volume);
+      for (unsigned t = 0; t < 4; ++t) {
+        const auto range = bw::PublicationRange::of(n, t);
+        if (range.offset + range.count > n || range.count % 8) return false;
+        for (unsigned rank = 0; rank < 4; ++rank)
+          for (unsigned lane = 0; lane < 32; ++lane) {
+            const auto ch = bw::StateMap::channel(lane) + 32 * (rank / banks);
+            for (unsigned j = range.first; j < intervals; j += 4) {
+              if (j % workers != t % workers) return false;
+              for (unsigned k = 0; k < range.count; ++k) {
+                const auto leaf = (j * banks + rank % banks) * n + range.offset + k;
+                if (leaf < volume && ++values.at(leaf * Share + ch) != 1) return false;
+              }
             }
-            ++taken[side];
-            return true;
-          },
-          [&](unsigned side) {
-            //: Consume in alternating order until the shorter side closes.
-            const unsigned other = side ^ 1;
-            if (taken[side] != done[side] + 1 || (!closes[other] && taken[other] != done[other] + 1)
-                || done[other] != std::min(limit[other], done[side] + side))
-              valid = false;
-            ++done[side];
-          });
-      if (!valid || closes[0] != 1 || closes[1] != 1 || done[0] != a || done[1] != b) return false;
+            for (unsigned col = 0; col < 8; ++col) {
+              auto cell = bw::MassCell::at(n, t, rank, lane, col, banks);
+              if (!cell.owner || cell.leaf >= volume) continue;
+              if (cell.leaf / (banks * n) % 4 != t || ++mass.at(cell.leaf) != 1) return false;
+            }
+          }
+      }
+      if (std::count(values.begin(), values.end(), 1u) != values.size()
+          || std::count(mass.begin(), mass.end(), 1u) != volume)
+        return false;
     }
-  for (unsigned i = 0; i < 1025; ++i)
-    if (bw::Stages<2>::stage(i) != i % 2 || bw::Stages<2>::parity(i) != i / 2 % 2) return false;
+  for (unsigned visit = 0; visit < 1025; ++visit)
+    if (bw::Stages<2>::stage(visit) != visit % 2 || bw::Stages<2>::parity(visit) != visit / 2 % 2
+        || bw::Stages<1>::parity(visit) != visit % 2)
+      return false;
   return true;
 }
 
@@ -628,101 +627,150 @@ bool product_order() {
   return true;
 }
 
-bool fold_snapshots() {
-  for (unsigned banks : {2u, 4u})
+bool delivery() {
+  if (sizeof(bw::WorkerScratch) != 1536 || sizeof(bw::PhaseRecord) != 32
+      || offsetof(bw::WorkerScratch, next) != 256 || sizeof(bw::Page) != 1184)
+    return false;
+  for (unsigned wave = 0; wave < 4; ++wave) {
+    for (unsigned half = 0; half < 2; ++half) {
+      std::array<unsigned, 32> banks{};
+      for (unsigned i = 0; i < 8; ++i)
+        for (unsigned j = 0; j < 4; ++j) {
+          const unsigned col = 8 * wave + i;
+          const auto word = bw::TokenPayload::word(col, 4 * half + j);
+          if (word != 4 * bw::TokenPayload::line(col, half) + j || banks[word % 32]++) return false;
+        }
+    }
+  }
+  for (unsigned banks : {1u, 2u, 4u})
     for (unsigned fan = 0; fan <= 6; ++fan)
       for (unsigned rank = 0; rank < 4; ++rank) {
         const auto layout = bw::FoldPackets::of({0, fan, banks}, rank);
-        const auto lists = std::max(1u, banks >> fan);
-        for (unsigned last = 0; last < 32; ++last) {
-          const auto end = layout.last_word(last);
-          if (end >= 8 || end != last / (4 * lists)) return false;
-          for (unsigned turn = 0; turn < 32 / lists; ++turn) {
-            const auto expected = turn * lists + ((rank % banks) >> fan);
-            const auto packet = layout.packet(turn % 4) + (4 * (turn / 4) << layout.shift);
-            if (packet != expected || packet >= 32) return false;
-            if (packet <= last && turn / 4 > end) return false;
-            for (unsigned pair = 0; pair < 8; ++pair)
-              if (bw::TokenPayload::word(packet, pair) >= 256) return false;
-          }
+        const unsigned lists = std::max(1u, banks >> fan);
+        for (unsigned i = 0; i < 32 / lists; ++i) {
+          const auto col = layout.packet(i);
+          if (col != i * lists + ((rank % banks) >> fan)) return false;
+          for (unsigned p = 0; p < 8; ++p)
+            if (4 * bw::TokenPayload::word(col, p) != 32 * col + ((4 * p) ^ ((col << 2) & 16)))
+              return false;
         }
       }
+  //: Every quarter reads only its own packed pairs, including short final stripes.
+  for (unsigned rows : {16u, 32u})
+    for (unsigned start = 0; start + rows / 16 <= 32; ++start) {
+      std::array<bool, 32> used{};
+      for (unsigned p = 0; p < rows; p += 2) {
+        const unsigned word = bw::TokenPayload::word(start + p / 16, (p / 2) & 7);
+        if (word >= 256 || used[word % 32]) return false;
+        used[word % 32] = true;
+      }
+    }
+  //: Four ranks may release independently, including on close. Neither
+  //: slot can be reused before every reader has advanced.
+  constexpr auto a = offsetof(bw::CarryPrefix, ring);
+  constexpr auto b = CarryBlock::kFixedBytes + offsetof(bw::WorkerScratch, next);
+  constexpr auto init = bw::PageCursor::bind(a, b);
+  auto producer = init;
+  bw::PageCursor reader[4]{init, init, init, init};
+  for (unsigned t = 0; t < 4; ++t) {
+    unsigned first = a + t * sizeof(bw::Page), second = b + t * sizeof(bw::WorkerScratch);
+    auto port = bw::PageCursor::bind(first, second);
+    for (unsigned v = 0; v < 128; ++v) {
+      const unsigned base = v % 2 ? second : first;
+      if (port.base != base || port.payload() != base + 144 || port.ready() != base + 1168
+          || port.free() != base + 1176 || port.visit.parity() != v / 2 % 2)
+        return false;
+      port.advance();
+    }
+  }
+  unsigned produced = 0, consumed[4]{}, credit[2]{}, generation[2]{};
+  std::mt19937 rng(591);
+  while (produced < 521 || credit[0] || credit[1]) {
+    const auto slot = producer.visit.stage();
+    if (produced < 521 && !credit[slot]) {
+      if (slot != produced % 2 || producer.visit.parity() != produced / 2 % 2) return false;
+      generation[slot] = produced++;
+      credit[slot] = 4;
+      producer.advance();
+    } else {
+      unsigned q = rng() % 4;
+      for (unsigned j = 0; j < 4 && consumed[q] == produced; ++j) q = (q + 1) % 4;
+      auto& r = reader[q];
+      const auto pos = r.visit.stage();
+      if (!credit[pos] || generation[pos] != consumed[q] || r.visit.parity() != consumed[q] / 2 % 2)
+        return false;
+      ++consumed[q];
+      --credit[pos];
+      r.advance();
+    }
+  }
   return true;
 }
 
 bool fold_runs() {
-  for (unsigned volume = 16; volume <= 1024; volume *= 2)
-    for (unsigned f = 16; f <= volume; f *= 2) {
-      const unsigned n = std::min(f, 128u);
-      const bw::FoldGeometry g{volume / n, unsigned(std::countr_zero(f / n))};
-      unsigned fragments = 0;
-      for (unsigned d = 0; d < g.destinations(); ++d) {
-        for (unsigned length : {1, 15, 16, 17, 127, 128, 129, 4095, 4096}) {
-          const auto rounds = (length + 15) / 16;
-          for (unsigned at = 0; at < rounds;) {
-            unsigned span = length == 4096 ? rounds : std::min(32 / g.lists(), rounds - at);
-            const bw::FoldRun run{d, at, span, length | (length << 16), 4096u << 16};
-            const auto copy = bw::FoldRun::decode(run.encode(11));
-            if (copy.destination != d || copy.first != at || copy.rounds != span
-                || copy.length(0) != length || copy.length(1) != length || copy.length(2)
-                || copy.length(3) != 4096)
-              return false;
-            for (unsigned b = 0; b < 4 && d * 4 + b < g.fragments; ++b) {
-              if (g.list(d, b) != (4 * d + b) * n / f) return false;
-              for (unsigned k = 0; length != 4096 && k < span; ++k)
-                if (bw::FoldPackets::of(g, b).packet(k) >= 32
-                    || bw::FoldPackets::of(g, b).packet(k) != k * g.lists() + b * n / f)
-                  return false;
+  for (unsigned banks : {2u, 4u})
+    for (unsigned volume = 16; volume <= 256 * banks; volume *= 2)
+      for (unsigned f = 16; f <= volume; f *= 2) {
+        const unsigned n = std::min(f, 256u / banks);
+        const bw::FoldGeometry g{volume / n, unsigned(std::countr_zero(f / n)), banks};
+        unsigned fragments = 0;
+        for (unsigned d = 0; d < g.destinations(); ++d) {
+          for (unsigned length : {1, 15, 16, 17, 127, 128, 129, 4095, 4096}) {
+            const auto rounds = (length + 15) / 16;
+            for (unsigned at = 0; at < rounds;) {
+              unsigned span = length == 4096 ? rounds : std::min(32 / g.lists(), rounds - at);
+              const bw::FoldRun run{d, at, span, length | (length << 16), 4096u << 16};
+              const auto copy = bw::FoldRun::decode(run.encode(11));
+              if (copy.destination != d || copy.first != at || copy.rounds != span
+                  || copy.length(0) != length || copy.length(1) != length || copy.length(2)
+                  || copy.length(3) != 4096)
+                return false;
+              for (unsigned b = 0; b < banks && d * banks + b < g.fragments; ++b) {
+                if (g.list(d, b) != (banks * d + b) * n / f) return false;
+                for (unsigned k = 0; length != 4096 && k < span; ++k)
+                  if (bw::FoldPackets::of(g, b).packet(k) >= 32
+                      || bw::FoldPackets::of(g, b).packet(k) != k * g.lists() + b * n / f)
+                    return false;
+              }
+              at += span;
             }
-            at += span;
           }
+          fragments += std::min(banks, g.fragments - banks * d);
         }
-        fragments += std::min(4u, g.fragments - 4 * d);
+        if (fragments * n != volume) return false;
       }
-      if (fragments * n != volume) return false;
-    }
   return true;
 }
 
 template <unsigned Share>
 bool tensor_slots() {
+  using Shape = fsla::plan::CarryShapeLayout<Share>;
   using Tiles = bw::FoldTiles;
-  for (unsigned phases = 0; phases < 4; ++phases) {
-    std::array<bool, Tiles::kColumns> used{};
-    const auto put = [&](unsigned start, unsigned width) {
-      if (start % 8 || start + width > used.size()) return false;
-      for (unsigned i = start; i < start + width; ++i) {
-        if (used[i]) return false;
-        used[i] = true;
-      }
-      return true;
-    };
-    if (!put(0, 264)) return false;
-    for (unsigned stream = 0; stream < 4; ++stream)
-      if (!put(Tiles::mass_column(stream), 8)) return false;
-    for (unsigned t = 0; t < 2; ++t) {
-      for (unsigned start = 0; start < 4; ++start)
-        for (unsigned rank = 0; rank < 4; ++rank) {
-          auto fold = Tiles::fold_input(t, start % 2);
-          auto write = fold + (rank << 21);
-          auto input = Tiles::read_input(t, start % 2);
-          auto target = input + (rank << 21);
-          for (unsigned i = start; i < start + 257; ++i) {
-            const auto current = Tiles::fold_input(t, bw::Stages<2>::stage(i));
-            if (fold != current || write != current + (rank << 21)) return false;
-            fold ^= 24;
-            write ^= 24;
-            const auto column = Tiles::read_input(t, bw::Stages<2>::stage(i));
-            if (input != column || target != column + (rank << 21)) return false;
-            input ^= 16;
-            target ^= 16;
-          }
+  for (unsigned workers : {2u, 4u}) {
+    for (unsigned reading = 0; reading < 16; ++reading) {
+      if (workers == 2 && reading != 12) continue;
+      std::array<bool, Tiles::kColumns> used{};
+      const auto reserve = [&](unsigned begin, unsigned size) {
+        if (begin % 8 || begin + size > used.size()) return false;
+        for (unsigned i = begin; i < begin + size; ++i) {
+          if (used[i]) return false;
+          used[i] = true;
         }
-      const bool read = (phases >> t) & 1;
-      if (read && !put(Tiles::partial_column(t, Share), Share + 8)) return false;
-      for (unsigned slot = 0; slot < 2; ++slot)
-        if (read ? !put(Tiles::read_input(t, slot), 16) : !put(Tiles::fold_input(t, slot), 8))
+        return true;
+      };
+      if (!reserve(0, 264)) return false;
+      unsigned readers[4]{};
+      for (unsigned t = 0; t < 4; ++t) {
+        const bool read = (reading >> t) & 1;
+        const auto input = Tiles::input(t);
+        if (!reserve(input, read ? 16 : 8) || (!read && !reserve(input + 8, 8))) return false;
+        if (!(read && Share == 32 && workers == 4 && t == 3) && !reserve(Tiles::mass_column(t), 8))
           return false;
+        if (!read) continue;
+        const auto i = bw::shard_index(t - (4 - workers), Shape::kPartialSlots);
+        if (!readers[i]++ && !reserve(Tiles::partial_column(i, Share), Share + 8)) return false;
+        if (readers[i] > 1 && (workers != 4 || Share != 64 || t != i + 2)) return false;
+      }
     }
   }
   return true;
@@ -846,10 +894,6 @@ bool run_pages() {
   return true;
 }
 
-//: Each split token has two lanes, one per K16 vector. The single-step
-//: tail uses two octets. Every distinct outside tuple has exactly one owner.
-//: Each stream traverses every K16 for its 32 rows, and each rank
-//: drains a disjoint vector of four channels per active subgroup.
 bool read_chunks() {
   for (unsigned width = 8; width <= 128; width += 8) {
     const unsigned share = CarryBlock::share(width);
@@ -864,6 +908,58 @@ bool read_chunks() {
             }
     if (std::count(channels.begin(), channels.end(), 1u) != width) return false;
   }
+  return true;
+}
+
+//: Each stream owns only its assigned phases, including empty closes.
+bool phases() {
+  for (unsigned workers : {2u, 4u})
+    for (unsigned fresh : {0u, 1u}) {
+      unsigned seen[12][4]{};
+      for (unsigned t = 0; t < 4; ++t) {
+        auto stream = bw::PhaseStream::of(t, workers, fresh);
+        if (stream.local >= workers) return false;
+        for (unsigned p = stream.first; p < 12; p = stream.next(p, fresh)) {
+          if ((p % 2 && (t < 4 - workers || p / 2 < fresh)) || (!(p % 2) && t >= workers))
+            return false;
+          if (++seen[p][stream.local] != 1) return false;
+        }
+      }
+      for (unsigned p = 0; p < 12; ++p)
+        for (unsigned i = 0; i < workers; ++i)
+          if (seen[p][i] != unsigned(!fresh || p != 1)) return false;
+    }
+  return true;
+}
+
+//: The low worker retains phase zero on close. An exhausted stream
+//: must keep passing empty turns while its peer still owns stripes.
+bool turns() {
+  for (unsigned left : {0u, 1u, 2u, 15u, 32u, 63u, 64u, 8192u})
+    for (unsigned right = 0; right <= 65; ++right) {
+      unsigned barrier = 0, closed = 0;
+      for (unsigned window = 0; window < 3; ++window) {
+        unsigned stripes[2]{left, right};
+        unsigned passes = 0;
+        bool finished[2]{};
+        while (!finished[0] || !finished[1]) {
+          if (finished[barrier] || passes > 2 * (std::max(left, right) + 1)) return false;
+          if (stripes[barrier])
+            --stripes[barrier];
+          else {
+            const auto pass = bw::StripeTurn::close(barrier, closed);
+            closed = pass.next;
+            finished[barrier] = pass.finished;
+            if (!pass.signal) break;
+          }
+          ++passes;
+          barrier ^= 1;
+        }
+        if (!finished[0] || !finished[1] || stripes[0] || stripes[1] || barrier || closed
+            || passes != 2 * (std::max(left, right) + 1))
+          return false;
+      }
+    }
   return true;
 }
 
@@ -1129,7 +1225,7 @@ bool schedule() {
 
 int main() {
   if (!product_order() || !prefix_lifetime()) return 17;
-  if (!run_pages<128>()) return 16;
+  if (!run_pages<128>() || !phases() || !turns()) return 16;
   if (!local_descriptors()) return 15;
   if (!read_image<32>() || !read_image<64>() || !read_chunks()) return 12;
   if (!distributed_boxes()) return 13;
@@ -1144,7 +1240,8 @@ int main() {
   if (!schedule()) return 2;
   if (!origins() || !common_columns()) return 3;
   if (!boundaries<128>()) return 4;
-  if (!paired_rows() || !panel_coverage() || !fold_runs() || !paired_streams() || !fold_snapshots())
+  if (!paired_rows() || !panel_coverage() || !fold_runs() || !publication<32>()
+      || !publication<64>() || !delivery())
     return 5;
   if (!slot_keys<1>() || !slot_keys<2>() || !slot_keys<4>() || !slot_keys<16>()) return 8;
   return 0;

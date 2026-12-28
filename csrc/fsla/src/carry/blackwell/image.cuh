@@ -103,6 +103,17 @@ struct MassLane {
   }
 };
 
+//: Four publishers keep disjoint source columns even if only two
+//: workers update them. An N128 interval is copied in two equal ranges.
+struct PublicationRange {
+  unsigned first, offset, count;
+
+  __host__ __device__ static constexpr PublicationRange of(unsigned n, unsigned team) {
+    const bool split = n == Layout::kMaxFragment;
+    return {split ? team % 2 : team, split ? (team / 2) * (n / 2) : 0, split ? n / 2 : n};
+  }
+};
+
 template <unsigned Share>
 struct StateOwner {
   using Shape = plan::CarryShapeLayout<Share>;
@@ -114,6 +125,41 @@ struct StateOwner {
 
   __device__ unsigned mass(unsigned tensor) const {
     return base(tensor) + FoldTiles::mass_column(team);
+  }
+
+  //: Each rank saves two contiguous vectors per lane outside its read landing.
+  __device__ ops::SmemAddr backup(CarryPrefix& arena, const plan::CarryRoute& route) const {
+    const unsigned row = rank * ops::kBallotLanes + lane;
+    return ops::smem_addr(&arena) + route.base(team) + route.read_pitch + sizeof(uint4) * row;
+  }
+
+  static constexpr unsigned kHalf = Layout::kMassBytes / 2;
+
+  __device__ void restore_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
+    if (Shape::kParts > 1 || slice || !route.saves_mass(team)) return;
+    const auto src = backup(arena, route);
+    const auto lo = ops::load_shared_v4(src);
+    const auto hi = ops::load_shared_v4(src + kHalf);
+    const ops::TensorWords8 bits{lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
+    ops::write_tensor_words({mass(arena.tensor)}, bits);
+    ops::tensor_writes_done();
+  }
+
+  //: The last sequential read partial reuses columns 480..487. Save
+  //: the new, unrounded state after fold, never the preceding image.
+  __device__ void save_mass(CarryPrefix& arena, const plan::CarryRoute& route) const {
+    if (slice || !route.saves_mass(team)) return;
+    const auto bits = ops::read_tensor_octet({mass(arena.tensor)});
+    const auto dst = backup(arena, route);
+    ops::tensor_reads_done();
+    static_for<2>([&](auto j) {
+      const auto* v = bits.values + 4 * j;
+      ops::store_shared_u128_if(dst + j * kHalf,
+                                make_uint4(__float_as_uint(v[0]), __float_as_uint(v[1]),
+                                           __float_as_uint(v[2]), __float_as_uint(v[3])),
+                                true);
+    });
+    ops::before_tensor_handoff();
   }
 
   __device__ ops::TensorOctet capture_mass(unsigned tensor, unsigned n) const {
@@ -153,15 +199,17 @@ struct StateOwner {
     const auto selector = lane & 1 ? 0x3276u : 0x5410u;
     const auto mask = (ch & 62u) * 2;
     const unsigned bank = rank % kBanks;
+    const auto range = PublicationRange::of(n, team);
 #pragma unroll 1
-    for (unsigned d = team; (kBanks * d + bank) * n < route.volume; d += Layout::kSchedulers) {
-      const auto start = base(arena.tensor) + d * n;
+    for (unsigned d = range.first; (kBanks * d + bank) * n < route.volume;
+         d += Layout::kSchedulers) {
+      const auto start = base(arena.tensor) + d * n + range.offset;
       const auto load = [&](unsigned j) { return ops::read_tensor_octet({start + j}); };
       constexpr unsigned step = 8;
       auto pending = load(0);
 #pragma unroll 1
-      for (unsigned j = 0; j < n; j += step) {
-        const unsigned x = (kBanks * d + bank) * n + j;
+      for (unsigned j = 0; j < range.count; j += step) {
+        const unsigned x = (kBanks * d + bank) * n + range.offset + j;
         uint2 ref[4];
         static_for<4>([&](auto i) { ref[i] = get(x + 2 * i + (lane & 1)); });
         ops::tensor_reads_done();
@@ -169,7 +217,7 @@ struct StateOwner {
         static_for<4>([&](auto i) {
           packed[i] = ops::pack_bf16x2(pending.values[2 * i], pending.values[2 * i + 1]);
         });
-        if (j + step < n) pending = load(j + step);
+        if (j + step < range.count) pending = load(j + step);
         static_for<4>([&](auto i) {
           const auto pair = packed[i];
           packed[i] = ops::prmt(pair, ops::lane_xor(pair, 1), selector);
@@ -184,7 +232,8 @@ struct StateOwner {
     const auto m = capture_mass(arena.tensor, n);
     //: At N128 the row is the leaf offset and each bank owns a column.
     //: Smaller fragments use the packed selector rows and two output columns.
-    if (ops::warp_uniform(n) == Layout::kMaxFragment) {
+    const bool widest = ops::warp_uniform(n) == Layout::kMaxFragment;
+    if (Share == plan::CarryLayout::kWide && widest) {
       static_for<kBanks>([&](auto i) {
         const auto x = MassCell::at(n, team, rank, lane, i, kBanks).leaf;
         publish_mass(table, x, ops::pack_bf16x2(m.values[i], 0.f), route.volume, distributed,

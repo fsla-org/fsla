@@ -37,29 +37,8 @@ struct Stages {
   __host__ __device__ static constexpr unsigned parity(unsigned visit) { return visit / Depth % 2; }
 };
 
-//: Prime the next stream before using the other head. A close is permanent
-//: for this phase. Only the second head can survive the loop back edge.
-struct StreamPair {
-  template <class Prime, class Execute>
-  __host__ __device__ static void run(Prime prime, Execute execute) {
-    bool first_open = true, second_open = true, second_ready = false;
-#pragma unroll 1
-    do {
-      if (first_open) first_open = prime(0);
-      if (second_ready) execute(1);
-      if (second_open) second_open = prime(1);
-      if (first_open) execute(0);
-      second_ready = second_open;
-    } while (first_open || second_open);
-  }
-};
-
 struct Ready {
   std::uint64_t value;
-
-  __device__ void acquire(unsigned generation) {
-    ops::mbar_wait_suspended(ops::smem_addr(&value), generation);
-  }
 
   __device__ void publish(unsigned lane) {
     ops::publish_fence();
@@ -76,15 +55,6 @@ struct Credit {
     ops::mbar_init(ops::smem_addr(&ready), writers);
     ops::mbar_init(ops::smem_addr(&free), readers);
   }
-
-  __device__ void reserve(unsigned generation) {
-    ops::mbar_wait_suspended(ops::smem_addr(&free), generation ^ 1);
-  }
-
-  __device__ void release(unsigned lane, unsigned weight) {
-    ops::warp_sync();
-    ops::mbar_arrive_if(ops::smem_addr(&free), lane < weight);
-  }
 };
 
 //: One ordered cohort of writer warps and reader warps per generation. The caller
@@ -95,13 +65,6 @@ template <class T>
 struct ResourceSlot {
   T storage;
   Credit credit;
-
-  __device__ T& reserve(unsigned generation) {
-    credit.reserve(generation);
-    return storage;
-  }
-
-  __device__ void release(unsigned lane, unsigned weight) { credit.release(lane, weight); }
 };
 
 //: Each physical stage has its own visit parity. A close occupies one slot.
@@ -115,20 +78,6 @@ struct Visit {
   __host__ __device__ constexpr unsigned parity() const { return index / Depth; }
 
   __host__ __device__ constexpr void advance() { index = (index + 1) % (2 * Depth); }
-};
-
-template <class T, unsigned Count, unsigned Depth>
-struct SharedResource {
-  ResourceSlot<T> slots[Count][Depth];
-
-  __device__ void initialize(unsigned thread, unsigned writers, unsigned readers) {
-    if (thread < Count * Depth)
-      slots[thread / Depth][thread % Depth].credit.initialize(writers, readers);
-  }
-
-  __host__ __device__ ResourceSlot<T>& at(unsigned owner, Visit<Depth> visit) {
-    return slots[owner][visit.stage()];
-  }
 };
 
 }  // namespace fsla::carry::blackwell

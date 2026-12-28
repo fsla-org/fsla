@@ -35,7 +35,7 @@ one when no candidate qualifies or all mask planes are absent. Both prepared and
 integrated calls derive the same launch envelope. Only the device selects the
 logical subgroup from the available powers of two.
 All slices of a box use the same tile geometry. The final slice predicates missing channels at the
-global edges. The physical fold fragment spans min(128, fold tile volume) leaves. Larger logical
+global edges. The physical fold fragment spans min(2S, fold tile volume) leaves. Larger logical
 tiles use consecutive fragments of the same list.
 
 ### Segmented calls
@@ -95,22 +95,22 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    normalized by the window length. Prefer local on ties, then smaller
    groups and smaller fold tiles. Distributed groups require full boxes.
 5. **Divide storage.** Keep boxes and tiles fixed. With fragment width Nf and B = 128/S,
-   use b = B banks for an M=128 value update. Assign successive intervals to four
-   streams cyclically. Worker t serves streams t and t+2. Budget max(8,Nf × b/4)
-   fold digits for 16 rows per rank. A two-rank bank can project twice that span
-   for eight rows inside the same allocation. Set the lane split to half the
-   rank span with a minimum of eight leaves. A split at the midpoint divides the
-   slowest varying coordinate first. Suppress projections beyond the fragment.
-   Choose the widest register-fitting read band that fits the fixed storage grant.
-   Each of two workers has an arena sized for the larger of two read landings
-   and two fold panels plus one raw landing per active fold context. Reserve the
-   second fold landing when there are more than two active streams.
-   The [implementation guide](../../../guides/blackwell/carry.md)
-   gives the allocation and register bounds.
+   use B full banks and compute the interval count ceil(V/(B × Nf)).
+   Use two groups per phase for fewer than four intervals, and four groups per
+   phase otherwise. Store this count W in the shared route. Even one interval uses
+   the two-group mode. Assign min(W,128/S) read result shards among the workers.
+   Empty masks do not change the assignment.
+   Project max(8,Nf × B/4) fold digits for 16 rows per rank. An explicit two-rank
+   bank projects twice that span for eight rows. Split at max(8, span/2).
+   Retain two delivery slots per stream, two fold operand stages and one read
+   operand stage. Fit the widest legal read band after accounting for the
+   mode's storage and register limits. Concurrent groups have separate arenas.
+   Sequential groups share their arena across phases and preserve live mass
+   outside the read landing. See the [implementation guide](../../../guides/blackwell/carry.md).
 
 The 384-byte record contains four 16-bit fold box extents at byte 0 and the two 16-byte traversals at 8 and 24.
 Four 16-bit read box extents start at 40. The unsigned group size is at 48, followed by two reserved zero words. Range bases start at 60. The twelve unsigned words at 336 give box, fold and read volumes,
-fragment width, fold owners, fold split bit value, read band, banks per fold interval, bytes per panel, fold and
+fragment width, workers per phase, fold split width, read band, banks per fold interval, bytes per panel, fold and
 read raw pitches and the exclusive end byte. All offsets are local to their allocation.
 The [carry](../carry/blackwell.md) uses only the selected record and the supplied or projected masks.
 

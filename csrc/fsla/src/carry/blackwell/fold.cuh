@@ -46,18 +46,13 @@ struct FoldRun {
   }
 };
 
-//: The producer and snapshots use the same interleave. A worker need
+//: The producer and worker use the same interleave. A worker need
 //: only retain the starting packet and log stride for this phase.
 struct FoldPackets {
   unsigned first, shift;
 
   __host__ __device__ static constexpr FoldPackets of(FoldGeometry geometry, unsigned rank) {
     return {(rank & (geometry.banks - 1)) >> geometry.fan_bits, geometry.lists_log()};
-  }
-
-  //: Four groups of eight lanes each capture one column per register.
-  __host__ __device__ constexpr unsigned last_word(unsigned last_column) const {
-    return last_column >> (2 + shift);
   }
 
   __host__ __device__ constexpr unsigned packet(unsigned repeat) const {

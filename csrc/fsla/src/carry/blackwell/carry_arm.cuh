@@ -9,7 +9,6 @@
 #include "carry/blackwell/worker.cuh"
 #include "carry/blackwell/state.cuh"
 #include "common/stamp_rows.cuh"
-#include "common/atoms/registers.cuh"
 #include "common/select.cuh"
 #include "common/smem_layout.cuh"
 #include "plan/carry_layout.h"
@@ -21,7 +20,8 @@ struct OperandStages;
 
 template <class Bt>
 using CarryTiles =
-    SmemLayout<Bt, 1, Reserved<CarryPrefix, uint4, Layout::kPrefixBytes / sizeof(uint4)>,
+    SmemLayout<Bt, 1, Reserved<CarryPrefix, uint4, Layout::kFixedBytes / sizeof(uint4)>,
+               Reserved<WorkerScratch, WorkerScratch, Layout::kSchedulers>,
                Rest<OperandStages, uint4>>;
 
 template <int kCc, int Levels, int Share, int Window, int Stamp>
@@ -41,8 +41,14 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   using Shape = plan::CarryShapeLayout<Share>;
   ops::dependents_launch();
   if (!warp) ops::reserve_tensor<FoldTiles::kColumns>(ops::smem_addr(&arena.tensor));
-  arena.ring.initialize(thread);
-  if (thread < Layout::kTeams) arena.stage[thread].initialize();
+  static_assert(Tiles::template offset<WorkerScratch>() == Layout::kFixedBytes);
+  static_assert(Tiles::template offset<OperandStages>() == Layout::kOperandBase);
+  auto* scratch = Tiles::template get<WorkerScratch>();
+  arena.ring.initialize(scratch, thread);
+  if (thread < Layout::kSchedulers) arena.stage[thread].initialize();
+  if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
+    if (thread < StripeTurn::kPairs) arena.turns[thread].initialize();
+  }
 
   ops::dependency_wait();
   ops::rendezvous();
@@ -53,33 +59,31 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   if (warp == 3 && !lane) arena.route = args.record->route;
   if (!thread) {
     const unsigned group = windows > fresh ? args.record->group : 1u;
-    arena.publication.initialize(group, blockIdx.x & (args.cluster - group), Shape::kImageBytes);
+    arena.publication.initialize(group, blockIdx.x & (args.cluster - group), Shape::kImageBytes,
+                                 args.record->route.workers);
   }
   ops::mbar_init_fence();
   if (warp >= Layout::kSchedulers) {
     const unsigned worker = warp - Layout::kSchedulers;
-    static_for<Layout::kContexts>([&](auto i) {
-      FoldTiles::clear(arena.tensor, worker / Layout::kStreamWarps + Layout::kTeams * i,
-                       worker % Layout::kStreamWarps);
-    });
+    FoldTiles::clear(arena.tensor, worker / Layout::kStreamWarps, worker % Layout::kStreamWarps);
   }
   ops::rendezvous();
   if (args.cluster > 1) ops::cluster_rendezvous();
   const auto& route = arena.route;
   const unsigned fragment = log(route.fragment);
   const FoldGeometry geometry{route.volume >> fragment, log(route.fold) - fragment, route.banks};
-  //: A selector is a 16 by 8 BF16 matrix. Two rows of 256 threads cover all four.
-  if (thread < 256) {
+  if (thread < 4 * 16 * 8) {
     const unsigned k = (thread / 8) % 16;
+    const unsigned col = 2 * (thread / 128) + (((k >> 1) ^ (k >> 3)) & 1);
     auto* selectors = reinterpret_cast<unsigned short*>(Tiles::template get<CarryPrefix>());
-    static_for<2>([&](auto i) {
-      const unsigned at = thread + i * 256;
-      const unsigned col = 2 * (at / 128) + (((k >> 1) ^ (k >> 3)) & 1);
-      selectors[FoldTiles::kSelectors / 2 + at] = (at % 8 == col) ? 0x3f80 : 0;
-    });
+    selectors[FoldTiles::kSelectors / 2 + thread] = (thread % 8 == col) ? 0x3f80 : 0;
   }
   ops::async_fence();
-  if (thread < 4) arena.packets[thread] = FoldPackets::of(geometry, thread);
+  if (thread < Layout::kWorkers) {
+    const unsigned team = thread / Layout::kStreamWarps;
+    const unsigned rank = thread % Layout::kStreamWarps;
+    Worker<Levels, Share>::prepare(arena, scratch[team], geometry, team, rank);
+  }
   if (thread == 2 * ops::kBallotLanes) {
     const unsigned writer = arena.traversal[0].writer;
     const auto& in = args.writers;
@@ -132,29 +136,34 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   }
   ops::rendezvous();
   ops::after_tensor_handoff();
+  const auto page = [&](unsigned team) {
+    auto port = PageCursor::bind(ops::smem_addr(&arena.ring.first[team]),
+                                 ops::smem_addr(&scratch[team].next));
+    port.flip = ops::taken_here(port.flip);
+    return port;
+  };
   if (warp < Layout::kSchedulers) {
-    ops::registers_down<Layout::kProducerRegisters>();
-    Scheduler scheduler{arena, {arena.ring, warp, lane}};
+    Scheduler scheduler{arena, {page(warp), warp, lane}};
+    const auto workers = ops::warp_uniform(route.workers);
+    const auto stream = PhaseStream::of(warp, workers, fresh);
 #pragma unroll 1
-    for (unsigned phase = fresh; phase < 2 * windows; ++phase)
-      scheduler.phase<Levels>(args, geometry, phase);
+    for (unsigned phase = stream.first; phase < 2 * windows; phase = stream.next(phase, fresh))
+      scheduler.phase<Levels>(args, geometry, phase, stream.local, workers);
   } else {
     const unsigned worker = warp - Layout::kSchedulers;
-    ops::registers_up<Layout::kWorkerRegisters>();
     Worker<Levels, Share> service{arena,
+                                  scratch[worker / Layout::kStreamWarps],
                                   worker / Layout::kStreamWarps,
                                   worker % Layout::kStreamWarps,
                                   lane,
                                   blockIdx.y,
                                   args,
-                                  ops::elect_issuer()};
+                                  ops::elect_issuer(),
+                                  page(worker / Layout::kStreamWarps)};
+    const StateOwner<Share> owner{service.team, service.rank, lane, blockIdx.y};
     const auto state = [&](auto input) {
       auto plane = StatePlane::of<Levels>(args, arena.traversal[0]);
-#pragma unroll 1
-      for (unsigned i = 0; i < Layout::kContexts; ++i) {
-        const StateOwner<Share> owner{service.stream(i), service.rank, lane, blockIdx.y};
-        plane.template transfer<decltype(input)::value, Levels>(args, owner, arena.mapping, arena);
-      }
+      plane.template transfer<decltype(input)::value, Levels>(args, owner, arena.mapping, arena);
     };
     if (args.entry) {
       state(std::true_type{});
@@ -163,6 +172,8 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
     }
     service.run(windows, fresh);
     if (args.exit) {
+      //: The helper exports its original partition after the final update.
+      if (route.concurrent()) service.join_publishers();
       ops::after_tensor_handoff();
       state(std::false_type{});
     }

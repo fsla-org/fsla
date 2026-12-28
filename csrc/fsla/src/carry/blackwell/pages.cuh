@@ -3,6 +3,8 @@
 // One delivery credit covers the record and the IDs copied with it.
 #pragma once
 
+#include <cstddef>
+
 #include "carry/blackwell/packet.cuh"
 #include "carry/blackwell/resource.cuh"
 #include "common/atoms/memory.cuh"
@@ -15,49 +17,108 @@ struct Delivery {
   TokenPayload data;
 };
 
+using Page = ResourceSlot<Delivery>;
+using PageVisit = Visit<plan::CarryBlock::kDeliveryDepth>;
+
+struct PhaseRecord {
+  uint4 address, control;
+};
+
+//: Per-team immutable launch facts, then the second producer-written
+//: snapshot. Slot zero stays in the fixed control prefix.
+struct WorkerScratch {
+  PhaseRecord fold[plan::CarryBlock::kStreamWarps];
+  PhaseRecord read[plan::CarryBlock::kStreamWarps];
+  Page next;
+  std::uint8_t
+      padding[plan::CarryBlock::kScratchBytes - plan::CarryBlock::kPhaseBytes - sizeof(Page)];
+};
+
+static_assert(offsetof(WorkerScratch, next) == plan::CarryBlock::kPhaseBytes);
+static_assert(sizeof(WorkerScratch) == plan::CarryBlock::kScratchBytes);
+
 struct PageRing {
-  static constexpr unsigned kStreams = plan::CarryBlock::kSchedulers;
-  SharedResource<Delivery, kStreams, plan::CarryBlock::kDeliveryDepth> stream;
+  Page first[plan::CarryBlock::kSchedulers];
 
-  static_assert(plan::CarryBlock::kDeliveryDepth == 1);
+  __device__ void initialize(WorkerScratch* scratch, unsigned thread) {
+    if (thread < plan::CarryBlock::kSchedulers) {
+      first[thread].credit.initialize(1, plan::CarryBlock::kStreamWarps);
+      scratch[thread].next.credit.initialize(1, plan::CarryBlock::kStreamWarps);
+    }
+  }
+};
 
-  __device__ void initialize(unsigned thread) {
-    stream.initialize(thread, 1, plan::CarryBlock::kStreamWarps);
+//: Two nonadjacent slots. Carry the current shared address through the
+//: visit, including release, so neither endpoint reconstructs a pointer.
+struct PageCursor {
+  ops::SmemAddr base;
+  unsigned flip;
+  PageVisit visit{};
+
+  __host__ __device__ static constexpr PageCursor bind(unsigned first, unsigned second) {
+    static_assert(plan::CarryBlock::kDeliveryDepth == 2);
+    return {first, first ^ second};
+  }
+
+  __host__ __device__ constexpr void advance() {
+    base ^= flip;
+    visit.advance();
+  }
+
+  __host__ __device__ constexpr unsigned ready() const {
+    return base + offsetof(Page, credit) + offsetof(Credit, ready);
+  }
+
+  __host__ __device__ constexpr unsigned free() const {
+    return base + offsetof(Page, credit) + offsetof(Credit, free);
+  }
+
+  __host__ __device__ constexpr unsigned payload() const { return base + offsetof(Delivery, data); }
+
+  __device__ void acquire() const { ops::mbar_wait_suspended(ready(), visit.parity()); }
+
+  __device__ void reserve() const { ops::mbar_wait_suspended(free(), visit.parity() ^ 1); }
+
+  __device__ void release(bool elected) {
+    ops::warp_sync();
+    ops::mbar_arrive_if(free(), elected);
+    advance();
   }
 };
 
 struct PageWriter {
-  PageRing& ring;
+  PageCursor page;
   unsigned warp, lane;
-  Visit<plan::CarryBlock::kDeliveryDepth> page_visit;
 
   __device__ void publish(Instruction record, unsigned count, unsigned packets, unsigned slot) {
-    auto& page = ring.stream.at(warp, page_visit).storage.control;
     const unsigned index = slot % InstructionBatch::kRuns;
-    ops::store_shared_u128_if(ops::smem_addr(&page.work[index]), record.work, slot < count);
-    ops::store_shared_u128_if(ops::smem_addr(&page.header), make_uint4(count, packets, 0, 0),
+    const auto line = page.base + sizeof(uint4) * index;
+    ops::store_shared_u128_if(line + offsetof(InstructionBatch, work), record.work, slot < count);
+    ops::store_shared_u128_if(page.base, make_uint4(count, packets, 0, 0),
                               lane == InstructionBatch::kActions - 1);
-    ops::store_shared_u128_if(ops::smem_addr(&page.operands[index]), record.operands, slot < count);
-    ring.stream.at(warp, page_visit).credit.ready.publish(lane);
-    page_visit.advance();
+    ops::store_shared_u128_if(line + offsetof(InstructionBatch, operands), record.operands,
+                              slot < count);
+    ops::publish_fence();
+    ops::warp_sync();
+    ops::mbar_arrive_if(page.ready(), lane == 0);
+    page.advance();
   }
 
   __device__ void close() {
-    ring.stream.at(warp, page_visit).reserve(page_visit.parity());
+    page.reserve();
     publish({}, 0, 0, 0);
   }
 
-  //: The next packet is private until the previous reader returns this slot.
   __device__ void deliver(const IdStage& stage, Instruction record, unsigned count, unsigned offset,
                           bool live, unsigned slot) {
     const auto src = ops::smem_addr(stage.ids) + 2 * (live ? offset : 0);
     const auto lo = ops::snapshot_shared_if(src, live);
     const auto hi = ops::snapshot_shared_if(src + 16, live);
     const auto mask = ops::lane_ballot(live);
-    auto& payload = ring.stream.at(warp, page_visit).reserve(page_visit.parity()).data;
-    ops::store_shared_u128_if(ops::smem_addr(&payload.lines[TokenPayload::line(lane, 0)]), lo,
-                              live);
-    ops::store_shared_u128_if(ops::smem_addr(&payload.lines[TokenPayload::line(lane, 1)]), hi,
+    const auto dest = page.payload() + sizeof(uint4) * TokenPayload::line(lane, 0);
+    page.reserve();
+    ops::store_shared_u128_if(dest, lo, live);
+    ops::store_shared_u128_if(page.payload() + sizeof(uint4) * TokenPayload::line(lane, 1), hi,
                               live);
     publish(record, count, mask, slot);
   }
