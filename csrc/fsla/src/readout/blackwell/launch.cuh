@@ -20,6 +20,6 @@ struct Arguments {
 template <int Stamp>
 cudaError_t launch(const float* num, const float* den, __nv_bfloat16* y, float eps, unsigned batch,
                    unsigned tokens, unsigned heads, unsigned channels, unsigned sms,
-                   cudaStream_t stream);
+                   Destination destination, cudaStream_t stream);
 
 }  // namespace fsla::readout::blackwell

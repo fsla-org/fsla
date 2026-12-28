@@ -60,16 +60,13 @@ class Graph:
         assert names == visits, (names, visits)
         early = {(a, b) for a, b in zip(actual, actual[1:], strict=False)
                  if (self.nodes[a].family, self.nodes[b].family) in _EARLY}
-        # The output GEMM may request PDL from decode or from the ATen copy that
-        # assembles a completed prefill range. Both trigger only at grid exit.
+        # A full output GEMM can request a programmatic edge directly from decode or the
+        # readout completing a range. Neither explicitly triggers its successor before grid exit.
         projection_sources = set()
         if projected_out:
             if names[-1:] == ("decode",):
                 projection_sources.add(actual[-1])
-            for edge in self.edges:
-                if (self.nodes[edge.source].family == "readout"
-                        and "direct_copy_kernel_cuda" in self.nodes[edge.destination].kernel):
-                    projection_sources.add(edge.destination)
+            projection_sources.update(i for i in actual if self.nodes[i].family == "readout")
         parents = {i: set() for i in order}
         for edge in self.edges:
             pair = edge.source, edge.destination

@@ -110,12 +110,12 @@ def probe():
     probe.close()
 
 
-def _inputs():
+def _inputs(heads=2):
     """A prefill launch's operands on the CPU: a layer's producer over random tokens, 64 value channels."""
     torch.manual_seed(0)
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
-    layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=64)
+    layer = fsla.FSLA(routing, hidden_size=32, num_heads=heads, d_v=64)
     x = torch.randn(1, 64, 32)
     routes, values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     operands = PrefillContext(routes, values, masks, density)
@@ -140,15 +140,31 @@ def between_launches(stream: list) -> list:
     return [entry for entry in stream[at[0]:at[-1]] if entry[0] != "launch"]
 
 
-def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe):
+def test_standalone_prefill_allocates_canonical_singleton_strides(monkeypatch, probe):
+    from fsla.ops.prefill import _launch
+
+    ctx, descriptor = _inputs(heads=1)
+    values = torch.empty(1, 1, 64, 64).transpose(1, 2)
+    assert values.is_contiguous() and values.stride(2) != 64
+    ops = PrefillContext(ctx.routes, values, ctx.masks, ctx.density)
+    _stamped(monkeypatch, probe)
+    y = _launch(ops, descriptor, torch.zeros(1, dtype=torch.uint8), None)
+    assert y.shape == values.shape and y.stride() == (4096, 64, 64, 1)
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe, bound):
     """Only the planner binds rows before the four launches."""
     from fsla.ops.prefill import _launch
 
     ops, descriptor = _inputs()
     workspace = torch.zeros(1, dtype=torch.uint8)
     stream = _stamped(monkeypatch, probe)
+    target = torch.empty(1, 65, 4, 64, dtype=torch.bfloat16)[:, 1:64, 1:3] if bound else None
     with Operations(stream):
-        _launch(ops, descriptor, workspace, None)
+        result = _launch(ops, descriptor, workspace, None, target)
+    if bound:
+        assert result is target
     launches = [entry for entry in stream if entry[0] == "launch"]
     copies = [entry for entry in stream if entry[0] == "copy"]
     order = ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]

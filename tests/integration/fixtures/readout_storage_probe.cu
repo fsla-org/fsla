@@ -24,10 +24,14 @@ bool banks() {
   return true;
 }
 
-bool verify(unsigned batch, unsigned tokens, unsigned heads, unsigned channels, unsigned sms) {
-  const auto walk = bw::Walk::open(batch, tokens, heads, channels, sms);
+bool verify(unsigned batch, unsigned tokens, unsigned heads, unsigned channels, unsigned sms,
+            unsigned padding = 0, std::uint64_t extra_heads = 0, unsigned extra_tokens = 0) {
+  const unsigned logical = tokens - padding;
   const unsigned groups = channels / bw::kPiece;
-  const unsigned pieces = batch * tokens * heads * groups;
+  const auto pitch = (heads + extra_heads) * groups;
+  const auto span = logical + extra_tokens;
+  const auto walk = bw::Walk::open(batch, tokens, heads, channels, sms, {span * pitch, pitch, logical});
+  const unsigned pieces = batch * logical * heads * groups;
   std::vector<bool> seen(pieces);
   const unsigned blocks = walk.blocks.size;
   const unsigned runs = batch * heads * walk.runs.size;
@@ -44,16 +48,23 @@ bool verify(unsigned batch, unsigned tokens, unsigned heads, unsigned channels, 
           return false;
         for (unsigned lane = 0; lane < 32; ++lane) {
           auto piece = walk.start(lane);
-          for (unsigned j = lane; j < run.rows * groups; j += 32) {
+          for (unsigned at = 0; at < run.rows * groups; at += 32) {
+            const unsigned j = at + lane;
             if (piece.group >= groups || piece.row * groups + piece.group != j) return false;
-            const unsigned row = run.input + piece.row;
-            const unsigned plane = row / tokens;
-            const unsigned want = (plane / heads * tokens + row % tokens) * heads + plane % heads;
-            const unsigned output = run.output + piece.row * heads;
-            const unsigned at = output * groups + piece.group;
-            if (output != want || at >= pieces || seen[at]) return false;
-            seen[at] = true;
-            ++visited;
+            const unsigned plane = run.input / tokens;
+            const unsigned t = run.input % tokens + j / groups;
+            const bool live = j < run.rows * groups && t < logical;
+            if ((piece.row < run.store_rows) != live) return false;
+            const auto offset = walk.offset(run, piece);
+            const unsigned b = plane / heads, h = plane % heads;
+            if (offset >= ((batch - 1) * span + logical - 1) * pitch + heads * groups) return false;
+            if (live) {
+              const auto want = ((b * span + t) * (heads + extra_heads) + h) * groups + j % groups;
+              const unsigned index = ((b * logical + t) * heads + h) * groups + j % groups;
+              if (offset != want || index >= pieces || seen[index]) return false;
+              seen[index] = true;
+              ++visited;
+            }
             piece = walk.advance(piece);
           }
         }
@@ -68,6 +79,12 @@ bool verify(unsigned batch, unsigned tokens, unsigned heads, unsigned channels, 
 int main() {
   if (!banks() || Storage::kDepth < 2) return 1;
   for (unsigned d = 8; d <= 128; d += 8) {
+    for (unsigned logical : {1u, 63u, 64u, 65u, 129u}) {
+      const unsigned physical = (logical + 63) / 64 * 64;
+      if (!verify(2, physical, 3, d, 1, physical - logical, 2, 7)
+          || !verify(2, physical, 3, d, 7, physical - logical, std::uint64_t{1} << 33, 5))
+        return 1;
+    }
     if (!verify(1, 64, 1, d, 148) || !verify(2, 192, 3, d, 7) || !verify(3, 448, 5, d, 1)
         || !verify(1, 4096, 1, d, 2)) {
       std::fprintf(stderr, "readout walk failed at width %u\n", d);

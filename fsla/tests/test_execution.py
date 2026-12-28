@@ -218,14 +218,12 @@ def _stand_in(calls: list):
     """A stand-in for the op on the host: it records each call's sequences, heads and tokens, returns the values as the
     readout, and for a state checks it through the seam and adds one to every byte of the plane it runs on."""
 
-    def prefill(routes, values, masks, density, *, state=None, decay=None):
+    def prefill(routes, values, masks, density, *, state, out):
         calls.append((routes.batch, routes.write_heads, routes.tokens))
-        y = values.bfloat16()
-        if state is None:
-            return y, None
-        plane = state._entry(routes, d_v=values.shape[-1])
-        plane += 1
-        return y, state
+        if state is not None:
+            plane = state._entry(routes, d_v=values.shape[-1])
+            plane += 1
+        return out.copy_(values[:, :out.shape[1]])
 
     return prefill
 
@@ -244,7 +242,7 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     monkeypatch, length, tokens, most, batch, window, read_terms
 ):
     calls: list = []
-    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(calls))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(calls))
     layer = _host_layer(read_terms=read_terms)
     x = torch.randn(batch, length, 32)
     with torch.no_grad():
@@ -272,7 +270,7 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     """The caller's state is constructed for the whole call (a zeroed plane where it carries nothing) and each block runs on a
     view of its rows: every row of the caller's plane is advanced once a token step, and no row twice."""
     calls: list = []
-    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(calls))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(calls))
     layer = _host_layer()
     x = torch.randn(batch, length, 32)
     state = layer.new_state(batch, x.device)
@@ -317,7 +315,7 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
     layer = fsla.FSLA(_routing(widths=(13, 35), bias=True), hidden_size=32, num_heads=3, d_v=35).eval()
     x = torch.randn(2, length, 32)
 
-    def check(routes, values, masks, density, *, state):
+    def check(routes, values, masks, density, *, state, out):
         physical = (length + 63) // 64 * 64
         assert routes.tokens == physical and values.shape == (2, physical, 3, 40)
         masks.check(routes)
@@ -328,9 +326,10 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
         assert not values[:, length:].any()
         for block in (*routes.read, *routes.write):
             assert not block.rows()[:, length:].any() and not block.scale[..., length:].any()
-        return values, state
+        assert out.shape == (2, length, 3, 40) and out.is_contiguous()
+        return out.copy_(values[:, :length])
 
-    monkeypatch.setattr("fsla.execution.prefill.prefill", check)
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", check)
     with torch.no_grad():
         out, _ = layer._prefill(x, None, output="projected")
     assert out.shape == (2, length, 3, 40)
@@ -439,7 +438,7 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     layer = _host_layer(heads=2, read_terms=2)
     x = torch.randn(3, 129, 32)
     expected = []
-    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(expected))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(expected))
     with torch.no_grad():
         reference = layer(x)[0]
     calls, contexts, projections = [], [], []
@@ -453,6 +452,7 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
         return produce_prefill(part, routing, weights, whole_tiles=whole_tiles)
 
     def output(part, dtype, destination=None):
+        assert part.is_contiguous()
         projections.append(tuple(part.shape))
         return project(part, dtype, destination)
 
@@ -481,10 +481,22 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
         assert (state._plane == 3).all()
     calls.clear()
     projections.clear()
+    destinations = []
+    record = _stand_in([])
+
+    def capture(*args, state, out):
+        destinations.append((out.data_ptr(), out.stride(), out.shape))
+        return record(*args, state=state, out=out)
+
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", capture)
     with torch.no_grad():
         y, _ = layer._prefill(x, None, output="projected")
     assert len(contexts) == 2 and contexts[-1].output == "projected" and not projections
     assert y.shape == (3, 129, 2, 64)
+    assert y.is_contiguous() and y.untyped_storage().nbytes() == y.nbytes
+    expected_views = [y[slice(*b.batch), start:min(start + shape.tokens, context.length), slice(*b.heads)]
+                      for b, start in visits]
+    assert destinations == [(v.data_ptr(), v.stride(), v.shape) for v in expected_views]
 
 
 @pytest.mark.parametrize("heads", [None, 1])
@@ -494,7 +506,7 @@ def test_estimating_both_orders_records_only_the_selected_single_range(monkeypat
     _host_planner(monkeypatch)
     layer = _host_layer(heads=2)
     calls = []
-    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in(calls))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(calls))
     monkeypatch.setattr("fsla.execution.prefill.dense_state", lambda *a, **k: pytest.fail("private state allocated"))
 
     def choose(context):
@@ -566,7 +578,7 @@ def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_
     base = _step(33, 1, heads=4, widths=full.widths, masks=full.masked, read_terms=1, channels=40)
     total = base["workspace"] + base["inputs"] - 4 * 64 * 16 // 8 + 4 + 4 * 64 * 41 * 4
     whole = fsla.HeadFirst()
-    assert fsla.working_memory_bytes(full, whole) == total + 4 * 64 * 40 * 2
+    assert fsla.working_memory_bytes(full, whole) == total + 4 * 33 * 40 * 2
     assert fsla.working_memory_bytes(dataclasses.replace(full, output="projected"), whole) == total
     assert fsla.working_memory_bytes(dataclasses.replace(full, stateful=True), whole) == fsla.working_memory_bytes(full, whole)
 
@@ -803,7 +815,7 @@ def test_batched_token_views_reach_the_native_producer_without_packing(monkeypat
     monkeypatch.setattr(produce, "_fused", lambda *_: True)
     monkeypatch.setattr(produce, "prefill_descriptor", lambda *a, **kw: SimpleNamespace(words=()))
     monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=record))
-    monkeypatch.setattr("fsla.execution.prefill.prefill", _stand_in([]))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in([]))
     with torch.no_grad():
         layer._prefill(x, None, output="projected")
     assert sorted(seen) == sorted((v.data_ptr(), v.shape, v.stride()) for v in expected)

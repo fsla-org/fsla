@@ -62,3 +62,72 @@ def test_token_major_output(batch, heads, tokens, width):
     y = torch.full((batch, tokens, heads, width), float("nan"), dtype=torch.bfloat16, device="cuda")
     readout_ops.readout(num.cuda(), den.cuda(), y, descriptor)
     assert torch.equal(y.cpu(), model(num, den))
+
+
+@pytest.mark.parametrize(("length", "width"), [
+    (1, 128), (63, 8), (64, 40), (65, 64), (102655, 24),
+])
+def test_destination_view(length, width):
+    """Use nonzero origins on every sliced axis. Compare guards as well as the logical output."""
+    batch, heads = 2, 3
+    physical = (length + 63) // 64 * 64
+    descriptor = _call(batch, heads, physical, width)
+    num = torch.randn(batch, heads, physical, width, device="cuda")
+    den = torch.rand(batch, heads, physical, device="cuda")
+    packed = torch.empty(batch, physical, heads, width, dtype=torch.bfloat16, device="cuda")
+    readout_ops.readout(num, den, packed, descriptor)
+    parent = torch.full((batch + 2, length + 3, heads + 2, width), -9., dtype=torch.bfloat16, device="cuda")
+    target = parent[1:-1, 2:-1, 1:-1]
+    expected = parent.clone()
+    expected[1:-1, 2:-1, 1:-1] = packed[:, :length]
+    readout_ops.readout(num, den, target, descriptor)
+    assert torch.equal(parent.view(torch.int16), expected.view(torch.int16))
+
+
+def test_destination_replay():
+    """Replaying writes the same view with fresh data, including a wholly masked final run."""
+    num = torch.ones(2, 3, 128, 128, device="cuda")
+    den = torch.ones(2, 3, 128, device="cuda")
+    parent = torch.zeros(2, 69, 5, 128, device="cuda", dtype=torch.bfloat16)
+    launch = readout_ops.bind_readout(num, den, parent[:, 2:67, 1:4], _call(2, 3, 128, 128))
+    launch()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        launch()
+    for value in (2, 3):
+        num.fill_(value)
+        parent.fill_(-1)
+        graph.replay()
+        expected = torch.full_like(parent, -1)
+        expected[:, 2:67, 1:4] = value
+        assert torch.equal(parent, expected)
+
+
+def test_destination_rejects_unsafe_views():
+    num = torch.zeros(1, 1, 64, 8, device="cuda")
+    den = torch.ones(1, 1, 64, device="cuda")
+    desc = _call(1, 1, 64, 8)
+    base = torch.empty(256, device="cuda", dtype=torch.bfloat16)
+    for bad in (base[:8].view(1, 1, 1, 8).expand(1, 2, 1, 8),
+                base.as_strided((1, 2, 1, 8), (18, 9, 8, 1)),
+                base.as_strided((1, 2, 1, 8), (32, 16, 8, 2))):
+        with pytest.raises(RuntimeError, match="pitches"):
+            readout_ops.readout(num, den, bad, desc)
+    with pytest.raises(RuntimeError, match="aligned"):
+        readout_ops.readout(num, den, base[1:17].view(1, 2, 1, 8), desc)
+    with pytest.raises(RuntimeError, match="logical tokens"):
+        readout_ops.readout(num, den, base[:0].view(1, 0, 1, 8), desc)
+    with pytest.raises(RuntimeError, match="logical tokens"):
+        readout_ops.readout(num.repeat(1, 1, 2, 1), den.repeat(1, 1, 2), num.bfloat16().transpose(1, 2).contiguous(),
+                            _call(1, 1, 128, 8))
+    with pytest.raises(RuntimeError, match="pitches"):
+        readout_ops.readout(num.repeat(2, 1, 1, 1), den.repeat(2, 1, 1),
+                            base.as_strided((2, 2, 1, 8), (8, 8, 8, 1)), _call(2, 1, 64, 8))
+    # The second row aliases the plane beyond the destination's 32-byte dense payload.
+    for source in ("num", "den"):
+        storage = torch.ones(16 + num.numel(), device="cuda")
+        y = storage.view(torch.bfloat16)[:64].view(1, 2, 4, 8)[:, :, :1]
+        n = storage[16:].view_as(num) if source == "num" else num
+        m = storage[16:80].view_as(den) if source == "den" else den
+        with pytest.raises(RuntimeError, match="overlaps"):
+            readout_ops.readout(n, m, y, desc)

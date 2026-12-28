@@ -73,7 +73,9 @@ vanish the numerator is zero and the divisor is eps. G = 1 uses the same arithme
 per write head. No intermediate normalized term vectors are formed.
 
 Readout loads `num[b, w, t, :]` and `den[b, w, t]` and writes the normalized row to the caller's
-bf16 `y[b, t, w, :]` in the same launch. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
+bf16 `y[b, t, w, :]` in the same launch for each logical token. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
+The joint planes still cover whole tiles. The destination can omit padding in the last tile and
+can be a regular view of a larger token-major tensor as specified in the [readout contract](readout/blackwell.md).
 The planes are whole only once the carry and the intra are both done, which the stream's order
 gives: the intra waits on no grid, so its grid's end does not mark the carry's. Its oracle is `tests.oracle.readout.model`, the
 definition above on the host (`csrc/fsla/src/readout/tests/oracle_pair.py`); the composed prefill is graded against the fp64

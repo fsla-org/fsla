@@ -60,16 +60,37 @@ class _Kernels:
         self.widths.append(d_v)
         return ("descriptor", d_v)
 
-    def launch(self, bundle, descriptor, workspace, plane):
+    def launch(self, bundle, descriptor, workspace, plane, out):
         from tests.oracle.readout import model
 
         self.handed.append((bundle, plane))
-        return model(*self.planes(bundle))
+        result = model(*self.planes(bundle))
+        return result if out is None else out.copy_(result[:, :out.shape[1]])
 
     def planes(self, bundle):
         heads, width = bundle.routes.write_heads, bundle.values.shape[-1]
         num = torch.arange(B * T * heads * width, dtype=torch.float32).reshape(B, heads, T, width) + 1.0
         return num, torch.ones(B, heads, T)
+
+
+def test_layer_destination_is_the_mutated_view(monkeypatch):
+    """A native write does not use a PyTorch in-place operation to bump the view's version."""
+    from fsla.ops.prefill import _prefill_into
+
+    _Kernels(monkeypatch, 40)
+    routes, values, masks, density = _bundle(40)
+    parent = torch.zeros(B, T + 1, H + 2, 40, dtype=torch.bfloat16)
+    target = parent[:, 1:T, 1:-1]
+
+    def launch(bundle, descriptor, workspace, plane, out):
+        assert out is target
+        return out
+
+    monkeypatch.setattr("fsla.ops.prefill._launch", launch)
+    version = parent._version
+    with torch.no_grad():
+        result = _prefill_into(routes, values, masks, density, state=None, out=target)
+    assert result is target and parent._version > version
 
 
 @pytest.mark.parametrize("d_v", WIDTHS)
@@ -161,9 +182,9 @@ def test_the_layer_feeds_the_padded_y_to_o_proj_with_no_copy_and_equals_the_orac
 
     handed, projected, outputs = [], [], []
 
-    def launch(bundle, descriptor, workspace, plane):
+    def launch(bundle, descriptor, workspace, plane, out):
         handed.append(bundle)
-        outputs.append(oracle(bundle.routes, bundle.values))
+        outputs.append(out.copy_(oracle(bundle.routes, bundle.values)[:, :out.shape[1]]))
         return outputs[-1]
 
     kernels = _Kernels(monkeypatch, d_v)

@@ -43,7 +43,7 @@ Only a unanimous ready vote lets all lanes load the next run early, and only if 
 | One 16-byte store a lane into the output | The pairs | Reuse of the source registers can stall on the store |
 
 The loop alternates two register banks. It loads the second bank before using the first, then reloads the first
-before using the second. A pair starts only if the second load has at least one live lane, so the first load
+before using the second. A pair starts only if the second load has at least one physical piece, so the first load
 always has 32. A single trip left to load after the pairs uses the same guard as the second load.
 
 The first trip of a run is loaded behind the last trip of the run before it where that run has landed, so a run's end does not
@@ -53,8 +53,13 @@ empty the chain.
 
 - A lane's piece is a row and a channel group. From one trip to the next both step by constants of the call, `32 / g` rows and
   `32 % g` groups for `g = d_v / 8`, with one carry, so the walk divides once a call.
-- The numerators and the masses are at offsets in the slot. The first token-major row is formed once a run. A lane adds its
-  row times the head count and forms its byte address with a wide product by the row width plus 16 a group.
+- The numerator and mass addresses and transaction sizes use the physical rows. In 16-byte pieces the
+  destination starts at `batch * batch_pitch + token * token_pitch + head * g` relative to the view.
+  Compute this once per run. A live lane adds `row * token_pitch + group`. Use wide offsets even when
+  a small block's input fits a 32-bit row index.
+- A run wholly beyond the logical end uses a safe base and has zero writable rows. It follows the same
+  waits, loads, votes and refill schedule. The logical row count guards the destination address and
+  the store. A masked lane uses row zero relative to a run base clamped to the last logical token.
 - A lane past the run's last piece loads inside its slot and stores nothing: the store is predicated in the instruction.
 
 At 24 channels, 256 tokens split into runs of 80, 80, 80 and 16 rows. The final run has 48 pieces.
@@ -85,12 +90,12 @@ The warp uses 72 shared read wavefronts and eight global stores. Each of the 32 
 lanes by broadcast. Those lanes compute their own inverses to avoid a lane exchange.
 
 For a warp with n full runs let p = min(n, 3). With each next run ready and one initial wait attempt,
-the paired schedule costs `98 + 554 n + 43 p + 41 (n − p)` instruction positions including NOPs.
-The 43 and 41 count each prime and refill respectively. An empty warp exits after 29 positions.
-At the centre a full warp has seven runs, 56 trips and 4,269 positions. Two such warps share a
+the paired schedule costs `94 + 572 n + 43 p + 39 (n − p)` instruction positions including NOPs.
+The 43 and 39 count each prime and refill respectively. An empty warp exits after 27 positions.
+At the centre a full warp has seven runs, 56 trips and 4,383 positions. Two such warps share a
 sub-partition's issue capacity under the mapping above. A peer can cover a wait only while it has
 independent work ready to issue.
 
-Two trips hold 18 input words per lane. The compiled kernel uses 52 registers per lane, or 13,312
+Two trips hold 18 input words per lane. The compiled kernel uses 54 registers per lane, or 13,824
 register words per CTA before allocation rounding. The 24 slots and barriers use 221,376 bytes
 of shared memory, limiting the B200 to one CTA per SM.

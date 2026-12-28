@@ -132,14 +132,15 @@ __global__ __launch_bounds__(kThreads, 1) void readout_kernel(
 template <int Stamp>
 cudaError_t launch(const float* num, const float* den, __nv_bfloat16* y, float eps, unsigned batch,
                    unsigned tokens, unsigned heads, unsigned channels, unsigned sms,
-                   cudaStream_t stream) {
+                   Destination destination, cudaStream_t stream) {
   using S = Storage<arch::BuildTag<arch::Build{arch::kArch}>>;
   constexpr auto kernel = readout_kernel<arch::kArch, Stamp>;
   constexpr int bytes = static_cast<int>(S::Tiles::kBytes);
   const auto status =
       cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
   if (status != cudaSuccess) return status;
-  const Arguments args{num, den, y, eps, Walk::open(batch, tokens, heads, channels, sms)};
+  const Arguments args{num, den, y, eps,
+                       Walk::open(batch, tokens, heads, channels, sms, destination)};
   cudaLaunchConfig_t config{};
   config.gridDim = dim3(args.walk.blocks.size);
   config.blockDim = dim3(kThreads);
@@ -153,4 +154,4 @@ cudaError_t launch(const float* num, const float* den, __nv_bfloat16* y, float e
 #define FSLA_READOUT_ARM_DEFINE(Index, Stamp)                                           \
   template cudaError_t fsla::readout::blackwell::launch<Stamp>(                         \
       const float*, const float*, __nv_bfloat16*, float, unsigned, unsigned, unsigned, \
-      unsigned, unsigned, cudaStream_t);
+      unsigned, unsigned, fsla::readout::blackwell::Destination, cudaStream_t);

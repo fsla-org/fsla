@@ -35,10 +35,8 @@ __device__ __forceinline__ uint2 normalize(uint4 sums, float inverse) {
 
 __device__ __forceinline__ void store(const Arguments& args, Run run, Piece piece, Trip trip,
                                       bool high) {
-  const auto& walk = args.walk;
-  const bool live = piece.row < run.rows;
-  const unsigned row = run.output + piece.row * walk.heads.size;
-  const auto offset = std::uint64_t{live ? row : run.output} * walk.groups.size + piece.group;
+  const bool live = piece.row < run.store_rows;
+  const auto offset = args.walk.offset(run, piece);
   const float inverse = joint_inverse(trip.mass, args.eps);
   const auto a = normalize(trip.first, inverse);
   const auto b = normalize(trip.second, inverse);

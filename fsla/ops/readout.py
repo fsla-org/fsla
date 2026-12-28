@@ -17,7 +17,7 @@ __all__ = ["arms", "bind_readout", "readout"]
 
 
 def readout(num: torch.Tensor, den: torch.Tensor, y: torch.Tensor, descriptor) -> None:
-    """Write bf16 [B, T, H_w, d_v] from fp32 [B, H_w, T, d_v] and [B, H_w, T]."""
+    """Write BF16 [B, L, H_w, d_v] from whole FP32 tiles. L may omit padding in the final tile."""
     call_passes(descriptor, bind_readout(num, den, y, descriptor))
 
 
