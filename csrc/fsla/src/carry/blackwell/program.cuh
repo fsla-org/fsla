@@ -12,14 +12,27 @@
 
 namespace fsla::carry::blackwell {
 
-//: A delivery contains up to one instruction per lane and up to one 16-token packet per lane.
-//: Control x = window, y = shape, z/w = the instruction's own source fields.
+//: The instruction and its prepared coordinates occupy separate uint4 planes.
+//: A reader snapshots one word per thread and returns the page before execution.
+struct Instruction {
+  uint4 work, operands;
+};
+
 struct InstructionBatch {
   static constexpr unsigned kActions = plan::CarryBlock::kQuarter, kPackets = kActions;
   static constexpr unsigned kPacket = plan::CarryBlock::kPacket, kPad = UINT16_MAX;
+  static constexpr unsigned kRuns = plan::CarryBlock::kRuns;
   uint4 header;
-  uint4 instruction[kActions];
+  uint4 work[kRuns], operands[kRuns];
+
+  __host__ __device__ static constexpr unsigned index(unsigned run, unsigned field) {
+    return 16 * (field / 4) + 4 * run + field % 4;
+  }
 };
+
+static_assert(sizeof(Instruction) == 2 * sizeof(uint4));
+static_assert(sizeof(InstructionBatch)
+              == sizeof(uint4) + InstructionBatch::kRuns * sizeof(Instruction));
 
 struct TokenPayload {
   uint4 lines[2 * InstructionBatch::kPackets];
@@ -41,32 +54,38 @@ struct BatchHeader {
   __host__ __device__ constexpr bool live(unsigned lane) const { return (packets >> lane) & 1; }
 };
 
-//: FIXED by 32 records plus one header and 32 packets of 16 halfwords.
-static_assert(sizeof(InstructionBatch) == 528 && sizeof(TokenPayload) == 1024);
+static_assert(sizeof(TokenPayload) == plan::CarryBlock::kPayloadBytes);
 
-//: One stripe belongs to one tile. The owning warp can batch packets from unrelated stripes.
+struct ReadRun {
+  unsigned ref, last, tile, repeats;
+
+  __host__ __device__ constexpr unsigned encode() const {
+    return ref | ((last - 1) << 9) | (tile << 16) | ((repeats - 1) << 22);
+  }
+
+  __host__ __device__ static constexpr ReadRun decode(unsigned fields) {
+    return {fields & 511, 1 + ((fields >> 9) & 127), (fields >> 16) & 63,
+            1 + ((fields >> 22) & 63)};
+  }
+};
+
+template <unsigned Rows>
 struct ReadStripe {
-  //: FIXED by the read accumulator height.
-  static constexpr unsigned kRows = 128;
-  static constexpr unsigned kPackets = kRows / InstructionBatch::kPacket;
-  unsigned first, rows, packets;
+  static constexpr unsigned kPackets = Rows / InstructionBatch::kPacket;
+  static constexpr unsigned kCapacity = InstructionBatch::kPackets / kPackets;
 
   __host__ __device__ static constexpr unsigned count(unsigned length) {
-    return (length + kRows - 1) / kRows;
+    return (length + Rows - 1) / Rows;
   }
 
-  __host__ __device__ static constexpr ReadStripe at(unsigned length, unsigned local) {
-    const unsigned left = length - kRows * local;
-    const unsigned rows = left < kRows ? left : kRows;
-    const unsigned packets = (rows + InstructionBatch::kPacket - 1) / InstructionBatch::kPacket;
-    return {local * kPackets, rows, length == 4 * plan::CarryLayout::kPage ? 0u : packets};
-  }
+  //: Intersect a list's ordinal stripe interval with one packet page.
+  __host__ __device__ static constexpr ReadRun clip(unsigned tile, unsigned length, unsigned begin,
+                                                    unsigned end, unsigned page) {
+    const unsigned start = begin > page ? begin : page;
+    const unsigned stop = end < page + kCapacity ? end : page + kCapacity;
 
-  __host__ __device__ constexpr uint4 encode(unsigned window, unsigned list, unsigned tile_bits,
-                                             unsigned slot) const {
-    const unsigned tile = list & ((1u << tile_bits) - 1);
-    const unsigned ref = packets ? slot * kPackets : InstructionBatch::kPackets + first;
-    return {window, (1u << 31) | ((rows - 1) << 16) | ref, tile, list >> tile_bits};
+    const unsigned tail = stop == end ? 1 + (length - 1) % Rows : Rows;
+    return {(start - page) * kPackets, tail, tile, stop > start ? stop - start : 0u};
   }
 };
 
@@ -75,9 +94,9 @@ struct ReadStripe {
 struct ReadAssignment {
   unsigned first, step, width, part, parts;
 
-  __host__ __device__ static constexpr ReadAssignment of(unsigned tiles, unsigned terms,
-                                                         unsigned stream) {
-    constexpr auto streams = plan::CarryBlock::kSchedulers;
+  __host__ __device__ static constexpr ReadAssignment of(
+      unsigned tiles, unsigned terms, unsigned stream,
+      unsigned streams = plan::CarryBlock::kSchedulers) {
     const unsigned lists = tiles * terms;
     if (lists < streams) {
       //: For three lists the last two producers split the last list.
@@ -86,7 +105,9 @@ struct ReadAssignment {
       const unsigned begin = lists == 3 ? list : list * parts;
       return {list, lists, 1, stream - begin, parts};
     }
-    const unsigned width = tiles >= 16 ? 4 : tiles >= 8 ? 2 : 1;
+    const unsigned width = tiles >= 4 && lists % (4 * streams) == 0   ? 4
+                           : tiles >= 2 && lists % (2 * streams) == 0 ? 2
+                                                                      : 1;
     return {stream * width, streams * width, width, 0, 1};
   }
 

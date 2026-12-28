@@ -23,42 +23,36 @@ inline constexpr int kMaxReadTerms = 16;
 //: Byte offsets are relative to the beginning of one CTA's shared allocation.
 struct CarryRoute {
   unsigned volume, fold, read, fragment;
-  unsigned active, split, band, groups;
+  unsigned active, split, band, banks;
   unsigned panel_bytes, fold_pitch, read_pitch, end;
 
-  FSLA_ROUTE_FN constexpr unsigned staffed() const { return active * groups; }
+  FSLA_ROUTE_FN constexpr unsigned span() const {
+    const unsigned width = fragment * banks / CarryBlock::kStreamWarps;
+    return width < 8 ? 8 : width;
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned owner(unsigned group) const {
-    return group < active ? group : group - active;
+  FSLA_ROUTE_FN constexpr unsigned fold_slots() const {
+    return active > CarryBlock::kTeams ? CarryBlock::kContexts : 1;
   }
 
   FSLA_ROUTE_FN constexpr unsigned pitch() const {
-    const unsigned fold_bytes = panel_bytes + fold_pitch;
-    return fold_bytes > read_pitch ? fold_bytes : read_pitch;
+    const unsigned fold_bytes = 2 * panel_bytes + fold_slots() * fold_pitch;
+    const unsigned read_bytes = CarryBlock::kContexts * read_pitch;
+    return fold_bytes > read_bytes ? fold_bytes : read_bytes;
   }
 
-  //: Fold panels and read landings never cross a team boundary. Only the
-  //: last team's read result aliases mass, so its backup cannot shift a base.
   FSLA_ROUTE_FN constexpr unsigned base(unsigned team) const {
-    const unsigned occupied = team < staffed() ? team : staffed();
-    return CarryBlock::kFixedBytes + team * read_pitch + occupied * (pitch() - read_pitch);
+    return CarryBlock::kFixedBytes + team * pitch();
   }
 
-  FSLA_ROUTE_FN constexpr bool saves_mass(unsigned team) const {
-    return team == CarryBlock::kSchedulers - 1 && team < active;
-  }
+  FSLA_ROUTE_FN constexpr unsigned bytes() const { return base(CarryBlock::kTeams); }
 
-  FSLA_ROUTE_FN constexpr unsigned bytes() const {
-    constexpr unsigned last = CarryBlock::kSchedulers - 1;
-    const unsigned read_end =
-        base(last) + read_pitch + (saves_mass(last) ? CarryBlock::kMassBytes : 0);
-    const unsigned fold_end = base(CarryBlock::kSchedulers);
-    return fold_end > read_end ? fold_end : read_end;
-  }
-
-  FSLA_ROUTE_FN constexpr unsigned landing(unsigned team, unsigned rank, bool reading) const {
+  FSLA_ROUTE_FN constexpr unsigned landing(unsigned stream, unsigned rank, bool reading) const {
     const unsigned stride = reading ? read_pitch : fold_pitch;
-    return base(team) + (reading ? 0 : panel_bytes) + rank * (stride / CarryBlock::kStreamWarps);
+    const unsigned team = stream % CarryBlock::kTeams;
+    const unsigned index = stream / CarryBlock::kTeams;
+    return base(team) + (reading ? 0 : 2 * panel_bytes) + index * stride
+           + rank * (stride / CarryBlock::kStreamWarps);
   }
 };
 
@@ -111,26 +105,14 @@ struct CarryProjection {
 };
 
 //: The lowest digit is contiguous. Split the leading bytes or divide the outside tuples.
-//: Each extra leading octet costs a load and twelve packed operations. A split of the
-//: slowest axis saves half its byte conversions and half the ordered factor products.
-template <int Depth>
-FSLA_ROUTE_FN constexpr unsigned fold_split(const CarryTraversal& side, unsigned n) {
-  unsigned span = n, last = 1;
-  const unsigned lead = side.extent[side.order[0]] < n ? side.extent[side.order[0]] : n;
-  for (int i = 0; i < Depth; ++i) {
-    const unsigned e = side.extent[side.order[i]];
-    const unsigned width = span < e ? span : e;
-    if (width > 1) last = width;
-    span = ((span - 1) >> carry_shift(e)) + 1;
-  }
-  const unsigned outside = n >> carry_shift(lead);
-  return outside > 1 && 13 * (lead / 16) > last + Depth * (outside / 2) ? lead / 2 : n / 2;
-}
+//: A contiguous half-range partitions slow axes before faster ones.
+FSLA_ROUTE_FN constexpr unsigned fold_split(unsigned span) { return span < 16 ? 8 : span / 2; }
 
 //: Choose the longest register-fitting K band with room for both phases
 //: of every private team arena. The read drain reuses one rank's landing.
-template <int Depth>
+template <int Depth, unsigned Share = CarryBlock::kQuarter>
 FSLA_ROUTE_FN constexpr CarryRoute carry_route(const CarryPlan& p) {
+  using Shape = CarryShapeLayout<Share>;
   unsigned v = 1, f = 1, r = 1;
   for (int i = 0; i < Depth; ++i) {
     v *= p.box[i];
@@ -138,29 +120,28 @@ FSLA_ROUTE_FN constexpr CarryRoute carry_route(const CarryPlan& p) {
     r *= p.read.extent[i];
   }
   const unsigned n = f < CarryBlock::kMaxFragment ? f : CarryBlock::kMaxFragment;
-  const unsigned groups = ((v - 1) >> (2 + carry_shift(n))) + 1;
-  const unsigned active = groups < CarryBlock::kSchedulers ? groups : CarryBlock::kSchedulers;
-  const unsigned fold_bytes = 64 * CarryProjection::of<Depth>(p.fold, n).pitch;
-  const unsigned split = fold_split<Depth>(p.fold, n);
-  //: FIXED by the stripe, a 16-token step, two 32-row panels and 60 live context
-  //: and temporary registers with eight positions of headroom.
-  for (unsigned band = r < 128 ? r : 128; band >= 16; band /= 2) {
+  constexpr unsigned banks = Shape::kBanks;
+  const unsigned intervals = ((v - 1) >> (carry_shift(banks) + carry_shift(n))) + 1;
+  const unsigned active = intervals < CarryBlock::kSchedulers ? intervals : CarryBlock::kSchedulers;
+  const unsigned part = n * banks / CarryBlock::kStreamWarps;
+  const unsigned span = part < 8 ? 8 : part;
+  //: Narrow selector MMA reads an entire padded pair. At N128 each
+  //: pair occupies exactly 64*N bytes, with no padding after the last pair.
+  const unsigned panel = (n == CarryBlock::kMaxFragment ? 32 * banks : 128) * n;
+  const unsigned fold_bytes = 64 * CarryProjection::of<Depth>(p.fold, span).pitch;
+  const unsigned split = fold_split(span);
+  //: FIXED by the seven-bit leading width mask in the packed digit layout.
+  constexpr unsigned kMaxBand = 128;
+  const unsigned max_band = r < kMaxBand ? r : kMaxBand;
+  for (unsigned band = max_band; band >= 16; band /= 2) {
     const auto width = CarryProjection::of<Depth>(p.read, band);
-    if (width.words + 60 + 8 > CarryBlock::kRegisters) continue;
+    if (width.words > CarryBlock::kProjectionWords) continue;
     constexpr auto rows = CarryBlock::kReadRows;
     const unsigned raw = rows * width.pitch;
     const unsigned rp = raw < 4096 ? 4096 : raw;
-    CarryRoute result{v, f, r, n, active, split, band, 1, 128 * n, fold_bytes, rp, 0};
+    CarryRoute result{v, f, r, n, active, split, band, banks, panel, fold_bytes, rp, 0};
     result.end = result.bytes();
-    if (result.end <= CarryBlock::kRequiredBytes) {
-      if (2 * active <= CarryBlock::kSchedulers) {
-        auto paired = result;
-        paired.groups = 2;
-        paired.end = paired.bytes();
-        if (paired.end <= CarryBlock::kRequiredBytes) return paired;
-      }
-      return result;
-    }
+    if (result.end <= CarryBlock::kRequiredBytes) return result;
   }
   return {};
 }

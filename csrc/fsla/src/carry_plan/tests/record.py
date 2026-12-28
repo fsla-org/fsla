@@ -29,7 +29,9 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     fold, f_order = _traversal(record, 8, depth)
     read, r_order = _traversal(record, 24, depth)
     assert 0 < dv <= 128 and dv % 8 == 0
-    assert math.prod(box) == min(math.prod(widths), 1024)
+    parts = 2 if dv >= 64 else 1
+    volume = 1024 // parts
+    assert math.prod(box) == min(math.prod(widths), volume)
     read_box = struct.unpack_from("<4H", record, 40)[:depth]
     group, = struct.unpack_from("<I", record, 48)
     assert group in (1, 2, 4)
@@ -38,16 +40,18 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     for w, b, other, f, r in zip(widths, box, read_box, fold, read, strict=True):
         assert min(b, other, f, r) > 0 and w % b == w % other == 0 and b % f == other % r == 0
     if group > 1:
-        assert math.prod(fold) * math.prod(read) == group * 1024
+        assert math.prod(fold) * math.prod(read) == group * volume
         assert all(min(f, r) == 1 for f, r in zip(fold, read, strict=True))
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    v, f, r, n, active, split, band, groups, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
+    v, f, r, n, active, split, band, banks, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
     assert (v, f, r) == tuple(map(math.prod, (box, fold, read)))
-    assert n == min(f, 128) and panel == 128 * n
-    assert active == min(4, -(-v // (4 * n)))
-    assert split in (min(fold[f_order[0]], n) // 2, n // 2)
-    assert band in (16, 32, 64, 128) and band <= r and groups in (1, 2)
+    assert banks == 4 // parts
+    assert n == min(f, 128) and panel == (32 * banks if n == 128 else 128) * n
+    assert active == min(4, -(-v // (banks * n)))
+    span = max(8, n * banks // 4)
+    assert split == max(8, span // 2)
+    assert band in (16, 32, 64, 128) and band <= r
     assert end <= 224 * 1024
 
     def row_bytes(shape, order, count):
@@ -58,14 +62,10 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
         return size
 
     assert rp == max(4096, 128 * row_bytes(read, r_order, band))
-    assert fp == 64 * row_bytes(fold, f_order, n)
+    assert fp == 64 * row_bytes(fold, f_order, span)
 
-    def allocation(count):
-        return 112 * 1024 + sum(max(panel + fp if team < active * count else 0,
-                                    rp + 4096 * (team == 3 and team < active)) for team in range(4))
-
-    assert groups == (2 if 2 * active <= 4 and allocation(2) <= 224 * 1024 else 1)
-    assert end == allocation(groups)
+    pitch = max(2 * panel + (1 + int(active > 2)) * fp, 2 * rp)
+    assert end == 112 * 1024 + 2 * pitch
     bases = _BASES.unpack_from(record, _BASES_AT)
     output = packed[_RECORD:].view(torch.int32)
     offset = 0

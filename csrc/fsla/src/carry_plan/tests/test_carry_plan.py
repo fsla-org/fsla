@@ -94,7 +94,7 @@ def test_dense_ties_fill_the_innermost_axis_first(widths, dv):
     order = tuple(reversed(range(len(widths))))
     box, fold, read, f_order, r_order = _check(widths, dv, 65, [[255] * len(widths)] * 2, order=order)
     assert fold == read == box and f_order == r_order == tuple(reversed(order))
-    volume = min(math.prod(widths), 1024)
+    volume = min(math.prod(widths), 512 if dv >= 64 else 1024)
     for w, b in zip(widths, box, strict=True):
         assert b == min(w, volume)
         volume //= b

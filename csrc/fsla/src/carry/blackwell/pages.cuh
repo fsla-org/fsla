@@ -19,44 +19,37 @@ struct PageRing {
   static constexpr unsigned kStreams = plan::CarryBlock::kSchedulers;
   SharedResource<Delivery, kStreams, plan::CarryBlock::kDeliveryDepth> stream;
 
-  //: Readers from different queues can share a fold snapshot. A single
-  //: physical free credit covers both phases, each with its own ready epoch.
   static_assert(plan::CarryBlock::kDeliveryDepth == 1);
-  Ready fold_ready[kStreams];
-
-  __device__ Ready& ready(unsigned owner, bool reading) {
-    return reading ? stream.slots[owner][0].credit.ready : fold_ready[owner];
-  }
 
   __device__ void initialize(unsigned thread) {
-    stream.initialize(thread, 1, 2 * plan::CarryBlock::kStreamWarps);
-    if (thread < kStreams) ops::mbar_init(ops::smem_addr(&fold_ready[thread]), 1);
+    stream.initialize(thread, 1, plan::CarryBlock::kStreamWarps);
   }
 };
 
 struct PageWriter {
   PageRing& ring;
   unsigned warp, lane;
-  bool reading = false;
   Visit<plan::CarryBlock::kDeliveryDepth> page_visit;
 
-  __device__ void publish(uint4 record, unsigned count, unsigned packets) {
+  __device__ void publish(Instruction record, unsigned count, unsigned packets, unsigned slot) {
     auto& page = ring.stream.at(warp, page_visit).storage.control;
-    ops::store_shared_u128_if(ops::smem_addr(&page.instruction[lane]), record, lane < count);
+    const unsigned index = slot % InstructionBatch::kRuns;
+    ops::store_shared_u128_if(ops::smem_addr(&page.work[index]), record.work, slot < count);
     ops::store_shared_u128_if(ops::smem_addr(&page.header), make_uint4(count, packets, 0, 0),
                               lane == InstructionBatch::kActions - 1);
-    ring.ready(warp, reading).publish(lane);
+    ops::store_shared_u128_if(ops::smem_addr(&page.operands[index]), record.operands, slot < count);
+    ring.stream.at(warp, page_visit).credit.ready.publish(lane);
     page_visit.advance();
   }
 
   __device__ void close() {
     ring.stream.at(warp, page_visit).reserve(page_visit.parity());
-    publish({}, 0, 0);
+    publish({}, 0, 0, 0);
   }
 
   //: The next packet is private until the previous reader returns this slot.
-  __device__ void deliver(const IdStage& stage, uint4 record, unsigned count, unsigned offset,
-                          bool live) {
+  __device__ void deliver(const IdStage& stage, Instruction record, unsigned count, unsigned offset,
+                          bool live, unsigned slot) {
     const auto src = ops::smem_addr(stage.ids) + 2 * (live ? offset : 0);
     const auto lo = ops::snapshot_shared_if(src, live);
     const auto hi = ops::snapshot_shared_if(src + 16, live);
@@ -66,7 +59,7 @@ struct PageWriter {
                               live);
     ops::store_shared_u128_if(ops::smem_addr(&payload.lines[TokenPayload::line(lane, 1)]), hi,
                               live);
-    publish(record, count, mask);
+    publish(record, count, mask, slot);
   }
 };
 }  // namespace fsla::carry::blackwell

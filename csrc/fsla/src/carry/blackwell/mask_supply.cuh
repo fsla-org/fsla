@@ -59,7 +59,24 @@ struct ScheduleInputs {
 //: Grid x selects the writer and box. All channel slices use the same origins.
 struct MaskBox {
   unsigned writer, origin, tile_shift, extent_shift, tile_bits, column_mask, pitch_shift,
-      digit_shift;
+      digit_shift, product_order;
+
+  //: Nibble i names the physical level of operand i. Order bytes once
+  //: during CTA setup, leaving mask addressing in physical level order.
+  __host__ __device__ unsigned axis(unsigned i) const { return (product_order >> (4 * i)) & 15; }
+
+  __host__ __device__ unsigned ordered(unsigned word) const {
+#ifdef __CUDA_ARCH__
+    return ops::prmt(word, 0, product_order);
+#else
+    unsigned result = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+      const auto j = axis(i);
+      if (j < 4) result |= ((word >> (8 * j)) & 255) << (8 * i);
+    }
+    return result;
+#endif
+  }
 
   template <int Levels, bool Read, class Log>
   __host__ __device__ static MaskBox at(const ScheduleInputs& args, unsigned block, Log log) {
@@ -67,6 +84,7 @@ struct MaskBox {
     const auto& side = Read ? plan.read : plan.fold;
     const auto* box = Read ? plan.read_box : plan.box;
     unsigned outer = 0, shift = 0, extent = 0, columns = 0, pitch = 0;
+    unsigned order = 0x4444u << (4 * Levels);
     static_for<Levels>([&](auto i) {
       const unsigned e = log(side.extent[i]);
       extent |= e << (8 * i);
@@ -91,17 +109,31 @@ struct MaskBox {
     unsigned bits = 0, digit_bits = 0, digit_shift = 0;
     static_for<Levels>([&](auto i) {
       const unsigned axis = side.order[i];
+      order |= axis << (4 * (Levels - 1 - i));
       shift |= bits << (8 * axis);
       digit_shift |= digit_bits << (8 * axis);
       digit_bits += log(side.extent[axis]);
       bits += log(box[axis]) - log(side.extent[axis]);
     });
-    return {number, outer, shift, extent, bits, columns, pitch, digit_shift};
+    return {number, outer, shift, extent, bits, columns, pitch, digit_shift, order};
   }
 
   __host__ __device__ unsigned varying_bits(unsigned level, unsigned width) const {
     const unsigned at = level * 8;
     return (width - 1) & (((column_mask >> at) & 255) << ((tile_shift >> at) & 255));
+  }
+
+  //: Reuse the common intersection only when every shared axis still
+  //: selects the same column. A varying axis is always loaded as a bundle.
+  template <int Levels>
+  __host__ __device__ unsigned common_bits(unsigned width) const {
+    unsigned key = 0;
+    static_for<Levels>([&](auto i) {
+      const unsigned at = 8 * i;
+      const unsigned bits = ((column_mask >> at) & 255) << ((tile_shift >> at) & 255);
+      if (!(bits & (width - 1))) key |= bits;
+    });
+    return key;
   }
 
   __host__ __device__ unsigned column(unsigned level, unsigned tile) const {
@@ -114,10 +146,9 @@ struct MaskBox {
 
 //: A bundle varies in at most two tile bits. They select four adjacent words on
 //: one axis or one pair on each of two axes. All other levels broadcast one word.
-template <int Levels>
 struct PendingMasks {
   uint4 columns[4];
-  unsigned shared[Levels][4];
+  unsigned common[4];
   bool paired, present;
 
   __device__ MaskBatch intersect(const ScheduleInputs& args, unsigned at, unsigned width) const {
@@ -125,8 +156,7 @@ struct PendingMasks {
     static_for<4>([&](auto j) {
       uint4 x = columns[j];
       if (paired) x = {x.x & x.z, x.y & x.z, x.x & x.w, x.y & x.w};
-      unsigned common = args.valid_bits(at + j);
-      static_for<Levels>([&](auto level) { common &= shared[level][j]; });
+      const unsigned common = this->common[j] & args.valid_bits(at + j);
       out.row[j] = {x.x & common, width > 1 ? x.y & common : 0, width > 2 ? x.z & common : 0,
                     width > 3 ? x.w & common : 0};
     });
@@ -140,8 +170,10 @@ struct MaskSupply {
   unsigned at;
 
   template <int Levels>
-  __device__ PendingMasks<Levels> start(unsigned term, unsigned first, unsigned width) const {
-    PendingMasks<Levels> next;
+  __device__ PendingMasks start(unsigned term, unsigned first, unsigned width,
+                                const PendingMasks& prior, bool reuse) const {
+    PendingMasks next;
+    unsigned shared[Levels][4];
     static_for<4>([&](auto j) { next.columns[j] = {~0u, ~0u, ~0u, ~0u}; });
     unsigned wide = Levels, lo = Levels, hi = Levels;
     next.present = false;
@@ -153,11 +185,11 @@ struct MaskSupply {
       wide = present && mask == 3 ? unsigned(l) : wide;
       lo = present && mask == 1 ? unsigned(l) : lo;
       hi = present && mask == 2 ? unsigned(l) : hi;
-      static_for<4>([&](auto j) { next.shared[l][j] = ~0u; });
-      if (ops::lane_all(present && !mask)) {
+      static_for<4>([&](auto j) { shared[l][j] = ~0u; });
+      if (ops::lane_all(present && !mask && !reuse)) {
         const auto p = address(term, l, first);
         static_for<4>([&](auto j) {
-          next.shared[l][j] = ops::load_global_u32_if(p.word(j), at + j < args.words(), 0);
+          shared[l][j] = ops::load_global_u32_if(p.word(j), at + j < args.words(), 0);
         });
       }
     });
@@ -189,6 +221,11 @@ struct MaskSupply {
     };
     pairs(lo, false);
     pairs(hi, true);
+    static_for<4>([&](auto j) {
+      unsigned common = ~0u;
+      static_for<Levels>([&](auto level) { common &= ops::taken_here(shared[level][j]); });
+      next.common[j] = reuse ? prior.common[j] : common;
+    });
     return next;
   }
 

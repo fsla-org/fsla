@@ -170,7 +170,7 @@ template <int Depth, int Share, int Window, class Bt, class Policy = Reuse>
 __device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
   using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
   Probability& table = *Tiles::template get<ProbabilityTile>();
-  static_assert(Share == plan::CarryBlock::kQuarter);
+  using Storage = plan::CarryShapeLayout<Share>;
   constexpr int kLevels = plan::kCarryMaxLevels;
 
   const int level = lane % kLevels;
@@ -210,7 +210,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   const int grow = args.order[axis % Depth];
   const int limit = ops::last_set(args.widths[grow]);
   const int total = ops::lane_sum(writer ? ops::last_set(args.widths[level]) : 0);
-  const int target = min(total, plan::CarryBlock::kVolumeBits);
+  const int target = min(total, int(Storage::kVolumeBits));
   int bits = fold.level(0) == read.level(0) ? kSeedBits : 2 * kSeedBits;
   ops::warp_sync();
   auto best = choices.evaluate(box, min(bits, target));
@@ -234,7 +234,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   if (ops::lane_all(args.cluster > 1)) {
     const unsigned log_group = 1 + lane / kPrefixes;
     const unsigned fb = kSeedBits + lane % kPrefixes;
-    const unsigned rb = plan::CarryBlock::kVolumeBits + log_group - fb;
+    const unsigned rb = Storage::kVolumeBits + log_group - min(fb, 7u);
     Shape topology = 0;
     int old_f = 0, old_r = 0;
     static_for<Depth>([&](auto i) {
@@ -257,7 +257,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     };
     const float local =
         score(best.fold.visits, old_f, policy.writer) + score(best.read.visits, old_r, policy.read);
-    const float remote = (plan::CarryBlock::kImageBytes / float(plan::CarryBlock::kVolume * Window))
+    const float remote = (Storage::kImageBytes / float(Storage::kVolume * Window))
                          * (1.0f - __uint_as_float((127 - log_group) << 23));
     const float cost = score(fv, fb, policy.writer) + score(rv, rb, policy.read) + remote;
     const int gain = legal && cost < local ? __float_as_int(local - cost) : 0;
@@ -267,7 +267,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     const Shape y = ops::lane_broadcast(rt, chosen);
     const int cut = 1 + chosen / kPrefixes;
     const auto own_f =
-        x | read.prefix<Depth>(y, plan::CarryBlock::kVolumeBits - (kSeedBits + chosen % kPrefixes));
+        x | read.prefix<Depth>(y, int(Storage::kVolumeBits) - (kSeedBits + chosen % kPrefixes));
     const auto own_r = y | fold.prefix<Depth>(x, kSeedBits + chosen % kPrefixes - cut);
     if (most) {
       box = own_f;
@@ -298,7 +298,7 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   ops::warp_sync();
   if (lane == 0) {
     static_assert(Bt::kTraits.caps.smem_per_cta_optin >= plan::CarryBlock::kRequiredBytes);
-    const auto route = plan::carry_route<Depth>(out);
+    const auto route = plan::carry_route<Depth, Share>(out);
     out.route = route;
   }
   static_for<kLaneTerms>([&](auto i) {

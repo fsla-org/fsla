@@ -4,7 +4,7 @@
   "facts": {
     "d_v": {
       "value": 64,
-      "declared_by": "the value width 64, read and written at the true width. Carry uses two 32-channel slices (docs/specs/kernels/carry_plan/blackwell.md#launch-envelope)"
+      "declared_by": "the value width 64, read and written at the true width. Carry uses a single 64-channel slice (docs/specs/kernels/carry_plan/blackwell.md#launch-envelope)"
     },
     "decay": {
       "value": 0,

@@ -48,7 +48,7 @@ struct DigitMaps {
   }
 
   __host__ __device__ static constexpr unsigned height(bool read) {
-    return read ? ReadStripe::kRows / plan::CarryBlock::kStreamWarps : InstructionBatch::kPacket;
+    return read ? plan::CarryBlock::kQuarter : InstructionBatch::kPacket;
   }
 
   void encode(unsigned level, void* base, unsigned width, std::uint64_t rows, bool read);
@@ -68,11 +68,12 @@ struct FoldInputs {
   DigitMaps maps;
   const std::uint16_t* values;
   const float* products;
-  unsigned heads, channels, reciprocal;
+  unsigned heads, channels, reciprocal, value_stride;
 
   void set_shape(unsigned writers, unsigned width) {
     heads = writers;
     channels = width;
+    value_stride = 2 * width;
     reciprocal = UINT32_MAX / writers;
   }
 };
@@ -80,21 +81,23 @@ struct FoldInputs {
 struct FoldTiles {
   //: FIXED by four state banks, eight metadata columns and the tensor allocation.
   static constexpr unsigned kColumns = 512, kState = 256, kInput = 264;
-  static constexpr unsigned kStage = 8 * plan::CarryBlock::kSchedulers;
-  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kReadBatch * kStage;
-  static constexpr unsigned kOutput = plan::CarryBlock::kQuarter + plan::CarryLayout::kDen;
-  static_assert(kPartial + plan::CarryBlock::kSchedulers * kOutput == kColumns - kStage + 8);
+  static constexpr unsigned kPort = 2 * 8 * plan::CarryBlock::kReadBatch;
+  static constexpr unsigned kPartial = kInput + plan::CarryBlock::kTeams * kPort;
 
-  __host__ __device__ static constexpr unsigned mass_column(unsigned team) {
-    return kColumns - 8 * (team + 1);
+  __host__ __device__ static constexpr unsigned mass_column(unsigned stream) {
+    return kColumns - 8 * (stream + 1);
   }
 
-  __host__ __device__ static constexpr unsigned input_column(unsigned team, unsigned slot) {
-    return kInput + 8 * team + kStage * slot;
+  __host__ __device__ static constexpr unsigned fold_input(unsigned team, unsigned slot) {
+    return kInput + kPort * team + 8 * slot;
   }
 
-  __host__ __device__ static constexpr unsigned partial_column(unsigned team) {
-    return kPartial + kOutput * team;
+  __host__ __device__ static constexpr unsigned read_input(unsigned team, unsigned slot) {
+    return kInput + kPort * team + 16 * slot;
+  }
+
+  __host__ __device__ static constexpr unsigned partial_column(unsigned team, unsigned share) {
+    return kPartial + (share + plan::CarryLayout::kDen) * team;
   }
 
   static constexpr unsigned kSelectors =
@@ -104,8 +107,10 @@ struct FoldTiles {
     return (width < split ? width : split) / 8;
   }
 
-  __host__ __device__ static constexpr unsigned offset(unsigned j, unsigned k, unsigned length) {
-    return 8 * ((j + k) & (length - 1));
+  //: Rotate whole 16-byte vectors, preserving the order of both octets.
+  __host__ __device__ static constexpr unsigned rotation(unsigned k, unsigned octets) {
+    const unsigned pair = k ^ (k >> 1);
+    return 16 * (pair & ((octets - 1) >> 1));
   }
 
   __host__ __device__ static constexpr unsigned line(unsigned leaf, unsigned k, unsigned rank) {
@@ -149,36 +154,121 @@ struct FoldPacket {
   __host__ __device__ static constexpr unsigned owner(unsigned k) { return 4 * (k & 7) + (k >> 3); }
 };
 
+//: A two-rank bank can divide explicit tokens instead of its leaf interval.
+//: The two channel fragments still consume both IDs from every adjacent pair.
+struct FoldPartition {
+  unsigned paired, side;
+
+  __host__ __device__ static constexpr FoldPartition of(unsigned banks, unsigned part,
+                                                        bool identity) {
+    const unsigned pair = banks == 2 && !identity;
+    return {pair, pair ? part : 0};
+  }
+
+  __host__ __device__ constexpr unsigned rows(unsigned count) const {
+    return (count + paired - side) >> paired;
+  }
+
+  //: Spread coefficient rows across banks without changing value or
+  //: scale ownership. A group of eight lanes still covers every low K.
+  __host__ __device__ static constexpr unsigned expand_lane(unsigned lane, unsigned width,
+                                                            unsigned split) {
+    const auto size = width < split ? width : split;
+    const auto mix = size == 16 || size == 32 ? (lane & 4u) << 1 : 0;
+    return lane ^ ((lane & 6u) << 2) ^ mix;
+  }
+
+  __host__ __device__ constexpr unsigned k(unsigned lane) const {
+    return paired ? 8 * side + (lane & 7) : lane & 15;
+  }
+
+  __host__ __device__ constexpr unsigned row(unsigned lane) const {
+    return paired ? lane & 7 : FoldPacket::position(k(lane));
+  }
+
+  __host__ __device__ constexpr unsigned leaf(unsigned lane, unsigned span, unsigned split) const {
+    return (paired && (lane & 8) ? span : 0) + (span >= 16 && lane >= 16 ? split : 0);
+  }
+
+  __host__ __device__ constexpr bool supplies(unsigned lane) const {
+    return (lane & 3) < 2 && (!paired || (lane & 1) == side);
+  }
+};
+
 struct DigitSource {
   DigitPanel panel;
-  unsigned mask, shift, map;
+  unsigned mask, shift, gather;
   ops::SmemAddr raw;
+};
+
+//: Each axis packs a seven-bit mask, four shift bits, five map bits, a
+//: 128-byte landing index and the full transfer width in the high byte.
+struct DigitLayout {
+  unsigned axes[plan::CarryLayout::kMaxLevels];
+  unsigned bytes;
 };
 
 template <int Levels, unsigned Rows>
 struct DigitProjection {
   DigitSource source[Levels];
-  unsigned leading, bytes, extents;
+  unsigned bytes, extents;
 
   template <class Box>
-  __host__ __device__ void bind(const Box& box, unsigned n, unsigned offset_in_tile, unsigned list,
-                                ops::SmemAddr start) {
+  __host__ __device__ static unsigned origin(const Box& box, unsigned offset, unsigned list) {
+    unsigned digits = 0;
+    static_for<Levels>([&](auto i) {
+      const unsigned e = (box.extent_shift >> (8 * i)) & 255;
+      const unsigned shift = (box.digit_shift >> (8 * i)) & 255;
+      const unsigned x = (box.column(i, list) << e) + ((offset >> shift) & ((1u << e) - 1));
+      digits |= x << (8 * i);
+    });
+    return box.ordered(digits);
+  }
+
+  template <class Box>
+  __host__ __device__ void bind(const Box& box, unsigned n, unsigned digits, ops::SmemAddr start) {
     unsigned offset = 0;
     bytes = 0;
-    extents = box.extent_shift;
+    extents = box.ordered(box.extent_shift);
+    const auto shifts = box.ordered(box.digit_shift);
     static_for<Levels>([&](auto i) {
       constexpr unsigned at = 8 * i;
-      const unsigned shift = (box.digit_shift >> at) & 255;
-      const unsigned extent = (box.extent_shift >> at) & 255;
+      const unsigned shift = (shifts >> at) & 255;
+      const unsigned extent = (extents >> at) & 255;
       const unsigned mask = (1u << extent) - 1;
       const unsigned width = min(mask + 1, max(1u, n >> shift));
-      const unsigned x = (box.column(i, list) << extent) + ((offset_in_tile >> shift) & mask);
+      const unsigned x = (digits >> at) & 255;
       const auto panel = DigitPanel::at(x, width);
-      const unsigned map = panel.column();
+      const unsigned map = DigitMaps::slot(box.axis(i), panel.column(), false);
       source[i] = {panel, width - 1, shift, map, start + offset};
-      if (!shift) leading = i;
       offset += Rows * max(32u, width);
       bytes += panel.bytes;
+    });
+  }
+
+  template <class Box>
+  __host__ __device__ static void prepare(DigitLayout& layout, const Box& box, unsigned span) {
+    DigitProjection projection{};
+    projection.bind(box, span, 0, 0);
+    static_for<Levels>([&](auto i) {
+      const auto& src = projection.source[i];
+      layout.axes[i] = src.mask | (src.shift << 7) | (src.gather << 11) | (src.raw << 9)
+                       | (src.panel.bytes << 24);
+    });
+    layout.bytes = projection.bytes;
+  }
+
+  __host__ __device__ void use(const DigitLayout& layout, ops::SmemAddr base, unsigned x) {
+    bytes = layout.bytes;
+    static_for<Levels>([&](auto i) {
+      const auto a = layout.axes[i];
+      const unsigned digit = (x >> (8 * i)) & 255;
+      const auto gather = (a >> 11) & 31;
+      source[i] = {{digit & ~15u, a >> 24, digit & 15},
+                   a & 127,
+                   (a >> 7) & 15,
+                   gather,
+                   base + ((a >> 9) & 0x7f80)};
     });
   }
 
@@ -187,48 +277,14 @@ struct DigitProjection {
     const unsigned exponent = (extents >> (8 * level)) & 255;
     return (offset >> source[level].shift) & ((1u << exponent) - 1);
   }
-
-  //: @region digit_transfer
-  __device__ void start(const DigitMaps& maps, unsigned count, bool identity, unsigned first,
-                        ops::SmemAddr coordinates, ops::SmemAddr bar, unsigned offset) const {
-    const unsigned rows = (count + 3) & ~3u;
-    ops::mbar_expect_bytes(bar, {rows * bytes});
-    const auto* table = ops::pin_address(maps.slots);
-    if (identity) {
-      static_for<Levels>([&](auto i) {
-        const auto& src = source[i];
-        const auto index = ops::taken_here(DigitMaps::slot(i, src.map, true));
-        ops::stage_box_2d(src.raw, table + index, src.panel.x + (advance(i, offset) & ~15u), first,
-                          bar);
-      });
-    } else {
-      const CUtensorMap* handle[Levels];
-      unsigned dst[Levels];
-      static_for<Levels>([&](auto i) {
-        const unsigned index = ops::taken_here(DigitMaps::slot(i, source[i].map, false));
-        handle[i] = table + index;
-        dst[i] = ops::taken_here(source[i].raw);
-      });
-#pragma unroll 1
-      for (unsigned group_index = 0; group_index < rows / 4; ++group_index) {
-        const auto row = ops::taken_here(group_index * 4);
-        const auto ids = ops::load_shared_v4(coordinates + 4 * row);
-        static_for<Levels>([&](auto i) {
-          const auto target = dst[i] + row * max(32u, source[i].panel.bytes);
-          ops::stage_four_rows(target, handle[i], source[i].panel.x + (advance(i, offset) & ~15u),
-                               ids, bar);
-        });
-      }
-    }
-  }
 };
 
-//: A fold run retains one map and one X coordinate per level. The row
-//: count and Y coordinates are the only per-packet inputs.
+//: One physical tensor map and raw address per product level. Only the
+//: last level can need a wider gather stride. Each new band supplies X.
 template <int Levels>
-struct FoldTransfer {
+struct DigitTransfer {
   const CUtensorMap* handle[Levels];
-  unsigned raw[Levels], stride[Levels], x[Levels], group_bytes;
+  unsigned raw[Levels], leading_stride, group_bytes;
 
   __host__ __device__ static constexpr unsigned group_stride(unsigned bytes) {
     return 4 * (bytes < 32 ? 32 : bytes);
@@ -238,23 +294,24 @@ struct FoldTransfer {
     return (count + 3) >> 2;
   }
 
-  __device__ void bind(const DigitProjection<Levels, 16>& projection, const DigitMaps& maps,
+  template <unsigned Rows>
+  __device__ void bind(const DigitProjection<Levels, Rows>& projection, const DigitMaps& maps,
                        bool identity) {
     const auto* table = ops::pin_address(maps.slots);
     group_bytes = ops::taken_here(4 * projection.bytes);
     static_for<Levels>([&](auto i) {
       const auto& src = projection.source[i];
-      const auto index = ops::taken_here(DigitMaps::slot(i, src.map, identity));
+      const auto index = ops::taken_here(src.gather + unsigned(identity) * DigitMaps::kWidths);
       handle[i] = ops::pin_address(table + index);
-      x[i] = ops::taken_here(src.panel.x);
       raw[i] = ops::taken_here(src.raw);
-      stride[i] = ops::taken_here(group_stride(src.panel.bytes));
+      if constexpr (i == Levels - 1)
+        leading_stride = ops::taken_here(group_stride(src.panel.bytes));
     });
   }
 
   //: @region digit_transfer
-  __device__ void start(unsigned count, bool identity, unsigned first, ops::SmemAddr coordinates,
-                        ops::SmemAddr bar) const {
+  __device__ void start(const unsigned (&x)[Levels], unsigned count, bool identity, unsigned first,
+                        ops::SmemAddr coordinates, ops::SmemAddr bar) const {
     const auto groups = groups_for(count);
     ops::mbar_expect_bytes(bar, {groups * group_bytes});
     if (identity) {
@@ -265,7 +322,8 @@ struct FoldTransfer {
         const auto j = ops::taken_here(g);
         const auto ids = ops::load_shared_v4(coordinates + 16 * j);
         static_for<Levels>([&](auto i) {
-          ops::stage_four_rows(raw[i] + j * stride[i], handle[i], x[i] & 255u, ids, bar);
+          const auto stride = i == Levels - 1 ? leading_stride : group_stride(16);
+          ops::stage_four_rows(raw[i] + j * stride, handle[i], x[i] & 255u, ids, bar);
         });
       }
     }
@@ -294,106 +352,176 @@ struct ByteOctet {
   }
 };
 
-//: Bind the lane's physical K and the rank's digit origins once. Compress the
-//: outside levels in declared order, preserving the FP32 multiplication order.
+//: A power-of-two range starts at a subtree boundary. Refresh only
+//: those FP32 products whose faster digits have wrapped. Position zero
+//: seeds every ancestor, even for ranges starting inside a larger tile.
 template <int Levels>
+struct DigitPrefix {
+  static constexpr int kParents = Levels > 2 ? Levels - 2 : 0;
+  unsigned mask[kParents ? kParents : 1];
+  float partial[kParents ? kParents : 1];
+
+  template <class Sources>
+  __host__ __device__ void bind(const Sources& src) {
+    static_for<kParents>([&](auto i) { mask[i] = (1u << src[i].shift) - 1; });
+  }
+
+  template <int Count, class Digit>
+  __host__ __device__ float parent(unsigned offset, float seed, const Digit& digit) {
+    if constexpr (Count == 0)
+      return seed;
+    else {
+      constexpr int i = Count - 1;
+      if (!(offset & mask[i])) partial[i] = parent<i>(offset, seed, digit) * digit(i);
+      return partial[i];
+    }
+  }
+
+  template <class Digit>
+  __host__ __device__ float product(unsigned offset, float seed, const Digit& digit) {
+    if constexpr (Levels == 1)
+      return seed;
+    else
+      return parent<kParents>(offset, seed, digit) * digit(Levels - 2);
+  }
+};
+
+//: Bind the lane's physical K and the rank's digit origins once. Compress the
+//: outside products from the slowest varying digit to the fastest.
+template <int Levels, unsigned Share>
 struct Expansion {
+  //: A rank's largest leading vector is the same split that carry_route
+  //: assigns at the largest fragment supported by the channel share.
+  static constexpr unsigned kMaxSpan =
+      plan::CarryBlock::kMaxFragment / plan::CarryShapeLayout<Share>::kParts;
+  static constexpr unsigned kVectors = plan::fold_split(kMaxSpan) / 16;
+
   struct Outside {
     unsigned base, shift, mask;
+
+    //: Pack the byte indices for eight consecutive tuples in nibbles.
+    //: Each projection is aligned to its extent within its containing octet.
+    __host__ __device__ constexpr unsigned selectors(unsigned bits) const {
+      const unsigned sequence = 0x76543210u >> (shift - bits);
+      return (sequence & (0x11111111u * mask)) + 0x11111111u * (base & 7);
+    }
   };
 
   unsigned leading = 0;
   Outside other[Levels > 1 ? Levels - 1 : 1]{};
 
-  __device__ void bind(const DigitProjection<Levels, 16>& data, unsigned position, bool identity) {
-    unsigned base[Levels];
+  //: Transfer already owns every landing address. All outside rows
+  //: have the same pitch and gather gap, independent of the leading width.
+  __host__ __device__ void bind(const DigitLayout& layout, const DigitTransfer<Levels>& transfer,
+                                unsigned digits, unsigned position, bool identity) {
+    const unsigned gap = identity ? 0 : (position & ~3u) * 16;
     static_for<Levels>([&](auto i) {
-      const auto& src = data.source[i];
-      base[i] = src.raw + src.panel.bytes * position + src.panel.displacement
-                + (identity || src.panel.bytes >= 32 ? 0 : (position & ~3u) * 16);
-      if (i == data.leading) leading = base[i];
-    });
-    if constexpr (Levels > 1) {
-      static_for<Levels - 1>([&](auto i) {
-        const bool move = i >= data.leading;
-        other[i] = {move ? base[i + 1] : base[i],
-                    move ? data.source[i + 1].shift : data.source[i].shift,
-                    move ? data.source[i + 1].mask : data.source[i].mask};
-      });
-    }
-  }
-
-  __device__ unsigned factor(unsigned leaf, float product, bool live) const {
-    unsigned digit[Levels];
-    if constexpr (Levels > 1)
-      static_for<Levels - 1>([&](auto i) {
-        const auto& src = other[i];
-        digit[i] = ops::load_shared_byte_if(src.base + ((leaf >> src.shift) & src.mask), live);
-      });
-    if constexpr (Levels > 1)
-      static_for<Levels - 1>([&](auto i) { product *= static_cast<float>(digit[i]); });
-    return ops::pack_bf16x2(product, product);
-  }
-
-  unsigned octets, step, panel, rotation, dst0, dst1, src0, src1;
-
-  __device__ void place(unsigned split, unsigned lead_mask, unsigned k, unsigned half,
-                        unsigned rank, unsigned target) {
-    octets = FoldTiles::octets(lead_mask + 1, split);
-    rotation = k;
-    step = lead_mask + 1;
-    panel = ops::taken_here(target + 16 * FoldTiles::line(half * split, k, rank));
-    leading = ops::taken_here(leading + ((half * split) & lead_mask));
-    const unsigned first = FoldTiles::offset(0, k, octets),
-                   second = FoldTiles::offset(1, k, octets);
-    dst0 = ops::taken_here(panel + 64 * first);
-    dst1 = ops::taken_here(panel + 64 * second);
-    src0 = ops::taken_here(leading + first);
-    src1 = ops::taken_here(leading + second);
-    static_for<Levels - 1>([&](auto i) {
-      auto& src = other[i];
-      src.base = ops::taken_here(src.base + (((half * split) >> src.shift) & src.mask));
+      const auto shape = layout.axes[i];
+      const auto origin = transfer.raw[i] + ((digits >> (8 * i)) & 15);
+      if constexpr (i == Levels - 1) {
+        const auto width = shape >> 24;
+        leading = origin + position * width + (width < 32 ? gap : 0);
+      } else
+        other[i] = {origin + position * 16 + gap, (shape >> 7) & 15, shape & 127};
     });
   }
 
+  //: Every outside projection fits within one aligned octet. Its first
+  //: byte can be displaced by a sub-line origin or the rank's leaf cut.
   struct Captured {
-    ByteOctet a, b;
-    unsigned factor, leaf;
+    uint2 first, second;
+    uint4 more[kVectors - 1];
+    uint2 digits[Levels > 1 ? Levels - 1 : 1];
   };
 
-  //: @region fold_expansion
-  __device__ Captured capture(unsigned n, float product, bool live) const {
-    const auto offset = [&](unsigned j) { return FoldTiles::offset(j, rotation, octets); };
+  static constexpr unsigned pitch = 2 * plan::CarryBlock::kPacket * sizeof(std::uint16_t);
+  unsigned octets, step, dst, rotation;
+  unsigned picks[Levels > 1 ? Levels - 1 : 1];
 
-    const auto load = [&](unsigned j) {
-      return ByteOctet::exact(ops::load_shared_u64_if(leading + offset(j), live));
-    };
-    const auto a0 = ops::load_shared_u64_if(src0, live);
-    unsigned f = factor(0, product, live);
-    const auto a = ByteOctet::exact(a0);
-    ByteOctet b{};
-    if (octets > 1) b = ByteOctet::exact(ops::load_shared_u64_if(src1, live));
-    unsigned leaf = 0, j = 0;
-#pragma unroll 1
-    for (;;) {
-#pragma unroll 1
-      for (unsigned col = 2; col < octets; ++col) {
-        const auto dest = panel + 64 * (leaf + offset(col));
-        ops::store_shared_u128_if(dest, load(col).scale(f), true);
-      }
-      j += octets;
-      if (j >= n / 16) break;
-      publish({a, b, f, leaf});
-      leaf += step;
-      f = factor(leaf, product, live);
-    }
-    return {a, b, f, leaf};
+  __device__ void place(const plan::CarryRoute& route, unsigned lead_mask, unsigned k,
+                        unsigned leaf, unsigned rank, unsigned target) {
+    octets = ops::warp_uniform(FoldTiles::octets(lead_mask + 1, route.split));
+    step = lead_mask + 1;
+    rotation = FoldTiles::rotation(k, octets);
+    dst = ops::taken_here(target + 16 * FoldTiles::line(leaf, k, rank));
+    leading = ops::taken_here(leading + (leaf & lead_mask) + rotation);
+    static_for<Levels - 1>([&](auto i) {
+      auto& src = other[i];
+      src.base = ops::taken_here(src.base + ((leaf >> src.shift) & src.mask));
+      picks[i] = ops::taken_here(src.selectors(ops::last_set(step)));
+      src.base = ops::taken_here(src.base & ~7u);
+    });
   }
 
-  __device__ void publish(Captured v) const {
-    const auto& [a, b, f, leaf] = v;
-    ops::store_shared_u128_if(dst0 + 64 * leaf, a.scale(f), true);
-    if (octets > 1) ops::store_shared_u128_if(dst1 + 64 * leaf, b.scale(f), true);
+  //: Capture and publication use the same run-invariant octet count.
+  //: A masked load supplies zero. An absent vector is never read.
+  __device__ void capture(Captured& raw, bool live) const {
+    static_for<Levels - 1>(
+        [&](auto i) { raw.digits[i] = ops::load_shared_u64_if(other[i].base, live); });
+    if (octets == 1) {
+      raw.first = ops::load_shared_u64_if(leading, live);
+      raw.second = {};
+    } else {
+      const auto vector = ops::snapshot_shared_if(leading, live);
+      raw.first = {vector.x, vector.y};
+      raw.second = {vector.z, vector.w};
+    }
+    if (octets > 2) raw.more[0] = ops::snapshot_shared_if(leading ^ 16u, live);
+    if (octets > 4) {
+      static_for<kVectors - 2>([&](auto i) {
+        raw.more[i + 1] = ops::snapshot_shared_if(leading ^ (16u * (i + 2)), live);
+      });
+    }
+  }
+
+  __device__ unsigned factor(const Captured& raw, unsigned tuple, unsigned leaf, float seed,
+                             DigitPrefix<Levels>& prefix) const {
+    const auto f = prefix.product(leaf, seed, [&](auto i) {
+      const auto x = raw.digits[i];
+      return static_cast<float>(ops::prmt(x.x, x.y, picks[i] >> (tuple * 4)) & 255);
+    });
+    return ops::pack_bf16x2(f, f);
+  }
+
+  //: The run fixes the width. Define optional octets once and refresh
+  //: every one that this packet publishes, including on empty ranks.
+  ByteOctet second{}, third{}, fourth{};
+
+  //: @region fold_expansion
+  __device__ void publish(const Captured& raw, unsigned n, float product, unsigned delta,
+                          bool store) {
+    DigitPrefix<Levels> prefix{};
+    prefix.bind(other);
+    const auto a = ByteOctet::exact(raw.first);
+    if (octets > 1) second = ByteOctet::exact(raw.second);
+    if (octets > 2) {
+      const auto x = raw.more[0];
+      third = ByteOctet::exact({x.x, x.y});
+      fourth = ByteOctet::exact({x.z, x.w});
+    }
+    unsigned leaf = 0, j = 0, tuple = 0;
+#pragma unroll 1
+    do {
+      const unsigned f = factor(raw, tuple++, leaf, product, prefix);
+      const unsigned panel = dst + delta + pitch * leaf;
+      const unsigned base = panel + pitch * rotation;
+      ops::store_shared_u128_if(base, a.scale(f), store);
+      if (octets > 1) ops::store_shared_u128_if(base + pitch * 8, second.scale(f), true);
+      if (octets > 2) {
+        ops::store_shared_u128_if(panel + pitch * (rotation ^ 16), third.scale(f), true);
+        ops::store_shared_u128_if(panel + pitch * ((rotation ^ 16) + 8), fourth.scale(f), true);
+      }
+      if (octets > 4) {
+        static_for<kVectors - 2>([&](auto i) {
+          const auto v = raw.more[i + 1];
+          const unsigned dest = panel + pitch * (rotation ^ (16 * (i + 2)));
+          ops::store_shared_u128_if(dest, ByteOctet::exact({v.x, v.y}).scale(f), true);
+          ops::store_shared_u128_if(dest + pitch * 8, ByteOctet::exact({v.z, v.w}).scale(f), true);
+        });
+      }
+      leaf += step;
+      j += octets;
+    } while (j < n / 16);
   }
 };
 
@@ -418,59 +546,54 @@ struct FoldValues {
   struct Rows {
     const std::uint16_t* base;
     const unsigned* products;
-    unsigned first, heads, stride, origin;
+    unsigned first, heads, stride;
     unsigned value, scale;
 
-    __device__ static Rows bind(const FoldInputs& in, unsigned lane, unsigned slice,
-                                unsigned origin, unsigned row) {
+    __device__ static Rows bind(const FoldInputs& in, unsigned lane, unsigned slice, unsigned row) {
       const auto slot = FoldLane::at(lane, slice, in.channels);
       return {ops::pin_address(in.values + slot.column),
               ops::pin_address(reinterpret_cast<const unsigned*>(in.products)),
               row,
-              ops::taken_here(in.heads),
-              ops::taken_here(2 * in.channels),
-              origin,
+              static_cast<unsigned>(ops::warp_uniform(in.heads)),
+              static_cast<unsigned>(ops::warp_uniform(in.value_stride)),
               ops::taken_here(slot.value),
               ops::taken_here(slot.scale)};
     }
   };
 
   //: @region fold_values
-  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet) {
+  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet, unsigned origin,
+                                     unsigned supplier) {
     const unsigned even = packet.pair & 65535, odd = packet.pair >> 16;
-    const auto get = [&](unsigned id, unsigned at) {
-      const bool live = at < packet.count;
-      const auto* p = ops::gather_wide_here(rows.base, rows.first + id * rows.heads, rows.stride);
-      return ops::load_global_vector_if(p, live);
+    const auto address = [&](unsigned id) {
+      return ops::gather_wide_here(rows.base, rows.first + id * rows.heads, rows.stride);
     };
-    const bool live = rows.scale < packet.count;
-    const unsigned id = (rows.scale & 1) ? odd : even;
-    const auto offset = rows.origin + id;
+
+    const auto* a = address(even);
+    const auto* b = address(odd);
+    const bool live = supplier < packet.count;
+    const unsigned id = (supplier & 1) ? odd : even;
+    const auto offset = origin + id;
     const auto* scale =
         static_cast<const unsigned*>(ops::gather_wide_here(rows.products, offset, 4u));
-    const unsigned product = ops::load_global_u32_if(scale, live, 0);
-    const auto lo = get(even, rows.value);
-    const auto hi = get(odd, rows.value + 1);
-    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(rows.origin, id, live)};
-  }
 
-  //: Retire this bank before issuing the next loads into its registers.
-  __device__ FoldValues take() const {
-    const auto vector = [](uint4 v) {
-      return make_uint4(ops::taken_here(v.x), ops::taken_here(v.y), ops::taken_here(v.z),
-                        ops::taken_here(v.w));
-    };
-    return {vector(low), vector(high), __uint_as_float(ops::taken_here(__float_as_uint(product))),
-            coordinate};
+    const unsigned product = ops::load_global_u32_if(scale, live, 0);
+    const bool x = rows.value < packet.count;
+    const bool y = rows.value + 1 < packet.count;
+    const auto lo = ops::load_global_vector_if(a, x);
+    const auto hi = ops::load_global_vector_if(b, y);
+    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(origin, id, live)};
   }
 
   __device__ void transpose() {
-    const auto move = [](uint4 v) {
-      return make_uint4(ops::transpose_octet(v.x), ops::transpose_octet(v.y),
-                        ops::transpose_octet(v.z), ops::transpose_octet(v.w));
-    };
-    low = move(low);
-    high = move(high);
+    low.x = ops::transpose_octet(low.x);
+    low.y = ops::transpose_octet(low.y);
+    high.x = ops::transpose_octet(high.x);
+    high.y = ops::transpose_octet(high.y);
+    low.z = ops::transpose_octet(low.z);
+    low.w = ops::transpose_octet(low.w);
+    high.z = ops::transpose_octet(high.z);
+    high.w = ops::transpose_octet(high.w);
   }
 
   __device__ void publish(ops::TensorAddress address) const {

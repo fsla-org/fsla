@@ -11,13 +11,17 @@ namespace fsla::carry::blackwell {
 using Layout = plan::CarryBlock;
 
 struct TeamStage {
-  std::uint64_t done, read_done, digits[Layout::kStreamWarps];
+  std::uint64_t done[2], read_done[2], digits[Layout::kContexts][Layout::kStreamWarps];
 
   __device__ void initialize() {
-    ops::mbar_init(ops::smem_addr(&done), 1);
-    ops::mbar_init(ops::smem_addr(&read_done), 1);
-    static_for<Layout::kStreamWarps>(
-        [&](auto q) { ops::mbar_init(ops::smem_addr(&digits[q]), 1); });
+    static_for<2>([&](auto i) {
+      ops::mbar_init(ops::smem_addr(&done[i]), 1);
+      ops::mbar_init(ops::smem_addr(&read_done[i]), 1);
+    });
+    static_for<Layout::kContexts>([&](auto i) {
+      static_for<Layout::kStreamWarps>(
+          [&](auto q) { ops::mbar_init(ops::smem_addr(&digits[i][q]), 1); });
+    });
   }
 };
 
@@ -91,12 +95,12 @@ struct ImageCredit {
   std::uint64_t retired;
   unsigned group, first_peer;
 
-  __device__ void initialize(unsigned count, unsigned first) {
+  __device__ void initialize(unsigned count, unsigned first, unsigned image_bytes) {
     group = count;
     first_peer = first;
     image.initialize(Layout::kWorkers + unsigned(count > 1), count > 1 ? count : Layout::kWorkers);
     ops::mbar_init(ops::smem_addr(&retired), Layout::kWorkers);
-    if (count > 1) ops::mbar_expect_bytes(ops::smem_addr(&image.ready), {Layout::kImageBytes});
+    if (count > 1) ops::mbar_expect_bytes(ops::smem_addr(&image.ready), {image_bytes});
   }
 
   __device__ void reserve(unsigned version) {
@@ -108,7 +112,7 @@ struct ImageCredit {
     ops::cluster_async_fence();
   }
 
-  __device__ void release(unsigned version, unsigned worker, unsigned lane) {
+  __device__ void release(unsigned version, unsigned worker, unsigned lane, unsigned image_bytes) {
     ops::after_tensor_handoff();
     const unsigned count = ops::warp_uniform(group);
     const auto credit = count == 1 ? ops::smem_addr(&image.free) : ops::smem_addr(&retired);
@@ -118,7 +122,7 @@ struct ImageCredit {
       ops::mbar_wait_suspended(ops::smem_addr(&retired), version);
 
       //: Arm before granting reuse. The next send cannot precede the credit.
-      ops::mbar_expect_bytes_if(ops::smem_addr(&image.ready), {Layout::kImageBytes}, lane == 0);
+      ops::mbar_expect_bytes_if(ops::smem_addr(&image.ready), {image_bytes}, lane == 0);
       ops::warp_sync();
       const unsigned peer = first_peer + (lane & (count - 1));
       const auto addr = ops::peer_addr(ops::smem_addr(&image.free), peer);
@@ -127,60 +131,131 @@ struct ImageCredit {
   }
 };
 
+//: Read capture consumes bits 3..7 of each origin. The selectors carry
+//: the low three bits, leaving room for the landing and arithmetic lifetimes.
+struct ReadLanding {
+  static constexpr unsigned kResident = 1, kRepeat = 2;
+  //: FIXED by the five high bits of each byte in the packed origin word.
+  static constexpr unsigned kOrigin = 0xf8f8f8f8u;
+
+  __host__ __device__ static constexpr unsigned encode(unsigned x, unsigned previous, bool first) {
+    const bool same = ((x ^ previous) & 0xf0f0f0f0u) == 0;
+    return (x & kOrigin) | ((!first && same) ? kResident : 0);
+  }
+
+  __host__ __device__ static constexpr bool starts(unsigned x) { return !(x & kResident); }
+};
+
+//: The leading vector is last. All other selectors are in product
+//: order. A rank can consume the constant prefix without permuting bytes.
+template <int Levels>
+__host__ __device__ uint4 read_entry(const MaskBox& box, unsigned list, unsigned offset,
+                                     unsigned band) {
+  using Projection = DigitProjection<Levels, 16>;
+  const auto x = Projection::origin(box, offset, list);
+  const auto prev = offset ? Projection::origin(box, offset - band, list) : 0;
+  unsigned head = ReadLanding::encode(x, prev, !offset);
+  const auto widths = box.ordered(box.extent_shift);
+  const auto shifts = box.ordered(box.digit_shift);
+  const auto lead = widths >> (8 * (Levels - 1));
+  if (offset & ((1u << lead) - 1)) head |= ReadLanding::kRepeat;
+  unsigned spec[3]{};
+  static_for<Levels - 1>([&](auto i) {
+    const unsigned shift = (shifts >> (8 * i)) & 255;
+    const unsigned mask = (1u << ((widths >> (8 * i)) & 255)) - 1;
+    const unsigned start = (x >> (8 * i)) & 255;
+    static_for<8>([&](auto j) {
+      const unsigned k = j << lead;
+      if (k < band) spec[i] |= ((start + ((k >> shift) & mask)) & 7) << (4 * j);
+    });
+  });
+  return {head, spec[0], spec[1], spec[2]};
+}
+
 struct CarryPrefix {
   Shards<IdStage, Layout::kSchedulers> ids;
   PageRing ring;
-  Shards<TeamStage, Layout::kSchedulers> stage;
+  Shards<TeamStage, Layout::kTeams> stage;
   MaskBox traversal[2];
   StateMap mapping;
   plan::CarryRoute route;
   ImageCredit publication;
-  unsigned tensor;
+  unsigned tensor, value_origin;
+  DigitLayout layouts[2], paired_fold;
+  FoldPackets packets[4];
+  uint4 bands[64];
+  unsigned descriptors[64];
+  uint4 fold_origins[16];
 };
 
 static_assert(sizeof(CarryPrefix) <= Layout::kPrefixBytes);
 static_assert(sizeof(ResourceSlot<Delivery>) == Layout::kDeliveryBytes);
 
+template <unsigned Rows>
 struct ReadProgram {
+  using Stripe = ReadStripe<Rows>;
   ReadAssignment owner;
-  unsigned first, tile_bits;
+  unsigned first, tile_bits, origin, output, band_shift;
+  const uint4* bands;
 
   __host__ __device__ constexpr unsigned begin(unsigned count) const {
-    return owner.start(ReadStripe::count(count)) * ReadStripe::kRows;
+    return owner.start(Stripe::count(count)) * Rows;
   }
 
   __host__ __device__ constexpr unsigned end(unsigned count) const {
-    const auto limit = owner.end(ReadStripe::count(count)) * ReadStripe::kRows;
+    const auto limit = owner.end(Stripe::count(count)) * Rows;
     return limit < count ? limit : count;
   }
 
-  __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned window,
-                       unsigned start, unsigned width, unsigned capacity) const {
+  __device__ Instruction record(ReadRun run, bool live) const {
+    const unsigned x =
+        ops::load_shared_u32_if(ops::smem_addr(bands) + 16 * (run.tile << band_shift), live);
+    return {{run.encode(), origin, output, x & ReadLanding::kOrigin},
+            {x & 240u, (x >> 8) & 240u, (x >> 16) & 240u, (x >> 24) & 240u}};
+  }
+
+  __device__ void identity(PageWriter& writer, const IdStage& ids, unsigned list) const {
+    const unsigned first_stripe = owner.start(Layout::kWindow / Rows);
+    const unsigned count = owner.end(Layout::kWindow / Rows) - first_stripe;
+    const auto tile = (first + list) & ((1u << tile_bits) - 1);
+    writer.deliver(
+        ids,
+        record({InstructionBatch::kPackets + first_stripe * Stripe::kPackets, Rows, tile, count},
+               writer.lane == 0),
+        1, 0, false, writer.lane);
+  }
+
+  __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned start,
+                       unsigned width, unsigned capacity) const {
     const unsigned lane = writer.lane;
     const auto source = min(3u, lane);
     const auto n = member(counts, source);
-    const unsigned cutoff = min(end(n), start + capacity);
+    const auto cutoff = min(end(n), start + capacity);
     const unsigned size =
-        (source < width && n != Layout::kWindow && cutoff > start) ? cutoff - start : 0;
-    const unsigned count = ReadStripe::count(size);
+        source < width && n != Layout::kWindow && cutoff > start ? cutoff - start : 0;
+    const auto count = Stripe::count(size);
     const unsigned limit = ops::lane_prefix_incl<4>(count);
-    const auto total = ops::lane_broadcast(limit, 3);
+    const unsigned total = ops::warp_uniform(ops::lane_broadcast(limit, 3));
+    const auto e0 = ops::lane_broadcast(limit, 0);
+    const auto e1 = ops::lane_broadcast(limit, 1);
+    const auto e2 = ops::lane_broadcast(limit, 2);
 #pragma unroll 1
-    for (unsigned at = 0; at < total; at += 4) {
-      const auto records = min(4u, total - at);
-      const auto ordinal = at + min(lane, records - 1);
-      const auto e0 = ops::lane_broadcast(limit, 0);
-      const auto e1 = ops::lane_broadcast(limit, 1);
-      const auto e2 = ops::lane_broadcast(limit, 2);
-      const unsigned list = (ordinal >= e0) + (ordinal >= e1) + (ordinal >= e2);
+    for (unsigned at = 0; at < total; at += Stripe::kCapacity) {
+      const auto run =
+          Stripe::clip((first + source) & ((1u << tile_bits) - 1), size, limit - count, limit, at);
+      const bool present = lane < width && run.repeats != 0;
+      const auto mask = ops::lane_ballot(present);
+      const unsigned slot =
+          present ? ops::bit_count(mask & ((1u << lane) - 1)) : InstructionBatch::kRuns;
+      const auto ordinal = min(at + lane / Stripe::kPackets, total - 1);
+      const auto list = (ordinal >= e0) + (ordinal >= e1) + (ordinal >= e2);
       const auto local = ordinal - ops::lane_broadcast(limit - count, list);
-      const auto stripe = ReadStripe::at(member(counts, list), start / Layout::kReadRows + local);
-      const unsigned slot = lane / ReadStripe::kPackets, packet = lane % ReadStripe::kPackets;
-      const auto offset =
-          ops::lane_broadcast(IdStage::base(list, width) + local * Layout::kReadRows, slot);
-      const auto packets = ops::lane_broadcast(stripe.packets, slot);
-      writer.deliver(ids, stripe.encode(window, first + list, tile_bits, lane), records,
-                     offset + 16 * packet, (slot < records) & (packet < packets));
+      const auto packet = lane % Stripe::kPackets;
+      const auto offset = local * Rows + 16 * packet;
+      const auto length = ops::lane_broadcast(size, list);
+      const auto ins = record(run, present);
+      writer.deliver(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
+                     at + lane / Stripe::kPackets < total && offset < length, slot);
     }
   }
 };
@@ -190,8 +265,9 @@ struct Scheduler {
   PageWriter writer;
 
   //: @region packet_extraction
-  __device__ void produce(MaskBatch& batch, bool unrestricted, unsigned window, bool read,
-                          FoldProgram fold, ReadProgram stripe, unsigned width) {
+  template <unsigned Rows>
+  __device__ void produce(MaskBatch& batch, bool unrestricted, unsigned origin, bool read,
+                          FoldProgram fold, ReadProgram<Rows> stripe, unsigned width) {
     auto& ids = arena.ids[writer.warp];
     WordRun runs[4];
     uint4 counts{};
@@ -225,9 +301,9 @@ struct Scheduler {
       });
       ops::warp_sync();
       if (read)
-        stripe.emit(writer, ids, counts, window, at, width, capacity);
+        stripe.emit(writer, ids, counts, at, width, capacity);
       else
-        fold.emit(writer, ids, counts, window, at, width, min(extent - at, capacity));
+        fold.emit(writer, ids, counts, origin, at, width, min(extent - at, capacity));
       ops::warp_sync();
     }
 
@@ -236,19 +312,17 @@ struct Scheduler {
 #pragma unroll 1
       for (unsigned i = 0; i < width; ++i) {
         if (ops::lane_all(member(counts, i) == Layout::kWindow)) {
-          const auto start = stripe.owner.start(Layout::kWindowStripes),
-                     end = stripe.owner.end(Layout::kWindowStripes);
-          const auto s = ReadStripe::at(Layout::kWindow, start + min(writer.lane, end - start - 1));
-          writer.deliver(ids, s.encode(window, stripe.first + i, stripe.tile_bits, writer.lane),
-                         end - start, 0, false);
+          stripe.identity(writer, ids, i);
         }
       }
     } else {
       const auto n = max(max(counts.x, counts.y), max(counts.z, counts.w));
       const auto start = (extent + 15) >> 4;
       if (n == Layout::kWindow && start < Layout::kWindowPackets)
-        writer.deliver(ids, fold.run(counts, start, Layout::kWindowPackets - start).encode(window),
-                       1, 0, false);
+        writer.deliver(
+            ids,
+            {fold.run(counts, start, Layout::kWindowPackets - start).encode(origin), fold.origins},
+            1, 0, false, writer.lane);
     }
   }
 
@@ -256,8 +330,7 @@ struct Scheduler {
   template <int Levels>
   __device__ void phase(const ScheduleInputs& args, FoldGeometry geometry, unsigned position) {
     const bool read = position % 2 == 0;
-    if (!read && writer.warp >= arena.route.active) return;
-    writer.reading = read;
+    constexpr unsigned rows = Layout::kReadRows;
     const unsigned window = position / 2;
     const auto& box = arena.traversal[read];
     const auto tiles = 1u << box.tile_bits;
@@ -266,20 +339,29 @@ struct Scheduler {
     const auto limit = read ? tiles * args.terms : geometry.destinations();
     const auto step = read ? assignment.step : Layout::kSchedulers;
     unsigned at = read ? assignment.first : writer.warp;
+    const unsigned y = box.writer * args.tokens + window * Layout::kWindow;
     const MaskSupply supply{args, box, window * Layout::kMaskWords + 4 * writer.lane};
     const auto term = [&](unsigned i) { return read ? i >> box.tile_bits : args.terms; };
     const auto list = [&](unsigned i) { return read ? i : geometry.list(i, 0); };
     const bool full = window + 1 <= args.tokens / Layout::kWindow;
-    const auto start = [&](unsigned i) { return supply.start<Levels>(term(i), list(i), width); };
     if (at < limit) {
-      auto pending = start(at);
+      const auto key = box.common_bits<Levels>(width);
+      auto pending = supply.start<Levels>(term(at), list(at), width, {}, false);
 #pragma unroll 1
       for (; at < limit; at += step) {
         const bool identity = full && !pending.present;
         auto current = pending.intersect(args, supply.at, width);
-        if (at + step < limit) pending = start(at + step);
-        produce(current, identity, window, read, {geometry, at}, {assignment, at, box.tile_bits},
-                width);
+        if (at + step < limit) {
+          const unsigned next = at + step;
+          const bool reuse = term(at) == term(next) && !((list(at) ^ list(next)) & key);
+          pending = supply.start<Levels>(term(next), list(next), width, pending, reuse);
+        }
+        const auto origins = read ? uint4{} : arena.fold_origins[at];
+        const auto source =
+            (box.writer * args.terms + term(at)) * args.tokens + window * Layout::kWindow;
+        const unsigned shift = ops::last_set(arena.route.read) - ops::last_set(arena.route.band);
+        produce<rows>(current, identity, y, read, {geometry, at, origins},
+                      {assignment, at, box.tile_bits, source, y, shift, arena.bands}, width);
       }
     }
     writer.close();

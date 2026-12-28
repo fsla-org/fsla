@@ -143,15 +143,6 @@ __device__ __forceinline__ uint4 load_global_vector_if(const void* ptr, bool liv
   return out;
 }
 
-__device__ __forceinline__ unsigned load_shared_byte_if(SmemAddr address, bool live) {
-  unsigned v = 0;
-  asm volatile("{ .reg .pred p; setp.ne.b32 p, %2, 0; @p ld.shared.u8 %0, [%1]; }"
-               : "+r"(v)
-               : "r"(address), "r"(int(live))
-               : "memory");
-  return v;
-}
-
 __device__ __forceinline__ uint2 load_shared_u64_if(SmemAddr a, bool live) {
   uint2 v = make_uint2(0u, 0u);
   asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %3, 0;\n@p ld.shared.v2.u32 {%0, %1}, [%2];\n}\n"
@@ -186,12 +177,13 @@ __device__ __forceinline__ void send_peer_word(SmemAddr dst, unsigned word, Smem
                : "memory");
 }
 
-__device__ __forceinline__ void send_peer_vector(SmemAddr dst, uint4 v, SmemAddr ready) {
+__device__ __forceinline__ void send_peer_vector(SmemAddr dst, uint4 v, SmemAddr ready, bool live) {
   asm volatile(
-      "st.async.weak.shared::cluster.mbarrier::complete_tx::bytes.v4.b32 "
-      "[%0], {%1,%2,%3,%4}, [%5];"
+      "{ .reg .pred p; setp.ne.b32 p, %6, 0; "
+      "@p st.async.weak.shared::cluster.mbarrier::complete_tx::bytes.v4.b32 "
+      "[%0], {%1,%2,%3,%4}, [%5]; }"
       :
-      : "r"(dst), "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "r"(ready)
+      : "r"(dst), "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "r"(ready), "r"(int(live))
       : "memory");
 }
 

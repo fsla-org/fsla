@@ -91,7 +91,18 @@ kernel_checks(
     name = "check",
     kernel = "carry",
     allow = [
-        allow("loop_convergence", 10, "Five guarded regions with a join each. One issuer per fold and read TMA burst, two live row ranges for the transposed channel drain and one scalar mass drain."),
+        allow(
+            "loop_convergence",
+            38,
+            "Five mass guards, eight elected TMA regions and six reduction ranges, each with its join across two fixed stream turns.",
+            where = {"share": [32]},
+        ),
+        allow(
+            "loop_convergence",
+            42,
+            "Three mass guards, eight elected TMA regions and ten reduction ranges, each with its join across two fixed stream turns.",
+            where = {"share": [64]},
+        ),
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
     ],
     sources = [":sources", "//csrc/fsla/src/carry/blackwell:sources"],

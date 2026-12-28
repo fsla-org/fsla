@@ -84,6 +84,34 @@ def test_each_write_head_owns_consecutive_token_rows():
     assert torch.equal(num[:, :, window:] > 0, markers.bool().unsqueeze(2).expand(-1, -1, window, -1))
 
 
+def test_empty_middle_fold_preserves_mass_in_the_last_interval():
+    """All writes go to the last interval, followed by two windows with no writes."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.ops.window import window_of
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
+
+    window = window_of()
+    tokens = 2 * window + 64
+    top = Topology.opaque((128,))
+    read = torch.zeros(1, tokens, 1, 128, device="cuda")
+    read[..., 112] = 1
+    write = torch.zeros_like(read)
+    write[:, :window, :, 112] = 1
+    routes = RouteFactors.from_levels(top, [read], [write])
+    values = torch.ones(1, tokens, 1, 8, device="cuda", dtype=torch.bfloat16)
+    state = fsla.dense_state(top, batch=1, write_heads=1, d_v=8, device=values.device)
+    call = oracle_pair.Call(routes, values, *fsla.masks_and_density(routes), entry=state, carried=False)
+    got = oracle_pair.subject(call)
+    want, cells = oracle_pair.reference(call)
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+        assert_slots_close(got[slot], want[slot], rule=rule, what=slot, cell=cells[slot])
+
+
 def test_a_bundle_of_unpadded_logical_widths_runs_at_its_aligned_widths():
     """The levels 24 and 16 digits wide are written at 32 and 16 (the bundle's aligned topology), the widths the carry's
     descriptor states: the call runs."""
@@ -115,13 +143,14 @@ def test_carry_accepts_native_prefill_rows_across_a_window_tail():
         torch.cuda.synchronize()
 
 
-def test_a_sparse_call_of_several_windows_runs():
+@pytest.mark.parametrize("channels", [32, 64])
+def test_a_sparse_call_of_several_windows_runs(channels):
     """One CTA's call that reuses every ring: three windows, a sparse level over a dense one, so the box holds many
     execution tiles whose lists differ."""
     from fsla.ops.window import window_of
 
     window = window_of()
-    routes, values, masks, density = _bundle((32, 16), 32, shape=(1, 3 * window, 1), live=(2, None))
+    routes, values, masks, density = _bundle((32, 16), channels, shape=(1, 3 * window, 1), live=(2, None))
     _launch(routes, values, masks, density)
     torch.cuda.synchronize()
 

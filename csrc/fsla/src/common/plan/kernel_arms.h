@@ -94,7 +94,7 @@ struct CarryMatcher {
 
   static bool launch_reflects(const Facts& d) {
     const auto a = arm(d);
-    const int share = CarryBlock::kQuarter;
+    const int share = CarryBlock::share(Read::d_v(d).lo);
     return a.levels == Read::levels(d).lo && a.share == share
            && a.stamp == (Planner ? Read::stamp(d).lo : 0) && a.window == prefill_window(d)
            && CarryBlock::kRequiredBytes <= Read::smem_per_cta_optin(d).lo;

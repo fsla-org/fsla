@@ -62,7 +62,7 @@ struct StepShape {
 
   constexpr CarryCall launch(std::int64_t total_bits) const {
     CarryCall call{};
-    call.arm = {static_cast<int>(carry.levels), CarryBlock::kQuarter, 0, 0};
+    call.arm = {static_cast<int>(carry.levels), CarryBlock::share(channels), 0, 0};
     call.channels = static_cast<int>(channels);
     call.total_bits = static_cast<int>(total_bits);
     return call;

@@ -27,6 +27,33 @@ struct Shards {
   }
 };
 
+//: Each physical lane has its own completion epochs, independent of page boundaries.
+template <unsigned Depth>
+struct Stages {
+  static_assert(Depth == 1 || Depth == 2);
+
+  __host__ __device__ static constexpr unsigned stage(unsigned visit) { return visit % Depth; }
+
+  __host__ __device__ static constexpr unsigned parity(unsigned visit) { return visit / Depth % 2; }
+};
+
+//: Prime the next stream before using the other head. A close is permanent
+//: for this phase. Only the second head can survive the loop back edge.
+struct StreamPair {
+  template <class Prime, class Execute>
+  __host__ __device__ static void run(Prime prime, Execute execute) {
+    bool first_open = true, second_open = true, second_ready = false;
+#pragma unroll 1
+    do {
+      if (first_open) first_open = prime(0);
+      if (second_ready) execute(1);
+      if (second_open) second_open = prime(1);
+      if (first_open) execute(0);
+      second_ready = second_open;
+    } while (first_open || second_open);
+  }
+};
+
 struct Ready {
   std::uint64_t value;
 

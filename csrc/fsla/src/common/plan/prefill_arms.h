@@ -32,7 +32,7 @@ struct CarryArm {
 
 //: FIXED by the stamp contract, unstamped, coarse and detailed
 inline constexpr int kStampLevels = 3;
-using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * kStampLevels>;
+using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * 2 * kStampLevels>;
 
 //: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
 constexpr int prefill_window(const prefill::Facts& d) {
@@ -63,12 +63,16 @@ constexpr CarryReach carry_reach(const prefill::Facts& d) {
     const auto valid = in(R::d_v(d), 1, 2 * L::kWide);
     if (valid != Truth::kYes) hole();
     if (valid == Truth::kNo) return;
+    const auto emit = [&](int stamp) {
+      fork(
+          ge(R::d_v(d), L::kWide), [&] { out.arm({levels, L::kWide, window, stamp}); },
+          [&] { out.arm({levels, CarryBlock::kQuarter, window, stamp}); });
+    };
     if constexpr (Planner) {
-      axis(R::stamp(d), 0, kStampLevels - 1,
-           [&](int stamp) { out.arm({levels, CarryBlock::kQuarter, window, stamp}); });
+      axis(R::stamp(d), 0, kStampLevels - 1, emit);
     } else {
       if (in(R::stamp(d), 0, kStampLevels - 1) != Truth::kYes) return hole();
-      out.arm({levels, CarryBlock::kQuarter, window, 0});
+      emit(0);
     }
   });
   return out;
@@ -84,12 +88,11 @@ struct CarryCall {
   int widths[CarryLayout::kMaxLevels], order[CarryLayout::kMaxLevels];
 
   constexpr int volume() const {
-    return 1 << (total_bits < CarryBlock::kVolumeBits ? total_bits : CarryBlock::kVolumeBits);
+    const int capacity = CarryLayout::kStateChannels / arm.share;
+    return total_bits < std::countr_zero(unsigned(capacity)) ? 1 << total_bits : capacity;
   }
 
-  constexpr int slices() const {
-    return (channels + CarryBlock::kQuarter - 1) / CarryBlock::kQuarter;
-  }
+  constexpr int slices() const { return (channels + arm.share - 1) / arm.share; }
 
   constexpr std::int64_t boxes_per_writer() const {
     return (std::int64_t{1} << total_bits) / volume();

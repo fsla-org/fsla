@@ -17,8 +17,8 @@ density and mask data. All CTAs of the call consume the same geometry. The priva
 
 ### Launch envelope
 
-Let d be the true value width and N the product of aligned level widths. One CTA owns V = min(N, 1024)
-leaves and one of ceil(d/32) slices. Each head has N/V boxes. The [window](../window.md) is common to the prefill arms.
+Let d be the true value width and N the product of aligned level widths. The share S is 32 for d below 64 and 64 otherwise.
+One CTA owns V = min(N, 32768/S) leaves and one of ceil(d/S) slices. Each head has N/V boxes. The [window](../window.md) is common to the prefill arms.
 
 Reserve a fixed record and aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
 before alignment, is ceil(T/32) times the sum of aligned widths over present write and per-term masks. If only the union
@@ -91,24 +91,26 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    its whole tile and a prefix of the opposite tile reduced by C. Compare
    predicted visits per leaf times the respective score in step 3, adding
    one aligned 16-byte line per level per visit on both sides. Charge the
-   distributed choice the remote fraction of 80 bytes per leaf per window,
+   distributed choice the remote fraction of 2(S+8) bytes per leaf per window,
    normalized by the window length. Prefer local on ties, then smaller
    groups and smaller fold tiles. Distributed groups require full boxes.
-5. **Divide storage.** Keep the boxes and logical tiles fixed. For fragment width Nf,
-   A = min(4, ceil(V/(4Nf))) teams own state. Choose the widest read band fitting the register
-   and storage budgets with one group per owner. Keep that band. If 2A ≤ 4 and the
-   allocation fits, assign two groups per owner. Group t + jA prepares the repeats of
-   owner t with local index j modulo the group count. Allocate fold panels and landings
-   for every preparing group, but preserve mass only for actual state owners.
-   Size each group's arena for the larger of its two uses. Fold holds its panels and raw digits.
-   Read holds the digit landing reused for drain, plus a lossless backup where the read result
-   aliases live mass. Each phase divides its own landing equally across four ranks. Reserve one
-   physical digit stage per rank. The [implementation guide](../../../guides/blackwell/carry.md)
+5. **Divide storage.** Keep boxes and tiles fixed. With fragment width Nf and B = 128/S,
+   use b = B banks for an M=128 value update. Assign successive intervals to four
+   streams cyclically. Worker t serves streams t and t+2. Budget max(8,Nf × b/4)
+   fold digits for 16 rows per rank. A two-rank bank can project twice that span
+   for eight rows inside the same allocation. Set the lane split to half the
+   rank span with a minimum of eight leaves. A split at the midpoint divides the
+   slowest varying coordinate first. Suppress projections beyond the fragment.
+   Choose the widest register-fitting read band that fits the fixed storage grant.
+   Each of two workers has an arena sized for the larger of two read landings
+   and two fold panels plus one raw landing per active fold context. Reserve the
+   second fold landing when there are more than two active streams.
+   The [implementation guide](../../../guides/blackwell/carry.md)
    gives the allocation and register bounds.
 
 The 384-byte record contains four 16-bit fold box extents at byte 0 and the two 16-byte traversals at 8 and 24.
 Four 16-bit read box extents start at 40. The unsigned group size is at 48, followed by two reserved zero words. Range bases start at 60. The twelve unsigned words at 336 give box, fold and read volumes,
-fragment width, fold owners, fold split bit value, read band, groups per fold team, panel bytes, fold and
+fragment width, fold owners, fold split bit value, read band, banks per fold interval, bytes per panel, fold and
 read raw pitches and the exclusive end byte. All offsets are local to their allocation.
 The [carry](../carry/blackwell.md) uses only the selected record and the supplied or projected masks.
 

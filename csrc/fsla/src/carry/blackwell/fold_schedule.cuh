@@ -11,21 +11,20 @@ namespace fsla::carry::blackwell {
 struct FoldProgram {
   FoldGeometry geometry;
   unsigned batch;
+  uint4 origins;
 
   __host__ __device__ constexpr unsigned length(uint4 counts, unsigned rank) const {
-    return 4 * batch + rank < geometry.fragments ? member(counts, rank >> geometry.fan_bits) : 0;
+    return rank < geometry.banks && geometry.banks * batch + rank < geometry.fragments
+               ? member(counts, rank >> geometry.fan_bits)
+               : 0;
   }
 
   __host__ __device__ constexpr FoldRun run(uint4 counts, unsigned first, unsigned span) const {
-    return {batch,
-            first,
-            span,
-            geometry.fan_bits,
-            length(counts, 0) | (length(counts, 1) << 16),
+    return {batch, first, span, length(counts, 0) | (length(counts, 1) << 16),
             length(counts, 2) | (length(counts, 3) << 16)};
   }
 
-  __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned window,
+  __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned origin,
                        unsigned start, unsigned width, unsigned extent) const {
     const auto shift = geometry.lists_log();
     const auto source = writer.lane & (geometry.lists() - 1);
@@ -39,8 +38,8 @@ struct FoldProgram {
       const auto offset = (at + column) * 16;
       const bool live = (source < width) & (column < span) & (n != plan::CarryBlock::kWindow)
                         & (start + offset < n);
-      writer.deliver(ids, run(counts, (start >> 4) + at, span).encode(window), 1,
-                     IdStage::base(source, width) + offset, live);
+      writer.deliver(ids, {run(counts, (start >> 4) + at, span).encode(origin), origins}, 1,
+                     IdStage::base(source, width) + offset, live, writer.lane);
     }
   }
 };

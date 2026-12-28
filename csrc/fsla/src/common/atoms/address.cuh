@@ -76,7 +76,9 @@ __device__ __forceinline__ const void* gather_wide(const void* base, uint32_t in
 __device__ __forceinline__ const void* gather_wide_here(const void* base, uint32_t index,
                                                         uint32_t stride) {
   const void* p;
-  asm volatile("mad.wide.u32 %0, %1, %2, %3;" : "=l"(p) : "r"(index), "r"(stride), "l"(base));
+  asm volatile("{ .reg .u64 delta; mul.wide.u32 delta, %1, %2; add.s64 %0, delta, %3; }"
+               : "=l"(p)
+               : "r"(index), "r"(stride), "l"(base));
   __builtin_assume(__isGlobal(p));
   return p;
 }
