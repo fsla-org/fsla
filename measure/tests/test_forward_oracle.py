@@ -81,8 +81,12 @@ def _stored(routes, v, *_):
     return v.double(), side("read"), side("write")
 
 
-def _reference(layer, inputs, scope, entry=None, *, grade_prefill=False):
+def _reference(layer, inputs, scope, entry=None, *, grade_prefill=False, tokens=None):
     v, read, write = _stored(*inputs) if scope == "op" else _floating(layer, inputs[0])
+    if scope == "op" and tokens is not None:
+        v = v[:, :tokens]
+        read = tuple(x[:, :tokens] for x in read)
+        write = tuple(x[:, :tokens] for x in write)
     rec = recurrence(v, read, write, layer.routing.widths, entry=entry)
     y = rec.y()
     cells = prefill_cells(read, write, v, y, rec.state, entry, layer.read_terms) if grade_prefill else None
@@ -364,7 +368,8 @@ def _validate(case, terms, dv):
         launch = subject.build(fx)
         boundary = subject.level
         entry = states[0].materialize().double() if states else None
-        y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes)
+        y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes,
+                                     tokens=1 if subject.decodes else fx["cell"].tokens)
         actual = launch.call()
         raw = {"output": errors(actual, y)}
         rules = {"output": {"rtol": BF16_RTOL, "atol": 0} if boundary == "layer" else
@@ -411,7 +416,6 @@ def test_empty_decode_timing_paths(terms, dv):
 
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("case", ("stateless", "retaining", "continued", "populated"))
 def test_production_prefill_timing_paths(case):
     _validate(case, 4, 64)
@@ -424,7 +428,7 @@ def test_production_prefill_timing_paths(case):
     "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
 ])
 def test_default_policy_on_benchmark_shapes(draw, capsys):
-    """Compare storage estimates on the real matcher without allocating a long prompt or timing a stub."""
+    """Check the matcher’s storage estimates without allocating the full prompt."""
     import fsla
     from fsla.execution.context import context_of
     from fsla.execution.geometry import _shape

@@ -110,7 +110,7 @@ def _carry_call(cell) -> Call:
     write[0] = write[0] * drawn.gain[:, :, :, None].double()
     entry = _bound_state(cell, routes, values, drawn.entry)
     floating = (drawn.v.double(), tuple(x.double() for x in drawn.read), tuple(write),
-                None if drawn.entry is None else drawn.entry.to(values.device).double())
+                None if drawn.entry is None else drawn.entry.to(values.device).double().reshape(entry.shape))
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
                 entry_plane=None if entry is None else entry._plane.clone(), floating=floating, fixture=None,
@@ -206,7 +206,7 @@ def _op_fields(y: torch.Tensor, state) -> dict[str, torch.Tensor]:
 
 
 def gpu_op(call: Call):
-    """Path C: the op on the actual bundle in one stateful call. A refusal (a kernel not built) is the path's record."""
+    """Path C: the op on the actual bundle in one stateful call."""
     with torch.no_grad():
         state = _op_state(call)
         y, _ = fsla.prefill(call.routes, call.values, call.masks, call.density, state=state)

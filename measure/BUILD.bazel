@@ -104,6 +104,19 @@ ENTRIES = timing_entries()
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
 
+#: The public op on ready operands. The continued call builds its prefix outside the stopwatch.
+device_session(
+    name = "session.op-prefill",
+    visibility = ["//:__subpackages__"],
+    members = {
+        "stateless": ":" + entry_name("op_prefill_synthetic_stateless", "carry-alt-k4-256x256-T65536-s6276"),
+        "retaining": ":" + entry_name("op_prefill_synthetic_retaining", "carry-alt-k4-256x256-T65536-s6276"),
+        "continued": ":" + entry_name("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-q4-h4-g4-ctx4096-s7431"),
+    },
+    needs = TIMING_NEEDS,
+    split_store = True,
+)
+
 device_session(
     name = "session.kernel-produce-prefill-h512-t2048",
     visibility = ["//:__subpackages__"],

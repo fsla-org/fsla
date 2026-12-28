@@ -283,7 +283,6 @@ dir_device_test(
 )
 
 #: A uses floating FP64 operands, B dequantizes the producer's bundle, C uses the production op.
-#: A missing production kernel records its refusal for the affected comparisons.
 _FORWARD_INPUTS = [
     "//:library",
     "@warpline//:facts_files",
@@ -292,8 +291,6 @@ _FORWARD_INPUTS = [
     "//tests/oracle:chunked.py",
     "//tests/oracle:forward.py",
 ]
-
-_FORWARD_REFUSAL = "not built|owed to the carry_plan"
 
 comparison(
     name = "forward",
@@ -317,12 +314,12 @@ comparison(
         relation("B", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
     ],
     arms = [
-        arm("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 3600),
-        arm("layer-alt-entmax1.5-16x16x16-T8256-q4-h4-g4-s7605", refuses = {"C": _FORWARD_REFUSAL, "chained": _FORWARD_REFUSAL}, timeout_s = 1200),
-        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
-        arm("carry-dense-64x64-T12288-carried-s7601", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
-        arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
-        arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", paths = ["A", "B", "C"], refuses = {"C": _FORWARD_REFUSAL}, timeout_s = 1200),
+        arm("layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401", paths = ["A", "B", "C"], timeout_s = 3600),
+        arm("layer-alt-entmax1.5-16x16x16-T8256-q4-h4-g4-s7605", timeout_s = 1200),
+        arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", paths = ["A", "B", "C"], timeout_s = 1200),
+        arm("carry-dense-64x64-T12288-carried-s7601", paths = ["A", "B", "C"], timeout_s = 1200),
+        arm("carry-alt-k4-16x16x16-T12288-carried-s7602", paths = ["A", "B", "C"], timeout_s = 1200),
+        arm("carry-alt-k2-16x16x16x16-T8256-carried-s7603", paths = ["A", "B", "C"], timeout_s = 1200),
     ],
     data = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],

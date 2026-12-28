@@ -69,6 +69,7 @@ template <typename F>
 struct ArmFamily;
 
 //: Both halves of the prefill handoff derive exactly the same tile envelope from a descriptor.
+template <bool Planner>
 struct CarryMatcher {
   using Arm = CarryArm;
   using Reach = CarryReach;
@@ -82,9 +83,9 @@ struct CarryMatcher {
     return {a.levels, a.share, a.window, a.stamp};
   }
 
-  static constexpr Reach reach(const Facts& d) { return carry_reach(d); }
+  static constexpr Reach reach(const Facts& d) { return carry_reach<Planner>(d); }
 
-  static constexpr Arm arm(const Facts& d) { return carry_arm(d); }
+  static constexpr Arm arm(const Facts& d) { return reach(d).one(); }
 
   static std::string read(const Facts& d) {
     return "levels=" + spell_interval(Read::levels(d)) + " d_v=" + spell_interval(Read::d_v(d))
@@ -93,18 +94,18 @@ struct CarryMatcher {
 
   static bool launch_reflects(const Facts& d) {
     const auto a = arm(d);
-    const int share = CarryPair::width(static_cast<int>(Read::d_v(d).lo));
-    return a.levels == Read::levels(d).lo && a.share == share && a.stamp == Read::stamp(d).lo
-           && a.window == prefill_window(d)
-           && CarryPair::kRequiredBytes <= Read::smem_per_cta_optin(d).lo;
+    const int share = CarryBlock::kQuarter;
+    return a.levels == Read::levels(d).lo && a.share == share
+           && a.stamp == (Planner ? Read::stamp(d).lo : 0) && a.window == prefill_window(d)
+           && CarryBlock::kRequiredBytes <= Read::smem_per_cta_optin(d).lo;
   }
 };
 
 template <>
-struct ArmFamily<family::Carry> : CarryMatcher {};
+struct ArmFamily<family::Carry> : CarryMatcher<false> {};
 
 template <>
-struct ArmFamily<family::CarryPlan> : CarryMatcher {};
+struct ArmFamily<family::CarryPlan> : CarryMatcher<true> {};
 
 //: THE INTRA: its arm is the stored value width, the depth and the widest level's digits at the prefill's window
 template <>

@@ -27,19 +27,20 @@ struct CarryArm {
 
 //: FIXED by the stamp contract, unstamped, coarse and detailed
 inline constexpr int kStampLevels = 3;
-using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * CarryPair::kShares * kStampLevels>;
+using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * kStampLevels>;
 
 //: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
 constexpr int prefill_window(const prefill::Facts& d) {
   using R = prefill::Reader;
   using L = CarryLayout;
   constexpr int window = 4 * L::kPage;
-  const auto fits = all(ge(R::smem_per_cta_optin(d), CarryPair::kRequiredBytes),
-                        ge(R::max_threads_per_sm(d), CarryPair::kWarps * 32),
-                        ge(R::regs_per_sm(d), CarryPair::kWarps * 32 * CarryPair::kRegisters));
+  const auto fits = all(ge(R::smem_per_cta_optin(d), CarryBlock::kRequiredBytes),
+                        ge(R::max_threads_per_sm(d), CarryBlock::kWarps * 32),
+                        ge(R::regs_per_sm(d), CarryBlock::kWarps * 32 * CarryBlock::kRegisters));
   return fits == Truth::kYes ? window : 0;
 }
 
+template <bool Planner>
 constexpr CarryReach carry_reach(const prefill::Facts& d) {
   using R = prefill::Reader;
   using L = CarryLayout;
@@ -52,18 +53,24 @@ constexpr CarryReach carry_reach(const prefill::Facts& d) {
     }
   };
   axis(R::levels(d), 1, L::kMaxLevels, [&](int levels) {
-    ladder(R::d_v(d), 1, CarryPair::kBounds, CarryPair::kShares, hole, [&](std::size_t index) {
-      const int share = CarryPair::kBounds[index] / CarryPair::kMembers;
-      const int window = prefill_window(d);
-      if (!window) return hole();
+    const int window = prefill_window(d);
+    if (!window) return hole();
+    const auto valid = in(R::d_v(d), 1, 2 * L::kWide);
+    if (valid != Truth::kYes) hole();
+    if (valid == Truth::kNo) return;
+    if constexpr (Planner) {
       axis(R::stamp(d), 0, kStampLevels - 1,
-           [&](int stamp) { out.arm({levels, share, window, stamp}); });
-    });
+           [&](int stamp) { out.arm({levels, CarryBlock::kQuarter, window, stamp}); });
+    } else {
+      if (in(R::stamp(d), 0, kStampLevels - 1) != Truth::kYes) return hole();
+      out.arm({levels, CarryBlock::kQuarter, window, 0});
+    }
   });
   return out;
 }
 
-constexpr CarryArm carry_arm(const prefill::Facts& d) { return carry_reach(d).one(); }
+//: The shared call keeps the planner key. The numerical launch always uses stamp zero.
+constexpr CarryArm carry_arm(const prefill::Facts& d) { return carry_reach<false>(d).one(); }
 
 struct CarryCall {
   CarryArm arm;
@@ -71,27 +78,23 @@ struct CarryCall {
   bool stateful;
   int widths[CarryLayout::kMaxLevels], order[CarryLayout::kMaxLevels];
 
-  constexpr int volume() const { return 1 << CarryPair{arm.share}.volume_bits(total_bits); }
-
-  //: A single coefficient stream covers both CTAs, including both passes of a wide value.
-  constexpr int slices() const { return 1; }
-
-  constexpr std::int64_t blocks_per_writer() const {
-    return (std::int64_t{1} << total_bits) / volume() * CarryPair::kMembers;
+  constexpr int volume() const {
+    return 1 << (total_bits < CarryBlock::kVolumeBits ? total_bits : CarryBlock::kVolumeBits);
   }
 
-  //: The CTAs launched as one cluster, as a power of two: the card's largest, within the CTAs
-  //: one head has. One low bit always belongs to the channel partner.
-  constexpr int cluster_bits() const {
-    const int boxes = 1 + total_bits - CarryPair{arm.share}.volume_bits(total_bits);
-    return boxes < CarryLayout::kClusterBits ? boxes : CarryLayout::kClusterBits;
+  constexpr int slices() const {
+    return (channels + CarryBlock::kQuarter - 1) / CarryBlock::kQuarter;
+  }
+
+  constexpr std::int64_t blocks_per_writer() const {
+    return (std::int64_t{1} << total_bits) / volume() * slices();
   }
 };
 
 //: A point descriptor has one stored permutation, reversed here for innermost-first traversal.
 constexpr CarryCall carry_call(const prefill::Facts& d) {
   using R = prefill::Reader;
-  const auto arm = carry_arm(d);
+  const auto arm = carry_reach<true>(d).one();
   const Interval widths[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
                              R::width_bits_4(d)};
   const Interval order[] = {R::stored_level_1(d), R::stored_level_2(d), R::stored_level_3(d),

@@ -36,7 +36,7 @@ SIDES = ("read", "write")
 class RouteFactors:
     """The feature-mapped routing sides in THE INTERNAL FORMAT: q and k as scaled blocks, one a level-side.
 
-    ``read``/``write``: one :class:`~fsla.routing.quant.ScaledBlock` in the ``ROWS`` form a level, its rows TILE-MAJOR
+    ``read``/``write``: one :class:`~fsla.routing.quant.ScaledBlock` in the ``ROWS`` form a level, its rows PLANE-MAJOR
     over ``H`` term planes read and ``H_w`` write heads (each read by ``H / H_w`` consecutive term planes), each
     row UNIT-MAX -- u8 with its largest digit at 255, at every level, a zero a zero -- and its scale the row's max, fp32
     plane-major ``[B, H, T]`` (``H_w`` on the write side). An all-zero row is a dead token at that level. Whatever magnitude a

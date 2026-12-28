@@ -10,6 +10,7 @@
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/math.cuh"
+#include "common/atoms/memory.cuh"
 #include "common/atoms/warp.cuh"
 #include "common/smem_layout.cuh"
 #include "common/static_for.cuh"
@@ -81,9 +82,17 @@ struct Probability {
   }
 
   template <int Depth>
-  __host__ __device__ __forceinline__ float visits(int start, Shape tile) const {
+  __host__ __device__ __forceinline__ float visits(int start, Shape tile,
+                                                   [[maybe_unused]] unsigned base) const {
     float value = 1;
-    static_for<Depth>([&](auto level) { value *= q[start + level][exponent(tile, level)]; });
+    static_for<Depth>([&](auto level) {
+      const auto col = exponent(tile, level);
+#ifdef __CUDA_ARCH__
+      value *= ops::load_shared_f32(base + sizeof(float) * ((start + level) * kPowers + col));
+#else
+      value *= q[start + level][col];
+#endif
+    });
     return value;
   }
 };
@@ -127,6 +136,7 @@ __device__ __forceinline__ int cheapest(float score, int base) {
 template <int Depth, class Policy>
 struct Candidates {
   const Probability& table;
+  unsigned base_address;
   AccessOrder fold, read;
   Policy policy;
   int read_terms, lane;
@@ -137,11 +147,11 @@ struct Candidates {
     const auto f = fold.prefix<Depth>(box, bits);
     const auto r = read.prefix<Depth>(box, bits);
     const float inv = __uint_as_float((127 - bits) << 23);
-    const float writers = table.visits<Depth>(Probability::kWriter, f) * inv;
-    float term_visits = table.visits<Depth>(0, r);
+    const float writers = table.visits<Depth>(Probability::kWriter, f, base_address) * inv;
+    float term_visits = table.visits<Depth>(0, r, base_address);
 #pragma unroll 1
     for (int g = 1; g < read_terms; ++g)
-      term_visits += table.visits<Depth>(g * plan::kCarryMaxLevels, r);
+      term_visits += table.visits<Depth>(g * plan::kCarryMaxLevels, r, base_address);
     term_visits *= inv;
     const int wi = cheapest(policy.score(writers, 1 << bits, policy.writer), base);
     const int ri = cheapest(policy.score(term_visits, 1 << bits, policy.read), base);
@@ -159,8 +169,8 @@ __device__ __forceinline__ int line_count(Shape tile) {
 template <int Depth, int Share, int Window, class Bt, class Policy = Reuse>
 __device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
   using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
-  auto& table = *Tiles::template get<ProbabilityTile>();
-  constexpr plan::CarryPair layout{Share};
+  Probability& table = *Tiles::template get<ProbabilityTile>();
+  static_assert(Share == plan::CarryBlock::kQuarter);
   constexpr int kLevels = plan::kCarryMaxLevels;
 
   const int level = lane % kLevels;
@@ -189,24 +199,23 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
 
   const int axis = lane / kPrefixes;
   const int storage = args.order[level % Depth];
-  const auto fold = rank_levels<Depth>(w, storage, lane);
-  const auto read = rank_levels<Depth>(sum, storage, lane);
+  const AccessOrder fold = rank_levels<Depth>(w, storage, lane);
+  const AccessOrder read = rank_levels<Depth>(sum, storage, lane);
   const Policy policy{2 * args.channels, 4 * (args.channels + 1)};
-  const Candidates<Depth, Policy> choices{table, fold, read, policy, read_terms, lane};
+  const auto base_address = ops::taken_here(ops::smem_addr(&table));
+  const Candidates<Depth, Policy> choices{table,  base_address, fold, read,
+                                          policy, read_terms,   lane};
 
   Shape box = (kSeedBits << (8 * fold.level(0))) | (kSeedBits << (8 * read.level(0)));
   const int grow = args.order[axis % Depth];
   const int limit = ops::last_set(args.widths[grow]);
   const int total = ops::lane_sum(writer ? ops::last_set(args.widths[level]) : 0);
-  const int target = layout.volume_bits(total);
-  //: The box grown is the cluster's: a pair's volume times the cluster's pairs, within the leaves.
-  //: A side's tile stays inside a pair's own box, so it is scored up to the pair's volume.
-  const int region = min(total, target + args.cluster_bits - 1);
+  const int target = min(total, plan::CarryBlock::kVolumeBits);
   int bits = fold.level(0) == read.level(0) ? kSeedBits : 2 * kSeedBits;
   ops::warp_sync();
   auto best = choices.evaluate(box, min(bits, target));
 #pragma unroll 1
-  for (; ops::lane_any(bits < region); ++bits) {
+  for (; ops::lane_any(bits < target); ++bits) {
     const bool legal = axis < Depth && exponent(box, grow) < limit;
     const Shape next = box + (static_cast<Shape>(legal) << (8 * grow));
     const auto candidate = choices.evaluate(next, min(bits + 1, target));
@@ -218,18 +227,61 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     best = {candidate.fold.from(winner), candidate.read.from(winner)};
   }
 
+  //: One lane per pair of disjoint topology prefixes. Their union covers an
+  //: aligned group and each side retains the low digits of the other prefix.
+  Shape read_box = box;
+  unsigned group = 1;
+  if (ops::lane_all(args.cluster > 1)) {
+    const unsigned log_group = 1 + lane / kPrefixes;
+    const unsigned fb = kSeedBits + lane % kPrefixes;
+    const unsigned rb = plan::CarryBlock::kVolumeBits + log_group - fb;
+    Shape topology = 0;
+    int old_f = 0, old_r = 0;
+    static_for<Depth>([&](auto i) {
+      topology |= Shape(ops::last_set(args.widths[i])) << (8 * i);
+      old_f += exponent(best.fold.tile, i);
+      old_r += exponent(best.read.tile, i);
+    });
+    const Shape ft = fold.prefix<Depth>(topology, fb);
+    const Shape rt = read.prefix<Depth>(topology, rb);
+    bool legal = (1u << log_group) <= args.cluster && fb <= 7 && rb >= kSeedBits && rb <= 8;
+    static_for<Depth>([&](auto i) { legal &= !exponent(ft, i) || !exponent(rt, i); });
+    const float fv = table.visits<Depth>(Probability::kWriter, ft, base_address)
+                     * __uint_as_float((127 - fb) << 23);
+    float rv = table.visits<Depth>(0, rt, base_address);
+#pragma unroll 1
+    for (int j = 1; j < read_terms; ++j) rv += table.visits<Depth>(j * kLevels, rt, base_address);
+    rv *= __uint_as_float((127 - rb) << 23);
+    const auto score = [&](float v, int bits, int cost) {
+      return policy.score(v, 1 << bits, cost + Depth * plan::CarryLayout::kUnit);
+    };
+    const float local =
+        score(best.fold.visits, old_f, policy.writer) + score(best.read.visits, old_r, policy.read);
+    const float remote = (plan::CarryBlock::kImageBytes / float(plan::CarryBlock::kVolume * Window))
+                         * (1.0f - __uint_as_float((127 - log_group) << 23));
+    const float cost = score(fv, fb, policy.writer) + score(rv, rb, policy.read) + remote;
+    const int gain = legal && cost < local ? __float_as_int(local - cost) : 0;
+    const int most = ops::lane_max(gain);
+    const int chosen = ops::lowest_set_raw(ops::lane_ballot(gain == most));
+    const Shape x = ops::lane_broadcast(ft, chosen);
+    const Shape y = ops::lane_broadcast(rt, chosen);
+    const int cut = 1 + chosen / kPrefixes;
+    const auto own_f =
+        x | read.prefix<Depth>(y, plan::CarryBlock::kVolumeBits - (kSeedBits + chosen % kPrefixes));
+    const auto own_r = y | fold.prefix<Depth>(x, kSeedBits + chosen % kPrefixes - cut);
+    if (most) {
+      box = own_f;
+      read_box = own_r;
+      best.fold.tile = x;
+      best.read.tile = y;
+      group = 1u << cut;
+    }
+  }
   const int f = line_count<Depth>(best.fold.tile);
   const int t = line_count<Depth>(best.read.tile);
-  //: The cluster box cut the fold side's way is a pair's fold box; cut the read side's way, its
-  //: read box. With one pair per cluster both are the cluster box.
-  const Shape fold_box = fold.template prefix<Depth>(box, target);
-  const Shape read_box = read.template prefix<Depth>(box, target);
   auto& out = *args.record;
   if (writer) {
-    out.box[level] = 1 << exponent(fold_box, level);
-    //: The pairs that hand rows to each other: a level both cuts split alike takes none across, so
-    //: the published cluster box is the larger of the two boxes a level, within the box grown.
-    out.cluster[level] = 1 << max(exponent(fold_box, level), exponent(read_box, level));
+    out.box[level] = 1 << exponent(box, level);
     out.read_box[level] = 1 << exponent(read_box, level);
     out.fold.order[level] = fold.level(level);
     out.read.order[level] = read.level(level);
@@ -237,18 +289,17 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
     out.read.extent[level] = 1 << exponent(best.read.tile, level);
   }
   if (lane == 0) {
+    out.group = group;
+    out.reserved[0] = out.reserved[1] = 0;
     out.fold.lines = f;
     out.read.lines = t;
   }
   //: Geometry fields come from different lanes of this warp.
   ops::warp_sync();
   if (lane == 0) {
-    constexpr int capacity = Bt::kTraits.caps.smem_per_cta_optin;
-    const auto route = plan::carry_route<Depth, Share>(out, capacity);
+    static_assert(Bt::kTraits.caps.smem_per_cta_optin >= plan::CarryBlock::kRequiredBytes);
+    const auto route = plan::carry_route<Depth>(out);
     out.route = route;
-    const int n = route.fragment();
-    out.rings = {2, 2 * layout.steps(n), layout.kMaskBytes, n * layout.kK,
-                 capacity - static_cast<int>(route.end)};
   }
   static_for<kLaneTerms>([&](auto i) {
     const int row = term(i);

@@ -60,13 +60,21 @@ class Graph:
         assert names == visits, (names, visits)
         early = {(a, b) for a, b in zip(actual, actual[1:], strict=False)
                  if (self.nodes[a].family, self.nodes[b].family) in _EARLY}
+        # The output GEMM may request PDL from decode or from the ATen copy that
+        # assembles a completed prefill range. Both trigger only at grid exit.
+        projection_sources = set()
+        if projected_out:
+            if names[-1:] == ("decode",):
+                projection_sources.add(actual[-1])
+            for edge in self.edges:
+                if (self.nodes[edge.source].family == "readout"
+                        and "direct_copy_kernel_cuda" in self.nodes[edge.destination].kernel):
+                    projection_sources.add(edge.destination)
         parents = {i: set() for i in order}
         for edge in self.edges:
             pair = edge.source, edge.destination
             ports = edge.dependency, edge.from_port, edge.to_port
-            # The native output GEMM can request PDL. Decode never calls dependents_launch(), so CUDA
-            # implicitly triggers this edge at grid exit. No earlier consumer or timer has this exception.
-            projection = (projected_out and names[-1:] == ("decode",) and edge.source == actual[-1]
+            projection = (edge.source in projection_sources
                           and self.nodes[edge.destination].kernel.startswith("nvjet_"))
             expected = _PDL if pair in early or (projection and ports != _ORDINARY) else _ORDINARY
             assert ports == expected, (edge, expected)

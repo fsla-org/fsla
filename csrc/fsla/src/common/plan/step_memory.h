@@ -50,10 +50,10 @@ struct StepShape {
     return {workspace, count * per_head};
   }
 
-  //: Each fold box occupies a pair of channel partners.
+  //: Each 32-channel slice owns a CTA per fold box.
   constexpr std::int64_t ctas_per_head(std::int64_t total_bits) const {
     CarryCall call{};
-    call.arm = {static_cast<int>(carry.levels), CarryPair::width(static_cast<int>(channels)), 0, 0};
+    call.arm = {static_cast<int>(carry.levels), CarryBlock::kQuarter, 0, 0};
     call.channels = static_cast<int>(channels);
     call.total_bits = static_cast<int>(total_bits);
     return call.blocks_per_writer();

@@ -209,7 +209,6 @@ def test_decode_graph(scope, width, sparse, timed, evidence):
 
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("carry")
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])
 @torch.no_grad()
 def test_carry_state_graph(timed, evidence):
@@ -267,7 +266,6 @@ def test_public_step_after_producer_is_an_ordinary_launch(intervening):
 
 
 @pytest.mark.cuda
-@pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize(("scope", "order"), [
     ("op", None), ("projected", fsla.HeadFirst), ("projected", fsla.TokenFirst),
     ("layer", fsla.HeadFirst), ("layer", fsla.TokenFirst),
@@ -366,6 +364,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
 
 _CARRY = "carry-alt-k4-16x16-T1024-s59245"
 _LAYER = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
+_PREFILL = ("carry_plan", "carry", "intra", "readout")
 _SUBJECTS = (
     ("kernel_produce_prefill", _LAYER, ("produce_prefill",)),
     ("kernel_produce_decode", _LAYER, ("produce_decode",)),
@@ -374,6 +373,9 @@ _SUBJECTS = (
     ("kernel_carry", _CARRY, ("carry",)),
     ("kernel_intra", _CARRY, ("intra",)),
     ("kernel_readout", _CARRY, ("readout",)),
+    ("op_prefill_synthetic_stateless", _CARRY, _PREFILL),
+    ("op_prefill_synthetic_retaining", _CARRY, _PREFILL),
+    ("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-q4-h4-g4-ctx4096-s7431", _PREFILL),
 )
 
 
@@ -387,7 +389,7 @@ def test_diagnostic_cases_name_registered_subjects():
 
 @pytest.mark.cuda
 @pytest.mark.parametrize(("arm", "name", "visits"), [
-    pytest.param(arm, name, visits, id=arm, marks=pytest.mark.requires_kernel("carry") if "carry" in visits else ())
+    pytest.param(arm, name, visits, id=arm)
     for arm, name, visits in _SUBJECTS
 ])
 @pytest.mark.parametrize("timed", [False, True], ids=["plain", "stopwatch"])

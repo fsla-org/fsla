@@ -191,6 +191,16 @@ __device__ __forceinline__ void stage_box_2d(SmemAddr dst, const void* map, int 
       : "memory");
 }
 
+//: Four independently addressed rows on a one-row tiled map.
+__device__ __forceinline__ void stage_four_rows(SmemAddr dst, const void* map, unsigned x,
+                                                uint4 rows, SmemAddr bar) {
+  asm volatile(
+      "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes"
+      " [%0], [%1, {%2, %3, %4, %5, %6}], [%7];" ::"r"(dst),
+      "l"(map), "r"(x), "r"(rows.x), "r"(rows.y), "r"(rows.z), "r"(rows.w), "r"(bar)
+      : "memory");
+}
+
 __device__ __forceinline__ void stage_box_3d(SmemAddr dst, const void* map, int c0, int c1, int c2,
                                              SmemAddr bar) {
   asm volatile(

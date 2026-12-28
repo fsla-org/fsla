@@ -200,6 +200,16 @@ def _kernel_carried(subject: str, spec, stamp_level: int = 0) -> bool:
     from fsla.ops import decode
     from measure.subjects import SUBJECTS
 
+    if stamp_level and spec.kind == "carry":
+        from hardware.registry import contexts
+
+        if subject != "kernel_carry_plan":
+            return False
+        facts = {"levels": spec.routing.D, "d_v": spec.dv, "stamp": stamp_level}
+        if not any(all(context.facts[k][0] <= v <= context.facts[k][1] for k, v in facts.items())
+                   for context in contexts("prefill", internal=True)):
+            return False
+        return any(depth == spec.routing.D and stamp == stamp_level for depth, _, _, stamp in _carried("carry_plan"))
     if SUBJECTS[subject].kind == "decode" or SUBJECTS[subject].decodes:
         rows = {tuple(row) for row in decode.arms()}
         padded = [channels for channels, _depth, _stamp in rows if channels >= spec.dv]

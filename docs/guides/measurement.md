@@ -140,11 +140,17 @@ Time every head block, token range, intermediate transfer and output assembly in
 For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
 same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
 A one-token call with live state uses decode. A populated result requires numerical carry.
-The isolated `kernel_carry` refuses measurement while numerical carry is unbuilt.
+The isolated `kernel_carry` times one numerical launch over an already prepared plan.
 See the [carry guide](blackwell/carry.md#measurement-boundaries) for its current scope.
 
 A synthetic decode cell supplies the ready operands for `op_decode_synthetic` and the prepared launch for `kernel_decode`.
 On carry cells `op_prefill_synthetic_stateless` and `op_prefill_synthetic_retaining` take a drawn bundle. These controls have no production prefix.
+
+`//measure:session.op-prefill` times both controls on the same 65,536-token draw and a separate
+1,024-token continuation after a 4,096-token production prefix. All three take ready operands
+and include planning, carry, intra and readout. Layer-cell op fixtures request whole 64-token
+tiles from the producer and return only the logical output rows. Prefix creation and state reset
+are outside the measured call.
 Kernel subjects report their stages. The provider records the original cell, timed and prefix plans,
 support statistics and physical fixture storage by category. Support counts logical digits of the stored rows.
 Each read term has its own product.

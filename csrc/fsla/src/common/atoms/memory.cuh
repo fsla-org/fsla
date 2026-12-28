@@ -134,6 +134,24 @@ __device__ __forceinline__ uint32_t load_global_u32_if(const uint32_t* p, bool l
   return v;
 }
 
+__device__ __forceinline__ uint4 load_global_vector_if(const void* ptr, bool live) {
+  uint4 out{};
+  asm volatile("{ .reg .pred p; setp.ne.b32 p, %5, 0; @p ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4]; }"
+               : "+r"(out.x), "+r"(out.y), "+r"(out.z), "+r"(out.w)
+               : "l"(ptr), "r"(int(live))
+               : "memory");
+  return out;
+}
+
+__device__ __forceinline__ unsigned load_shared_byte_if(SmemAddr address, bool live) {
+  unsigned v = 0;
+  asm volatile("{ .reg .pred p; setp.ne.b32 p, %2, 0; @p ld.shared.u8 %0, [%1]; }"
+               : "+r"(v)
+               : "r"(address), "r"(int(live))
+               : "memory");
+  return v;
+}
+
 __device__ __forceinline__ uint2 load_shared_u64_if(SmemAddr a, bool live) {
   uint2 v = make_uint2(0u, 0u);
   asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %3, 0;\n@p ld.shared.v2.u32 {%0, %1}, [%2];\n}\n"
@@ -159,6 +177,24 @@ __device__ __forceinline__ void store_shared_u16_if(SmemAddr a, uint32_t v, bool
                : "memory");
 }
 
+//: A packed channel pair and a padded mass octet, respectively. Completion
+//: credits the byte count on the same destination CTA as the data.
+__device__ __forceinline__ void send_peer_word(SmemAddr dst, unsigned word, SmemAddr ready) {
+  asm volatile("st.async.weak.shared::cluster.mbarrier::complete_tx::bytes.b32 [%0], %1, [%2];"
+               :
+               : "r"(dst), "r"(word), "r"(ready)
+               : "memory");
+}
+
+__device__ __forceinline__ void send_peer_vector(SmemAddr dst, uint4 v, SmemAddr ready) {
+  asm volatile(
+      "st.async.weak.shared::cluster.mbarrier::complete_tx::bytes.v4.b32 "
+      "[%0], {%1,%2,%3,%4}, [%5];"
+      :
+      : "r"(dst), "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "r"(ready)
+      : "memory");
+}
+
 //: 16 BYTES STORED TO A CTA OF THE CLUSTER where `live`; the address is `peer_addr`'s
 __device__ __forceinline__ void store_peer_v4_if(SmemAddr a, uint4 v, bool live) {
   asm volatile(
@@ -172,6 +208,15 @@ __device__ __forceinline__ void store_shared_u32_if(SmemAddr a, uint32_t v, bool
   asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n@p st.shared.u32 [%0], %1;\n}\n" ::"r"(a),
                "r"(v), "r"(static_cast<int>(live))
                : "memory");
+}
+
+//: Publish an aligned four-word record from each participating lane.
+__device__ __forceinline__ void store_shared_u128_if(SmemAddr a, uint4 v, bool live) {
+  asm volatile(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %5, 0;\n"
+      "@p st.shared.v4.u32 [%0], {%1, %2, %3, %4};\n}\n" ::"r"(a),
+      "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "r"(static_cast<int>(live))
+      : "memory");
 }
 
 __device__ __forceinline__ void store_shared_u64_if(SmemAddr a, uint32_t lo, uint32_t hi,
@@ -258,6 +303,18 @@ __device__ __forceinline__ uint4 load_shared_u128(SmemAddr a) {
   asm volatile("ld.shared.v4.u32 {%0,%1,%2,%3}, [%4];"
                : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
                : "r"(a));
+  return v;
+}
+
+//: Read a live record before returning its shared slot. Inactive lanes get zero.
+__device__ __forceinline__ uint4 snapshot_shared_if(SmemAddr a, bool live) {
+  uint4 v{};
+  asm volatile(
+      "{ .reg .pred p; setp.ne.b32 p, %5, 0; "
+      "@p ld.volatile.shared.v4.u32 {%0,%1,%2,%3}, [%4]; }"
+      : "+r"(v.x), "+r"(v.y), "+r"(v.z), "+r"(v.w)
+      : "r"(a), "r"(int(live))
+      : "memory");
   return v;
 }
 

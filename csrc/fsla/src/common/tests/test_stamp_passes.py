@@ -78,8 +78,10 @@ class Stamped:
             _site, copy, launch, first = self.probe.ask(f"site {kernel} {blocks} 4 {cap} {unit}").split()
             self.stream += [("copy", kernel, int(first))] * int(copy) + [("launch", kernel, int(first))] * int(launch)
 
-    def carry(self, *_operands) -> None:
-        self.sites(CARRY)
+    def carry(self, *_operands, prepared=False) -> None:
+        if not prepared:
+            self.sites(CARRY[:1], cap=7)
+        self.sites(CARRY[1:], cap=0)
 
     def intra(self, *_operands) -> None:
         self.sites(INTRA, cap=0)
@@ -139,21 +141,12 @@ def between_launches(stream: list) -> list:
 
 
 def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch, probe):
-    """Stand in for the unfinished carry read. Intra and readout use their unstamped arms."""
-    from fsla.ops.carry import output_planes
+    """Only the planner binds rows before the four launches."""
     from fsla.ops.prefill import _launch
 
     ops, descriptor = _inputs()
     workspace = torch.zeros(1, dtype=torch.uint8)
     stream = _stamped(monkeypatch, probe)
-    ext = Stamped(probe, stream)
-    planes = output_planes(ops.routes, ops.values)
-
-    def carry(*args, **kwargs):
-        ext.carry()
-        return planes
-
-    monkeypatch.setattr("fsla.ops.prefill.carry", carry)
     with Operations(stream):
         _launch(ops, descriptor, workspace, None)
     launches = [entry for entry in stream if entry[0] == "launch"]
@@ -161,8 +154,8 @@ def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch
     order = ["carry_plan_kernel", "carry_kernel", "intra_kernel", "readout_kernel"]
     assert probe.visits == order * 2
     assert [kernel for _, kernel, _ in launches] == order
-    assert [row for _, _, row in launches[2:]] == [-1, -1]
-    assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches[:2]]
+    assert [row for _, _, row in launches[1:]] == [-1, -1, -1]
+    assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches[:1]]
     assert stream.index(copies[-1]) < stream.index(launches[0])
     assert between_launches(stream) == []
     assert any(entry[0] == "op" for entry in stream)
@@ -206,8 +199,8 @@ def test_nested_calls_return_the_play_result_and_keep_other_threads_live(monkeyp
         assert probe.ask("thread") == "thread 1 1"
         return len(stream)
 
-    assert call_passes(descriptor, run) == 5
-    assert [kind for kind, _, _ in stream] == ["copy", "copy", "launch", "launch", "launch"]
+    assert call_passes(descriptor, run) == 4
+    assert [kind for kind, _, _ in stream] == ["copy", "launch", "launch", "launch"]
     ext.sites(CARRY[:1])
     assert [kind for kind, _, _ in stream[-2:]] == ["copy", "launch"]
 
@@ -260,22 +253,22 @@ def test_a_held_call_refuses_what_would_move_or_drop_its_rows(probe):
     name; a call inside a held call's passes runs in them."""
     assert probe.ask("hold") == "hold 1"
     assert probe.ask("hold") == "hold 0"
-    probe.ask("site carry_kernel 128 4 8 1")
+    probe.ask("site first_kernel 128 4 8 1")
     with pytest.raises(RuntimeError, match="unit twice"):
-        probe.ask("site carry_kernel 128 4 8 1")
-    probe.ask("site readout_kernel 64 4 8 2")
+        probe.ask("site first_kernel 128 4 8 1")
+    probe.ask("site second_kernel 64 4 8 2")
     probe.ask("play")
     with pytest.raises(RuntimeError, match="not one call's"):
-        probe.ask("site readout_kernel 64 4 8 2")
+        probe.ask("site second_kernel 64 4 8 2")
     probe.ask("bind 1000000")
     probe.ask("hold")
-    probe.ask("site carry_kernel 128 4 8 1")
-    probe.ask("site readout_kernel 64 4 8 2")
+    probe.ask("site first_kernel 128 4 8 1")
+    probe.ask("site second_kernel 64 4 8 2")
     probe.ask("play")
-    assert probe.ask("site carry_kernel 128 4 8 1") == "site 0 1 0"
+    assert probe.ask("site first_kernel 128 4 8 1") == "site 0 1 0"
     with pytest.raises(RuntimeError, match="1 launched"):
         probe.ask("done")
-    probe.ask("site readout_kernel 64 4 8 2")
+    probe.ask("site second_kernel 64 4 8 2")
     with pytest.raises(RuntimeError, match="past the 2 launches"):
-        probe.ask("site readout_kernel 64 4 8 2")
+        probe.ask("site second_kernel 64 4 8 2")
     probe.ask("done")

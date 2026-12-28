@@ -163,10 +163,43 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
 
 
 def carry(fx) -> Launch:
-    """Do not time the occupancy stub."""
-    from fsla.ops._ext import KernelNotBuilt
+    """Time the numerical launch with the cell's plan and scale products prepared once."""
+    import fsla
+    from fsla.ops.carry import output_planes, prepare_carry, scale_products
+    from fsla.ops.prefill import PrefillContext, descriptor_of
+    from measure.cells import realize
+    from measure.cells.decode import seed
 
-    raise KernelNotBuilt("the carry kernel is not built")
+    spec = fx["cell"]
+    drawn = realize(spec)
+    routes, values, masks, density = bundle_of(spec, drawn)
+    values = values.contiguous()
+    state = None
+    plane = snapshot = None
+    if spec.state != "none":
+        state = fsla.dense_state(routes.topology, batch=routes.batch, write_heads=routes.write_heads,
+                                 d_v=values.shape[-1], device=values.device)
+        plane = state._plane
+        if drawn.entry is not None:
+            seed(state, drawn.entry.to(values.device))
+            snapshot = plane.clone()
+    descriptor = descriptor_of(PrefillContext(routes, values, masks, density, state=state), serving="carry")
+    num, den = output_planes(routes, values)
+    products = scale_products(routes)
+    replay = prepare_carry(routes, values, masks, density, descriptor, num, den,
+                           state_in=plane if snapshot is not None else None, state_out=plane, products=products)
+
+    def reset():
+        num.zero_()
+        den.zero_()
+        if snapshot is not None:
+            plane.copy_(snapshot)
+
+    reset()
+    rows = tuple(block.data for block in (*routes.read, *routes.write))
+    return Launch(call=replay, reset=reset, inputs=(rows, products, values, replay.args[3:5]),
+                  scratch=(replay.args[2],), outputs=(num, den), plane=plane, snapshot=snapshot,
+                  state_bytes=plane.numel() if plane is not None else None)
 
 
 def carry_plan(fx) -> Launch:
@@ -284,12 +317,12 @@ def _layer_prefill(fx, *, scope: str, retain: bool, continued: bool) -> Launch:
         if prefix:
             layer._prefill(fx["x"][:, :prefix].contiguous(), state, output="projected")
         if scope == "op":
-            bundle = produce_prefill(x, layer.routing, layer._weights(x))
+            bundle = produce_prefill(x, layer.routing, layer._weights(x), whole_tiles=True)
 
     if scope == "op":
         def run():
             with torch.no_grad():
-                return fsla.prefill(*bundle, state=state)[0]
+                return fsla.prefill(*bundle, state=state)[0][:, :spec.tokens]
 
         inputs = bundle
     elif scope == "projected":

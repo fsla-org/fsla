@@ -18,13 +18,9 @@ pytestmark = pytest.mark.cuda
 
 @contextmanager
 def _invalid_operand(match):
-    """A missing kernel must escape to the strict requires_kernel check."""
-    from fsla.ops._ext import KernelNotBuilt
-
+    """A bad operand must be rejected at the call boundary."""
     try:
         yield
-    except KernelNotBuilt:
-        raise
     except (RuntimeError, ValueError) as error:
         assert re.search(match, str(error)), str(error)
     else:
@@ -68,7 +64,6 @@ def _launch(routes, values, masks, density):
     carry(routes, values, masks, density, call_descriptor(routes, values, serving="carry"))
 
 
-@pytest.mark.requires_kernel("carry")
 def test_each_write_head_owns_consecutive_token_rows():
     """Each batch and head writes a distinct channel. The first window has no prior writes."""
     from fsla.ops.carry import carry
@@ -89,16 +84,14 @@ def test_each_write_head_owns_consecutive_token_rows():
     assert torch.equal(num[:, :, window:] > 0, markers.bool().unsqueeze(2).expand(-1, -1, window, -1))
 
 
-@pytest.mark.requires_kernel("carry")
 def test_a_bundle_of_unpadded_logical_widths_runs_at_its_aligned_widths():
     """The levels 24 and 16 digits wide are written at 32 and 16 (the bundle's aligned topology), the widths the carry's
     descriptor states: the call runs."""
-    routes, values, masks, density = _bundle((24, 16), 64)
+    routes, values, masks, density = _bundle((24, 16), 32)
     _launch(routes, values, masks, density)
     torch.cuda.synchronize()
 
 
-@pytest.mark.requires_kernel("carry")
 def test_carry_accepts_native_prefill_rows_across_a_window_tail():
     """Feed the producer's mixed-width, tied, two-term output directly to carry."""
     from fsla.ops.produce import produce_prefill
@@ -122,14 +115,13 @@ def test_carry_accepts_native_prefill_rows_across_a_window_tail():
         torch.cuda.synchronize()
 
 
-@pytest.mark.requires_kernel("carry")
 def test_a_sparse_call_of_several_windows_runs():
     """One CTA's call that reuses every ring: three windows, a sparse level over a dense one, so the box holds many
     execution tiles whose lists differ."""
     from fsla.ops.window import window_of
 
     window = window_of()
-    routes, values, masks, density = _bundle((32, 16), 64, shape=(1, 3 * window, 1), live=(2, None))
+    routes, values, masks, density = _bundle((32, 16), 32, shape=(1, 3 * window, 1), live=(2, None))
     _launch(routes, values, masks, density)
     torch.cuda.synchronize()
 
@@ -141,9 +133,8 @@ def test_a_sparse_call_of_several_windows_runs():
     pytest.param((16, 16, 16, 16), 72, (2, 2, 2, 2), id="two-passes"),
     pytest.param((32, 16), 128, (None, None), id="repeated-list"),
 ])
-@pytest.mark.requires_kernel("carry")
 def test_schedule_retires_empty_full_and_partial_windows(logical, channels, live):
-    """All readers and both partners must retire each generation before recycling the ring."""
+    """All workers must retire each generation before recycling the ring."""
     from fsla.ops.window import window_of
 
     window = window_of()
@@ -159,7 +150,6 @@ def test_schedule_retires_empty_full_and_partial_windows(logical, channels, live
     pytest.param((16, 16, 16), (2, None, 2), 64, False, id="sparse-short-last-window"),
     pytest.param((32, 16), (1, 1), 0, True, id="empty-first-window"),
 ])
-@pytest.mark.requires_kernel("carry")
 def test_the_state_crosses_windows_as_the_oracles_does(logical, live, tail, empty_first):
     """A carried call of three windows, or of two and one row tile, leaves the oracle's state, under the rule the
     carry's oracle arms are held to: each window folds onto what the one before it left."""
@@ -184,11 +174,158 @@ def test_the_state_crosses_windows_as_the_oracles_does(logical, live, tail, empt
                        cell=cells["state"])
 
 
+@pytest.mark.parametrize(("widths", "sparse", "channels"), [((32, 32), False, 64), ((16, 16, 16), True, 40)])
+def test_continuation_matches_whole_carry(widths, sparse, channels):
+    """Integer updates survive each store exactly. Read the first exit in place, then into a distinct plane."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.ops.carry import carry
+    from fsla.ops.window import window_of
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from tests.descriptors import call_descriptor
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
+
+    window = window_of()
+    tokens = 2 * window + 64
+    topology = Topology.opaque(widths)
+    t = torch.arange(tokens, device="cuda")
+    levels = []
+    stride = 1
+    for width in widths:
+        x = torch.ones(1, tokens, 1, width, device="cuda")
+        if sparse:
+            x.zero_().scatter_(-1, ((t // stride) % width).view(1, tokens, 1, 1), 1)
+        levels.append(x)
+        stride *= width
+    values = ((t[:, None] + torch.arange(channels, device="cuda")) % 7 - 3).bfloat16().view(1, tokens, 1, channels)
+
+    def bundle(start, stop):
+        rows = [x[:, start:stop] for x in levels]
+        routes = RouteFactors.from_levels(topology, rows, rows)
+        return routes, values[:, start:stop], *fsla.masks_and_density(routes)
+
+    state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=channels, device=values.device)
+    call = oracle_pair.Call(*bundle(0, tokens), entry=state, carried=False)
+    whole = oracle_pair.subject(call)
+    want, cells = oracle_pair.reference(call)
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+        assert_slots_close(whole[slot], want[slot], rule=rule, what=slot, cell=cells[slot])
+
+    for start, stop in ((0, window), (window, 2 * window), (2 * window, tokens)):
+        routes, part, masks, density = bundle(start, stop)
+        output = state if stop < tokens else state.clone()
+        if output is not state:
+            output._plane.zero_()
+        num, den = carry(routes, part, masks, density, call_descriptor(routes, part, state, serving="carry"),
+                         state_in=state._plane if start else None, state_out=output._plane)
+        assert torch.equal(num.transpose(1, 2), whole["num"][:, start:stop])
+        assert torch.equal(den.transpose(1, 2), whole["den"][:, start:stop])
+        state = output
+    assert torch.equal(state.materialize(), whole["state"])
+
+
+@pytest.mark.parametrize("live", [(1, 1), (None, None)], ids=["sparse-read", "dense-read"])
+def test_read_only_windows_preserve_full_precision_mass(live):
+    """Even when readout reuses the mass columns, the state must retain bits below BF16 precision."""
+    import fsla
+    from fsla.ops.carry import carry
+    from fsla.ops.window import window_of
+    from measure.cells.decode import seed
+    from tests.descriptors import call_descriptor
+
+    tokens = 2 * window_of() + 64
+    routes, values, masks, density = _bundle((32, 32), 64, shape=(1, tokens, 1), live=live, empty_prefix=tokens)
+    state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=values.device)
+    entry = torch.zeros(1, *state.shape[2:], device=values.device)
+    entry[..., -1] = 1 + torch.arange(entry.shape[1], device=values.device) * 2.0**-19
+    seed(state, entry)
+    _, den = carry(routes, values, masks, density, call_descriptor(routes, values, state, serving="carry"),
+                   state_in=state._plane, state_out=state._plane)
+    assert (den > 0).all()
+    assert torch.equal(state.materialize()[0, 0, :, -1], entry[0, :, -1])
+
+
+def test_read_mass_preserves_small_terms():
+    """Four subnormal contributions sum exactly to a normal denominator."""
+    import fsla
+    from fsla.ops.carry import carry
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from measure.cells.decode import seed
+    from tests.descriptors import call_descriptor
+
+    read = torch.zeros(1, 64, 4, 16, device="cuda")
+    read[..., 0] = 2.0 ** -63
+    routes = RouteFactors.from_levels(Topology.opaque((16,), 4), [read], [torch.zeros_like(read[:, :, :1])])
+    values = torch.zeros(1, 64, 1, 32, dtype=torch.bfloat16, device="cuda")
+    state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=32, device="cuda")
+    entry = torch.zeros(1, 16, 33, device="cuda")
+    entry[:, 0, -1] = 2.0 ** -64
+    seed(state, entry)
+    _, den = carry(routes, values, *fsla.masks_and_density(routes),
+                   call_descriptor(routes, values, state, serving="carry"), state_in=state._plane)
+    assert torch.equal(den, torch.full_like(den, 2.0 ** -125))
+
+
+@pytest.mark.parametrize("writers", [1, 33, 65])
+def test_odd_packet_runs_update_each_leaf_once(writers):
+    """Both full intervals receive an odd explicit run, an empty window and a full implicit run."""
+    import fsla
+    from fsla.ops.carry import carry
+    from fsla.ops.window import window_of
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from tests.descriptors import call_descriptor
+
+    window = window_of()
+    levels = torch.ones(1, 3 * window, 1, 32, device="cuda")
+    write = levels.clone()
+    write[:, writers:2 * window] = 0
+    routes = RouteFactors.from_levels(Topology.opaque((32, 32)), [levels, levels], [write, levels])
+    masks, density = fsla.masks_and_density(routes)
+    values = torch.ones(1, 3 * window, 1, 64, device="cuda", dtype=torch.bfloat16)
+    state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=values.device)
+    num, den = carry(routes, values, masks, density, call_descriptor(routes, values, state, serving="carry"),
+                     state_out=state._plane)
+    assert (den[..., window:] == 1024 * writers).all()
+    assert (num[:, :, window:] == 1024 * writers).all()
+    assert (state.materialize() == writers + window).all()
+
+
+@pytest.mark.parametrize("width", [64, 128])
+def test_exit_mass_retains_small_writes_after_a_large_one(width):
+    """Eight small writes together fall just below one fp32 ulp at the first rounded coefficient."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.masks import PREFILL, Masks
+    from fsla.routing.types import Topology
+    from tests.oracle.tolerances import CARRY_STATE
+
+    tokens = 1 << 18
+    read = torch.ones(1, tokens, 1, width, device="cuda")
+    write = torch.full_like(read, 255 * 2.0**-34)
+    write[:, 0] = 1.0077663660049438
+    routes = RouteFactors.from_levels(Topology.opaque((width,)), [read], [write])
+    values = torch.zeros(1, tokens, 1, 64, device=read.device, dtype=torch.bfloat16)
+    masks = Masks(PREFILL, ((None,),), (None,))
+    density = torch.full((2, 1), 255, dtype=torch.uint8, device=read.device)
+    entry = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=read.device)
+    call = oracle_pair.Call(routes=routes, values=values, masks=masks, density=density, entry=entry, carried=False)
+    got = oracle_pair.subject(call)
+    want, cells = oracle_pair.reference(call)
+    assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="exit state", cell=cells["state"])
+
+
 @pytest.mark.parametrize("channels", [8, 24, 32, 40, 72, 104, 128])
-@pytest.mark.requires_kernel("carry")
 def test_carry_channel_tails_and_batch_stride(channels):
-    """The pair shares a narrow exponent or reuses one wide coefficient tile. A different entry and
-    value stream in each batch and head catches an incorrect global row stride or channel owner."""
+    """Each 32-channel slice owns an exponent. Distinct values across batches and heads
+    expose an incorrect row stride or channel owner."""
     from fsla_devtools.compare import assert_slots_close
 
     import fsla
@@ -203,12 +340,11 @@ def test_carry_channel_tails_and_batch_stride(channels):
     call = oracle_pair.Call(routes=routes, values=values, masks=masks, density=density, entry=entry, carried=True)
     got = oracle_pair.subject(call)
     want, cells = oracle_pair.reference(call)
-    assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="paired fold state", cell=cells["state"])
+    assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="carry state", cell=cells["state"])
 
 
 @pytest.mark.parametrize("side", ["read", "write"])
 @pytest.mark.parametrize("legacy", [False, True], ids=["logical-width", "rank-six"])
-@pytest.mark.requires_kernel("carry")
 def test_a_level_at_an_unaligned_width_is_refused_at_the_launch(side, legacy):
     """A 40-digit level has contiguous rows at the aligned width of 64."""
     routes, values, masks, density = _bundle((40, 16), 64)
@@ -222,7 +358,6 @@ def test_a_level_at_an_unaligned_width_is_refused_at_the_launch(side, legacy):
 
 @pytest.mark.parametrize("side", ["read", "write"])
 @pytest.mark.parametrize("offset", [16, 32, 64, 112, 128])
-@pytest.mark.requires_kernel("carry")
 def test_routing_alignment_uses_the_effective_base_before_planning(side, offset):
     """A displaced routing view may start at the next aligned address. Reject weaker bases before writes."""
     from fsla.ops.carry import carry
@@ -252,7 +387,6 @@ def test_routing_alignment_uses_the_effective_base_before_planning(side, offset)
     assert torch.all(workspace == 37)
 
 
-@pytest.mark.requires_kernel("carry")
 def test_a_mask_at_an_unaligned_width_is_refused_at_the_launch():
     """The same level's mask at its logical 40 columns, not the aligned 64, is refused by the planning launch."""
     from fsla.routing.masks import Masks
@@ -271,8 +405,7 @@ def test_a_value_width_off_the_piece_is_refused_by_name():
         _launch(routes, values[..., :39].contiguous(), masks, density)
 
 
-@pytest.mark.requires_kernel("carry")
-def test_stamped_carry_owns_its_rows_until_reset():
+def test_carry_records_only_the_planner_until_reset():
     """Reject overlapping and misaligned binds and stream changes. A failed pass leaves ordinary launches live."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -291,9 +424,8 @@ def test_stamped_carry_owns_its_rows_until_reset():
         carry(*bundle, descriptor)
         launches = ops.fsla_trace_launches()
         records = [line.split() for line in launches.splitlines()]
-        assert [record[0] for record in records] == ["carry_plan_kernel", "carry_kernel"]
-        # The planner uses four warps. The paired carry records all eight warpgroups.
-        assert [int(record[3]) for record in records] == [4, 32]
+        assert [record[0] for record in records] == ["carry_plan_kernel"]
+        assert [int(record[3]) for record in records] == [4]
         shifted = torch.zeros(17, dtype=torch.int32, device="cuda")[1:].view(-1, 2)
         assert shifted.is_contiguous() and shifted.data_ptr() % 8 == 4
         with pytest.raises(RuntimeError, match="8-byte aligned"):

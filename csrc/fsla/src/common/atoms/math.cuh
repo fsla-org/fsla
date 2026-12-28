@@ -12,6 +12,11 @@
 
 namespace fsla {
 namespace ops {
+__device__ __forceinline__ uint2 decrement_with_carry(unsigned x) {
+  uint2 v;
+  asm("add.cc.u32 %0, %2, 0xffffffff; addc.u32 %1, 0, 0;" : "=r"(v.x), "=r"(v.y) : "r"(x));
+  return v;
+}
 
 //: THE SQUARE ROOT ON THE SPECIAL-FUNCTION UNIT (`sqrt.approx.f32`, one `MUFU`): never the IEEE root's slow-path call,
 //: whose register convention spills a body holding its registers full. -- see docs/guides/atoms.md

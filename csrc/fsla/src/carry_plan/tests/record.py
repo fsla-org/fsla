@@ -8,10 +8,10 @@ import struct
 
 import torch
 
-#: The record's range bases, one a level of each read term and of the write, then its cluster and read boxes.
+#: The record's range bases, one a level of each read term and of the write, then the aligned route.
 _BASES = struct.Struct("<68I")
 _BASES_AT, _RECORD = 60, 384
-_BOXES_AT = _BASES_AT + _BASES.size
+_ROUTE_AT = 336
 
 
 def _traversal(record, offset, depth):
@@ -28,33 +28,44 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     box = struct.unpack_from("<4H", record)[:depth]
     fold, f_order = _traversal(record, 8, depth)
     read, r_order = _traversal(record, 24, depth)
-    assert math.prod(box) == min(math.prod(widths), 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
-    cluster, read_box = (struct.unpack_from("<4H", record, at)[:depth] for at in (_BOXES_AT, _BOXES_AT + 8))
+    assert 0 < dv <= 128 and dv % 8 == 0
+    assert math.prod(box) == min(math.prod(widths), 1024)
+    read_box = struct.unpack_from("<4H", record, 40)[:depth]
+    group, = struct.unpack_from("<I", record, 48)
+    assert group in (1, 2, 4)
     assert math.prod(read_box) == math.prod(box)
-    #: the cluster box is the CTAs that exchange rows: a level, the larger of the two boxes
-    assert cluster == tuple(max(b, s) for b, s in zip(box, read_box, strict=True))
-    for w, c, b, s, f, r in zip(widths, cluster, box, read_box, fold, read, strict=True):
-        assert min(c, b, s, f, r) > 0 and w % c == 0 and c % b == 0 and c % s == 0 and b % f == 0 and s % r == 0
+    assert math.prod(map(max, box, read_box)) == group * math.prod(box)
+    for w, b, other, f, r in zip(widths, box, read_box, fold, read, strict=True):
+        assert min(b, other, f, r) > 0 and w % b == w % other == 0 and b % f == other % r == 0
+    if group > 1:
+        assert math.prod(fold) * math.prod(read) == group * 1024
+        assert all(min(f, r) == 1 for f, r in zip(fold, read, strict=True))
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    windows, slots, mask_bytes, digit_bytes, spare = struct.unpack_from("<5i", record, 40)
-    share = 16 if dv <= 32 else 32 if dv <= 64 else 64
-    n = min(math.prod(fold), 64 if share == 64 else 128)
-    assert math.prod(cluster) // math.prod(box) in (1, 2, 4)
-    assert windows == 2 and mask_bytes == 16384 and spare >= 0
-    assert slots == (4 if share == 64 or n == 128 else 8)
-    code, fs, rs, a, b, f_raw, r_raw, end = struct.unpack_from("<8I", record, 352)
-    assert end and (16 << (code & 3)) == n
-    assert (16 << (code >> 2 & 7)) == math.prod(fold)
-    assert (16 << (code >> 5 & 7)) == math.prod(read)
-    band, group = 16 << (code >> 8 & 7), 1 << (code >> 11 & 3)
-    assert band <= math.prod(read) and 16 * group <= band
-    assert (16 << (code >> 19 & 7)) == math.prod(box)
-    assert a == 56 * 1024 + math.prod(box) * (2 * share + 24)
-    assert b == a + 4096 * group and f_raw == b + slots * n * 32
-    assert r_raw == f_raw + fs * (2 << (code >> 13 & 3))
-    assert end == r_raw + rs * (2 << (code >> 15 & 3))
-    assert digit_bytes == n * 32
+    v, f, r, n, active, split, band, groups, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
+    assert (v, f, r) == tuple(map(math.prod, (box, fold, read)))
+    assert n == min(f, 128) and panel == 128 * n
+    assert active == min(4, -(-v // (4 * n)))
+    assert split in (min(fold[f_order[0]], n) // 2, n // 2)
+    assert band in (16, 32, 64, 128) and band <= r and groups in (1, 2)
+    assert end <= 224 * 1024
+
+    def row_bytes(shape, order, count):
+        size = 0
+        for axis in order:
+            size += max(32, min(shape[axis], count))
+            count = max(1, count // shape[axis])
+        return size
+
+    assert rp == max(4096, 128 * row_bytes(read, r_order, band))
+    assert fp == 64 * row_bytes(fold, f_order, n)
+
+    def allocation(count):
+        return 112 * 1024 + sum(max(panel + fp if team < active * count else 0,
+                                    rp + 4096 * (team == 3 and team < active)) for team in range(4))
+
+    assert groups == (2 if 2 * active <= 4 and allocation(2) <= 224 * 1024 else 1)
+    assert end == allocation(groups)
     bases = _BASES.unpack_from(record, _BASES_AT)
     output = packed[_RECORD:].view(torch.int32)
     offset = 0
@@ -71,4 +82,4 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
                 reduced = reduced[:, 0::2] | reduced[:, 1::2]
             assert torch.equal(output[start:start + reduced.numel()], reduced.flatten()), (row, level)
         offset += widths[level]
-    return box, fold, read, f_order, r_order, read_box
+    return box, fold, read, f_order, r_order

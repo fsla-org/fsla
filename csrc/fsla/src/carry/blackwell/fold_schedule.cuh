@@ -1,0 +1,47 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// Fold batch ownership is independent of the number of contributing tokens.
+#pragma once
+
+#include "carry/blackwell/fold.cuh"
+#include "carry/blackwell/pages.cuh"
+
+namespace fsla::carry::blackwell {
+
+struct FoldProgram {
+  FoldGeometry geometry;
+  unsigned batch;
+
+  __host__ __device__ constexpr unsigned length(uint4 counts, unsigned rank) const {
+    return 4 * batch + rank < geometry.fragments ? member(counts, rank >> geometry.fan_bits) : 0;
+  }
+
+  __host__ __device__ constexpr FoldRun run(uint4 counts, unsigned first, unsigned span) const {
+    return {batch,
+            first,
+            span,
+            geometry.fan_bits,
+            length(counts, 0) | (length(counts, 1) << 16),
+            length(counts, 2) | (length(counts, 3) << 16)};
+  }
+
+  __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned window,
+                       unsigned start, unsigned width, unsigned extent) const {
+    const auto shift = geometry.lists_log();
+    const auto source = writer.lane & (geometry.lists() - 1);
+    const auto n = member(counts, source);
+    const unsigned stop = (extent + 15) >> 4;
+    const unsigned capacity = InstructionBatch::kPackets >> shift;
+#pragma unroll 1
+    for (unsigned at = 0; at < stop; at += capacity) {
+      const auto span = min(stop - at, capacity);
+      const auto column = writer.lane >> shift;
+      const auto offset = (at + column) * 16;
+      const bool live = (source < width) & (column < span) & (n != plan::CarryBlock::kWindow)
+                        & (start + offset < n);
+      writer.deliver(ids, run(counts, (start >> 4) + at, span).encode(window), 1,
+                     IdStage::base(source, width) + offset, live);
+    }
+  }
+};
+}  // namespace fsla::carry::blackwell

@@ -219,7 +219,7 @@ kernel_obligations(
     stored = "@fsla//csrc/fsla/src/intra:time",
     floor = "//csrc/fsla/src/intra:floor",
     unit = "csrc/fsla/src/intra/tests/test_intra_contract.py",
-    integration = {"owed": "the composed prefill waits on the readout"},
+    integration = "tests/integration/test_forward_graphs.py::test_prefill_graph",
     first_run = "unit",
     layout = "csrc/fsla/src/intra/tests/test_intra_storage.py::test_round_trip_of_the_values_and_their_ones",
 )

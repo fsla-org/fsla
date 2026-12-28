@@ -13,45 +13,52 @@ namespace fsla::plan {
 
 //: FIXED by the read term limit
 inline constexpr int kMaxReadTerms = 16;
-inline constexpr int kCarryMaxLevels = CarryLayout::kMaxLevels;
 
-struct CarryTraversal {
-  std::uint16_t extent[kCarryMaxLevels];
-  std::uint8_t order[kCarryMaxLevels];
-  int lines;
-};
-
-//: The planner publishes this once. All offsets count bytes from the same arena.
-struct CarryRoute {
-  unsigned code, fold_pitch, read_pitch, a, b, fold_raw, read_raw, end;
 #if defined(__CUDACC__)
 #define FSLA_ROUTE_FN __host__ __device__
 #else
 #define FSLA_ROUTE_FN
 #endif
-  FSLA_ROUTE_FN constexpr unsigned fragment() const { return 16u << (code & 3); }
 
-  FSLA_ROUTE_FN constexpr unsigned fold() const { return 16u << ((code >> 2) & 7); }
+//: Byte offsets are relative to the beginning of one CTA's shared allocation.
+struct CarryRoute {
+  unsigned volume, fold, read, fragment;
+  unsigned active, split, band, groups;
+  unsigned panel_bytes, fold_pitch, read_pitch, end;
 
-  FSLA_ROUTE_FN constexpr unsigned read() const { return 16u << ((code >> 5) & 7); }
+  FSLA_ROUTE_FN constexpr unsigned staffed() const { return active * groups; }
 
-  FSLA_ROUTE_FN constexpr unsigned band() const { return 16u << ((code >> 8) & 7); }
+  FSLA_ROUTE_FN constexpr unsigned owner(unsigned group) const {
+    return group < active ? group : group - active;
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned group() const { return 1u << ((code >> 11) & 3); }
+  FSLA_ROUTE_FN constexpr unsigned pitch() const {
+    const unsigned fold_bytes = panel_bytes + fold_pitch;
+    return fold_bytes > read_pitch ? fold_bytes : read_pitch;
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned fold_depth() const { return 2u << ((code >> 13) & 3); }
+  //: Fold panels and read landings never cross a team boundary. Only the
+  //: last team's read result aliases mass, so its backup cannot shift a base.
+  FSLA_ROUTE_FN constexpr unsigned base(unsigned team) const {
+    const unsigned occupied = team < staffed() ? team : staffed();
+    return CarryBlock::kFixedBytes + team * read_pitch + occupied * (pitch() - read_pitch);
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned read_depth() const { return 2u << ((code >> 15) & 3); }
+  FSLA_ROUTE_FN constexpr bool saves_mass(unsigned team) const {
+    return team == CarryBlock::kSchedulers - 1 && team < active;
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned lines() const { return 1u << ((code >> 17) & 3); }
+  FSLA_ROUTE_FN constexpr unsigned bytes() const {
+    constexpr unsigned last = CarryBlock::kSchedulers - 1;
+    const unsigned read_end =
+        base(last) + read_pitch + (saves_mass(last) ? CarryBlock::kMassBytes : 0);
+    const unsigned fold_end = base(CarryBlock::kSchedulers);
+    return fold_end > read_end ? fold_end : read_end;
+  }
 
-  FSLA_ROUTE_FN constexpr unsigned volume() const { return 16u << ((code >> 19) & 7); }
-
-  FSLA_ROUTE_FN static constexpr unsigned read_width(unsigned extent, unsigned shift,
-                                                     unsigned band) {
-    const unsigned available = band >> shift;
-    const unsigned covered = extent < available ? extent : available;
-    return covered < 16 ? 16 : covered;
+  FSLA_ROUTE_FN constexpr unsigned landing(unsigned team, unsigned rank, bool reading) const {
+    const unsigned stride = reading ? read_pitch : fold_pitch;
+    return base(team) + (reading ? 0 : panel_bytes) + rank * (stride / CarryBlock::kStreamWarps);
   }
 };
 
@@ -60,88 +67,102 @@ struct CarryRoute {
 struct alignas(128) CarryPlan {
   std::uint16_t box[kCarryMaxLevels];
   CarryTraversal fold, read;
-  CarryRings rings;
-  std::uint32_t range_base[kMaxReadTerms + 1][kCarryMaxLevels];
-  //: The cluster box holds its CTAs' fold boxes and, cut the read side's way, their read boxes.
-  std::uint16_t cluster[kCarryMaxLevels];
   std::uint16_t read_box[kCarryMaxLevels];
+  unsigned group;
+  std::uint32_t reserved[2];
+  std::uint32_t range_base[kMaxReadTerms + 1][kCarryMaxLevels];
   alignas(16) CarryRoute route;
+
+  FSLA_ROUTE_FN constexpr unsigned enclosing(unsigned i) const {
+    return box[i] < read_box[i] ? read_box[i] : box[i];
+  }
 };
 
 //: FIXED by the shared prefill plan record ABI.
-static_assert(offsetof(CarryPlan, route) == 352 && sizeof(CarryPlan) == 384);
+static_assert(offsetof(CarryPlan, range_base) == 60 && offsetof(CarryPlan, route) == 336
+              && sizeof(CarryPlan) == 384);
 
-//: First fit two landings on each side. Halve only the physical read band.
-//: Fund two A teams, then double whole rings in alternating priority order.
-template <int Depth, int Share>
-FSLA_ROUTE_FN constexpr CarryRoute carry_route(const CarryPlan& p, unsigned capacity) {
-  constexpr CarryPair pair{Share};
-  const auto log = [](unsigned x) {
-    unsigned result = 0;
-    while (x > 1) {
-      x >>= 1;
-      ++result;
-    }
-    return result;
-  };
-
-  unsigned volume = 1, fold = 1, read = 1;
-  for (int i = 0; i < Depth; ++i) {
-    volume *= p.box[i];
-    fold *= p.fold.extent[i];
-    read *= p.read.extent[i];
+//: Extents and tile sizes are positive powers of two.
+FSLA_ROUTE_FN constexpr unsigned carry_shift(unsigned extent) {
+  unsigned shift = 0;
+  while (extent > 1) {
+    extent >>= 1;
+    ++shift;
   }
+  return shift;
+}
 
-  const unsigned n = pair.fragment(fold), steps = pair.steps(n);
-  const unsigned lead = p.fold.extent[p.fold.order[0]];
-  unsigned lines = (lead < n / 2 ? lead : n / 2) / 16;
-  unsigned columns = 0, stride = 1;
-  for (int i = 0; i < Depth; ++i) {
-    const unsigned e = p.fold.extent[p.fold.order[i]], bit = (n / 2) >> log(stride);
-    const unsigned width = bit >= 16 && bit < e ? e / 2 : e;
-    columns += width < 32 ? 32 : width;
-    stride *= e;
-  }
-  const unsigned fs = (fold == n ? 64 : 32) * columns;
-  const unsigned a = CarryPair::kPrefixBytes + volume * (pair.read_n() + CarryPair::kOctet);
-  const unsigned base = a + 2 * steps * 32 * n + 2 * fs;
+//: The layout uses the padded pitch. A worker keeps only the projected bytes of a row.
+struct CarryProjection {
+  unsigned pitch, words;
 
-  unsigned band = read, rs = 0;
-  for (;;) {
-    unsigned at = 0;
-    rs = 0;
+  template <int Depth>
+  FSLA_ROUTE_FN static constexpr CarryProjection of(const CarryTraversal& side, unsigned span) {
+    CarryProjection out{};
     for (int i = 0; i < Depth; ++i) {
-      const unsigned e = p.read.extent[p.read.order[i]];
-      const unsigned width = CarryRoute::read_width(e, at, band);
-      rs += 64 * (width < 32 ? 32 : width);
-      at += log(e);
+      const unsigned e = side.extent[side.order[i]];
+      const unsigned width = span < e ? span : e;
+      out.pitch += width < 32 ? 32 : width;
+      out.words += (width + 3) / 4;
+      span = ((span - 1) >> carry_shift(e)) + 1;
     }
-    if (base + 4096 + 2 * rs <= capacity) break;
-    if (band <= 32) return {};
-    band /= 2;
+    return out;
   }
+};
 
-  unsigned group = band < 64 ? band / 16 : 4;
-  while (base + group * 4096 + 2 * rs > capacity) group /= 2;
-  unsigned fd = 2, rd = 2, used = base + group * 4096 + 2 * rs;
-  constexpr unsigned read_max = Depth == 1 ? 8 : Depth == 2 ? 4 : 2;
-  const unsigned fold_max = fold > n && Depth > 2 ? 4 : 8;
-  for (int k = 0; k < 2; ++k) {
-    if (fd < fold_max && used + fd * fs <= capacity) {
-      used += fd * fs;
-      fd *= 2;
-    }
-    if (rd < read_max && used + rd * rs <= capacity) {
-      used += rd * rs;
-      rd *= 2;
+//: The lowest digit is contiguous. Split the leading bytes or divide the outside tuples.
+//: Each extra leading octet costs a load and twelve packed operations. A split of the
+//: slowest axis saves half its byte conversions and half the ordered factor products.
+template <int Depth>
+FSLA_ROUTE_FN constexpr unsigned fold_split(const CarryTraversal& side, unsigned n) {
+  unsigned span = n, last = 1;
+  const unsigned lead = side.extent[side.order[0]] < n ? side.extent[side.order[0]] : n;
+  for (int i = 0; i < Depth; ++i) {
+    const unsigned e = side.extent[side.order[i]];
+    const unsigned width = span < e ? span : e;
+    if (width > 1) last = width;
+    span = ((span - 1) >> carry_shift(e)) + 1;
+  }
+  const unsigned outside = n >> carry_shift(lead);
+  return outside > 1 && 13 * (lead / 16) > last + Depth * (outside / 2) ? lead / 2 : n / 2;
+}
+
+//: Choose the longest register-fitting K band with room for both phases
+//: of every private team arena. The read drain reuses one rank's landing.
+template <int Depth>
+FSLA_ROUTE_FN constexpr CarryRoute carry_route(const CarryPlan& p) {
+  unsigned v = 1, f = 1, r = 1;
+  for (int i = 0; i < Depth; ++i) {
+    v *= p.box[i];
+    f *= p.fold.extent[i];
+    r *= p.read.extent[i];
+  }
+  const unsigned n = f < CarryBlock::kMaxFragment ? f : CarryBlock::kMaxFragment;
+  const unsigned groups = ((v - 1) >> (2 + carry_shift(n))) + 1;
+  const unsigned active = groups < CarryBlock::kSchedulers ? groups : CarryBlock::kSchedulers;
+  const unsigned fold_bytes = 64 * CarryProjection::of<Depth>(p.fold, n).pitch;
+  const unsigned split = fold_split<Depth>(p.fold, n);
+  //: FIXED by the stripe, a 16-token step, two 32-row panels and 60 live context
+  //: and temporary registers with eight positions of headroom.
+  for (unsigned band = r < 128 ? r : 128; band >= 16; band /= 2) {
+    const auto width = CarryProjection::of<Depth>(p.read, band);
+    if (width.words + 60 + 8 > CarryBlock::kRegisters) continue;
+    constexpr auto rows = CarryBlock::kReadRows;
+    const unsigned raw = rows * width.pitch;
+    const unsigned rp = raw < 4096 ? 4096 : raw;
+    CarryRoute result{v, f, r, n, active, split, band, 1, 128 * n, fold_bytes, rp, 0};
+    result.end = result.bytes();
+    if (result.end <= CarryBlock::kRequiredBytes) {
+      if (2 * active <= CarryBlock::kSchedulers) {
+        auto paired = result;
+        paired.groups = 2;
+        paired.end = paired.bytes();
+        if (paired.end <= CarryBlock::kRequiredBytes) return paired;
+      }
+      return result;
     }
   }
-
-  const unsigned code = log(n / 16) | log(fold / 16) << 2 | log(read / 16) << 5
-                        | log(band / 16) << 8 | log(group) << 11 | log(fd / 2) << 13
-                        | log(rd / 2) << 15 | log(lines) << 17 | log(volume / 16) << 19;
-  const unsigned b = a + 4096 * group, raw = b + 2 * steps * 32 * n;
-  return {code, fs, rs, a, b, raw, raw + fd * fs, used};
+  return {};
 }
 
 #undef FSLA_ROUTE_FN

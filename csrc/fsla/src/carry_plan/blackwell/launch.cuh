@@ -24,8 +24,7 @@ struct Arguments {
   Mask masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
   int widths[plan::kCarryMaxLevels], order[plan::kCarryMaxLevels];
   int read_terms, channels;
-  //: The CTAs of a carry cluster as a power of two: the host's launch decides it.
-  int cluster_bits;
+  unsigned cluster;
   int slots[(plan::kMaxReadTerms + 1) * plan::kCarryMaxLevels];
   int planes;
   std::int64_t largest_plane_words;

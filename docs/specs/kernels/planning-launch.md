@@ -7,7 +7,7 @@ applies-to:
 ---
 ## What
 
-One cooperative launch chooses [the box](carry.md#cost-model) and each side's execution tile.
+One cooperative launch chooses [the boxes](carry.md#cost-model) and each side's execution tile.
 <a id="plan-record"></a>The planner writes those choices and their storage layout to the op's private workspace.
 Range writers use the published record to reduce the masks for exactly those ranges. The
 [Blackwell policy](carry_plan/blackwell.md) selects the geometry on device.

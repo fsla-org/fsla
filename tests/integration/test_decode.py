@@ -18,7 +18,6 @@ from tests.integration.stream_discipline import (
 )
 
 
-@pytest.mark.requires_kernel("carry")
 @pytest.mark.cuda
 @pytest.mark.parametrize("width", [45, 65, 96, 97, 128])
 @torch.no_grad()

@@ -106,13 +106,16 @@ def test_a_binary_built_under_a_narrowed_contract_is_refused_though_its_own_tabl
         provider.arms(by_name(DECODE_CELL))
 
 
-def test_stamped_entries_require_a_kernel(binary):
+def test_stamped_entries_require_a_kernel(binary, monkeypatch):
+    import dataclasses
+
+    tables = {"carry": [(2, 32, 4096, 0)], "carry_plan": [(2, 32, 4096, 1)], "decode": binary.decode}
+    monkeypatch.setattr(provider, "_carried", lambda family: tables[family])
     assert set(provider.arms(by_name(DECODE_CELL), stamp_level=1)) == {"kernel_decode"}
     assert not provider.arms(by_name(DECODE_CELL), stamp_level=2)
     cell = by_name("carry-alt-k4-256x256-T1024-s26361")
-    stamped = set(provider.arms(cell, stamp_level=1))
-    assert {"kernel_carry", "kernel_carry_plan"} <= stamped <= set(provider.arms(cell))
-    assert "op_prefill_synthetic_stateless" not in stamped
+    assert set(provider.arms(cell, stamp_level=1)) == {"kernel_carry_plan"}
+    assert not provider.arms(dataclasses.replace(cell, dv=32), stamp_level=1)
 
 
 def test_a_subject_applies_by_the_cells_facts_never_its_name():
@@ -213,13 +216,6 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
         topology=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
 
 
-def test_unbuilt_carry_never_creates_a_timing_sample():
-    from fsla.ops._ext import KernelNotBuilt
-
-    with pytest.raises(KernelNotBuilt, match="carry kernel is not built"):
-        SUBJECTS["kernel_carry"].build({"cell": by_name("carry-alt-k4-16x16-T1024-s59245")})
-
-
 @pytest.mark.parametrize("arm", ["kernel_carry_plan", "kernel_carry"])
 def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch, arm):
     """Exercise the installed Timed interface without creating a CUDA stopwatch or running a launch."""
@@ -237,6 +233,33 @@ def test_timing_entry_hands_the_launch_and_reset_to_devtools(binary, monkeypatch
     assert timed.reset is launch.reset
     assert timed.outside_allocator is launch.outside_allocator
     assert timed.built["subject"] == arm
+
+
+@pytest.mark.cuda
+def test_planner_stamp_rows(monkeypatch, tmp_path):
+    """The standalone planner records one geometry, grid publication and range phase per warp."""
+    import json
+    from collections import defaultdict
+
+    from fsla_devtools.timing.reps import run_reps
+
+    monkeypatch.setattr(provider, "_refuse_a_partial_binary", lambda: None)
+    monkeypatch.setattr(provider, "_build_config", lambda: {"iteration": False, "ptxas": "x"})
+    monkeypatch.setenv("WARPLINE_RECORD_DIR", str(tmp_path))
+    cell = by_name("carry-alt-k4-256x256-T1024-s26361")
+    timed = provider.timed(cell, {"arm": "kernel_carry_plan", "stamp_level": 1})
+    run_reps(timed, reps=1, warmup=1, out=str(tmp_path))
+    record, = tmp_path.glob("*.record.json")
+    data = json.loads(record.read_text())
+    assert data["source"]["kernel"] == "carry_plan_kernel" and not data["dropped"]
+    rows = defaultdict(list)
+    for lane, event, *_ in data["stamps"]:
+        rows[lane].append(data["names"][str(event)])
+    assert rows and set(rows) == {lane["id"] for lane in data["lanes"]}
+    for events in rows.values():
+        assert events == ["launch.begin", "phase.geometry.begin", "phase.geometry.end",
+                          "phase.publication.begin", "phase.publication.end",
+                          "phase.ranges.begin", "phase.ranges.end", "launch.end"]
 
 
 @pytest.mark.cuda
@@ -272,8 +295,7 @@ def test_decode_stamp_rows(monkeypatch, tmp_path, width):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize(("arm", "kernel"), [("kernel_carry_plan", "carry_plan_kernel"),
-                                              pytest.param("kernel_carry", "carry_kernel",
-                                                           marks=pytest.mark.requires_kernel("carry"))])
+                                              ("kernel_carry", "carry_kernel")])
 def test_kernel_entry_times_just_its_launch(monkeypatch, arm, kernel):
     """Each kernel session must contain exactly its own CUDA launch inside the measured window."""
     import torch

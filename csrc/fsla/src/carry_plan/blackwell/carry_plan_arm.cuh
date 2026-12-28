@@ -9,6 +9,7 @@
 
 #include "carry_plan/blackwell/geometry.cuh"
 #include "carry_plan/blackwell/launch.cuh"
+#include "carry_plan/blackwell/plan_stamps.h"
 #include "carry_plan/blackwell/ranges.cuh"
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/warp.cuh"
@@ -19,7 +20,6 @@ namespace fsla::carry_plan::blackwell {
 
 //: FIXED by the four planning warps in the implementation spec
 inline constexpr int kThreads = 4 * ops::kBallotLanes;
-inline constexpr std::uint32_t kStampCap = 2 * 2 + 3;
 
 template <int kCc, int Levels, int Share, int Window, int Stamp>
 __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
@@ -30,19 +30,20 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
   const auto blocks = static_cast<std::int64_t>(gridDim.x);
   //: @region geometry
   ops::dependents_launch();
-  warpline::Cursor<kStampCap> stamps;
+  warpline::Cursor<PlanStamps::kCapacity> stamps;
   if constexpr (Stamp > 0) {
-    stamps = stamp_rows::warp_cursor<kStampCap>(blockIdx, gridDim, blockDim, threadIdx);
+    stamps = stamp_rows::warp_cursor<PlanStamps::kCapacity>(blockIdx, gridDim, blockDim, threadIdx);
     stamps.mark(warpline::id(warpline::kLaunchBegin, 0));
-    stamps.stamp(warpline::id(warpline::kPhaseBegin, 0));
+    stamps.stamp(warpline::id(warpline::kPhaseBegin, PlanStamps::kGeometry));
   }
   const int rank = ops::warp_uniform(thread / ops::kBallotLanes);
   if (block == 0 && blockIdx.y == 0 && rank == 0)
     select_geometry<Levels, Share, Window, Bt>(args, thread);
-  if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 1));
+  if constexpr (Stamp > 0)
+    stamps.stamp(warpline::id(warpline::kPhaseBegin, PlanStamps::kPublication));
   //: @region publication
   ops::grid_publish();
-  if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, 2));
+  if constexpr (Stamp > 0) stamps.stamp(warpline::id(warpline::kPhaseBegin, PlanStamps::kRanges));
   //: @region ranges
   constexpr int kWarps = kThreads / ops::kBallotLanes;
   const auto warp = block * kWarps + rank;
@@ -70,7 +71,8 @@ cudaError_t launch(const Arguments& args, int sms, cudaStream_t stream) {
   config.stream = stream;
   config.attrs = &attribute;
   config.numAttrs = 1;
-  return stamp_rows::launch_kernel<Stamp, kStampCap>(config, kernel, "carry_plan_kernel", args);
+  return stamp_rows::launch_kernel<Stamp, PlanStamps::kCapacity>(config, kernel,
+                                                                 "carry_plan_kernel", args);
 }
 
 }  // namespace fsla::carry_plan::blackwell

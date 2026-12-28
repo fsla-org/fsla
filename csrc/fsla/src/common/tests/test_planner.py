@@ -1,8 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""THE PLANNER ON ENVIRONMENTS THAT ARE NOT THIS MACHINE'S (`csrc/fsla/src/common/plan/planner.h`,
-docs/specs/interface/descriptors.md): `plan_tool` is the library's own planner on device facts and a call given by hand. The
-carry and its planner accept their own descriptors while the complete prefill waits on its remaining kernels. No GPU."""
+"""Exercise the library's planner on supplied device and call facts, without a GPU."""
 from __future__ import annotations
 
 import json
@@ -67,12 +65,6 @@ def test_decode_stamp_levels(depth):
     assert (stamped.returncode == 0) == (depth in (2, 4)), stamped.stderr
 
 
-@pytest.mark.parametrize("serving", ["", "prefill"])
-def test_the_whole_prefill_and_its_unavailable_kernels_are_owed(serving):
-    run = _plan("prefill", "d_v=64,levels=2,decay=0", serving)
-    assert run.returncode == 1 and "serve it yet: prefill" in run.stderr, run.stderr
-
-
 @pytest.mark.parametrize("levels", range(1, 5))
 @pytest.mark.parametrize("dv", range(8, 129, 8))
 def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
@@ -84,7 +76,7 @@ def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
     arm = re.search(r"arm: levels=(\d+) share=(\d+) window=(\d+) stamp=(\d+)", runs[0].stdout)
     assert arm, runs[0].stdout
     row = list(map(int, arm.groups()))
-    assert (row[0], row[1], row[3]) == (levels, 16 if dv <= 32 else 32 if dv <= 64 else 64, 0)
+    assert (row[0], row[1], row[3]) == (levels, 32, 0)
     assert row in _rows("carry")
 
 
@@ -96,8 +88,8 @@ def test_channel_groups_do_not_broaden_the_value_width_contract(dv):
 
 @pytest.mark.parametrize("levels", range(1, 5))
 @pytest.mark.parametrize("dv", range(8, 129, 8))
-@pytest.mark.parametrize("serving", ["intra", "readout"])
-def test_intra_and_readout_serve_every_depth_and_value_width(levels, dv, serving):
+@pytest.mark.parametrize("serving", ["", "intra", "readout"])
+def test_prefill_intra_and_readout_serve_every_depth_and_value_width(levels, dv, serving):
     run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,tokens=1024", serving)
     assert run.returncode == 0 and "descriptor:" in run.stdout, run.stderr
 
@@ -115,11 +107,13 @@ def _rows(family):
     return plan["arms"]
 
 
-def test_generated_carry_arms_cover_the_same_launch_keys():
+def test_carry_shares_planner_geometry_and_only_the_planner_stamps():
     rows = _rows("carry")
-    assert rows and rows == _rows("carry_plan")
+    planner = _rows("carry_plan")
+    assert rows and {tuple(row[:3]) for row in rows} == {tuple(row[:3]) for row in planner}
     assert len(rows) == len(set(map(tuple, rows)))
-    assert any(stamp for _, _, _, stamp in rows)
+    assert all(stamp == 0 for *_, stamp in rows)
+    assert any(stamp for *_, stamp in planner)
 
 
 @pytest.mark.parametrize("dv", [8, 32, 40, 64, 72, 96, 128])
@@ -130,9 +124,9 @@ def test_box_volume_and_channel_slices_follow_true_width_and_topology(dv, bits):
     run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,{widths}", "carry_plan")
     assert run.returncode == 0, run.stderr
     leaves = 1 << sum(bits)
-    volume = min(leaves, 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
-    slices = 1
-    count = 2 * (leaves // volume)
+    volume = min(leaves, 1024)
+    slices = (dv + 31) // 32
+    count = slices * (leaves // volume)
     assert f"box: volume={volume} slices={slices} blocks_per_writer={count} inner={levels - 1}" in run.stdout
 
 

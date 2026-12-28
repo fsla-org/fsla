@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 
+#include "carry_plan/blackwell/plan_stamps.h"
 #include "common/stamp_rows.cuh"
 #include "produce_decode/blackwell/decode_stamps.h"
 #include "common/torch_seam.cuh"
@@ -110,6 +111,7 @@ bool trace_write_op(const Tensor& rows, int64_t launch, std::string name, double
       reinterpret_cast<const warpline::Entry*>(rows.const_data_ptr()), launch, name, plain,
       recorded,
       [](warpline::host::Record& rec, const std::string& kernel, int64_t warps) {
+        if (kernel == "carry_plan_kernel") fsla::carry_plan::blackwell::PlanStamps::declare(rec);
         if (kernel == kProducer) fsla::produce_decode::blackwell::DecodeStamps::declare(rec);
         fsla::decode::stamps::declare(rec, kernel, warps);
       },

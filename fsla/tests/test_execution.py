@@ -337,8 +337,8 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
 
 
 def test_the_fill_bound_is_the_cards_sms_over_the_carrys_ctas_a_write_head():
-    """Every leaf box consumes two CTAs, including the smallest channel share."""
-    for widths, channels, ctas in [((16, 128), 40, 4), ((16, 128), 32, 2), ((256,), 128, 2), ((16, 16), 8, 2)]:
+    """Each box of up to 1,024 leaves needs one CTA per 32 channels, including a partial slice."""
+    for widths, channels, ctas in [((16, 128), 40, 4), ((16, 128), 32, 2), ((256,), 128, 4), ((16, 16), 8, 1)]:
         for sms in (1, 40, 148, 1000):
             cut = _step(2048, sms, widths=widths, channels=channels, masks=(0, 0))
             assert cut["ctas"] == ctas and cut["fill"] == -(-sms // ctas)

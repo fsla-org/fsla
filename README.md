@@ -77,7 +77,7 @@ routing = fsla.Routing(topology=(256, 256),
 layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64, layer_idx=0).cuda().eval()
 
 cont = fsla.LayerContinuation(state=layer.new_state(batch=B, device="cuda"))
-y, cont = layer(prompt, continuation=cont)   # prompt: [B, T, 1024]; the prefill (the planning launch, the carry, the intra)
+y, cont = layer(prompt, continuation=cont)   # prompt: [B, T, 1024]; planning, carry, intra and readout
 y, cont = layer(token, continuation=cont)    # token:  [B, 1, 1024]; one decode step against the fixed-size state
 ```
 
@@ -97,10 +97,11 @@ weights = ProducerWeights(
     gain_bias=torch.zeros(H, routing.gain_columns, device="cuda", dtype=projection_dtype(x)),
     v_W=torch.randn(H * d_v, hidden, device="cuda", dtype=torch.bfloat16))
 
-# prefill: the masks come in the prefill layout
-routes, values, masks, density = produce_prefill(x, routing, weights)  # H, hidden and d_v are read off the weights and x
-state = fsla.dense_state(routing, batch=B, write_heads=H_w, d_v=d_v, device="cuda")
+# Complete the last 64-token tile with zero rows that leave state unchanged.
+routes, values, masks, density = produce_prefill(x, routing, weights, whole_tiles=True)
+state = fsla.dense_state(routing, batch=x.shape[0], write_heads=H, d_v=d_v, device="cuda")
 y, state = fsla.prefill(routes, values, masks, density, state=state)
+y = y[:, :x.shape[1]]
 
 # decode: the decode producer's bundle and raw bf16 values, no masks
 routes, values = produce_decode(x_token, routing, weights)  # x_token: [B, 1, hidden]
@@ -150,7 +151,7 @@ Every fact of every kernel's contract, value by value, is [`docs/specs/platform/
 | Kernel | Card | Depth | Level width | Value width (d_v) | Activations | Toolchain | Status |
 |---|---|---|---|---|---|---|---|
 | `decode` | B200 (`sm_100a`) | 1 to 4 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | -- | CUDA 13.5 | built |
-| `prefill` | -- | -- | -- | -- | -- | -- | not built |
+| `prefill` | B200 (`sm_100a`) | 1 to 4 | 16 to 256 | 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128 | -- | CUDA 13.5 | built |
 | `produce_decode` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 | `produce_prefill` | B200 (`sm_100a`) | 1 to 4 | 1 to 256 | 2 to 256 | softmax, entmax 1.5, entmax 2 | CUDA 13.5 | built |
 <!-- END GENERATED: tools/supported.py -->

@@ -12,17 +12,16 @@ bool probabilities() {
     table.fill(0, i);
     for (int power = 0; power < Table::kPowers; ++power) {
       const auto expected = 1 - std::pow(1 - i / 256., 1 << power);
-      if (std::abs(table.visits<1>(0, power) - expected) > 1.e-6) return false;
+      if (std::abs(table.visits<1>(0, power, 0) - expected) > 1.e-6) return false;
     }
   }
   for (int slot = 0; slot < Table::kRows; ++slot) {
     table.fill(slot, slot + 1);
-    if (table.visits<1>(slot, 0) != (slot + 1) / 256.f) return false;
+    if (table.visits<1>(slot, 0, 0) != (slot + 1) / 256.f) return false;
   }
   for (int p = 0; p < Table::kPowers; ++p) {
     unsigned banks = 0;
-    for (int lane = 0; lane < 32; ++lane)
-      banks |= 1u << ((lane * Table::kPowers + p) % 32);
+    for (int lane = 0; lane < 32; ++lane) banks |= 1u << ((lane * Table::kPowers + p) % 32);
     if (banks != ~0u) return false;
   }
   return true;

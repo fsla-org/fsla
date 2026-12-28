@@ -58,8 +58,8 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   `fsla.ops._ext.call_passes(descriptor, launch)`. An ordinary call runs once without trace operators. The outermost
   traced call owns two passes on its host thread. Nested calls participate in the current pass. During
   `fsla_trace_hold` only stamped arms bind rows and **no arm launches**. During `fsla_trace_play` every arm launches
-  once in order, with no row copies between launches. In prefill the planning launch and carry bind their rows
-  before all four launches. Intra and readout consume no positions in the stamped list. Replay checks
+  once in order, with no row copies between launches. In prefill only the planning launch binds rows
+  before all four launches. Numerical carry, intra and readout consume no positions in the stamped list. Replay checks
   each stamped unit, kernel, grid size, warp count and capacity. A repeated stamped unit would overwrite its own base
   and is refused. `fsla_trace_done` checks the count before returning the play result. An exception in either pass
   calls `fsla_trace_reset` to discard the incomplete recording and restore live execution before propagating the error;
@@ -72,18 +72,17 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   (a zeroed, contiguous CUDA int32 `[entries, 2]` tensor with an 8-byte aligned base), lists the launches since with
   `fsla_trace_launches()` (one `kernel first blocks warps cap` line each, `first` in entries) and writes a launch's record with
   `fsla_trace_write(host_entries, launch, name, plain, recorded)`. The entries a call needs are the sum over its launches of
-  `blocks * warps * (kHead + cap)` (`measure/provider.py`'s `_stamped`, a stamped entry's `ready`). A stamped entry's build binds scratch rows first (`measure/provider.py`'s `_bind_scratch`): a subject's build calls its launch once, and a stamped arm refuses a launch with no rows bound. <a id="across-launches"></a>A call of several launches (the prefill's
-  stamped planning launch and carry) is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
+  `blocks * warps * (kHead + cap)` (`measure/provider.py`'s `_stamped`, a stamped entry's `ready`). A stamped entry's build binds scratch rows first (`measure/provider.py`'s `_bind_scratch`): a subject's build calls its launch once, and a stamped arm refuses a launch with no rows bound. <a id="across-launches"></a>A call of several stamped launches is placed on the device's one nanosecond timer from its rows: each launch from its warps' earliest launch-begin mark to their latest launch-end mark, the call from its
   first launch's begin, and each launch's time under the one before it -- what a launch's own record cannot say, its nanosecond axis
   starting at its earliest tie. A kernel's regions are named for the record by the `declare` hook of
   `stamp_rows::write_record` (warpline's `rec.name`, `barrier`, `operation`): a kernel that stamps its edges alone declares none.
   Its `role` hook names a warp's role from its CTA and its warp, the record's `roles/<role>` its phases are under, so a kernel
-  of several roles records each phase under its role, `role/phase` (the producer's and the carry's by warp, the planning launch's `search` and
-  `writers` by CTA: each kernel's sites, names and roles in its `<kernel>_stamps.cuh`); a kernel of one role is `warp`.
+  of several roles records each phase under its role, `role/phase`. The planner records geometry, publication
+  and ranges under the single role `warp`.
 
 A kernel at its register cap keeps its cursor out of the peak: `cursor.park(slot)` before a role's body and `cursor.resume(slot)` after it
 (warpline's, its stamping guide's park and resume; the slot a warp's own 16 bytes in shared memory a stamped arm alone carries, in a tile's
-slack so its tiles and rings are the unstamped arm's). Each kernel's implementation names what it stamps -- its roles' phases and, inside them, its regions, waits, arrivals and copies -- and its sites, names, barriers and roles in its stamps header; the carry's sites are its spec's ([carry](../kernels/carry.md#the-stamps)).
+slack so its tiles and rings are the unstamped arm's). Each kernel's implementation names what it stamps -- its roles' phases and, inside them, its regions, waits, arrivals and copies -- and its sites, names, barriers and roles in its stamps header; [carry](../kernels/carry.md#the-stamps) records only its separate planning launch.
 
 ## Why
 

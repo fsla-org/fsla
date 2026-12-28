@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "2b6a706670ff", "reviewed": true, "sha256": "", "target": "docs/guides/blackwell/carry.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/density.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "d65817741057", "reviewed": true, "sha256": "d072fe28ef0b0d64", "target": "docs/specs/interface/execution.md#op-unaware"}

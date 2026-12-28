@@ -29,15 +29,13 @@ from tests.oracle.tolerances import CARRY_NUM
 pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda required"),
     pytest.mark.hypothesis_cells,
-    pytest.mark.requires_kernel("carry"),
 ]
 
-#: THE SHAPES THE REGISTRY DECLARES, read off it: a topology or a value width added there is picked up here
-_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in registry_cells(tier="oracle")})
-#: the shapes a sparse declaration is drawn on: those where one of the registry's cells declares a sparse side
-_SPARSE_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in registry_cells(tier="oracle")
-                         if (cell.routing.topology, cell.tokens, cell.dv) in _SHAPES
-                         and any(read or write for read, write in declared_sparsity(cell))})
+#: Numerical comparisons draw served shapes. The fixed refusal arms exercise incomplete row tiles.
+_CELLS = tuple(cell for cell in registry_cells(tier="oracle") if carry.serves(cell) is None)
+_SHAPES = sorted({(cell.routing.topology, cell.tokens, cell.dv) for cell in _CELLS})
+_SPARSE_SHAPES = {(cell.routing.topology, cell.tokens, cell.dv) for cell in _CELLS
+                  if any(read or write for read, write in declared_sparsity(cell))}
 
 
 @st.composite
@@ -49,7 +47,7 @@ def drawn_cells(draw) -> Cell:
     k_tok = draw(st.sampled_from([2, 4, 8, 16, None]) if (widths, tokens, dv) in _SPARSE_SHAPES else st.none())
     seed = draw(st.integers(min_value=0, max_value=2 ** 16))
     #: a cohort divides the length exactly and means something only once k_tok narrows the support
-    cohort = draw(st.none() if k_tok is None else st.sampled_from([None, 32, 64]))
+    cohort = draw(st.sampled_from([None, 32, 64])) if k_tok is not None and len(widths) > 1 else None
     sparse = "dense" if k_tok is None else f"k{k_tok}"
     routing = Routing(topology=widths, write=tuple("dense" if level % 2 else sparse for level in range(len(widths))),
                       read=(tuple(sparse if level % 2 else "dense" for level in range(len(widths))),))

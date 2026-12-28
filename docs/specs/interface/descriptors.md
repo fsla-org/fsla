@@ -38,8 +38,8 @@ descriptor no arm covers fails the build, naming a
 point of it; the arms the descriptors reach are the family's arms, so a listed arm no descriptor reaches cannot be built
 (the build compiles a unit for each arm the matcher's output names, when it runs:
 [the build graph](../../guides/build-graph.md#arms)). Each of the prefill's hosts dispatches the arm its matcher picks from
-the call's descriptor. An op's kernels share its descriptors. The prefill's four descriptors
-serve its matchers, each on its own terms.
+the call's descriptor. An op's kernels share its descriptors. The public prefill descriptors cover four depths and three
+value-width ranges at each depth. Each matcher takes the facts its own launch needs.
 
 The producer entries have independent registries and matchers. Both take logical `width_k` from 1 to 256,
 or zero for absent levels, and use the same alignment rule.

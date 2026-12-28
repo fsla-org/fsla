@@ -36,7 +36,14 @@ struct TensorAddress {
   }
 };
 
-//: A warp reads or writes eight adjacent FP32 columns in its own 32 lanes.
+//: A warp supplies two 128-bit fragments over sixteen tensor lanes.
+__device__ __forceinline__ void write_tensor_half(TensorAddress address, uint4 data) {
+  asm volatile("tcgen05.st.sync.aligned.16x128b.x2.b32 [%0], {%1,%2,%3,%4};" ::"r"(address.value),
+               "r"(data.x), "r"(data.y), "r"(data.z), "r"(data.w)
+               : "memory");
+}
+
+//: Eight adjacent FP32 columns in a warp’s own 32 lanes.
 struct TensorOctet {
   float values[8];
 };

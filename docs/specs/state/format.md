@@ -41,8 +41,8 @@ s16) and an 8-byte TAIL -- its mass (fp32) at +0, its 32-channel groups' exponen
 which holds every `DV` up to 128. Records are packed at 8 bytes: an even leaf is `[hi][tail]` and an odd one
 `[tail][hi]`, so every hi line starts on 16 bytes and a pair's two tails share one 16-byte chunk. A leaf's READ WINDOW
 is the 16-byte-aligned run of `2 DV + 16` bytes over its record -- its hi line and its pair's two tails, the mate's
-ignored -- which is all a read moves. An ATOM (one page) is its 16 records and then its lo plane (`DV` bytes a leaf,
-u8, in the leaf's order), touched only by writes: `48 DV + 128` bytes, a whole number of 64-byte blocks (1,664 at `DV`
+ignored. Carry imports the full mantissa when resuming a state. An ATOM (one page) is its 16 records and then its lo plane (`DV` bytes a leaf,
+u8, in the leaf's order). The complete page occupies `48 DV + 128` bytes, a whole number of 64-byte blocks (1,664 at `DV`
 32, 3,200 at 64, 6,272 at 128). One page-accessor component, `csrc/fsla/src/common/state_page.cuh`'s `Geometry` (and
 its `Layout<DV>`), alone knows the layout: every kernel addresses a page through it, and each host mirror (the codec,
 `fsla.state_format.PageLayout`) is held to it by `csrc/fsla/src/common/tests/test_state_page_layout.py`.

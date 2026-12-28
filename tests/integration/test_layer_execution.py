@@ -60,21 +60,10 @@ def _bundles(tokens: int, heads: int = 2):
     return routes, values, masks
 
 
-@pytest.mark.requires_kernel("carry")
 @pytest.mark.parametrize("tokens", [17, 40, 65])
-def test_only_real_tokens_contribute_to_the_carry_fold(monkeypatch, tokens):
+def test_only_real_tokens_contribute_to_the_carry_fold(tokens):
     """Every input contributes one unit of mass and one in each value channel to the first leaf.
     A nonzero bias would route a zero input there too. The layer must request inert extra positions."""
-    from fsla.ops.carry import carry
-    from tests.descriptors import call_descriptor
-
-    def fold_step(routes, values, masks, density, *, state):
-        assert routes.tokens == (tokens + 63) // 64 * 64
-        descriptor = call_descriptor(routes, values, state, serving="carry")
-        carry(routes, values, masks, density, descriptor, state_in=state._plane, state_out=state._plane)
-        return values, state
-
-    monkeypatch.setattr("fsla.execution.prefill.prefill", fold_step)
     term = fsla.RoutingTerm((fsla.entmax(2.0), fsla.entmax(2.0)), gain=False)
     routing = fsla.Routing(topology=(16, 16), write=term, read=(term,), bias=True)
     layer = fsla.FSLA(routing, hidden_size=64, num_heads=1, d_v=64).cuda().eval()
@@ -114,7 +103,6 @@ def _cut(routes, span: slice):
                                write=tuple(_cut_block(b, span) for b in routes.write))
 
 
-@pytest.mark.requires_kernel("prefill", "carry")
 def test_the_op_matches_the_fp64_oracle_per_slot():
     routes, values, masks = _bundles(2 * window_of())
     with torch.no_grad():
@@ -137,7 +125,6 @@ def test_the_op_matches_the_fp64_oracle_per_slot():
 _SPLITS = [(1,), (3,), (1, 2)]
 
 
-@pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("splits", _SPLITS, ids=lambda splits: "-".join(map(str, splits)))
 def test_segments_carried_through_a_state_are_the_whole_call(splits):
     """The window grid is global, so a segment boundary on a window boundary moves no pair: segments through one state are
@@ -187,7 +174,6 @@ _POLICIES = [
 ]
 
 
-@pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("policy", _POLICIES)
 def test_a_segmented_layer_matches_the_whole_call(policy):
     layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
@@ -203,7 +189,6 @@ def test_a_segmented_layer_matches_the_whole_call(policy):
     torch.testing.assert_close(segmented, whole, rtol=2 ** -7, atol=float(whole.abs().max()) * 2 ** -7)
 
 
-@pytest.mark.requires_kernel("prefill", "carry")
 @pytest.mark.parametrize("policy", _POLICIES)
 def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     """Head blocks run on views of the caller's state, bound to the whole call first, so the segmented call's state is the
@@ -230,7 +215,6 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     torch.testing.assert_close(y_segmented, y_whole, rtol=2 ** -7, atol=float(y_whole.abs().max()) * 2 ** -7)
 
 
-@pytest.mark.requires_kernel("prefill", "carry")
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
     layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
     x = torch.randn(2, 2 * window_of(), 64, device="cuda")

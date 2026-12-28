@@ -122,7 +122,7 @@ kernel_obligations(
     stored = {"owed": "the data pin holds no B200 planning session"},
     floor = {"owed": "no instruction stream recorded"},
     unit = "csrc/fsla/src/carry_plan/tests/test_carry_plan.py",
-    integration = {"owed": "the prefill composition needs intra and readout"},
+    integration = "tests/integration/test_forward_graphs.py::test_prefill_graph",
     first_run = "unit",
     layout = "csrc/fsla/src/carry_plan/tests/test_carry_plan.py::test_round_trip_of_planner_probabilities",
 )

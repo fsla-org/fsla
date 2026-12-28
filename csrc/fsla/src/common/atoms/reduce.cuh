@@ -29,7 +29,7 @@ __device__ __forceinline__ void red_global_add_f32(float* p, float v) {
 //: THE SAME REDUCTION PREDICATED on `live`: one `@p RED`, never a branch around it -- see docs/guides/atoms.md
 __device__ __forceinline__ void red_global_add_f32_if(float* p, float v, bool live) {
   asm volatile(
-      "{\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n@p red.global.add.f32 [%0], %1;\n}\n" ::"l"(
+      "{\n.reg .pred p;\nsetp.ne.b32 p, %2, 0;\n@p red.global.add.noftz.f32 [%0], %1;\n}\n" ::"l"(
           __cvta_generic_to_global(p)),
       "f"(v), "r"(static_cast<int>(live))
       : "memory");

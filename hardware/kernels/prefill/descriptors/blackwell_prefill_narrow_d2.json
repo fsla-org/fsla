@@ -1,8 +1,5 @@
 {
   "name": "blackwell_prefill_narrow_d2",
-  "owed": [
-    "prefill"
-  ],
   "gpus": "B200",
   "compose": [
     "device/blackwell_sm100a",

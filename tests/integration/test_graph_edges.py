@@ -89,3 +89,17 @@ def test_only_the_full_output_gemm_can_request_an_implicit_grid_exit_trigger():
         Graph((*nodes[:2], kernel(STAMP)), edges).check(visits, timed=False, projected_out=True)
     with pytest.raises(AssertionError):
         Graph(nodes, (edges[0], Edge(1, 2, 1, 0))).check(visits, timed=False, projected_out=True)
+
+
+def test_prefill_projection_can_follow_the_assembled_output_only():
+    nodes = (kernel("readout_kernel"), kernel("direct_copy_kernel_cuda"), kernel("nvjet_sm100_gemm"))
+    edges = (Edge(0, 1), Edge(1, 2, 1, 1))
+    Graph(nodes, edges).check(("readout",), timed=False, projected_out=True)
+    with pytest.raises(AssertionError):
+        Graph(nodes, edges).check(("readout",), timed=False)
+    with pytest.raises(AssertionError):
+        Graph(nodes, (Edge(0, 1, 1, 1), edges[1])).check(("readout",), timed=False, projected_out=True)
+    with pytest.raises(AssertionError):
+        Graph((nodes[0], kernel("other"), nodes[2]), edges).check(("readout",), timed=False, projected_out=True)
+    with pytest.raises(AssertionError):
+        Graph((*nodes[:2], kernel(STAMP)), edges).check(("readout",), timed=False, projected_out=True)

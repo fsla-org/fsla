@@ -8,8 +8,8 @@ loads. The prefill's DENSITY, ``[1 + G, D]``, is its own input beside the masks,
 ``0 .. G - 1`` read term ``g``, row ``G`` the write side: :func:`masks_and_density` builds both from a bundle's rows and
 :func:`density_of_masks` the density of masks a caller already has.
 
-THE DENSE FLAG IS THE DENSITY BYTE 255: a (head, level) at 255 is computed with every digit live and its mask is never
-read, so its entry may be ABSENT, ``None``. An absent entry's byte is its LOGICAL width's share of the ALIGNED width
+The density byte guides planning. A supplied mask remains valid input even at 255. A missing mask
+(``None``) leaves every digit eligible. Its byte is the LOGICAL width's share of the ALIGNED width
 (docs/specs/interface/density.md): 255 where they are one, 191 for a logical width of 24 padded to 32. It is its
 supplier's duty, which the call does not check. The library's producer and helpers leave a mask absent, and state that
 byte, exactly where the (head, level)'s

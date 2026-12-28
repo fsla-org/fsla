@@ -92,9 +92,9 @@ def _check(widths, dv, tokens, density, absent=(), order=None, writers=1):
 @pytest.mark.parametrize("widths", [(16,), (256,), (256, 256), (16, 32, 64), (16, 16, 16, 16)])
 def test_dense_ties_fill_the_innermost_axis_first(widths, dv):
     order = tuple(reversed(range(len(widths))))
-    box, fold, read, f_order, r_order, _ = _check(widths, dv, 65, [[255] * len(widths)] * 2, order=order)
+    box, fold, read, f_order, r_order = _check(widths, dv, 65, [[255] * len(widths)] * 2, order=order)
     assert fold == read == box and f_order == r_order == tuple(reversed(order))
-    volume = min(math.prod(widths), 2048 if dv <= 32 else 1024 if dv <= 64 else 512)
+    volume = min(math.prod(widths), 1024)
     for w, b in zip(widths, box, strict=True):
         assert b == min(w, volume)
         volume //= b
@@ -108,11 +108,11 @@ def test_strip_tails_and_all_reduction_widths(width):
 
 @pytest.mark.cuda
 def test_opposing_batch_axes_and_grid_stride():
-    """Each side's tile lies on its own dense level and takes that level's whole extent of its own box, a digit of the
-    other: whatever cluster the card's occupancy gives the call, which sets how far the boxes grow."""
-    box, fold, read, _, _, read_box = _check((256, 256), 64, 65536, [[3, 255], [255, 3]], writers=2)
-    assert fold == (box[0], 1) and read == (1, read_box[1])
-    assert min(box[0], read_box[1]) >= 16
+    """Each side's tile lies on its own dense level and takes that level's whole extent of its own box, one digit of the
+    other. The two boxes can differ when the launch supports redistribution."""
+    box, fold, read, _, _ = _check((256, 256), 64, 65536, [[3, 255], [255, 3]], writers=2)
+    assert fold == (box[0], 1) and read[0] == 1
+    assert min(fold[0], read[1]) >= 16
 
 
 @pytest.mark.cuda

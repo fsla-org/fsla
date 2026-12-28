@@ -45,6 +45,11 @@ STABLE_TORCH_LIBRARY(fsla, m) {
       "Tensor(c!) counts, Tensor[] lo, Tensor(d!)? gains, int[] widths, int[] codes, "
       "int[] gain_slots, int[] descriptor) -> ()");
 
+  m.def(
+      "carry(Tensor(a!) num, Tensor(b!) den, Tensor(c!) workspace, Tensor density, "
+      "Tensor[] masks, int[] slots, Tensor[] read, Tensor[] write, Tensor writer, Tensor reader, "
+      "Tensor values, Tensor(d)? entry, Tensor(d!)? exit, int[] descriptor, bool prepared) -> ()");
+
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
   m.def("fsla_produce_decode_arms() -> int[][]");
@@ -73,6 +78,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
+  m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));
   m.impl("produce_decode", TORCH_BOX(&fsla::produce_decode::run));
   m.impl("produce_prefill", TORCH_BOX(&fsla::produce_prefill::run));

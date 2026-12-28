@@ -12,6 +12,12 @@ namespace fsla::ops {
 struct MatrixDescriptor {
   std::uint64_t value;
 
+  //: FIXED by matrix-descriptor-encode. A cluster address also contains
+  //: the CTA rank, which must never reach the leading dimension field.
+  __host__ __device__ static constexpr unsigned local_line(SmemAddr address) {
+    return (address & 0x3ffffu) >> 4;
+  }
+
   template <int Swizzle>
   __host__ __device__ static constexpr MatrixDescriptor mn(unsigned line, unsigned leading,
                                                            unsigned stride) {
@@ -88,6 +94,25 @@ __device__ __forceinline__ void tensor_mma(TensorAddress d, TensorAddress a, Mat
       : "r"(d.value), "r"(a.value), "l"(b.value), "r"(instruction.value), "r"(disable.x),
         "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(int(add)), "r"(int(issuer)), "r"(count),
         "n"(Offset)
+      : "memory");
+}
+
+__device__ __forceinline__ unsigned transpose_octet(unsigned pair) {
+  unsigned result;
+  asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result) : "r"(pair));
+  return result;
+}
+
+__device__ __forceinline__ void accumulate_sparse(TensorAddress d, TensorAddress a,
+                                                  MatrixDescriptor b, TensorAddress metadata,
+                                                  TensorInstruction instruction, uint4 disable,
+                                                  bool issue) {
+  asm volatile(
+      "{ .reg .pred p, active; setp.ne.u32 p, %9, 0; setp.ne.u32 active, %10, 0; "
+      "@active tcgen05.mma.sp.cta_group::1.kind::f16 [%0], [%1], %2, [%3], %4, {%5,%6,%7,%8}, p; }" ::
+          "r"(d.value),
+      "r"(a.value), "l"(b.value), "r"(metadata.value), "r"(instruction.value), "r"(disable.x),
+      "r"(disable.y), "r"(disable.z), "r"(disable.w), "r"(1), "r"(int(issue))
       : "memory");
 }
 

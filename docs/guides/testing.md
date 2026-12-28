@@ -129,13 +129,13 @@ demonstrate its claimed regime fails rather than passes vacuously. The oracle ti
 along the sequence grows as `sqrt(T)`, so a short fixture under-charges it, and the multi-window cells carry it.
 
 <a id="whole-call-gates"></a>
-A whole-call test names the kernels it requires in `@pytest.mark.requires_kernel`.
+A test that needs a withheld kernel names it in `@pytest.mark.requires_kernel`.
 The test runs under a strict expected failure. Only `fsla.ops._ext.KernelNotBuilt` naming a required
 kernel qualifies. A different error or an unexpected pass fails the test. The summary counts missing
 coverage by kernel. Individual kernel tests can request a descriptor scoped to their kernel.
 An owed descriptor refuses only the affected launches through `fsla.ops._ext.owed_descriptor`.
-The full prefill depends on numerical carry. Separate planning, intra and readout tests
-exercise the available work. The [intra tolerances](../specs/kernels/intra.md#tolerances)
+The prefill oracle checks the composition of planning, carry, intra and readout, including
+a continuation across two calls. The [intra tolerances](../specs/kernels/intra.md#tolerances)
 also define the checks on the composed prefill.
 
 <a id="oracle-arms"></a>

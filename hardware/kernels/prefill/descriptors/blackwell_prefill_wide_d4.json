@@ -1,13 +1,10 @@
 {
-  "name": "blackwell_prefill_wide_d2",
-  "owed": [
-    "prefill"
-  ],
+  "name": "blackwell_prefill_wide_d4",
   "gpus": "B200",
   "compose": [
     "device/blackwell_sm100a",
     "call_wide",
-    "depth2",
+    "depth4",
     "unstamped"
   ]
 }
