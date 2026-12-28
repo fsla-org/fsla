@@ -250,6 +250,9 @@ Concurrent workers 0 and 1 fold intervals of matching parity. Workers 2
 and 3 read with local indices 0 and 1. Each producer visits only its assigned
 phase and emits one close per window containing that phase. In sequential
 mode all four streams visit fold then read, retaining their physical epochs.
+When sequential fold clears padding on slice zero, all four ranks join
+after the padding stores. An empty fold skips its usual operand handoff,
+so a rank could otherwise overwrite another rank's subsequent read landing.
 A fresh first window only folds. All subsequent windows and the first
 window of a continuation begin with cooperative publication.
 

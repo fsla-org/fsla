@@ -277,6 +277,33 @@ def test_read_only_windows_preserve_full_precision_mass(live):
     assert torch.equal(state.materialize()[0, 0, :, -1], entry[0, :, -1])
 
 
+def test_empty_fold_preserves_the_next_read_landing():
+    """A carried window reads all four ranks of a group with no fold packets."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from measure.cells.decode import seed
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
+
+    read = torch.zeros(1, 128, 1, 128, device="cuda")
+    write = torch.zeros_like(read)
+    read[..., 0] = 1
+    write[..., 32] = 1
+    top = Topology.opaque((128,))
+    routes = RouteFactors.from_levels(top, [read], [write])
+    values = torch.ones(1, 128, 1, 64, dtype=torch.bfloat16, device=read.device)
+    state = fsla.dense_state(top, batch=1, write_heads=1, d_v=64, device=read.device)
+    seed(state, torch.ones(1, 128, 65, device=read.device))
+    call = oracle_pair.Call(routes, values, *fsla.masks_and_density(routes), entry=state, carried=True)
+    got = oracle_pair.subject(call)
+    want, cells = oracle_pair.reference(call)
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+        assert_slots_close(got[slot], want[slot], rule=rule, what=slot, cell=cells[slot])
+
+
 def test_read_mass_preserves_small_terms():
     """Four subnormal contributions sum exactly to a normal denominator."""
     import fsla

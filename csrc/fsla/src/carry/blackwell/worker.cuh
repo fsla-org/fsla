@@ -514,6 +514,9 @@ struct Worker {
                                         j + local < padding);
             }
             ops::async_fence();
+            //: An empty fold skips the operand handoff. Retire all padding
+            //: stores before another rank can land read digits over them.
+            if (!concurrent) join_team();
           }
         }
         consume<false>(0, arena.value_origin + w * Layout::kWindow * args.writers.heads);
