@@ -36,7 +36,7 @@ def execute(layer, context: ExecutionContext, x, state):
     """Select once, validate the whole call, and dispatch the requested traversal."""
     strategy = layer.execution(context)
     shape = _shape(context, strategy)
-    if context.device.type == "cuda" and context.input_dtype != torch.float64:
+    if context.device.type == "cuda":
         # Also cover explicit choices. Every smaller block and tail fits the same index bounds.
         step_bytes(shape.block_context(context), shape.tokens)
     if state is not None:
@@ -82,7 +82,7 @@ def head_first(layer, context, shape, x, weights, state):
         vectors = step(layer, x, weights, state)
     else:
         vectors = _assemble(layer, context, shape, x, weights, state)
-    return layer.o_proj.project(vectors.flatten(2), x.dtype) if context.output == "full" else vectors
+    return layer.o_proj.project(vectors.flatten(2)) if context.output == "full" else vectors
 
 
 def _assemble(layer, context, shape, x, weights, state):
@@ -124,7 +124,7 @@ def token_first(layer, context, shape, x, weights, state):
                 _block_step(layer, x, weights, block, start, end, view, out=target)
                 del target
         if full:
-            layer.o_proj.project(vectors.flatten(2), x.dtype, out[:, start:end])
+            layer.o_proj.project(vectors.flatten(2), out[:, start:end])
         del vectors
     return out
 

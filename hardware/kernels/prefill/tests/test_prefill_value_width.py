@@ -38,7 +38,7 @@ def _bundle(d_v: int):
     routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v)
-    x = torch.randn(B, T, 32)
+    x = torch.randn(B, T, 32, dtype=torch.bfloat16)
     routes, _values, masks, density = produce_prefill(x, layer.routing, layer._weights(x))
     values = torch.randn(B, T, routes.write_heads, d_v).bfloat16()
     return routes, values, masks, density
@@ -154,7 +154,7 @@ def test_the_layers_producer_writes_the_values_at_the_next_piece_with_zero_chann
     from fsla.ops.prefill import op_value_width
 
     layer = _layer(d_v)
-    x = torch.randn(B, T, 32)
+    x = torch.randn(B, T, 32, dtype=torch.bfloat16)
     with torch.no_grad():
         _routes, values, _masks, _density = produce_prefill(x, layer.routing, layer._weights(x))
         plain = torch.nn.functional.linear(x.bfloat16(), layer.state_dict()["v_proj.weight"]).reshape(B, T, H, d_v)
@@ -193,7 +193,7 @@ def test_the_layer_feeds_the_padded_y_to_o_proj_with_no_copy_and_equals_the_orac
     real = torch.nn.functional.linear
     monkeypatch.setattr(torch.nn.functional, "linear",
                         lambda operand, W, *a: (projected.append(operand), real(operand, W, *a))[1])
-    x = torch.randn(B, T, 32)
+    x = torch.randn(B, T, 32, dtype=torch.bfloat16)
     with torch.no_grad():
         y, _state = layer._prefill(x, None, output="projected")
         projected.clear()
@@ -219,8 +219,8 @@ def test_o_proj_gradients_reach_only_the_real_columns_and_equal_the_unpadded_pro
     heads, width = layer.num_heads, layer.op_d_v
     y = torch.randn(B, T, heads, width).bfloat16()
     y[..., d_v:] = 0
-    out = layer.o_proj.project(y.reshape(B, T, heads * width), torch.float32)
-    out.sum().backward()
+    out = layer.o_proj.project(y.reshape(B, T, heads * width))
+    out.float().sum().backward()
     got = layer.o_proj.weight.grad.view(layer.hidden_size, heads, width)
     weight = layer.state_dict()["o_proj.weight"].detach().requires_grad_()
     plain = torch.nn.functional.linear(y[..., :d_v].reshape(B, T, heads * d_v), weight)

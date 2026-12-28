@@ -55,9 +55,9 @@ def _bundles(tokens: int, heads: int = 2):
     layer = _layer(heads=heads).cuda().eval()
     with torch.no_grad():
         #: the shipped producer (the fused kernel): the torch composition's solve is not a kernel every line builds
-        x = torch.randn(1, tokens, 64, device="cuda")
+        x = torch.randn(1, tokens, 64, device="cuda", dtype=torch.bfloat16)
         routes, _values, masks, _density = produce_prefill(x, layer.routing, layer._weights(x))
-        values = torch.randn(1, tokens, heads, 64, device="cuda").bfloat16()
+        values = torch.randn(1, tokens, heads, 64, device="cuda", dtype=torch.bfloat16)
     return routes, values, masks
 
 
@@ -227,7 +227,7 @@ def test_projected_views_replay_into_a_packed_logical_result():
 @pytest.mark.parametrize("policy", _POLICIES)
 def test_a_segmented_layer_matches_the_whole_call(policy):
     layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
-    x = torch.randn(2, 4 * window_of(), 64, device="cuda")
+    x = torch.randn(2, 4 * window_of(), 64, device="cuda", dtype=torch.bfloat16)
     with torch.no_grad():
         whole, whole_cont = layer(x)
     assert whole_cont.state is None
@@ -244,7 +244,8 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
     """Head blocks run on views of the caller's state, bound to the whole call first, so the segmented call's state is the
     whole call's; a continuation after it, on the whole state, is the whole call's continuation."""
     layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
-    x, more = torch.randn(2, 4 * window_of(), 64, device="cuda"), torch.randn(2, window_of(), 64, device="cuda")
+    x = torch.randn(2, 4 * window_of(), 64, device="cuda", dtype=torch.bfloat16)
+    more = torch.randn(2, window_of(), 64, device="cuda", dtype=torch.bfloat16)
     with torch.no_grad():
         _, whole = layer(x, continuation=fsla.LayerContinuation(state=layer.new_state(2, "cuda")))
         y_whole, whole = layer(more, continuation=whole)
@@ -267,7 +268,7 @@ def test_a_stateful_segmented_call_leaves_the_whole_calls_state(policy):
 
 def test_the_memory_handle_can_select_a_head_block_without_any_temporary_state():
     layer = _layer(heads=4, execution=lambda _: fsla.HeadFirst()).cuda().eval()
-    x = torch.randn(2, 2 * window_of(), 64, device="cuda")
+    x = torch.randn(2, 2 * window_of(), 64, device="cuda", dtype=torch.bfloat16)
     context = context_of(layer, x, stateful=False, output="full")
     # The dense intermediate state is larger than the one-head whole-prompt estimate.
     limit = fsla.working_memory_bytes(context, fsla.HeadFirst(1))
@@ -287,7 +288,7 @@ def test_the_memory_handle_can_cut_heads_for_a_single_partial_tile():
     from fsla.execution.memory import step_bytes
 
     layer = _layer(heads=4).cuda().eval()
-    x = torch.empty(1, 17, 64, device="cuda")
+    x = torch.empty(1, 17, 64, device="cuda", dtype=torch.bfloat16)
     one = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), write_heads=1)
     assert step_bytes(one, 17) == step_bytes(one, 64)
     context = context_of(layer, x, stateful=False, output="full")
@@ -307,8 +308,8 @@ def test_a_maximum_below_one_window_is_refused_before_anything_runs_when_the_seq
     refuses it, naming the window, before the producer or any kernel. A sequence no longer than the maximum is one step."""
     layer = _layer(execution=lambda c: fsla.HeadFirst(max_tokens=c.window - 1, max_heads=1)).cuda().eval()
     with torch.no_grad(), pytest.raises(RuntimeError, match=rf"the window is {window_of()} tokens"):
-        layer(torch.randn(2, 3 * window_of(), 64, device="cuda"))
-    short = torch.empty(2, window_of() - 1, 64, device="cuda")
+        layer(torch.randn(2, 3 * window_of(), 64, device="cuda", dtype=torch.bfloat16))
+    short = torch.empty(2, window_of() - 1, 64, device="cuda", dtype=torch.bfloat16)
     context = context_of(layer, short, stateful=False, output="full")
     assert _shape(context, layer.execution(context)).steps == 1
 

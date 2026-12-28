@@ -38,7 +38,7 @@ def produce_prefill(
     ``v_proj``'s output as it is (bf16 ``[B, T, H_w, d_v]``; fp64 on the fp64 reference), the masks one a (head, level),
     token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[1 + G, D]`` of those masks
     (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
-    zeros is its logical over its aligned width): the fused kernel's one launch on CUDA with no gradient
+    zeros is its logical over its aligned width): one fused launch on BF16 CUDA inputs with no gradient
     (:func:`launch_prefill`), the torch composition on CPU or for FP64. With ``whole_tiles`` the layer requests every plane
     through the last routing tile, with zero rows after the input tokens."""
     layout = _admitted(x, routing, weights)
@@ -64,7 +64,8 @@ def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) 
     """``x [B, 1, hidden]`` -> ``(RouteFactors, v)``, the operands the decode step takes: the bundle and the values RAW,
     ``v_proj``'s output as it is (bf16 ``[B, 1, H_w, d_v]``; fp64 on the fp64 reference), no scale and no mask
     (docs/specs/precision/formats.md; the step ballots its own digits); the fused
-    kernel's one launch on CUDA with no gradient (:func:`launch_decode`), the torch composition on CPU or for FP64."""
+    kernel's one launch on BF16 CUDA inputs with no gradient (:func:`launch_decode`), the torch composition on CPU
+    or for FP64."""
     layout = _admitted(x, routing, weights)
     if _fused(x, weights):
         made = launch_decode(x, routing, weights)
@@ -158,7 +159,13 @@ def producer_call_facts(widths: tuple[int, ...], read_terms: int, write_heads: i
     return facts
 
 
+def require_bf16_hidden(x: torch.Tensor) -> None:
+    if x.dtype != torch.bfloat16:
+        raise TypeError(f"FSLA inference requires torch.bfloat16 hidden states, got {x.dtype}")
+
+
 def _facts(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> dict[str, int]:
+    require_bf16_hidden(x)
     layout = routing.layout()
     H_w, d_v = geometry(x, weights)
     write = [_code(a) for a in layout.topology.write]
@@ -207,12 +214,12 @@ def _bundle(layout: RouterLayout, digits: list[torch.Tensor], scales: list[torch
 HIDDEN_ALIGNMENT = 16
 
 
-def hidden_copy_bytes(dtype: torch.dtype, strides: tuple[int, ...], address: int,
+def hidden_copy_bytes(strides: tuple[int, ...], address: int,
                       batch: int, tokens: int, hidden: int, *, decode: bool = False) -> int:
     """Bytes to prepare one hidden slice. Only the low address bits matter, including the slice offset."""
     sb, st, sd = strides
     size = 2 * batch * tokens * hidden
-    if dtype != torch.bfloat16 or address % HIDDEN_ALIGNMENT or sd != 1 or (tokens > 1 and st != hidden):
+    if address % HIDDEN_ALIGNMENT or sd != 1 or (tokens > 1 and st != hidden):
         return size
     if batch > 1:
         pitch = 2 * sb
@@ -222,9 +229,9 @@ def hidden_copy_bytes(dtype: torch.dtype, strides: tuple[int, ...], address: int
 
 
 def _inputs(x: torch.Tensor, weights: ProducerWeights, *, decode: bool = False) -> tuple:
-    """Keep representable slices, otherwise cast and pack directly into one aligned allocation."""
-    if hidden_copy_bytes(x.dtype, x.stride(), x.data_ptr(), *x.shape, decode=decode):
-        x = x.to(dtype=torch.bfloat16, memory_format=torch.contiguous_format, copy=True)
+    """Keep representable slices, otherwise pack directly into one aligned allocation."""
+    if hidden_copy_bytes(x.stride(), x.data_ptr(), *x.shape, decode=decode):
+        x = x.clone(memory_format=torch.contiguous_format)
     return x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W
 
 

@@ -35,8 +35,6 @@ class ExecutionContext:
     state_bytes_per_head: int
     stateful: bool
     output: Literal["full", "projected"]
-    input_dtype: torch.dtype
-    output_dtype: torch.dtype
     input_strides: tuple[int, int, int]
     input_base_mod_16: int
     capability: tuple[int, int]
@@ -45,7 +43,6 @@ class ExecutionContext:
     gain_columns: int
     producer_rows: int
     aliased_mask_digits: int
-    projection_dtype: torch.dtype
 
 
 def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> ExecutionContext:
@@ -53,8 +50,6 @@ def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> Execut
     from fsla.ops._ext import device_index
     from fsla.ops.window import _window_of
 
-    if output not in ("full", "projected"):
-        raise ValueError(f"unknown output boundary {output!r}")
     topology = layer.routing.topology
     widths = tuple(topology.padded_widths)
     masked = tuple(sum(1 << level for level in range(topology.D) if topology.can_zero(side, level))
@@ -71,9 +66,8 @@ def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> Execut
         read_terms=layer.read_terms, value_width=layer.op_d_v, device=x.device, length=x.shape[1],
         logical_widths=tuple(layer.routing.topology.widths), hidden_width=layer.hidden_size,
         logical_value_width=layer.d_v, stored_value_width=fmt.DV, state_bytes_per_head=fmt.atoms_per_bh * fmt.page_bytes,
-        input_dtype=x.dtype, output_dtype=x.dtype if output == "full" else torch.bfloat16,
         input_strides=tuple(x.stride()), input_base_mod_16=x.data_ptr() % HIDDEN_ALIGNMENT,
-        stateful=stateful, output=output, projection_dtype=layer.o_proj.weight.dtype,
+        stateful=stateful, output=output,
         capability=(props.major, props.minor) if props else (0, 0),
         multiprocessors=props.multi_processor_count if props else 0,
         window=_window_of(device_index(x.device)) if x.is_cuda else 0,

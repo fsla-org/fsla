@@ -47,7 +47,7 @@ def _producer(seed=0, widths=_WIDTHS):
 
 def _inputs(seed=0, T=_T, B=2):
     torch.manual_seed(seed + 1000)
-    return (torch.randn(B, T, _HIDDEN, device="cuda"),
+    return (torch.randn(B, T, _HIDDEN, device="cuda", dtype=torch.bfloat16),
             torch.randn(B, T, _H, _DV, device="cuda"))
 
 

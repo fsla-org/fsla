@@ -485,19 +485,19 @@ def test_training_mode_refuses_before_production_even_without_gradients(monkeypa
     monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("producer reached"))
     state = layer.new_state(2, "cpu") if decode else None
     with torch.no_grad(), pytest.raises(BackwardNotImplemented, match="eval"):
-        layer(torch.randn(2, 1 if decode else 6, 32), fsla.LayerContinuation(state))
+        layer(torch.randn(2, 1 if decode else 6, 32, dtype=torch.bfloat16), fsla.LayerContinuation(state))
 
 
 def test_the_layer_prefill_path_refuses_before_any_kernel_runs(monkeypatch):
     """Eval still checks gradient reachability and the device independently."""
     from fsla.ops.validation import BackwardNotImplemented
 
-    layer = _routes().double().eval()
+    layer = _routes().eval()
     monkeypatch.setattr("fsla.ops.prefill._launch", lambda *args: pytest.fail("prefill launched"))
     with pytest.raises(BackwardNotImplemented, match="has no reverse pass"):
-        layer(torch.randn(2, 6, 32, dtype=torch.float64))
+        layer(torch.randn(2, 6, 32, dtype=torch.bfloat16))
     with torch.no_grad(), pytest.raises(NotImplementedError, match="CUDA kernel"):
-        layer(torch.randn(2, 6, 32, dtype=torch.float64))
+        layer(torch.randn(2, 6, 32, dtype=torch.bfloat16))
 
 
 # ---------------------------------------------------------------------------

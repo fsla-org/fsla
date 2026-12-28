@@ -5,8 +5,6 @@ from __future__ import annotations
 
 from functools import partial
 
-import torch
-
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import _blocks, _physical
 from fsla.execution.memory import (
@@ -93,7 +91,7 @@ def maximize_tokens_within_budget(memory_budget_bytes: int, *, min_tokens: int =
 
 def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     """Minimize working bytes at the carry and intra grid targets for this device."""
-    if context.window < 1 or context.input_dtype == torch.float64:
+    if context.window < 1:
         return HeadFirst()
     heads, tokens = _grid_limits(context)
     return minimize_working_memory(min_tokens=tokens, min_heads=heads)(context)
