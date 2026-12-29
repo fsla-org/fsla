@@ -137,7 +137,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   process id (`tmpxft_<pid>_`), which the host compile records as the object's file symbol. The same source makes the
   same objects and listings in every checkout, output base and executor.
 - ONE ARCHITECTURE SPEC A CARD: the library's transition writes `//bazel:cuda_archs` as
-  `compute_90a:sm_90a`, one spec an architecture; a comma list is one spec, which compiles every card from the
+  `compute_100a:sm_100a`, one spec an architecture; a comma list is one spec, which compiles every card from the
   lowest virtual architecture. A unit built on its own, outside the library (`bazel build //...`, the gate),
   has no transition's value and compiles for the build's architectures (`//:archs`) instead.
 - INCLUDE ORDER. The FSLA and generated headers precede the Python, PyTorch and toolkit headers
@@ -155,8 +155,7 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `csrc/fsla/BUILD.bazel` (`bazel/arms.bzl`), stating `impls`, the architectures' families it is implemented for. An
   implementation (`csrc/fsla/src/<kernel>/<family>/`, [families](../specs/kernels/families.md)) holds its `arms.bzl`: the arm key
   (`<KERNEL>_KEY`), the kernel's name and its declarations, and no arm. THE ARMS COME FROM THE DESCRIPTORS THROUGH THE MATCHER: for a
-  matcher of `CONTRACT_FAMILIES` (`bazel/arms.bzl`, with the registries read by `prefill_arms.h` for carry, its planner and the intra
-  and by `produce_prefill_arms.h` and `produce_decode_arms.h` for their respective producers)
+  matcher in `CONTRACT_FAMILIES` (`bazel/arms.bzl`),
   `arms_gen` (`//csrc/fsla:<family>_arm_plan`) evaluates it over those kernels' active descriptors
   (`hardware/kernels/<kernel>/descriptors`) and fails the build on a descriptor no arm covers
   ([`docs/specs/interface/descriptors.md`](../specs/interface/descriptors.md)); an empty contract reaches no arm. An implemented
@@ -181,7 +180,9 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   naming the field: a row of the wrong width, a value outside its domain, a duplicate, or rows out of canonical order (an arm's
   index is what the header and the unit names say, so it is the declaration's, not where a row was typed). `tests/BUILD.bazel`'s
   `fixture` kernel exercises the macro on three rows, `bazel/tests/test_arm_family.py` reading what it made. `KERNELS` is the one
-  list of shipped kernels (`carry`, `carry_plan` and `intra`). The build's parameters,
+  list of shipped kernels. The prefill descriptor supplies the inputs to `carry_plan`, `carry`, `intra` and `readout`.
+  The remaining matchers use the corresponding `decode`, `produce_prefill` and `produce_decode` descriptors.
+  The build's parameters,
   record and gates are made for each name in it, so a kernel joins by being named there once its implementation is declared.
 - <a id="two-libraries"></a>TWO LIBRARIES, ONE BUILD OF EVERY ARM. `//:library` is THE TREE'S OWN: its contract holds every
   descriptor, the INTERNAL ones among them (`hardware/kernels/<kernel>/descriptors/internal/`: the calls the tree builds for its own
@@ -380,7 +381,7 @@ date or host, so the same tree writes the same bytes.
 
 | committed file | the graph writes it | the test | the update |
 |---|---|---|---|
-| `README.md`'s generated block (the support summary) | `//:readme_generated`: `tools/supported.py --readme` over the README, the contract and the device parts (`hardware/`), fsla-devtools' toolkit pin (`--pin`) | `//:readme` | `//:readme_update` |
+| `README.md` support summary and layer example | `//:readme_generated` runs `tools/supported.py` on the README, the contract and device parts (`hardware/`), the toolkit pin and [the standalone layer script](../../tests/integration/stateful_layer.py) | `//:readme` | `//:readme_update` |
 | `docs/specs/platform/support.md`'s generated block (the contract, every fact) | `//:support_generated`: `tools/supported.py --readme` over the page, the contract and the device parts (`hardware/`), fsla-devtools' toolkit pin (`--pin`) | `//:support` | `//:support_update` |
 
 `common/hardware.cuh` is not a committed file: it is a graph output the units include, and nothing checks a copy in.

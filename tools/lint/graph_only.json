@@ -25,16 +25,16 @@
       "where": "check",
       "tool": "pip install",
       "kind": "rule",
-      "label": "//:wheels (`fsla_wheels`), whose install check this is (docs/guides/building.md#wheels)",
-      "quote": "**The wheels package the graph's library.** `bazel run //:wheels` refuses a tree with changes"
+      "label": "//tools:wheels, the installed package checks (docs/guides/tools/wheels.md)",
+      "quote": "The short check borrows the graph interpreter's PyTorch directory in a temporary environment."
     },
     {
       "path": "tools/wheels.py",
       "where": "check",
       "tool": "temporary directory",
       "kind": "rule",
-      "label": "//:wheels (`fsla_wheels`), whose install check this is (docs/guides/building.md#wheels)",
-      "quote": "**The wheels package the graph's library.** `bazel run //:wheels` refuses a tree with changes"
+      "label": "//tools:wheels, the installed package checks (docs/guides/tools/wheels.md)",
+      "quote": "The short check borrows the graph interpreter's PyTorch directory in a temporary environment."
     }
   ]
 }

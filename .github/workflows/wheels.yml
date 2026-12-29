@@ -15,12 +15,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: fsla-org/fsla-devtools/.github/actions/graph@99c88a8b90a0525ddede18c6151c90426a32bb82
+      - name: Prepare the local cache directory
+        run: mkdir -p "$HOME/.cache/fsla/nativelink"
       - name: Build twice with independent action caches
         shell: bash
         run: |
           for pass in 1 2; do
             output="$RUNNER_TEMP/ob-$pass"
-            flags=(--config=gate --disk_cache= --remote_cache= --noremote_accept_cached)
+            flags=(--config=gate --remote_download_outputs=toplevel --disk_cache= --remote_cache= --noremote_accept_cached)
             bazel --output_base="$output" build "${flags[@]}" //:library //:library_distributed
             sha256sum .bazel/bin/fsla_cu13/_C.abi3.so > "$RUNNER_TEMP/development-$pass.sha256"
             bazel --output_base="$output" run "${flags[@]}" //:wheels -- --out "$RUNNER_TEMP/wheels-$pass"
@@ -34,6 +36,7 @@ jobs:
           check=(bazel run --config=gate //tools:wheels -- --check "$RUNNER_TEMP/wheels-1" --driver-optional)
           {
             "${check[@]}"
+            "${check[@]}" --python 3.11 --torch 2.14.0+cpu
             "${check[@]}" --python 3.10 --torch 2.13.0+cu130
             "${check[@]}" --python 3.11 --torch 2.14.0+cu130
           } 2>&1 | tee "$RUNNER_TEMP/install.log"

@@ -5,9 +5,10 @@ to a new absolute path outside the repository and run the host checks.
 
 ```bash
 bazel test --config=gate //...
-bazel build --config=gate //:library //:library_distributed
+bazel build --config=gate --remote_download_outputs=toplevel //:library //:library_distributed
 bazel run --config=gate //:wheels -- --out "$WHEEL_DIR"
 bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR"
+bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.11 --torch 2.14.0+cpu
 bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.11 --torch 2.14.0+cu130
 bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.10 --torch 2.13.0+cu130
 ```
@@ -26,9 +27,9 @@ SHA256SUMS contains both wheel hashes. A manifest identifies a build independent
 
 The short check borrows the graph interpreter's PyTorch directory in a temporary environment. It checks
 the core-only error message, then adds the plugin. Supplying both versions instead creates an independent
-environment, installs the requested CUDA PyTorch build and resolves both local files together with pip.
+environment, installs the requested PyTorch build and resolves the local files with pip. The CPU build tests the core alone.
 It runs pip check and lists the installed packages. These commands need network access for dependencies.
-Both checks import every public name, load the plugin, query decode metadata and execute the CPU reference
+Each check imports every public name and runs the CPU reference. CUDA checks also load the plugin and query decode metadata
 outside the checkout. No device is used. On a host without a driver, `--driver-optional` permits a reported
 skip only for a missing libcuda.so.1. A driver-equipped host must still pass the strict check before release.
 

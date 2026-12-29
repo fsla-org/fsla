@@ -140,11 +140,10 @@ on the argv and the content of every input the compiler reported reading.
 
 ## <a id="arm-lists"></a>The arm lists
 
-`csrc/fsla/src/<family>/arms.bzl` declares a family's arms and `bazel/arms.bzl` instantiates them
-([`build-graph.md#arms`](build-graph.md#arms)); the shipped families are `ARM_FAMILIES` there. Decode selects its arm by
-stored value width, depth and stamp level, the planning launch's the call's `levels`; the box's per-level extents, the depth and the widths are runtime addressing. A family's arms are
-the rows its matcher reaches over its descriptors: every row of a shipped family is built by a default build and shipped, and a family whose
-kernel is not built (`arm_family`'s `built = False`) keeps its rows and builds none.
+Each `csrc/fsla/src/<kernel>/<family>/arms.bzl` declares an arm key. The registries `KERNELS` and
+`CONTRACT_FAMILIES` in `bazel/arms.bzl` list shipped kernels and matcher inputs
+([arm generation](build-graph.md#arms)). Decode selects by stored value width, depth and stamp level.
+The distributed build includes only arms reachable from public descriptors.
 
 A binary answers which arms it carries itself (`fsla.ops.decode.arms()`), never the source tree. A launch whose key
 selects an arm the binary does not carry is refused by name.
@@ -247,7 +246,7 @@ curl -fLO "$base/$core"
 
 ```bash
 grep -F "  $core" SHA256SUMS | sha256sum -c -
-python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.0
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.0+cpu
 python -m pip install "./$core"
 python -m pip check
 ```

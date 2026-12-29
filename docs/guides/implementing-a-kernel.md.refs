@@ -1,7 +1,9 @@
 {"python": "3.11"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "bazel/floor.bzl"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/arch_runtime.cu"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/plan/kernel_arms.h"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/atoms.md"}
-{"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "04805f0301a5db5b", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "4b988a025c2df485", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "0694e0dd40b7", "reviewed": true, "sha256": "0bb71e7a384e48ee", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "9586ddbb1ab0106f", "target": "docs/guides/floors.md#how-a-run-becomes-a-floor"}
@@ -25,11 +27,14 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/testing/first-run.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/testing/sanitizer.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/testing/tiers.md"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/build/closed-world.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry.md"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "0b664acb48f01d4d", "target": "docs/specs/kernels/families.md#adding-a-family"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "6eab94a3a3b51d28", "target": "docs/specs/kernels/families.md#layout"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "28715f3a790623b7", "target": "docs/specs/kernels/families.md#the-irreducible-work"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/platform/hardware-facts.md"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "fsla/ops/descriptor.py"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "hardware/parts/device/blackwell_sm100a.json"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "tests"}

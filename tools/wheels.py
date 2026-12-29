@@ -217,6 +217,9 @@ assert md.version("fsla") == fsla.__version__
 for public in fsla.__all__:
     getattr(fsla, public)
 print(platform.python_version(), platform.libc_ver(), torch.__version__, fsla.__file__)
+if sys.argv[2]:
+    assert torch.__version__ == sys.argv[2]
+    assert Path(torch.__file__).is_relative_to(sys.prefix)
 if sys.argv[1] == "core":
     try:
         _ext.extension()
@@ -229,9 +232,6 @@ else:
     import fsla_cu13
     assert Path(fsla_cu13.__file__).is_relative_to(sys.prefix)
     assert md.version("fsla-cu13") == fsla.__version__
-    if sys.argv[2]:
-        assert torch.__version__ == sys.argv[2]
-        assert Path(torch.__file__).is_relative_to(sys.prefix)
     try:
         print("Plugin loaded", _ext.extension().fsla_call_facts("decode"))
     except ImportError as error:
@@ -256,10 +256,13 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
                "PIP_DISABLE_PIP_VERSION_CHECK": "1", "CUDA_VISIBLE_DEVICES": ""}
         subprocess.run([str(uv), "venv", "--python", python or sys.executable, "--seed", str(venv)], check=True)
         opts = dict(cwd=tmp, env=env, check=True)
+        cpu_only = bool(torch and torch.endswith("+cpu"))
         if torch:
+            index = "cpu" if cpu_only else "cu130"
             subprocess.run([py, "-I", "-m", "pip", "install", "--no-cache-dir", "--index-url",
-                            "https://download.pytorch.org/whl/cu130", f"torch=={torch}"], **opts)
-            subprocess.run([py, "-I", "-m", "pip", "install", str(core), str(plugin)], **opts)
+                            f"https://download.pytorch.org/whl/{index}", f"torch=={torch}"], **opts)
+            files = [str(core)] if cpu_only else [str(core), str(plugin)]
+            subprocess.run([py, "-I", "-m", "pip", "install", *files], **opts)
             subprocess.run([py, "-I", "-m", "pip", "check"], **opts)
             subprocess.run([py, "-I", "-m", "pip", "list", "--format=freeze"], **opts)
         else:
@@ -269,10 +272,10 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
                                            text=True, cwd=tmp).strip()
             (Path(site) / "zz_torch.pth").write_text(f"{Path(builder_torch.__file__).parents[1]}\n")
             subprocess.run([py, "-I", "-m", "pip", "install", "--no-deps", "-q", str(core)], **opts)
-            subprocess.run([py, "-I", "-c", _PROBE, "core"], **opts)
+            subprocess.run([py, "-I", "-c", _PROBE, "core", ""], **opts)
             subprocess.run([py, "-I", "-m", "pip", "install", "--no-deps", "-q", str(plugin)], **opts)
         mode = "driver-optional" if driver_optional else "driver-required"
-        subprocess.run([py, "-I", "-c", _PROBE, "pair", torch or "", mode], **opts)
+        subprocess.run([py, "-I", "-c", _PROBE, "core" if cpu_only else "pair", torch or "", mode], **opts)
         script = Path(tmp) / "cpu_reference.py"
         script.write_bytes((ROOT / "tests/integration/cpu_reference.py").read_bytes())
         subprocess.run([py, "-I", str(script)], **opts)
@@ -285,7 +288,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=ROOT / "dist")
     ap.add_argument("--check", type=Path, metavar="DIR", help="check the wheels in DIR instead of building")
     ap.add_argument("--python", help="Python version to qualify together with --torch")
-    ap.add_argument("--torch", help="resolve dependencies with this exact CUDA torch build in a new environment")
+    ap.add_argument("--torch", help="resolve dependencies with this exact torch build in a new environment")
     ap.add_argument("--driver-optional", action="store_true", help="allow an absent libcuda.so.1 on a CPU runner")
     ap.add_argument("--uv", type=Path, help="the graph's pinned uv, which `--check` makes its scratch venv with")
     ap.add_argument("--library", type=Path, help="the graph's library (`bazel run //:wheels` passes it)")

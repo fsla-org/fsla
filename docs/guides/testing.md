@@ -1,6 +1,6 @@
 # Testing — the three tiers
 
-The suite answers **different questions**, and conflating them is how a real bug hides. It is three directories, and
+The suite answers **different questions**, and conflating them is how a real bug hides. There are three tiers, and
 **each tier ASSUMES the tier below it** — that is what keeps the suites from re-proving everything everywhere.
 
 | Directory | Question | Compares |
@@ -10,7 +10,7 @@ The suite answers **different questions**, and conflating them is how a real bug
 | **unit** (a package's own `tests/` subfolder) | Does each file honour its own public contract? | one file's surface, under assumptions about how the others behave: `csrc/fsla/src/<kernel>/tests/`, `hardware/tests/`, `measure/tests/`, `tools/tests/`, `tools/lint/tests/`, `bazel/tests/`; a test that spans packages or reads the whole build graph is an integration test |
 
 **There is no fourth tier**, and a campaign name never appears in a test path: `tools/lint/lint_standards.py` refuses
-any directory under `tests/` other than `unit/`, `integration/` or `oracle/`. **A check that does not execute the code
+any directory under `tests/` other than `integration/` or `oracle/`. **A check that does not execute the code
 under test is a lint, not a test** — it reads files, manifests or versions and asserts consistency, so it lives in
 `tools/lint` (ruled 2026-08-29).
 
@@ -21,13 +21,10 @@ the oracle. And the regime cells exist because routing is a MOVING distribution 
 fraction ~0.96 → ~0.09 in training), so fixed fixtures answer their question at a handful of unmarked points; declared
 cells make the covered regimes named and the uncovered ones visible.
 
-An integration test never re-grades arithmetic. It checks wiring, dispatch and state flow, taking the op's correctness
-as established by the oracle tier. Wherever the layer selects a kernel by shape, length or cache, the LAYER is gated
-forward and backward across every threshold (lengths spanning each switch), asserting finite, non-`None` gradients
-on the input and every parameter for every form -- a forward-only branch under a grad-requiring call is a silent graph
-break, not an error. A gate over a defaulted mode tests only the default, so a crown gate is parametrized over every
-declaration the tree ships a body for, each cell asserts the kernel body it exercised (never default dispatch), and new
-coverage is proved by a negative control (a known-broken variant must fail).
+Integration tests check wiring, dispatch and state flow. The [public examples](examples.md) exercise
+the FP64 reference, the stateful layer and the direct ops. The CUDA layer is inference-only.
+Cover refusal of gradient-bearing calls and training mode as well as stateless prefill, continuation
+and single-token decode. Use the oracle tier to evaluate numerical errors.
 
 ## The oracle tier — semantics
 
@@ -37,14 +34,9 @@ with a sibling implementation and disagreed with the definition.
 
 ### What the oracle is, and what it promises
 
-The oracle FACTORS, and each factor is trusted for a different reason. The recurrence is textbook gated linear
-attention -- one state per leaf, a diagonal gate, a rank-one deposit, a linear readout -- written as the plain-torch
-loop
-a reader can check against any linear-attention paper, with normalization carried as a ones column of the value rather
-than as a second recurrence. The feature map's hard part, entmax, is the DeepSPIN authors' own package, pinned. What is
-OURS is the glue -- the leaf address map, the gate values, the ratio readout -- and it is deliberately small, because it
-is the one shared blind spot the factoring does not remove. The oracle takes the bundle itself as its input, so a kernel
-and its reference read the same quantized operands.
+The reference takes per-level floating read and write weights, values and topology.
+For a comparison against a kernel, use the dequantized coefficients of its actual inputs.
+The reference independently expands their products and runs the recurrence in FP64.
 
 Three promises a caller can rely on:
 
