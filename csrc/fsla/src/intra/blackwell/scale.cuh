@@ -95,8 +95,6 @@ struct Scale {
       if (half == 0 && quarter < 2)
         ops::store_shared_vec16(stage + S::layout().mass_place(line),
                                 uint4{kOne, kOne, kOne, kOne});
-      ops::async_fence();
-      ops::warp_sync();
     }
   }
 
@@ -136,6 +134,8 @@ struct Scale {
 #pragma unroll
       for (int i = 0; i < kQuads; ++i)
         write[i] = ops::load_shared_vec16(factors + i * sizeof(uint4));
+      //: Order every lane's factor reads before the next bulk refill and any mass stores before the value MMA.
+      ops::async_fence();
 #pragma unroll
       for (int i = 0; i < kQuads; ++i) {
         sum[4 * i] *= __uint_as_float(write[i].x);
