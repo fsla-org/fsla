@@ -15,7 +15,8 @@ the compiled program for each active role, including supporting work in a partia
 Bring each complete component near its instruction and execution floors before adding another.
 Proceed with an open performance gap only on Blake's explicit decision, recorded with the evidence,
 reason and follow-up. Keep the target fixed. Identify stubs and limit conclusions to what ran.
-Use Bazel for GPU work. Never run a GPU program by hand, take a device lock or run an unscoped
+Use Bazel for GPU work. Use the repository worktree tool and never bypass Git checks.
+Never run a GPU program by hand, take a device lock or run an unscoped
 pytest over the tests tree. Write commit subjects that describe the change without work codes.
 
 ## Resuming work

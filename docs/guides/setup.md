@@ -42,9 +42,7 @@ bazel --worktree add <path> <ref>       # a worktree under the machine's cap (fs
 bazel --worktree remove                 # in a worktree: remove it, its Bazel output base first
 ```
 
-On a machine with a Claude Code configuration (`~/.claude`), `init` also installs the dispatcher that fires the checkout's
-tracked action hooks from any session, rooted by `workspace.hook_roots` in the dev config (edit it there, never the derived
-`~/.claude/repo_hooks_roots.json`); why and how: [`dev.md`](tools/dev.md#action-hooks).
+Machine setup leaves personal editor and agent settings untouched. The Git checks belong to the checkout.
 
 ## 1. Host prerequisites
 

@@ -9,5 +9,4 @@ Docs are three kinds, and a fact is stated once, by the doc that owns it:
 - [`guides/`](guides/) -- how to do a thing properly, and the facts it rests on: setting up a machine, building, testing,
   measuring, the kernel craft, and the tools (`guides/tools/`).
 
-The rules hook shows an agent every rule and spec of a file a tool call uses as a parameter, on any tool call, whole and once a file a session, in slices the harness delivers whole; `python -m fsla_devtools.rules for PATH`
-lists them. What was removed, and why, is in commit messages; what is planned is outside the repository.
+Use `python3 tools/agent_rules.py PATH` to find applicable rules and specs. What was removed, and why, is in commit messages; what is planned is outside the repository.
