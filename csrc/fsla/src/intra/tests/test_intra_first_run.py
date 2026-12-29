@@ -67,6 +67,24 @@ def test_intra_consumes_padded_producer_rows(widths):
     _check_intra(routes, values)
 
 
+@pytest.mark.parametrize(("widths", "terms", "channels", "tokens"), [
+    ((16, 128, 32), 5, 88, 2112),
+    ((16, 16), 16, 8, 192),
+])
+@torch.no_grad()
+def test_short_final_term_group(widths, terms, channels, tokens):
+    """Groups of 2+2+1 across both drain passes and 11+5 at the smallest value width."""
+    from fsla.ops.produce import produce_prefill
+    from fsla.routing.types import softmax
+    from tests.oracle.producer_inputs import biased_layer
+
+    levels = (softmax(),) * len(widths)
+    layer, routing = biased_layer(widths, levels, (levels,) * terms, hidden=64, heads=1, d_v=channels, seed=41)
+    x = torch.randn(1, tokens, 64, device="cuda", dtype=torch.bfloat16)
+    routes, values, _, _ = produce_prefill(x, routing, layer._weights(x), whole_tiles=True)
+    _check_intra(routes, values)
+
+
 def _check_intra(routes, values):
     from fsla.ops import intra as intra_ops
     from fsla.ops.window import window_of

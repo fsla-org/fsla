@@ -39,19 +39,26 @@ The call covers whole 64-token tiles including prefill padding. Each level suppl
 `[B, P, T, W]` digits at its aligned width W and physical token count T. P is H_w for writes and
 H_w × G for reads, with read term varying fastest. Both digit bases must be 128-byte aligned after
 any view offset. Other operands retain 16-byte alignment.
-Each output plane must be disjoint from the other plane and every input. The entry rejects overlapping byte ranges
-before launch. The intra has no stamp rows, so on a stamped call it adds only in the play pass. It takes depth 1 to 4,
-every level a power of two from 16 to 256 digits, the caller's `d_v` of whole 8-channel pieces up to 128 -- its values read
-and its sums added at stride `d_v`, a brick past `d_v` never copied and a channel group past it never added
-([true d_v](../interface/two-contracts.md#true-d-v)) -- and any `G`; it refuses every other form by name before any launch. Its sums include
-each term's read scale product once, before the shared addition. An ARM
+Each output plane must be disjoint from the other plane and every input. Binding checks the original level scales
+even when the caller supplies prepared products. The native entry checks those products and all other launch operands
+for overlapping output byte ranges before launch. The intra has no stamp rows, so on a stamped call it adds only
+in the play pass.
+
+Intra accepts one to four levels, each a power of two from 16 to 256 digits, and whole 8-channel pieces
+through 128 channels. It reads values and adds sums at the caller's stride `d_v`, accessing only live channels
+([true d_v](../interface/two-contracts.md#true-d-v)). Standalone intra accepts any positive `G` for which
+B × H_w × G × T fits a signed 32-bit row index. Composed prefill takes at most 16 terms per write head.
+Intra applies each term's read scale product once before adding it to the shared sum. An ARM
 is its tile, the stored width (`d_v` to its 32-channel group, inside the CTA), the depth, the digits of the widest level (16 to 256) and the window (`csrc/fsla/src/intra/blackwell/arms.bzl`, one unit an arm), the one the intra's matcher picks from the
 call's prefill descriptor ([descriptors](../interface/descriptors.md)); the widths and `G` are run time.
 
 <a id="tolerances"></a>THE COMPOSED PREFILL'S TOLERANCES are ruled, derived from its arithmetic (`tests/oracle/tolerances.py`,
 graded per slot against the fp64 recurrence on the bundle's own operands in the prefill op's oracle pair, `hardware/kernels/prefill/tests/oracle_pair.py`):
 Let P be the [carry](carry.md#oracle-rule) partial factor `S (1+b) R (1+2u)^L (1+u)`, with L = 4096.
-The intra partial has factor at most 1 + 2^-7. At most G(L+1) contributions reach one slot in
+Each term group takes at most 4096 / 16 = 256 sequential value steps per row. With at most 16 terms,
+even one group per term gives at most 4096 steps. Allowing up to 15 additions within a group as well,
+the intra partial has factor at most 1 + 2^-7. This bound covers the composed range of G.
+At most G(L+1) contributions reach one slot in
 any order. The first addition into zero is exact. Thus for each cell the relative magnitude
 allowance is `delta_G = max(P, 1 + 2^-7) (1+u)^(G(L+1)-1) - 1`.
 The readout divides once by joint mass plus epsilon. With `A = (M + |y| den) / (den + eps)`,

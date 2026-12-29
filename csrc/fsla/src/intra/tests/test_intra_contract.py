@@ -6,6 +6,8 @@ launch into zeros plus one (the same fp32 add of the same sum). The intra agains
 oracle (`csrc/fsla/src/intra/tests/oracle_pair.py`)."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 import torch
 
@@ -89,6 +91,33 @@ def test_writes_cannot_overlap_inputs_or_each_other():
     with pytest.raises(RuntimeError, match="intra den overlaps intra values"):
         intra_ops.intra(routes, values, num, values.view(torch.float32).flatten()[-den.numel():].view_as(den),
                         descriptor)
+
+
+@pytest.mark.parametrize("side", ["read", "write"])
+@pytest.mark.parametrize("prepared", [False, True])
+def test_outputs_cannot_overwrite_original_scales(side, prepared):
+    """Both a full alias and a partial overlap must fail before either output changes."""
+    from fsla.ops.carry import output_planes, scale_products
+    from fsla.ops.intra import bind_intra
+    from measure.cells import realize
+    from measure.subjects import bundle_of
+    from tests.descriptors import call_descriptor
+
+    spec = shaped(ONE_TILE, 0)
+    routes, values, _, _ = bundle_of(spec, realize(spec))
+    descriptor = call_descriptor(routes, values, serving="intra")
+    num, den = output_planes(routes, values)
+    blocks = routes.side(side)
+    storage = num.new_zeros(num.numel() + den.numel())
+    scale = storage[num.numel():].view_as(den).copy_(blocks[-1].scale)
+    routes = replace(routes, **{side: (*blocks[:-1], replace(blocks[-1], scale=scale))})
+    products = scale_products(routes) if prepared else None
+    with pytest.raises(RuntimeError, match=f"intra den overlaps intra {side} scale"):
+        bind_intra(routes, values, num, scale, descriptor, products=products)
+
+    with pytest.raises(RuntimeError, match=f"intra num overlaps intra {side} scale"):
+        bind_intra(routes, values, storage[4:4 + num.numel()].view_as(num), den, descriptor, products=products)
+    bind_intra(routes, values, storage[:num.numel()].view_as(num), den, descriptor, products=products)
 
 
 @pytest.mark.parametrize("side", ["read", "write"])

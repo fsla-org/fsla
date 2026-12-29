@@ -156,8 +156,9 @@ PRODUCE_GAIN = Rule("produce gain", clauses=(Clause(atol=1e-6, rtol=1e-3),))
 
 #: An intra term has exact level Grams, at most 16 fp32 roundings for the units, scales,
 #: level products and read multiplier, and one bf16 weight rounding. Against the dequantized
-#: operands charge at most 16 reference roundings. Even charging one ulp per writer, with
-#: u=2^-24, (1+2^-8) ((1+u)/(1-u))^16 (1+2u)^1024 (1+u)^7 - 1 < 2^-7 for eight terms.
+#: operands charge at most 16 reference roundings. For G <= 16 allow 15 additions within a
+#: group and 16 groups of 4096/16 value steps, charging one ulp per step. With u=2^-24,
+#: (1+2^-8) ((1+u)/(1-u))^16 (1+2u)^4096 (1+u)^15 - 1 < 2^-7.
 #: The composed rule below separately bounds interleaved carry and intra contributions.
 INTRA_MAGNITUDE = 2.0 ** -7
 
