@@ -181,6 +181,12 @@ numerical_evidence(
     data = _FORWARD_DATA + ["test_forward_oracle.py", "//:library"],
 )
 
+numerical_evidence(
+    name = "forward_sizes",
+    suite = "measure/tests/forward_sizes.py",
+    data = _FORWARD_DATA + ["test_forward_oracle.py", "forward_sizes.py", "//:library"],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",
