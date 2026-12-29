@@ -169,7 +169,7 @@ def _extension_impl(ctx):
     so = ctx.actions.declare_file("fsla_cu13/_C.abi3.so")
     _link(ctx, so)
 
-    #: THE RECORD (bazel/record.py), and THE BUILD'S RULES 1, 3 AND 5 on the same statements, their verdict captured
+    #: THE RECORD (bazel/record.py), and THE BUILD'S RULES 1 AND 3 on the same statements, their verdict captured
     record = ctx.actions.declare_file("fsla_cu13/_build_config.py")
     tables = {f.basename.removesuffix("_arms.py"): f for f in ctx.files._headers if f.basename.endswith("_arms.py")}
     ptxas = ctx.file._ptxas
@@ -206,7 +206,7 @@ def _extension_impl(ctx):
         inputs = record_inputs,
         outputs = [rules_verdict],
         mnemonic = "FslaBuildRules",
-        progress_message = "The build's rules 1, 3 and 5 on %{label}",
+        progress_message = "The build's rules 1 and 3 on %{label}",
     )
 
     #: THE BINARY'S FIGURES AND CHECKS, none of them the build's: the static manifest (warpline's, judged by nothing here), and three

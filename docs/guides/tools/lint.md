@@ -12,7 +12,7 @@ tree carried when it began gating are a baseline that only shrinks.
 | lint | rule |
 |---|---|
 | `ast_grep_gate.py` + `rules/*.yml` | the standards' shapes an AST can see (fences and collectives, a torch header in a per-arm translation unit, an anonymous-namespace kernel, a width-shaped `if`) |
-| `lint_standards.py` | unroll discipline, the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the vendored pin, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
+| `lint_standards.py` | unroll discipline, the arm-TU torch include, the barrier-free regions (no CTA barrier between a file's `//: @barrier-free` and `//: @barrier-free-end`), the docs a kernel source cites (each exists; a hazard stub's slug is named by the rule it cites) and the docs' layout (docs/ holds README.md, guides/, rules/ and specs/), the flock spelling, the supported matrix, the C++ standard (`.clang-format`'s `Standard` is the `-std` of `bazel/flags.bzl`), the comment-density mandate, repository portability |
 | `unit_lints.py` + `.clang-tidy`, `clang-tidy-device.yaml` | the pinned clang-tidy (fsla-devtools' `pins/clang_tidy_pin.json`) on every unit the library links, for each built architecture: `.clang-tidy` on the host units (every finding fails), `clang-tidy-device.yaml` on the device units through clang's CUDA front end (dead stores, unused parameters, redundant expressions); and the host units' `-Wall -Wextra -Wunused` front-end compile. A finding in the unit's own package fails, and so does any compiler error -- a unit the compiler cannot parse is a unit no lint read ([below](#unit-lints)) |
 | `unused_instantiations.py` | every `__global__` function template must demangle-match a kernel the library's static manifests name (the census's, `bazel test //csrc/fsla:unused_instantiations`). `__device__` templates are found, counted and explicitly NOT checked: the manifests hold entry functions only, and a wrapped-once helper has no standalone symbol |
 | `ruff check` (`//:checks.ruff`, configured entirely in `pyproject.toml`) | one run: the selected rules, E501 at `line-length` (127; hard, no baseline: the tree is at zero) and pycodestyle's blank-line family E301-E306, which ruff gates behind preview and `pyproject.toml` selects by exact code under `explicit-preview-rules`, so no other preview rule runs |
@@ -242,10 +242,8 @@ fixture.
 code carries `#pragma unroll 1`, scoped to `__global__`/`__device__` bodies by brace counting), the torch include as a
 text belt to the ast-grep rule, a CTA or grid barrier inside a declared barrier-free region (`__syncwarp` is intra-warp
 and excluded), a committed doc or script wrapping a command in an external `flock` on the GPU lock path (scoped
-to `docs/`, `measure/`, `tools/`, `AGENTS.md` and `README.md`), the
-file-reading checks
-(`check_vendored_pin`, a function of the
-tree's files, never of an imported `fsla`), `check_facts_reader_confined` (no file under `csrc/` outside `csrc/fsla/src/common/plan/` names
+to `docs/`, `measure/`, `tools/`, `AGENTS.md` and `README.md`),
+`check_facts_reader_confined` (no file under `csrc/` outside `csrc/fsla/src/common/plan/` names
 `Reader`, the planner's accessor of the facts: [`docs/specs/interface/descriptors.md`](../../specs/interface/descriptors.md)), and
 `check_repo_portability`: every tracked file scanned for an absolute home-directory path, a citation of an
 out-of-repo journal by path, a real worktree path or a session's scratch path, with no allowlist (its own source is

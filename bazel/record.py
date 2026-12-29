@@ -8,10 +8,9 @@
 
 THE RULES: rule 1 (`tools/toolchains.py`'s `rule1`: the graph's ptxas, cuobjdump and nvdisasm are fsla-devtools' toolkit
 pin's version texts byte for byte -- the tie between the tools `@cuda_tools` unpacked and the pin that names them -- and the
-environment's torch is the toolchain's CUDA major), rule 3 (every architecture is a built one) and rule 5 (the vendored tree
-is its pin's). The record states what the build used and is written whatever the rules find; the rules are judged by a
-test that reads the verdict (`//:library_checks.build_rules`, bazel/verdicts.py), so the library builds whenever its code
-compiles.
+environment's torch is the toolchain's CUDA major) and rule 3 (every architecture is a built one).
+The record describes the build independently of the verdict. `//:library_checks.build_rules` reads the verdict
+through bazel/verdicts.py.
 Docs: docs/guides/build-graph.md#gates.
 """
 from __future__ import annotations
@@ -58,9 +57,8 @@ def main() -> int:
     toolchain = toolchains.load(a.pin)
     archs = [x for x in a.archs.split(",") if x]
     built = registry.built()
-    vendored = ROOT / "csrc" / "third_party" / "cutlass"
     if a.rules:
-        a.rules.write_text(rules(a, toolchain, archs, built, vendored))
+        a.rules.write_text(rules(a, toolchain, archs, built))
         return 0
     a.out.write_text(build_record.render(build_record.config(
         version=build_record.version(ROOT / "fsla" / "__init__.py"), archs=archs,
@@ -68,13 +66,12 @@ def main() -> int:
         distributed=a.distributed == "True",
         toolchain=toolchain.name,
         #: the assembler the build ran, as it names itself: rule 1 holds it to the pin's
-        ptxas=toolchains.normalize(toolchains.version_text(a.ptxas)), torch=a.torch, cxx11_abi=a.cxx11_abi == "True",
-        cutlass_pin=build_record.vendored_pin(vendored, check=False))))
+        ptxas=toolchains.normalize(toolchains.version_text(a.ptxas)), torch=a.torch, cxx11_abi=a.cxx11_abi == "True")))
     return 0
 
 
-def rules(a, toolchain, archs, built, vendored: Path) -> str:
-    """The verdict of rules 1, 3 and 5: the line of each rule that holds, the refusal of each that does not, then
+def rules(a, toolchain, archs, built) -> str:
+    """The verdict of rules 1 and 3: the line of each rule that holds, the refusal of each that does not, then
     `exit <status>`."""
     lines, status = [], 0
 
@@ -86,7 +83,6 @@ def rules(a, toolchain, archs, built, vendored: Path) -> str:
     for name, check in (
         ("rule 1", lambda: print(f"rule 1 OK  toolchain {toolchain.name}, torch CUDA {a.torch_cuda}, ptxas: " + rule1())),
         ("rule 3", lambda: build_record.rule3(archs, built)),
-        ("rule 5", lambda: build_record.vendored_pin(vendored)),
     ):
         said = io.StringIO()
         try:

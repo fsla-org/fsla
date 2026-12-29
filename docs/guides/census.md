@@ -105,7 +105,6 @@ question: whether the loaded binary's struct sizes are the ones this source decl
 | **R2** | emitting `code=compute_XX` — any PTX a driver could JIT | the library's architecture spec (`compute_XX:sm_XX`, `bazel/private/extension.bzl`'s `archs_transition`), asserted on the library's units by `//:library_checks.closed_world` (`cuobjdump --list-ptx` lists **0 PTX images**) |
 | **R3** | an architecture in the fatbin that is not built | `tools/build_record.py::rule3` (the graph's record action, whose refusal hands over no library): a device part of `hardware/parts/device` must state the architecture ([`docs/specs/platform/hardware-facts.md`](../specs/platform/hardware-facts.md)) |
 | **R4** | launching on a device the kernel's arch table does not describe | `common/arch_runtime.cu`'s `check_arch_table()` at run time (first statement of every family's launching entry), `static_assert` at compile time |
-| **R5** | building from a vendored codegen input (the CUTLASS/CuTe headers under `csrc/third_party/`) that does not match its recorded pin | `tools/build_record.py::vendored_pin` (the graph's record action); the pin is stamped into `_build_config.py` |
 
 There is no environment variable that turns any of these off.
 
@@ -121,7 +120,8 @@ accesses a loop holds, the spill bytes, a kernel's code) and notice rows (the di
 wheel with no repository checkout:
 
 ```python
->>> from fsla_cu13 import _build_config; _build_config.show()
-{'version': ..., 'archs': ['sm_100a'], 'iteration': False, 'toolchain': 'cu13', 'ptxas': ...,
- 'ptx_jit_fallback': False, 'vendored': {'cutlass': {...}}}
+>>> from fsla_cu13 import _build_config
+>>> build = _build_config.show()
+>>> build['archs'], build['toolchain'], build['ptx_jit_fallback']
+(['sm_100a'], 'cu13', False)
 ```

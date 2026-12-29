@@ -68,13 +68,12 @@ filegroup(
     ],
 )
 
-#: what the build gates and the record read: the toolchain's reader, the vendored tree, the version
+#: what the build gates and the record read: the toolchain's reader and the package version
 filegroup(
     name = "record_sources",
     srcs = [
         "//fsla:init",
         "//csrc/fsla:sources",
-        "//csrc/third_party:cutlass_tree",
         "//tools:build_record.py",
         "//tools:toolchains.py",
     ],

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""READABILITY SPACING LINT (gating). Two checks, csrc (`.cu`/`.cuh`/`.cpp`/`.h`/`.hpp`, excluding
-csrc/third_party) AND Python (`fsla/`, `tools/`, `tests/`, `measure/`):
+"""READABILITY SPACING LINT (gating). Two checks, csrc (`.cu`/`.cuh`/`.cpp`/`.h`/`.hpp`)
+and Python (`fsla/`, `tools/`, `tests/`, `measure/`):
 
 1. A function/kernel BODY >= 40 LINES with ZERO BLANK LINES inside it. This
    does not dictate WHERE to segment (declarations / loops / branches, this
@@ -68,10 +68,7 @@ def sig_close(line: str) -> bool:
 
 def csrc_files():
     for suf in CSRC_SUFFIXES:
-        for p in CSRC.rglob(f"*{suf}"):
-            if "third_party" in p.parts:
-                continue
-            yield p
+        yield from CSRC.rglob(f"*{suf}")
 
 
 def py_files():

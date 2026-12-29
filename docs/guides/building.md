@@ -55,8 +55,7 @@ closed-world rule ([`docs/guides/census.md#the-closed-world-rules`](census.md#th
    disassemblers the gates read with (`cuobjdump`, `nvdisasm`) must report the pin's texts byte for byte; torch must be built for the toolchain's
    CUDA major (`tools/toolchains.py`'s `rule1`). The whole output, not a parsed release number: the build string
    distinguishes two shipments of one nominal release, and it is exactly those that can move an allocation while the
-   version says nothing changed. In the same pass, R5: the vendored subtree under `csrc/third_party/` must hash to its
-   `PIN.json` digest.
+   version says nothing changed.
 4. **The arm table.** The selection header names exactly the arms this build selected, of the table the graph generated
    from the declaration, and the built `_C` carries exactly those
    ([`docs/guides/census.md#arm-switch`](census.md#arm-switch)).
@@ -65,9 +64,8 @@ closed-world rule ([`docs/guides/census.md#the-closed-world-rules`](census.md#th
    nobody allowed, an arm the units do not carry once, and a kernel the sources define that no function carries. Its
    comparison is a test and its summary a printed build output; the library's own manifest is its figures
    (`//:static_manifest`, [`docs/guides/ptxas-signatures.md`](ptxas-signatures.md)).
-6. **`fsla_cu13/_build_config.py`**, the record: the archs, the assembler, the torch version and ABI flag, the
-   vendored pin, whether it is an iteration build, and
-   `ptx_jit_fallback: False`.
+6. **`fsla_cu13/_build_config.py`**, the record: the package version, architectures, toolchain,
+   assembler, torch version, ABI, iteration and distribution flags, and `ptx_jit_fallback: False`.
 
 The census (every instantiation's registers and spills) is not among them: it is a report on demand, warpline's view of
 the static manifests ([`build-graph.md`](build-graph.md#census), [`census.md`](census.md)).

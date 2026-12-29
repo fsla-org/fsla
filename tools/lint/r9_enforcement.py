@@ -27,10 +27,7 @@ DEFAULT_RE = re.compile(r"\bdefault\s*:")
 
 def device_files():
     for suf in (".cu", ".cuh"):
-        for p in CSRC.rglob(f"*{suf}"):
-            if "third_party" in p.parts:
-                continue
-            yield p
+        yield from CSRC.rglob(f"*{suf}")
 
 
 def has_marker_above(lines: list[str], idx: int, lookback: int = 3) -> bool:

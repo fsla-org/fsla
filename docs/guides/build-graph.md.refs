@@ -17,12 +17,12 @@
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "04805f0301a5db5b", "target": "docs/guides/build-graph.md#arms"}
-{"pinned_at": "d050402801a6", "reviewed": true, "sha256": "201a49a022561471", "target": "docs/guides/build-graph.md#census"}
+{"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "0debacefd4a6122e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "2202400a40107486", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "e44755b3d003f8b8", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "450aca677a48de61", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "90126c951ebd", "reviewed": true, "sha256": "462902cdaa378c18", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
-{"pinned_at": "70ce70d7da55", "reviewed": true, "sha256": "3ddec772a060c8bc", "target": "docs/guides/build-graph.md#gates"}
+{"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "cf9e02db228ce481", "target": "docs/guides/build-graph.md#gates"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "9a32bfc1eff50ef3", "target": "docs/guides/build-graph.md#python"}
 {"pinned_at": "4f248003a41c", "reviewed": true, "sha256": "831fa4375232986d", "target": "docs/guides/building.md#compile-ledger"}
 {"pinned_at": "6612ff24b90e", "reviewed": true, "sha256": "b5e725004e3c3879", "target": "docs/guides/building.md#narrowed"}
@@ -59,7 +59,6 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_record.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "185bf90e60ccc831", "target": "tools/build_record.py::rule3"}
-{"pinned_at": "eb300a330326", "reviewed": true, "sha256": "83974cf240f37e2a", "target": "tools/build_record.py::vendored_pin"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/csrc_stamp.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/hermetic.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "161687cd838f1683", "target": "tools/kernels.py::runtime_units"}

@@ -18,7 +18,7 @@ silently flagged as unused. A real `__device__` liveness check needs a symbol du
 cross-referenced against which are actually called -- out of scope for this check; named here as the gap.
 
 METHOD for `__global__` (heuristic, not a real C++ parser -- see LIMITS below):
-  1. Find every `__global__` qualifier in a `.cu`/`.cuh` under csrc/fsla/ (excluding csrc/third_party), scan forward for
+  1. Find every `__global__` qualifier in a `.cu`/`.cuh` under csrc/fsla/, scan forward for
      the next `void <name>(` or `<type> <name>(` token to get the function's UNQUALIFIED name, and check the ~15 lines
      above it for a `template <` line -- only templates are in scope (a non-template kernel is either always present or
      is a one-off entry point this check does not classify).
@@ -64,8 +64,6 @@ def _scan(src_root: Path, qualifier_re: re.Pattern) -> list[tuple[Path, int, str
     found = []
     for suf in (".cu", ".cuh"):
         for p in src_root.rglob(f"*{suf}"):
-            if "third_party" in p.parts:
-                continue
             lines = p.read_text().splitlines()
             for i, line in enumerate(lines):
                 if not qualifier_re.search(line):

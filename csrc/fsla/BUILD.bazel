@@ -324,7 +324,6 @@ lint_test(
         "//tools/lint:tracked",
         "//:sgconfig.yml",
         ":tracked",
-        "//csrc/third_party:tracked",
     ] + ["//csrc/fsla/src/%s:tracked" % directory for directory in SRC_DIRS],
 )
 

@@ -68,7 +68,6 @@ def _walk(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
     return sorted(p for p in root.rglob("*")
                   if p.is_file() and p.suffix in suffixes
                   and FIXTURES not in p.parents
-                  and "third_party" not in p.parts
                   and "__pycache__" not in p.parts)
 
 

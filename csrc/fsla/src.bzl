@@ -13,12 +13,10 @@ SRC_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "c
 #: `arms.bzl` alone
 HEADER_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "readout", "readout/blackwell"]
 
-#: what every unit of the tree compiles against: the include roots (`//csrc/fsla:headers`, every directory's headers), the planner's headers, the vendored
-#: CUTLASS, the generated headers and the interpreters' and torch's headers
+#: All CUDA units use the FSLA, planner, generated, Python and PyTorch headers.
 UNIT_DEPS = [
     "//csrc/fsla:headers",
     "//csrc/fsla:plan_headers",
-    "//csrc/third_party:cutlass",
     "//csrc/fsla:generated",
     "//bazel:python_headers",
     "//bazel:torch_headers",

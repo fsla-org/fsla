@@ -57,12 +57,6 @@
   },
   {
    "path": "tools/lint/lint_standards.py",
-   "message": "names the work code 'K46'",
-   "line_sha256": "e1a22ace0dff7895",
-   "count": 1
-  },
-  {
-   "path": "tools/lint/lint_standards.py",
    "message": "names the work code 'K50'",
    "line_sha256": "050cc17acdb23a2c",
    "count": 1

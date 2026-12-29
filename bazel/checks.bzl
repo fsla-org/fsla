@@ -5,8 +5,8 @@ whenever its code compiles, a kernel's `:time` and `:inspect` run while a check 
 - A KERNEL'S CHECKS, declared next to the kernel (`kernel_checks`): `:check`, warpline's comparison of the kernel's own compiled
   units with the declarations its arguments generate, and its summary; `:lint`, the source lints that are about a kernel, on the
   kernel's files. What a red `:check` stops is a stored result: the kernel's `:time.store` requires its `check.passed`.
-- THE LIBRARY'S CHECKS (`library_checks`): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1, 3
-  and 5, each a verdict the library's rule captured."""
+- THE LIBRARY'S CHECKS (`library_checks`): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1 and 3,
+  each a verdict the library's rule captured."""
 
 load("//bazel:defs.bzl", "kernel_check", "library_verdict_test", "tree_test")
 load("@warpline//:defs.bzl", "warpline_compare_test")
@@ -14,7 +14,7 @@ load("//bazel:arms.bzl", "KERNELS")
 load("//bazel:kernel_targets.bzl", "check_kernel_target")
 
 #: the checks whose verdict the library's rule captures (bazel/private/extension.bzl's `_captured`), each read by a test
-#: (bazel/verdicts.py): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1, 3 and 5
+#: (bazel/verdicts.py): closed-world rule 2, the arm table and its coverage sweep, and the build's rules 1 and 3
 CAPTURED = ("closed_world", "arms", "build_rules")
 
 #: THE SOURCE LINTS THAT ARE ABOUT A KERNEL, run by its `:lint` on its own files (docs/rules/kernels/linting.md): the hard lints of

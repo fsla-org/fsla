@@ -11,7 +11,7 @@ shape) -- those live here as plain line-oriented scans.
 
 Checks:
   1. UNROLL DISCIPLINE (docs/rules/style/cuda.md). A `for`/`while` loop in
-     device code (any file under csrc/fsla/, excluding csrc/third_party/)
+     device code (any file under csrc/fsla/)
      whose bound is NOT compile-time carries `#pragma unroll 1` immediately
      before it. This is a HEURISTIC, not a compiler: it approximates
      "compile-time bound" by regexing the loop's stop expression, and it can
@@ -121,10 +121,7 @@ BARRIER_FREE_END_RE = re.compile(r"//:\s*@barrier-free-end\b")
 
 def device_files():
     for suf in DEVICE_SUFFIXES:
-        for p in CSRC_FSLA.rglob(f"*{suf}"):
-            if "third_party" in p.parts:
-                continue
-            yield p
+        yield from CSRC_FSLA.rglob(f"*{suf}")
 
 
 DEVICE_QUALIFIER_RE = re.compile(r"\b__(global|device)__\b")
@@ -370,10 +367,7 @@ _SOURCE_SUFFIXES = (".cu", ".cuh", ".cpp", ".h")
 
 def _source_files():
     for suf in _SOURCE_SUFFIXES:
-        for p in _CSRC.rglob(f"*{suf}"):
-            if "third_party" in p.parts:
-                continue
-            yield p
+        yield from _CSRC.rglob(f"*{suf}")
 
 
 def _comment_density(lines: list[str]) -> tuple[int, int]:
@@ -507,7 +501,7 @@ _DOCS_STUB = re.compile(r"//:\s*HAZARD\s+([A-Za-z0-9_-]+)\s+--\s+(docs/[A-Za-z0-
 
 
 def _docs_sources() -> list[Path]:
-    return sorted(p for p in _DOCS_SRC.rglob("*") if p.suffix in _DOCS_SOURCE_SUFFIXES and "third_party" not in p.parts)
+    return sorted(p for p in _DOCS_SRC.rglob("*") if p.suffix in _DOCS_SOURCE_SUFFIXES)
 
 
 #: THE DOCS' LAYOUT (docs/rules/documentation/layout.md): docs/ holds README.md, guides/, rules/ and specs/, each page with
@@ -553,7 +547,7 @@ def check_docs_cited() -> list[str]:
 FLOCK_GPU_LOCK_RE = re.compile(r"^\s*`{0,3}\s*flock\s+\S*fsla_gpu")
 
 #: "docs, scripts": committed prose and recipes an
-#: agent or contributor reads and might copy-paste, not generated/vendored trees.
+#: agent or contributor reads and might copy-paste, excluding generated files.
 FLOCK_CHECK_ROOTS = (
     ROOT / "docs",
     ROOT / "measure",
@@ -573,7 +567,7 @@ def _flock_check_files():
             continue
         for suf in FLOCK_CHECK_SUFFIXES:
             for p in root.rglob(f"*{suf}"):
-                if "third_party" in p.parts or "docs/internals" in str(p.relative_to(ROOT)):
+                if "docs/internals" in str(p.relative_to(ROOT)):
                     continue
                 yield p
 
@@ -628,7 +622,7 @@ def _work_code_files():
             continue
         for path in sorted(root.rglob("*")):
             #: a ratchet's baseline quotes the findings it holds (fsla-devtools' `fsla_devtools.ratchet`), so it is not prose
-            if (path.suffix in _WORK_CODE_SUFFIXES and "third_party" not in path.parts
+            if (path.suffix in _WORK_CODE_SUFFIXES
                     and "__pycache__" not in path.parts and path.parent != ROOT / "tools" / "lint" / "baselines"):
                 yield path
 
@@ -771,7 +765,6 @@ def check_facts_reader_confined() -> list[str]:
         rel = path.relative_to(ROOT).as_posix()
         if (
             path.suffix not in _CXX_SUFFIXES
-            or "third_party" in path.parts
             or rel.startswith(_READER_HOME)
             or not path.is_file()
         ):
@@ -786,36 +779,6 @@ def check_facts_reader_confined() -> list[str]:
     return findings
 
 
-#: K46 item 2 (Blake, 2026-08-29 "lints in test clothing"): a check that reads
-#: files/manifests/versions and asserts consistency is a LINT, not a test -- moved
-#: here, test file DELETED, from: test_generated_docs.py, test_shard_partition.py,
-#: test_arch_coverage.py, test_vendored_pin.py, test_entmax_pin.py
-#: (test_docs_mirror.py's check is `check_docs_cited` above).
-_TOOLS_DIR = ROOT / "tools"
-
-
-def _repo_build_config() -> dict | None:
-    """THIS TREE's built `.bazel/bin/fsla_<toolchain>/_build_config.py`, loaded BY PATH, or None if unbuilt.
-
-    Never `import fsla_cu13._build_config`. This module runs as a script, so `sys.path[0]`
-    is `tools/lint/` and not the repository root: a plain import resolves `fsla` out of
-    whatever venv happens to be active -- on a box with a shared base venv, that is a
-    DIFFERENT worktree's build, and the two checks below then verdict on a binary this
-    repository never produced. (The extension trap's 14th form; the same rule as
-    `assert_fresh_binary`: a gate reads the artifact it is gating.)
-    """
-    import importlib.util
-
-    found = sorted((ROOT / ".bazel" / "bin").glob("fsla_*/_build_config.py"))
-    if not found:
-        return None
-    path = found[0]
-    spec = importlib.util.spec_from_file_location("_fsla_repo_build_config", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.BUILD_CONFIG
-
-
 def check_cpp_standard() -> list[str]:
     """THE C++ STANDARD IS STATED ONCE: `.clang-format`'s `Standard:` is the `-std=c++NN` of every compile flag list in
     `bazel/flags.bzl` (`NVCC_FLAGS`, `HOST_CXX_FLAGS`), so the formatter parses what the compilers compile
@@ -827,84 +790,6 @@ def check_cpp_standard() -> list[str]:
         return [f".clang-format: `Standard: {', '.join(stated) or 'absent'}` but bazel/flags.bzl compiles with "
                 f"{', '.join(sorted(built)) or 'no -std'}: one standard, stated the same in both"]
     return []
-
-
-def check_vendored_pin() -> list[str]:
-    """Ported from tests/unit/test_vendored_pin.py (deleted). Closed-world rule 5:
-    the vendored CUTLASS subtree matches `PIN.json`'s digest, the BSD-3-Clause
-    redistribution obligations are discharged in-tree, and the extension and the
-    probes compile against the vendored headers with the SAME include
-    path (a probe compiled against a different include set measures a different
-    kernel than the one shipped)."""
-    import json
-
-    cutlass_dir = ROOT / "csrc" / "third_party" / "cutlass"
-    pin_path = cutlass_dir / "PIN.json"
-    if not pin_path.is_file():
-        return []  # nothing vendored to check in this checkout state
-    pin = json.loads(pin_path.read_text())
-
-    findings = []
-    for key in ("upstream", "tag", "commit", "license", "tree_sha256", "file_count",
-               "modifications"):
-        if not pin.get(key):
-            findings.append(f"{pin_path.relative_to(ROOT)} is missing `{key}`")
-    if len(pin.get("commit", "")) != 40:
-        findings.append("the pin must be a full commit sha, not a tag alone")
-    if not str(pin.get("modifications", "")).startswith("none"):
-        findings.append("a MODIFIED vendored subtree cannot be checked against the "
-                        "upstream tag, which is the only thing that makes the digest "
-                        "more than self-referential")
-
-    sys.path.insert(0, str(ROOT / "tools"))
-    from build_record import vendored_tree_sha256 as tree_sha256
-
-    here, count = tree_sha256(cutlass_dir)
-    if count != pin.get("file_count"):
-        findings.append(f"vendored file count moved: {count} on disk, "
-                        f"{pin.get('file_count')} pinned")
-    if here != pin.get("tree_sha256"):
-        findings.append("the vendored CUTLASS subtree does not match its pin -- a "
-                        "vendored header is code ptxas assembles, so this is a "
-                        "codegen change and not a packaging one")
-
-    if "license_file" in pin:
-        license_path = cutlass_dir / pin["license_file"]
-        if license_path.is_file():
-            license_text = license_path.read_text()
-            if "Redistribution and use in source and binary forms" not in license_text:
-                findings.append(f"{license_path.relative_to(ROOT)} does not carry the "
-                                f"BSD-3-Clause redistribution text")
-            if "NVIDIA CORPORATION" not in license_text:
-                findings.append(f"{license_path.relative_to(ROOT)} does not name "
-                                f"NVIDIA CORPORATION")
-    notice = ROOT / "NOTICE"
-    if notice.is_file():
-        notice_text = notice.read_text()
-        if pin.get("commit") and pin["commit"] not in notice_text:
-            findings.append("NOTICE must name the exact vendored commit")
-        if "BSD-3-Clause" not in notice_text:
-            findings.append("NOTICE does not name BSD-3-Clause")
-
-    units_build = (ROOT / "csrc" / "fsla" / "src.bzl").read_text()
-    if '"//csrc/third_party:cutlass"' not in units_build:
-        findings.append("csrc/fsla/src.bzl's units no longer compile against the vendored tree "
-                        "(//csrc/third_party:cutlass)")
-    if "vendored_pin(" not in (ROOT / "bazel" / "record.py").read_text():
-        findings.append("closed-world rule 5 gate (build_record.vendored_pin) is gone from the graph's record action")
-
-    BUILD_CONFIG = _repo_build_config()
-    if BUILD_CONFIG is None:
-        pass  # not built yet
-    else:
-        vendored = BUILD_CONFIG.get("vendored")
-        if vendored is None:
-            findings.append("this .so's build record does not stamp its vendored codegen "
-                            "inputs; rebuild it (bazel run //:library)")
-        elif vendored.get("cutlass", {}).get("tree_sha256") != pin.get("tree_sha256"):
-            findings.append("the built binary's stamped vendored CUTLASS digest does "
-                            "not match the current PIN.json")
-    return findings
 
 
 #: (docs/rules/structure/self-contained.md: "the repository is SELF-CONTAINED"). A tracked file
@@ -930,10 +815,6 @@ WORKTREE_PATH_RE = re.compile(r"(?<!/path/to)/" + "worktrees/")
 SCRATCH_DIR_PATH_RE = re.compile(r"(?:/scratch" + r"pad(?=/|\b)|\bscratch" + r"pad(?=/))")
 
 
-#: Third-party/vendored trees and build outputs are not this repo's own tracked
-#: authorship; a lockfile's machine-local ephemeral temp path is not an ad-hoc
-#: AUTHORED location either, so both are out of this check's scope entirely
-#: (scope = git-tracked files, via `git ls-files`, which already excludes both).
 def _tracked_files() -> list[Path]:
     import subprocess
 
@@ -952,8 +833,6 @@ def check_repo_portability() -> list[str]:
         if path.is_symlink() or not path.is_file() or path == _PORTABILITY_LINT_SELF:
             continue
         rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith("csrc/third_party/"):
-            continue  # vendored, not this repo's own authorship (checked by check_vendored_pin)
         try:
             text = path.read_text()
         except (UnicodeDecodeError, OSError):
@@ -1061,7 +940,7 @@ def check_settings_come_from_the_dev_config() -> list[str]:
         #: the tracked git hooks are shell scripts without a suffix
         hook = not path.suffix and rel.startswith("tools/git-hooks/")
         if ((path.suffix not in (".py", ".sh") and not hook) or path == _PORTABILITY_LINT_SELF
-                or rel.startswith("csrc/third_party/") or not path.is_file()):
+                or not path.is_file()):
             continue
         text = path.read_text()
         if path.suffix == ".py":
@@ -1102,7 +981,6 @@ def main() -> int:
     gating_findings += check_docs_layout()
     gating_findings += check_no_bare_flock_on_gpu_lock()
     gating_findings += check_facts_reader_confined()
-    gating_findings += check_vendored_pin()
     gating_findings += check_cpp_standard()
     gating_findings += check_comment_density()
     gating_findings += check_no_long_comment_blocks()

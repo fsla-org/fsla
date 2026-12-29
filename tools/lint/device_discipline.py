@@ -244,7 +244,7 @@ def device_files(src: Path = SOURCES) -> list[Path]:
     some file defines as one.
     A header the host and the device both compile stays a `.h` and marks its functions with the macro, so the lints
     read it; a file with no such mark is host text and no device lint reads it."""
-    every = sorted(p for s in SUFFIXES for p in src.rglob(f"*{s}") if "third_party" not in p.parts)
+    every = sorted(p for s in SUFFIXES for p in src.rglob(f"*{s}"))
     texts = {p: code_of(p.read_text()) for p in every}
     macros = {m.group(1) for code in texts.values() for m in _QUALIFIER_MACRO.finditer(code)}
     marker = re.compile(r"\b__(?:host|device|global)__\b" + "".join(rf"|\b{re.escape(m)}\b" for m in sorted(macros)))

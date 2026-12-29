@@ -140,9 +140,8 @@ the include path every unit reads (`//csrc/fsla:headers`), whatever the build's 
   `compute_90a:sm_90a`, one spec an architecture; a comma list is one spec, which compiles every card from the
   lowest virtual architecture. A unit built on its own, outside the library (`bazel build //...`, the gate),
   has no transition's value and compiles for the build's architectures (`//:archs`) instead.
-- THE INCLUDE ORDER IS SETUP.PY'S: the repository's headers, then CUTLASS's, then the generated headers (and the stamp,
-  for the one unit that reads it), then torch's, Python's and the toolkit's, so a repository header wins any name
-  collision (`bazel/defs.bzl`'s `include_root`).
+- INCLUDE ORDER. The FSLA and generated headers precede the Python, PyTorch and toolkit headers
+  (`bazel/defs.bzl`'s `include_root`).
 - THE GENERATED HEADERS are actions over their generators: the arm families' selection headers and Python tables
   (`bazel/arms.bzl`, [below](#arms)), the carried builds (`fsla_headers`, `bazel/headers.py`, from the settings) and the
   device stamp (`tools/csrc_stamp.py` over the files the units compile from, `//csrc/fsla:stamped_sources`, handed as a list). Only `build_stamp.cu`'s unit reads the stamp
@@ -266,8 +265,7 @@ is not among them: it is a report, on demand ([below](#census)).
   - `//:library_checks.build_rules` (`bazel/record.py --rules`): rule 1 (`tools/toolchains.py`'s `rule1`) -- the graph's ptxas, cuobjdump
     and nvdisasm are fsla-devtools' toolkit pin's `version_texts` byte for byte (the tie between the tools `@cuda_tools` unpacked
     and the pin that names them, an input of the action), and the environment's torch is the toolchain's CUDA major --; rule 3,
-    every architecture a built one (`tools/build_record.py`'s `rule3`); rule 5, the vendored tree its `PIN.json`'s
-    (`tools/build_record.py`'s `vendored_pin`).
+    every architecture a built one (`tools/build_record.py`'s `rule3`).
 - THE RECORD (`bazel/record.py --out`, `tools/build_record.py`'s writer) is the library's output beside the binary: it states what
   the build used, whatever the rules find.
 - WHAT SHIPS ASKS FOR EVERY CHECK: the library's `passed` output exists only where each captured verdict held, and a kernel's
@@ -283,7 +281,7 @@ scope is the build's parameters. `bazel test //csrc/fsla:unused_instantiations` 
 kernels no unit instantiates.
 
 THE CLOSED WORLD IS THE DECLARED TARGETS AND THE CHECKS THE GATE RUNS: a kernel's arms (its matcher's over its descriptors), the built
-architectures (`BUILT_ARCHS`) and the pinned toolchain are the set; rules 1, 3 and 5, warpline's comparison and the arm sweep
+architectures (`BUILT_ARCHS`) and the pinned toolchain are the set; rules 1 and 3, warpline's comparison and the arm sweep
 are what refuses a landing outside it. No committed record stands beside them, and a wheel is a clean commit's build
 whose record is no iteration build.
 
@@ -401,7 +399,7 @@ its lints among it, and `bazel/` holds only the graph's own machinery:
   (`csrc/fsla/src.bzl`): its files as targets (`:sources`, `:headers`), its hand units (`:units`, `:runtime`, `:stamp_unit`) and a self-check
   unit for each of its headers (a directory of `HEADER_DIRS`; a family whose kernel is not built holds its `arms.bzl` alone), so a test
   names the directory it reads (`//csrc/fsla/src/common:sources`) and an edit reruns only the tests that read it;
-  the device stamp digests the directories' sources, never their BUILD files; `csrc/third_party`: the vendored trees;
+  the device stamp digests the directories' sources, never their BUILD files;
 - `tools`: the pins and records the graph reads, the generators it runs, and each tool's run target; `tools/lint`: the
   linters, the modes a person runs by hand and each linter's self-test;
 - `tests`: the tiers.

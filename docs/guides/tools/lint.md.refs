@@ -33,7 +33,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/baselines/facts_in_template.json"}
 {"pinned_at": "9acb4850c85a", "reviewed": true, "sha256": "", "target": "tools/lint/baselines/gate_gaps.json"}
-{"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "f3e17f855ba6ac41", "target": "tools/lint/drift_guards.py::_walk"}
+{"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "ca0e58f24178fe09", "target": "tools/lint/drift_guards.py::_walk"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/fixtures"}
 {"pinned_at": "6dc60cee4200", "reviewed": true, "sha256": "", "target": "tools/lint/graph_only.json"}
 {"pinned_at": "d050402801a6", "reviewed": true, "sha256": "", "target": "tools/lint/primitives_census.declarations.json"}
