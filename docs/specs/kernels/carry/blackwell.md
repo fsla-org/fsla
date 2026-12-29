@@ -118,7 +118,12 @@ the same rule. Only whole stripes change hands.
 A read run covers consecutive stripes of one list within a page. All but the last have
 M rows. Explicit references identify a first packet column. Identity references are
 32 plus the starting packet in the window. Advance by M/16 packets per stripe.
-An identity list of 32 stripes fits one record. Logical quarter (rank XOR phase-local worker index)
+In both modes the producer limits each read run to four stripes (512 tokens).
+Explicit pages also obey the 32-packet payload limit across all records. An
+identity run occupies a page by itself and carries no token IDs. Split an identity
+list at the worker's stripe boundaries first, then at the repeat limit. A worker
+owning all 32 stripes publishes eight pages. Every stripe retains the full K traversal.
+Logical quarter (rank XOR phase-local worker index)
 owns M/4 rows through all K steps. Even an empty quarter initializes every visited
 operand stage on first use and participates in all readiness and completion events.
 It skips digit transfers and reductions.

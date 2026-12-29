@@ -202,7 +202,6 @@ struct Worker {
     const auto target = ops::taken_here(input + (rank << 21));
     auto delta = Stages<2>::stage(folded) * route.panel_bytes;
     typename Expansion<Levels, Share>::Captured captured{};
-    FoldValues pending{};
     FoldPacket next{};
     if (rounds > 1) next = packet(1, at + InstructionBatch::kPacket);
 #pragma unroll 1
@@ -214,7 +213,9 @@ struct Worker {
       //: Consume the current scale before the refill can reuse its
       //: scoreboard. Keep the transpose independent of the pending LDGs.
       const auto product = ops::lane_broadcast(current.product, src);
-      if (i + 1 < rounds) pending = FoldValues::fetch(rows, next);
+      auto transposed = current;
+      transposed.transpose();
+      if (i + 1 < rounds) current = FoldValues::fetch(rows, next);
       if (contributes) {
         if (count) {
           ops::mbar_wait_suspended(bar, loaded);
@@ -224,13 +225,12 @@ struct Worker {
       }
       if (i + 1 < rounds) {
         count = owner.rows(next.count);
-        start(pending, next, count);
+        start(current, next, count);
         if (i + 2 < rounds) next = packet(i + 2, at + 2 * InstructionBatch::kPacket);
       }
-      current.transpose();
       ops::mbar_wait_asked(free, done, parity);
       ops::after_tensor_handoff();
-      current.publish({target + 8 * key});
+      transposed.publish({target + 8 * key});
       if (contributes) expansion.publish(captured, span, product, delta, span >= 16 || lane < 16);
       ops::async_fence();
       ops::tensor_writes_done();
@@ -244,7 +244,6 @@ struct Worker {
       delta ^= route.panel_bytes;
       ++folded;
       at += InstructionBatch::kPacket;
-      if (i + 1 < rounds) current = pending;
     }
   }
 
@@ -254,16 +253,21 @@ struct Worker {
     return arena.route.concurrent() ? 0 : ops::smem_addr(&arena.turns[team].barrier);
   }
 
+  struct ReadGeometry {
+    unsigned n, band, steps, map_slots;
+    ops::SmemAddr gate;
+  };
+
   //: @region read_run
   __device__ void read_run(const Snapshot& item, unsigned i, unsigned version, bool wait_image,
                            const PhaseRecord& phase,
-                           const DigitProjection<Levels, kRows>& projection) {
-    const auto gate = ops::taken_here(result_gate());
-    const auto previous_turn = ops::taken_here(1u ^ (team / StripeTurn::kPairs));
+                           const DigitProjection<Levels, kRows>& projection,
+                           ReadGeometry geometry) {
+    const auto gate = geometry.gate;
     const auto run = ReadRun::decode(item.field(i, 0));
     const unsigned origin = item.field(i, 1), row = item.field(i, 2);
-    const unsigned n = arena.route.read, band = arena.route.band;
-    const auto segment = 1u << phase.control.w;
+    const unsigned n = geometry.n, band = geometry.band;
+    const unsigned lead_mask = Band::lead_mask(projection);
     const auto tile = run.tile * n;
     const auto band_start = tile >> ops::last_set(band);
     const auto seg_start = tile >> phase.control.w;
@@ -272,24 +276,45 @@ struct Worker {
     const auto quarter = phase.control.z;
     const bool owns_issue = ops::lane_all(quarter == 3);
     const auto step = ops::TensorInstruction::bf16<Share + plan::CarryLayout::kDen>(4 * kRows);
-    const unsigned steps = ops::warp_uniform(min(band / 16, Layout::kReadBatch));
+    const unsigned steps = geometry.steps;
     const auto first_desc =
         ops::load_shared_u32_if(ops::smem_addr(&arena.descriptors[seg_start]), owns_issue);
-    using Stage = Stages<1>;
     const unsigned repeats = ops::warp_uniform(run.repeats);
     DigitTransfer<Levels> transfer{};
-    const bool implicit = run.ref >= InstructionBatch::kPackets;
-    transfer.bind(projection, args.readers, implicit);
+    const bool implicit = ops::lane_all(run.ref >= InstructionBatch::kPackets);
+    auto transfer_layout = projection;
+    const unsigned slots = ops::taken_here(geometry.map_slots);
+    static_for<Levels>(
+        [&](auto j) { transfer_layout.source[j].gather = (slots >> (8 * j)) & 255; });
+    transfer.bind(transfer_layout, args.readers, implicit);
     const auto ready = ops::taken_here(1 + 2 * team);
+    const unsigned inputs = phase.control.x;
+    const auto target = ops::taken_here(inputs + (rank << 21));
+    const auto done = phase.control.y;
+    const unsigned width = projection.bytes - 16 * (Levels - 1);
+    const unsigned tuple_shift = ops::last_set(width) - 2;
+    static_assert(Layout::kReadBatch == 2);
+    const bool paired = steps == 2;
+    const bool split = width == 16 && paired;
+    const auto part_mask = width - 1;
+    const auto band_mask = ops::taken_here(band - 1);
 #pragma unroll 1
     for (unsigned rep = 0; rep < repeats; ++rep) {
       constexpr unsigned packets = kRows / InstructionBatch::kPacket;
       const auto ref = run.ref + rep * 4 * packets;
-      const auto length = rep + 1 == repeats ? run.last : 4 * kRows;
-      const auto col = ref + quarter * packets + lane / InstructionBatch::kPacket;
-      const bool live = quarter * kRows + lane < length;
-      const auto packed = item.pair(col, (lane / 2) & 7, live && !implicit);
-      const auto rows = ReadRows::of(ref, length, quarter, lane, packed);
+      //: Identity runs contain only full stripes. An explicit list can
+      //: have an empty final quarter but still shares the issue protocol.
+      ReadRows rows;
+      if (implicit) {
+        rows = ReadRows::of(ref, 4 * kRows, quarter, lane, 0);
+      } else {
+        const auto length = rep + 1 == repeats ? run.last : 4 * kRows;
+        const auto col = ref + quarter * packets + lane / InstructionBatch::kPacket;
+        const auto packed = item.pair(col, (lane / 2) & 7, quarter * kRows + lane < length);
+        rows = ReadRows::of(ref, length, quarter, lane, packed);
+      }
+      rows.count = ops::taken_here(rows.count);
+      const bool live = lane < rows.count;
       const bool active = ops::lane_any(live);
       const unsigned scale = ops::load_global_u32_if(
           reinterpret_cast<const unsigned*>(args.reader_products) + origin + (live ? rows.id : 0),
@@ -308,98 +333,113 @@ struct Worker {
         }
         ops::warp_sync();
       };
+      auto cursor = ops::smem_addr(arena.bands + band_start);
       uint4 entry{};
       if (active) {
-        entry = arena.bands[band_start];
+        entry = ops::load_shared_v4(cursor);
         send({item.field(i, 4), item.field(i, 5), item.field(i, 6), item.field(i, 7)});
       }
       DigitPrefix<Levels> prefix{};
       prefix.bind(projection.source);
+      if constexpr (Levels > 2) prefix.mask[Levels - 3] = ops::taken_here(prefix.mask[Levels - 3]);
       Band data{};
       data.bind(projection, rows, lane);
+      typename Band::LeadingVector first{};
       unsigned retained = 0;
+      unsigned k = 0;
 #pragma unroll 1
-      for (unsigned at = 0; at < n; at += band) {
-        const bool repeat = Levels > 1 && (entry.x & ReadLanding::kRepeat);
+      do {
+        const bool incoming = ReadLanding::starts(entry.x);
         if (active) {
-          if (ReadLanding::starts(entry.x)) {
+          if (incoming) {
             ops::mbar_wait_suspended(bar, loaded);
             loaded ^= 1;
+            data.capture_leading();
           }
-          data.capture(entry);
-          if (at + band < n) {
-            entry = arena.bands[band_start + ((at + band) >> ops::last_set(band))];
+          data.capture_outside(entry);
+          if (k + band < n) {
+            cursor += sizeof(uint4);
+            entry = ops::load_shared_v4(cursor);
             if (ReadLanding::starts(entry.x)) {
               const auto x = entry.x;
               send({x & 240u, (x >> 8) & 240u, (x >> 16) & 240u, (x >> 24) & 240u});
             }
           }
         }
-        const auto width = active ? data.width : band;
-        typename Band::LeadingVector first{};
-        if (active) first = Band::LeadingVector::of(data.vectors[0]);
+        if (active && incoming) first = Band::LeadingVector::of(data.vectors[0]);
+        const unsigned end = k + band;
 #pragma unroll 1
-        for (unsigned outer = 0; outer < band; outer += max(32u, width)) {
-          const auto tuple = outer >> ops::last_set(width);
-          unsigned factor = retained;
-          if (active && !repeat) {
-            factor = data.factor(tuple, args.byte_unit, at + outer, prefix);
-            retained = factor;
-          }
-#pragma unroll 1
-          for (unsigned inner = 0; inner < width; inner += 32) {
-            const unsigned k = at + outer + inner;
-            const unsigned key = Stage::stage(read);
-            const ops::SmemAddr done = phase.control.y + 8 * key;
-            const unsigned inputs = phase.control.x;
-            const unsigned target = inputs + (rank << 21);
-            const unsigned previous = Stage::parity(read) ^ 1;
-            const auto free = ops::mbar_ask(done, previous);
-            ops::TensorWords8 operand{};
-            if (active) {
-              if (inner)
-                operand = Band::LeadingVector::of(data.vectors[2]).scale(factor);
-              else
-                operand = first.scale(factor);
-            }
+        do {
+          const auto offset = k & band_mask;
+          const unsigned previous = read ^ 1;
+          const auto free = ops::mbar_test(done, previous);
+          auto acquire = [&] {
             ops::mbar_wait_asked(free, done, previous);
             ops::after_tensor_handoff();
-            if (!k || active) {
-              ops::write_tensor_words({target}, operand);
-              if (steps == 2) {
-                if (active)
-                  operand = width == 16
-                                ? first.scale(data.factor(tuple + 1, args.byte_unit,
-                                                          at + outer + 16, prefix))
-                                : Band::LeadingVector::of(inner ? data.vectors[3] : data.vectors[1])
-                                      .scale(factor);
-                ops::write_tensor_words({target + 8}, operand);
+          };
+          if (active) {
+            //: A split pair always starts at a tuple boundary. A wider
+            //: leading vector supplies both fragments from one factor.
+            ops::TensorWords8 lo, hi;
+            if (split) {
+              const auto f = data.products(offset >> 2, args.byte_unit, k, true, prefix);
+              lo = first.scale(ops::pack_bf16x2(f.low, f.low));
+              hi = first.scale(ops::pack_bf16x2(f.high, f.high));
+            } else {
+              if (!(k & lead_mask)) {
+                const auto f =
+                    data.products(offset >> tuple_shift, args.byte_unit, k, false, prefix);
+                retained = ops::pack_bf16x2(f.low, f.low);
               }
+              const auto inner = k & part_mask;
+              lo = inner ? Band::LeadingVector::of(data.vectors[2]).scale(retained)
+                         : first.scale(retained);
+              if (paired)
+                hi = Band::LeadingVector::of(inner ? data.vectors[3] : data.vectors[1])
+                         .scale(retained);
+            }
+            if (paired) {
+              ops::TensorWords16 pair;
+              static_for<8>([&](auto j) {
+                pair.values[j] = lo.values[j];
+                pair.values[j + 8] = hi.values[j];
+              });
+              acquire();
+              ops::write_tensor_words({target}, pair);
+            } else {
+              acquire();
+              ops::write_tensor_words({target}, lo);
+            }
+            ops::tensor_writes_done();
+          } else {
+            acquire();
+            if (!k) {
+              ops::write_tensor_words({target}, ops::TensorWords16{});
               ops::tensor_writes_done();
             }
-            if (wait_image && !k) arena.publication.acquire(version);
-            if (operands_ready(owns_issue, ready + key, 128)) {
-              if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
-                if (!k && gate) StripeTurn::acquire(gate, previous_turn);
-              }
-              if (k && !(k & (segment - 1)))
-                descriptor = arena.descriptors[seg_start + (k >> ops::last_set(segment))];
-              const auto b = ops::MatrixDescriptor::mn<2 * Share>(descriptor, 0, Share);
-              ops::tensor_mma<0>({partial}, {inputs}, b, step, {}, k != 0, issuer, 1);
-              ops::tensor_mma<1>(
-                  {partial}, {inputs + 8},
-                  ops::MatrixDescriptor::mn<2 * Share>(descriptor + 2 * Share, 0, Share), step, {},
-                  true, issuer, steps);
-              ops::commit_tensor(done, issuer);
-              descriptor += 4 * Share;
-            }
-            ++read;
           }
-        }
-      }
-      wait_image = false;
-      const unsigned last = read - 1;
-      ops::mbar_wait_suspended(phase.control.y + 8 * Stage::stage(last), Stage::parity(last));
+          if (wait_image) {
+            arena.publication.acquire(version);
+            wait_image = false;
+          }
+          if (operands_ready(owns_issue, ready, 128)) {
+            if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
+              if (!k && gate) StripeTurn::acquire(gate, 1u ^ (team / StripeTurn::kPairs));
+            }
+            const auto b = ops::MatrixDescriptor::mn<2 * Share>(descriptor, 0, Share);
+            ops::tensor_mma<0>({partial}, {inputs}, b, step, {}, k != 0, issuer, 1);
+            ops::tensor_mma<1>(
+                {partial}, {inputs + 8},
+                ops::MatrixDescriptor::mn<2 * Share>(descriptor + 2 * Share, 0, Share), step, {},
+                true, issuer, steps);
+            ops::commit_tensor(done, issuer);
+            descriptor = ReadImage<Share>::advance(descriptor, k + steps * 16, steps * 16);
+          }
+          read = previous;
+          k += steps * 16;
+        } while (k < end);
+      } while (k < n);
+      ops::mbar_wait_suspended(done, ops::taken_here(read) ^ 1);
       ops::after_tensor_handoff();
       if (active) {
         const auto result = partial + (rank << 21);
@@ -424,7 +464,18 @@ struct Worker {
     const PhaseRecord phase{ops::load_shared_v4(ops::smem_addr(&record.address)),
                             ops::load_shared_v4(ops::smem_addr(&record.control))};
     DigitProjection<Levels, kRows> projection{};
-    if constexpr (Read) projection.use(arena.layouts[1], phase.address.x, 0);
+    ReadGeometry geometry{};
+    if constexpr (Read) {
+      projection.use(arena.layouts[1], phase.address.x, 0);
+      //: One byte per projected map keeps the entire rank's selection
+      //: in a single word across the page and reduction loops.
+      unsigned maps = 0;
+      static_for<Levels>([&](auto j) { maps |= projection.source[j].gather << (8 * j); });
+      const auto band = ops::taken_here(arena.route.band);
+      geometry = {ops::taken_here(arena.route.read), band,
+                  unsigned(ops::warp_uniform(min(band / 16, Layout::kReadBatch))), maps,
+                  ops::taken_here(result_gate())};
+    }
     const auto record_offset = ops::taken_here(4 * lane);
     const auto record_index = ops::taken_here((lane % 16) >> 2);
 #pragma unroll 1
@@ -439,7 +490,7 @@ struct Worker {
         if constexpr (Read) {
 #pragma unroll 1
           for (unsigned i = 0; i < count; ++i) {
-            read_run(item, i, version, wait_image, phase, projection);
+            read_run(item, i, version, wait_image, phase, projection, geometry);
             wait_image = false;
           }
         } else

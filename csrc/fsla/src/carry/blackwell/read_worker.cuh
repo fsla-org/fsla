@@ -34,13 +34,17 @@ struct ReadBand {
     uint2 digits;
     unsigned selectors;
 
-    __host__ __device__ float value(unsigned tuple) const {
-      const unsigned index = selectors >> (4 * tuple);
+    //: Two successive nibbles select the bytes for a pair of K16 steps.
+    __host__ __device__ unsigned select(unsigned shift) const {
+      const unsigned index = selectors >> shift;
 #ifdef __CUDA_ARCH__
-      return static_cast<float>(ops::prmt(digits.x, digits.y, index) & 255);
+      return ops::prmt(digits.x, digits.y, index);
 #else
-      const auto word = (index & 7) < 4 ? digits.x : digits.y;
-      return static_cast<float>((word >> (8 * (index & 3))) & 255);
+      const auto byte = [&](unsigned n) {
+        const auto word = (n & 4) ? digits.y : digits.x;
+        return (word >> (8 * (n & 3))) & 255;
+      };
+      return byte(index) | (byte(index >> 4) << 8);
 #endif
     }
   };
@@ -64,11 +68,16 @@ struct ReadBand {
   }
 
   //: @region read_registers
-  __device__ void capture(uint4 entry) {
-    static_for<4>([&](auto j) {
-      constexpr unsigned off = j * 16;
-      if (width > off) vectors[j] = ops::snapshot_shared_if(leading + off, live);
-    });
+  __device__ void capture_leading() {
+    vectors[0] = ops::snapshot_shared_if(leading, live);
+    if (width > 16) vectors[1] = ops::snapshot_shared_if(leading + 16, live);
+    if (width > 32) {
+      vectors[2] = ops::snapshot_shared_if(leading + 32, live);
+      vectors[3] = ops::snapshot_shared_if(leading + 48, live);
+    }
+  }
+
+  __device__ void capture_outside(uint4 entry) {
     const unsigned selectors[3] = {entry.y, entry.z, entry.w};
     static_for<Levels - 1>([&](auto i) {
       const auto addr = outside + 32 * kRows * i + ((entry.x >> (8 * i)) & 8);
@@ -77,15 +86,39 @@ struct ReadBand {
     });
   }
 
-  __host__ __device__ float product(unsigned tuple, float unit, unsigned offset,
-                                    DigitPrefix<Levels>& prefix) const {
-    return prefix.product(offset, unit, [&](auto i) { return other[i].value(tuple); });
+  //: The first outside stride is the full leading width, even across
+  //: register bands. Only a stride of 16 can split a pair of K16 steps.
+  __host__ __device__ static unsigned lead_mask(const DigitProjection<Levels, kRows>& data) {
+    if constexpr (Levels == 1)
+      return ~0u;
+    else
+      return (1u << data.source[Levels - 2].shift) - 1;
   }
 
-  __device__ unsigned factor(unsigned tuple, float unit, unsigned offset,
-                             DigitPrefix<Levels>& prefix) const {
-    const auto f = product(tuple, unit, offset, prefix);
-    return ops::pack_bf16x2(f, f);
+  struct Products {
+    float low, high;
+  };
+
+  __host__ __device__ Products products(unsigned shift, float unit, unsigned k, bool second,
+                                        DigitPrefix<Levels>& prefix) const {
+    if constexpr (Levels == 1) {
+      return {unit, unit};
+    } else {
+      constexpr int parents = Levels - 2;
+      const auto bytes = other[parents].select(shift);
+      const auto parent = [&](unsigned offset, unsigned index) {
+        return prefix.template parent<parents>(
+            offset, unit, [&](auto i) { return static_cast<float>(other[i].select(index) & 255); });
+      };
+      const float first = parent(k, shift);
+      const float low = first * static_cast<float>(bytes & 255);
+      if (!second) return {low, low};
+      float next = first;
+      if constexpr (parents > 0) {
+        if (prefix.mask[parents - 1] == 15) next = parent(k + 16, shift + 4);
+      }
+      return {low, next * static_cast<float>((bytes >> 8) & 255)};
+    }
   }
 
   struct LeadingVector {
@@ -117,11 +150,15 @@ struct ReadDrain {
                              float scale, ops::SmemAddr gate) {
     const unsigned width = args.writers.channels;
     const auto token = row + (lane < rows.count ? rows.id : 0);
-    unsigned out[2];
-    static_for<2>([&](auto t) { out[t] = ops::lane_broadcast(token, 16 * t + lane / 2); });
-#pragma unroll 1
-    for (unsigned part = 0; part < Parts; ++part) {
-      const auto first = 32 * (Parts * slice + part);
+    const auto index = ops::taken_here(lane);
+    const unsigned first = 32 * Parts * slice;
+    float* out[2];
+    static_for<2>([&](auto t) {
+      const auto target = ops::lane_broadcast(token, 16 * t + lane / 2);
+      out[t] =
+          ops::pin_address(args.numerator + std::uint64_t(target) * width + first + 4 * (lane % 2));
+    });
+    static_for<Parts>([&](auto part) {
       const auto values = ops::read_tensor_words({partial + 32 * part});
       const bool denominator = !slice && !part;
       ops::TensorOctet mass{};
@@ -131,6 +168,8 @@ struct ReadDrain {
       if constexpr (Parts > 1) {
         if (gate && part + 1 == Parts) StripeTurn::release(gate, lane);
       }
+      const unsigned start = first + 32 * part;
+      if (start >= width) return;
       if (denominator)
         ops::red_global_add_f32_if(args.denominator + token, mass.values[0] * scale,
                                    lane < rows.count);
@@ -140,28 +179,20 @@ struct ReadDrain {
           const auto field = [&](unsigned n) {
             return __float_as_uint(__uint_as_float(values.values[j * 8 + h * 4 + n]) * scale);
           };
-          ops::store_shared_u128_if(scratch + 16 * vector(lane, h),
+          ops::store_shared_u128_if(scratch + 16 * vector(index, h),
                                     {field(0), field(1), field(2), field(3)}, true);
         });
         ops::warp_sync();
 
         static_for<2>([&](auto t) {
-          pending[t][j] = ops::load_shared_v4(scratch + 16 * vector(16 * t + lane / 2, lane % 2));
+          pending[t][j] = ops::load_shared_v4(scratch + 16 * vector(16 * t + index / 2, index % 2));
         });
         ops::warp_sync();
       });
-      static_for<2>([&](auto t) {
-        if (16 * t + lane / 2 < rows.count) {
-          const auto ptr = args.numerator + std::uint64_t(out[t]) * width + first + 4 * (lane % 2);
-          static_for<4>([&](auto j) {
-            const auto& v = pending[t][j];
-            if (first + 8 * j < width)
-              ops::red_global_add_v4_f32(ptr + 8 * j, __uint_as_float(v.x), __uint_as_float(v.y),
-                                         __uint_as_float(v.z), __uint_as_float(v.w));
-          });
-        }
-      });
-    }
+      const auto groups = min(32u, width - start) / 8;
+      ops::red_global_add_rows<32 * decltype(part)::value>(
+          out, pending, groups, lane / 2 < rows.count, 16 + lane / 2 < rows.count);
+    });
   }
 };
 }  // namespace fsla::carry::blackwell

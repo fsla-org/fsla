@@ -77,7 +77,12 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    Until volume V is reached, consider each legal doubling. On each side estimate the drop in visits enabled
    by that extent. Weight writer visits by 2d and term visits by 4(d+1), counting the denominator once.
    Add both benefits. Only credit a reduction in visits the side's preferred tile actually uses. Take the
-   largest benefit, breaking ties in storage order. Each extent divides its aligned width.
+   largest benefit. For equal benefits prefer the smallest growth bucket, then the innermost
+   level in storage order. A level's bucket is floor(log₂(e) / K) for its **current** extent e.
+   The compile-time policy sets K = 4. Extents 1 through 8 share bucket zero, 16 through 128
+   share bucket one, and 256 is in bucket two. A full level cannot grow. Each extent divides
+   its aligned width. With equal densities of one and two 256-digit levels, a 512-leaf box
+   grows to 32 × 16 in innermost-first order. A 1,024-leaf box grows to 64 × 16.
 3. **Choose execution tiles.** Within the box each side starts with its batch line and grows by powers of two
    along its density order. Exhaust each level's extent before growing the next. Check all legal prefixes,
    including the initial line. At L leaves let F and R be the

@@ -3,7 +3,6 @@
 """The plan record, mask ownership and range words (docs/specs/kernels/carry_plan/blackwell.md)."""
 from __future__ import annotations
 
-import math
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,21 +88,42 @@ def _check(widths, dv, tokens, density, absent=(), order=None, writers=1):
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("dv", [8, 32, 40, 64, 72, 128])
-@pytest.mark.parametrize("widths", [(16,), (256,), (256, 256), (16, 32, 64), (16, 16, 16, 16)])
-def test_dense_ties_fill_the_innermost_axis_first(widths, dv):
+@pytest.mark.parametrize(("widths", "small_box", "large_box"), [
+    ((16,), (16,), (16,)),
+    ((256,), (256,), (256,)),
+    ((16, 16), (16, 16), (16, 16)),
+    ((16, 256), (16, 32), (16, 64)),
+    ((256, 256), (32, 16), (64, 16)),
+    ((16, 32, 64), (16, 16, 2), (16, 16, 4)),
+    ((16, 16, 16, 16), (16, 16, 2, 1), (16, 16, 4, 1)),
+])
+def test_dense_ties_grow_by_bucket_then_storage_order(widths, small_box, large_box, dv):
     order = tuple(reversed(range(len(widths))))
     box, fold, read, f_order, r_order = _check(widths, dv, 65, [[255] * len(widths)] * 2, order=order)
-    assert fold == read == box and f_order == r_order == tuple(reversed(order))
-    volume = min(math.prod(widths), 512 if dv >= 64 else 1024)
-    for w, b in zip(widths, box, strict=True):
-        assert b == min(w, volume)
-        volume //= b
+    assert fold == read == box == (small_box if dv >= 64 else large_box)
+    assert f_order == r_order == tuple(reversed(order))
+
+
+@pytest.mark.cuda
+def test_growth_follows_permuted_storage_order_within_each_bucket():
+    box, fold, read, f_order, r_order = _check((64, 64, 64), 64, 65, [[255] * 3] * 2, order=(1, 0, 2))
+    assert fold == read == box == (16, 2, 16)
+    assert f_order == r_order == (2, 0, 1)
+
+
+@pytest.mark.cuda
+def test_higher_reuse_gain_beats_a_lower_growth_bucket():
+    box, fold, read, _, _ = _check((256, 16), 64, 65, [[255, 0]] * 2)
+    assert box == (256, 2)
+    assert fold == read == (256, 1)
 
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("width", [16, 32, 64, 128, 256])
 def test_strip_tails_and_all_reduction_widths(width):
-    _check((256, width), 64, 33, [[255, 255]] * 2, writers=3)
+    # Strictly favor the inner axis through its limit, then fill the 512-leaf box.
+    box, fold, read, _, _ = _check((256, width), 64, 33, [[247, 255]] * 2, writers=3)
+    assert fold == read == box == (512 // width, width)
 
 
 @pytest.mark.cuda

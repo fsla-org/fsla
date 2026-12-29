@@ -130,9 +130,10 @@ struct ImageCredit {
 };
 
 //: Read capture consumes bits 3..7 of each origin. The selectors carry
-//: the low three bits, leaving room for the landing and arithmetic lifetimes.
+//: the low three bits, leaving room for the landing lifetime.
 struct ReadLanding {
-  static constexpr unsigned kResident = 1, kRepeat = 2;
+  //: FIXED by the unused low bit of the eight-byte origin encoding.
+  static constexpr unsigned kResident = 1;
   //: FIXED by the five high bits of each byte in the packed origin word.
   static constexpr unsigned kOrigin = 0xf8f8f8f8u;
 
@@ -152,11 +153,10 @@ __host__ __device__ uint4 read_entry(const MaskBox& box, unsigned list, unsigned
   using Projection = DigitProjection<Levels, 16>;
   const auto x = Projection::origin(box, offset, list);
   const auto prev = offset ? Projection::origin(box, offset - band, list) : 0;
-  unsigned head = ReadLanding::encode(x, prev, !offset);
+  const unsigned head = ReadLanding::encode(x, prev, !offset);
   const auto widths = box.ordered(box.extent_shift);
   const auto shifts = box.ordered(box.digit_shift);
   const auto lead = widths >> (8 * (Levels - 1));
-  if (offset & ((1u << lead) - 1)) head |= ReadLanding::kRepeat;
   unsigned spec[3]{};
   static_for<Levels - 1>([&](auto i) {
     const unsigned shift = (shifts >> (8 * i)) & 255;
@@ -263,14 +263,16 @@ struct ReadProgram {
   }
 
   __device__ void identity(PageWriter& writer, const IdStage& ids, unsigned list) const {
-    const unsigned first_stripe = owner.start(Layout::kWindow / Rows);
-    const unsigned count = owner.end(Layout::kWindow / Rows) - first_stripe;
+    constexpr unsigned stripes = Layout::kWindow / Rows;
+    const auto begin = owner.start(stripes);
+    const auto end = owner.end(stripes);
     const auto tile = (first + list) & ((1u << tile_bits) - 1);
-    writer.deliver(
-        ids,
-        record({InstructionBatch::kPackets + first_stripe * Stripe::kPackets, Rows, tile, count},
-               writer.lane == 0),
-        1, 0, false, writer.lane);
+    auto ins = record(Stripe::identity(tile, begin, end), writer.lane == 0);
+#pragma unroll 1
+    for (unsigned at = begin; at < end; at += Stripe::kRepeats) {
+      ins.work.x = Stripe::identity(tile, at, end).encode();
+      writer.deliver(ids, ins, 1, 0, false, writer.lane);
+    }
   }
 
   __device__ void emit(PageWriter& writer, const IdStage& ids, uint4 counts, unsigned start,
@@ -303,7 +305,9 @@ struct ReadProgram {
       const auto length = ops::lane_broadcast(size, list);
       const auto ins = record(run, present);
       writer.deliver(ids, ins, ops::bit_count(mask), IdStage::base(list, width) + offset,
-                     at + lane / Stripe::kPackets < total && offset < length, slot);
+                     lane / Stripe::kPackets < Stripe::kCapacity
+                         && at + lane / Stripe::kPackets < total && offset < length,
+                     slot);
     }
   }
 };

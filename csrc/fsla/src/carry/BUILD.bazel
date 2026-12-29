@@ -93,27 +93,15 @@ kernel_checks(
     allow = [
         allow(
             "loop_convergence",
-            18,
-            "Two mass publication guards, four elected digit transfers and three guarded reductions with their joins.",
+            16,
+            "Two mass publication guards, four elected digit transfers, one mass guard and one vector-prefix dispatch with their joins.",
             where = {"share": [32]},
         ),
         allow(
             "loop_convergence",
             20,
-            "Three mass publication guards including N128, four elected digit transfers and three guarded reductions with their joins.",
+            "Three mass publication guards including N128, four elected digit transfers and one mass guard and two vector-prefix dispatches with their joins.",
             where = {"share": [64]},
-        ),
-        allow(
-            "tensor_load_in_trip",
-            2,
-            "ReadDrain consumes the 32-channel capture and optional mass in the same trip to reuse registers. Unrolling both parts spills on D4.",
-            where = {"levels": [1, 2, 3], "share": [64]},
-        ),
-        allow(
-            "tensor_load_in_trip",
-            1,
-            "ReadDrain consumes one 32-channel capture per trip before reusing its registers. Unrolling both parts spills on D4.",
-            where = {"levels": [4], "share": [64]},
         ),
         allow("expansion_slow_call", 2, "ptxas emits two TMEM deallocation guardrail traps on the error path at CTA exit"),
     ],

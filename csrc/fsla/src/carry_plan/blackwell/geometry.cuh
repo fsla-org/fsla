@@ -113,6 +113,9 @@ struct Work {
 };
 
 struct Reuse {
+  //: FIXED by the reuse policy. Equal gains share a bucket for four doublings.
+  static constexpr int kGrowthBucketBits = 4;
+
   int writer, read;
 
   __device__ __forceinline__ float score(float visits, int volume, int cost) const {
@@ -216,13 +219,19 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
   auto best = choices.evaluate(box, min(bits, target));
 #pragma unroll 1
   for (; ops::lane_any(bits < target); ++bits) {
-    const bool legal = axis < Depth && exponent(box, grow) < limit;
+    const int extent_bits = exponent(box, grow);
+    const bool legal = axis < Depth && extent_bits < limit;
     const Shape next = box + (static_cast<Shape>(legal) << (8 * grow));
     const auto candidate = choices.evaluate(next, min(bits + 1, target));
     //: A gain is nonnegative, so an axis at its limit takes -1 with no branch in the loop.
     const int gain = __float_as_int(policy.gain(best, candidate)) | (static_cast<int>(legal) - 1);
     const int most = ops::lane_max(gain);
-    const int winner = ops::lowest_set_raw(ops::lane_ballot(gain == most));
+    //: A tied axis in a smaller bucket wins. Zero excludes every lesser gain.
+    static_assert(Policy::kGrowthBucketBits > 0);
+    const int bucket = extent_bits / Policy::kGrowthBucketBits;
+    const int priority = gain == most ? Probability::kPowers - bucket : 0;
+    const int highest = ops::lane_max(priority);
+    const int winner = ops::lowest_set_raw(ops::lane_ballot(priority == highest));
     box = ops::lane_broadcast(next, winner);
     best = {candidate.fold.from(winner), candidate.read.from(winner)};
   }

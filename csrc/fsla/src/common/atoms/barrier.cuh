@@ -91,19 +91,7 @@ __device__ __forceinline__ void mbar_wait_suspended(SmemAddr a, uint32_t parity)
       : "memory");
 }
 
-//: THE SAME WAIT IN TWO: the barrier asked here, its answer waited for only at `mbar_wait_asked`, so the work between is done while it comes
-__device__ __forceinline__ int mbar_ask(SmemAddr a, uint32_t parity) {
-  int passed;
-  asm volatile(
-      "{\n.reg .pred p;\nmbarrier.try_wait.parity.shared.b64 p, [%1], %2;\n"
-      "selp.b32 %0, 1, 0, p;\n}\n"
-      : "=r"(passed)
-      : "r"(a), "r"(parity)
-      : "memory");
-  return passed;
-}
-
-//: Nothing the barrier guards is touched before this returns.
+//: Consume the earlier mbar_test result. Only a failed probe can suspend the warp.
 __device__ __forceinline__ void mbar_wait_asked(int passed, SmemAddr a, uint32_t parity) {
   asm volatile(
       "{\n.reg .pred p;\nsetp.ne.b32 p, %0, 0;\nvote.sync.all.pred p, p, 0xffffffff;\n"

@@ -60,6 +60,50 @@ __device__ __forceinline__ void red_global_add_v4_f32(float* p, float x, float y
       : "memory");
 }
 
+//: At most two rows per lane. Each row has the same prefix of one to
+//: four vectors, spaced eight channels apart. An empty lane skips both.
+__host__ __device__ constexpr unsigned row_prefix_index(unsigned vectors, bool low, bool high) {
+  return (low ? vectors : 0u) + (high && vectors ? 4u : 0u);
+}
+
+template <unsigned First>
+__device__ __forceinline__ void red_global_add_rows(float* const (&row)[2], const uint4 (&v)[2][4],
+                                                    unsigned vectors, bool low, bool high) {
+  const unsigned index = row_prefix_index(vectors, low, high);
+  asm volatile(
+      "{\n"
+      "rows_%=: .branchtargets end_%=, a1_%=, a2_%=, a3_%=, a4_%=, b1_%=, b2_%=, b3_%=, b4_%=;\n"
+      "brx.idx %2, rows_%=;\n"
+      "b1_%=: red.global.add.noftz.v4.f32 [%1+%35], {%19,%20,%21,%22};\n"
+      "bra a1_%=;\n"
+      "b2_%=: red.global.add.noftz.v4.f32 [%1+%36], {%23,%24,%25,%26};\n"
+      "red.global.add.noftz.v4.f32 [%1+%35], {%19,%20,%21,%22};\n"
+      "bra a2_%=;\n"
+      "b3_%=: red.global.add.noftz.v4.f32 [%1+%37], {%27,%28,%29,%30};\n"
+      "red.global.add.noftz.v4.f32 [%1+%36], {%23,%24,%25,%26};\n"
+      "red.global.add.noftz.v4.f32 [%1+%35], {%19,%20,%21,%22};\n"
+      "bra a3_%=;\n"
+      "b4_%=: red.global.add.noftz.v4.f32 [%1+%38], {%31,%32,%33,%34};\n"
+      "red.global.add.noftz.v4.f32 [%1+%37], {%27,%28,%29,%30};\n"
+      "red.global.add.noftz.v4.f32 [%1+%36], {%23,%24,%25,%26};\n"
+      "red.global.add.noftz.v4.f32 [%1+%35], {%19,%20,%21,%22};\n"
+      "a4_%=: red.global.add.noftz.v4.f32 [%0+%38], {%15,%16,%17,%18};\n"
+      "a3_%=: red.global.add.noftz.v4.f32 [%0+%37], {%11,%12,%13,%14};\n"
+      "a2_%=: red.global.add.noftz.v4.f32 [%0+%36], {%7,%8,%9,%10};\n"
+      "a1_%=: red.global.add.noftz.v4.f32 [%0+%35], {%3,%4,%5,%6};\n"
+      "end_%=:\n"
+      "}" ::"l"(__cvta_generic_to_global(row[0])),
+      "l"(__cvta_generic_to_global(row[1])), "r"(index), "r"(v[0][0].x), "r"(v[0][0].y),
+      "r"(v[0][0].z), "r"(v[0][0].w), "r"(v[0][1].x), "r"(v[0][1].y), "r"(v[0][1].z),
+      "r"(v[0][1].w), "r"(v[0][2].x), "r"(v[0][2].y), "r"(v[0][2].z), "r"(v[0][2].w),
+      "r"(v[0][3].x), "r"(v[0][3].y), "r"(v[0][3].z), "r"(v[0][3].w), "r"(v[1][0].x),
+      "r"(v[1][0].y), "r"(v[1][0].z), "r"(v[1][0].w), "r"(v[1][1].x), "r"(v[1][1].y),
+      "r"(v[1][1].z), "r"(v[1][1].w), "r"(v[1][2].x), "r"(v[1][2].y), "r"(v[1][2].z),
+      "r"(v[1][2].w), "r"(v[1][3].x), "r"(v[1][3].y), "r"(v[1][3].z), "r"(v[1][3].w),
+      "n"(4 * First), "n"(4 * First + 32), "n"(4 * First + 64), "n"(4 * First + 96)
+      : "memory");
+}
+
 //: A COUNTER'S TAKE BY A WARP'S LEAD, every lane adding -- see docs/guides/atoms.md
 __device__ __forceinline__ int atom_global_add_lead(int* p, int v, bool lead) {
   int old;

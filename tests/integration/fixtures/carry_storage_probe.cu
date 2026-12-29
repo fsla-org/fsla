@@ -80,16 +80,26 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
         }
         const unsigned h = std::min<unsigned>(span, side.extent[side.order[0]]);
         if (!start) prefix.bind(projection.source);
-        for (unsigned tuple = 0; tuple < span / h; ++tuple) {
-          const auto x = projection.origin(box, start + tuple * h, list);
-          float expected = 0.3125f;
-          for (int i = 0; i < Depth - 1; ++i) expected *= 1 + ((x >> (8 * i)) & 127);
-          if (!(entry.x & carry::ReadLanding::kRepeat))
-            last = band.product(tuple, 0.3125f, start + tuple * h, prefix);
-          if (last != expected) {
-            std::fprintf(stderr, "product %d %u %u %u %u %u %u %x: %g vs %g\n", Depth, Share, tile,
-                         span, list, start, tuple, entry.x, last, expected);
-            return false;
+        const auto lead = band.lead_mask(projection);
+        const bool split = h == 16 && span >= 32;
+        for (unsigned offset = 0; offset < span; offset += 32) {
+          const auto k = start + offset;
+          float high = last;
+          if (!(k & lead)) {
+            const auto pair = band.products(4 * (offset / h), 0.3125f, k, split, prefix);
+            last = pair.low;
+            high = pair.high;
+          }
+          for (unsigned j = 0; j < std::min(span, 32u); j += 16) {
+            const auto x = projection.origin(box, k + j, list);
+            float expected = 0.3125f;
+            for (int i = 0; i < Depth - 1; ++i) expected *= 1 + ((x >> (8 * i)) & 127);
+            const auto got = j && split ? high : last;
+            if (got != expected) {
+              std::fprintf(stderr, "product %d %u %u %u %u %u %x: %g vs %g\n", Depth, Share, tile,
+                           span, list, k + j, entry.x, got, expected);
+              return false;
+            }
           }
         }
       }
@@ -186,7 +196,7 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
               const unsigned tuple = k / std::min<unsigned>(span, side.extent[leading]);
               typename carry::ReadBand<Depth>::Outside outside{{0x03020100u, 0x07060504u},
                                                                selectors[slot]};
-              if (outside.value(tuple) + (displacement & 8) != local) return false;
+              if ((outside.select(4 * tuple) & 255) + (displacement & 8) != local) return false;
             }
           }
         }
@@ -385,20 +395,25 @@ bool boundaries() {
             if (!a.width || !a.parts || !a.step || a.first % a.width) return false;
             for (unsigned i = a.first; i < tiles * terms; i += a.step) {
               if (i / tiles != (i + a.width - 1) / tiles) return false;
-              for (unsigned b = 0; b < a.width; ++b)
-                for (unsigned k = a.start(count); k < a.end(count); ++k) {
-                  if (k >= count || ++seen[(i + b) * count + k] != 1) return false;
-                  const auto page = k / Stripe::kCapacity * Stripe::kCapacity;
-                  auto run = Stripe::clip(i + b, n, 0, count, page);
-                  if (n == 4096)
-                    run = {32 + a.start(count) * Stripe::kPackets, Rows, i + b,
-                           a.end(count) - a.start(count)};
-                  run.tile %= tiles;
+              for (unsigned b = 0; b < a.width; ++b) {
+                const auto tile = (i + b) % tiles;
+                const auto end = a.end(count);
+                const auto length = std::min(n, end * Rows);
+                for (unsigned k = a.start(count); k < end;) {
+                  const auto run = n == CarryBlock::kWindow ? Stripe::identity(tile, k, end)
+                                                            : Stripe::clip(tile, length, 0, end, k);
                   const auto v = bw::ReadRun::decode(run.encode());
-                  if (v.tile != (i + b) % tiles || v.last != run.last || v.ref != run.ref
-                      || v.repeats != run.repeats || !v.repeats)
+                  const unsigned ref = n == CarryBlock::kWindow
+                                           ? bw::InstructionBatch::kPackets + k * Stripe::kPackets
+                                           : 0;
+                  if (v.tile != tile || v.ref != ref || !v.repeats || v.repeats > bw::kReadRepeats
+                      || k + v.repeats > end || v.last != run.last || v.repeats != run.repeats
+                      || v.last != (k + v.repeats == end ? 1 + (length - 1) % Rows : Rows))
                     return false;
+                  for (unsigned j = 0; j < v.repeats; ++j, ++k)
+                    if (k >= count || ++seen[(i + b) * count + k] != 1) return false;
                 }
+              }
             }
           }
           if (std::count(seen.begin(), seen.end(), 1u) != seen.size()) return false;
@@ -828,6 +843,23 @@ template <unsigned Share>
 bool read_image() {
   using Shape = fsla::plan::CarryShapeLayout<Share>;
   constexpr unsigned lines = Share / 8;
+  using Image = bw::ReadImage<Share>;
+  for (unsigned tile = 16; tile <= Shape::kVolume; tile *= 2) {
+    const auto span = std::min(tile, Shape::kSegment);
+    for (unsigned step = 16; step <= std::min(32u, tile); step *= 2) {
+      for (unsigned base = 0; base < Shape::kVolume; base += tile) {
+        auto cursor = Image::seed(base / span, span);
+        for (unsigned k = 0; k < tile; k += step) {
+          for (unsigned half = 0; half < step; half += 16) {
+            const auto at = base + k + half;
+            const auto expected = Image::seed(at / span, span) + lines * (at % span);
+            if (cursor + lines * half != expected) return false;
+          }
+          cursor = Image::advance(cursor, k + step, step);
+        }
+      }
+    }
+  }
   for (unsigned bits = 4; (1u << bits) <= Shape::kSegment; ++bits) {
     const unsigned span = 1u << bits;
     std::array<bool, Shape::kVolume*(Share + 8)> seen{};
@@ -859,9 +891,27 @@ bool read_image() {
 
 //: A page can cut the second or later list, or hold several tails.
 //: Reconstruct the stripe and packet ranges from the actual encoded record.
-template <unsigned Rows>
+template <unsigned Rows, unsigned Repeats = bw::kReadRepeats>
 bool run_pages() {
-  using Stripe = bw::ReadStripe<Rows>;
+  using Stripe = bw::ReadStripe<Rows, Repeats>;
+  constexpr auto stripes = CarryBlock::kWindow / Rows;
+  for (unsigned start = 0; start < stripes; ++start) {
+    for (unsigned end = start + 1; end <= stripes; ++end) {
+      unsigned next = start * Rows;
+      for (unsigned at = start; at < end; at += Stripe::kRepeats) {
+        const auto run = bw::ReadRun::decode(Stripe::identity(63, at, end).encode());
+        if (run.tile != 63 || run.last != Rows || run.repeats != std::min(Repeats, end - at))
+          return false;
+        for (unsigned i = 0; i < run.repeats; ++i) {
+          const auto ref = run.ref + i * Stripe::kPackets;
+          const auto row = bw::ReadRows::of(ref, run.last, 0, 0, 0);
+          if (!row.implicit || row.id != next) return false;
+          next += Rows;
+        }
+      }
+      if (next != end * Rows) return false;
+    }
+  }
   std::mt19937 rng(6276);
   for (unsigned width : {1u, 2u, 4u}) {
     for (unsigned trial = 0; trial < 2048; ++trial) {
@@ -878,7 +928,9 @@ bool run_pages() {
           begin = end;
           if (!run.repeats) continue;
           const auto ins = bw::ReadRun::decode(run.encode());
-          if (ins.tile != i || ins.ref != used || ins.last > Rows || ins.last == 0) return false;
+          if (ins.tile != i || ins.ref != used || ins.last > Rows || ins.last == 0
+              || ins.repeats > Repeats)
+            return false;
           seen[i] += (ins.repeats - 1) * Rows + ins.last;
           used += ins.repeats * Stripe::kPackets;
           for (unsigned word = 0; word < 8; ++word)
@@ -1151,6 +1203,39 @@ bool tensor_maps() {
   return true;
 }
 
+//: Each live channel of each rank-local token receives exactly one vector component.
+bool read_prefixes() {
+  for (unsigned n = 0; n <= 32; ++n)
+    for (unsigned share : {32u, 64u})
+      for (unsigned width = 8; width <= 128; width += 8) {
+        std::array<unsigned, 32 * 128> hits{};
+        for (unsigned slice = 0; slice < width; slice += share)
+          for (unsigned part = 0; part < share; part += 32) {
+            const auto start = slice + part;
+            if (start >= width) continue;
+            const auto groups = std::min(32u, width - start) / 8;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+              const auto index =
+                  fsla::ops::row_prefix_index(groups, lane / 2 < n, 16 + lane / 2 < n);
+              if (index > 8) return false;
+              if (!index) continue;
+              for (unsigned turn = 0; turn <= (index - 1) / 4; ++turn) {
+                const unsigned row = turn * 16 + lane / 2;
+                for (unsigned j = 0; j <= (index - 1) % 4; ++j) {
+                  const auto channel = start + 8 * j + 4 * (lane % 2);
+                  if (row >= n || channel + 4 > width) return false;
+                  for (unsigned c = 0; c < 4; ++c)
+                    if (++hits[row * width + channel + c] != 1) return false;
+                }
+              }
+            }
+          }
+        for (unsigned i = 0; i < n * width; ++i)
+          if (hits[i] != 1) return false;
+      }
+  return true;
+}
+
 bool read_rows() {
   for (unsigned n = 1; n <= 128; ++n)
     for (unsigned team = 0; team < 4; ++team) {
@@ -1225,7 +1310,9 @@ bool schedule() {
 
 int main() {
   if (!product_order() || !prefix_lifetime()) return 17;
-  if (!run_pages<128>() || !phases() || !turns()) return 16;
+  if (!run_pages<128>() || !run_pages<128, 1>() || !run_pages<128, 3>() || !run_pages<128, 8>()
+      || !phases() || !turns())
+    return 16;
   if (!local_descriptors()) return 15;
   if (!read_image<32>() || !read_image<64>() || !read_chunks()) return 12;
   if (!distributed_boxes()) return 13;
@@ -1233,7 +1320,7 @@ int main() {
   if (!read_coefficients()) return 9;
   if (!tensor_maps()) return 10;
   if (!fold_lanes()) return 11;
-  if (!read_rows()) return 7;
+  if (!read_rows() || !read_prefixes()) return 7;
   if (!mass_layout<32>() || !mass_layout<64>() || !tensor_slots<32>() || !tensor_slots<64>())
     return 6;
   if (!widths()) return 1;

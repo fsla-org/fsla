@@ -69,7 +69,11 @@ The first warp assigns eight lanes to each possible growth axis in storage order
 Within each group a lane owns a prefix with log volume 4 through 11. Any longer
 prefixes duplicate the final volume. A three-round butterfly finds each side's minimum independently.
 A ballot on equality chooses the first lane, so an equal score retains the smaller tile. The full warp
-then chooses the largest nonnegative benefit, with the first matching group breaking ties.
+then chooses the largest nonnegative benefit. Divide the current extent exponent by
+`Reuse::kGrowthBucketBits` to get the bucket. Give each maximum-gain group a positive
+priority decreasing with its bucket and all other groups zero. A second warp maximum
+and a ballot select the first matching group in storage order. Keep the gain at full
+precision through the first comparison.
 In `select_geometry`, each round doubles the box until it reaches the box volume. Score tile
 prefixes only up to one CTA's volume. Keep the winning visits as the next round's baseline.
 
@@ -176,6 +180,16 @@ take the largest explicit count to cut pages, then cover any remaining identity 
 For read, stripe cuts precede page cuts. A term with fewer active lists than slots
 can still issue a complete short stripe. Do not infer count or ownership from a
 neighbor's page, parity or progress.
+
+Apply the compile-time `kReadRepeats` limit to both kinds of read run.
+`ReadStripe::kCapacity` also accounts for the number of explicit packets
+that fit on a page. Mask any packet beyond that cut. For a full list,
+`ReadProgram::identity` binds the coordinates once and emits one record
+per page over the assigned stripe range. Advance the absolute packet
+reference by eight per stripe and shorten the last run to the remainder.
+Each page takes and returns its own credit. A full window with one owner
+and a limit of four starts at references 32, 64, 96, 128, 160, 192, 224
+and 256. Publish a single close after all lists in the phase.
 
 ### Publication and snapshot
 
@@ -325,7 +339,8 @@ its raw bytes while all aligned coordinates remain unchanged.
 Continue visiting the band table for byte offsets and selectors. Otherwise
 move X and start the next transfer immediately after capturing the previous
 band. Select handles before the group loop. For every four active rows load one shared vector of signed coordinates
-and issue all levels against it. Inspect the back edge for four R2UR transfers and
+before forming the landing addresses for the group. Issue all levels against
+it. Inspect the back edge for four R2UR transfers and
 one gather per level. A wide address calculation in that loop pays once per request.
 The width, offset, traversal and tail remain data. Only the level count controls
 the number of issue sites.
@@ -377,10 +392,12 @@ A fold run of five rounds starting at stage zero visits 0,1,0,1,0.
 The next begins at stage one. Bind the first pair and issue its value,
 scale and digit transfers. Bind the expansion rows, descriptor and scale
 supplier, then load the next ID pair. For each round probe stage reuse,
-broadcast the current scale before issuing the next value loads, capture
-current digits and refill their landing. Request the following ID pair.
-Transpose the current value bank and wait on reuse only at publication.
-Use the pending bank after the issue path commits the current stage.
+broadcast the current scale and transpose all eight value words into
+publication registers. Refill the original registers with the next values
+and scale. Capture the current digits before refilling their landing, then
+request the following ID pair. Wait for operand reuse at publication.
+Keep the refill pending through the current commit or peer arrival.
+The next round's scale broadcast is its first consumer.
 Keep the list ordinal and page-local packet index distinct across cuts.
 
 Keep the projection fixed through one run. Bind the digit and completion
@@ -491,15 +508,43 @@ transfer coordinate and expands both K16 vectors. For 60 tokens with
 local index 2, ranks 2 and 3 own 32 and 28 tokens. The issuer owns
 logical quarter three even when empty.
 
-Read the stripe's first transfer coordinates from the record. Capture
-a resident panel once per band and transfer again only if the aligned X
-coordinates change. Keep slowest-first prefix products through the stripe.
-When a parent wraps, refresh it before updating its descendants. Keep the
-leading factor through repeated tuples. A missing rank initializes a
-visited slot to zero on first use, participates in every handoff, and
-skips digit loads and reductions. A batch issues two consecutive K16
-operations, or one on a band of 16. Retire the partial after the final
-completion. The rank can then reuse its retired raw landing for reduction.
+Identity runs contain only complete stripes. Bind explicit IDs only for a
+list with a payload. Keep the active row count and term scale through
+the drain. A missing rank skips digit loads and reduction but initializes
+its input to zero on the first batch and takes every handoff.
+
+Bind the read tile width, band width, step count and result gate at phase
+entry. Pack the map indices into one word, one byte per level. Unpack at
+the record that selects the rectangle or gather handles. Keep the page
+and stripe loops free of route loads.
+
+Read the first transfer coordinates from the record. Advance one band
+entry at a time. On a new aligned X panel wait for its transfer and
+capture the leading bytes. Retain them, including the widened first
+16 bytes, while the landing is unchanged. Capture outside words and
+selectors at every band. Start the next changed transfer after capture.
+Predicate each leading load by row and projected width.
+
+In `Worker::read_run`, keep one absolute K cursor. An outside digit's stride
+is the product of the faster extents. Refresh an FP32 prefix only when
+the corresponding faster digits wrap. The first outside stride gives
+the full leading width even across register bands. A pair of K16 steps
+at width 16 selects two adjacent bytes in one permutation and scales the
+same leading vector twice. Only a parent of stride 16 can change between
+the two halves. Wider vectors reuse one factor through both K16 steps
+and through the next pair when the width is 64.
+
+Test the private input's reuse with a nonblocking probe before expansion.
+Vote on that result after the fragments are in registers. Only a failed
+vote takes the suspending wait. Then store 16 words together or
+eight words for a lone K16. The first dependent issue takes the image
+and any shared result turn. The issuer starts at the descriptor seed
+and advances by the number of lines consumed. A stripe can cross a
+segment only at full segment width. At that boundary the value plane
+has advanced by the box volume in lines while the mass plane has
+advanced by one. Apply their difference to the leading field.
+One commit follows the batch. Flip input parity at every visit and
+wait for the final batch before capture.
 
 The BF16 bit pattern formed by placing byte b in the low eight bits is
 exactly b × 2⁻¹³³ for all 256 byte values. Scale the rounded read unit by
@@ -512,20 +557,24 @@ coefficients. Fold uses the unshifted writer product and exact byte conversion
 because the caller's writer scales have no such bound.
 
 Load the output in 32-channel parts and the mass octet only once on slice zero.
-Transpose eight channels at a time through 1 KiB of the rank's retired landing.
+Bind the transpose lane at the drain to keep its shared addresses out
+of the expansion loop. Transpose eight channels at a time through 1 KiB
+of the rank's retired landing.
 Store vector h of row r at 2r + (h XOR bit 2 of r). In turn t, lane l reads
 the vector for row 16t + floor(l/2) and half l mod 2. Keep both turns in registers
-until all four channel groups are transposed. Guard each turn's live rows once
-for up to four vector reductions per part. Guard mass separately. Reuse
-the same registers and scratch for the next 32 channels. Predicate
-every padded channel or row.
+until all four channel groups are transposed. Bind both global row bases
+once per stripe. Each lane selects zero rows, a prefix of the first
+row, or the same prefix of both rows. The second row can be live only
+if the first is live. Each part has up to four eight-channel groups.
+Use fixed vector offsets from the row bases and guard mass separately.
+Retire the last capture even when its entire channel part is padding.
 
 ### Compiled guards
 
 Check the two phase-record loads outside each page loop, the pending value
 loads ahead of the current commit, and the operand handoff before reuse.
 For a 64-channel share keep one 32-channel part in registers at a time.
-The reduction consumes the part and the optional mass load in the same loop trip.
+Check that the two parts use fixed offsets and only the first captures mass.
 Check that the last capture precedes the turn arrival and that the other worker
 can begin issue before the remaining reductions finish.
 Inspect register pressure, local memory, convergence and independent load

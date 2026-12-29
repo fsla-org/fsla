@@ -66,6 +66,14 @@ struct ReadImage {
     return kLines * part * segment | (leading(part, segment) << 16);
   }
 
+  //: A stripe crosses a segment only at full segment width. The mass line
+  //: then advances by one while the value plane advances by kVolume lines.
+  __host__ __device__ static constexpr unsigned advance(unsigned descriptor, unsigned next,
+                                                        unsigned leaves) {
+    const auto wrap = (next & (Shape::kSegment - 1)) == 0;
+    return descriptor + leaves * kLines + (wrap ? (1u - Shape::kVolume) << 16 : 0);
+  }
+
   template <int Levels>
   __device__ static void bind(CarryPrefix& arena, const StateMap& map, unsigned rank, unsigned x,
                               unsigned bits) {

@@ -86,13 +86,28 @@ struct ReadRun {
   }
 };
 
-template <unsigned Rows>
+//: FIXED by the read scheduling policy. One default run spans at most
+//: the 512 tokens representable by a full explicit page.
+inline constexpr unsigned kReadRepeats = 4;
+
+template <unsigned Rows, unsigned Repeats = kReadRepeats>
 struct ReadStripe {
+  static_assert(Repeats > 0);
+  static constexpr unsigned kRepeats = Repeats;
   static constexpr unsigned kPackets = Rows / InstructionBatch::kPacket;
-  static constexpr unsigned kCapacity = InstructionBatch::kPackets / kPackets;
+  static constexpr unsigned kPayload = InstructionBatch::kPackets / kPackets;
+  static constexpr unsigned kCapacity = Repeats < kPayload ? Repeats : kPayload;
 
   __host__ __device__ static constexpr unsigned count(unsigned length) {
     return (length + Rows - 1) / Rows;
+  }
+
+  //: Identity references are absolute packet offsets in the window.
+  __host__ __device__ static constexpr ReadRun identity(unsigned tile, unsigned start,
+                                                        unsigned end) {
+    const unsigned left = end - start;
+    return {InstructionBatch::kPackets + start * kPackets, Rows, tile,
+            left < kRepeats ? left : kRepeats};
   }
 
   //: Intersect a list's ordinal stripe interval with one packet page.

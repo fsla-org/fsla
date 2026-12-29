@@ -315,8 +315,9 @@ struct DigitTransfer {
     } else {
 #pragma unroll 1
       for (unsigned g = 0; g < groups; ++g) {
+        //: Form the landing addresses while the coordinate load is in flight.
+        const auto ids = ops::load_shared_v4(coordinates + 16 * g);
         const auto j = ops::taken_here(g);
-        const auto ids = ops::load_shared_v4(coordinates + 16 * j);
         static_for<Levels>([&](auto i) {
           const auto stride = i == Levels - 1 ? leading_stride : group_stride(16);
           ops::stage_four_rows(raw[i] + j * stride, handle[i], x[i] & 255u, ids, bar);
