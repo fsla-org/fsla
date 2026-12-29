@@ -62,10 +62,13 @@ At most G(L+1) contributions reach one slot in
 any order. The first addition into zero is exact. Thus for each cell the relative magnitude
 allowance is `delta_G = max(P, 1 + 2^-7) (1+u)^(G(L+1)-1) - 1`.
 The readout divides once by joint mass plus epsilon. With `A = (M + |y| den) / (den + eps)`,
-M the sum on absolute operands and den the joint mass, the quotient contributes at most
-`delta_G / (1 - delta_G) A`. Finish rounding contributes `beta = 2^-8 + 2^-21` of the computed quotient.
-Thus `PREFILL_READOUT` allows `(1+beta) delta_G / (1-delta_G) A + beta |y|`, including cold reads.
-An incoming numerator allowance U adds `(1+beta) U / ((1-delta_G)(den + eps))`.
+M the sum on absolute operands and den the joint mass, let U be the incoming numerator allowance
+divided by `den + eps`. The quotient error is bounded by `B = (delta_G A + U) / (1 - delta_G)`.
+With `X = |y| + B`, the magnitude bound before finish rounding, `PREFILL_READOUT` allows
+`B + 2^-21 X + bf16_rounding(X)`. The last term is zero at X = 0 and otherwise
+`max(2^-8 X, 2^-134)`, half a subnormal step at the smallest magnitudes. This assumes rounding to
+nearest with gradual underflow and no overflow. Cold reads with zero magnitude and no incoming error
+still require exact zero.
 `PREFILL_STATE` uses the carry exit bound including two s24 quanta.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,
