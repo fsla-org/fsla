@@ -52,8 +52,7 @@ struct Arguments {
   float* gains;
   std::uint64_t* counts;
   std::uint8_t* density;
-  //: The CTAs that join, and the tokens of every sequence and write head.
-  std::uint64_t ctas, planes;
+  std::uint64_t ctas;
   //: A CTA's place: a full head group's CTAs, a full group's heads, the last group's and a sequence's runs.
   Divisor full, group, last, run;
   //: A side and level's row whose count is its density, or its declared byte where it has none.
@@ -65,6 +64,10 @@ struct Arguments {
   int input_tokens;  //: The hidden map ends here. The output stride can extend to the tile boundary.
   int run_pairs, long_runs;  //: the pairs of every run, and the runs that take one more
   int routing_columns, stages, ring, blocks, pairs, head_group;
+
+  __device__ std::uint64_t* writer_counts(unsigned writer) const {
+    return counts + std::uint64_t{writer} * (layout.rows + 1);
+  }
 };
 
 template <int Residues>

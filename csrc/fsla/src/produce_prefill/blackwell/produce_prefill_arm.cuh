@@ -22,33 +22,38 @@
 namespace fsla::produce_prefill::blackwell {
 
 //: @region density
-//: The last CTA of the launch turns each count into its density byte: the 256ths of the level's digits that are
-//: live, rounded to the nearest, less one (docs/specs/interface/density.md).
-__device__ __forceinline__ void write_density(const Arguments& args) {
+//: The last run of a writer assigns a lane to each side and level. Tied reads use the write count.
+__device__ __forceinline__ void write_density(const Arguments& args, unsigned writer, int lane) {
+  constexpr int kLevels = Layout::kMaxLevels;
+  const int level = lane % kLevels;
+  if (level >= args.levels) return;
+  const auto* counts = args.writer_counts(writer);
+  auto* density = args.density + std::uint64_t{writer} * (args.terms + 1) * args.levels;
+  constexpr int kSidesPerWarp = ops::kBallotLanes / kLevels;
+#pragma unroll
+  for (int first = 0; first < kSides; first += kSidesPerWarp) {
+    const int side = first + lane / kLevels;
+    if (side > args.terms) return;
+    unsigned byte = args.declared[side][level];
+    const unsigned row = args.count_row[side][level];
+    if (row != kNoCount) {
+      //: FIXED by the byte's 256 steps: the whole doubled totals the count's 512ths and a half hold.
+      const std::uint64_t total = static_cast<std::uint64_t>(args.tokens)
+                                  << ops::last_set(args.aligned[level]);
+      const std::uint64_t scaled = (counts[row] << 9) + total;
+      std::uint64_t taken = 0;
+      unsigned parts = 0;
 #pragma unroll 1
-  for (int side = 0; side <= args.terms; ++side) {
-#pragma unroll 1
-    for (int level = 0; level < args.levels; ++level) {
-      unsigned byte = args.declared[side][level];
-      const unsigned row = args.count_row[side][level];
-      if (row != kNoCount) {
-        //: FIXED by the byte's 256 steps: the whole doubled totals the count's 512ths and a half hold.
-        const std::uint64_t total = args.planes << ops::last_set(args.aligned[level]);
-        const std::uint64_t scaled = (args.counts[row] << 9) + total;
-        std::uint64_t taken = 0;
-        unsigned parts = 0;
-#pragma unroll 1
-        for (int bit = 8; bit >= 0; --bit) {
-          const std::uint64_t more = taken + (total << (bit + 1));
-          const bool fits = more <= scaled;
-          taken = fits ? more : taken;
-          parts += fits ? 1u << bit : 0u;
-        }
-        byte = (parts < 1 ? 1u : parts > 256 ? 256u : parts) - 1;
+      for (int bit = 8; bit >= 0; --bit) {
+        const std::uint64_t more = taken + (total << (bit + 1));
+        const bool fits = more <= scaled;
+        taken = fits ? more : taken;
+        parts += fits ? 1u << bit : 0u;
       }
-      const int plane = side == 0 ? args.terms : side - 1;
-      args.density[plane * args.levels + level] = static_cast<std::uint8_t>(byte);
+      byte = (parts < 1 ? 1u : parts > 256 ? 256u : parts) - 1;
     }
+    const int plane = side == 0 ? args.terms : side - 1;
+    density[plane * args.levels + level] = static_cast<std::uint8_t>(byte);
   }
 }
 
@@ -94,9 +99,15 @@ __device__ __forceinline__ void prefill_cta(const Arguments& args, int thread, u
   //: @region exit
   ops::rendezvous();
   if (issues) ops::release_tensor<kTensorColumns>(tensor);
-  const int joined = ops::atom_global_add_acq_rel_if(
-      reinterpret_cast<int*>(args.counts + args.layout.rows), 1, thread == 0, 0);
-  if (thread == 0 && static_cast<std::uint64_t>(joined) + 1 == args.ctas) write_density(args);
+  if (warp == 0) {
+    const unsigned writer = run.batch * args.heads + run.head;
+    auto* join = reinterpret_cast<int*>(args.writer_counts(writer) + args.layout.rows);
+    const int joined = ops::atom_global_add_acq_rel_if(join, 1, lane == 0, 0);
+    //: Publish lane zero's acquire to all lanes that read this writer's completed counts.
+    ops::warp_sync();
+    if (static_cast<unsigned>(ops::lane_broadcast(joined, 0)) + 1 == args.run.value)
+      write_density(args, writer, lane);
+  }
 }
 
 template <int kCc, int Residues>

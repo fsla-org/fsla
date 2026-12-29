@@ -93,8 +93,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       "the producer's output length must match the input or fill its last prefill tile");
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
-  operand(density, device, Dtype::Byte, {sides, levels}, "the producer's density");
-  operand(counts, device, Dtype::Long, {rows + 1}, "the producer's counts");
+  operand(density, device, Dtype::Byte, {batch, heads, sides, levels}, "the producer's density");
+  operand(counts, device, Dtype::Long, {batch, heads, rows + 1}, "the producer's counts");
   const I64 tiles = (tokens + kRowTokens - 1) / kRowTokens;
   const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
   STD_TORCH_CHECK(
@@ -189,7 +189,6 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   STD_TORCH_CHECK(ctas <= std::numeric_limits<int>::max(),
                   "the producer's grid exceeds the device X dimension");
   args.ctas = static_cast<std::uint64_t>(ctas);
-  args.planes = static_cast<std::uint64_t>(batch) * heads * tokens;
   args.run = blackwell::Divisor::of(static_cast<unsigned>(runs));
   //: A plane's lines, words and elements are indexed in 32 bits.
   const I64 widest = *std::max_element(args.aligned, args.aligned + levels);
@@ -216,8 +215,8 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     args.last = blackwell::Divisor::of(rest ? rest : group);
     args.full = blackwell::Divisor::of(static_cast<unsigned>(batch) * args.run.value * group);
   });
-  //: the launch's counters start at zero: the density's counts and the join, zeroed on the launch's own stream
-  FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, (rows + 1) * sizeof(std::uint64_t), stream));
+  //: Each writer's counters and join start at zero on the launch stream.
+  FSLA_CUDA_CHECK(cudaMemsetAsync(args.counts, 0, counts.numel() * sizeof(std::uint64_t), stream));
   arm_switch<ProducePrefillArmSet>({planned.residues}, [&](auto key) {
     using Row = decltype(key);
     FSLA_CUDA_CHECK(

@@ -153,8 +153,9 @@ def test_the_state_holds_both_topologies_and_the_density_is_of_the_logical_width
     assert torch.equal(density_of_masks(routes, masks), density)
     live = masks.live(routes, masks.read_terms, 0)
     assert live.shape[-1] == 100
-    total = live.numel() // 100 * 128
-    assert int(density[masks.read_terms, 0]) == min(max((2 * 256 * int(live.sum()) + total) // (2 * total), 1), 256) - 1
+    total = routes.tokens * 128
+    expected = ((2 * 256 * live.sum(dim=(1, 3)) + total) // (2 * total)).clamp(1, 256) - 1
+    assert torch.equal(density[:, :, masks.read_terms, 0], expected.byte())
     state = fsla.dense_state(routing, batch=2, write_heads=2, d_v=v.shape[-1], device="cpu")
     assert (state.format.widths, state.format.B) == ((100, 3), (128, 16))
     assert state.shape[2] == 300 and state._entry(routes, d_v=v.shape[-1]) is state._plane

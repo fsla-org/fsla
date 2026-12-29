@@ -113,13 +113,13 @@ def _check_value_width(d_v: int) -> None:
 def _check_density(density, routes) -> None:
     """The density's type, shape, uint8 dtype and device against the rows, and nothing about its values: every byte is a
     valid density."""
-    shape = (routes.read_terms + 1, routes.topology.D)
+    shape = (routes.batch, routes.write_heads, routes.read_terms + 1, routes.topology.D)
     if not isinstance(density, torch.Tensor):
-        raise TypeError(f"prefill's `density` is a uint8 torch.Tensor [1 + G, D], got {type(density).__name__}; build it with "
-                        "fsla.masks_and_density or fsla.density_of_masks (docs/specs/interface/masks.md)")
+        raise TypeError(f"prefill's `density` is a uint8 torch.Tensor [B, H_w, 1 + G, D], got {type(density).__name__}. "
+                        "Build it with fsla.masks_and_density or fsla.density_of_masks (docs/specs/interface/masks.md)")
     if tuple(density.shape) != shape:
         raise ValueError(
-            f"prefill's `density` is [1 + G, D]={shape} (rows 0 .. G - 1 the read terms, row G the write side, an "
+            f"prefill's `density` is [B, H_w, 1 + G, D]={shape} (rows 0 .. G - 1 the read terms, row G the write side, an "
             f"entry a level), got {tuple(density.shape)}"
         )
     if density.dtype is not torch.uint8:
@@ -127,6 +127,8 @@ def _check_density(density, routes) -> None:
             f"prefill's `density` is a uint8 tensor (a byte b is the share (b + 1) / 256 of a level's digits; 255 is every "
             f"digit live), got {density.dtype}"
         )
+    if not density.is_contiguous():
+        raise ValueError("prefill's `density` must be contiguous")
     if density.device != routes.device:
         raise ValueError(f"prefill's `density` is on {density.device} but the rows are on {routes.device}")
 

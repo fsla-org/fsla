@@ -602,7 +602,7 @@ def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_
     assert full.widths == (16, 64) and full.aliased_mask_digits == 16
     assert full.state_bytes_per_head == layer.new_state(2, "cpu")._plane.nbytes // 4
     base = _step(33, 1, heads=4, widths=full.widths, masks=full.masked, read_terms=1, channels=40)
-    total = base["workspace"] + base["inputs"] - 4 * 64 * 16 // 8 + 4 + 4 * 64 * 41 * 4
+    total = base["workspace"] + base["inputs"] - 4 * 64 * 16 // 8 + 4 * 4 + 4 * 64 * 41 * 4
     whole = fsla.HeadFirst()
     assert fsla.working_memory_bytes(full, whole) == total + 4 * 33 * 40 * 2
     assert fsla.working_memory_bytes(dataclasses.replace(full, output="projected"), whole) == total
@@ -713,7 +713,7 @@ def test_split_projection_budget_excludes_public_output_and_includes_hidden_pack
     choice = fsla.TokenFirst(4096)
     # The strided input needs packing. The projection writes the public output directly.
     size = fsla.working_memory_bytes(c, choice)
-    assert size == 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 + 24
+    assert size == 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 * (2 + 24)
     assert fsla.maximize_tokens_within_budget(size, min_heads=2, order=fsla.TokenFirst)(c) == choice
     with pytest.raises(fsla.InfeasibleStrategy):
         fsla.maximize_tokens_within_budget(size - 1, min_heads=2, order=fsla.TokenFirst)(c)

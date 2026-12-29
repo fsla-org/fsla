@@ -5,7 +5,7 @@
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "docs/specs/precision/lo-plane.md"}
 {"pinned_at": "2b6a706670ff", "reviewed": true, "sha256": "b88ed0c0c21a257e", "target": "docs/specs/state/format.md#two-topologies"}
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "b62711b49e8919b9", "target": "fsla/ops/produce.py::launch_decode"}
-{"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "24e307f90f43fba7", "target": "fsla/ops/produce.py::launch_prefill"}
+{"pinned_at": "2f5f7a475ad7", "reviewed": true, "sha256": "9476d35c8b87fc5a", "target": "fsla/ops/produce.py::launch_prefill"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "a3098d63ed14aa57", "target": "fsla/ops/produce.py::produce_prefill"}
 {"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "", "target": "tests/oracle/producer.py"}
 {"pinned_at": "e220dcc03b6c", "reviewed": true, "sha256": "e367720fd48219a3", "target": "tests/oracle/tolerances.py::PRODUCE_LEVELS"}
