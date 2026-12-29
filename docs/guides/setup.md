@@ -1,81 +1,92 @@
-# Developer setup
+# Source development
 
-This page is the whole story for a DEVELOPER's machine: someone who is going to
-compile the kernels, run the battery, and use the reading/searching/profiling
-tools the docs use. It is not for a USER of the package — a user
-installs the prebuilt wheel (`README.md`), takes the binary inside it
-on faith, and never runs anything in this file.
+For an installed wheel, start with the [README](../../README.md). The commands below build from
+a Git checkout on Linux x86-64. Use an ordinary account with Git, Bash, Python 3.10 or newer,
+HTTPS access to public repositories and package archives, and a writable home directory.
+A GitHub source ZIP lacks the index and commit identity used by the build and wheel packaging.
 
-The closed-world build (`docs/guides/building.md`) is gated on an EXACT `ptxas` string and an exact set of the surrounding
-tools the docs name (`clangd`, `ast-grep`, ...). Reproducing that by hand on a new machine is
-exactly the kind of silent drift the rest of this repository refuses, so every one of them is a pin the graph or init
-installs: a machine supplies only what §1 lists, and an action runs in the one action image, the pinned devbox_base
-(fsla-devtools' `pins/devbox_base_pin.json`).
+## Check the public checkout
 
-## 0. The dev environment: `bazel --machine`
-
-Everything this tree needs from a machine -- the CUDA toolkit, Nsight Compute,
-the build's limit, the lock files, the SM
-clock, the measurements store and the worktrees folder -- is one
-directory of JSON files, the dev config (`~/.config/fsla/`,
-`docs/rules/structure/self-contained.md`). One command sets a
-machine up and checks it (fsla-devtools' machine commands, `docs/guides/tools/dev.md`):
-
-Every setup command is the front door's (`bazel --machine ...`) but `//:dev_env`, which needs the graph's environment: `python3 bazel/bazel --bootstrap`, by the machine's own python3,
-installs the pinned bazelisk and links `bazel` to it, since nothing can run before `bazel` exists (fsla-devtools'
-bootstrap, run by this tree's front door stub). The bootstrap and the
-graph's front door import the dev config's reader (`fsla_devtools.config`, which also holds the machine's locks) from
-the fsla-devtools commit `MODULE.bazel` pins, which the stub fetches once under the build cache (`devtools/<commit>`;
-the dev config's `workspace.devtools` the explicit override, for developing fsla-devtools): nothing to clone first. The
-`//:dev_env` target runs on the graph environment's interpreter, which carries fsla-devtools from its module (`MODULE.bazel`'s pin, or
-the checkout the front door overrides it with). A
-fresh machine runs on the reader's defaults until `init` writes its config.
+Use your fork's URL if contributing. Run all Bazel commands at the checkout root.
 
 ```bash
-python3 bazel/bazel --bootstrap         # the one step outside the graph: the pinned bazelisk, `bazel` linked to it
-bazel --machine init                       # detect, install pinned tools, wire the commit hooks, check
-bazel --machine clock --mhz 1665        # once per host: lock the SM clock (one administrator prompt under WSL)
-bazel --machine check                      # every dependency, one row each; exit 1 on a red
-bazel --slice                           # machine.build_limit "machine" only: the build's slice, sized from the machine
-bazel run //:dev_env                    # this checkout's venv, which the graph's dev runs read
-bazel --worktree add <path> <ref>       # a worktree under the machine's cap (fsla-devtools' worktree tool)
-bazel --worktree remove                 # in a worktree: remove it, its Bazel output base first
+git clone https://github.com/fsla-org/fsla.git
+cd fsla
+python3 bazel/bazel --bootstrap
+export PATH="$(python3 bazel/bazel --bootstrap --bin-dir):$PATH"
+python3 tools/agent_rules.py .
+bazel query --nogpu_work --lockfile_mode=error 'tests(//...)'
 ```
 
-Machine setup leaves personal editor and agent settings untouched. The Git checks belong to the checkout.
+The query loads the test graph, including `//fsla/tests:test_api_contract`. It needs neither Docker
+nor a GPU. The bootstrap fetches the public fsla-devtools commit in `MODULE.bazel`, checks the
+Bazelisk download and links `bazel` in the user's bin directory. Keep that directory first on PATH
+in each new shell. Bazelisk verifies the version in `.bazelversion` against the digest in `.bazeliskrc`.
+The module and lockfiles provide the other public pins, including Warpline and the results archive.
+A fresh home uses these pins without sibling checkouts, a devtools override or account credentials.
 
-## 1. Host prerequisites
+## Test on the CPU
 
-* **An NVIDIA driver for the toolchain's CUDA major.** The toolchain is `cu13` (CUDA 13.5,
-  fsla-devtools' `pins/cuda_toolkit_pin.json`), so any driver >= 580 works. This repo's own dev box runs driver `595.95` against an
-  RTX 3080 Ti, which builds, lints and checks SASS but runs no GPU test: master builds Blackwell only, and every GPU
-  test runs on a rented B200.
-* **Docker**, with the NVIDIA container runtime wired in: every build runs through the router, the one build path, and
-  its default dev config is local-only -- no account: the desk's own workers, a long-lived container of the pinned
-  devbox_base a worker (the CPU worker and one a GPU), each action under linux-sandbox in it (fsla-devtools'
-  README.md#the-one-worker); `router.container_runtime` names the runtime (`docker`, its one implementation). A machine
-  with accounts adds its tiers and providers to `router.router` (fsla-devtools' README.md#the-router):
-  * **Linux (native):** install `nvidia-container-toolkit`
-    (https://github.com/NVIDIA/nvidia-container-toolkit), then
-    `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`.
-  * **WSL2 (this box's platform):** install the Windows NVIDIA driver (which
-    already carries WSL2 CUDA support — do **not** install a Linux NVIDIA
-    driver inside WSL2 itself); install Docker Desktop with the WSL2 backend
-    enabled, or Docker Engine directly inside the WSL2 distro; then
-    `nvidia-container-toolkit` exactly as the native-Linux step above, run
-    from inside the WSL2 distro. Verify with:
-    ```bash
-    docker run --rm --gpus all nvidia/cuda:13.0.0-base-ubuntu22.04 nvidia-smi
-    ```
-    A working WSL2 GPU pass-through prints the host's GPU table from inside
-    the container. Run it BEFORE anything else on a fresh machine.
-* **git**, to clone the repo and (for a developer) create worktrees.
+Use Docker Engine with access to the daemon and support for the worker's Linux sandbox and
+unprivileged user namespaces. Installing Docker and enabling namespace support may require an
+administrator. Run these commands as your regular user. They require no NVIDIA driver, local
+CUDA toolkit, provider credentials, clock configuration or measurements store.
+
+```bash
+mkdir -p "$HOME/.cache/fsla/nativelink"
+bazel test --config=gate //fsla/tests:test_api_contract
+bazel test --config=gate //...
+```
+
+The first test checks the API on the CPU. The full host gate builds the kernels and runs host
+tests, skipping device-only targets. Both use the pinned Python environment, including torch
+and CUDA packages. Budget several gigabytes of downloads. For a full build, plan for 4 CPU cores,
+16 GiB RAM and 100 GiB of free disk as a starting point. The default disk guard checks for
+30 GiB free **before** a build, test or run. Leave additional room for downloads, the Docker
+image, caches and output bases. See [disk and cache settings](build-graph.md#front-door).
+
+The default router starts a local worker in Docker and expects its cache directory to exist.
+The host agent coordinates workers and locks. Both can run without elevated privileges.
+The worker persists between builds. On a dedicated machine, `bazel --router stop` retires it.
+For a failed download, check HTTPS access and retry with the same pins. If the sandbox cannot
+create a namespace, check the host's container and namespace policies with the administrator.
+
+## Before committing
+
+Review [the tracked Git hooks](../../tools/git-hooks/) and enable them in a fresh clone.
+
+```bash
+git config --local core.hooksPath tools/git-hooks
+```
+
+The commit hook checks staged content and runs Bazel tests tagged `commit`. The push hook checks
+outgoing patches. [Contributing](../../.github/CONTRIBUTING.md) covers the public PR path.
+The optional [Claude](../../.claude/settings.json) and [Codex](../../.codex/hooks.json) session hooks
+print the resumption instructions from [AGENTS.md](../../AGENTS.md) on resume or compaction.
+Bootstrap does not install editor or agent settings.
+
+## Optional developer environment
+
+The CPU checks above use the defaults in the absence of a dev config. The
+[machine commands](tools/dev.md) manage a developer's profiling tools, checkout environments and machine configuration.
+`bazel --machine init` writes detected settings, installs the pinned Nsight Systems tool and
+configures hooks in the repository's checkouts. It writes a shared pre-commit guard in the
+Git directory. Review any existing hooks first. Its final check reports a missing checkout
+environment on first setup. After installation, run `bazel run --nogpu_work //:dev_env` in the
+checkout to create that environment, then `bazel --machine check` to review the machine settings.
+
+Use `bazel --worktree add <path> <ref>` for additional checkouts and `bazel --worktree remove`
+to remove a merged worktree and its output base. The build's worktree maintenance can remove
+clean, unoccupied worktrees it created once their commits have landed. Keep independent work
+on a branch. See the [testing guide](testing.md) for test selection and the [measurement guide](measuring.md)
+for performance runs. Use device targets only with authorized access. GPU workers need a suitable NVIDIA driver and container
+runtime. Clock locking and machine-wide resource controls can require administrator setup.
 
 ### <a id="the-build-limit"></a>The build's limit: one server, or the machine's slice
 
-How much of the machine the builds take is `machine.build_limit` in the dev config's `readers/machine.json`, chosen there and never
-detected (fsla-devtools' README, "The build's limit"). The budget is the machine's: its CPUs less two, memory throttled
-past 75 % of it and a process killed only past 87.5 %, the rest kept for the shells and agents.
+The dev config's `machine.build_limit` selects how to share the build budget. The default leaves
+two CPUs for other work, with at least one CPU available to the build. The memory budget reserves
+an eighth of RAM or 2 GiB, whichever is larger, then splits the rest between the worker and Bazel.
 
 * **"server"** (the default; a rented box, CI): each Bazel server is told the budget and nothing
   is set up. The front door refuses a command while another server on the machine is building, and names "machine".
@@ -110,13 +121,13 @@ check` holds the config to the driver and, on a mismatch, prints the exact `"dev
 sets it once and again when its driver moves; a rented box's image or provisioning writes it from the
 instance's GPU. A machine with no GPU leaves it unset, and a device tier there is skipped (refused, asked for by name).
 
-## 2. The linker is the graph's
+## The linker
 
 `mold` is THE extension's linker unconditionally (Blake, 2026-08-28), no fallback to `ld.bfd`/`ld.gold`. The graph
 fetches the pinned release itself (`@mold`, by fsla-devtools' `pins/mold_pin.json`'s digest) and links with it, so every
 machine links with the byte-identical binary and no machine installs one.
 
-## 3. The checkout's venv: many worktrees on one environment
+## Per-checkout Python environments
 
 Each checkout needs its OWN `fsla` (its own library, matching its own commit), but installing the whole
 `requirements.lock` for every worktree is minutes of identical bytes. The graph composes the environment from the
@@ -138,40 +149,16 @@ invariants that make it safe:
 interactive Python session is wanted. Verify from inside the worktree: `python -c` puts its own working directory first
 on `sys.path`, so a check launched from another worktree imports that worktree's `fsla`.
 
-## 4. First build of the SHIPPED set
+## Building the libraries
 
 ```bash
-bazel run //:library         # every built architecture, every arm: the shipped build, in .bazel/bin/fsla_cu13/
-bazel build //:static_manifest     # its static manifests, warpline's: their census is its registers and spills (docs/guides/census.md)
+bazel build --nogpu_work //:library //:library_distributed
+bazel build --nogpu_work //:static_manifest
 ```
 
-The library's checks are tests the gate runs (`docs/guides/build-graph.md#gates`): the toolkit's tools the pin's (rule 1), every
-architecture a built one (rule 3), and the arm gate;
-each kernel's compiled code is its own `:check`, beside it. The census is a report on demand (`docs/guides/build-graph.md#census`); it reads the build's own compiles, so
-it needs the toolchain and no GPU.
-
-## 5. Run the battery
-
-```bash
-bazel test --gpu_work //... --build_tests_only --test_tag_filters=unit,oracle,integration   # every test tier: unit (its CPU and CUDA rows), oracle, integration
-```
-
-This is the battery `docs/guides/testing.md` "Running it" names; each device tier's
-worker holds the card's GPU lock for it, as on every machine. The wall time is
-`docs/guides/testing.md`'s.
-
-## 6. Measure this checkout
-
-```bash
-bazel build //measure:store_static_manifest
-bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048
-```
-
-The first builds the graph's library and records its static manifests. The session builds the entmax solve's timing entry on its layer cell
-(`measure/BUILD.bazel`) and times it as a device action, its worker holding the card, at the card's own clocks, stored as one sample at its label, `@fsla//measure:session.kernel-produce-prefill-h512-t2048`. A member
-this binary cannot run is recorded as that member's failure in the session's output, not skipped, and a session in
-which nothing set up fails -- which is the check this step stands in for: that the graph's build carries the subjects
-a session measures.
+The development library includes extra descriptors and instrumentation. The distribution library
+goes into the CUDA wheel. See the [build guide](building.md) for packaging and
+[the census](census.md) for the compiled kernels' resource use. These commands run on the CPU.
 
 ## <a id="the-tools"></a>The developer's tools, and why
 

@@ -37,3 +37,7 @@ build --spawn_strategy=remote,local
 
 # THE GATE (`bazel test --config=gate //...`, the config fsla-devtools ships): fsla's units are built for sm_100a
 build:gate --//bazel:cuda_archs=compute_100a:sm_100a
+
+# Nightly compares the executed outputs by path. Sorting the entire JSON log in the Bazel
+# server at command completion uses heap proportional to the graph's repeated input manifests.
+build:gate --noexecution_log_sort

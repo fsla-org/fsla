@@ -24,8 +24,8 @@ import (`fsla` from the checkout, `torch` from the graph's environment). `//:dev
 
 **Making a worktree** is fsla-devtools' worktree tool, through the front door: `bazel --worktree add <path> <ref>`
 (`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16, across every
-FSLA repository), naming the clean, merged ones to remove. Run `bazel run //:dev_env` in it when an interactive Python session is wanted
-(its venv and commit hooks). Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
+FSLA repository), naming the clean, merged ones to remove. It carries the main checkout's Git hooks into the new worktree.
+Run `bazel run --nogpu_work //:dev_env` there for an interactive Python environment after machine initialization.
 
 **Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
 worktree removes that one -- its Bazel output base expunged first (`bazel clean --expunge`), then the checkout
