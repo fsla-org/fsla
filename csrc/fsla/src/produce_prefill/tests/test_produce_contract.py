@@ -21,6 +21,36 @@ pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the producer's launch is on a card")]
 
 
+def test_producer_schemas_declare_all_writable_operands():
+    from fsla.ops._ext import extension
+
+    ops = extension()
+    common = {"digits", "scales", "values"}
+    for op, outputs in ((ops.produce_decode, common),
+                        (ops.produce_prefill, common | {"masks", "density", "counts", "lo", "gains"})):
+        arguments = op.default._schema.arguments
+        assert {a.name for a in arguments if a.alias_info and a.alias_info.is_write} == outputs
+
+
+@pytest.mark.parametrize("launch", [launch_decode, launch_prefill])
+@pytest.mark.parametrize("operand", ["x", "route_W", "route_bias", "gain_bias", "v_W"])
+def test_direct_launch_refuses_each_gradient_source(launch, operand):
+    from fsla.ops.validation import BackwardNotImplemented
+    from fsla.routing.types import softmax
+
+    term = (softmax(),)
+    layer, routing = biased_layer((16,), term, (term,), hidden=64, heads=1, d_v=16, seed=14)
+    layer.requires_grad_(False)
+    x = torch.ones(1, 1, 64, dtype=torch.bfloat16, device="cuda")
+    weights = layer._weights(x)
+    source = x if operand == "x" else getattr(weights, operand)
+    source.requires_grad_()
+    with torch.enable_grad(), pytest.raises(BackwardNotImplemented, match="no reverse pass"):
+        launch(x, routing, weights)
+    with torch.no_grad():
+        assert launch(x, routing, weights).values.shape == (1, 1, 1, 16)
+
+
 @pytest.mark.parametrize("hidden, v_rows, words", [(60, 64, "a multiple of 8"), (64, 62, "even and at most 256")])
 def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_rows, words):
     """The producer's call facts refuse (a ValueError, before the launch) a context no descriptor allows, naming the bound: a

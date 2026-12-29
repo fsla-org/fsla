@@ -38,7 +38,7 @@ then the enabled gains in write and read-term order. Its shape is `[H_w, columns
 `RouterLayout` derives these offsets and widths from the declaration. <a id="one-bias"></a>The optional
 `bias=True` adds `route_bias` only to the activation columns. Each gain column uses only its own
 `gain_bias`. A gain is `softplus(logit + bias)` per token and head. The optional `gain_bias_init`
-sets a common positive starting value at zero logits. Without it the initial bias is zero.
+sets a common finite, positive starting value at zero logits. Without it the initial bias is zero.
 The layer stores `route_W` in bf16 and `route_bias` and `gain_bias` in fp32. Inference reads these parameters
 directly. A caller using them on another stream must order that stream after initialization or replacement.
 

@@ -37,9 +37,10 @@ counter. These counters are live only during production.
 The raw launch checks the effective 128-byte alignment of
 each digit and saved residue tensor before clearing counters or writing outputs.
 For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the
-[lo plane](../precision/lo-plane.md) and gains. Gradient-bearing calls through
-`fsla.ops.produce.produce_prefill` and `produce_decode` use the PyTorch composition, which also
-provides the fp64 reference.
+[lo plane](../precision/lo-plane.md) and gains. Both fused launch functions refuse gradient-bearing
+calls before allocating outputs. On CPU and for FP64 inputs, `fsla.ops.produce.produce_prefill`
+and `fsla.ops.produce.produce_decode` use the differentiable PyTorch composition. The native schemas mark
+every output tensor and output list as writable, including the optional saved planes.
 
 The layer requests `whole_tiles` on prefill. The input and producer descriptor keep the logical token count.
 The producer writes every operand to the end of the last 64-token routing tile. Extra positions have zero

@@ -157,15 +157,22 @@ def test_the_gain_rides_the_router_gemm_and_is_not_a_second_projection():
                 assert torch.equal(b, a), f"the gain column moved {name}[{level}]"
 
 
-def test_the_side_gain_bias_init_places_the_zero_logit_gain():
+@pytest.mark.parametrize("target", [1e-8, 1.0, 1000.0])
+def test_the_side_gain_bias_init_places_the_zero_logit_gain(target):
     """`gain_bias_init` is the flagged model-level init decision, inverted through
     `softplus` so an all-zero-logit gain starts where the caller asked."""
-    layer = _layer(gain=True, gain_bias_init=1.0)
+    layer = _layer(gain=True, gain_bias_init=target)
     assert layer.routing.write.gain and not layer.routing.read[0].gain and layer.gain_bias.shape == (_H, 1)
     with torch.no_grad():
         layer.route_W.zero_()
     gain, _, _ = _gain(layer, torch.randn(1, 3, _HIDDEN, dtype=torch.float64))
-    torch.testing.assert_close(gain, torch.ones(1, _H, 3), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(gain, torch.full_like(gain, target), rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("target", [0.0, -1.0, float("nan"), float("inf"), -float("inf")])
+def test_gain_initialization_requires_a_finite_positive_target(target):
+    with pytest.raises(ValueError, match="finite and positive"):
+        _layer(gain=True, gain_bias_init=target)
 
 
 def test_one_bias_a_column_the_routing_bias_never_reaches_the_gain():

@@ -30,7 +30,7 @@ inline constexpr std::uint8_t kNoCount = 255;
 //: The operands' tensor maps: the hidden states by token block, a weights tensor by 8 << k columns.
 struct Maps {
   CUtensorMap hidden;
-  CUtensorMap weights[2][kBoxes];
+  CUtensorMap weights[2 * kBoxes];
 };
 
 struct Planes {
