@@ -15,7 +15,7 @@ Capture runs the Python selector once. CUDA Graph replays use the captured geome
 
 `ExecutionContext` contains immutable metadata about the batch, logical tokens per sequence, hidden width,
 write heads, read terms, enabled gain columns, logical and aligned level widths, maskable levels,
-input strides and base address modulo 16, dtypes, value widths
+input strides and base address modulo 16, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
 The selector returns an immutable value of type `ExecutionStrategy = HeadFirst | TokenFirst`.
@@ -54,7 +54,7 @@ Standalone prefill still returns a packed tensor at the physical length supplied
 ### Selectors
 
 <a id="default-policy"></a>The fused inference default minimizes working bytes with lower bounds from the
-carry and intra grids. A CPU or FP64 reference call keeps the whole prompt. A custom selector owns its
+carry and intra grids. A CPU call keeps the whole prompt. A custom selector owns its
 choice, including any preference for timing or traversal order. The library does no trial runs.
 
 | Selector | Objective | Tie order |
@@ -90,8 +90,7 @@ copy. Whole-window token offsets preserve alignment. A tied mask shares storage.
 workspace, prepared products, FP32 numerator and mass. Count a full forward's logical BF16 vectors once,
 from their allocation through projection. A single block can allocate them after the producer. Multiple
 blocks or head-first ranges share a destination allocated before the first producer. A split token-first
-projection writes BF16 results into the public output slice directly. For another output dtype, it holds
-one BF16 intermediate and converts directly into that slice. The peak includes any live private state.
+projection writes BF16 results into the public output slice directly. The peak includes any live private state.
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
 

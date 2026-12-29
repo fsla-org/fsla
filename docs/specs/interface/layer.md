@@ -12,6 +12,12 @@ state's, the values', the decay's, `route_W`'s and `v_proj`'s). Each head has `G
 the producer supplies G terms of a single read. The op sums their contributions before normalization, so `o_proj`
 takes `num_heads * d_v` logical inputs in write-head order. `d_v` defaults to 64. Construction accepts positive integers.
 The inference kernels take padded widths through 128.
+
+Prefill and decode require `torch.bfloat16` hidden states and return `torch.bfloat16` outputs.
+The layer raises `TypeError` for any other input dtype before selecting a strategy or touching the state.
+This also applies under autocast. A head block reads the same hidden states as every other block,
+so converting inside the producer would repeat that work for each block.
+
 The layer stores the weights of `v_proj` and `o_proj` at `op_d_v` per head, rounded up to 8. Zero rows in the
 value projection and zero columns in the output projection let both use the op's physical width directly
 ([two contracts](two-contracts.md#unaligned-edge)).

@@ -20,8 +20,8 @@ Sequences may have gaps between them. For multiple sequences the batch pitch in 
 cover a sequence, be a multiple of 16 and be below 2^40. Decode also encodes the product of
 batch and pitch as a stride, subject to the same limit. Singleton axes impose no condition on
 the caller's unused strides. The layer passes compatible views directly and otherwise prepares
-aligned contiguous BF16 storage in a single copy, including any dtype conversion. The raw
-entries reject incompatible layouts before writing outputs.
+aligned contiguous BF16 storage in a single copy. The fused producer rejects non-BF16 hidden
+states before allocating outputs. The raw entries reject incompatible layouts before writing outputs.
 
 <a id="aligned"></a>IT WRITES THE ALIGNED TOPOLOGY ([two topologies](../state/format.md#two-topologies)): a level of
 any logical width from 1 to 256 is projected and solved at that width (the solve pads its columns from there to the width

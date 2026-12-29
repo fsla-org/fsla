@@ -55,23 +55,14 @@ class Projection(nn.Linear):
                 state_dict[key] = source.to(self.weight.dtype).contiguous()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
-    def project(self, out: torch.Tensor, dtype: torch.dtype, destination: torch.Tensor | None = None) -> torch.Tensor:
+    def project(self, vectors: torch.Tensor, destination: torch.Tensor | None = None) -> torch.Tensor:
         """Project BF16 attention vectors. A sliced batch keeps its physical row spacing on both sides."""
-        weight = self.weight.bfloat16()
-        with torch.autocast(out.device.type, enabled=False):
-            vectors = out.bfloat16()
-            target = destination if dtype == torch.bfloat16 else None
-            if not vectors.is_contiguous() or (target is not None and not target.is_contiguous()):
+        with torch.autocast(vectors.device.type, enabled=False):
+            if not vectors.is_contiguous() or (destination is not None and not destination.is_contiguous()):
                 # Linear flattens a batch across the gaps left by token slicing, packing the whole range.
-                weights = weight.t().expand(vectors.shape[0], -1, -1)
-                result = torch.bmm(vectors, weights, out=target)
-            elif target is not None:
-                torch.mm(vectors.flatten(0, 1), weight.t(), out=target.flatten(0, 1))
-                return target
-            else:
-                result = nn.functional.linear(vectors, weight)
+                weights = self.weight.t().expand(vectors.shape[0], -1, -1)
+                return torch.bmm(vectors, weights, out=destination)
             if destination is None:
-                return result.to(dtype)
-            if target is None:
-                destination.copy_(result)
+                return nn.functional.linear(vectors, self.weight)
+            torch.mm(vectors.flatten(0, 1), self.weight.t(), out=destination.flatten(0, 1))
             return destination

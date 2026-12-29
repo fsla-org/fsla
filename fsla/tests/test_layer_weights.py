@@ -99,8 +99,8 @@ def test_the_output_projection_keeps_bf16_range_inside_fp16_autocast():
     layer.o_proj.weight.fill_(1)
     x = torch.full((1, 1, 32), 4096.0, dtype=torch.bfloat16)
     with torch.autocast("cpu", dtype=torch.float16):
-        y = layer.o_proj.project(x, torch.float32)
-    assert y.dtype == torch.float32 and torch.equal(y, torch.full_like(y, 131072.0))
+        y = layer.o_proj.project(x)
+    assert y.dtype == torch.bfloat16 and torch.equal(y, torch.full_like(y, 131072.0))
 
 
 @torch.no_grad()
@@ -117,14 +117,13 @@ def test_reset_parameters_draws_only_the_logical_width_and_restores_zero_padding
 
 
 @pytest.mark.parametrize("batch", [1, 3])
-@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32, torch.float16])
 @torch.no_grad()
-def test_projection_writes_only_the_requested_range_and_rounds_through_bf16(batch, dtype):
+def test_projection_writes_only_the_requested_range(batch):
     layer = _layer(35, 2)
     vectors = torch.randn(batch, 64, 80, dtype=torch.bfloat16)[:, :63]
-    result = torch.full((batch, 131, 32), -1, dtype=dtype)
+    result = torch.full((batch, 131, 32), -1, dtype=torch.bfloat16)
     target = result[:, 64:127]
-    expected = nn.functional.linear(vectors.contiguous(), layer.o_proj.weight).to(dtype)
-    assert layer.o_proj.project(vectors, dtype, target) is target
+    expected = nn.functional.linear(vectors.contiguous(), layer.o_proj.weight)
+    assert layer.o_proj.project(vectors, target) is target
     torch.testing.assert_close(target, expected, rtol=0, atol=0)
     assert (result[:, :64] == -1).all() and (result[:, 127:] == -1).all()

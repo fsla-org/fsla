@@ -107,7 +107,7 @@ def test_selector_sees_one_context_and_returns_an_immutable_choice():
     layer = _host_layer()
     assert fsla.ExecutionStrategy == fsla.HeadFirst | fsla.TokenFirst
     assert layer.execution is fsla.default_execution
-    context = context_of(layer, torch.empty(2, 300, 32), stateful=False, output="full")
+    context = context_of(layer, torch.empty(2, 300, 32, dtype=torch.bfloat16), stateful=False, output="full")
     strategy = layer.execution(context)
     assert isinstance(strategy, fsla.ExecutionStrategy)
     assert strategy == fsla.HeadFirst()
@@ -244,7 +244,7 @@ def test_the_layers_loop_runs_each_block_and_step_and_assembles_the_whole_calls_
     calls: list = []
     monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(calls))
     layer = _host_layer(read_terms=read_terms)
-    x = torch.randn(batch, length, 32)
+    x = torch.randn(batch, length, 32, dtype=torch.bfloat16)
     with torch.no_grad():
         whole, _ = layer._prefill(x, None, output="projected")
         (plan,) = _planned([(length, tokens, most, batch, layer.num_heads)], window)
@@ -272,7 +272,7 @@ def test_a_stateful_loop_lands_every_blocks_steps_in_the_callers_plane_in_place(
     calls: list = []
     monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(calls))
     layer = _host_layer()
-    x = torch.randn(batch, length, 32)
+    x = torch.randn(batch, length, 32, dtype=torch.bfloat16)
     state = layer.new_state(batch, x.device)
     if carrying:
         state._plane.fill_(5)
@@ -313,7 +313,7 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
     from fsla.ops.carry import scale_products
 
     layer = fsla.FSLA(_routing(widths=(13, 35), bias=True), hidden_size=32, num_heads=3, d_v=35).eval()
-    x = torch.randn(2, length, 32)
+    x = torch.randn(2, length, 32, dtype=torch.bfloat16)
 
     def check(routes, values, masks, density, *, state, out):
         physical = (length + 63) // 64 * 64
@@ -380,7 +380,7 @@ def test_step_sizing_forwards_all_read_terms(monkeypatch):
             return [111, 222, 1]
 
     layer = _host_layer(heads=3, read_terms=3)
-    context = context_of(layer, torch.empty(2, 777, 32), stateful=False, output="full")
+    context = context_of(layer, torch.empty(2, 777, 32, dtype=torch.bfloat16), stateful=False, output="full")
     monkeypatch.setattr("fsla.ops._ext.extension", Planner)
     monkeypatch.setattr("fsla.ops._ext.device_index", lambda device: device.index)
     assert step_bytes(dataclasses.replace(context, device=torch.device("cuda:1")), 33) == (111, 222)
@@ -397,7 +397,7 @@ def test_the_librarys_plan_on_the_card_is_the_cases_at_the_cards_window_and_its_
 
     def plan_for(length, strategy, batch, heads):
         layer = _host_layer(heads=heads).cuda()
-        x = torch.empty(batch, length, 32, device="cuda")
+        x = torch.empty(batch, length, 32, dtype=torch.bfloat16, device="cuda")
         return _shape(context_of(layer, x, stateful=False, output="full"), strategy)
 
     scale = lambda n: None if n is None else n * window // W  # noqa: E731
@@ -437,7 +437,7 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
 
     _host_planner(monkeypatch)
     layer = _host_layer(heads=2, read_terms=2)
-    x = torch.randn(3, 129, 32)
+    x = torch.randn(3, 129, 32, dtype=torch.bfloat16)
     expected = []
     monkeypatch.setattr("fsla.execution.prefill._prefill_into", _stand_in(expected))
     with torch.no_grad():
@@ -452,10 +452,10 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
         calls.append((part.storage_offset(), weights.route_W.storage_offset()))
         return produce_prefill(part, routing, weights, whole_tiles=whole_tiles)
 
-    def output(part, dtype, destination=None):
+    def output(part, destination=None):
         assert part.is_contiguous()
         projections.append(tuple(part.shape))
-        return project(part, dtype, destination)
+        return project(part, destination)
 
     monkeypatch.setattr("fsla.execution.prefill.produce_prefill", step)
     monkeypatch.setattr(layer.o_proj, "project", output)
@@ -518,7 +518,7 @@ def test_estimating_both_orders_records_only_the_selected_single_range(monkeypat
 
     layer.execution = choose
     with torch.no_grad(), _observe_execution() as records:
-        result, after = layer(torch.randn(1, 17, 32))
+        result, after = layer(torch.randn(1, 17, 32, dtype=torch.bfloat16))
     (_, strategy, shape), = records
     assert strategy == fsla.TokenFirst(17, heads) and shape.steps == 1
     assert calls == ([(1, 2, 64)] if heads is None else [(1, 1, 64)] * 2)
@@ -531,7 +531,7 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     with pytest.raises(TypeError, match="callable"):
         fsla.FSLA(_routing(), hidden_size=32, num_heads=2, execution=fsla.HeadFirst())
     layer = _host_layer()
-    x = torch.randn(1, 65, 32)
+    x = torch.randn(1, 65, 32, dtype=torch.bfloat16)
     state = layer.new_state(1, "cpu")
     state._plane.fill_(7)
     monkeypatch.setattr("fsla.execution.prefill.produce_prefill", lambda *args, **kwargs: pytest.fail("producer ran"))
@@ -551,11 +551,37 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
         context_of(layer, x, stateful=False, output="full").length = 1
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.float64, torch.int32])
+@pytest.mark.parametrize("length,live", [(1, True), (1, False), (65, True)])
+@torch.no_grad()
+def test_hidden_dtype_refused_before_planning_or_production(monkeypatch, dtype, length, live):
+    layer = _host_layer()
+    layer.execution = lambda _: pytest.fail("selector reached")
+    monkeypatch.setattr(layer, "_weights", lambda _: pytest.fail("producer reached"))
+    state = layer.new_state(1, "cpu") if live else None
+    x = torch.empty(1, length, 32, dtype=dtype)
+    with torch.autocast("cpu"), pytest.raises(TypeError, match="torch.bfloat16 hidden states"):
+        layer(x, fsla.LayerContinuation(state))
+    if live:
+        assert not state._plane.any()
+
+
+@pytest.mark.parametrize("decode", [False, True])
+def test_fused_producer_rejects_non_bf16_hidden_states(decode):
+    from fsla.ops import produce
+
+    layer = _host_layer()
+    x = torch.empty(1, 1 if decode else 64, 32, dtype=torch.float32)
+    launch = produce.launch_decode if decode else produce.launch_prefill
+    with pytest.raises(TypeError, match="torch.bfloat16 hidden states"):
+        launch(x, layer.routing, layer._weights(x))
+
+
 def test_live_decode_never_calls_the_execution_selector(monkeypatch):
     layer = _host_layer()
     layer.execution = lambda _: pytest.fail("selected on decode")
     state = layer.new_state(1, "cpu")
-    token = torch.randn(1, 1, 32)
+    token = torch.randn(1, 1, 32, dtype=torch.bfloat16)
 
     def decode(x, carried, *, output):
         assert x is token and carried is state and output == "full"
@@ -614,14 +640,12 @@ def test_budget_maximizes_tokens_then_heads_then_prefers_head_first(monkeypatch)
     assert fsla.maximize_tokens_within_budget(limit, min_heads=2)(full) == token
 
 
-def test_estimates_reject_unrepresentable_lengths_and_reference_arithmetic(monkeypatch):
+def test_estimates_reject_unrepresentable_lengths_and_missing_device_support(monkeypatch):
 
     layer = _host_layer()
-    context = context_of(layer, torch.empty(1, 8, 32), stateful=False, output="projected")
+    context = context_of(layer, torch.empty(1, 8, 32, dtype=torch.bfloat16), stateful=False, output="projected")
     with pytest.raises(fsla.InfeasibleStrategy, match="signed int32"):
         fsla.working_memory_bytes(dataclasses.replace(context, length=2**31 - 1), fsla.HeadFirst())
-    with pytest.raises(fsla.InfeasibleStrategy, match="FP64"):
-        fsla.working_memory_bytes(dataclasses.replace(context, input_dtype=torch.float64), fsla.HeadFirst())
     with pytest.raises(fsla.InfeasibleStrategy, match="prefill window"):
         fsla.minimize_working_memory()(context)
 
@@ -674,21 +698,21 @@ def test_trainable_output_map_refuses_before_the_first_state_update(monkeypatch,
     layer = _host_layer().requires_grad_(False)
     layer.o_proj.weight.requires_grad_(True)
     state = layer.new_state(1, "cpu")
-    x = torch.randn(1, length, 32)
+    x = torch.randn(1, length, 32, dtype=torch.bfloat16)
     monkeypatch.setattr(layer, "_weights", lambda x: pytest.fail("producer reached"))
     with pytest.raises(BackwardNotImplemented, match="reverse pass"):
         layer(x, fsla.LayerContinuation(state))
     assert not state._plane.any()
 
 
-def test_split_projection_budget_excludes_the_public_output_and_prices_the_bf16_intermediate(monkeypatch):
+def test_split_projection_budget_excludes_public_output_and_includes_hidden_packing(monkeypatch):
     _host_planner(monkeypatch)
     term = fsla.RoutingTerm((fsla.softmax(),))
     layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=256, num_heads=1, d_v=8).eval()
-    x = torch.empty(2, 12287, 256)
+    x = torch.empty(2, 12287, 512, dtype=torch.bfloat16)[..., ::2]
     c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=4096)
     choice = fsla.TokenFirst(4096)
-    # Input conversion and all producer operands are live together. The output cast writes the public buffer.
+    # The strided input needs packing. The projection writes the public output directly.
     size = fsla.working_memory_bytes(c, choice)
     assert size == 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 + 24
     assert fsla.maximize_tokens_within_budget(size, min_heads=2, order=fsla.TokenFirst)(c) == choice
@@ -708,7 +732,7 @@ def test_selector_failure_preserves_state(monkeypatch):
     layer.execution = reject
     monkeypatch.setattr("fsla.execution.prefill.produce_prefill", lambda *args, **kwargs: pytest.fail("producer ran"))
     with pytest.raises(ValueError, match="request refused"):
-        layer(torch.randn(1, 5, 32), continuation=fsla.LayerContinuation(state))
+        layer(torch.randn(1, 5, 32, dtype=torch.bfloat16), continuation=fsla.LayerContinuation(state))
     assert (state._plane == 11).all()
 
 
@@ -822,13 +846,12 @@ def test_batched_token_views_reach_the_native_producer_without_packing(monkeypat
     assert sorted(seen) == sorted((v.data_ptr(), v.shape, v.stride()) for v in expected)
 
 
-@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
-def test_hidden_preparation_and_pricing_agree_for_offsets_strides_and_tails(dtype):
+def test_hidden_preparation_and_pricing_agree_for_offsets_strides_and_tails():
     from fsla.execution.memory import _input_bytes
     from fsla.ops.produce import _inputs
 
     layer = _host_layer()
-    backing = torch.randn(4 * 160 * 32, dtype=dtype)
+    backing = torch.randn(4 * 160 * 32, dtype=torch.bfloat16)
     for sb, st, sd, offset in [(129 * 32, 32, 1, 0), (129 * 32 + 1, 32, 1, 0), (129 * 32, 32, 1, 1),
                                (129 * 32, 33, 1, 0), (128 * 32, 32, 1, 0), (129 * 32, 32, 2, 0)]:
         x = backing.as_strided((3, 129, 32), (sb, st, sd), offset)
@@ -841,8 +864,8 @@ def test_hidden_preparation_and_pricing_agree_for_offsets_strides_and_tails(dtyp
                     part = x[b:b + batch, lo:hi]
                     made = _inputs(part, weights)[0]
                     assert made.dtype == torch.bfloat16 and made.data_ptr() % 16 == 0
-                    assert torch.equal(made, part.bfloat16())
-                    direct = (dtype == torch.bfloat16 and part.data_ptr() % 16 == 0 and sd == 1
+                    assert torch.equal(made, part)
+                    direct = (part.data_ptr() % 16 == 0 and sd == 1
                               and (hi == lo + 1 or st == 32)
                               and (len(part) == 1 or (sb >= (hi - lo) * 32 and sb % 8 == 0)))
                     assert (made.data_ptr() == part.data_ptr()) == direct
@@ -872,7 +895,7 @@ def test_hidden_map_stride_limits_and_unused_dimensions():
     from fsla.ops.produce import hidden_copy_bytes
 
     def cost(batch, pitch, *, decode=False):
-        return hidden_copy_bytes(torch.bfloat16, (pitch, 1, 1), 0, batch, 1, 64, decode=decode)
+        return hidden_copy_bytes((pitch, 1, 1), 0, batch, 1, 64, decode=decode)
 
     limit = 2 ** 39  # BF16 elements
     assert cost(1, limit) == 0

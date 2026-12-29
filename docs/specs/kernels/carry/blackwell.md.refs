@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "1b032ea96a45", "reviewed": true, "sha256": "4c4bca83f774419c", "target": "docs/specs/interface/execution.md#plan-once"}
+{"pinned_at": "a22219e7e26c", "reviewed": true, "sha256": "e6d06f8b876c2946", "target": "docs/specs/interface/execution.md#plan-once"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry.md"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_plan/blackwell.md"}
 {"pinned_at": "170a54053135", "reviewed": true, "sha256": "028ef80db250bd4b", "target": "docs/specs/state/format.md#stored-width"}

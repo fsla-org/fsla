@@ -61,6 +61,9 @@ facts and the device's; the descriptor, never a runtime configuration, picks the
 reaches it. The producer implements a set of them and a layer's configuration selects one. Anything outside the built
 envelope is refused by name rather than routed to a slower path: there is no fallback.
 
+The layer takes and returns `torch.bfloat16` hidden states for both prefill and decode.
+Other input dtypes raise `TypeError` before planning or updating the continuation, even under autocast.
+
 The routing is declared once: the topology (the level widths), one flat nonnegative activation a write level, and the
 read side's activations, one tuple per term. A `fsla.tied()` entry uses the write routing on that level.
 Each head has one read. Its G terms contribute their scaled numerators and masses to a single ratio, so the
@@ -97,7 +100,7 @@ from fsla.ops.produce import produce_prefill, produce_decode
 from fsla.routing.projection import ProducerWeights
 
 H, hidden, d_v = 8, 1024, 64
-x = ...                                        # [B, T, hidden], CUDA
+x = ...                                        # [B, T, hidden], CUDA, torch.bfloat16
 weights = ProducerWeights(
     route_W=torch.randn(H, routing.columns(), hidden, device="cuda", dtype=torch.bfloat16) * hidden ** -0.5,
     route_bias=None,                           # Routing(bias=False)

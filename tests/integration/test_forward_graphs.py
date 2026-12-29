@@ -145,27 +145,25 @@ def _check_graph(graph, visits, timed, evidence, *, full=False):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
 @torch.no_grad()
-def test_projection_graph_keeps_strided_batches_and_writes_only_logical_rows(dtype):
+def test_projection_graph_keeps_strided_batches_and_writes_only_logical_rows():
     """A signed permutation makes the BF16 results exact, with gaps on both sides of each output."""
     layer, _ = _fixture(64, False, "cuda")
     vectors = torch.randn(3, 256, 128, dtype=torch.bfloat16, device="cuda")
-    out = torch.full((3, 513, 256), 17, dtype=dtype, device="cuda")
+    out = torch.full((3, 513, 256), 17, dtype=torch.bfloat16, device="cuda")
 
     def project():
-        return layer.o_proj.project(vectors[:, :255], dtype, out[:, 256:511])
+        return layer.o_proj.project(vectors[:, :255], out[:, 256:511])
 
     graph = _capture(project, None, False)
-    if dtype == torch.bfloat16:
-        for node in inspect_graph(graph).nodes:
-            assert node.kind != "MEMCPY" and "direct_copy_kernel_cuda" not in node.kernel
+    for node in inspect_graph(graph).nodes:
+        assert node.kind != "MEMCPY" and "direct_copy_kernel_cuda" not in node.kernel
     vectors.neg_()
     out.fill_(17)
     graph.replay()
     assert (out[:, :256] == 17).all() and (out[:, 511:] == 17).all()
     logical = out[:, 256:511].flip(-1)
-    assert torch.equal(logical[..., :128], -vectors[:, :255].to(dtype))
+    assert torch.equal(logical[..., :128], -vectors[:, :255])
     assert not logical[..., 128:].any()
 
 

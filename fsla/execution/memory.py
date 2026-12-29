@@ -3,8 +3,6 @@
 """Peak live storage at the selected prefill boundary."""
 from __future__ import annotations
 
-import torch
-
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import _blocks, _physical, _shape, _StepShape
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
@@ -47,25 +45,23 @@ def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy)
 def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
     """Largest preparation over the blocks of a range. Whole windows preserve alignment at every token origin."""
     def cost(offset):
-        return hidden_copy_bytes(c.input_dtype, c.input_strides, c.input_base_mod_16 + offset,
+        return hidden_copy_bytes(c.input_strides, c.input_base_mod_16 + offset,
                                  sequences, length, c.hidden_width)
 
     first = cost(0)
     # A direct multi-sequence block already requires aligned pitch, including the start of a short last block.
     # For singleton blocks the pitch is unused. If the first two origins are aligned, every origin is.
     if not first and sequences == 1 and c.batch > 1:
-        return cost(c.input_strides[0] * c.input_dtype.itemsize)
+        return cost(2 * c.input_strides[0])
     return first
 
 
 def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
-    """Peak over producer, op and output map. Each stage releases its temporaries before the next.
+    """Peak over producer and op. Output projection reuses the op vectors and writes the public output.
 
     A shorter tail fits any pitch that holds the regular step. Its token origin is window aligned,
     so the regular step also bounds its input preparation.
     """
-    if c.input_dtype == torch.float64:
-        raise InfeasibleStrategy("the working memory model covers fused inference, not the FP64 reference")
     token_first = isinstance(strategy, TokenFirst)
     writers = p.block_sequences * p.block_heads
     total = c.batch * c.write_heads
@@ -86,27 +82,16 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     inputs -= c.aliased_mask_digits * rows // 8
     factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
     joint = rows * (c.value_width + 1) * 4
-    cast = _input_bytes(c, p.block_sequences, length)
+    copy = _input_bytes(c, p.block_sequences, length)
     span = length if token_first else c.length
     vectors = total * span * c.value_width * 2 if full else 0
     assembly = vectors if assembled else 0
     fixed = state + density + inputs
-    peaks.append((fixed + assembly - factors + counts + cast,
-                  f"producer (state {state}, assembly {assembly}, cast {cast}, counts {counts})"))
+    peaks.append((fixed + assembly - factors + counts + copy,
+                  f"producer (state {state}, assembly {assembly}, copy {copy}, counts {counts})"))
     peaks.append((fixed + vectors + workspace + joint,
                   f"prefill (state {state}, vectors {vectors}, workspace {workspace}, joint {joint}, "
                   f"operands {inputs + density})"))
-    if full:
-        # At the output map the block loop has released its state. Token-first still owns all live heads.
-        projection = vectors
-        if token_first:
-            projection += state
-        tokens = c.batch * span
-        if c.projection_dtype != torch.bfloat16:
-            projection += c.hidden_width * c.write_heads * c.value_width * 2
-        if c.output_dtype != torch.bfloat16:
-            projection += tokens * c.hidden_width * 2
-        peaks.append((projection, "output projection"))
     return max(peaks)
 
 
