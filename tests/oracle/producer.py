@@ -9,9 +9,8 @@ from typing import Any
 import torch
 from fsla_devtools.cells.layer import realize
 
-import fsla
 from fsla.routing.composition import compose
-from measure.cells.layer import routing
+from measure.cells.layer import seeded_layer
 
 #: the std the projection's biases are drawn at after construction
 BIAS_STD = 0.5
@@ -34,9 +33,7 @@ def build(cell, device: str = "cuda") -> Call:
     """The cell's layer on ``device``, seeded and biased, its prefill input, and the composition in fp64 on the launch's own
     bf16 inputs: the weights widened, the bundle, the values and the exact levels ``(read, write)`` with each gain
     folded into its own first level."""
-    torch.manual_seed(cell.seed)
-    layer = fsla.FSLA(routing(cell, bias=True), hidden_size=cell.hidden_size, num_heads=cell.H,
-                      d_v=cell.dv).to(device).eval()
+    layer = seeded_layer(cell, device, bias=True)
     with torch.no_grad():
         layer.route_bias.normal_(std=BIAS_STD)
         layer.gain_bias.normal_(std=BIAS_STD)

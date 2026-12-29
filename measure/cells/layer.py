@@ -45,20 +45,23 @@ class Fixture(dict):
         return value
 
 
-def _layer(fx):
-    """The layer the cell builds, in the cell's dtype, its parameters seeded from the cell's seed immediately before
-    construction and its routing projection scaled by the cell's logit gain."""
+def seeded_layer(cell, device, *, bias=False):  #: reserved: both producer oracles exercise routing biases
+    """Apply the declared logit gain in timings and producer oracles."""
     import torch
 
     from fsla import FSLA
 
-    cell = fx["cell"]
     torch.manual_seed(cell.seed)
-    layer = FSLA(routing(cell), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv,
-                 decay=None, layer_idx=0).to(fx.get("device", "cuda"), cell.torch_dtype).eval()
+    layer = FSLA(routing(cell, bias=bias), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv,
+                 decay=None, layer_idx=0).to(device, cell.torch_dtype).eval()
     if cell.gain != 1.0:
         with torch.no_grad():
             layer.route_W.mul_(cell.gain)
+    return layer
+
+
+def _layer(fx):
+    layer = seeded_layer(fx["cell"], fx.get("device", "cuda"))
     for param in layer.parameters():
         param.requires_grad_(False)
     return layer

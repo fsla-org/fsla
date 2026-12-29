@@ -292,6 +292,18 @@ _FORWARD_INPUTS = [
     "//tests/oracle:forward.py",
 ]
 
+cpu_test(
+    name = "test_forward_inputs",
+    tier = "oracle",
+    data = [
+        "//csrc/fsla/src/decode/tests:oracle_pair",
+        "//hardware/kernels/prefill/tests:oracle_pair",
+        "//measure/cells:layer",
+        "//tests/oracle:chunked.py",
+        "//tests/oracle:forward.py",
+    ],
+)
+
 comparison(
     name = "forward",
     tier = "oracle",

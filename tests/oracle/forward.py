@@ -23,7 +23,7 @@ and B ``mass``, the readout's denominator before the epsilon. B's cells carry th
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
@@ -34,11 +34,12 @@ from fsla.ops.constants import READOUT_EPS
 from fsla.ops.produce import _admitted, produce_prefill
 from fsla.ops.window import window_of
 from fsla.routing.composition import compose
+from fsla.routing.masks import masks_and_density
 from fsla.routing.projection import ProducerWeights
 from measure.cells import by_name, realize
 from measure.cells.decode import seed
 from measure.cells.layer import build as build_layer
-from measure.subjects import bundle_of
+from measure.subjects import bundle_of, dense_levels
 from tests.oracle.cells import ReadoutCell, state_quantum, state_rounded
 from tests.oracle.chunked import recurrence
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_STATE
@@ -66,8 +67,7 @@ def cells():
 class Call:
     """A cell's call, drawn once: the actual bundle B and C share (``routes``, ``values``, ``masks``, ``density``), the state
     the cell binds as the actual state holds it (``entry``, canonical; None where it binds none), A's floating operands where
-    the cell carries them (``floating``: ``(v, read, write, entry)``, else computed by A from the layer), and what the chained
-    path reslices (``slices``: the bundle of a token range)."""
+    the cell carries them (``floating``: ``(v, read, write)``, else computed by A from the layer)."""
 
     cell: Any
     routes: Any
@@ -78,11 +78,12 @@ class Call:
     entry_plane: torch.Tensor | None
     floating: tuple | None
     fixture: Any
-    slices: Any
 
 
 def prepare(cell, params) -> Call:
     """The cell's input and the actual bundle, once. The comparison's arms take no parameters."""
+    if cell.context or cell.decode_steps:
+        raise ValueError("the forward comparison takes prefill cells without a prefix or decode steps")
     if params:
         raise ValueError(f"{cell.name}: the forward arms take no parameters, got {sorted(params)}")
     with torch.no_grad():
@@ -109,12 +110,10 @@ def _carry_call(cell) -> Call:
     write = [x.double() for x in drawn.write]
     write[0] = write[0] * drawn.gain[:, :, :, None].double()
     entry = _bound_state(cell, routes, values, drawn.entry)
-    floating = (drawn.v.double(), tuple(x.double() for x in drawn.read), tuple(write),
-                None if drawn.entry is None else drawn.entry.to(values.device).double().reshape(entry.shape))
+    floating = (values.double(), tuple(x.double() for x in drawn.read), tuple(write))
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
-                entry_plane=None if entry is None else entry._plane.clone(), floating=floating, fixture=None,
-                slices=lambda part: bundle_of(cell, drawn, part))
+                entry_plane=None if entry is None else entry._plane.clone(), floating=floating, fixture=None)
 
 
 def _layer_call(cell) -> Call:
@@ -125,12 +124,11 @@ def _layer_call(cell) -> Call:
     entry = _bound_state(cell, routes, values, None)
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
-                entry_plane=None if entry is None else entry._plane.clone(), floating=None, fixture=fixture,
-                slices=lambda part: produce_prefill(x[:, part], layer.routing, weights))
+                entry_plane=None if entry is None else entry._plane.clone(), floating=None, fixture=fixture)
 
 
 def _floating(call: Call):
-    """A's operands ``(v, read, write, entry)`` in fp64: the carry cell's floating draw, or the layer's fp64 composition on its
+    """A's operands ``(v, read, write)`` in fp64: the carry cell's floating draw, or the layer's fp64 composition on its
     own weights widened (`fsla.routing.composition.compose`, which keeps the levels `produce_prefill` drops)."""
     if call.floating is not None:
         return call.floating
@@ -140,7 +138,7 @@ def _floating(call: Call):
                            gain_bias=w.gain_bias.double(), v_W=w.v_W.double())
     x64 = x.double()
     _routes, v, read, write = compose(x64, layer.routing, _admitted(x64, layer.routing, wide), wide)
-    return v, read, write, None
+    return v, read, write
 
 
 def _layout(*, score: bool = False) -> Layout:
@@ -156,8 +154,8 @@ def _fields(rec, *, mass: bool) -> dict[str, torch.Tensor]:
 def fp64_producer_fp64_recurrence(call: Call):
     """Path A: the floating operands through the fp64 recurrence, its layout cells."""
     with torch.no_grad():
-        v, read, write, entry = _floating(call)
-        rec = recurrence(v, read, write, tuple(x.shape[-1] for x in write), entry=entry)
+        v, read, write = _floating(call)
+        rec = recurrence(v, read, write, tuple(x.shape[-1] for x in write), entry=call.entry)
         return _fields(rec, mass=True), {"y": Cell(layout=_layout()), "mass": Cell(layout=_layout(score=True))}
 
 
@@ -213,12 +211,23 @@ def gpu_op(call: Call):
         return _op_fields(y, state), {"y": Cell(layout=_layout())}
 
 
+def _segment(call: Call, part: slice):
+    """Slice the original whole tiles. Only the per-range masks and density need rebuilding."""
+    def blocks(side):
+        return tuple(replace(b, data=b.data[:, :, part].contiguous(), scale=b.scale[:, :, part].contiguous())
+                     for b in side)
+
+    routes = replace(call.routes, read=blocks(call.routes.read), write=blocks(call.routes.write))
+    dense = dense_levels(call.cell, routes.read_terms) if call.cell.kind == "carry" else None
+    return routes, call.values[:, part].contiguous(), *masks_and_density(routes, dense=dense)
+
+
 def gpu_op_chained(call: Call):
     """Path chained: the op on the actual bundle as chained stateful calls of at most a window each, one state between
     them, its y the calls' joined."""
     with torch.no_grad():
         state, window, ys = _op_state(call), window_of(), []
         for start in range(0, call.cell.tokens, window):
-            routes, values, masks, density = call.slices(slice(start, min(start + window, call.cell.tokens)))
+            routes, values, masks, density = _segment(call, slice(start, min(start + window, call.cell.tokens)))
             ys.append(fsla.prefill(routes, values, masks, density, state=state)[0])
         return _op_fields(torch.cat(ys, dim=1), state), {"y": Cell(layout=_layout())}

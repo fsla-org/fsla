@@ -7,6 +7,8 @@ host composition's on the same bf16 inputs -- against the fp64 composition, so e
 without a card. No CUDA: nothing here launches anything."""
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 import torch
 from fsla_devtools.compare import assert_slots_close
@@ -68,3 +70,13 @@ def test_the_oracle_rejects_one_padded_digit_or_mask_bit_even_on_repeatable_outp
     words[..., -1, 0] |= 1 << 8
     with pytest.raises(AssertionError, match="padded token bit"):
         planes(made, made)
+
+
+def test_declared_logit_gain_scales_only_the_router_weights():
+    cell = by_name(CELLS["grouped"])
+    one, four = (build(dataclasses.replace(cell, gain=g), device="cpu") for g in (1.0, 4.0))
+    assert torch.equal(one.x, four.x)
+    assert torch.equal(one.weights.route_W * 4, four.weights.route_W)
+    assert torch.equal(one.weights.route_bias, four.weights.route_bias)
+    assert torch.equal(one.weights.gain_bias, four.weights.gain_bias)
+    assert torch.equal(one.v_ref, four.v_ref)

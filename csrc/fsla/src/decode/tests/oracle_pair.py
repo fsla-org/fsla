@@ -67,7 +67,7 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
         y, after = naive_fsla(values.double(), tuple(r.double() for r in read), tuple(w.double() for w in write),
                               call.topology, None, initial_state=state, output_final_state=True)
         state, allowance = stored_step(after, state, len(call.topology.widths), allowance)
-        ys.append(y.float())
+        ys.append(y)
     return {"y": torch.cat(ys, dim=1), "state": state}, {"state": Cell(upstream_atol=allowance)}
 
 

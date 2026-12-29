@@ -5,21 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import tempfile
 from pathlib import Path
 
-import pytest
 import torch
-
-
-class Outcomes:
-    def __init__(self):
-        self.tests = {}
-
-    def pytest_runtest_logreport(self, report):
-        if report.when == "call" or report.failed or report.skipped:
-            self.tests[report.nodeid] = "unbuilt" if hasattr(report, "wasxfail") else report.outcome
+from fsla_devtools.compare.evidence import collect
 
 
 def main():
@@ -28,25 +17,18 @@ def main():
     parser.add_argument("suite")
     args = parser.parse_args()
     bundle = json.loads(Path("measure/bundle.bundle.json").read_text())
-    outcomes = Outcomes()
     if args.suite == "stress":
         from tests.oracle.stress import stress
 
-        cases = {"long-controlled": stress(True), "long-seeded": stress(False)}
-        complete = True
+        data = {"cases": {"long-controlled": stress(True), "long-seeded": stress(False)},
+                "tests": {}, "complete": True}
     else:
         plugin = [] if args.suite.startswith("tests/") else ["-p", "tests.conftest"]
-        with tempfile.TemporaryDirectory() as directory:
-            os.environ["TEST_UNDECLARED_OUTPUTS_DIR"] = directory
-            result = pytest.main(["-q", "-m", "cuda", *plugin, args.suite], plugins=[outcomes])
-            if result not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
-                raise SystemExit(result)
-            cases = {p.stem: json.loads(p.read_text()) for p in sorted(Path(directory).glob("*.json"))}
-        complete = result == 0 and bool(outcomes.tests) and "skipped" not in outcomes.tests.values()
+        data = collect(["-m", "cuda", *plugin, args.suite])
     report = {"schema": "forward-numerics/v1", "family": "fsla", "suite": args.suite,
-              "bundle": {k: bundle[k] for k in ("digest", "environment")}, "complete": complete,
+              "bundle": {k: bundle[k] for k in ("digest", "environment")},
               "device": torch.cuda.get_device_name(), "torch": torch.__version__, "cuda": torch.version.cuda,
-              "cases": cases, "tests": outcomes.tests}
+              **data}
     args.json.write_text(json.dumps(report, sort_keys=True, allow_nan=False) + "\n")
 
 

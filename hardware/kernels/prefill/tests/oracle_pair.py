@@ -7,9 +7,10 @@ on the carry and the readout run as one call and the whole answer is compared ag
 window-grid disagreement, a double-counted diagonal, a dropped tile pair or an intra that raced the readout has nowhere to
 hide.
 
-Its slots: ``y`` of a STATELESS call, and ``state``, the state a STATEFUL call from a zeroed state hands back, leaf by
-leaf in canonical order (`FSLAState.materialize`), under the composed prefill's ruled rules (`tests/oracle/tolerances.py`:
-PREFILL_READOUT, PREFILL_STATE), each slot's allowance a share of its operand magnitude
+Fresh calls compare both stateless and retaining readouts against the same reference. The retaining call
+also returns the state leaf by leaf in canonical order (`FSLAState.materialize`). The composed prefill rules
+(`tests/oracle/tolerances.py`:
+PREFILL_READOUT, PREFILL_STATE) give each slot a share of its operand magnitude
 (`tests.oracle.cells.prefill_readout_cell`, `prefill_state_cell`). An arm with ``{"chained": true}`` also makes
 the call as two calls over the cell's halves, one state between them (THE STATE IS THE WHOLE CONTRACT of a chunked
 prefill): ``chained_y`` and ``chained_state`` against the one long oracle run, the second half's readout also carrying
@@ -85,7 +86,7 @@ def prepare(cell, params) -> Call:
 
 
 def subject(call: Call) -> dict[str, torch.Tensor]:
-    """The op's stateless call's ``y`` and its stateful call's handed-back state; chained, the two calls over the halves'
+    """Both fresh readouts and the stateful call's handed-back state; chained, the two calls over the halves'
     ``y`` and the state they leave."""
     cell = call.cell
     routes, values, masks, density = operands(cell)
@@ -97,8 +98,8 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
     if none is not None:
         raise AssertionError(f"{cell.name}: a stateless call handed back a state")
     state = state_of(routes, values)
-    fsla.prefill(routes, values, masks, density, state=state)
-    out = {"y": y, "state": state.materialize()}
+    retained, _ = fsla.prefill(routes, values, masks, density, state=state)
+    out = {"y": y, "stateful_y": retained, "state": state.materialize()}
     if call.chained:
         half = cell.tokens // 2
         chained = state_of(routes, values)
@@ -120,6 +121,8 @@ def reference(call: Call) -> tuple[dict[str, torch.Tensor], dict[str, Cell]]:
     readout_cell = prefill_readout_cell(routes, values, want_y, entry)
     state_cell = prefill_state_cell(routes, values, want_state, entry)
     want, cells = {"y": want_y, "state": want_state}, {"y": readout_cell, "state": state_cell}
+    if entry is None:
+        want["stateful_y"], cells["stateful_y"] = want_y, readout_cell
     if call.chained:
         half = cell.tokens // 2
         first, first_values, _m, _d = operands(cell, slice(0, half))
@@ -148,6 +151,7 @@ prefill = Pair(
     prepare=prepare,
     subject=subject,
     reference=reference,
-    slots={"y": PREFILL_READOUT, "state": PREFILL_STATE, "chained_y": PREFILL_READOUT, "chained_state": PREFILL_STATE},
+    slots={"y": PREFILL_READOUT, "stateful_y": PREFILL_READOUT, "state": PREFILL_STATE,
+           "chained_y": PREFILL_READOUT, "chained_state": PREFILL_STATE},
     serves=serves,
 )

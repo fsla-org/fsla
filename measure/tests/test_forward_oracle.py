@@ -39,6 +39,9 @@ CASES = {
     "empty": ("op_decode_empty", "projected_decode_empty", "layer_decode_empty"),
 }
 
+NUMERICAL_CASES = {f"{name}-{terms}-{dv}" for mode, names in CASES.items() for name in names
+                   for terms, dv in ([(1, 64), (4, 45)] if mode == "empty" else [(4, 64)])}
+
 
 def _fixture(case, *, terms=4, dv=45, device="cpu", batch=1):
     base = by_name("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
@@ -354,6 +357,28 @@ def test_oracle_plan_never_claims_a_pass(monkeypatch):
     assert facts.oracle_requirement(SUBJECTS["layer_decode_empty"], spec)["status"] == "unmapped"
 
 
+def _replay(launch):
+    """Warm up and capture, then replay from the fixture's own reset point."""
+    launch.call()
+    if launch.reset is not None:
+        launch.reset()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph, stream=torch.cuda.current_stream()):
+        result = launch.call()
+    if launch.reset is not None:
+        launch.reset()
+    graph.replay()
+    return result
+
+
+def _validate_on_stream(case, terms, dv):
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        _validate(case, terms, dv)
+    stream.synchronize()
+
+
 @torch.no_grad()
 def _validate(case, terms, dv):
     """Run the timed callable from its own start, separately from the stopwatch, against FP64."""
@@ -374,7 +399,13 @@ def _validate(case, terms, dv):
         entry = states[0].materialize().double() if states else None
         y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes,
                                      tokens=1 if subject.decodes else fx["cell"].tokens)
-        actual = launch.call()
+        prefix = fx["cell"].tokens if case == "populated" else fx["cell"].context
+        if prefix:
+            _, wanted, prefix_cells = _reference(layer, (fx["x"][:, :prefix],), "projected", grade_prefill=True)
+            assert_slots_close(entry, wanted, rule=PREFILL_STATE, what=f"{name} prefix", cell=prefix_cells["state"])
+        elif entry is not None:
+            assert not entry.any()
+        actual = _replay(launch)
         raw = {"output": errors(actual, y)}
         rules = {"output": {"rtol": BF16_RTOL, "atol": 0} if boundary == "layer" else
                  "DECODE_Y" if subject.decodes else "PREFILL_READOUT"}
@@ -389,40 +420,54 @@ def _validate(case, terms, dv):
             raw.update(state=errors(got, state), numerator=errors(got[..., :-1], state[..., :-1]),
                        running_keys=errors(got[..., -1], state[..., -1]))
             rules["state"] = "DECODE_STATE" if subject.decodes else "PREFILL_STATE"
-        passed = False
-        try:
-            if boundary == "layer":
-                torch.testing.assert_close(actual.double(), y, rtol=BF16_RTOL, atol=0)
-            elif subject.decodes:
-                assert_slots_close(actual.double(), y, rule=DECODE_Y, what=name)
+        failures = []
+
+        def check(component, actual, expected, rule, cell):
+            try:
+                if rule is None:
+                    torch.testing.assert_close(actual.double(), expected, rtol=BF16_RTOL, atol=0)
+                else:
+                    assert_slots_close(actual, expected, rule=rule, what=f"{name} {component}", cell=cell)
+            except AssertionError as error:
+                failures.append(str(error))
+                raw[component]["passed"] = False
             else:
-                assert_slots_close(actual.double(), y, rule=PREFILL_READOUT, what=name, cell=cells["y"])
-            if states:
-                for part in (slice(None, -1), slice(-1, None)):
-                    budget = Cell(upstream_atol=allowance[..., part],
-                                  magnitudes=None if magnitudes is None else magnitudes[..., part])
-                    assert_slots_close(got[..., part], state[..., part], rule=rule, what=name, cell=budget)
-            passed = True
-        finally:
-            if folder := os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"):
-                record = {"built": {"scope": boundary, "subject": name, "case": case,
-                                    "cell": dataclasses.asdict(fx["cell"])},
-                          "rule": rules, "status": "passed" if passed else "failed", "exact_checks": passed,
-                          "errors": {k: dict(v, passed=passed) for k, v in raw.items()}}
-                path = Path(folder) / f"{name}-{terms}-{dv}.json"
-                path.write_text(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
+                raw[component]["passed"] = True
+
+        if boundary == "layer":
+            check("output", actual, y, None, None)
+        elif subject.decodes:
+            check("output", actual, y, DECODE_Y, None)
+        else:
+            check("output", actual, y, PREFILL_READOUT, cells["y"])
+        if states:
+            for component, part in (("numerator", slice(None, -1)), ("running_keys", slice(-1, None))):
+                budget = Cell(upstream_atol=allowance[..., part],
+                              magnitudes=None if magnitudes is None else magnitudes[..., part])
+                check(component, got[..., part], state[..., part], rule, budget)
+            raw["state"]["passed"] = raw["numerator"]["passed"] and raw["running_keys"]["passed"]
+        if folder := os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"):
+            key = f"{name}-{terms}-{dv}"
+            assert key in NUMERICAL_CASES
+            record = {"built": {"scope": boundary, "subject": name, "case": case,
+                                "fixture": "controlled", "execution": "graph", "cell": dataclasses.asdict(fx["cell"])},
+                      "rule": rules, "status": "failed" if failures else "passed", "exact_checks": not failures,
+                      "errors": raw}
+            path = Path(folder) / f"{key}.json"
+            path.write_text(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
+        assert not failures, "\n".join(failures)
 
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("terms,dv", [(1, 64), (4, 45)])
 def test_empty_decode_timing_paths(terms, dv):
-    _validate("empty", terms, dv)
+    _validate_on_stream("empty", terms, dv)
 
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("case", ("stateless", "retaining", "continued", "populated"))
 def test_production_prefill_timing_paths(case):
-    _validate(case, 4, 64)
+    _validate_on_stream(case, 4, 64)
 
 
 @pytest.mark.cuda
