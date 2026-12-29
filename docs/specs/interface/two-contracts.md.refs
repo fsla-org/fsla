@@ -1,8 +1,8 @@
 {"python": "3.11"}
 {"pinned_at": "990f991cf744", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/carry/tests/test_carry_contract.py"}
 {"pinned_at": "532297126c1a", "reviewed": true, "sha256": "93200e9d9436b893", "target": "docs/specs/state/format.md#stored-width"}
-{"pinned_at": "532297126c1a", "reviewed": true, "sha256": "a23da6cbcd2d5550", "target": "docs/specs/state/format.md#two-topologies"}
-{"pinned_at": "532297126c1a", "reviewed": true, "sha256": "e4811215b78946e0", "target": "fsla/__init__.py::FSLA"}
+{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "ceb7e7bbb36afa7d", "target": "docs/specs/state/format.md#two-topologies"}
+{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "43722fbb376e6418", "target": "fsla/__init__.py::FSLA"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "53bc7f78923beab6", "target": "fsla/__init__.py::dense_state"}
 {"pinned_at": "36ca19d27580", "reviewed": true, "sha256": "dcf263e71ffde5b9", "target": "fsla/ops/prefill.py::VALUE_PIECE"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "", "target": "tests/integration/test_padding_seam.py"}

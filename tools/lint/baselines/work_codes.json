@@ -8,18 +8,6 @@
    "count": 1
   },
   {
-   "path": "tests/integration/test_state_facade.py",
-   "message": "names the work code 'K31'",
-   "line_sha256": "2e11a99effa8dcbc",
-   "count": 1
-  },
-  {
-   "path": "tests/integration/test_state_facade.py",
-   "message": "names the work code 'K31'",
-   "line_sha256": "4be826723486e8a9",
-   "count": 1
-  },
-  {
    "path": "tests/oracle/reference.py",
    "message": "names the work code 'K31'",
    "line_sha256": "1148f34562a3c15d",

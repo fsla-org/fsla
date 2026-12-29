@@ -23,6 +23,12 @@ Trace each changed operand through a real call, including the next consumer.
   mutation. Raw ops require ready operands. For supported layout preparation, share the decision
   between execution and memory estimation. Justify each cast, pack, fill or copy and its placement
   inside or outside the head and token loops.
+- **Own each constraint once.** The component defining a constraint supplies its validation to
+  callers that need it earlier. Check before dependent allocations and mutation where possible.
+- **Define each allocation's lifetime.** Name its owner and last consumer. Failed preparation
+  must leave no newly published persistent buffers. Protect storage across stream handoffs.
+  Keep cold capture allocations private to the graph. Use the operand device for each call
+  even when a different device is current.
 - **Count peak storage and total traffic separately.** Track the bytes read and written per operation,
   its repetition count and how long its buffers stay live. Measure the complete path before claiming
   an end-to-end speedup from a kernel change.

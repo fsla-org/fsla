@@ -52,8 +52,8 @@ def seeded_layer(cell, device, *, bias=False):  #: reserved: both producer oracl
     from fsla import FSLA
 
     torch.manual_seed(cell.seed)
-    layer = FSLA(routing(cell, bias=bias), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv,
-                 decay=None).to(device, cell.torch_dtype).eval()
+    layer = FSLA(routing(cell, bias=bias), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv)
+    layer.to(device, cell.torch_dtype).eval()
     if cell.gain != 1.0:
         with torch.no_grad():
             layer.route_W.mul_(cell.gain)

@@ -6,8 +6,8 @@ A SCALED BLOCK is unit-max rows in a storage FORM and each row's max as its fp32
 routing level's rows on either side -- one type, :class:`ScaledBlock`. A :class:`Form` states the storage type and
 whether an entry may be negative, and quantizing into it and dequantizing out of it are written once, on it. The form is
 ``ROWS`` (u8, the row max at 255, a zero a zero -- every routing level, dense or sparse); the values are raw bf16 and no
-block (docs/specs/interface/operands.md). A routing form is nonnegative, because the den, the liveness words and the decay's
-shares need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE PLANE-MAJOR
+block (docs/specs/interface/operands.md). A routing form is nonnegative, because the denominator and liveness
+words need it, and :meth:`Form.quantize` refuses an entry its form does not hold. THE ROWS ARE PLANE-MAJOR
 (docs/specs/interface/bundle.md). Each token has a contiguous row. Prefill reserves whole 64-token tiles.
 Decode reserves one token.
 ``straight_through`` hands a consumer the DEQUANTIZED values with an identity gradient, which is how the format trains
@@ -114,7 +114,7 @@ def refuse_unheld(blocks) -> None:
     a factory over many blocks waits on the device once."""
     blocks = list(blocks)
     flags = [form.unheld(x.detach()) for form, x in blocks]
-    if flags and bool(torch.stack([f.to(flags[0].device) for f in flags]).any()):
+    if flags and bool(torch.stack(flags).any()):
         form, _ = next(block for block, flag in zip(blocks, flags) if bool(flag))
         raise ValueError(f"the {form.name} form holds {'finite' if form.signed else 'nonnegative, finite'} entries; "
                          "this block has one it does not")

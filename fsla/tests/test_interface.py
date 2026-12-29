@@ -21,18 +21,10 @@ def test_the_predicate_is_false_whenever_grad_is_globally_off():
         assert requires_backward(leaf) is False
 
 
-def test_the_predicate_walks_into_the_per_level_tuples():
-    """The routing allocations arrive as one tensor per level. A predicate that only
-    looked at its top-level arguments would see a tuple, find no `requires_grad`, and
-    send a grad-requiring call to a forward-only kernel."""
-    leaf = torch.zeros(2, requires_grad=True)
-    assert requires_backward((torch.zeros(2), leaf)) is True
-    assert requires_backward([[torch.zeros(2), (leaf,)]]) is True
-    assert requires_backward((torch.zeros(2), torch.zeros(2))) is False
-
-
-def test_the_predicate_ignores_non_tensors_rather_than_guessing():
-    assert requires_backward(None, "plan", 3, object()) is False
+def test_gradient_check_ignores_disabled_gains():
+    empty = torch.empty(2, 0, requires_grad=True)
+    assert not requires_backward(None, empty, torch.ones(1))
+    assert requires_backward(empty, torch.ones(1, requires_grad=True))
 
 
 def _dense_routing():

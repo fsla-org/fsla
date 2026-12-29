@@ -60,7 +60,7 @@ def _call(widths, dv, tokens, batch_terms, order):
     for i in range(len(widths), 4):
         facts[f"width_bits_{i + 1}"] = facts[f"stored_level_{i + 1}"] = 0
     return descriptor(kernel="prefill", device="cuda", serving="carry_plan", levels=len(widths),
-                      d_v=dv, tokens=tokens, batch_terms=batch_terms, stateful=0, stamp=0, decay=0, **facts)
+                      d_v=dv, tokens=tokens, batch_terms=batch_terms, stateful=0, stamp=0, **facts)
 
 
 def _packed(width, tokens, heads, seed):

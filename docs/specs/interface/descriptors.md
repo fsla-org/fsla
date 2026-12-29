@@ -10,7 +10,7 @@ applies-to:
 ## What
 
 A DESCRIPTOR is the validated run-time context of a call: every device fact (from the card's hardware facts) and every
-call fact (the bundles' extents and declaration, whether a decay and a state are handed, the operands' device), checked
+call fact (the bundles' extents and declaration, whether a state is supplied, the operands' device), checked
 against the contract before any launch, reusable and hashable. It is built by each call from what it is handed, through
 the producer's memoized builders (`fsla.ops.produce`).
 

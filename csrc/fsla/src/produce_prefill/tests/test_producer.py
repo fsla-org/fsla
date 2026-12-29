@@ -10,10 +10,6 @@ guarantees (finite output, differentiability), or (b) checks an algebraic
 identity of the producer's own contract (each level stored as its solve produced
 it, the write gain folded into write level 0: docs/specs/interface/operands.md) that is
 checkable without an independent implementation.
-
-The conditioning surface this file used to also cover
-(a temperature actuator, a budget embedding, a usage-conditioned bias) is
-DESCOPED.
 """
 
 from __future__ import annotations

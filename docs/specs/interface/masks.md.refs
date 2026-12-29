@@ -1,3 +1,3 @@
 {"python": "3.11"}
-{"pinned_at": "532297126c1a", "reviewed": true, "sha256": "a23da6cbcd2d5550", "target": "docs/specs/state/format.md#two-topologies"}
-{"pinned_at": "307d24c4fc21", "reviewed": true, "sha256": "6aa6b3346768252f", "target": "fsla/__init__.py::masks_and_density"}
+{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "ceb7e7bbb36afa7d", "target": "docs/specs/state/format.md#two-topologies"}
+{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "3442a0942ca83ea9", "target": "fsla/__init__.py::masks_and_density"}

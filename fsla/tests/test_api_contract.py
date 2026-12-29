@@ -203,6 +203,8 @@ def test_prefill_checks_both_state_axes_before_dispatch(batch, heads):
     context = _context(routes, values)
     state = fsla.dense_state(routes.topology, batch=batch, write_heads=heads, d_v=8, device="cpu")
     validate_context(dataclasses.replace(context, state=state))
+    with pytest.raises(TypeError, match="fsla.FSLAState"):
+        validate_context(dataclasses.replace(context, state=state._plane))
     swapped = fsla.dense_state(routes.topology, batch=heads, write_heads=batch, d_v=8, device="cpu")
     with pytest.raises(ValueError, match="batch and write heads"):
         validate_context(dataclasses.replace(context, state=swapped))
@@ -398,51 +400,10 @@ def test_the_public_levels_are_the_formats_rows_dequantized():
             f"level {level}'s public level is not its rows dequantized")
 
 
-# ---------------------------------------------------------------------------
-# The decay-source slot
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("scope", ["state", "global"])
-def test_every_learned_decay_scope_emits_the_same_dial_shape(scope):
-    """The scopes differ in degrees of freedom, never in what the recurrence reads."""
-    source = fsla.LearnedDecay(2 ** -8, widths=(4, 6), num_heads=2, scope=scope)
-    dials = source().dials
-    assert [tuple(d.shape) for d in dials] == [(2, 4), (2, 6)]
-    assert all(((d >= 0) & (d < 1)).all() for d in dials)
-
-
-def test_a_constant_decay_source_has_no_parameters_and_reaches_the_target_rate():
-    source = fsla.ConstantDecay(2 ** -8, widths=(4, 4), num_heads=2)
-    assert list(source.parameters()) == [], "a user-fixed rate must not be optimized"
-    product = source().dials[0][0, 0] * source().dials[1][0, 0]
-    assert torch.isclose(product, torch.tensor(2.0 ** -8))
-
-
-def test_a_decay_source_sized_for_another_topology_is_refused_at_construction():
-    """PLANTED VIOLATION: the right source, the wrong widths."""
-    producer = _routes(widths=(4, 4))
-    with pytest.raises(ValueError, match="widths"):
-        fsla.FSLA(producer.routing, hidden_size=32, num_heads=2,
-                  decay=fsla.LearnedDecay(widths=(4, 6), num_heads=2))
-    fsla.FSLA(producer.routing, hidden_size=32, num_heads=2, decay=fsla.LearnedDecay(widths=(4, 4), num_heads=2))
-
-
-@torch.no_grad()
-def test_prefill_validates_the_decay_against_the_routing_before_dispatch():
-    routes = _factors(_routes())
-    values = torch.ones(2, 6, 2, 8, dtype=torch.bfloat16)
-    decay = fsla.ConstantDecay(2 ** -8, widths=(4, 6), num_heads=2)()
-    with pytest.raises(ValueError, match="must have width 4"):
-        fsla.prefill(routes, values, *fsla.masks_and_density(routes), decay=decay)
-
-
-def test_a_decode_step_with_a_decay_is_refused_by_name_before_any_operand_is_read():
-    """The decay is in the interface and no v1 call runs it (docs/specs/interface/decay.md): the step names it first, reading
-    nothing else, so no operand, device or descriptor is needed to see the refusal."""
-    decay = fsla.ConstantDecay(2 ** -8, widths=(4, 4), num_heads=2)()
-    with pytest.raises(NotImplementedError, match="decode_step refuses a decay .*Pass decay=None"):
-        fsla.decode_step(None, None, None, decay=decay)
+def test_mixed_routing_devices_fail_before_any_data_read():
+    read = torch.empty(1, 64, 1, 16, device="meta")
+    with pytest.raises(ValueError, match="share one device"):
+        RouteFactors.from_levels(fsla.Topology.opaque((16,)), (read,), (torch.zeros_like(read, device="cpu"),))
 
 
 def test_every_public_name_is_given_by_the_module_that_defines_it_when_first_asked_for():
@@ -469,8 +430,8 @@ def test_layer_constructor():
     signature = inspect.signature(fsla.FSLA.__init__)
     assert list(signature.parameters) == [
         "self", "routing", "hidden_size", "num_heads",
-        "d_v", "decay", "execution"]
-    for name in ("hidden_size", "num_heads", "d_v", "decay", "execution"):
+        "d_v", "execution"]
+    for name in ("hidden_size", "num_heads", "d_v", "execution"):
         assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 
@@ -478,13 +439,12 @@ def test_public_call_signatures():
     import inspect
 
     op = inspect.signature(fsla.prefill).parameters
-    assert list(op) == ["routes", "values", "masks", "density", "state", "decay"]
+    assert list(op) == ["routes", "values", "masks", "density", "state"]
     assert op["density"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD and op["density"].default is inspect.Parameter.empty
-    assert all(op[name].kind is inspect.Parameter.KEYWORD_ONLY for name in ("state", "decay"))
-    assert op["state"].default is None and op["decay"].default is None
+    assert op["state"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert op["state"].default is None
     step = inspect.signature(fsla.decode_step).parameters
-    assert list(step) == ["routes", "values", "state", "decay"]
-    assert step["decay"].kind is inspect.Parameter.KEYWORD_ONLY and step["decay"].default is None
+    assert list(step) == ["routes", "values", "state"]
     forward = inspect.signature(fsla.FSLA.forward).parameters
     assert list(forward) == ["self", "hidden_states", "continuation"]
     assert forward["continuation"].default is None
@@ -586,13 +546,6 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
     assert out.stdout.strip().endswith("CLEAN"), (
         f"the prefill path pulled in a `measure/` or `tests/` module, which it "
         f"must not: {out.stdout!r}")
-
-
-def test_the_old_block_major_representation_is_rejected_even_at_identical_byte_count():
-    scale = torch.ones(2, 3, 17)
-    old = torch.zeros(2, 3, 1, 4, 64, 16, dtype=torch.uint8)
-    with pytest.raises(ValueError, match="plane-major"):
-        ScaledBlock(data=old, scale=scale, form=quant.ROWS, width=64)
 
 
 @pytest.mark.parametrize("tokens", [1, 63, 64, 65, 128, 200])

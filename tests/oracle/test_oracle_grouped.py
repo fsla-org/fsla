@@ -8,9 +8,10 @@ import torch
 from fsla_devtools.compare import allowances
 
 from fsla.ops.constants import READOUT_EPS
+from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.factors import RouteFactors
-from fsla.routing.types import LeafMassDecay, Topology
+from fsla.routing.types import Topology
 from tests.oracle.cells import prefill_readout_cell, with_gain
 from tests.oracle.draws import _decay_dials, _simplex, _topology
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_READOUT_ROUNDING, readout_share

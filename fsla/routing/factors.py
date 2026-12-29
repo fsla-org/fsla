@@ -110,6 +110,10 @@ class RouteFactors:
         its own row max (`fsla.routing.quant.ROWS`: u8), refusing an entry the form does not hold, with one host read for
         them all. Set ``decode`` to store a single token in one physical row."""
         read, write = tuple(read), tuple(write)
+        # Reject mixed placements before the single validation reduction or any cross-device copy.
+        devices = {level.device for level in read + write if isinstance(level, torch.Tensor)}
+        if len(devices) > 1:
+            raise ValueError(f"routing levels must share one device, got {devices}")
         quant.refuse_unheld((quant.ROWS, level) for level in read + write)
         aligned = topology.padded_widths
 

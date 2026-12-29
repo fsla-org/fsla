@@ -137,7 +137,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
             state._plane.add_(1)
         return v, state
 
-    def prefill(route, v, masks, density, *, state=None, decay=None):
+    def prefill(route, v, masks, density, *, state=None):
         return observe(route, v, state, "prefill")
 
     def into(route, v, masks, density, *, state, out):

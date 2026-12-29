@@ -58,9 +58,7 @@ class _Whitelist:
     # land with the carry's components, and the guards are kept rather than re-derived then.
     assert_fresh_binary = None
 
-    # torch calls `forward` through `Module.__call__`, never by name: every `nn.Module` in the tree defines one and
-    # none of them is called explicitly. 13 sites, measured 2026-09-15 (`fsla/layer.py`, `fsla/routing/`'s decay,
-    # producer, side_gain and entmax bodies, and the module stubs three tests define).
+    # Torch calls forward through Module.__call__.
     forward = None
 
     # pytest FIXTURE FUNCTIONS in the root conftest: an `autouse` fixture is called by the framework for every test

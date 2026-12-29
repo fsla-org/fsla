@@ -30,9 +30,9 @@ from __future__ import annotations
 import pytest
 import torch
 
+from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import naive_fsla
 from fsla.routing.types import (
-    LeafMassDecay,
     Topology,
     softmax,
 )

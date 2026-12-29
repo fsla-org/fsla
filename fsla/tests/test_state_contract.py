@@ -13,7 +13,6 @@ through `format_of` and checks it through `StateFormat.check` (asserted structur
 
 from __future__ import annotations
 
-import inspect
 import types
 
 import pytest
@@ -179,6 +178,11 @@ def test_materialize_drops_the_digits_past_the_logical_width_and_undoes_the_orde
         assert declared[d0, d1].item() == digits[outer] * stored_widths[1] + digits[inner]
 
 
-def test_the_one_seam_builds_the_presented_format_and_checks_it():
-    source = inspect.getsource(DenseState._entry)
-    assert "format_of(" in source and ".check(" in source
+def test_entry_rejects_a_different_logical_width_with_identical_storage():
+    state = fsla.dense_state(ODD, batch=1, write_heads=1, d_v=8, device="cpu")
+    different = Topology(widths=(4, 31), write=ODD.write, read=ODD.read)
+    assert ODD.padded_widths == different.padded_widths
+    routes = types.SimpleNamespace(topology=different, batch=1, write_heads=1, device=state.device)
+    with pytest.raises(ValueError, match="widths="):
+        state._entry(routes, d_v=8)
+    assert not state._plane.any()

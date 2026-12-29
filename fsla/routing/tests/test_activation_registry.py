@@ -28,7 +28,6 @@ from fsla.routing.activations import (
 )
 from fsla.routing.types import (
     EntmaxActivation,
-    LeafMassDecay,
     SoftmaxActivation,
     Topology,
     entmax,
@@ -165,14 +164,6 @@ def test_an_activation_with_a_row_is_configurable_without_widening_an_isinstance
         _topology(_Future(), softmax())
 
 
-def test_mass_decay_accepts_every_ratified_activation():
-    """The decay asks nothing of a level's activation: its clock is the write rows' own shares
-    (docs/specs/interface/operands.md)."""
-    for activation in (softmax(), entmax(1.5), entmax(2.0)):
-        topology = _topology(tied(), activation)
-        LeafMassDecay(dials=(torch.full((1, 4), 0.5),)).validate_against(topology)
-
-
 def test_two_exact_zero_sides_of_a_level_are_two_solves_untied_and_one_solve_tied():
     """Stated against the `exact_zeros` column: an untied read that makes zeros over a write that does is its own solve
     with its own mask storage and projection columns. A tied term shares both."""
@@ -196,8 +187,6 @@ _ALLOWED_TO_NAME_ACTIVATIONS = {
     # a mapping from tag to implementation and cannot be a column.
     "routing/producer.py",
     "routing/composition.py",
-    # The layer names activations where it validates the decay source against them.
-    "layer.py",
 }
 
 

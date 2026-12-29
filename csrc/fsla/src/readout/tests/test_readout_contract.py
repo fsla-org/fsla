@@ -18,7 +18,7 @@ pytestmark = pytest.mark.cuda
 
 def _call(batch, heads, tokens, width):
     levels = (fsla.softmax(),) * 2
-    return prefill_descriptor(Topology((16, 16), levels, (levels,)), d_v=width, decay=False,
+    return prefill_descriptor(Topology((16, 16), levels, (levels,)), d_v=width,
                               tokens=tokens, batch_terms=batch * heads, stateful=False, serving="readout")
 
 

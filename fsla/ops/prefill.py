@@ -18,7 +18,6 @@ from fsla.ops.trace import span
 from fsla.ops.validation import BackwardNotImplemented, operands_of, refuse_backward
 from fsla.routing.factors import RouteFactors
 from fsla.routing.masks import PREFILL, Masks
-from fsla.routing.types import DecayConfig
 
 #: THE OP'S VALUE-WIDTH LAW (docs/specs/interface/two-contracts.md#unaligned-edge): ``d_v`` a whole number of its kernels'
 #: 8-channel pieces (a value line's 16 bytes at stride ``d_v``), up to 128; any other is refused by name
@@ -39,7 +38,6 @@ class PrefillContext:
     values: Any
     masks: Any
     density: Any
-    decay: Any = None
     state: Any = None
     stamp: int = 0
 
@@ -52,14 +50,14 @@ def descriptor_of(ctx: PrefillContext, serving: str = ""):
 
     routes = ctx.routes
     order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
-    return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), ctx.decay is not None,
-                               routes.tokens, routes.batch * routes.term_planes, ctx.state is not None, order,
+    return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), routes.tokens,
+                               routes.batch * routes.term_planes, ctx.state is not None, order,
                                device_index(routes.device), ctx.stamp, serving)
 
 
 def validate_context(ctx: PrefillContext) -> None:
     """Validate the structural contract without reading masks or density back from the GPU."""
-    routes, values, decay = ctx.routes, ctx.values, ctx.decay
+    routes, values = ctx.routes, ctx.values
     if type(routes) is not RouteFactors:
         raise TypeError(
             "prefill's first argument must be a RouteFactors bundle, got "
@@ -81,8 +79,6 @@ def validate_context(ctx: PrefillContext) -> None:
     if values.device != routes.device:
         raise ValueError(f"values are on {values.device} but the routing bundle is on {routes.device}")
     _check_value_width(int(values.shape[-1]))
-    if decay is not None:
-        decay.validate_against(routes.topology)
 
     if ctx.state is not None and not isinstance(ctx.state, FSLAState):
         raise TypeError(
@@ -99,7 +95,7 @@ def validate_context(ctx: PrefillContext) -> None:
         raise ValueError(f"prefill takes the {PREFILL!r}-layout masks, got {ctx.masks.consumer!r}")
     ctx.masks.check(routes)
     _check_density(ctx.density, routes)
-    refuse_backward(routes, values, decay, operation="prefill")
+    refuse_backward(routes, values, operation="prefill")
 
 
 def _check_value_width(d_v: int) -> None:
@@ -152,20 +148,19 @@ def prefill(
     density: torch.Tensor,
     *,
     state: FSLAState | None = None,
-    decay: DecayConfig = None,
 ) -> tuple[torch.Tensor, FSLAState | None]:
     """Run whole 64-token tiles and return the physical output and the caller's state, updated in place."""
-    return _prefill_into(routes, values, masks, density, state=state, decay=decay, out=None), state
+    return _prefill_into(routes, values, masks, density, state=state, out=None), state
 
 
-def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None, decay=None) -> torch.Tensor:
+def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None) -> torch.Tensor:
     """Bind a layer-owned vector view, or allocate a physical result for the standalone op."""
-    ctx = PrefillContext(routes, values, masks, density, decay=decay, state=state)
+    ctx = PrefillContext(routes, values, masks, density, state=state)
     validate_context(ctx)
     if out is not None and out.requires_grad:
         raise BackwardNotImplemented("FSLA prefill requires a destination without gradients")
     descriptor = descriptor_of(ctx)
-    return _PrefillNode.apply(ctx, descriptor, out, *operands_of(routes, values, decay), density)
+    return _PrefillNode.apply(ctx, descriptor, out, *operands_of(routes, values), density)
 
 
 class _PrefillNode(torch.autograd.Function):

@@ -91,7 +91,6 @@ filegroup(
         "prefill.py",
         "//fsla/routing:factors",
         "//fsla/routing:masks",
-        "//fsla/routing:types",
         "//fsla:_state",
         ":_ext",
         ":carry",

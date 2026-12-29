@@ -35,8 +35,8 @@ includes eps once, even when several terms select the same leaf. A zero factor r
 If all factors are zero the result is zero. G = 1 reduces to one product and one ratio.
 
 `d_l(n)` is leaf `n`'s digit at level `l`; `v~` is the value row with a column of ones, so the denominator is the same
-recurrence run on ones -- one state, one readout, `d_v + 1` logical columns. `rate` is the per-leaf decay built from per-level
-dials and `c` the leaf's share of the token's write ([decay](../interface/decay.md)). There is no query, key or feature map
+recurrence run on ones -- one state, one readout, `d_v + 1` logical columns. The production recurrence uses `keep = 1`. Only the FP64 reference can
+use a per-leaf `rate` built from dials and `c` the leaf's share of the token's write ([decay](../interface/decay.md)). There is no query, key or feature map
 apart from the routing: the routing is the addressing.
 
 A call's tokens are cut into fixed windows of `W`, global to every unit of work. The carry computes each window's readout

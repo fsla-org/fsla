@@ -34,8 +34,8 @@ from __future__ import annotations
 import torch
 
 from fsla.ops.constants import READOUT_EPS
-from fsla.oracle.contract import initial_cache, validate_inputs, validate_levels
-from fsla.routing.types import DecayConfig, Topology
+from fsla.oracle.contract import LeafMassDecay, initial_cache, validate_inputs, validate_levels
+from fsla.routing.types import Topology
 
 
 def _leaf_capacity(widths: tuple[int, ...]) -> int:
@@ -108,7 +108,7 @@ def naive_fsla(
     read_levels: tuple[torch.Tensor, ...],
     write_levels: tuple[torch.Tensor, ...],
     topology: Topology,
-    decay: DecayConfig,
+    decay: LeafMassDecay | None,
     *,
     eps: float = READOUT_EPS,
     initial_state: torch.Tensor | None = None,
@@ -122,7 +122,7 @@ def naive_fsla(
     defined on their products alone (docs/specs/interface/operands.md): a leaf's read is
     ``R = sum_g prod_l q_{g,l}``, its deposit ``W = prod_l k_l``, and no level need sum to 1 --
     a producer's own gain or simplex is folded into the levels it hands over. Then a
-    ``Topology`` and a ``DecayConfig`` (``None`` or ``LeafMassDecay``).
+    ``Topology`` and optional oracle-only ``LeafMassDecay``.
 
     Each read has G terms, flattened in the levels as w * G + g. Sum the
     fully scaled products before contracting with the state. The values,

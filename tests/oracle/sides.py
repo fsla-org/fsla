@@ -79,8 +79,9 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
     The cell's own draw is the input -- the same record the kernel's own oracle gate runs on -- upcast to fp64,
     because what is being compared here is the REFERENCE's arithmetic and not a kernel's rounding.
     """
+    from fsla.oracle.contract import LeafMassDecay
     from fsla.oracle.naive import naive_fsla
-    from fsla.routing.types import LeafMassDecay, Topology
+    from fsla.routing.types import Topology
 
     cell = build_cell(record)
     drawn = carry_cells.realize(cell, B=batch, H=heads, device="cpu")

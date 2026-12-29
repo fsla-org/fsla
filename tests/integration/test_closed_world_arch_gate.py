@@ -184,6 +184,7 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
         f"a named function in a device translation unit or in {REGISTRATION_TU.name}")
     first, guard = [line.strip() for line in match.group(1).splitlines() if line.strip()][:2]
     assert guard == "const DeviceGuard guard(device);", f"{name} must select the admitted device"
+    assert "current_stream(device)" in match.group(1), f"{name} must use the admitted device stream"
     assert first.startswith("const auto device = check_arch_table("), (
         f"{name} launches, so the closed-world arch refusal must be its "
         f"FIRST statement; found {first!r}")

@@ -68,7 +68,7 @@ def test_decode_stamp_levels(depth):
 @pytest.mark.parametrize("levels", range(1, 5))
 @pytest.mark.parametrize("dv", range(8, 129, 8))
 def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
-    call = f"levels={levels},d_v={dv},decay=0,tokens=1024"
+    call = f"levels={levels},d_v={dv},tokens=1024"
     runs = [_plan("prefill", call, name) for name in ("carry", "carry_plan")]
     for run in runs:
         assert run.returncode == 0, run.stderr
@@ -82,7 +82,7 @@ def test_carry_and_its_planner_choose_the_same_envelope(levels, dv):
 
 @pytest.mark.parametrize("dv", [0, 7, 12, 36, 136])
 def test_channel_groups_do_not_broaden_the_value_width_contract(dv):
-    run = _plan("prefill", f"levels=2,d_v={dv},decay=0", "carry")
+    run = _plan("prefill", f"levels=2,d_v={dv}", "carry")
     assert run.returncode == 1 and "d_v" in run.stderr, run.stderr
 
 
@@ -90,12 +90,12 @@ def test_channel_groups_do_not_broaden_the_value_width_contract(dv):
 @pytest.mark.parametrize("dv", range(8, 129, 8))
 @pytest.mark.parametrize("serving", ["", "intra", "readout"])
 def test_prefill_intra_and_readout_serve_every_depth_and_value_width(levels, dv, serving):
-    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,tokens=1024", serving)
+    run = _plan("prefill", f"levels={levels},d_v={dv},tokens=1024", serving)
     assert run.returncode == 0 and "descriptor:" in run.stdout, run.stderr
 
 
 def test_wrong_device_is_refused_even_for_an_individual_carry_call():
-    run = _plan("prefill", "levels=2,d_v=64,decay=0", "carry", {**DEVICE, "cc": 900})
+    run = _plan("prefill", "levels=2,d_v=64", "carry", {**DEVICE, "cc": 900})
     assert run.returncode == 1 and "cc" in run.stderr, run.stderr
 
 
@@ -121,7 +121,7 @@ def test_carry_shares_planner_geometry_and_only_the_planner_stamps():
 def test_box_volume_and_channel_slices_follow_true_width_and_topology(dv, bits):
     levels = len(bits)
     widths = ",".join(f"width_bits_{i + 1}={b}" for i, b in enumerate(bits))
-    run = _plan("prefill", f"levels={levels},d_v={dv},decay=0,{widths}", "carry_plan")
+    run = _plan("prefill", f"levels={levels},d_v={dv},{widths}", "carry_plan")
     assert run.returncode == 0, run.stderr
     leaves = 1 << sum(bits)
     share = 64 if dv >= 64 else 32
@@ -132,7 +132,7 @@ def test_box_volume_and_channel_slices_follow_true_width_and_topology(dv, bits):
 
 
 def test_storage_order_must_be_a_permutation_and_ties_start_on_the_innermost_axis():
-    call = "levels=2,d_v=64,decay=0,stored_level_1=2"
+    call = "levels=2,d_v=64,stored_level_1=2"
     invalid = _plan("prefill", call, "carry_plan")
     assert invalid.returncode == 1 and "stored_level" in invalid.stderr
     valid = _plan("prefill", f"{call},stored_level_2=1", "carry_plan")

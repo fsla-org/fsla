@@ -93,7 +93,7 @@ def test_only_layer_decode_requests_dependent_launch(monkeypatch):
     state = layer.new_state(x.shape[0], x.device)
     requested = []
 
-    def record(routes, values, target, *, decay, dependent):
+    def record(routes, values, target, *, dependent):
         assert target is state
         requested.append(dependent)
         return values, target

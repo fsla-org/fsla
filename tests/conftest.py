@@ -263,18 +263,6 @@ def poison_torch_memory(request):
 # have something to run.
 
 
-def alternating_routing(depth):
-    """THE ALTERNATING SPLIT, one ``(write, read)`` pair a level for ``build_routing``/``build_layer``: entmax on the
-    write side at the even levels (read-dense) and on the read side at the odd (write-dense), so every side has a dense
-    level and, from depth two, a sparse one (docs/specs/interface/bundle.md). At depth one the one level is softmax on both
-    sides."""
-    from fsla import entmax, softmax
-
-    if depth == 1:
-        return [(softmax(), softmax())]
-    return [(entmax(1.5), softmax()) if level % 2 == 0 else (softmax(), entmax(1.5)) for level in range(depth)]
-
-
 def build_routing(*, widths=(16,), routing=None, bias=False, gain_bias_init=None):
     """One declared :class:`fsla.Routing` over ``widths``, one read term's tuple for every head; ``routing`` is one
     ``(write, read)`` pair for every level (``None``: softmax on both), or a list with one a level
@@ -288,22 +276,12 @@ def build_routing(*, widths=(16,), routing=None, bias=False, gain_bias_init=None
 
 
 def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=None,
-                decay=None, decay_rate=2.0 ** -8,
                 bias=False, **kwargs):
-    """A :class:`fsla.FSLA` over :func:`build_routing`.
-
-    ``decay`` takes ``None`` (no decay), ``'learned'`` or ``'constant'`` -- the two
-    shipped decay SOURCES -- rather than a rate, because which source a model uses is
-    the choice the slot exists to express. A test that needs a bundle takes it from
-    the prefill producer via ``produce_prefill(x, layer.routing, layer._weights(x))``.
-    """
-    from fsla import FSLA, ConstantDecay, LearnedDecay
+    """Build the layer over the fixture's declared routing."""
+    from fsla import FSLA
 
     declared = build_routing(widths=widths, routing=routing, bias=bias, **kwargs)
-    sources = {"learned": LearnedDecay, "constant": ConstantDecay}
-    source = None if decay is None else sources[decay](
-        decay_rate, widths=declared.widths, num_heads=num_heads)
-    return FSLA(declared, hidden_size=hidden_size, num_heads=num_heads, d_v=d_v, decay=source)
+    return FSLA(declared, hidden_size=hidden_size, num_heads=num_heads, d_v=d_v)
 
 
 # -----------------------------------------------------------------------------

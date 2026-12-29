@@ -38,7 +38,6 @@ DECODE_CALL = (
 PREFILL_CALL = (
     "d_v",
     "levels",
-    "decay",
     "tokens",
     "batch_terms",
     "stateful",
@@ -464,7 +463,6 @@ def test_narrowing_a_built_call_does_not_keep_unrelated_owed_calls(tree):
 #: AN OWED PREFILL DESCRIPTOR planted in a copy of the registry: a value width past the contract's, waiting on the carry
 OWED_PART = {"name": "call_past", "doc": "a test's owed value widths", "facts": {
     "d_v": {"value": {"lo": 129, "hi": 256}, "declared_by": "a test"},
-    "decay": {"value": 0, "declared_by": "a test"},
     "tokens": {"value": {"lo": 1, "hi": 2147483647}, "declared_by": "a test"},
     "batch_terms": {"value": {"lo": 1, "hi": 536870911}, "declared_by": "a test"},
     "stateful": {"value": {"lo": 0, "hi": 1}, "declared_by": "a test"},

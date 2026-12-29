@@ -8,7 +8,7 @@ applies-to:
 ## What
 
 `fsla.Masks(consumer, read, write)`: `write` one int32 tensor a level, `read` one such tuple per term of the read (an entry may be
-`None`, dense; a tied term's is the write side's own tensor); `consumer = "prefill"`. A level's mask is int32 `[B, H_w,
+`None`, dense; a producer may reuse a tensor when it guarantees shared support); `consumer = "prefill"`. A level's mask is int32 `[B, H_w,
 ceil(T / 32), width_l]` per write or read term, `width_l` the level's ALIGNED width
 ([two topologies](../state/format.md#two-topologies)), token-packed: bit `t % 32` of word `t // 32` is token `t` live at
 that digit; bits past `T` are zero, and so are the bits of the digits past the level's logical width. The masks are validated for shape, dtype and device, never for their values.
@@ -21,7 +21,8 @@ exposed: <a id="suggestion"></a>the masks are a suggestion the kernels may take.
 writes it). <a id="no-mask-dense"></a>A write level or read term's level whose declared activation cannot make exact zeros has no mask (absent, dense) and the density
 byte of its logical over its aligned width (255 where they are one), from the declaration and never from the data; one that can make zeros always gets its mask from the producer. The helpers
 `fsla.masks_and_density(routes)` and `fsla.density_of_masks(routes, masks)` build them on the operands' device with no
-host read. <a id="known-dense"></a>A caller of `fsla.masks_and_density` can name the levels it knows are dense, its optional argument
+host read. For custom inputs the helper computes each mask from its own stored digits, even when the
+topology describes a shared solve. <a id="known-dense"></a>A caller of `fsla.masks_and_density` can name the levels it knows are dense, its optional argument
 `dense`: they get no mask. Nothing is skipped where there is no mask, so naming a level that has zeros costs time and
 changes no result.
 

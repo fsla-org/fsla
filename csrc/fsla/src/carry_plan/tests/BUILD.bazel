@@ -15,7 +15,6 @@ _DATA = [
     "//fsla/ops:descriptor",
     "//fsla/ops:produce",
     "//fsla/routing:types",
-    "//fsla/routing:decay",
     "//fsla/routing:masks",
     "//fsla/routing:producer",
     "//fsla/routing:projection",

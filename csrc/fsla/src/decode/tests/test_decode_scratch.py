@@ -91,3 +91,33 @@ def test_a_cold_capture_never_registers_scratch_and_a_warm_capture_reuses_it(mon
     decode_ops.scratch(state, "another", 2, 32, "cuda")
     assert decode_ops._SCRATCH[state] == {"descriptor": eager}
     assert len(builds) == 3
+
+
+def test_scratch_is_published_only_after_acceptance(monkeypatch, builds):
+    from types import SimpleNamespace
+
+    state = _Sequence()
+    routes = SimpleNamespace(batch=1, write_heads=4, device="cpu")
+    values = torch.empty(1, 1, 4, 32)
+    monkeypatch.setattr(decode_ops, "validate_context", lambda *args: None)
+    monkeypatch.setattr(decode_ops, "descriptor_of", lambda *args: "descriptor")
+
+    def reject(*args, **kwargs):
+        raise ValueError("refused")
+
+    monkeypatch.setattr(decode_ops, "backing", reject)
+    with pytest.raises(ValueError, match="refused"):
+        decode_ops.decode_step(routes, values, state)
+    assert not builds and state not in decode_ops._SCRATCH
+
+    monkeypatch.setattr(decode_ops, "backing", lambda *args: object())
+    monkeypatch.setattr(decode_ops, "build_launch", lambda *args: args[-1])
+    monkeypatch.setattr(decode_ops, "step", reject)
+    with pytest.raises(ValueError, match="refused"):
+        decode_ops.decode_step(routes, values, state)
+    assert len(builds) == 1 and state not in decode_ops._SCRATCH
+
+    monkeypatch.setattr(decode_ops, "step", lambda held, **kwargs: held)
+    first, _ = decode_ops.decode_step(routes, values, state)
+    again, _ = decode_ops.decode_step(routes, values, state)
+    assert first is again and len(builds) == 2

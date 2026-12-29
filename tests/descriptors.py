@@ -14,13 +14,13 @@ from fsla.ops._ext import device_index
 from fsla.ops.descriptor import Descriptor, _prefill_descriptor
 
 
-def prefill_descriptor(topology, *, d_v: int, decay: bool, tokens: int, batch_terms: int, stateful: bool,
+def prefill_descriptor(topology, *, d_v: int, tokens: int, batch_terms: int, stateful: bool,
                        device=None, serving: str = "") -> Descriptor:
     """The prefill's validated descriptor on ``device`` (the current device for ``None``): the padded widths are the
     declaration's and the state's level order the one a state over the topology is constructed with
     (`fsla._state.level_order`); ``tokens`` is the call's length, ``batch_terms`` B times H, ``stateful`` whether a state is
     handed in or out; ``serving`` the kernel the descriptor is for (empty: the op's own call)."""
-    return _prefill_descriptor(topology, int(d_v), bool(decay), int(tokens), int(batch_terms), bool(stateful),
+    return _prefill_descriptor(topology, int(d_v), int(tokens), int(batch_terms), bool(stateful),
                                level_order(topology), device_index(device), 0, serving)
 
 

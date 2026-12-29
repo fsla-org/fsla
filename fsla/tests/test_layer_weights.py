@@ -127,3 +127,32 @@ def test_projection_writes_only_the_requested_range(batch):
     assert layer.o_proj.project(vectors, target) is target
     torch.testing.assert_close(target, expected, rtol=0, atol=0)
     assert (result[:, :64] == -1).all() and (result[:, 127:] == -1).all()
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_assigned_producer_weights_have_a_native_base(offset):
+    layer = _layer(32, 1)
+    original = layer.state_dict()
+    for name in ("route_W", "v_proj.weight"):
+        weight = original[name]
+        backing = torch.empty(weight.numel() + offset, dtype=weight.dtype)
+        original[name] = backing[offset:].view_as(weight).copy_(weight)
+    layer.load_state_dict(original, assign=True)
+    for name in ("route_W", "v_proj.weight"):
+        assigned = layer.get_parameter(name)
+        assert torch.equal(assigned, original[name])
+        assert assigned.data_ptr() % 16 == 0
+        assert (assigned.data_ptr() == original[name].data_ptr()) == (offset == 0)
+
+
+@torch.no_grad()
+def test_misplaced_output_projection_fails_before_prefill_or_decode():
+    from fsla.layer import LayerContinuation
+
+    layer = _layer()
+    layer.o_proj.to("meta")
+    state = layer.new_state(1, "cpu")
+    for tokens in (1, 65):
+        with pytest.raises(ValueError, match="output projection is on"):
+            layer(torch.zeros(1, tokens, 32, dtype=torch.bfloat16), LayerContinuation(state))
+        assert not state._plane.any()

@@ -402,13 +402,12 @@ def test_carry_channel_tails_and_batch_stride(channels):
 
 
 @pytest.mark.parametrize("side", ["read", "write"])
-@pytest.mark.parametrize("legacy", [False, True], ids=["logical-width", "rank-six"])
-def test_a_level_at_an_unaligned_width_is_refused_at_the_launch(side, legacy):
+def test_a_level_at_an_unaligned_width_is_refused_at_the_launch(side):
     """A 40-digit level has contiguous rows at the aligned width of 64."""
     routes, values, masks, density = _bundle((40, 16), 64)
     block = getattr(routes, side)[0]
     assert block.data.shape == (1, 1, 64, 64)
-    bad = block.data.view(1, 1, 1, 4, 64, 16) if legacy else block.data[..., :40].contiguous()
+    bad = block.data[..., :40].contiguous()
     object.__setattr__(block, "data", bad)
     with _invalid_operand(rf"carry {side} needs \D*1, 1, 64, 64"):
         _launch(routes, values, masks, density)

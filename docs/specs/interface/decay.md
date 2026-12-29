@@ -1,22 +1,18 @@
 ---
 id: interface/decay
-spec: The decay-source slot is in the interface and every call refuses a decay at run time.
+spec: Only the FP64 oracle models write-conditioned decay. Production uses unit retention.
 applies-to:
-  - "fsla/routing/decay.py"
-  - "fsla/ops/decode.py"
-  - "fsla/ops/prefill.py"
+  - "fsla/oracle/contract.py"
+  - "fsla/oracle/naive.py"
 ---
 ## What
 
-`fsla.ConstantDecay(rate, widths=..., num_heads=...)` and `fsla.LearnedDecay(rate, widths=..., num_heads=...,
-scope='state'|'global')` emit a `LeafMassDecay` whose `dials[l]` is `[H_w, width_l]` in `[0, 1)`; a source is validated
-against the topology at layer construction. The decay is write-conditioned (mass decay), never time decay: `keep = (1 -
-prod_l delta_l) ^ c`, `c` the leaf's share of the token's write (scale-free, a row sum a level), so a leaf whose write is
-exactly zero keeps its state bit-unchanged. `state` and `global` are the two resolutions the product structure can
-distinguish. The oracle holds the recurrence; the decode step refuses a decay by name before it reads any other operand,
-and the prefill refuses it as a call outside its contract.
+The optional `LeafMassDecay` in `fsla/oracle/contract.py` holds one floating dial matrix per
+level, each shaped [write heads, logical width] with finite entries in [0, 1). The FP64
+reference multiplies the dials selected by each leaf and raises one minus this product to
+the leaf's share of the token's write. A leaf with zero write share keeps its state unchanged.
 
 ## Why
 
-Blake (2026-11-29): "im fine with whatever is easiest to maintain, since v1 isnt going to advertise decay even if its in
-the interface (refused at runtime".
+The reference supports research on write-conditioned retention. Inference always keeps the
+entire previous state and adds the current write.

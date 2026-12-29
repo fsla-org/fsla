@@ -15,7 +15,7 @@ from fsla.ops.validation import BackwardNotImplemented, requires_backward
 from fsla.routing import quant
 from fsla.routing.composition import compose
 from fsla.routing.factors import RouteFactors
-from fsla.routing.masks import PREFILL, Masks, masks_and_density
+from fsla.routing.masks import PREFILL, Masks, density_of_masks, stored_mask
 from fsla.routing.producer import Routing
 from fsla.routing.projection import ProducerWeights, RouterLayout, geometry
 from fsla.routing.types import Tied, mask_rows
@@ -56,8 +56,14 @@ def produce_prefill(
 
             routes = replace(routes, read=tuple(map(extend, routes.read)), write=tuple(map(extend, routes.write)))
             v = F.pad(v, (0, 0, 0, 0, 0, rest))
-    masks, density = masks_and_density(routes)
-    return routes, v, masks, density
+    # Composition shares tied digits before gains, exactly as the native producer does.
+    topology = routes.topology
+    present = mask_rows(topology)
+    write = tuple(stored_mask(routes, routes.read_terms, i) if live else None for i, live in enumerate(present[-1]))
+    read = tuple(tuple(write[i] if type(entry) is Tied else stored_mask(routes, g, i) if present[g][i] else None
+                       for i, entry in enumerate(term)) for g, term in enumerate(topology.read))
+    masks = Masks(PREFILL, read, write)
+    return routes, v, masks, density_of_masks(routes, masks)
 
 
 def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> tuple[RouteFactors, torch.Tensor]:

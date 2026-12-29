@@ -51,7 +51,7 @@ def test_decode_accepts_the_layer_producers_padded_values_and_state(logical, wid
     state = layer.new_state(1, values.device)
     assert values.shape == (1, 1, 2, width) and state.shape[-1] == width + 1
     assert not values[..., logical:].count_nonzero()
-    decode_ops.validate_context(routes, values, state, None)
+    decode_ops.validate_context(routes, values, state)
     decode_ops.backing(state, routes, values)
 
 

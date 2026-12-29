@@ -234,8 +234,8 @@ a build against the minimum torch and the battery on the minimum and on the newe
 pip install "fsla[cu13]"
 ```
 
-installs two distributions at one version. **`fsla`** is pure Python (`py3-none-any`): the layer, the routing, the
-decay, the refusals. **`fsla-cu13`** (`cp310-abi3-linux_x86_64`) is the binary plugin of the cu13 toolchain: the package
+installs two distributions at one version. **`fsla`** is pure Python (`py3-none-any`): the layer, routing and
+FP64 reference. **`fsla-cu13`** (`cp310-abi3-linux_x86_64`) is the binary plugin of the cu13 toolchain: the package
 `fsla_cu13` holding the fatbin `_C.abi3.so` for every built architecture and the build record `_build_config.py`. A future toolchain is a second plugin
 beside it, never a rebuild of `fsla`.
 

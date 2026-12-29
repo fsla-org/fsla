@@ -403,7 +403,7 @@ def kernel_decode(fx) -> Launch:
     from measure.cells.decode import step
 
     routes, values, state = step(fx["cell"], device=fx.get("device", "cuda"))
-    decode_ops.validate_context(routes, values, state, None)
+    decode_ops.validate_context(routes, values, state)
     descriptor, held, plane = decode_ops.prepare(routes, values, state, stamp=stamp_level(fx))
     launch = decode_ops.build_launch(descriptor, routes, values, plane, held)
 

@@ -7,6 +7,14 @@ import torch
 import torch.nn as nn
 
 
+def assigned_weight(tensor: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Use suitable checkpoint storage directly. BF16 producer loads require 16-byte alignment."""
+    weight = tensor.to(dtype)
+    if not weight.is_contiguous() or (dtype == torch.bfloat16 and not weight.is_meta and weight.data_ptr() % 16):
+        return weight.clone(memory_format=torch.contiguous_format)
+    return weight
+
+
 class Projection(nn.Linear):
     """A linear with one padded axis in storage and logical per-head widths in checkpoints."""
 
@@ -52,7 +60,8 @@ class Projection(nn.Linear):
                 self._store(source, packed)
                 state_dict[key] = packed
             elif local_metadata.get("assign_to_params_buffers"):
-                state_dict[key] = source.to(self.weight.dtype).contiguous()
+                state_dict[key] = (assigned_weight(source, self.weight.dtype) if self.axis == 0
+                                   else source.to(self.weight.dtype).contiguous())
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
     def project(self, vectors: torch.Tensor, destination: torch.Tensor | None = None) -> torch.Tensor:

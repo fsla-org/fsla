@@ -1,4 +1,4 @@
-"""The routing's contract types: the activations, the tied marker, the topology and the decay dials.
+"""The routing's contract types: the activations, the tied marker and the topology.
 
 A routing is declared ONCE as a :class:`Topology`: the level widths, one flat activation a write level, and the read
 terms' activations -- one tuple per term -- each entry an activation or the
@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from functools import cache
 from math import prod
 from typing import Any, TypeAlias
-
-import torch
 
 from fsla.routing.activations import (
     ActivationProperties,
@@ -273,74 +271,13 @@ class Topology:
         raise ValueError(f"side must be 'read' or 'write', got {side!r}")
 
 
-@dataclass(frozen=True, slots=True)
-class LeafMassDecay:
-    """Complete-leaf write-conditioned decay dials.
-
-    ``dials[l]`` has shape ``[H, width_l]`` with entries ``delta_l[d] in [0, 1)``.
-    The upper bound is strict and load-bearing: it keeps
-    ``rate_leaf[s] = prod_l delta_l[d_l(s)] < 1`` for every leaf ``s``, so
-    ``keep = (1 - rate_leaf) ** c = 0`` is unreachable by construction.
-
-    The check runs in ``dial``'s own dtype. No kernel reads the dials: every v1
-    call refuses a decay (docs/specs/interface/decay.md), and the oracle reads them in
-    fp64.
-    """
-
-    dials: tuple[torch.Tensor, ...]
-
-    def __post_init__(self) -> None:
-        dials = tuple(self.dials)
-        if not dials:
-            raise ValueError("LeafMassDecay.dials must be nonempty")
-        heads = None
-        for level, dial in enumerate(dials):
-            if not isinstance(dial, torch.Tensor):
-                raise TypeError(
-                    f"LeafMassDecay.dials[{level}] must be a torch.Tensor, got {type(dial).__name__}")
-            if dial.ndim != 2:
-                raise ValueError(
-                    f"LeafMassDecay.dials[{level}] must have shape [H, width_l], "
-                    f"got {tuple(dial.shape)}")
-            if heads is None:
-                heads = dial.shape[0]
-            elif dial.shape[0] != heads:
-                raise ValueError("LeafMassDecay.dials must share one head count H across levels")
-            if torch.any(dial < 0) or torch.any(dial >= 1):
-                raise ValueError(
-                    f"LeafMassDecay.dials[{level}] entries must satisfy the strict invariant "
-                    "0 <= delta < 1 (upper bound strict; keeps rate_leaf < 1 so keep=0 is "
-                    "unreachable by construction)")
-        object.__setattr__(self, "dials", dials)
-
-    def validate_against(self, topology: Topology) -> None:
-        """Check level count and per-level width. The clock needs no property of the write side: it is each leaf's
-        SHARE of the token's write, computed from the write rows themselves (docs/specs/interface/operands.md), so it prices
-        survival per unit of deposited mass whatever magnitude a level carries."""
-        widths = topology.widths
-        if len(self.dials) != len(widths):
-            raise ValueError(
-                f"LeafMassDecay.dials must contain one tensor per level (D={len(widths)}), "
-                f"got {len(self.dials)}")
-        for level, (dial, width) in enumerate(zip(self.dials, widths)):
-            if dial.shape[-1] != width:
-                raise ValueError(
-                    f"LeafMassDecay.dials[{level}] must have width {width} matching "
-                    f"Topology.widths[{level}], got {dial.shape[-1]}")
-
-
-# ``kind: None | LeafMassDecay``. ``FactorizedMassDecay`` was removed and must not be
-# reintroduced here.
-DecayConfig: TypeAlias = None | LeafMassDecay
-
-
 @cache
 def mask_rows(topology) -> tuple[tuple[bool, ...], ...]:
     """WHICH (HEAD, LEVEL)S CAN MAKE EXACT ZEROS, in the density's rows: ``G + 1`` tuples of a bool a level, rows
     ``0 .. G - 1`` read term ``g`` (a tied entry the write side's activation), row ``G`` the write side -- from the
     declaration's activation metadata (an opaque level, which may have zeros, included) and never from the data; asked
-    once a topology. THE PREFILL'S MASKS: the producer and the masks' helpers (:mod:`fsla.routing.masks`) make a mask
-    exactly for these (head, level)s, and leave the rest absent, dense."""
+    once a topology. THE PREFILL'S MASKS: the producer makes a mask
+    exactly for these (head, level)s and leaves the rest absent, dense."""
     rows = [tuple(activation_properties(topology.read_activation(g, level)).exact_zeros
                   for level in range(topology.D)) for g in range(topology.read_terms)]
     rows.append(tuple(topology.can_zero("write", level) for level in range(topology.D)))

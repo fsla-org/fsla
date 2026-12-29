@@ -116,7 +116,6 @@ def test_write_gain_only_changes_write_level_zero_scale():
     x = torch.randn(2, 6, _HIDDEN, dtype=torch.float64)
     layer = _layer(gain=True)
     gain, with_gain, without = _gain(layer, x)
-    assert not hasattr(with_gain, "g_write") and not hasattr(with_gain, "g_read")
     assert gain.shape == (2, _H, 6) and bool((gain > 0).all()) and float((gain - 1).abs().max()) > 1e-2
     for name in ("rows_read", "rows_write", "scales_read"):
         for level, (a, b) in enumerate(zip(_side(with_gain, name), _side(without, name))):

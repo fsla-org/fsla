@@ -18,8 +18,7 @@ from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode, require_bf16_hidden
 from fsla.ops.validation import BackwardNotImplemented, requires_backward
-from fsla.projections import Projection
-from fsla.routing.decay import validate_decay_source
+from fsla.projections import Projection, assigned_weight
 from fsla.routing.producer import Routing, _init_packed_router
 from fsla.routing.projection import ProducerWeights
 from fsla.routing.side_gain import init_side_gain_bias
@@ -54,7 +53,6 @@ class FSLA(nn.Module):
         hidden_size: int,
         num_heads: int,
         d_v: int = 64,
-        decay=None,
         execution: Callable[[ExecutionContext], ExecutionStrategy] = default_execution,
     ) -> None:
         super().__init__()
@@ -72,8 +70,6 @@ class FSLA(nn.Module):
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive exact int, got {value!r}")
         columns = routing.columns()
-        if decay is not None:
-            validate_decay_source(decay, routing.topology, num_heads)
 
         self.hidden_size = hidden_size
         self.num_heads = num_heads
@@ -83,7 +79,6 @@ class FSLA(nn.Module):
         #: (docs/specs/interface/two-contracts.md#unaligned-edge)
         self.op_d_v = op_value_width(d_v)
         self.routing = routing
-        self.decay = decay
 
         #: Gain columns follow the routing logits in write then read-term order.
         route = torch.empty(num_heads, columns, hidden_size, dtype=torch.float32)
@@ -124,7 +119,7 @@ class FSLA(nn.Module):
             for name in ("route_W", "route_bias", "gain_bias"):
                 parameter, source = getattr(self, name), state_dict.get(prefix + name)
                 if parameter is not None and isinstance(source, torch.Tensor):
-                    state_dict[prefix + name] = source.to(parameter.dtype).contiguous()
+                    state_dict[prefix + name] = assigned_weight(source, parameter.dtype)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
     def new_state(self, batch: int, device) -> DenseState:
@@ -141,6 +136,8 @@ class FSLA(nn.Module):
         state = _unpack_continuation(continuation)
         if self.training:
             raise BackwardNotImplemented("FSLA requires eval mode for inference. Call layer.eval() before forward.")
+        if not isinstance(hidden_states, torch.Tensor) or hidden_states.ndim != 3:
+            raise ValueError("FSLA expects hidden states shaped [batch, tokens, hidden]")
         if hidden_states.shape[1] == 1 and state is not None:
             y = self._decode(hidden_states, state, output="full")
         else:
@@ -151,6 +148,8 @@ class FSLA(nn.Module):
         require_bf16_hidden(x)
         if output not in ("full", "projected"):
             raise ValueError(f"unknown output boundary {output!r}")
+        if output == "full" and self.o_proj.weight.device != x.device:
+            raise ValueError(f"output projection is on {self.o_proj.weight.device}, hidden states are on {x.device}")
         if output == "full" and self.o_proj.weight.dtype != torch.bfloat16:
             raise TypeError("FSLA inference requires torch.bfloat16 output projection weights")
         if output == "full" and requires_backward(self.o_proj.weight):
@@ -159,14 +158,11 @@ class FSLA(nn.Module):
     def _decode(self, x: torch.Tensor, state, *, output: str) -> torch.Tensor:
         """The token producer and dependent decode run on the caller's stream."""
         self._check_call(x, output)
-        decay = None if self.decay is None else self.decay()
         routes, values = produce_decode(x, self.routing, self._weights(x))
-        out, _ = run_step(routes, values, state, decay=decay, dependent=True)
+        out, _ = run_step(routes, values, state, dependent=True)
         return self.o_proj.project(out.flatten(2)) if output == "full" else out
 
     def _prefill(self, x: torch.Tensor, state, *, output: str):
-        if self.decay is not None:
-            raise NotImplementedError("FSLA prefill refuses a decay. Pass decay=None.")
         self._check_call(x, output)
         context = context_of(self, x, stateful=state is not None, output=output)
         return execute(self, context, x, state), state

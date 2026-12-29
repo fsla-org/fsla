@@ -6,10 +6,6 @@
       "value": [8, 16, 24, 32, 40, 48, 56],
       "declared_by": "the value widths 8 to 56, the 8-channel steps below 64 (the op takes a d_v of whole 8-channel pieces and refuses any other by name, docs/specs/interface/two-contracts.md#unaligned-edge; the value is the list of those points, so the contract states exactly the widths served): its kernels read and write at the caller's d_v. Carry partitions the width into 32-channel slices and predicates the tail (docs/specs/kernels/carry_plan/blackwell.md#launch-envelope)"
     },
-    "decay": {
-      "value": 0,
-      "declared_by": "docs/specs/interface/op.md: a prefill's decay is refused -- every call refuses decay in v1 (section 3), outside the first paper's scope"
-    },
     "tokens": {
       "value": {
         "lo": 1,

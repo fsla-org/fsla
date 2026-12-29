@@ -3,14 +3,13 @@ id: product/scope
 spec: The first release publishes the theory and the forward performance (prefill and decode); the backward and training results come in later versions.
 applies-to:
   - "README.md"
-  - "fsla/routing/decay.py"
 ---
 ## What
 
 The first release's claims are the construction's justification and theory and the forward kernels' performance (prefill and
 decode) at design scale, an end to end forward implementation that stands as a valid artifact on its own. It states no backward,
-training or quality result; the backward and training results come in later versions. The decay is in the interface and refused
-at run time ([decay](../interface/decay.md)).
+training or quality result; the backward and training results come in later versions. Only the FP64 reference supports
+[write-conditioned decay](../interface/decay.md).
 
 ## Why
 

@@ -35,15 +35,6 @@ filegroup(
 )
 
 filegroup(
-    name = "decay",
-    srcs = [
-        "decay.py",
-        ":init",
-        ":types",
-    ],
-)
-
-filegroup(
     name = "factors",
     srcs = [
         "factors.py",
@@ -59,7 +50,6 @@ filegroup(
         "masks.py",
         ":factors",
         ":init",
-        ":types",
     ],
 )
 

@@ -61,7 +61,7 @@ def _descriptor(kernel: str, device: int, call: tuple[tuple[str, int], ...], ser
 
 def descriptor(*, kernel: str, device=None, serving: str = "", **call) -> Descriptor:
     """THE VALIDATED DESCRIPTOR of a call of ``kernel`` on ``device`` (the current device when ``None``): the device's facts,
-    read once by the planner, and the call's (every call fact of the kernel's registry: its extents, its value width and decay,
+    read once by the planner, and the call's (every call fact of the kernel's registry: its extents, its value width,
     each level's ``width_bits_k`` and its walks, which the producer's cached builders (``fsla.ops.produce``) state from a
     declaration). A context outside the kernel's contract is refused here, before any launch, naming the facts; one the
     contract holds as OWED (`descriptors/owed`, each naming the kernels it waits on) is refused as
@@ -107,14 +107,13 @@ def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ..
 
 
 @cache
-def _prefill_descriptor(topology, d_v: int, decay: bool, tokens: int, batch_terms: int, stateful: bool, order,
+def _prefill_descriptor(topology, d_v: int, tokens: int, batch_terms: int, stateful: bool, order,
                         device: int, stamp: int, serving: str = "") -> Descriptor:
     return descriptor(
         kernel="prefill",
         device=device,
         serving=serving,
         d_v=d_v,
-        decay=int(decay),
         tokens=tokens,
         batch_terms=batch_terms,
         stateful=int(stateful),

@@ -23,7 +23,7 @@ applies-to:
    levels directly includes the desired magnitudes in those levels before quantization. Callers must keep
    both scale products (including digit normalization) and intermediate weighted scores within the
    [fp32 range](../precision/formats.md#scale-range). The factory checks only individual entries.
-5. A consumer that needs a scale-free quantity (the decay's shares) computes it from the rows itself. <a id="term-factor"></a>THE
+5. <a id="term-factor"></a>THE
    TERM FACTOR r_g is the product of one token's read scales for term g. Prefill forms r_g once per token and term
    and a writer factor once per token and head (including the digits' unit). Carry and intra apply r_g once to
    both partials before adding to the same fp32 planes for that head. The last launch divides once.

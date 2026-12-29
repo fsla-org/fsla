@@ -8,25 +8,24 @@ decides which sub-states each token reads and writes. That reduction IS this API
 user who knows linear attention meets exactly ONE new concept here, the feature map,
 and everything else is linear attention's own contract.
 
-    y, state = fsla.prefill(routes, values, masks, density, state=state, decay=decay)
+    y, state = fsla.prefill(routes, values, masks, density, state=state)
 
 ``routes`` is the ``(q, k)`` pair after the map -- a ``RouteFactors`` bundle, a scaled block a level-side, its rows plane-major
 -- ``values`` is the value stream RAW, ``v_proj``'s bf16 ``[B, T, H_w, d_v]`` output as it is -- ``masks`` gives hints beside
 the rows (a bit per (head, level), digit and token; a bit of 0 is the caller's guarantee that the row is zero; a (head,
 level)'s mask may be absent, ``None``, which means dense), ``density`` is the live fraction per writer (a uint8
-``[B, H_w, 1 + G, D]``, 255 for every aligned digit live, built by ``fsla.masks_and_density`` or
+``[B, H_w, 1 + G, D]``, rounded to 256ths, built by ``fsla.masks_and_density`` or
 ``fsla.density_of_masks``; it chooses how the work is
-laid out and changes no result), the ``state`` is its own argument, in and out, and ``decay`` is the recurrence dial. The call
+laid out and changes no result), the ``state`` is its own argument, in and out. The call
 carries only its inputs: it builds its own descriptor and workspace inside. The one-token decode step is
-``fsla.decode_step(routes, values, state, decay=decay)``. The layer DECLARES its routing -- the topology once, a flat
+``fsla.decode_step(routes, values, state)``. The layer DECLARES its routing -- the topology once, a flat
 nonnegative activation a write level, and the read terms' tuples -- and computes the bundles itself, in one producer call; a
 caller of the op with its own levels builds the bundles with the same format utilities, ``RouteFactors.from_levels`` and
 ``ScaledBlock.quantize``, and hands its bf16 values as they are:
 
     routing = Routing(topology=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
                       read=(RoutingTerm((softmax(), entmax(1.5))),))
-    layer = FSLA(routing, hidden_size=1024, num_heads=8, d_v=64,
-                 decay=LearnedDecay(widths=routing.widths, num_heads=8))
+    layer = FSLA(routing, hidden_size=1024, num_heads=8, d_v=64).eval()
 
 **No public name says `v3`.** This repository IS that generation; encoding it in the
 API would force a break at the next one for a reason that is not an API reason.
@@ -40,7 +39,6 @@ and the op decides how it runs, inside the call.
 | op | `prefill`, `decode_step` | STABLE, semver-major to break |
 | feature map | `RouteFactors`, `Masks`, `masks_and_density`, `density_of_masks`, `Routing` | STABLE |
 | scaled blocks | `ScaledBlock` (a routing level-side's rows) | STABLE |
-| recurrence dials | `ConstantDecay`, `LearnedDecay`, `DecaySource`, `LeafMassDecay` | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
 | execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `default_execution`,
@@ -68,9 +66,6 @@ _EXPORTS = {
     "FSLA": "fsla.layer",
     "LayerContinuation": "fsla.layer",
     "naive_fsla": "fsla.oracle.naive",
-    "ConstantDecay": "fsla.routing.decay",
-    "DecaySource": "fsla.routing.decay",
-    "LearnedDecay": "fsla.routing.decay",
     "RouteFactors": "fsla.routing.factors",
     "Masks": "fsla.routing.masks",
     "density_of_masks": "fsla.routing.masks",
@@ -79,7 +74,6 @@ _EXPORTS = {
     "RoutingTerm": "fsla.routing.producer",
     "ScaledBlock": "fsla.routing.quant",
     "EntmaxActivation": "fsla.routing.types",
-    "LeafMassDecay": "fsla.routing.types",
     "SoftmaxActivation": "fsla.routing.types",
     "Topology": "fsla.routing.types",
     "entmax": "fsla.routing.types",
@@ -119,12 +113,11 @@ if TYPE_CHECKING:
     from fsla.ops.decode import decode_step
     from fsla.ops.prefill import prefill
     from fsla.oracle.naive import naive_fsla
-    from fsla.routing.decay import ConstantDecay, DecaySource, LearnedDecay
     from fsla.routing.factors import RouteFactors
     from fsla.routing.masks import Masks, density_of_masks, masks_and_density
     from fsla.routing.producer import Routing, RoutingTerm
     from fsla.routing.quant import ScaledBlock
-    from fsla.routing.types import EntmaxActivation, LeafMassDecay, SoftmaxActivation, Topology, entmax, softmax, tied
+    from fsla.routing.types import EntmaxActivation, SoftmaxActivation, Topology, entmax, softmax, tied
 
 
 def __getattr__(name: str):
@@ -156,11 +149,6 @@ __all__ = [
     "RoutingTerm",
     # the scaled block: a routing level-side's rows and the values (fsla/routing/quant.py)
     "ScaledBlock",
-    # the decay-source slot — where the recurrence's rates come from
-    "DecaySource",
-    "ConstantDecay",
-    "LearnedDecay",
-    "LeafMassDecay",
     # layer
     "FSLA",
     "LayerContinuation",

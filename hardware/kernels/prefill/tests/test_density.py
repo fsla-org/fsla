@@ -289,12 +289,29 @@ def _absent(masks):
     return tuple(tuple(m is None for m in row) for row in (*masks.read, masks.write))
 
 
-def test_a_softmax_side_has_no_mask_and_the_byte_255_where_an_entmax_side_and_an_opaque_level_keep_their_masks():
-    """Which level-sides have no mask is decided from the declaration: the rows are drawn sparse everywhere, so a softmax
-    side's absence is not the data's doing, and the other sides' bytes are the integer rule's."""
+@pytest.mark.parametrize("gains", [(0., 1.), (1., 1.31)])
+def test_custom_masks_cover_independently_quantized_operands(gains):
+    topology = Topology(widths=(16,), write=(entmax(1.5),), read=((tied(),),))
+    v = torch.zeros((1, 64, 1, 16), dtype=torch.float64)
+    v[..., 0] = 1.
+    v[..., 1] = 1.000000055 / 510
+    routes = RouteFactors.from_levels(topology, (gains[1] * v,), (gains[0] * v,))
+    masks, density = masks_and_density(routes)
+    for side in range(2):
+        assert torch.equal(masks.live(routes, side, 0), mask_digits(routes, side, 0) != 0)
+    assert torch.equal(density, _brute_density(routes))
+    for side in range(2):
+        overrides = ((side == 0,), (side == 1,))
+        changed, _ = masks_and_density(routes, dense=overrides)
+        assert _absent(changed) == overrides
+        assert torch.equal(changed.live(routes, 1 - side, 0), masks.live(routes, 1 - side, 0))
+
+
+def test_custom_mask_absence_depends_only_on_explicit_dense_flags():
     topology = _mixed_topology()
     routes, _ = _bundle((4, 8, 4), 2, 45, 2, 2, keep=0.4, topology=topology)
-    masks, density = masks_and_density(routes)
+    assert torch.equal(masks_and_density(routes)[1], _brute_density(routes))
+    masks, density = masks_and_density(routes, dense=((True, False, False), (False, True, False)))
     assert _absent(masks) == ((True, False, False), (False, True, False))
     masks.check(routes)
     want = _brute_density(routes)
@@ -313,9 +330,9 @@ def test_a_softmax_side_has_no_mask_and_the_byte_255_where_an_entmax_side_and_an
     assert len(masks.tensors()) == 4
 
 
-def test_an_all_softmax_bundle_has_every_prefill_entry_absent_and_every_byte_255():
+def test_explicit_dense_entries_have_no_mask_and_use_the_logical_width():
     routes, _ = _bundle((4, 8), 1, 40, 2, 2, keep=0.3, topology=_softmax_topology((4, 8)))
-    masks, density = masks_and_density(routes)
+    masks, density = masks_and_density(routes, dense=((True, True),) * 2)
     assert masks.read == ((None, None),) and masks.write == (None, None) and masks.tensors() == ()
     want = torch.tensor([_dense_byte(routes, 0), _dense_byte(routes, 1)], dtype=torch.uint8)
     assert torch.equal(density, want.expand_as(density))
@@ -325,7 +342,7 @@ def test_an_all_softmax_bundle_has_every_prefill_entry_absent_and_every_byte_255
 
 def test_absent_masks_and_all_ones_masks_have_identical_live_digits():
     routes, _ = _bundle((4, 8, 4), 1, 37, 2, 2, keep=0.6, topology=_mixed_topology())
-    masks, _ = masks_and_density(routes)
+    masks, _ = masks_and_density(routes, dense=((True, False, False), (False, True, False)))
 
     def ones(row, level):
         return _packed(torch.ones_like(mask_digits(routes, row, level), dtype=torch.bool))
@@ -352,7 +369,7 @@ def test_the_call_accepts_a_bundle_with_absent_entries_and_reads_no_density_valu
     holds."""
     routes, gen = _bundle((4, 8, 4), 1, 40, 2, 2, keep=0.5, topology=_mixed_topology())
     values = torch.randn(1, 40, 2, 8, generator=gen)
-    masks, density = masks_and_density(routes)
+    masks, density = masks_and_density(routes, dense=((True, False, False), (False, True, False)))
     assert any(entry is None for entry in (*masks.read[0], *masks.write))
     for given in (density, torch.zeros_like(density)):
         with torch.no_grad(), pytest.raises(NotImplementedError, match="CUDA kernel"):
@@ -411,7 +428,7 @@ def test_the_density_counts_live_digits_over_the_aligned_width_and_a_dense_level
     want = [_byte(w, a) for w, a in zip(widths, aligned)]
     assert density.tolist() == [[[want, want]]] and torch.equal(density_of_masks(routes, masks), density)
     dense_routes, _ = _bundle(widths, 1, 40, 1, 1, keep=0.3, topology=_softmax_topology(widths))
-    dense_masks, dense_density = masks_and_density(dense_routes)
+    dense_masks, dense_density = masks_and_density(dense_routes, dense=((True,) * len(widths),) * 2)
     assert dense_masks.tensors() == () and dense_density.tolist() == [[[want, want]]]
     assert torch.equal(density_of_masks(dense_routes, dense_masks), dense_density)
     sparse, sparse_density = masks_and_density(_bundle(widths, 1, 40, 1, 1, keep=0.3)[0])

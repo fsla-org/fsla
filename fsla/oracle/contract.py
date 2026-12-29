@@ -12,9 +12,65 @@ in one line. The domain is nonnegative, finite levels: no level need sum to 1
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import torch
 
-from fsla.routing.types import DecayConfig, LeafMassDecay, Topology
+from fsla.routing.types import Topology
+
+
+@dataclass(frozen=True, slots=True)
+class LeafMassDecay:
+    """Complete-leaf write-conditioned decay dials.
+
+    ``dials[l]`` has shape ``[H, width_l]`` with entries ``delta_l[d] in [0, 1)``.
+    The upper bound is strict and load-bearing: it keeps
+    ``rate_leaf[s] = prod_l delta_l[d_l(s)] < 1`` for every leaf ``s``, so
+    ``keep = (1 - rate_leaf) ** c = 0`` is unreachable by construction.
+
+    Only the FP64 reference uses this clock.
+    """
+
+    dials: tuple[torch.Tensor, ...]
+
+    def __post_init__(self) -> None:
+        dials = tuple(self.dials)
+        if not dials:
+            raise ValueError("LeafMassDecay.dials must be nonempty")
+        heads = None
+        for level, dial in enumerate(dials):
+            if not isinstance(dial, torch.Tensor):
+                raise TypeError(
+                    f"LeafMassDecay.dials[{level}] must be a torch.Tensor, got {type(dial).__name__}")
+            if dial.ndim != 2:
+                raise ValueError(
+                    f"LeafMassDecay.dials[{level}] must have shape [H, width_l], "
+                    f"got {tuple(dial.shape)}")
+            if heads is None:
+                heads = dial.shape[0]
+            elif dial.shape[0] != heads:
+                raise ValueError("LeafMassDecay.dials must share one head count H across levels")
+            if not torch.all((dial >= 0) & (dial < 1)):
+                raise ValueError(
+                    f"LeafMassDecay.dials[{level}] entries must satisfy the strict invariant "
+                    "0 <= delta < 1 (upper bound strict; keeps rate_leaf < 1 so keep=0 is "
+                    "unreachable by construction)")
+        object.__setattr__(self, "dials", dials)
+
+    def validate_against(self, topology: Topology) -> None:
+        """Check level count and per-level width. The clock needs no property of the write side: it is each leaf's
+        SHARE of the token's write, computed from the write rows themselves (docs/specs/interface/operands.md), so it prices
+        survival per unit of deposited mass whatever magnitude a level carries."""
+        widths = topology.widths
+        if len(self.dials) != len(widths):
+            raise ValueError(
+                f"LeafMassDecay.dials must contain one tensor per level (D={len(widths)}), "
+                f"got {len(self.dials)}")
+        for level, (dial, width) in enumerate(zip(self.dials, widths)):
+            if dial.shape[-1] != width:
+                raise ValueError(
+                    f"LeafMassDecay.dials[{level}] must have width {width} matching "
+                    f"Topology.widths[{level}], got {dial.shape[-1]}")
 
 
 def validate_levels(name: str, levels: tuple[torch.Tensor, ...]) -> None:
@@ -32,7 +88,7 @@ def validate_inputs(
     read_levels: tuple[torch.Tensor, ...],
     write_levels: tuple[torch.Tensor, ...],
     topology: Topology,
-    decay: DecayConfig,
+    decay: LeafMassDecay | None,
 ) -> tuple[int, int, int, int, int]:
     """Shapes and domains. Returns `(B, T, H, H_w, d_v)`: `H` the flat term count H_w times G, `H_w` the write
     heads (the write side's, the values' and the decay's), `H_w` dividing `H` into the topology's `read_terms`."""

@@ -1,16 +1,6 @@
 """Property-based validation of the ``LeafMassDecay`` contract.
 
-The migration-equivalence suite (``test_fsla_v3_migration_equivalence.py``) only
-exercises ``decay=None`` positively; its sole ``LeafMassDecay`` test is negative
-(records that this clock cannot reproduce the earlier matrix-level decay law -- spec
-). As of that suite, the decay path has **no positive validation** at all.
-
-This file closes that gap by testing the recurrence's invariants directly against
-``naive_fsla`` (and, where noted, its own leaf-materializing primitive
-``_leaf_product``) -- never against a second, independently written reference
-implementation of the recurrence. A second reference would only prove
-self-consistency between two implementations of the same idea; these tests
-instead pin down algebraic identities of the one authorized oracle:
+The FP64 oracle implements this write-conditioned recurrence:
 
     c[t,s]    = stop_gradient(prod_l p_write_stored[l,t,d_l(s)])
     rate[s]   = prod_l delta_l[d_l(s)]
@@ -39,9 +29,9 @@ from __future__ import annotations
 import pytest
 import torch
 
+from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import _leaf_product, naive_fsla
 from fsla.routing.types import (
-    LeafMassDecay,
     Topology,
     softmax,
 )
@@ -170,7 +160,7 @@ def test_keep_is_strictly_positive_near_the_delta_to_one_edge(delta_value):
         assert torch.all(keep > 0), f"keep <= 0 at delta={delta_value}, c={c_value}: {keep}"
 
 
-@pytest.mark.parametrize("bad_delta", [1.0, 1.0 + 1e-9, 1.5, -1e-9])
+@pytest.mark.parametrize("bad_delta", [1.0, 1.0 + 1e-9, 1.5, -1e-9, float("nan")])
 def test_leaf_mass_decay_rejects_delta_outside_the_strict_open_interval(bad_delta):
     """``0 <= delta < 1`` is strict and load-bearing: confirms the
     config contract raises loudly rather than clamping ``delta == 1`` (which

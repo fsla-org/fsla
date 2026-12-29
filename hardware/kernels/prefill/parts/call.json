@@ -1,14 +1,10 @@
 {
   "name": "call",
-  "doc": "the prefill call's contract at a stored value width of 64, the facts that do not depend on the depth: the value width and the decay the composed prefill serves (the planning launch, the carry, the intra and the readout: fsla/ops/prefill.py), the call's length and streams and whether a state rides it. The depth, the level widths are a depth part's (depth1 .. depth4). The value widths below and above it are the narrow and wide parts' (call_narrow, call_wide)",
+  "doc": "the prefill call's contract at a stored value width of 64, the facts that do not depend on the depth: the value width the composed prefill serves (the planning launch, the carry, the intra and the readout: fsla/ops/prefill.py), the call's length and streams and whether a state rides it. The depth, the level widths are a depth part's (depth1 .. depth4). The value widths below and above it are the narrow and wide parts' (call_narrow, call_wide)",
   "facts": {
     "d_v": {
       "value": 64,
       "declared_by": "the value width 64, read and written at the true width. Carry uses a single 64-channel slice (docs/specs/kernels/carry_plan/blackwell.md#launch-envelope)"
-    },
-    "decay": {
-      "value": 0,
-      "declared_by": "docs/specs/interface/op.md: a prefill's decay is refused -- every call refuses decay in v1 (section 3), outside the first paper's scope"
     },
     "tokens": {
       "value": {

@@ -67,19 +67,26 @@ def descriptor_of(routes, values, state, *, stamp=0):
                               routes.batch * routes.write_heads, device, stamp)
 
 
-def scratch(state, descriptor, write_heads: int, channels: int, device):
+def _acquire(state, descriptor, write_heads: int, channels: int, device):
     """Reuse eager scratch. Zeroing captured on a cold miss executes only on replay, so it stays private."""
     held = _SCRATCH.get(state)
     if held is not None and descriptor in held:
-        return held[descriptor]
+        return held[descriptor], False
     with span("scratch"):
         made = DecodeScratch.build(write_heads, channels, device)
     if torch.device(device).type == "cuda":
         with torch.cuda.device(device):
             if torch.cuda.is_current_stream_capturing():
-                return made
-    _SCRATCH.setdefault(state, {})[descriptor] = made
-    return made
+                return made, False
+    return made, True
+
+
+def scratch(state, descriptor, write_heads: int, channels: int, device):
+    """Explicitly warm scratch for a prepared launch outside the stopwatch."""
+    held, publish = _acquire(state, descriptor, write_heads, channels, device)
+    if publish:
+        _SCRATCH.setdefault(state, {})[descriptor] = held
+    return held
 
 
 def backing(state, routes, values):
@@ -90,9 +97,10 @@ def backing(state, routes, values):
 
 def prepare(routes, values, state, *, stamp=0):
     """Bind reusable scratch and the state plane to the selected descriptor."""
+    plane = backing(state, routes, values)
     descriptor = descriptor_of(routes, values, state, stamp=stamp)
     held = scratch(state, descriptor, routes.batch * routes.write_heads, stored_width(values.shape[-1]), routes.device)
-    return descriptor, held, backing(state, routes, values)
+    return descriptor, held, plane
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,12 +151,8 @@ def step(
     return y
 
 
-def validate_context(routes, values, state, decay) -> None:
+def validate_context(routes, values, state) -> None:
     """Validate the token and gradient contract before selecting a kernel."""
-    if decay is not None:
-        raise NotImplementedError(
-            f"decode_step refuses a decay (got {type(decay).__name__}): no FSLA v1 call runs a decaying recurrence -- "
-            "decay is in the interface and outside the first paper's scope (docs/specs/interface/decay.md). Pass decay=None.")
     if type(routes) is not RouteFactors:
         raise TypeError(f"decode_step's first argument must be a RouteFactors bundle, got {type(routes).__name__}")
     if routes.tokens != 1:
@@ -180,18 +184,24 @@ def validate_context(routes, values, state, decay) -> None:
     refuse_backward(routes, values, operation="decode")
 
 
-def decode_step(routes, values, state, *, decay=None):
+def decode_step(routes, values, state):
     """Advance the state in place and return the token output and the same state.
 
     Routing digits must have shape [B, P, 1, W]. Use produce_decode or RouteFactors.from_levels(..., decode=True).
     Values are raw bf16 ``[B, 1, H_w, d_v]`` with ``d_v`` a multiple of 8 through 128. The state must
-    match the routing, batch, write heads and value width. A decay is refused by name.
+    match the routing, batch, write heads and value width.
     """
-    return run_step(routes, values, state, decay=decay, dependent=False)
+    return run_step(routes, values, state, dependent=False)
 
 
-def run_step(routes, values, state, *, decay, dependent):
+def run_step(routes, values, state, *, dependent):
     """Only the layer chains this launch to its token producer on the same stream."""
-    validate_context(routes, values, state, decay)
-    descriptor, held, plane = prepare(routes, values, state)
-    return step(build_launch(descriptor, routes, values, plane, held), dependent=dependent), state
+    validate_context(routes, values, state)
+    plane = backing(state, routes, values)
+    descriptor = descriptor_of(routes, values, state)
+    writers = routes.batch * routes.write_heads
+    held, publish = _acquire(state, descriptor, writers, stored_width(values.shape[-1]), routes.device)
+    output = step(build_launch(descriptor, routes, values, plane, held), dependent=dependent)
+    if publish:
+        _SCRATCH.setdefault(state, {})[descriptor] = held
+    return output, state

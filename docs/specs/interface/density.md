@@ -19,8 +19,8 @@ token rows and the level's logical digits. The producer sets a bit exactly when 
 digit is nonzero. The denominator is the number of token rows times the [aligned width](../state/format.md#two-topologies).
 The layer's final tile includes its zero token padding. A standalone call uses the bundle's
 token count and ignores unused bits in its last word. An absent mask declares all logical
-digits live, giving the logical width divided by the aligned width. A tied read uses its
-own writer's write count.
+digits live, giving the logical width divided by the aligned width. The producer shares the write count with each tied read.
+Custom input density follows the actual mask supplied for each row.
 
 With `live` and `total` defined above, round to the nearest 256th, ties upward, and store
 `b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1`. The encoded fraction is
