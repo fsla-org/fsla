@@ -6,7 +6,6 @@ applies-to:
   - "csrc/fsla/src/**/BUILD.bazel"
 enforced-by: //:ratchet_coverage (a row a kernel, no stamped run required, each pointer resolves -- its `manifest` its package's `:check`, a `kernel_checks` beside it --, an `owed` whose artifact exists is refused; the timing entry is `time`, `phases` and `stored`)
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 The kernel list is derived from the source, never written; no kernel is privileged.
 

@@ -27,11 +27,13 @@ family's guides (how its implementation is written, the hardware facts it rests 
 
 ## 2. The rules that bind it
 
-Every rule under `docs/rules/kernels/` states the families it covers (its `FAMILIES:` line): all of them bind every family's
-implementation, and a family's own version of a rule is `docs/rules/kernels/<family>/`, applying to that family's directories
-alone. The kernel rules start at [`rules/kernels/process.md`](../rules/kernels/process.md) (the order: the approved design, then
-a climb to the floor) and [`rules/kernels/development-order.md`](../rules/kernels/development-order.md) (stubs first, each
-component to its floor).
+Run `python3 tools/agent_rules.py PATH...` on the affected paths before starting or changing scope.
+The `applies-to` paths in each rule determine which implementations it covers. Shared kernel rules
+apply across families. Read any additional rules scoped to the family alongside them.
+
+Start with the [kernel process](../rules/kernels/process.md) and the
+[component development order](../rules/kernels/development-order.md). Keep the approved design
+and instruction targets fixed through implementation and measurement.
 
 ## 3. The device part and the descriptors
 

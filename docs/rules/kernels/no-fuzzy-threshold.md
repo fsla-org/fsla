@@ -6,13 +6,12 @@ applies-to:
   - "fsla/**"
 enforced-by: //:ratchet_r9_enforcement, //csrc/fsla:ast_grep; review: a data-dependent path
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 Branch on structure the declaration fixes; a deterministic cost model choosing among exact forms is structure.
 
 ## Good
 
-The density chooses a layout through `uniform_switch`; a user-declared precision bound certified per block.
+A planner scores legal tile sizes using density. The mask determines which contributions may be omitted.
 
 ## Bad
 

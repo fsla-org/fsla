@@ -189,12 +189,12 @@ inventory nobody flips.
 | `single_value_axis` | 0 |
 | `state_float_view` | 3 |
 
-`device_switch_is_uniform` and `r9_enforcement.py` overlap on purpose and are not the
-same rule: `r9_enforcement.py` asks whether a structure branch has a trapping default and
-a case-set marker, and this one asks whether it is a `uniform_switch` at all — which is
-the form [`docs/rules/kernels/uniform-switch.md`](../../rules/kernels/uniform-switch.md) requires. They find the same site from two directions,
-which is the corroboration that both are connected; reconciling them into one rule waits
-on the fix, so that the flip can decide which message a finding carries.
+The [dispatch rule](../../rules/kernels/uniform-switch.md) applies when a runtime key selects
+a compiled implementation. `device_switch_is_uniform` flags raw device switches.
+`r9_enforcement.py` checks possible dispatch sites for a case-set marker and a trapping fallback.
+It follows connected equality or inequality chains on one key. Two independent tests of the same
+batch width do not form a chain. The lint is a syntax check. Review the meaning of each branch,
+including selectors that span multiple statements, and test bounded predicates at their limits.
 
 <a id="facts-in-the-template"></a>
 ### The facts-in-the-template rules

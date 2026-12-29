@@ -11,18 +11,18 @@ measured prices.
 
 A component is a complete piece of the kernel that can be built and timed with the other pieces stubbed.
 In the carry, the scheduler, fold and readout are components. One component can span several warp roles and
-many `@region` markers. The markers attribute work within the component. For example, the fold includes saving
-the rows that its tensor steps will overwrite and forwarding the rows needed by peers.
+many `@region` markers. The markers attribute work within the component. For example, publication preserves the state needed by readers before the fold updates it.
 
 Before writing code, state the tensor work at the card's MMA rate, bytes at each stream's rate and chain depth at
 the chosen prefetch distance. Derive instruction counts by class from the design. Name the warps that do the work
-and how often they do it. Split a CTA's per-window work among warps only when each warp has a distinct part.
+and how often they do it. Name each warp's independent work and charge any replicated setup.
 
 Build the skeleton with all signatures, shared-memory allocations and hand-offs in place. Each stub does the
 cheapest work that keeps the shape correct, such as a zero fold or a pass-through head. Predict the time of
 the next complete component, time it in that skeleton, then time it with its predecessors. Use its regions to
-locate the gap to its floor. Bring each component near its floor before starting the next. Tune overlap across
-phases once the participating phases reach their floors on both sparse and dense cells.
+compare its counts with the ideal and its time with the execution floor. Record both gaps for sparse
+and dense cells before adding a component or tuning across phases. Apply the
+[decision rule](../rules/kernels/development-order.md#moving-on) to open performance gaps.
 
 ## Stating a component
 
@@ -36,9 +36,12 @@ phases once the participating phases reach their floors on both sparse and dense
    --kernel REGEX`, or the library's SASS, `bazel build //:listing --output_groups=+sass`, read by warpline's `cfg`, `chain` and `sass_diff` views (`@warpline//:cfg`, `@warpline//:chain`, `@warpline//:sass_diff`)).
 4. The line is trips x instructions by class, per step plus each per-digit and per-window cost over the steps it
    amortizes across, stated with the component's wavefronts and its peak live registers before the code.
-5. HOIST BY FREQUENCY: every value is computed at the outermost level its inputs allow -- once a kernel, a window, a
-   digit or list, a token, a step, an element -- and never again below it, within the register line
-   ([registers](registers.md#budgeted-per-phase)).
+5. Bind reusable fields at the longest profitable lifetime within the
+   [register budget](registers.md#budgeted-per-phase). For example, each carry rank can decode
+   its own instruction fields from a shared page. Compare those repeated instructions with
+   a shared decode, extra stores and loads, extended slot lifetimes and the wait for publication.
+   Charge the winning method over the full path. Check that only the designated workers publish
+   results and release credits.
 
 ## From a scheduled item to an issue group
 

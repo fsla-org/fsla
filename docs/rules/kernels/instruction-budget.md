@@ -1,12 +1,11 @@
 ---
 id: kernels/instruction-budget
-rule: Trace a representative tile and assign its work before choosing warp roles. State each component's instruction budget before implementation and compare it with the compiled stream by region. Compute shared results once at the lowest frequency that serves every consumer. No warp repeats another warp's work.
+rule: Trace ownership and budget each complete component before implementation. Compare compiled work with the budget by region. Justify repeated preparation and verify output multiplicity.
 applies-to:
   - "csrc/fsla/src/**"
 enforced-by: review: compare the worked tile, ownership and budget with the implementation spec's irreducible work, the compiled listing and the region counts from warpline (docs/guides/floors.md#a-kernels-measurements)
 guide: docs/guides/components.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 ## Work ownership before warp roles
 
@@ -25,7 +24,7 @@ Keep the trace with the implementation guide or the code. Reuse the component's 
    covered exactly once or combined by the prescribed reduction.
 4. Name the dependency each exchange or synchronization protects. Account for publication, visibility and
    reuse. Compare batching and register reuse with their costs in live registers, shared storage and waits.
-   Interleave predictable work within a warp. Justify every dedicated role under the kernel roles rule.
+   Compare within-warp interleaving and independent workers. Justify each dedicated role.
 5. Give the minimum plausible instruction counts by class and region, including control and data movement.
    Before timing, check the compiled SASS against the program. Distinguish static sites from executed counts.
    During tuning compare the executed work with the budget and the elapsed time with the floor for that work.
@@ -33,6 +32,15 @@ Keep the trace with the implementation guide or the code. Reuse the component's 
 
 Apply the component development order before combining phases. Identify any stand-in consumers in the evidence
 and limit the conclusion to the work measured.
+
+## Sharing and replication
+
+Count repeated work across lanes, warps, teams and CTAs. Prefer one owner for each reusable
+intermediate. Replicated preparation needs a comparison against communicating the result.
+Include address generation, bandwidth, publication, register and slot lifetimes, synchronization
+and delays on the critical path. State the scope that wins and check it against the compiled
+program. Prove separately that every output update, arrival and other side effect occurs exactly
+as often as the contract requires.
 
 ## Scheduled work and single-thread issue
 

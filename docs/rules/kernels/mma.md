@@ -5,7 +5,6 @@ applies-to:
   - "csrc/fsla/src/**"
 enforced-by: //:ratchet_burst_tier; each kernel's `:check` (a branch inside a step)
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 ## Good
 

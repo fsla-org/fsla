@@ -2,4 +2,5 @@
 {"pinned_at": "7bd87d64aa91", "reviewed": true, "sha256": "", "target": "docs/guides/complete-programs.md"}
 {"pinned_at": "4ff8e6981bf5", "reviewed": true, "sha256": "0992766fef63325c", "target": "docs/guides/ilp.md#a-loop-a-level"}
 {"pinned_at": "e41788a8eaef", "reviewed": true, "sha256": "af8c32e330742e8b", "target": "docs/guides/ilp.md#do-and-dont"}
-{"pinned_at": "4ff8e6981bf5", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/development-order.md"}
+{"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "46f9e4315e6590a3", "target": "docs/rules/kernels/development-order.md#moving-on"}
+{"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/pipelines.md"}

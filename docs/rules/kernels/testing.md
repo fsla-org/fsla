@@ -6,7 +6,6 @@ applies-to:
   - "tests/**"
 enforced-by: //:ratchet_coverage (the oracle, unit, integration and sanitizer pointers, and `first_run`, the tier whose Bazel timeout kills the first run; a `kernel_oracle` whose carry arms leave a corner draw of fsla-devtools' `CORNERS` out; each owed or exempt with its reason; a stale `owed` is refused)
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 A kernel's oracle is its `kernel_oracle` (`bazel/oracle.bzl`): its arms are central cells, each a real call of the op compared with its fp64 reference. A kernel whose arms are carry cells draws every CORNER of fsla-devtools' `CORNERS` (`anti`, `cold`, `readonly`, `concentrated`, `onehot`, `flip`: the named regions a per-level draw does not reach) in some arm, so a corner is a cell of the oracle and a hand list of shapes is not one. A corner the kernel does not serve is a strict owed mark of its arm with its reason (the exception it fails with), a decision for the owner, never a skipped cell. `//:ratchet_coverage` refuses a `kernel_oracle` whose carry arms leave a corner draw out. A kernel whose arms are not carry cells (the producer's layer cells, decode's cells) has no carry corner to draw. A family of the source whose kernel is not built and declares no `kernel_oracle` is a line of the coverage backlog until its arms land (`bazel run //tools/lint:coverage`).
 

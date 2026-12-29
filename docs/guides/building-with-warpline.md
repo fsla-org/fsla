@@ -2,7 +2,7 @@
 
 <a id="in-the-kernel"></a>A kernel's component is built in the kernel, in the form it will live in, and the kernel reports what it measures itself.
 The loop is the same for every kernel: CHECK it statically, COUNT it from its SASS, and read its DEVICE RUNS against
-its floor (and STAMP it, optionally, when a question needs real wait durations on the card), then hill-climb until the run reaches the floor. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
+its floor (and STAMP it, optionally, when a question needs real wait durations on the card), then track both work and execution gaps during the climb. <a id="warpline-owns"></a>warpline (the module `MODULE.bazel` pins) owns
 the stamps, the static checkers, the run layer and the floor; this tree owns the kernel, its declarations, its implementation
 spec's irreducible work and the wiring. The rules are [`rules/kernels/process.md`](../rules/kernels/process.md) and
 [`rules/kernels/measurement.md`](../rules/kernels/measurement.md).
@@ -61,11 +61,13 @@ stream's counts against the irreducible work ([floors](floors.md#how-a-run-becom
 
 ## 5. Hill climb
 
-The first pass follows the design and the rules; each change after it is read against the floor and the irreducible work:
-which stream binds, which phase idles it, which counts exceed the work the cell requires. A change is kept when the run moves toward the
-floor at both ends of the regime, and the climb ends at the floor.
+Check each change against the fixed instruction budget and the execution floor. Identify
+which stream binds, which phase idles it and which counts exceed the work the cell requires.
+Check both ends of the regime. Before proceeding with a gap or accepting a release, follow
+the [component gates](../rules/kernels/development-order.md#moving-on).
 
-A step of the climb is timed, and profiled where its counts are needed; it is not put through the oracle. The oracle's
-arms and the sanitizer run once, as one batch, when the climb ends, and each step keeps its own change so a failing arm
-can be traced to it. Blake (2026-12-19): "We don't need to run the oracles every time if we are just hill climbing just
+Use small timings to guide iteration. Profile when they disagree with predictions or expose a
+bottleneck. Run the full oracle and sanitizer at the batch correctness checkpoint. Preserve the
+first-run timeout and targeted checks for changed handoffs. Keep individual steps reproducible.
+Blake (2026-12-19): "We don't need to run the oracles every time if we are just hill climbing just
 time and we can find correctness at the end as one batch pass".

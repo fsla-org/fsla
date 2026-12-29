@@ -5,9 +5,9 @@ applies-to:
   - "csrc/fsla/src/**"
 enforced-by: //:ratchet_facts_in_template, //:named_tiles, //csrc/fsla:ast_grep, //:ratchet_gate_gaps (literal_in_comparison: a number inline in a comparison or a static_assert; table_by_card: a fact chosen by the compute capability; tile_carved_at_run_time: run-time offset arithmetic on a tile that is not declared a run-time tile); review: the host computing the grid from its own copy of a rule
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
-What run-time values decide is a case of the kernel's uniform switch; the host decides none of it. A literal stays only where the hardware fixes it, as the declaration's closed-world bound, or as an encoding.
+Compute a decision where its inputs are available. Keep device data on the device. Use a
+literal only for a hardware fact, a declared closed-world bound or an encoding.
 
 ## Good
 
@@ -19,15 +19,14 @@ A tenant's rows come from the kernel's layout function of the card and the arm, 
 
 ## Where a decision lives
 
-A decision lives where its inputs exist. One that depends only on the descriptor -- the device's facts and the call's
--- is made before the launch, as a template parameter the matcher picks (a small closed set that shapes the kernel's
-structure) or a launch argument the matcher computes, the home chosen decision by decision. One that depends on the
-call's run-time data is made in the kernel: matching on the run-time context inside the kernel is as lawful as the
-matchers. Where device data shapes shared memory -- the carve is device data -- a block-uniform run-time switch may enter
-the code segment compiled for that case, and the segment lays out its own named tiles, sized at compile time for the
-case: one lawful way to address faster, not a requirement. What only run time can decide may be laid out at run time
-inside a tile, even one tile of all the shared memory, declared beside the kernel ([memory-layout](memory-layout.md#allocation-not-use)); a call that does not fit is
-refused at the seam, never clamped in the kernel. The host dispatches nothing on device data.
+Before launch the matcher chooses the arm and the launch code derives the grid and storage
+envelope. Use the same sizing calculation at every boundary. Refuse a call that cannot fit.
+
+An arm may compute a layout or read a published device plan. The arm's capacity must cover
+every legal layout, including simultaneous uses of aliased storage. Runtime offsets belong
+inside a [declared tile](memory-layout.md#allocation-not-use). A [checked dispatch](uniform-switch.md)
+is needed when selecting a compiled implementation. Ordinary bounded addressing can use
+the plan directly.
 
 Blake (2026-11-23): "it is also acceptable to match on runtime context inside the actual kernel of course, the
 matchers are just another mechanism of doing tha tbefore the kernel even launches"; "there are reasons to template vs

@@ -1,17 +1,17 @@
 ---
 id: kernels/process
-rule: A kernel's first pass implements Blake's approved design and these rules, never a design pick of its own and never a form known to be slow; then it is hill-climbed with warpline to its floor. A kernel's roles are first written as complete instruction-level programs, replayed on the CPU, lowered and compared against what the compiler emits, and reviewed, before the kernel is timed.
+rule: Implement the approved dependency graph from the first build. Before timing, write and replay complete instruction programs, check the integrated compiled code and obtain outside review. Keep the ideal fixed and record decisions on open gaps.
 applies-to:
   - "csrc/fsla/src/**"
 enforced-by: review: whether a choice is the design's is read against the kernel's spec
 guide: docs/guides/building-with-warpline.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 Occupancy, warp counts, specialization, tiling and register splits are design picks, stated in the kernel's spec.
-The climb closes two gaps for each complete component. Compare its time with warpline's floor for the instructions
-it executed, and their counts with the irreducible work in its implementation spec. Use the small timings
-specified by the development order to judge individual changes.
+Track the instruction floor, execution floor and product acceptance separately.
+Follow the [component gates](development-order.md#moving-on) for each complete component.
+A spill, missed throughput target or difficult lowering leaves the ideal in force.
+An open performance gap requires Blake's explicit decision before moving on.
 
 ## Good
 
@@ -23,14 +23,15 @@ An agent changes a kernel's warp count and occupancy because it measured faster,
 
 ## The DAG first
 
-A kernel is designed and built DAG first. Before code, its graph is worked out: each level of work, what each level waits
-on, how many stages and loads are in flight ahead of use, and the registers the stages in flight hold. That graph lives in the
-kernel's implementation guide (`docs/guides/<family>/`) or in the code,
-and is kept true as the code changes; where it is a free axis it is taken by measurement. The first build issues every level a
-stage ahead of its use and never waits on work it just issued. A serial form is no acceptable intermediate, even to reach the
-oracle sooner: the stubs and the oracle's test come first ([development order](development-order.md)), the component itself is
-never written serially. The nodes of the graph are optimized afterwards; the graph is the design
-([a loop a level](../../guides/ilp.md#a-loop-a-level), [do and don't](../../guides/ilp.md#do-and-dont)).
+Before code, work out the dependency graph, what each level waits on, how much work
+can overlap and which registers and storage remain live. Keep the graph current in the
+implementation guide or code. The first build implements that graph, including any
+planned overlap. A serial placeholder for the real component would conceal its dependencies.
+
+Issue independent work when inputs and storage permit. Wait at the latest safe point before
+a dependent access. Account for unavoidable waits, including first use and drain. Follow the
+[pipeline rule](pipelines.md), [loop scheduling guide](../../guides/ilp.md#a-loop-a-level)
+and [examples](../../guides/ilp.md#do-and-dont).
 
 A kernel's spec states its design in the project's view: its roles, the edges between them, its contracts (operands, formats,
 outputs) and Blake's rulings. It does not state the instruction-level schedule (stages in flight, registers, loads ahead).
@@ -66,9 +67,8 @@ finds little. Only then is the kernel timed on a card ([complete programs](../..
 
 ### Good
 
-The carry's roles each have a complete program; the compiled listing differs from it by named, fixed causes
-(64-bit address formation, a value not provably warp-uniform, a guarded reduction ptxas lowers to a branch), each
-removed before the kernel is timed.
+The carry's roles have complete programs. The review identifies and prices every difference
+in the integrated listing. Measurements show which gaps remain and inform the next lowering.
 
 ### Bad
 

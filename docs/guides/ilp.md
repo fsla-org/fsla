@@ -90,50 +90,33 @@ READ IT IN THE PROFILE, NEVER IN THE SOURCE (`:inspect.counters`, the kernel's s
 write whose samples are `long_sb` or `short_sb`, with no load feeding it, right behind a memory operation that reads that
 register.
 
-## <a id="one-warp-first"></a>A warp that stalls is fixed in the warp
+## <a id="one-warp-first"></a>Compare ways to keep instructions eligible
 
-Blake (2026-12-07): "more warps is generally not any different from just making an individual warp execute better".
-A warp issues at most what its sub-core's pipes take (an integer instruction every two cycles, a float one nearly every cycle:
-warpline's `issue.placed` rows of the card), and what keeps a warp under that is its own dependences --
-a consumer too close behind its producer (`wait`), a value fed from memory (`long_sb`, `short_sb`), a register a memory
-operation still holds ([above](#held-operands)), a spill. A second warp doing the same work has the same dependences: it
-buys what interleaving independent chains inside the one warp buys, at a warp's registers and a role's place in the CTA
-for each, and it hides the cause. So a slow role is first read by instruction (its issuing share, its stalls by line) and
-made to issue; warps are added for work that is independent at the algorithm's level and still over the role's budget
-when its one warp issues. The record: the supply at the design cell issued a quarter of its samples with no memory queue
-ever full, and the cause was in its chains.
+Trace a stalled instruction back to the operand, register hold or ownership dependency it
+waits on. Identify independent work that could run during that wait. Then compare ways
+of scheduling it.
+
+- **Within a warp**, issue later independent loads or arithmetic before consuming an earlier
+  result. Inspect the compiled order, live register peak and scoreboard waits. Count any
+  extra instructions for staging and rotation.
+- **Across workers**, give each worker independent items and enough private state to make
+  progress. Trace shared issue ports, result slots, barriers and memory queues. Check which
+  waits still block every worker. Charge each worker for its own setup and handoffs.
+
+For example, different carry teams can update separate fold intervals. Two teams sharing a
+read result can still prepare independent operands, but the next issue needs the previous
+owner's release. Compare progress through the next dependent issue, including the slowest
+rank. A lower instruction count or a higher occupancy alone cannot demonstrate faster execution.
 
 ## <a id="a-role-a-chain"></a>A role needs a reason
 
-The default is to interleave inside the warps a kernel has. Work goes on warps of its own for one of three reasons, which
-the kernel's implementation spec names for each role ([`rules/kernels/roles.md`](../rules/kernels/roles.md)):
+Follow the [role rule](../rules/kernels/roles.md). A role describes a responsibility. Its
+worker count describes how many independent owners can perform it. Explain each separately.
 
-- A HARDWARE CONSTRAINT: the other warps cannot do the work or cannot hold it (an instruction one thread must issue,
-  memory only certain warps reach, registers a thread does not have).
-- AN INDEPENDENT CHAIN OF IRREGULAR WORK: neither chain's waits follow from the other's progress, so on one warp each
-  would wait behind the other, and no static order of their instructions removes that.
-- CODE THE COMPILER CANNOT KEEP CLEAN IN ONE WARP: merging would push a hot loop past its registers or out of its
-  straight-line form, stated with what was seen (a spill, a listing).
-
-Work is REGULAR where its shape and its timing are both known before its loop starts: the count, the order and the
-addresses are fixed, and each result arrives after a latency the hardware fixes (register arithmetic, a shared-memory
-load). It is IRREGULAR where either is decided during the pass: its shape (a trip count that is a list's length, an
-address that is a loaded index) or its timing (a load or a copy from global memory, a reduction the L2 serves, an arrival
-another role or an engine sets). A fixed distance hides a fixed latency and nothing hides a wait of unknown length: the
-warp waits, and everything behind it in that warp waits with it. To place a piece of work:
-
-- The regular work of a chain goes between that chain's dependent steps, in the same warp: the loads of the item after,
-  the stores of the item before, the address arithmetic. This is the interleaving the sections above describe, and it is
-  deterministic because nothing in it waits on the chain's data.
-- Regular work is by itself no reason for a role. It rides in a chain that reaches its data, a fixed share of it between
-  that chain's steps, and what is left runs in a counted loop while the chain has nothing ready. It gets warps of its own
-  only for a hardware constraint or for the compiler's sake.
-- Where a piece of work's pace is set outside the warp (a store another CTA takes, a global reduction), it is issued no
-  faster than that pace, so the warp never waits on it with other work ready.
-
-More warps on one chain are still the last resort ([above](#one-warp-first)): a chain that issues badly is fixed by
-instruction. The decide and burst tiers (Decide coarsely, burst statically, below) are the same division inside one
-phase, the decision the irregular part and the burst the regular one.
+Interleave predictable work between dependent operations when its inputs are available.
+For variable work, check whether one slow item prevents another from issuing. If it does,
+compare separate owners with a batched schedule. Use the same problem, storage limits and
+launch constraints. Check what happens on a short tail where some owners run out of work.
 
 ## <a id="a-loop-a-level"></a>A step's graph is run a loop a level
 

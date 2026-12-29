@@ -10,7 +10,6 @@
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/guides/tools/coverage.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/build/one-arm-per-unit.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/interface/seam-refuses.md"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/architecture-dependencies.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/atoms.md"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/axis-law.md"}

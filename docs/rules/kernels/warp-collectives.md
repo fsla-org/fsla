@@ -6,7 +6,6 @@ applies-to:
 enforced-by: //csrc/fsla:ast_grep (warp_collective_shortcircuit, leader_only_fence), //:lint_standards (check_barrier_free_regions), review of the ordering chain and its scope
 guide: docs/guides/debugging-hangs.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 ## Publication and reuse
 
