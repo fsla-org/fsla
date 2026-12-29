@@ -326,7 +326,8 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
     oracle_params = {name: tensor.to(torch.float64) for name, tensor in production_params.items()}
 
     logits = _production_logits(topology, production_params)
-    production = _run_producer(production_params, topology)
+    # Match the fused projection's operand dtype while keeping the original draw for the FP64 comparison.
+    production = _run_producer({**production_params, "x": production_params["x"].bfloat16()}, topology)
     # Only the FP64 composition uses the independent solver.
     monkeypatch.setattr(composition, "routing_levels", oracle_factor_levels)
     oracle = _run_producer(oracle_params, topology)
