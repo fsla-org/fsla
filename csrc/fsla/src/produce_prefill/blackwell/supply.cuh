@@ -42,8 +42,8 @@ struct Supply {
     }
     unsigned value[kLaneLines] = {};
     if (args.route_bias != nullptr && columns != 0) {
-      const auto* bias =
-          reinterpret_cast<const unsigned*>(args.route_bias) + head * args.routing_columns + source;
+      const auto offset = static_cast<std::size_t>(head) * args.routing_columns + source;
+      const auto* bias = reinterpret_cast<const unsigned*>(args.route_bias) + offset;
       static_for<kLaneLines>([&](auto k) {
         const unsigned at = lane * kLaneLines + decltype(k)::value - first;
         value[decltype(k)::value] = ops::load_global_u32(bias + (at < columns ? at : 0u));
@@ -98,7 +98,7 @@ struct Supply {
     //: The box covers the allocated blocks. The map zero-fills any absent rows in the last pair.
     ops::stage_box_3d_if(slot, &args.maps.hidden, k, at.token, at.batch, full, leader);
     const ops::SmemAddr weights = slot + args.blocks * S::kBlockBytes;
-    const CUtensorMap* maps = &args.maps.weights[0][0];
+    const CUtensorMap* maps = args.maps.weights;
 #pragma unroll 1
     for (int c = tile.copies - 1; c >= 0; --c) {
       const unsigned word = tile.copy[c];

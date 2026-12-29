@@ -42,7 +42,7 @@ def produce_prefill(
     (:func:`launch_prefill`), the torch composition on CPU or for FP64. With ``whole_tiles`` the layer requests every plane
     through the last routing tile, with zero rows after the input tokens."""
     layout = _admitted(x, routing, weights)
-    if _fused(x, weights):
+    if _fused(x):
         made = launch_prefill(x, routing, weights, whole_tiles=whole_tiles)
         return made.routes, made.values, made.masks, made.density
     routes, v, _read, _write = compose(x, routing, layout, weights)
@@ -67,7 +67,7 @@ def produce_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights) 
     kernel's one launch on BF16 CUDA inputs with no gradient (:func:`launch_decode`), the torch composition on CPU
     or for FP64."""
     layout = _admitted(x, routing, weights)
-    if _fused(x, weights):
+    if _fused(x):
         made = launch_decode(x, routing, weights)
         return made.routes, made.values
     routes, v, _read, _write = compose(x, routing, layout, weights, decode=True)
@@ -83,13 +83,14 @@ def _admitted(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> Ro
     return layout
 
 
-def _fused(x: torch.Tensor, weights: ProducerWeights) -> bool:
+def _fused(x: torch.Tensor) -> bool:
     """CUDA inference uses the fused producer. CPU and FP64 use the torch composition."""
-    if not x.is_cuda or x.dtype == torch.float64:
-        return False
+    return x.is_cuda and x.dtype != torch.float64
+
+
+def _require_forward(x: torch.Tensor, weights: ProducerWeights) -> None:
     if requires_backward(x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W):
         raise BackwardNotImplemented("The fused CUDA producer has no reverse pass. Run under torch.no_grad().")
-    return True
 
 
 #: THE SOLVE'S CODES, a registry tag each -- the tag lowered to the kernel's solve, a dispatch: softmax, entmax 1.5, entmax 2;
@@ -243,6 +244,7 @@ def _routing(layout: RouterLayout) -> tuple:
 def launch_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, stamp: int = 0) -> Decoded:
     """Write one compact token and raw values directly into the step's input buffers."""
     made = decode_descriptor(x, routing, weights, stamp=stamp)
+    _require_forward(x, weights)
     layout = routing.layout()
     heads, channels = geometry(x, weights)
     batch, device = x.shape[0], x.device
@@ -263,6 +265,7 @@ def launch_prefill(  #: reserved: the training oracle requests lo until the back
 ) -> Produced:
     """Write full routing tiles, masks, density and values. Training forward can also save residues and gains."""
     made = prefill_descriptor(x, routing, weights, lo=lo)
+    _require_forward(x, weights)
     layout = routing.layout()
     topology = layout.topology
     B, input_tokens, _ = x.shape

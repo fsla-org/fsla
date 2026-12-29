@@ -54,6 +54,7 @@ filegroup(
     name = "decode",
     srcs = [
         "decode.py",
+        "//fsla/routing:factors",
         "//fsla:_state",
         ":_ext",
         ":constants",

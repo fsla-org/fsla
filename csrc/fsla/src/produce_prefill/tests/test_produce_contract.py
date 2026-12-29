@@ -21,6 +21,36 @@ pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the producer's launch is on a card")]
 
 
+def test_producer_schemas_declare_all_writable_operands():
+    from fsla.ops._ext import extension
+
+    ops = extension()
+    common = {"digits", "scales", "values"}
+    for op, outputs in ((ops.produce_decode, common),
+                        (ops.produce_prefill, common | {"masks", "density", "counts", "lo", "gains"})):
+        arguments = op.default._schema.arguments
+        assert {a.name for a in arguments if a.alias_info and a.alias_info.is_write} == outputs
+
+
+@pytest.mark.parametrize("launch", [launch_decode, launch_prefill])
+@pytest.mark.parametrize("operand", ["x", "route_W", "route_bias", "gain_bias", "v_W"])
+def test_direct_launch_refuses_each_gradient_source(launch, operand):
+    from fsla.ops.validation import BackwardNotImplemented
+    from fsla.routing.types import softmax
+
+    term = (softmax(),)
+    layer, routing = biased_layer((16,), term, (term,), hidden=64, heads=1, d_v=16, seed=14)
+    layer.requires_grad_(False)
+    x = torch.ones(1, 1, 64, dtype=torch.bfloat16, device="cuda")
+    weights = layer._weights(x)
+    source = x if operand == "x" else getattr(weights, operand)
+    source.requires_grad_()
+    with torch.enable_grad(), pytest.raises(BackwardNotImplemented, match="no reverse pass"):
+        launch(x, routing, weights)
+    with torch.no_grad():
+        assert launch(x, routing, weights).values.shape == (1, 1, 1, 16)
+
+
 @pytest.mark.parametrize("hidden, v_rows, words", [(60, 64, "a multiple of 8"), (64, 62, "even and at most 256")])
 def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_rows, words):
     """The producer's call facts refuse (a ValueError, before the launch) a context no descriptor allows, naming the bound: a
@@ -761,6 +791,46 @@ def test_writer_density_follows_only_its_sequence_and_head(terms, whole_tiles):
     assert torch.equal(got, torch.cat([run(part) for part in x.split(1)]))
 
 
+@torch.no_grad()
+def test_raw_prefill_accepts_naturally_aligned_density_and_counts(monkeypatch):
+    """Shift both outputs by one element. Preserve their neighbors across repeated multi-CTA runs."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = biased_layer((13, 16), (entmax(1.5), softmax()), ((tied(), entmax(2)),),
+                                  hidden=64, heads=2, d_v=16, seed=37)
+    x = torch.randn(2, 513, 64, device="cuda", dtype=torch.bfloat16)
+    raw = produce.extension().produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
+    launch_prefill(x, routing, layer._weights(x), whole_tiles=True)
+    raw(*args)
+    density, counts = args[9:11]
+
+    def shifted(tensor):
+        storage = tensor.new_full((tensor.numel() + 2,), 73)
+        view = storage[1:-1].view_as(tensor)
+        assert view.data_ptr() % 16 == tensor.element_size()
+        return storage, view
+
+    density_storage, args[9] = shifted(density)
+    count_storage, args[10] = shifted(counts)
+    for _ in range(2):
+        raw(*args)
+        assert torch.equal(args[9], density) and torch.equal(args[10], counts)
+        for storage in (density_storage, count_storage):
+            assert storage[0].item() == storage[-1].item() == 73
+
+    # An otherwise valid density view inside counts must fail before the counter reset.
+    args[10].fill_(73)
+    args[9] = args[10].view(torch.uint8).flatten()[1:1 + density.numel()].view_as(density)
+    with pytest.raises(RuntimeError, match="overlap"):
+        raw(*args)
+    assert (count_storage == 73).all()
+
+
 @pytest.mark.parametrize("pooled", ["density", "counts"])
 @torch.no_grad()
 def test_pooled_producer_outputs_are_refused_before_writes(monkeypatch, pooled):
@@ -783,35 +853,3 @@ def test_pooled_producer_outputs_are_refused_before_writes(monkeypatch, pooled):
     with pytest.raises(RuntimeError, match=pooled):
         raw(*args)
     assert all(bool((output == 73).all()) for output in outputs)
-
-
-@torch.no_grad()
-def test_density_and_counter_views_need_only_natural_alignment(monkeypatch):
-    """Exercise both the byte stores and the 64-bit masked counters at shifted addresses."""
-    from types import SimpleNamespace
-
-    from fsla.ops import produce
-    from fsla.routing.types import entmax
-
-    layer, routing = biased_layer((16,), (entmax(),), ((entmax(),),), hidden=64, heads=2, d_v=8, seed=11)
-    x = torch.zeros(2, 65, 64, device="cuda", dtype=torch.bfloat16)
-    raw = produce.extension().produce_prefill
-    args = []
-    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
-    launch_prefill(x, routing, layer._weights(x))
-    raw(*args)
-    expected = args[9:11]
-    arenas = [t.new_full((t.numel() + 2,), 73) for t in expected]
-    args[9:11] = [a[1:-1].view_as(t) for a, t in zip(arenas, expected, strict=True)]
-    assert [v.data_ptr() % 16 for v in args[9:11]] == [1, 8]
-    raw(*args)
-    for got, want, arena in zip(args[9:11], expected, arenas, strict=True):
-        assert torch.equal(got, want)
-        assert arena[0] == 73 and arena[-1] == 73
-
-    counts = args[10]
-    counts.fill_(73)
-    args[9] = counts.view(torch.uint8).flatten()[1:1 + expected[0].numel()].view_as(expected[0])
-    with pytest.raises(RuntimeError, match="overlap"):
-        raw(*args)
-    assert (counts == 73).all()

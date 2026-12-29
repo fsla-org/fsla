@@ -199,8 +199,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   encode_map_3d(&args.maps.hidden, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(__nv_bfloat16),
                 const_cast<void*>(x.const_data_ptr()), hidden, input_tokens, batch, Layout::kStageK,
                 args.blocks * Layout::kBlockTokens, CU_TENSOR_MAP_SWIZZLE_128B, 1, input.pitch);
-  encode_weights(args.maps.weights[Layout::kRouting], route_W, heads, routing + gain_count, hidden);
-  encode_weights(args.maps.weights[Layout::kValues], v_W, heads, channels, hidden);
+  encode_weights(args.maps.weights + Layout::kRouting * blackwell::kBoxes, route_W, heads,
+                 routing + gain_count, hidden);
+  encode_weights(args.maps.weights + Layout::kValues * blackwell::kBoxes, v_W, heads, channels,
+                 hidden);
 
   build_switch(card, [&](auto build) {
     using Bt = decltype(build);
