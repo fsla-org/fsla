@@ -202,6 +202,7 @@ struct StateOwner {
     const bool distributed = ops::lane_all(arena.publication.group > 1);
     const unsigned n = route.fragment;
     const auto table = ops::smem_addr(&arena) + Image::kTable;
+
     const auto get = [&](unsigned x) { return ops::load_shared_u64_if(table + x * 8, true); };
     const auto ch = StateMap::channel(lane) + 32 * (rank / kBanks);
     const auto selector = lane & 1 ? 0x3276u : 0x5410u;

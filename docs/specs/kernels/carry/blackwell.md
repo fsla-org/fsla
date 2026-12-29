@@ -207,7 +207,7 @@ Fold A holds BF16 values in TMEM. A pair of banks shares one interleaved B panel
 with complementary 2:4 metadata for sparse K=32. Exhausted positions supply zero. On slice zero, use the same panels as A against a selector with
 eight FP32 output columns for mass. Split each leaf's 16 contributions between two
 unrounded partials. Only the low partial receives entry mass. Combine at capture.
-The auxiliary selector may use M64 for N16. Both main products use M128.
+The auxiliary selector may use M = 64 for N = 16. Both main products use M128.
 
 Read uses dense M × (S+8) × 16 with coefficients in TMEM and the immutable image in shared
 memory. Clear the partial on first use. Capture only after the final commit. Reduce valid

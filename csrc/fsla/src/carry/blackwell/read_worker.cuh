@@ -34,7 +34,7 @@ struct ReadBand {
     uint2 digits;
     unsigned selectors;
 
-    //: Two successive nibbles select the bytes for a pair of K16 steps.
+    //: Two successive nibbles select the bytes for two 16-leaf steps.
     __host__ __device__ unsigned select(unsigned shift) const {
       const unsigned index = selectors >> shift;
 #ifdef __CUDA_ARCH__
@@ -87,7 +87,7 @@ struct ReadBand {
   }
 
   //: The first outside stride is the full leading width, even across
-  //: register bands. Only a stride of 16 can split a pair of K16 steps.
+  //: register bands. Only a stride of 16 can split two 16-leaf steps.
   __host__ __device__ static unsigned lead_mask(const DigitProjection<Levels, kRows>& data) {
     if constexpr (Levels == 1)
       return ~0u;

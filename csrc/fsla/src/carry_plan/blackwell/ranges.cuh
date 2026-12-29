@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "carry_plan/blackwell/launch.cuh"
+#include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/warp.cuh"
@@ -99,7 +100,6 @@ struct RangeWork {
         dest += stride / Extent;
       }
       held.reduce<Extent>().template store<false>(dest, leader, 0);
-      start += stride;
     }
     //: A writer holds a whole number of extents. Only the last
     //: partial strip needs predicates and it has fewer than 256 words.
@@ -131,6 +131,7 @@ __device__ __forceinline__ void write_ranges(const Arguments& args, unsigned wri
   const auto& mask = args.masks[row][level];
   const auto words = mask.writer_words;
   if (first >= words) return;
+#pragma unroll 1
   for (unsigned writer = writer_first; writer < args.writers; writer += writer_step) {
     const auto& record = args.records[writer];
     const auto& traversal = row == args.read_terms ? record.fold : record.read;

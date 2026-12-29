@@ -153,8 +153,8 @@ producer can proceed all the way through a window without waiting on another pro
 
 Give lane l token positions 128l through 128l+127 of each list. Mask word j is at
 4l+j relative to its window. Select the original mask for extent one and the planner's
-projected mask otherwise. The plane row is writer times ceil(tokens/32) plus the absolute
-word position. The column is the origin plus the tile coordinate on that axis, in units
+projected mask otherwise. The writer base advances by ceil(tokens/32) times the aligned width in words.
+Each token word within that writer advances by the aligned width divided by the extent. The column is the origin plus the tile coordinate on that axis, in units
 of the extent. Use wide pointer arithmetic. Equal projected columns within a bundle
 can share a load. For successive bundles of the same term and window, retain
 the four intersected common words while every non-varying column stays fixed.
@@ -354,8 +354,8 @@ The width, offset, traversal and tail remain data. Only the level count controls
 the number of issue sites.
 
 Reserve 512 TMEM columns. State occupies 0–255 and metadata 256–263.
-Group t owns a 16-column input port at 264+16t, used as two fold K16
-stages or one read K32 stage. For W workers in the phase use P = min(W,128/S)
+Group t owns a 16-column input port at 264+16t, used as two fold stages of K = 16
+or one read stage of K = 32. For W workers in the phase use P = min(W,128/S)
 partial slots. Read partials start at 328 + (S+8) × (i mod P) for
 phase-local index i. The quarter assignment still uses i, including when
 the partial is shared.
@@ -512,7 +512,7 @@ Join concurrent pairs before any helper exports the owner's last update.
 ### Read stripe
 
 A rank owns 32 tokens, one per lane. Each lane supplies its scale and
-transfer coordinate and expands both K16 vectors. For 60 tokens with
+transfer coordinate and expands both 16-leaf vectors. For 60 tokens with
 local index 2, ranks 2 and 3 own 32 and 28 tokens. The issuer owns
 logical quarter three even when empty.
 
@@ -536,16 +536,16 @@ Predicate each leading load by row and projected width.
 In `Worker::read_run`, keep one absolute K cursor. An outside digit's stride
 is the product of the faster extents. Refresh an FP32 prefix only when
 the corresponding faster digits wrap. The first outside stride gives
-the full leading width even across register bands. A pair of K16 steps
+the full leading width even across register bands. A pair of 16-leaf steps
 at width 16 selects two adjacent bytes in one permutation and scales the
 same leading vector twice. Only a parent of stride 16 can change between
-the two halves. Wider vectors reuse one factor through both K16 steps
+the two halves. Wider vectors reuse one factor through both 16-leaf steps
 and through the next pair when the width is 64.
 
 Test the private input's reuse with a nonblocking probe before expansion.
 Vote on that result after the fragments are in registers. Only a failed
 vote takes the suspending wait. Then store 16 words together or
-eight words for a lone K16. The first dependent issue takes the image
+eight words for a single 16-leaf step. The first dependent issue takes the image
 and any shared result turn. The issuer starts at the descriptor seed
 and advances by the number of lines consumed. A stripe can cross a
 segment only at full segment width. At that boundary the value plane

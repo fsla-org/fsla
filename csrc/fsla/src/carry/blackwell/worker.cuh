@@ -476,6 +476,7 @@ struct Worker {
                   unsigned(ops::warp_uniform(min(band / 16, Layout::kReadBatch))), maps,
                   ops::taken_here(result_gate())};
     }
+
     const auto record_offset = ops::taken_here(4 * lane);
     const auto record_index = ops::taken_here((lane % 16) >> 2);
 #pragma unroll 1
@@ -536,6 +537,7 @@ struct Worker {
     const bool concurrent = workers < Layout::kSchedulers;
     const auto reader_first = route.reader_first();
     const StateOwner<Share> owner{team, rank, lane, slice};
+
 #pragma unroll 1
     for (unsigned w = 0; w < windows; ++w) {
       const bool prior = w >= fresh;

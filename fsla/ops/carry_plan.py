@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE CARRY'S PLANNING LAUNCH, its Python face (docs/specs/kernels/planning-launch.md).
 
-:func:`plan_carry` runs the planning launch over a call: each writer's plan and the per-level range words the carry reads, into one
-uint8 workspace. The carry launches dependent on it (programmatic dependent launch) and reads both
+:func:`plan_carry` publishes each writer's plan and the per-level range words into one uint8 workspace.
+The carry launches dependent on it (programmatic dependent launch) and reads both
 (:func:`fsla.ops.carry.carry`).
 
 The host layout sizes :func:`plan_workspace` before the device chooses its geometry.
@@ -30,7 +30,8 @@ def plan_carry(masks: Masks, density: torch.Tensor, widths, heads, tokens: int, 
     """The workspace the planning launch wrote for ``masks``, zeroed when made. ``widths`` are the digits of each of the
     call's levels; ``heads`` is ``(batch terms, batch heads)``, 1 to 16 read terms per write head; ``tokens`` the
     call's tokens a head; ``dv`` the true value width. A present mask is int32 ``[B, H_w, ceil(tokens / 32), width]``, one a
-    (head, level); ``density`` is ``[B, H_w, 1 + G, D]``. ``descriptor`` is the call's (:class:`fsla.ops.descriptor.Descriptor`, the
+    (head, level); ``density`` is ``[B, H_w, 1 + G, D]``. ``descriptor`` is the call's
+    (:class:`fsla.ops.descriptor.Descriptor`, the
     prefill's), whose arm the planning launch's matcher picks."""
     workspace, launch = bind_plan(masks, density, widths, heads, tokens, dv, descriptor)
     launch()

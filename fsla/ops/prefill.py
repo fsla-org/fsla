@@ -83,6 +83,7 @@ def validate_context(ctx: PrefillContext) -> None:
     _check_value_width(int(values.shape[-1]))
     if decay is not None:
         decay.validate_against(routes.topology)
+
     if ctx.state is not None and not isinstance(ctx.state, FSLAState):
         raise TypeError(
             "prefill's `state` argument is a fsla.FSLAState (fsla.dense_state(...), or a layer's new_state), got "

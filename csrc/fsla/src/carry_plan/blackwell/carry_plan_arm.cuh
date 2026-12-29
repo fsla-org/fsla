@@ -42,6 +42,7 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
   if (!rank) {
     const unsigned cta = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
     const unsigned stride = gridDim.x * gridDim.y * gridDim.z;
+#pragma unroll 1
     for (unsigned writer = cta; writer < args.writers; writer += stride)
       select_geometry<Levels, Share, Window, Bt>(args, writer, thread);
   }
