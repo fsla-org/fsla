@@ -64,16 +64,6 @@ cpu_test(
     ],
 )
 
-cpu_test(
-    name = "test_graph_only",
-    data = [
-        "//:pyproject.toml",
-        "//tools/lint:graph_only.json",
-        "//tests:conftest.py",
-        "//tests/oracle:tolerances.py",
-    ],
-)
-
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

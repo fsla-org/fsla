@@ -14,6 +14,7 @@ exports_files(
 cpu_test(
     name = "test_api_contract",
     data = [
+        "//fsla/ops:descriptor",
         "//fsla/ops:validation",
         "//fsla/ops:decode",
         "//fsla/ops:prefill",

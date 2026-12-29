@@ -9,7 +9,7 @@ planner's launch function's (:func:`fsla.ops.decode.decode_launch`).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 
 from fsla.ops._ext import device_index, extension, owed_descriptor
 
@@ -42,7 +42,6 @@ def call_facts(kernel: str) -> tuple[str, ...]:
     return tuple(extension().fsla_call_facts(kernel).split(","))
 
 
-@cache
 def _descriptor(kernel: str, device: int, call: tuple[tuple[str, int], ...], serving: str) -> Descriptor:
     ext = extension()
     names = call_facts(kernel)
@@ -99,14 +98,14 @@ def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
     return {f"stored_level_{k + 1}": order[k] + 1 if k < len(order) else 0 for k in range(depth)}
 
 
-@cache
+@lru_cache
 def _decode_descriptor(widths: tuple[int, ...], d_v: int, read_terms: int, order: tuple[int, ...],
                        batch_heads: int, device: int, stamp: int = 0) -> Descriptor:
     return descriptor(kernel="decode", device=device, stamp=stamp, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
                       **level_facts("decode", widths), **order_facts("decode", order))
 
 
-@cache
+@lru_cache
 def _prefill_descriptor(widths: tuple[int, ...], d_v: int, tokens: int, batch_terms: int, stateful: bool, order,
                         device: int, stamp: int, serving: str = "") -> Descriptor:
     return descriptor(

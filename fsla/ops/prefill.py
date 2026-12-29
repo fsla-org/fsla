@@ -154,6 +154,29 @@ def prefill(
     return _prefill_into(routes, values, masks, density, state=state, out=None), state
 
 
+def _check_launch_layout(routes: RouteFactors, values: torch.Tensor, masks: Masks) -> None:
+    """Check storage supplied by the caller before allocating any kernel workspace.
+
+    ScaledBlock already checks the digit and scale planes. The physical token axis must
+    match the call, since carry consumes the full allocation. Values and present mask
+    words are read as contiguous 16-byte vectors by carry and its planner.
+    """
+    if routes.read[0].data.shape[2] != routes.tokens:
+        raise ValueError("prefill takes whole 64-token row tiles")
+    if values.dtype != torch.bfloat16:
+        raise TypeError(f"prefill values must be torch.bfloat16, got {values.dtype}")
+
+    def check(tensor: torch.Tensor, name: str) -> None:
+        if not tensor.is_contiguous():
+            raise ValueError(f"prefill {name} must be contiguous")
+        if tensor.data_ptr() % 16:
+            raise ValueError(f"prefill {name} must have a 16-byte aligned base")
+
+    check(values, "values")
+    for mask in masks.tensors():
+        check(mask, "mask")
+
+
 def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None,
                   order: tuple[int, ...] | None = None) -> torch.Tensor:
     """Bind a layer-owned vector view, or allocate a physical result for the standalone op."""
@@ -162,6 +185,7 @@ def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | 
     if out is not None and out.requires_grad:
         raise BackwardNotImplemented("FSLA prefill requires a destination without gradients")
     descriptor = descriptor_of(ctx)
+    _check_launch_layout(routes, values, masks)
     return _PrefillNode.apply(ctx, descriptor, out, *operands_of(routes, values), density)
 
 

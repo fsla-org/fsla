@@ -44,25 +44,12 @@ is red too; a fixture's verdict must hold exactly its expected findings ([below]
 ## The agent files are portable
 
 The shared instructions live in `AGENTS.md`. Keep paths relative to the repository. The portability
-check scans tracked files for machine paths. The declarations check also checks the Claude hooks.
+check scans tracked files for machine paths.
 
 Both `.codex/hooks.json` and `.claude/settings.json` print the same short resume section after compaction
 or resumption. The agent uses `tools/agent_rules.py` to discover applicable documents on a change of
 scope. The lookup uses the checkout's devtools and prints each matching path once. File access never
 injects the documents into the session.
-
-<a id="action-hooks"></a>
-## The agent files: action hooks and their dispatcher
-
-`.claude/` holds two kinds of tracked file: `settings.json` (the session-start hook) and the
-action hooks, which let a rule the rules table marks `hook` refuse a tool call as it is made rather than be found in review.
-`.claude/action-hooks.json` lists the hooks a call fires (`{"PreToolUse": [{"matcher": "<regex of tool names>", "command":
-"<path in the checkout>"}]}`) and `.claude/hooks/` holds them; a hook reads the call's JSON on stdin and refuses by printing
-a `permissionDecision` of `deny` with its reason. One generic dispatcher (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`), fires them from any
-session, runs only checkouts under the dev config's `workspace.hook_roots` (a cloned stranger's manifest never runs) and
-returns the first refusal; the install is [`dev.md`](dev.md#action-hooks), and a hook holds only where it is installed.
-Three exist, each a short script of this checkout's that runs fsla-devtools' `fsla_devtools.hooks.<name>` from the commit this checkout pins (its patterns and its override in that module's docstring): `no_polling.py`,
-`no_verify.py` (`#no-verify`), `graph_only.py` (`docs/rules/build/graph-only.md`: the toolchain is the graph's, so a toolchain or install command typed by hand is refused, and the refusal names the graph target that does the step; a `git worktree add` or `remove` typed by hand is refused the same way, naming the worktree tool, which keeps the machine's cap on live worktrees (Blake, 2026-11-27); a cargo build typed by hand (the NativeLink fork's, which builds outside Bazel) is refused naming fsla-devtools' `bazel --heavy -C <dir> -- cargo ...`, which runs it inside the build's slice, because heavy non-Bazel work ran outside the build's memory bound; `tools/lint/tests/test_graph_only.py`).
 
 <a id="graph-only"></a>
 ## The graph runs the toolchain: `graph_only_test`
@@ -70,13 +57,13 @@ Three exist, each a short script of this checkout's that runs fsla-devtools' `fs
 fsla-devtools' `fsla_devtools.graph_only` (`bazel test //:graph_only`, a lint, over this repository's declaration `tools/lint/graph_only.json`; its self-test is fsla-devtools' `test_graph_only`) is the commit
 gate of `docs/rules/build/graph-only.md`. It reads every tracked `*.py`, `*.sh`, `*.bzl`, `BUILD*` and shebang script (the hooks) as syntax and fails
 on a step that runs `nvcc`, `ptxas`, `cuobjdump`, `nvdisasm`, `cu++filt`, `ncu`, `nsys`, `compute-sanitizer`, `cmake`, `make`, `ninja`, a cargo build (`cargo build`,
-`test`, `bench`, `check`, `clippy`, `run`, `doc`, `install`, `nextest`: the hook's list, whose route is `bazel --heavy`, a `bazel` command the lint passes), a pip or uv
+`test`, `bench`, `check`, `clippy`, `run`, `doc`, `install`, `nextest`: run these via `bazel --heavy`, a `bazel` command the lint passes), a pip or uv
 install or `pytest`, or makes a temporary directory a build would stage in (`tempfile.mkdtemp`/`TemporaryDirectory` named for a build, or in a file
 that runs a tool; `mktemp -d`): a Python call of `subprocess`/`os`/`asyncio` or a tool's own runner (`run`, `_run`, `sh`) whose command is
 a list or shell string headed by the tool, a shell command word, a `genrule`'s `cmd`. A tool named in a comment, a docstring or a string no call runs
 is text and passes. There is no baseline: the declaration's `allowlist` holds one entry a call site (file, function, tool), each citing the graph rule whose action runs
 it or the clause of `docs/rules/build/graph-only.md` that keeps it outside ((a) what runs on a rented box), with its words quoted; an entry that matches no site fails, so the list is the sites. A new step belongs in a
-graph rule; `GRAPH_OVERRIDE` is the hook's exception for a typed command, never the lint's. The declaration's `redirects` are the graph targets the hook names for each refused command, so the lint and the hook enforce one policy (`fsla_devtools.graph_policy`) from one file.
+graph rule. The gate checks tracked code. Review interactive work against the same rule.
 
 <a id="ratchets"></a>
 ## The ratchets

@@ -232,6 +232,64 @@ def test_prefill_checks_both_state_axes_before_dispatch(batch, heads):
         validate_context(dataclasses.replace(context, state=swapped))
 
 
+@pytest.mark.parametrize(("defect", "reason"), [
+    ("dtype", "bfloat16"),
+    ("values pitch", "values must be contiguous"),
+    ("values offset", "values must have a 16-byte aligned base"),
+    ("mask pitch", "mask must be contiguous"),
+    ("mask offset", "mask must have a 16-byte aligned base"),
+    ("tokens", "whole 64-token"),
+])
+def test_direct_prefill_rejects_before_workspace(monkeypatch, defect, reason):
+    from fsla.ops import prefill
+
+    routes = _grouped(2, 1, T=63 if defect == "tokens" else 64)
+    masks, density = fsla.masks_and_density(routes)
+    values = torch.ones(2, routes.tokens, 1, 8, dtype=torch.bfloat16)
+
+    def broken(tensor):
+        if defect.endswith("pitch"):
+            return tensor.new_empty((*tensor.shape, 2))[..., 0]
+        return tensor.new_empty(tensor.numel() + 1)[1:].view_as(tensor)
+
+    if defect == "dtype":
+        values = values.float()
+    elif defect.startswith("values"):
+        values = broken(values)
+    elif defect.startswith("mask"):
+        masks = dataclasses.replace(masks, write=(broken(masks.write[0]), *masks.write[1:]))
+    monkeypatch.setattr(prefill, "descriptor_of", lambda ctx: object())
+    monkeypatch.setattr(prefill, "_build_workspace", lambda *args: pytest.fail("workspace allocation"))
+    with pytest.raises(TypeError if defect == "dtype" else ValueError, match=reason):
+        fsla.prefill(routes, values, masks, density)
+
+
+def test_descriptor_eviction_preserves_held_calls_and_rebuilds_by_shape(monkeypatch):
+    from fsla.ops import descriptor as module
+
+    make = module._prefill_descriptor
+    make.cache_clear()
+    monkeypatch.setattr(module, "descriptor", lambda **facts: facts)
+    schema = ("width_bits_1", "width_bits_2", "stored_level_1", "stored_level_2")
+    monkeypatch.setattr(module, "call_facts", lambda kernel: schema)
+
+    def get(tiles):
+        return make((16, 16), 64, 64 * tiles, 1, False, (0, 1), 0, 0)
+
+    try:
+        held = get(1)
+        assert get(1) is held
+        limit = make.cache_info().maxsize
+        assert limit and limit > 0
+        for tiles in range(2, limit + 2):
+            get(tiles)
+        assert make.cache_info().currsize == limit
+        rebuilt = get(1)
+        assert rebuilt is not held and rebuilt == held and held["tokens"] == 64
+    finally:
+        make.cache_clear()
+
+
 def test_prefill_accepts_multiple_terms():
     """The prefill's kernels process all terms -- the values a write head's, the bundle's rows its term planes' -- so its
     fast-fail admits a grouped bundle (the decode step does too: G is a compiled axis of its arms)."""

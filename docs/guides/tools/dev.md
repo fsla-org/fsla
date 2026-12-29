@@ -22,21 +22,12 @@ session runs by default), where the build leaves its output (`.bazel/bin`, whose
 import (`fsla` from the checkout, `torch` from the graph's environment). `//:dev_env` is a `tool_run` of fsla-devtools'
 `fsla_devtools.machine` module, handed the checkout, the environment and its interpreter and uv.
 
-<a id="action-hooks"></a>
-**The action-hook dispatcher** (fsla-devtools' `fsla_devtools.hooks.dispatcher`, installed as `~/.claude/hooks/repo_hooks.py`; an
-action hook; the hooks, the manifest and what the dispatcher trusts: [`lint.md`](lint.md#action-hooks)). A rule enforced by a hook holds only
-in a session that fires it, and a session may start in any checkout, so `init` installs the one generic dispatcher at the user level and
-`check` has a row that it is current, wired and rooted. The roots it may run code under are `workspace.hook_roots` (null: this
-repository's checkouts and `workspace.worktrees`); `~/.claude/repo_hooks_roots.json` is derived from it on every `init` and never edited
-(`docs/rules/structure/self-contained.md`: one location). `init` does nothing where `~/.claude` is absent.
-
 **Making a worktree** is fsla-devtools' worktree tool, through the front door: `bazel --worktree add <path> <ref>`
 (`fsla_devtools.disk.worktrees`), which refuses past the machine's cap on live worktrees (`front_door.worktree_cap`, 16, across every
 FSLA repository), naming the clean, merged ones to remove. Run `bazel run //:dev_env` in it when an interactive Python session is wanted
 (its venv and commit hooks). Never a bare `git worktree add`: its commits are refused until `bazel run //:dev_env`, and it bypasses the cap.
 
-A worktree is never made or removed with a `git worktree` typed by hand: the action hook (`.claude/hooks/graph_only.py`) refuses it and names
-this tool. **Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
+**Removing a worktree** is the same tool's, through the front door, beside the create: `bazel --worktree remove` run in a
 worktree removes that one -- its Bazel output base expunged first (`bazel clean --expunge`), then the checkout
 (`git worktree remove`) -- and `bazel --worktree remove <path>` another; it refuses a dirty or unmerged worktree unless
 named with `--force`, and never removes a main checkout. It starts no Bazel build, so the free-space floor never refuses

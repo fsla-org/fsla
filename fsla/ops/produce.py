@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import lru_cache
 
 import torch
 import torch.nn.functional as F
@@ -180,12 +180,12 @@ def _facts(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> dict[
                                x.shape[0] * H_w * layout.read_terms, write, read)
 
 
-@cache
+@lru_cache
 def _cached_produce_prefill(device: int, call: tuple[tuple[str, int], ...]) -> Descriptor:
     return descriptor(kernel="produce_prefill", device=device, **dict(call))
 
 
-@cache
+@lru_cache
 def _cached_produce_decode(device: int, call: tuple[tuple[str, int], ...]) -> Descriptor:
     return descriptor(kernel="produce_decode", device=device, **dict(call))
 

@@ -12,7 +12,9 @@ applies-to:
 A DESCRIPTOR is the validated run-time context of a call: every device fact (from the card's hardware facts) and every
 call fact (the bundles' extents and declaration, whether a state is supplied, the operands' device), checked
 against the contract before any launch, reusable and hashable. It is built by each call from what it is handed, through
-the producer's memoized builders (`fsla.ops.produce`).
+the prefill, decode and producer builders. Each caches the 128 most recently used call shapes.
+The keys and results hold scalar facts and device indices. Eviction frees the cache's reference.
+A prepared launch retains its own descriptor. Fixed kernel schemas and device windows are cached separately.
 
 <a id="widths"></a>A kernel's level width fact (`width_bits_k`) is the log2 of an ALIGNED width, a power of two from 16 to 256: the
 kernel ops' descriptors take no other. Any logical width from 1 to 256 is the producer's, which writes the aligned

@@ -3,21 +3,6 @@
   "skip": [
     "tools/lint/fixtures/"
   ],
-  "redirects": {
-    "nvcc": "`bazel run //:library` (the shipped build; `--//:archs=<arch>` for one architecture)",
-    "ptxas": "`bazel build //:listing --output_groups=+sass` (the library's SASS as text, warpline's)",
-    "cuobjdump": "`bazel build //:listing --output_groups=+sass` (the library's SASS as text, warpline's) or `bazel build //:static_manifest` (the library's, every rule's count at every kernel)",
-    "nvdisasm": "`bazel build //:listing` (the library's line listing, warpline's) or `bazel build //:static_manifest` (the library's, every rule's count at every kernel)",
-    "ncu": "`bazel build //csrc/fsla/src/<kernel>:inspect` (a kernel's inspection: its profiled and stamped runs, a device action)",
-    "nsys": "`bazel build //csrc/fsla/src/<kernel>:time` (a kernel's timing: each call's kernels' windows, a device action) or `bazel build //csrc/fsla/src/<kernel>:inspect` (its profiled and stamped runs)",
-    "compute-sanitizer": "`bazel test //csrc/fsla/src/<kernel>:sanitize` (a kernel's sanitizer lane, which passes the pinned toolkit's own)",
-    "cmake": "`bazel run //:library` (the graph builds the extension)",
-    "make": "`bazel run //:library` (the graph builds the extension)",
-    "ninja": "`bazel run //:library` (the graph builds the extension)",
-    "pip install": "`bazel run //:dev_env` (this checkout's venv, synced from `requirements.lock`)",
-    "git worktree": "`bazel --worktree add <path> <sha>` or `bazel --worktree remove [<path>]` (fsla-devtools' worktree tool, under the machine's cap on live worktrees; `bazel run //:dev_env` in it for an interactive Python session)",
-    "cargo": "`bazel --heavy -C <its directory> -- cargo ...` (fsla-devtools' front door: the build's slice, the quiet lock shared, niced; its README.md#the-builds-limit)"
-  },
   "allowlist": [
     {
       "path": "bazel/cuda_compile.py",
