@@ -21,12 +21,10 @@ from fsla.ops.produce import produce_decode
 from fsla.routing.quant import tile_shape
 
 
-@pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 95, 97, 127, 129, 136])
-def test_direct_decode_refuses_unsupported_widths_before_dispatch(d_v):
-    values = torch.empty(1, 1, 2, d_v, dtype=torch.bfloat16)
-    routes = SimpleNamespace(tokens=1, compact=True, batch=1, write_heads=2, device=values.device)
-    with pytest.raises(ValueError, match=rf"multiple of 8 up to 128.*d_v={d_v}\b"):
-        fsla.decode_step(routes, values, None)
+@pytest.mark.parametrize("routes", [None, SimpleNamespace(tokens=1, compact=True)])
+def test_direct_decode_requires_a_route_factors_bundle(routes):
+    with pytest.raises(TypeError, match="RouteFactors"):
+        fsla.decode_step(routes, None, None)
 
 
 def _layer_step(logical):
@@ -37,6 +35,14 @@ def _layer_step(logical):
     with torch.no_grad():
         routes, values = produce_decode(x, routing, layer._weights(x))
     return layer, routes, values.to(torch.bfloat16)
+
+
+@pytest.mark.parametrize("d_v", [0, 1, 2, 3, 7, 10, 13, 33, 63, 65, 95, 97, 127, 129, 136])
+def test_direct_decode_refuses_unsupported_widths_before_dispatch(d_v):
+    _, routes, _ = _layer_step(8)
+    values = torch.empty(1, 1, 2, d_v, dtype=torch.bfloat16)
+    with pytest.raises(ValueError, match=rf"multiple of 8 up to 128.*d_v={d_v}\b"):
+        fsla.decode_step(routes, values, None)
 
 
 @pytest.mark.parametrize("logical, width", [(width - pad, width) for width in range(8, 129, 8) for pad in (0, 7)])

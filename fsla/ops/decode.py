@@ -16,6 +16,7 @@ from fsla.ops.descriptor import Descriptor, _decode_descriptor
 from fsla.ops.prefill import VALUE_PIECE
 from fsla.ops.trace import span
 from fsla.ops.validation import refuse_backward
+from fsla.routing.factors import RouteFactors
 
 #: The widest stored value row served by the decode arms.
 MAX_VALUE_WIDTH = 128
@@ -148,6 +149,8 @@ def validate_context(routes, values, state, decay) -> None:
         raise NotImplementedError(
             f"decode_step refuses a decay (got {type(decay).__name__}): no FSLA v1 call runs a decaying recurrence -- "
             "decay is in the interface and outside the first paper's scope (docs/specs/interface/decay.md). Pass decay=None.")
+    if type(routes) is not RouteFactors:
+        raise TypeError(f"decode_step's first argument must be a RouteFactors bundle, got {type(routes).__name__}")
     if routes.tokens != 1:
         raise ValueError(f"the decode step consumes exactly one token, got T={routes.tokens}")
     if not routes.compact:

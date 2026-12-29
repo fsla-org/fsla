@@ -145,6 +145,18 @@ def test_the_steps_set_up_on_a_decode_cell_and_its_reset_restores_the_plane_the_
     assert first.write[0].shape[:2] == (1, 1)
 
 
+def test_batched_decode_chain_supplies_contiguous_values_in_token_order():
+    import dataclasses
+
+    from fsla_devtools.cells.decode import realize
+
+    cell = dataclasses.replace(by_name("decode-alt-k4-64x64-T64-carried-h2-s7241"), B=2, tokens=3)
+    chain, _ = decode_cells.steps(cell, device="cpu")
+    values = [v for _, v in chain]
+    assert all(v.is_contiguous() for v in values)
+    assert torch.equal(torch.cat(values, dim=1), realize(cell, device="cpu").v)
+
+
 def test_a_carried_decode_cells_state_is_its_entry():
     """`seed` is `materialize`'s inverse: the carried cell's entry, canonical leaf order, comes back from the plane within
     the store's quantum (an s24 mantissa of each 32-channel group's largest: under ``2^-22`` of the entry's largest)."""
