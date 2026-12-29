@@ -23,35 +23,39 @@ import torch
 from fsla.ops._ext import call_passes, extension
 from fsla.ops.carry_plan import plan_workspace, present_masks
 
-__all__ = ["carry"]
+__all__ = ["bind_carry", "carry"]
 
 
 def carry(routes, values, masks, density, descriptor, state_in=None, state_out=None,
-          workspace=None, *, products=None) -> tuple[torch.Tensor, torch.Tensor]:
+          workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 ``[B, H_w, T, d_v]`` and ``[B, H_w, T]``, the weighted sums across terms
-    from ``state_in`` or a zero state. ``products`` lets prefill share the prepared factors with intra.
+    from ``state_in`` or a zero state.
     ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (rows and scales are plane-major),
     ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
     a (head, level), the density ``[B, H_w, 1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
-    call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
+    call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks.
+
+    reserved: standalone oracle and contract tests supply state_in and state_out independently to verify
+    continuation and inspect workspace after a rejected launch. Composed prefill uses bind_carry directly.
+    """
     num, den = output_planes(routes, values)
-    launch = _bind_carry(routes, values, masks, density, descriptor, num, den,
-                        state_in, state_out, workspace, products)
+    launch = bind_carry(routes, values, masks, density, descriptor, num, den,
+                       state_in, state_out, workspace)
     call_passes(descriptor, launch)
     return num, den
 
 
 def prepare_carry(routes, values, masks, density, descriptor, num, den, *, state_in=None, state_out=None, products=None):
     """Run both launches once, then bind numerical replay to this workspace and its immutable inputs."""
-    launch = _bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out, products=products)
+    launch = bind_carry(routes, values, masks, density, descriptor, num, den, state_in, state_out, products=products)
     launch()
     return partial(launch, prepared=True)
 
 
-def _bind_carry(routes, values, masks, density, descriptor, num, den, state_in=None, state_out=None,
-                workspace=None, products=None):
+def bind_carry(routes, values, masks, density, descriptor, num, den, state_in=None, state_out=None,
+               workspace=None, products=None):
     """Bind both launches. Reusing the plan requires the same immutable mask and density inputs."""
     widths = routes.aligned_topology.widths
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):

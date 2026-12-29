@@ -43,8 +43,12 @@ The input planes have physical length T. The writable BF16 view has shape `[B, L
 `T - 64 < L <= T`. A packed standalone result uses L = T. The layer can bind a slice of a packed
 parent. Its base includes the slice origin and must be 16-byte aligned. Channels and heads are
 consecutive. The token stride spans at least H whole heads and the batch stride at least L whole
-token strides. Both are positive. The address span, including any gaps, must fit without overflow
+token strides. Only axes with multiple entries constrain their strides. When L is one, a batch
+stride need only span at least H whole heads. The address span, including any gaps, must fit without overflow
 and be disjoint from both inputs. Each call receives only its local view and physical planes.
+
+The native entry accepts epsilon in the positive normal FP32 range. The Python binding uses
+`READOUT_EPS` for every call, including a row of zero mass.
 
 There is no tensor step and no reduction.
 

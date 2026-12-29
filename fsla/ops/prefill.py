@@ -10,10 +10,10 @@ import torch
 
 from fsla._state import FSLAState
 from fsla.ops._ext import call_passes
-from fsla.ops.carry import carry, scale_products
+from fsla.ops.carry import bind_carry, output_planes, scale_products
 from fsla.ops.carry_plan import plan_workspace, present_masks
-from fsla.ops.intra import intra
-from fsla.ops.readout import readout
+from fsla.ops.intra import bind_intra
+from fsla.ops.readout import bind_readout
 from fsla.ops.trace import span
 from fsla.ops.validation import BackwardNotImplemented, operands_of, refuse_backward
 from fsla.routing.factors import RouteFactors
@@ -191,12 +191,16 @@ def _launch(ctx, descriptor, workspace, plane, out=None):
     routes, values = ctx.routes, ctx.values
     y = values.new_empty(values.shape, dtype=torch.bfloat16) if out is None else out
     products = scale_products(routes)
+    num, den = output_planes(routes, values)
+    carry = bind_carry(routes, values, ctx.masks, ctx.density, descriptor, num, den,
+                       state_in=plane, state_out=plane, workspace=workspace, products=products)
+    intra = bind_intra(routes, values, num, den, descriptor, dependent=True, products=products)
+    readout = bind_readout(num, den, y, descriptor)
 
     def run():
-        num, den = carry(routes, values, ctx.masks, ctx.density, descriptor, state_in=plane,
-                         state_out=plane, workspace=workspace, products=products)
-        intra(routes, values, num, den, descriptor, dependent=True, products=products)
-        readout(num, den, y, descriptor)
+        carry()
+        intra()
+        readout()
         return y
 
     return call_passes(descriptor, run)

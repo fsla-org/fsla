@@ -174,7 +174,9 @@ def test_the_composed_call_binds_only_stamped_rows_before_any_launch(monkeypatch
     assert [(k, row) for _, k, row in copies] == [(k, row) for _, k, row in launches[:1]]
     assert stream.index(copies[-1]) < stream.index(launches[0])
     assert between_launches(stream) == []
-    assert any(entry[0] == "op" for entry in stream)
+    # Only the numerator and mass need zeroing, once before HOLD binds the planner.
+    zeroes = [i for i, event in enumerate(stream) if event[:2] == ("op", "aten.zeros.default")]
+    assert len(zeroes) == 2 and zeroes[-1] < stream.index(copies[0])
 
 
 def test_standalone_intra_launches_once_without_rows(monkeypatch, probe):

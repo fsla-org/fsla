@@ -123,9 +123,7 @@ void tasks(blackwell::Arguments& args) {
 void run(Tensor out, Tensor state, Tensor joint, Tensor arrivals, std::vector<Tensor> read,
          std::vector<Tensor> write, std::vector<Tensor> read_scale, std::vector<Tensor> write_scale,
          Tensor values, double eps, I64 ctas, std::vector<I64> descriptor, bool dependent) {
-  check_arch_table();
-  STD_TORCH_CHECK(values.is_cuda(), "decode values must be CUDA");
-  const auto device = values.get_device_index();
+  const auto device = check_arch_table(values, "decode values");
   const DeviceGuard guard(device);
   const auto facts = plan::checked_descriptor<plan::decode::Kernel>(descriptor, device, "decode");
   const auto call = plan::decode_call(facts);

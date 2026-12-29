@@ -8,6 +8,7 @@ import torch
 
 import fsla
 from fsla.ops import readout as readout_ops
+from fsla.ops._ext import extension
 from fsla.routing.types import Topology
 from tests.descriptors import prefill_descriptor
 from tests.oracle.readout import model
@@ -84,6 +85,33 @@ def test_destination_view(length, width):
     assert torch.equal(parent.view(torch.int16), expected.view(torch.int16))
 
 
+@pytest.mark.parametrize(("batch", "length", "heads", "strides"), [
+    (2, 64, 1, (512, 8, 512, 1)),  # head-major singleton transposed into token order
+    (1, 64, 2, (0, 16, 8, 1)),
+    (2, 1, 2, (24, 0, 8, 1)),
+    (1, 1, 1, (0, 0, 0, 1)),
+])
+def test_unused_destination_strides(batch, length, heads, strides):
+    num = torch.randn(batch, heads, 64, 8, device="cuda")
+    den = torch.rand(batch, heads, 64, device="cuda")
+    storage = torch.full((1040,), -1., dtype=torch.bfloat16, device="cuda")
+    view = storage.as_strided((batch, length, heads, 8), strides, 8)
+    expected = storage.clone()
+    expected.as_strided(view.shape, strides, 8).copy_(model(num.cpu(), den.cpu())[:, :length])
+    readout_ops.readout(num, den, view, _call(batch, heads, 64, 8))
+    assert torch.equal(storage, expected)
+
+
+@pytest.mark.parametrize("eps", [0., -1., 1e-100, 2. ** -127, 1e100, float("inf"), float("nan")])
+def test_invalid_raw_epsilon_leaves_output_untouched(eps):
+    num = torch.zeros(1, 1, 64, 8, device="cuda")
+    den = torch.zeros(1, 1, 64, device="cuda")
+    y = torch.full((1, 64, 1, 8), -1., dtype=torch.bfloat16, device="cuda")
+    with pytest.raises(RuntimeError, match="readout eps"):
+        extension().readout(num, den, y, eps, list(_call(1, 1, 64, 8).words))
+    assert (y == -1).all()
+
+
 def test_destination_replay():
     """Replaying writes the same view with fresh data, including a wholly masked final run."""
     num = torch.ones(2, 3, 128, 128, device="cuda")
@@ -123,6 +151,9 @@ def test_destination_rejects_unsafe_views():
     with pytest.raises(RuntimeError, match="pitches"):
         readout_ops.readout(num.repeat(2, 1, 1, 1), den.repeat(2, 1, 1),
                             base.as_strided((2, 2, 1, 8), (8, 8, 8, 1)), _call(2, 1, 64, 8))
+    with pytest.raises(RuntimeError, match="pitches"):
+        readout_ops.readout(num.expand(1, 2, 64, 8).contiguous(), den.expand(1, 2, 64).contiguous(),
+                            base.as_strided((1, 1, 2, 8), (0, 0, 0, 1)), _call(1, 2, 64, 8))
     # The second row aliases the plane beyond the destination's 32-byte dense payload.
     for source in ("num", "den"):
         storage = torch.ones(16 + num.numel(), device="cuda")

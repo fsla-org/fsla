@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+#include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/select.cuh"
@@ -93,6 +94,8 @@ __global__ __launch_bounds__(kThreads, 1) void intra_kernel(
   //: @region exit
   ops::rendezvous();
   if (warp == kIssuer) ops::release_tensor<Layout::kColumns>(edges.tensor_base);
+  //: The reductions can overlap carry. Join its grid before leaving the dependent kernel.
+  ops::dependency_wait();
 }
 
 template <int Channels, int Depth, int Widest, int Window, int Stamp>

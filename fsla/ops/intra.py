@@ -36,24 +36,21 @@ __all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH"
            "bind_intra", "intra", "reads"]
 
 
-def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
-          dependent: bool = False, products=None) -> None:
+def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor) -> None:
     """ADD the within-window pairs into ``num`` fp32 ``[B, H_w, T, d_v]`` and ``den`` fp32 ``[B, H_w, T]``,
     weighting each term before addition. ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (contiguous u8
     ``[B, P, T, W]`` digits at each level with 128-byte aligned bases and plane-major scales).
     ``values`` holds v_proj's raw bf16 ``[B, T, H_w, d_v]`` output. The intra's matcher picks an arm from
-    the prefill ``descriptor`` (:class:`fsla.ops.descriptor.Descriptor`). ``dependent``
-    launches it dependent on the stream's last launch, the prefill's carry (:func:`fsla.ops.prefill.prefill`): it starts
-    once every
-    carry CTA has, on the SMs the carry leaves (docs/specs/kernels/intra.md#own-kernel); else after it."""
-    launch = bind_intra(routes, values, num, den, descriptor, dependent=dependent, products=products)
+    the prefill ``descriptor`` (:class:`fsla.ops.descriptor.Descriptor`). Standalone calls use ordinary stream ordering."""
+    launch = bind_intra(routes, values, num, den, descriptor)
     call_passes(descriptor, launch)
 
 
 def bind_intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor, *,
                dependent: bool = False, products=None):
     """The launch of the intra's arm over the call's operands, bound: the levels' read and write rows, the prepared
-    writer and read products (``products``, else made here as the carry's are), the values and the planes."""
+    writer and read products (``products``, else made here as the carry's are), the values and the planes.
+    With ``dependent`` the reductions can overlap carry. Intra waits at exit (docs/specs/kernels/intra.md#own-kernel)."""
     # The native entry sees the prepared products. Check the original contiguous scales before binding them.
     outputs = [(name, plane.data_ptr(), plane.nbytes) for name, plane in (("num", num), ("den", den))]
     for side in ("read", "write"):

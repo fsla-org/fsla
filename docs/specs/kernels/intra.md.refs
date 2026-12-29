@@ -6,10 +6,10 @@
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "44c2a1ff4601281b", "target": "docs/specs/interface/op.md#bf16-output"}
 {"pinned_at": "7a02dba8cd79", "reviewed": true, "sha256": "c111f4de01504800", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "2b6a706670ff", "reviewed": true, "sha256": "0cbaa177cd2304b2", "target": "docs/specs/kernels/carry.md#oracle-rule"}
-{"pinned_at": "17f4528c5591", "reviewed": true, "sha256": "32abed91a93826aa", "target": "docs/specs/kernels/intra.md#readout"}
-{"pinned_at": "138d8fe9fea1", "reviewed": true, "sha256": "fbec7b4fa0815d1c", "target": "docs/specs/kernels/intra.md#tolerances"}
+{"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "83d3d7f188366010", "target": "docs/specs/kernels/intra.md#readout"}
+{"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "14a87d090230ae31", "target": "docs/specs/kernels/intra.md#tolerances"}
 {"pinned_at": "17f4528c5591", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/readout/blackwell.md"}
-{"pinned_at": "61bd241ac307", "reviewed": true, "sha256": "5a2c73d704a2a85e", "target": "fsla/ops/intra.py::intra"}
+{"pinned_at": "4aaecd1eec34", "reviewed": true, "sha256": "14a544546987a0ee", "target": "fsla/ops/intra.py::intra"}
 {"pinned_at": "07629f523c26", "reviewed": true, "sha256": "", "target": "fsla/ops/prefill.py"}
 {"pinned_at": "721fde4c4f23", "reviewed": true, "sha256": "", "target": "fsla/ops/readout.py"}
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "", "target": "hardware/kernels/prefill/tests/oracle_pair.py"}
