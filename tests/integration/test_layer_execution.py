@@ -123,7 +123,7 @@ def test_direct_ops_reject_strided_operands_without_repacking():
         dataclasses.replace(routes.read[0], scale=shifted)
     with pytest.raises(RuntimeError, match="contiguous"):
         fsla.prefill(routes, strided(v), masks, density, state=state)
-    with pytest.raises(RuntimeError, match="contiguous"):
+    with pytest.raises(ValueError, match="contiguous"):
         fsla.prefill(routes, v, masks, strided(density), state=state)
     mask = masks.write[0]
     offset = mask.new_zeros(mask.numel() + 1)[1:].view_as(mask)

@@ -27,8 +27,8 @@ namespace {
 using I64 = std::int64_t;
 
 void check_masks(const std::vector<Tensor>& masks, const std::vector<I64>& slots,
-                 const plan::CarryCall& call, I64 writers, int device, blackwell::Arguments& args,
-                 std::array<int, 2>& masked) {
+                 const plan::CarryCall& call, const Tensor& density, int device,
+                 blackwell::Arguments& args, std::array<int, 2>& masked) {
   constexpr int kLevels = plan::kCarryMaxLevels;
   const I64 groups = (I64{call.tokens} + 31) / 32;
   STD_TORCH_CHECK(slots.size() == masks.size() && slots.size() <= std::size(args.slots),
@@ -45,17 +45,16 @@ void check_masks(const std::vector<Tensor>& masks, const std::vector<I64>& slots
     const auto& mask = masks[i];
     check_operand(mask, Dtype::Int, device, "carry_plan mask");
     const auto dims = mask.sizes();
-    STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[1] > 0 && dims[0] * dims[1] == writers
-                        && dims[2] == groups && dims[3] == call.widths[level],
+    STD_TORCH_CHECK(dims.size() == 4 && dims[0] == density.sizes()[0]
+                        && dims[1] == density.sizes()[1] && dims[2] == groups
+                        && dims[3] == call.widths[level],
                     "carry_plan mask ", slot,
                     " needs [batch, write heads, token words, aligned width], got ", shape(dims));
-    if (i)
-      STD_TORCH_CHECK(dims[0] == masks[0].sizes()[0], "carry_plan masks disagree on batch size");
     plane.words = reinterpret_cast<const std::uint32_t*>(mask.const_data_ptr<std::int32_t>());
     STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(plane.words) % alignof(uint4) == 0,
                     "carry_plan mask ", slot, " requires a 16-byte aligned base");
-    plane.count = mask.numel();
-    args.largest_plane_words = std::max(args.largest_plane_words, mask.numel());
+    plane.writer_words = groups * call.widths[level];
+    args.largest_writer_words = std::max(args.largest_writer_words, groups * call.widths[level]);
     args.slots[args.planes++] = static_cast<int>(slot);
     masked[row == args.read_terms] |= 1 << level;
   }
@@ -105,6 +104,8 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   STD_TORCH_CHECK(writers > 0 && batch_terms % writers == 0 && batch_terms / writers >= 1
                       && batch_terms / writers <= plan::kMaxReadTerms,
                   "carry_plan needs 1 to ", plan::kMaxReadTerms, " read terms per head");
+  args.writers = static_cast<unsigned>(writers);
+  args.token_words = (tokens + 31) / 32;
   args.read_terms = static_cast<int>(batch_terms / writers);
   for (int i = 0; i < arm.levels; ++i) {
     STD_TORCH_CHECK(widths[i] == call.widths[i], "carry_plan aligned width at level ", i,
@@ -114,11 +115,13 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   }
   check_operand(density, Dtype::Byte, device, "carry_plan density");
   const auto dims = density.sizes();
-  STD_TORCH_CHECK(dims.size() == 2 && dims[0] == args.read_terms + 1 && dims[1] == arm.levels,
-                  "carry_plan density needs [1 + read_terms, levels], got ", shape(dims));
+  STD_TORCH_CHECK(dims.size() == 4 && dims[0] > 0 && dims[1] > 0 && dims[0] * dims[1] == writers
+                      && dims[2] == args.read_terms + 1 && dims[3] == arm.levels,
+                  "carry_plan density needs [batch, write heads, 1 + read_terms, levels], got ",
+                  shape(dims));
   args.density = density.const_data_ptr<std::uint8_t>();
   std::array<int, 2> masked{};
-  check_masks(masks, slots, call, writers, device, args, masked);
+  check_masks(masks, slots, call, density, device, args, masked);
   const auto bound =
       plan::carry_shape(widths, masked, batch_terms, writers).workspace(writers, tokens);
   check_operand(workspace, Dtype::Byte, device, "carry_plan workspace");
@@ -128,18 +131,15 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   auto* storage = workspace.mutable_data_ptr<std::uint8_t>();
   STD_TORCH_CHECK(reinterpret_cast<std::uintptr_t>(storage) % alignof(plan::CarryPlan) == 0,
                   "carry_plan workspace must be aligned to the plan record");
-  args.record = reinterpret_cast<plan::CarryPlan*>(storage);
-  auto* output = reinterpret_cast<std::uint32_t*>(storage + sizeof(plan::CarryPlan));
-  std::uint32_t digits = 0;
+  args.records = reinterpret_cast<plan::CarryPlan*>(storage);
+  auto* output = reinterpret_cast<std::uint32_t*>(args.records + writers);
   for (int i = 0; i < args.planes; ++i) {
     disjoint(workspace, masks[i]);
     const int slot = args.slots[i];
     const int level = slot % plan::kCarryMaxLevels;
     auto& plane = args.masks[slot / plan::kCarryMaxLevels][level];
-    plane.digit_base = digits;
     plane.output = output;
-    output += plane.count;
-    digits += call.widths[level];
+    output += masks[i].numel();
   }
   args.cluster = args.planes ? carry::cluster_width(call, writers, card_of(device).sms) : 1;
   return args;
@@ -150,9 +150,10 @@ dim3 blackwell::cooperative_grid(const Arguments& args, int sms, int resident, i
   const int planes = std::max(1, args.planes);
   const int available = sms * resident / planes;
   STD_TORCH_CHECK(available, "carry_plan cannot publish all mask planes in a cooperative grid");
-  const auto work = args.planes ? (args.largest_plane_words - 1) / words + 1 : 1;
-  const auto blocks = std::min<std::int64_t>(work, available);
-  return dim3(static_cast<unsigned>(blocks), static_cast<unsigned>(planes));
+  const auto groups = std::min<unsigned>(args.writers, available);
+  const auto work = args.planes ? (args.largest_writer_words - 1) / words + 1 : 1;
+  const auto blocks = std::min<std::int64_t>(work, available / groups);
+  return dim3(static_cast<unsigned>(blocks), static_cast<unsigned>(planes), groups);
 }
 
 void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,

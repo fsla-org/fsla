@@ -50,16 +50,14 @@ atoms, and a family's schedule is where its structure differs ([families](../spe
 - AN ADDRESS ORDERED AFTER A HELD VALUE (`after(at, held)`, `address.cuh`) is the one ordering below the compiler
   ([ilp](ilp.md)): `at` plus `held` less itself truncated to an integer (+0 or NaN, 0 either way),
   so what is read from it issues only once `held` is. ptxas moves loads across an empty `asm volatile` and across a warp's
-  barrier (`bar.warp.sync`), and issues every block's loads of a once-a-call phase at once: the carry's state load orders a
-  block's facts after the largest of the block before's values, a block's loads in flight and no more.
+  barrier (`bar.warp.sync`), so the address dependency orders a refill after the held value.
 - A CLOCK READ needs an instruction dependency. In `cycles_after(after)` a branch tests the full mark and each path reads
   the counter. The compiled probe checks that complementary predicates guard the clock reads themselves. A bare input
   constraint can lose the load entirely, and predicating the two moves directly can leave only their result selected.
 - `sqrt.approx.f32` is one special-function instruction; the IEEE `sqrtf` compiles to a range check and a slow-path
   subroutine whose calling convention spills a register-full body. `ex2.approx.ftz.f32` gives `2^x` within two ulps,
   `2^-inf = 0`. `rcp.approx.ftz.f32`, `rcp.approx.ftz.f64` and `rsqrt.approx.ftz.f64` are one special-function
-  instruction each with no slow path: a double's approximations seed Newton steps (the carry's carve, which runs the same
-  text on the host, where the division and the root are the library's).
+  instruction each with no slow path: the double approximations seed Newton steps.
 - `rcp_rn_positive` takes a positive normal FP32 denominator. Readout and decode add eps before calling it.
   Below `2^126` the approximation and two fused multiply-adds give the rounded reciprocal. At and above that
   threshold the same step on `x / 8` gives a normal result even at the largest finite input. Truncating that result

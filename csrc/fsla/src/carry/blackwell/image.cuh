@@ -184,8 +184,8 @@ struct StateOwner {
     return m;
   }
 
-  __device__ void publish_mass(unsigned table, unsigned x, unsigned value, unsigned volume,
-                               bool distributed, bool live = true) const {
+  __device__ void publish_mass(unsigned table, unsigned x, unsigned value, bool distributed,
+                               bool live) const {
     const auto index = x & (Shape::kVolume - 1);
     const auto addr =
         ops::load_shared_u32_if(table + sizeof(uint2) * Shape::kVolume + index * 4, true);
@@ -194,7 +194,7 @@ struct StateOwner {
       const auto ready = ops::load_shared_u32_if(table + index * 8 + 4, true);
       ops::send_peer_vector(addr, data, ready, live);
     } else
-      ops::store_shared_u128_if(addr, data, live && x < volume);
+      ops::store_shared_u128_if(addr, data, live);
   }
 
   //: @region image_publication
@@ -244,8 +244,7 @@ struct StateOwner {
     if (Share == plan::CarryLayout::kWide && widest) {
       static_for<kBanks>([&](auto i) {
         const auto x = MassCell::at(n, team, rank, lane, i, kBanks).leaf;
-        publish_mass(table, x, ops::pack_bf16x2(m.values[i], 0.f), route.volume, distributed,
-                     x < route.volume);
+        publish_mass(table, x, ops::pack_bf16x2(m.values[i], 0.f), distributed, x < route.volume);
       });
     } else if (ops::lane_all(rank < kBanks)) {
       const auto source = MassLane::at(n, lane);
@@ -261,8 +260,7 @@ struct StateOwner {
           value = source.select(a, b, c, e);
         }
         const auto x = MassCell::at(n, team, rank, owner, 2 * source.slot + q, kBanks).leaf;
-        publish_mass(table, x, ops::pack_bf16x2(value, 0.f), route.volume, distributed,
-                     x < route.volume);
+        publish_mass(table, x, ops::pack_bf16x2(value, 0.f), distributed, x < route.volume);
       });
     }
     ops::async_fence();

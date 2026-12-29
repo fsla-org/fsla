@@ -83,6 +83,18 @@ kernel_checks(
     name = "check",
     kernel = "carry_plan",
     allow = [
+        allow(
+            "loop_convergence",
+            8,
+            "Warp zero guards two term groups and the write probability row, then lane zero publishes the writer record. Each guard has one join.",
+            where = {"levels": [1, 2, 3]},
+        ),
+        allow(
+            "loop_convergence",
+            10,
+            "Two term groups, write row, four-level width load and lane-zero publication have one guard and join each per writer.",
+            where = {"levels": [4]},
+        ),
         allow("clock_read", 7, "two launch marks and three phase stamps per warp", where = {"stamp": [1]}),
     ],
     sources = [":sources", "//csrc/fsla/src/carry_plan/blackwell:sources"],
@@ -114,7 +126,7 @@ kernel_sanitize(
 
 kernel_obligations(
     kernel = "carry_plan_kernel",
-    oracle = {"owed": "bit-exact range tests cover selected shapes, the registry corner derivation is absent"},
+    oracle = {"owed": "the registry oracle checks geometry invariants and bit-exact ranges but has no independent selector oracle"},
     sanitizer = "//csrc/fsla/src/carry_plan:sanitize",
     phases = {"owed": "the stamped timeline needs a device capture"},
     manifest = "//csrc/fsla/src/carry_plan:check",

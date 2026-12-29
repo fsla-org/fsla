@@ -27,13 +27,14 @@ boundaries. For a step of L real tokens the layer requests T = 64 × ceil(L/64) 
 The planner and allocator use T for every operand and for the workspace, including the final partial window.
 For example, 40 real tokens require 64 positions and two mask words per masked digit.
 
-The worst-case layout in `common/plan/carry_plan.h` starts with a 384-byte record for both boxes, traversals,
-publication group and range bases for up to 16 terms and one writer at four levels. Each base counts digits
-from the end of the record. Multiply it by the number of write batch-heads, T/32 and four to get a byte
-offset. Each level reserves its full aligned width and starts on a 64-byte boundary.
+The layout in `common/plan/carry_plan.h` starts with a 128-byte aligned record for each writer.
+The first mask region begins at 128 times the number of writers. Both launches bind the original
+and projected bases once. For each present plane a writer reserves the same number of bytes as
+in its original mask. Consecutive token words use the compressed pitch inside that slice.
+Even a plane with one token word per digit starts each writer on a 64-byte boundary.
 
 For each write batch-head and its G terms, charge M masked digits, counting the union of read levels G times.
-Reserve 4M × (T/32) bytes after the record. Charge the same number for projected masks. A tied mask can use
+Reserve 4M × ceil(T/32) bytes per writer after the records. Charge the same number for projected masks. A tied mask can use
 less. For total aligned width B, depth D and the op's value width d, the routing rows, scales and values take
 
     (G + 1) × T × (B + 4D) + 2Td bytes.
@@ -44,17 +45,22 @@ The two zeroed sums are also head-major with consecutive token rows. This global
 
 ## Cooperative planner
 
-A CTA has 128 threads. Compute the grid from the number of supplied mask words, capped by cooperative
-residency for the compiled kernel and the actual card. At least one CTA participates even on a dense call
-with no masks. Every CTA signals its dependent grid immediately. CTA zero assigns its first warp the decision.
-The other warps can prepare independent work but must all reach the same cooperative publication barrier.
+A CTA has 128 threads and one probability table. Grid Y indexes supplied planes or a single
+empty slot. Divide cooperative capacity by Y and give grid Z up to one slot per writer. Use
+the remaining capacity along X for contiguous strips of the largest single-writer plane. Cap X
+at the number of 1,024-word blocks in that plane. A mask-free step uses X = 1.
+
+Every CTA signals its dependent grid immediately. Its first warp selects writers starting at
+the linear CTA index with a stride of the full grid size. Retire all table reads before reuse.
+Lane zero writes the selected record and derives the route from ordered log extents in registers.
+Every CTA participates in one grid publication, including when writers outnumber CTAs.
 
 The deciding warp loads density bytes across the write, terms and levels before the first probability update. Keep
 one probability and visit count per assigned density entry, two competing scores and the selected extent.
 Doubling an extent consumes the previous probability. Schedule different levels or read terms independently.
 A candidate needs one multiply and one subtraction for q(2e) from q(e), a product over levels for visits and
-a weighted sum over the write and terms. Only the winning geometry and its traversals, range bases and ring bounds leave
-the warp. The inputs and one result occupy separate global regions.
+a weighted sum over the write and terms. Only the winning boxes, traversals, publication group and storage bounds leave
+the warp. The inputs and records occupy separate global regions.
 
 After publication all four warps write disjoint ranges, including the deciding warp. A range owns one output
 word and e adjacent input words. Group each warp's requests into contiguous strips. Issue the next strip
@@ -106,7 +112,9 @@ the same allocation envelope. The two traversals retain their logical extents.
 ### Instruction targets for range writing
 
 Use one mask plane per grid Y coordinate. All CTAs reach publication, including a CTA that owns no mask.
-Within a plane flatten consecutive digit rows. The aligned width and extent are powers of two with the
+Within a plane take writers starting at grid Z rank, advancing by grid Z size. Flatten consecutive
+digit rows of one writer only. Grid X and warp rank assign disjoint 256-word strips within that
+writer. Retire the last stores and reconverge before taking the next writer. The aligned width and extent are powers of two with the
 extent dividing the width, so the range index is the input word index shifted by log2(extent). Keep all
 loop-invariant row products and plane bases outside the strip loop. An absent mask has no plane. At extent
 one read the input at the consumer and issue no range store.
@@ -115,8 +123,8 @@ Target the following SASS for a warp on 256 adjacent 32-bit mask words. The priv
 and 16-byte aligned. Handle a final strip with predicates on complete 16-byte loads. No vector spans a level
 boundary. Inactive lanes contribute zero and participate in all warp collectives. Issue both 128-word halves
 before consuming either. In the steady loop, reduce the held words enough to release their vector registers,
-refill those same registers and finish the current output stores. At extent 256 the single warp OR completes
-before refill. For smaller groups, schedule independent shuffles on both halves across the refill.
+refill those same registers and finish the current output stores. At extent 256 the warp OR of the held strip can issue between
+the two vector loads of the refill. For smaller groups, schedule independent shuffles on both halves across the refill.
 
 | Extent | Warp loads | Lane OR instructions | Cross-lane work | Warp stores |
 | --- | --- | --- | --- | --- |

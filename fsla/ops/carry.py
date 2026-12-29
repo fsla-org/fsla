@@ -33,7 +33,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
     ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (rows and scales are plane-major),
     ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
-    a (head, level), the density ``[1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
+    a (head, level), the density ``[B, H_w, 1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
     page bytes]`` uint8 or None. ``workspace`` is the planning launch's, zeroed; None makes one. ``descriptor`` is the
     call's (:class:`fsla.ops.descriptor.Descriptor`, the prefill's), whose arm the carry's matcher picks."""
     num, den = output_planes(routes, values)

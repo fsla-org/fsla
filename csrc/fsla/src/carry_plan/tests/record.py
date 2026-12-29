@@ -8,32 +8,55 @@ import struct
 
 import torch
 
-#: The record's range bases, one a level of each read term and of the write, then the aligned route.
-_BASES = struct.Struct("<68I")
-_BASES_AT, _RECORD = 60, 384
-_ROUTE_AT = 336
+#: One aligned record per writer precedes the plane-major range storage.
+_RECORD = 128
 
 
 def _traversal(record, offset, depth):
-    *fields, lines = struct.unpack_from("<4H4Bi", record, offset)
-    extents = tuple(fields[:depth])
-    assert lines == sum(-(-e // 16) for e in extents)
-    return extents, tuple(fields[4:4 + depth])
+    fields = struct.unpack_from("<4H4B", record, offset)
+    return tuple(fields[:depth]), tuple(fields[4:4 + depth])
 
 
 def check_plan(packed, masks, widths, dv, tokens, writers):
-    """Compare the published ranges with pairwise ORs of the original mask words."""
-    depth, read_terms = len(widths), masks.read_terms
-    record = bytes(packed[:_RECORD].tolist())
+    """Decode every writer and independently check all its published OR ranges."""
+    data = bytes(packed[:writers * _RECORD].tolist())
+    plans = [_check_geometry(data[i:i + _RECORD], widths, dv) for i in range(0, len(data), _RECORD)]
+    assert len(plans) == writers
+    output = packed[writers * _RECORD:].view(torch.int32)
+    offset = 0
+    for row, side in enumerate((*masks.read, masks.write)):
+        for level, plane in enumerate(side):
+            if plane is None:
+                continue
+            words = widths[level] * ((tokens + 31) // 32)
+            source = plane.cpu().view(writers, words)
+            projected = output[offset:offset + writers * words].view(writers, words)
+            for writer, (_, fold, read, _, _) in enumerate(plans):
+                extent = (read if row < masks.read_terms else fold)[level]
+                if extent == 1:
+                    assert not projected[writer].any()
+                    continue
+                reduced = source[writer].reshape(-1, extent)
+                while reduced.shape[1] > 1:
+                    reduced = reduced[:, 0::2] | reduced[:, 1::2]
+                count = reduced.numel()
+                assert torch.equal(projected[writer, :count], reduced.flatten()), (writer, row, level)
+                assert not projected[writer, count:].any()
+            offset += writers * words
+    return plans
+
+
+def _check_geometry(record, widths, dv):
+    depth = len(widths)
     box = struct.unpack_from("<4H", record)[:depth]
-    fold, f_order = _traversal(record, 8, depth)
-    read, r_order = _traversal(record, 24, depth)
+    fold, f_order = _traversal(record, 16, depth)
+    read, r_order = _traversal(record, 28, depth)
     assert 0 < dv <= 128 and dv % 8 == 0
     parts = 2 if dv >= 64 else 1
     volume = 1024 // parts
     assert math.prod(box) == min(math.prod(widths), volume)
-    read_box = struct.unpack_from("<4H", record, 40)[:depth]
-    group, = struct.unpack_from("<I", record, 48)
+    read_box = struct.unpack_from("<4H", record, 8)[:depth]
+    group, = struct.unpack_from("<I", record, 40)
     assert group in (1, 2, 4)
     assert math.prod(read_box) == math.prod(box)
     assert math.prod(map(max, box, read_box)) == group * math.prod(box)
@@ -44,7 +67,7 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
         assert all(min(f, r) == 1 for f, r in zip(fold, read, strict=True))
     for tile, traversal in ((fold, f_order), (read, r_order)):
         assert sorted(traversal) == list(range(depth)) and tile[traversal[0]] >= 16
-    v, f, r, n, workers, split, band, banks, panel, fp, rp, end = struct.unpack_from("<12I", record, _ROUTE_AT)
+    v, f, r, n, workers, split, band, banks, panel, fp, rp, end = struct.unpack_from("<12I", record, 48)
     assert (v, f, r) == tuple(map(math.prod, (box, fold, read)))
     full = 4 // parts
     assert banks == full
@@ -69,20 +92,4 @@ def check_plan(packed, masks, widths, dv, tokens, writers):
     pitch = max(2 * panel + fp, rp)
     footprint = 2 * (2 * panel + fp + rp) if workers == 2 else 3 * pitch + max(pitch, rp + 4096 * (parts == 1))
     assert end == 118 * 1024 + footprint
-    bases = _BASES.unpack_from(record, _BASES_AT)
-    output = packed[_RECORD:].view(torch.int32)
-    offset = 0
-    present = ((row, level, plane) for row, side in enumerate((*masks.read, masks.write))
-               for level, plane in enumerate(side) if plane is not None)
-    for row, level, plane in present:
-        slot = 4 * row + level
-        extent = (read if row < read_terms else fold)[level]
-        assert bases[slot] == offset
-        start = offset * writers * ((tokens + 31) // 32)
-        if extent > 1:
-            reduced = plane.cpu().reshape(-1, extent)
-            while reduced.shape[1] > 1:
-                reduced = reduced[:, 0::2] | reduced[:, 1::2]
-            assert torch.equal(output[start:start + reduced.numel()], reduced.flatten()), (row, level)
-        offset += widths[level]
     return box, fold, read, f_order, r_order

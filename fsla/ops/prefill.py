@@ -88,6 +88,9 @@ def validate_context(ctx: PrefillContext) -> None:
             "prefill's `state` argument is a fsla.FSLAState (fsla.dense_state(...), or a layer's new_state), got "
             f"{type(ctx.state).__name__}. A raw tensor is not one: the state owns its own "
             "plane and the shape it is bound to.")
+    if ctx.state is not None and ctx.state.shape[:2] != (routes.batch, routes.write_heads):
+        raise ValueError(f"prefill state batch and write heads must be {(routes.batch, routes.write_heads)} "
+                         f"to match the routing bundle, got {ctx.state.shape[:2]}")
     if type(ctx.masks) is not Masks:
         raise TypeError(f"prefill's `masks` is a fsla.routing.masks.Masks, got {type(ctx.masks).__name__}; the producer "
                         "emits it beside the bundle (docs/specs/interface/masks.md)")

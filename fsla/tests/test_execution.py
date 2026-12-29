@@ -302,7 +302,7 @@ def test_step_bound_counts_the_physical_tokens_of_every_plane(tokens, read_terms
     rows = (tokens + 63) // 64 * 64
     masks = 6 * (16 * read_terms + 128) * (rows // 32) * 4
     assert step["workspace"] == unmasked["workspace"] + masks
-    assert unmasked["workspace"] == 384
+    assert unmasked["workspace"] == 6 * 128
     inputs = 6 * rows * ((read_terms + 1) * (144 + 3 * 4) + 40 * 2)
     assert unmasked["inputs"] == inputs and step["inputs"] == inputs + masks
 

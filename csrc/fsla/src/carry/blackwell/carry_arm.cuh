@@ -53,14 +53,17 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   ops::dependency_wait();
   ops::rendezvous();
   const auto log = [](unsigned n) { return unsigned(ops::last_set(n)); };
-  if (warp == 0 && !lane) arena.traversal[0] = MaskBox::at<Levels, false>(args, blockIdx.x, log);
-  if (warp == 1 && !lane) arena.traversal[1] = MaskBox::at<Levels, true>(args, blockIdx.x, log);
-  if (warp == 2 && !lane) arena.mapping = StateMap::of<Levels>(*args.record, log);
-  if (warp == 3 && !lane) arena.route = args.record->route;
+  const auto& record = args.records[blockIdx.x >> args.box_bits];
+  if (warp == 0 && !lane)
+    arena.traversal[0] = MaskBox::at<Levels, false>(args, record, blockIdx.x, log);
+  if (warp == 1 && !lane)
+    arena.traversal[1] = MaskBox::at<Levels, true>(args, record, blockIdx.x, log);
+  if (warp == 2 && !lane) arena.mapping = StateMap::of<Levels>(record, log);
+  if (warp == 3 && !lane) arena.route = record.route;
   if (!thread) {
-    const unsigned group = windows > fresh ? args.record->group : 1u;
+    const unsigned group = windows > fresh ? record.group : 1u;
     arena.publication.initialize(group, blockIdx.x & (args.cluster - group), Shape::kImageBytes,
-                                 args.record->route.workers);
+                                 record.route.workers);
   }
   ops::mbar_init_fence();
   if (warp >= Layout::kSchedulers) {

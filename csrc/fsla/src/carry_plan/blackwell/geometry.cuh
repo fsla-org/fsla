@@ -162,15 +162,8 @@ struct Candidates {
   }
 };
 
-template <int Depth>
-__device__ __forceinline__ int line_count(Shape tile) {
-  int lines = 0;
-  static_for<Depth>([&](auto i) { lines += max(1, (1 << exponent(tile, i)) >> kSeedBits); });
-  return lines;
-}
-
 template <int Depth, int Share, int Window, class Bt, class Policy = Reuse>
-__device__ __forceinline__ void select_geometry(const Arguments& args, int lane) {
+__device__ __forceinline__ void select_geometry(const Arguments& args, unsigned index, int lane) {
   using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
   Probability& table = *Tiles::template get<ProbabilityTile>();
   using Storage = plan::CarryShapeLayout<Share>;
@@ -178,15 +171,16 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
 
   const int level = lane % kLevels;
   const int read_terms = args.read_terms;
+  const auto* density = args.density + std::uint64_t{index} * (read_terms + 1) * Depth;
   const bool writer = lane < Depth;
   const auto term = [&](int i) { return lane / kLevels + i * kWarpTerms; };
   const auto live = [&](int row) { return row < read_terms && level < Depth; };
   int read_byte[kLaneTerms];
   static_for<kLaneTerms>([&](auto i) {
     const int row = term(i);
-    read_byte[i] = live(row) ? args.density[row * Depth + level] : 0;
+    read_byte[i] = live(row) ? density[row * Depth + level] : 0;
   });
-  const int write_byte = writer ? args.density[read_terms * Depth + level] : 0;
+  const int write_byte = writer ? density[read_terms * Depth + level] : 0;
   int sum = 0;
   static_for<kLaneTerms>([&](auto i) {
     const int row = term(i);
@@ -286,35 +280,24 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, int lane)
       group = 1u << cut;
     }
   }
-  const int f = line_count<Depth>(best.fold.tile);
-  const int t = line_count<Depth>(best.read.tile);
-  auto& out = *args.record;
-  if (writer) {
-    out.box[level] = 1 << exponent(box, level);
-    out.read_box[level] = 1 << exponent(read_box, level);
-    out.fold.order[level] = fold.level(level);
-    out.read.order[level] = read.level(level);
-    out.fold.extent[level] = 1 << exponent(best.fold.tile, level);
-    out.read.extent[level] = 1 << exponent(best.read.tile, level);
-  }
-  if (lane == 0) {
-    out.group = group;
-    out.reserved[0] = out.reserved[1] = 0;
-    out.fold.lines = f;
-    out.read.lines = t;
-  }
-  //: Geometry fields come from different lanes of this warp.
+  const auto fold_axes = ops::warp_uniform(ops::prmt(best.fold.tile, 0, fold.forward));
+  const auto read_axes = ops::warp_uniform(ops::prmt(best.read.tile, 0, read.forward));
+  //: Retire all probability reads before another writer reuses the table.
   ops::warp_sync();
   if (lane == 0) {
     static_assert(Bt::kTraits.caps.smem_per_cta_optin >= plan::CarryBlock::kRequiredBytes);
-    const auto route = plan::carry_route<Depth, Share>(out);
-    out.route = route;
+    auto& out = args.records[index];
+    static_for<Depth>([&](auto i) {
+      out.fold_box[i] = 1 << exponent(box, i);
+      out.read_box[i] = 1 << exponent(read_box, i);
+      out.fold.order[i] = fold.level(i);
+      out.read.order[i] = read.level(i);
+      out.fold.extent[i] = 1 << exponent(best.fold.tile, i);
+      out.read.extent[i] = 1 << exponent(best.read.tile, i);
+    });
+    out.group = group;
+    out.route = plan::carry_route<Depth, Share>(1u << target, fold_axes, read_axes);
   }
-  static_for<kLaneTerms>([&](auto i) {
-    const int row = term(i);
-    if (live(row)) out.range_base[row][level] = args.masks[row][level].digit_base;
-  });
-  if (writer) out.range_base[read_terms][level] = args.masks[read_terms][level].digit_base;
 }
 
 }  // namespace fsla::carry_plan::blackwell

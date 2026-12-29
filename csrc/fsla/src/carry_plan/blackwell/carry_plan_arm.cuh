@@ -37,8 +37,14 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
     stamps.stamp(warpline::id(warpline::kPhaseBegin, PlanStamps::kGeometry));
   }
   const int rank = ops::warp_uniform(thread / ops::kBallotLanes);
-  if (block == 0 && blockIdx.y == 0 && rank == 0)
-    select_geometry<Levels, Share, Window, Bt>(args, thread);
+  //: Warp zero owns this CTA's probability table. All four warps
+  //: participate in range generation after the one grid publication.
+  if (!rank) {
+    const unsigned cta = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
+    const unsigned stride = gridDim.x * gridDim.y * gridDim.z;
+    for (unsigned writer = cta; writer < args.writers; writer += stride)
+      select_geometry<Levels, Share, Window, Bt>(args, writer, thread);
+  }
   if constexpr (Stamp > 0)
     stamps.stamp(warpline::id(warpline::kPhaseBegin, PlanStamps::kPublication));
   //: @region publication
@@ -47,7 +53,7 @@ __global__ __launch_bounds__(kThreads) void carry_plan_kernel(
   //: @region ranges
   constexpr int kWarps = kThreads / ops::kBallotLanes;
   const auto warp = block * kWarps + rank;
-  write_ranges(args, static_cast<int>(blockIdx.y), warp * Strip::kWords,
+  write_ranges(args, blockIdx.z, gridDim.z, static_cast<int>(blockIdx.y), warp * Strip::kWords,
                blocks * kWarps * Strip::kWords, thread % ops::kBallotLanes);
   if constexpr (Stamp > 0) {
     stamps.mark(warpline::id(warpline::kLaunchEnd, 0));

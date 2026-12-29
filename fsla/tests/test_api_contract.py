@@ -194,6 +194,20 @@ def test_the_write_heads_must_divide_the_term_planes():
         _grouped(3, 2)
 
 
+@pytest.mark.parametrize(("batch", "heads"), [(1, 2), (2, 1)])
+def test_prefill_checks_both_state_axes_before_dispatch(batch, heads):
+    from fsla.ops.prefill import validate_context
+
+    routes = _grouped(heads, heads, B=batch)
+    values = torch.zeros(batch, routes.tokens, heads, 8)
+    context = _context(routes, values)
+    state = fsla.dense_state(routes.topology, batch=batch, write_heads=heads, d_v=8, device="cpu")
+    validate_context(dataclasses.replace(context, state=state))
+    swapped = fsla.dense_state(routes.topology, batch=heads, write_heads=batch, d_v=8, device="cpu")
+    with pytest.raises(ValueError, match="batch and write heads"):
+        validate_context(dataclasses.replace(context, state=swapped))
+
+
 def test_prefill_accepts_multiple_terms():
     """The prefill's kernels process all terms -- the values a write head's, the bundle's rows its term planes' -- so its
     fast-fail admits a grouped bundle (the decode step does too: G is a compiled axis of its arms)."""

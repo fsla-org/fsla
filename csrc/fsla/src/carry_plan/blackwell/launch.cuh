@@ -14,20 +14,19 @@ namespace fsla::carry_plan::blackwell {
 struct Mask {
   const std::uint32_t* words;
   std::uint32_t* output;
-  std::uint64_t count;
-  std::uint32_t digit_base;
+  std::uint64_t writer_words;
 };
 
 struct Arguments {
-  plan::CarryPlan* record;
+  plan::CarryPlan* records;
   const std::uint8_t* density;
   Mask masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
   int widths[plan::kCarryMaxLevels], order[plan::kCarryMaxLevels];
   int read_terms, channels;
-  unsigned cluster;
+  unsigned cluster, writers, token_words;
   int slots[(plan::kMaxReadTerms + 1) * plan::kCarryMaxLevels];
   int planes;
-  std::int64_t largest_plane_words;
+  std::int64_t largest_writer_words;
 };
 
 //: Check the arm's residency at the dispatch boundary before forming a cooperative grid.

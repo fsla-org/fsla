@@ -219,7 +219,7 @@ def carry_plan(fx) -> Launch:
 
     workspace, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
     run()
-    #: bind_plan may compact mask views. Report the bound density and packed masks actually retained by its partial.
+    #: Report the original density and mask views retained by the launch.
     return Launch(call=run, inputs=run.args[1:3], outputs=(workspace,))
 
 

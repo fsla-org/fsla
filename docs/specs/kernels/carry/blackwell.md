@@ -40,7 +40,10 @@ another implementation.
 
 ### Execution and ownership
 
-The plan fixes one of two modes for the entire call. The number of independent fold
+The plan fixes one of two modes per writer. Adjacent writers may use different modes.
+Before reading geometry, select the record by dividing the CTA's X index by the fixed number
+of boxes per writer. The physical cluster width divides that number, so every member uses the
+same record. State layout persists when a later call chooses a new geometry. The number of independent fold
 intervals determines worker ownership. With fewer than four intervals use concurrent
 execution. Groups 0 and 1 fold, and groups 2 and 3 read. Otherwise all four groups
 execute both phases sequentially. A group always

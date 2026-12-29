@@ -43,14 +43,13 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
   const auto& side = Read ? plan.read : plan.fold;
   constexpr unsigned rows = Read ? 32 : PacketRows;
   carry::ScheduleInputs args{};
-  args.record = &plan;
-  const auto* extents = Read ? plan.read_box : plan.box;
+  const auto* extents = Read ? plan.read_box : plan.fold_box;
   unsigned blocks = plan.group;
   for (int i = 0; i < Depth; ++i) {
     args.widths[i] = topology_width<Depth>(plan, i);
     blocks *= args.widths[i] / plan.enclosing(i);
   }
-  const auto box = carry::MaskBox::at<Depth, Read>(args, blocks - 1,
+  const auto box = carry::MaskBox::at<Depth, Read>(args, plan, blocks - 1,
                                                    [](unsigned n) { return std::countr_zero(n); });
   for (unsigned list = 0; list < volume / tile; ++list) {
     carry::DigitPrefix<Depth> prefix{};
@@ -208,7 +207,14 @@ bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned
 
 template <int Depth, unsigned Share = 32>
 bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read) {
-  const auto r = fsla::plan::carry_route<Depth, Share>(plan);
+  const auto ordered = [](const fsla::plan::CarryTraversal& side) {
+    unsigned result = 0;
+    for (int i = 0; i < Depth; ++i)
+      result |= unsigned(std::countr_zero(side.extent[side.order[i]])) << (8 * i);
+    return result;
+  };
+  const auto r =
+      fsla::plan::carry_route<Depth, Share>(volume, ordered(plan.fold), ordered(plan.read));
   const auto n = std::min(2u * Share, fold);
   constexpr unsigned banks = 128 / Share;
   const auto intervals = (volume + banks * n - 1) / (banks * n);
@@ -261,9 +267,9 @@ template <int Depth>
 bool shapes(CarryPlan& plan, int axis = 0, unsigned volume = 1) {
   if (axis == Depth) {
     //: Traverse the same box in opposite orders. Both leading levels must span a line.
-    if (plan.box[0] < 16 || plan.box[Depth - 1] < 16) return true;
+    if (plan.fold_box[0] < 16 || plan.fold_box[Depth - 1] < 16) return true;
     for (int i = 0; i < Depth; ++i) {
-      plan.read_box[i] = plan.box[i];
+      plan.read_box[i] = plan.fold_box[i];
       plan.fold.order[i] = i;
       plan.read.order[i] = Depth - 1 - i;
     }
@@ -273,8 +279,8 @@ bool shapes(CarryPlan& plan, int axis = 0, unsigned volume = 1) {
     for (unsigned x = 0; x < volume; ++x) {
       unsigned y = 0, left = x;
       for (int i = 0; i < Depth; ++i) {
-        y = y * plan.box[i] + left % plan.box[i];
-        left /= plan.box[i];
+        y = y * plan.fold_box[i] + left % plan.fold_box[i];
+        left /= plan.fold_box[i];
       }
       if (map.template permute<Depth>(x, map.read_shift) != y) return false;
       const auto target = map.template target<Depth>(x, 0);
@@ -287,8 +293,8 @@ bool shapes(CarryPlan& plan, int axis = 0, unsigned volume = 1) {
           const int j = Depth - 1 - i;
           plan.fold.order[i] = i;
           plan.read.order[i] = j;
-          left /= plan.fold.extent[i] = std::min<unsigned>(left, plan.box[i]);
-          right /= plan.read.extent[j] = std::min<unsigned>(right, plan.box[j]);
+          left /= plan.fold.extent[i] = std::min<unsigned>(left, plan.fold_box[i]);
+          right /= plan.read.extent[j] = std::min<unsigned>(right, plan.fold_box[j]);
         }
         if (volume <= 512 && !valid<Depth, 64>(plan, volume, f, r)) return false;
         if (!valid<Depth>(plan, volume, f, r)) {
@@ -300,7 +306,7 @@ bool shapes(CarryPlan& plan, int axis = 0, unsigned volume = 1) {
     return true;
   }
   for (unsigned w = 1; w <= 256 && w * volume <= CarryBlock::kVolume; w *= 2) {
-    plan.box[axis] = w;
+    plan.fold_box[axis] = w;
     if (!shapes<Depth>(plan, axis + 1, volume * w)) return false;
   }
   return true;
@@ -357,19 +363,18 @@ bool common_columns() {
 bool origins() {
   CarryPlan plan{};
   plan.group = 1;
-  plan.read_box[0] = plan.box[0] = 64;
-  plan.read_box[1] = plan.box[1] = 16;
+  plan.read_box[0] = plan.fold_box[0] = 64;
+  plan.read_box[1] = plan.fold_box[1] = 16;
   plan.fold.order[1] = plan.read.order[0] = 1;
   plan.fold.extent[0] = plan.read.extent[1] = 16;
   plan.fold.extent[1] = plan.read.extent[0] = 2;
   bw::ScheduleInputs args{};
-  args.record = &plan;
   args.widths[0] = 256;
   args.widths[1] = 128;
   const auto log = [](unsigned n) { return unsigned(std::countr_zero(n)); };
   for (unsigned block = 0; block < 192; ++block) {
-    const auto w = bw::MaskBox::at<2, false>(args, block, log);
-    const auto r = bw::MaskBox::at<2, true>(args, block, log);
+    const auto w = bw::MaskBox::at<2, false>(args, plan, block, log);
+    const auto r = bw::MaskBox::at<2, true>(args, plan, block, log);
     const unsigned x = block % 4 * 64, y = block / 4 % 8 * 16;
     if (w.writer != block / 32 || r.writer != w.writer || w.tile_bits != 5 || r.tile_bits != 5)
       return false;
@@ -575,8 +580,7 @@ bool publication() {
         return false;
     }
   for (unsigned visit = 0; visit < 1025; ++visit)
-    if (bw::Stages<2>::stage(visit) != visit % 2 || bw::Stages<2>::parity(visit) != visit / 2 % 2
-        || bw::Stages<1>::parity(visit) != visit % 2)
+    if (bw::Stages<2>::stage(visit) != visit % 2 || bw::Stages<2>::parity(visit) != visit / 2 % 2)
       return false;
   return true;
 }
@@ -629,7 +633,7 @@ bool product_order() {
       for (unsigned i = 0; i < 4; i++) {
         auto a = axes[i];
         plan.fold.order[i] = plan.read.order[i] = a;
-        plan.box[a] = plan.read_box[a] = plan.fold.extent[a] = plan.read.extent[a] = widths[i];
+        plan.fold_box[a] = plan.read_box[a] = plan.fold.extent[a] = plan.read.extent[a] = widths[i];
       }
       for (unsigned size = 16; size <= 128; size *= 2) {
         if (!projections<4, true>(plan, 128, 128, size)
@@ -1021,7 +1025,6 @@ bool exchange(CarryPlan plan, unsigned group) {
   plan.group = group;
   const auto map = bw::StateMap::of<D>(plan, log);
   bw::ScheduleInputs args{};
-  args.record = &plan;
   unsigned outside = 1;
   for (int j = 0; j < D; ++j) {
     const auto span = plan.enclosing(j);
@@ -1031,19 +1034,19 @@ bool exchange(CarryPlan plan, unsigned group) {
   for (unsigned block : {0u, outside - 1, outside, 2 * outside - 1}) {
     std::vector<unsigned> seen(group * 1024);
     for (unsigned s = 0; s < group; ++s) {
-      const auto f = bw::MaskBox::at<D, false>(args, block * group + s, log);
+      const auto f = bw::MaskBox::at<D, false>(args, plan, block * group + s, log);
       if (f.writer != block / outside) return false;
       for (unsigned x = 0; x < 1024; ++x) {
         const auto dst = map.template target<D>(x, s);
         if (dst.peer >= group || dst.leaf >= 1024 || ++seen[dst.peer * 1024 + dst.leaf] != 1)
           return false;
-        const auto r = bw::MaskBox::at<D, true>(args, block * group + dst.peer, log);
+        const auto r = bw::MaskBox::at<D, true>(args, plan, block * group + dst.peer, log);
         if (r.writer != f.writer) return false;
         unsigned fx = x, rx = dst.leaf, fa = f.origin, ra = r.origin;
         for (int j = 0; j < D; ++j) {
           const auto u = plan.fold.order[j], v = plan.read.order[j];
-          fa += (fx % plan.box[u]) << (8 * u);
-          fx /= plan.box[u];
+          fa += (fx % plan.fold_box[u]) << (8 * u);
+          fx /= plan.fold_box[u];
           ra += (rx % plan.read_box[v]) << (8 * v);
           rx /= plan.read_box[v];
         }
@@ -1062,7 +1065,7 @@ bool partitions(unsigned group, unsigned f, unsigned r, std::array<unsigned, D> 
   for (int i = 0; i < D; ++i) {
     p.fold.order[i] = axes[i];
     p.read.order[i] = axes[D - 1 - i];
-    p.box[i] = p.read_box[i] = p.fold.extent[i] = p.read.extent[i] = 1;
+    p.fold_box[i] = p.read_box[i] = p.fold.extent[i] = p.read.extent[i] = 1;
   }
   const auto set = [&](auto* dims, unsigned first, unsigned last) {
     dims[axes[0]] = D >= 3 ? std::min(first, 16u) : first;
@@ -1070,7 +1073,7 @@ bool partitions(unsigned group, unsigned f, unsigned r, std::array<unsigned, D> 
     dims[axes[D - 1]] = D == 4 ? std::min(last, 16u) : last;
     if constexpr (D == 4) dims[axes[D - 2]] = last / dims[axes[D - 1]];
   };
-  set(p.box, f, r / group);
+  set(p.fold_box, f, r / group);
   set(p.read_box, f / group, r);
   set(p.fold.extent, f, 1);
   set(p.read.extent, 1, r);

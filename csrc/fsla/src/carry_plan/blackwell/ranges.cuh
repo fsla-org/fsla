@@ -9,6 +9,7 @@
 
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/atoms/copy.cuh"
+#include "common/atoms/memory.cuh"
 #include "common/atoms/warp.cuh"
 #include "common/structure_switch.cuh"
 
@@ -21,12 +22,6 @@ struct Strip {
   static constexpr int kWords = 2 * kHalf;
 
   uint4 lo, hi;
-
-  __device__ static __forceinline__ Strip load(const std::uint32_t* plane, std::uint64_t start,
-                                               std::uint64_t count) {
-    return {start < count ? ops::load_vec16(plane + start) : uint4{},
-            start + kHalf < count ? ops::load_vec16(plane + start + kHalf) : uint4{}};
-  }
 
   template <int Lanes>
   __device__ static __forceinline__ std::uint32_t combine(std::uint32_t x) {
@@ -51,21 +46,20 @@ struct Strip {
     __device__ static __forceinline__ void emit(uint2 data, std::uint32_t* dest, int offset,
                                                 bool active) {
       if constexpr (Extent == 2) {
-        if (active) *reinterpret_cast<uint2*>(dest + offset) = data;
+        ops::store_global_u64_if(dest + (active ? offset : 0), data, active);
       } else {
         const auto bits = combine<Extent / kVector>(data.x);
-        if (active) dest[offset] = bits;
+        ops::store_global_u32_if(dest + (active ? offset : 0), bits, active);
       }
     }
 
     template <bool Tail>
-    __device__ __forceinline__ void store(std::uint32_t* dest, bool leader,
-                                          std::uint64_t left) const {
+    __device__ __forceinline__ void store(std::uint32_t* dest, bool leader, unsigned left) const {
       if constexpr (Extent == kWords) {
-        if (leader) *dest = a.x;
+        ops::store_global_u32_if(dest, a.x, leader);
       } else {
-        emit(a, dest, 0, leader && (!Tail || left > 0));
-        emit(b, dest, kHalf / Extent, leader && (!Tail || left > kHalf));
+        emit(a, dest, 0, leader & (!Tail || left > 0));
+        emit(b, dest, kHalf / Extent, leader & (!Tail || left > kHalf));
       }
     }
   };
@@ -107,30 +101,50 @@ struct RangeWork {
       held.reduce<Extent>().template store<false>(dest, leader, 0);
       start += stride;
     }
-    if (block < count) {
-      const auto tail = Strip::load(plane, start, count);
-      const auto left = start < count ? count - start : 0;
-      tail.reduce<Extent>().template store<true>(out + (left ? start / Extent : 0), leader, left);
+    //: A writer holds a whole number of extents. Only the last
+    //: partial strip needs predicates and it has fewer than 256 words.
+    if constexpr (Extent < Strip::kWords) {
+      if (block < count) {
+        const unsigned tail = count - block;
+        const unsigned lo = lane * Strip::kVector;
+        const unsigned hi = lo + Strip::kHalf;
+        const auto* input = plane + block;
+        const Strip held{ops::load_global_vector_if(input + (lo < tail ? lo : 0), lo < tail),
+                         ops::load_global_vector_if(input + (hi < tail ? hi : 0), hi < tail)};
+        const unsigned left = tail - min(lo, tail);
+        auto* dest = out + block / Extent + (left ? lo / Extent : 0);
+        held.reduce<Extent>().template store<true>(dest, leader, left);
+      }
     }
+    //: Rejoin the lanes of the final strip before switching writer extents.
+    ops::warp_sync();
   }
 };
 
-__device__ __forceinline__ void write_ranges(const Arguments& args, int plane, std::uint64_t first,
+__device__ __forceinline__ void write_ranges(const Arguments& args, unsigned writer_first,
+                                             unsigned writer_step, int plane, std::uint64_t first,
                                              std::uint64_t stride, int lane) {
   if (plane >= args.planes) return;
   const int slot = args.slots[plane];
   const int row = slot / plan::kCarryMaxLevels;
   const int level = slot % plan::kCarryMaxLevels;
-  const auto& traversal = row == args.read_terms ? args.record->fold : args.record->read;
-  const int extent = ops::warp_uniform(traversal.extent[level]);
   const auto& mask = args.masks[row][level];
-  const auto words = mask.count;
-  if (first >= words || extent == 1) return;
-  const RangeWork work{mask.words, mask.output, words, first, stride, lane};
-  constexpr int kCases = 8;
-  static_assert((1 << kCases) == Strip::kWords);
-  uniform_switch<kCases>(ops::last_set(extent) - 1,
-                         [&](auto index) { work.run<2 << decltype(index)::value>(); });
+  const auto words = mask.writer_words;
+  if (first >= words) return;
+  for (unsigned writer = writer_first; writer < args.writers; writer += writer_step) {
+    const auto& record = args.records[writer];
+    const auto& traversal = row == args.read_terms ? record.fold : record.read;
+    const int extent = ops::warp_uniform(traversal.extent[level]);
+    if (extent == 1) continue;
+    //: Compress within each writer. Its neighbor can have a different extent.
+    const auto offset = (std::uint64_t{writer} * args.token_words)
+                        << ops::last_set(args.widths[level]);
+    const RangeWork work{mask.words + offset, mask.output + offset, words, first, stride, lane};
+    constexpr int kCases = 8;
+    static_assert((1 << kCases) == Strip::kWords);
+    uniform_switch<kCases>(ops::last_set(extent) - 1,
+                           [&](auto index) { work.run<2 << decltype(index)::value>(); });
+  }
 }
 
 }  // namespace fsla::carry_plan::blackwell

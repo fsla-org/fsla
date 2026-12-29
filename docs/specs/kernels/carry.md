@@ -25,7 +25,7 @@ carry is an op of its own ([op](../interface/op.md)): its operands, its outputs 
 A state update may use the same plane at both edges. Two distinct planes must be disjoint. A caller that only needs the final state supplies the output
 state plane to the same carry call and discards the numerator and denominator.
 
-<a id="cost-model"></a>THE BOXES are chosen once per call by the [planning launch](planning-launch.md). Its policy balances
+<a id="cost-model"></a>THE BOXES are chosen per writer at each call by the [planning launch](planning-launch.md). Its policy balances
 reuse on both sides and selects each side's dense execution tile within its box. The fold
 partition owns persistent state. The read partition consumes a separate image of precisely the same leaves.
 A group can redistribute that image across CTAs of the same writer and channel slice. The carry consumes that record.

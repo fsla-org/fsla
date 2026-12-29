@@ -1,13 +1,13 @@
 ---
 id: kernels/planning-launch
-spec: One cooperative launch per call chooses the box and both execution tiles and publishes the per-level range words to the dependent carry.
+spec: One cooperative launch per call chooses each writer's boxes and execution tiles and publishes the per-level range words to the dependent carry.
 applies-to:
   - "fsla/ops/carry_plan.py"
   - "csrc/fsla/src/carry_plan/**"
 ---
 ## What
 
-One cooperative launch chooses [the boxes](carry.md#cost-model) and each side's execution tile.
+One batched cooperative launch chooses each writer’s [boxes](carry.md#cost-model) and each side's execution tile.
 <a id="plan-record"></a>The planner writes those choices and their storage layout to the op's private workspace.
 Range writers use the published record to reduce the masks for exactly those ranges. The
 [Blackwell policy](carry_plan/blackwell.md) selects the geometry on device.
@@ -17,7 +17,7 @@ by the tile and no line a tile. A mask bit of 0 is the caller's guarantee that t
 nothing: the launch reads no row to decide what to skip. The workspace's layout is the implementation's
 (`csrc/fsla/src/carry_plan/<family>/`, [families](families.md)); the Blackwell planning launch is available independently of carry.
 <a id="arms"></a>THE PLANNING LAUNCH'S LEVELS ARE GENERATED PER-ARM COMPILATION UNITS, like decode's: one arm a unit ([decode](decode.md#arm)).
-<a id="distributed-search"></a>The implementation may distribute selection across CTAs. All range writers agree on one result.
+<a id="distributed-search"></a>The implementation may distribute selection across CTAs. All ranges of one writer use its published result.
 
 ## Why
 

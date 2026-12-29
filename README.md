@@ -54,7 +54,7 @@ refused by name, and the fp64 oracle stands.
 
 Two levels. **The layer** declares its levels and does everything. **The op** takes what a producer made: factors,
 values and the prefill's masks, and the state. Masks are the prefill's data: decode takes none (it ballots the digits
-it loads), and the prefill takes its mask as the caller's guarantee that a row is zero where its bit is 0, beside its own `density` input (a uint8 `[1 + G, D]`, one row per read term plus the write, a byte `b` the share `(b + 1) / 256` of a level's digits live, 255 every digit),
+it loads), and the prefill takes its mask as the caller's guarantee that a row is zero where its bit is 0, beside its own `density` input (a uint8 `[B, H_w, 1 + G, D]`, one matrix per sequence and write head, a byte `b` the share `(b + 1) / 256` of a level's digits live, 255 every digit),
 which the library's helpers build
 ([`docs/specs/interface/masks.md`](docs/specs/interface/masks.md)). A call builds its descriptor from the call's
 facts and the device's; the descriptor, never a runtime configuration, picks the arm. The op is agnostic to activations: no activation

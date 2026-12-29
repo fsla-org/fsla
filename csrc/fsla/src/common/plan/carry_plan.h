@@ -65,25 +65,22 @@ struct CarryRoute {
   }
 };
 
-//: Each range base counts digits. Multiply by the number of write batch-heads and token words
-//: for its word offset from the end of the record.
+//: One record for each (batch, write head), in the same order as the mask planes.
 struct alignas(128) CarryPlan {
-  std::uint16_t box[kCarryMaxLevels];
+  std::uint16_t fold_box[kCarryMaxLevels], read_box[kCarryMaxLevels];
   CarryTraversal fold, read;
-  std::uint16_t read_box[kCarryMaxLevels];
   unsigned group;
-  std::uint32_t reserved[2];
-  std::uint32_t range_base[kMaxReadTerms + 1][kCarryMaxLevels];
   alignas(16) CarryRoute route;
 
   FSLA_ROUTE_FN constexpr unsigned enclosing(unsigned i) const {
-    return box[i] < read_box[i] ? read_box[i] : box[i];
+    return fold_box[i] < read_box[i] ? read_box[i] : fold_box[i];
   }
 };
 
-//: FIXED by the shared prefill plan record ABI.
-static_assert(offsetof(CarryPlan, range_base) == 60 && offsetof(CarryPlan, route) == 336
-              && sizeof(CarryPlan) == 384);
+//: FIXED by the private plan ABI, also read by the range oracle.
+static_assert(offsetof(CarryPlan, fold) == 16 && offsetof(CarryPlan, read) == 28
+              && offsetof(CarryPlan, group) == 40 && offsetof(CarryPlan, route) == 48
+              && sizeof(CarryPlan) == 128);
 
 //: Extents and tile sizes are positive powers of two.
 FSLA_ROUTE_FN constexpr unsigned carry_shift(unsigned extent) {
@@ -100,14 +97,15 @@ struct CarryProjection {
   unsigned pitch, words;
 
   template <int Depth>
-  FSLA_ROUTE_FN static constexpr CarryProjection of(const CarryTraversal& side, unsigned span) {
+  FSLA_ROUTE_FN static constexpr CarryProjection of(unsigned ordered, unsigned span) {
     CarryProjection out{};
     for (int i = 0; i < Depth; ++i) {
-      const unsigned e = side.extent[side.order[i]];
+      const unsigned bits = (ordered >> (8 * i)) & 255;
+      const unsigned e = 1u << bits;
       const unsigned width = span < e ? span : e;
       out.pitch += width < 32 ? 32 : width;
       out.words += (width + 3) / 4;
-      span = ((span - 1) >> carry_shift(e)) + 1;
+      span = ((span - 1) >> bits) + 1;
     }
     return out;
   }
@@ -120,32 +118,33 @@ FSLA_ROUTE_FN constexpr unsigned fold_split(unsigned span) { return span < 16 ? 
 //: Choose the longest register-fitting K band with room for both phases
 //: of every private team arena. The read drain reuses one rank's landing.
 template <int Depth, unsigned Share = CarryBlock::kQuarter>
-FSLA_ROUTE_FN constexpr CarryRoute carry_route(const CarryPlan& p) {
+FSLA_ROUTE_FN constexpr CarryRoute carry_route(unsigned v, unsigned fold, unsigned read) {
   using Shape = CarryShapeLayout<Share>;
-  unsigned v = 1, f = 1, r = 1;
+  //: Each ordered byte is the log extent of one axis, fastest first.
+  unsigned f = 1, r = 1;
   for (int i = 0; i < Depth; ++i) {
-    v *= p.box[i];
-    f *= p.fold.extent[i];
-    r *= p.read.extent[i];
+    f <<= (fold >> (8 * i)) & 255;
+    r <<= (read >> (8 * i)) & 255;
   }
   //: Keep at most 64 leaves per rank and 32 per expanding lane.
   const unsigned n = f < 2 * Share ? f : 2 * Share;
   constexpr unsigned banks = Shape::kBanks;
-  const unsigned intervals = ((v - 1) >> (carry_shift(banks) + carry_shift(n))) + 1;
-  const unsigned workers =
-      intervals < CarryBlock::kSchedulers ? CarryBlock::kSchedulers / 2 : CarryBlock::kSchedulers;
+  //: A fourth interval exists only past the first three full intervals.
+  const unsigned workers = v > (CarryBlock::kSchedulers - 1) * banks * n
+                               ? CarryBlock::kSchedulers
+                               : CarryBlock::kSchedulers / 2;
   const unsigned part = n * banks / CarryBlock::kStreamWarps;
   const unsigned span = part < 8 ? 8 : part;
   //: At N128 each of two banks fills one half of the 8 KiB panel.
   //: Smaller fragments keep the padded rows required by the mass selector.
   const unsigned panel = n == CarryBlock::kMaxFragment ? 32 * banks * n : 128 * n;
-  const unsigned fold_bytes = 64 * CarryProjection::of<Depth>(p.fold, span).pitch;
+  const unsigned fold_bytes = 64 * CarryProjection::of<Depth>(fold, span).pitch;
   const unsigned split = fold_split(span);
   //: FIXED by the seven-bit leading width mask in the packed digit layout.
   constexpr unsigned kMaxBand = 128;
   const unsigned max_band = r < kMaxBand ? r : kMaxBand;
   for (unsigned band = max_band; band >= 16; band /= 2) {
-    const auto width = CarryProjection::of<Depth>(p.read, band);
+    const auto width = CarryProjection::of<Depth>(read, band);
     if (width.words > CarryBlock::kProjectionWords) continue;
     constexpr auto read_rows = CarryBlock::kStreamWarps * Shape::kReadWarp;
     const unsigned raw = read_rows * width.pitch;
@@ -166,11 +165,11 @@ struct CarryShape {
     return masked_digits * ((tokens + 31) / 32) * sizeof(std::uint32_t);
   }
 
-  constexpr std::int64_t workspace(std::int64_t heads, std::int64_t tokens) const {
-    const std::int64_t record = sizeof(CarryPlan);
-    const auto masks = mask_bytes(tokens);
-    if (masks && heads > (std::numeric_limits<std::int64_t>::max() - record) / masks) return 0;
-    return record + masks * heads;
+  constexpr std::int64_t workspace(std::int64_t writers, std::int64_t tokens) const {
+    if (writers <= 0 || tokens <= 0 || tokens > std::numeric_limits<std::int32_t>::max()) return 0;
+    const std::int64_t per_writer = sizeof(CarryPlan) + mask_bytes(tokens);
+    if (writers > std::numeric_limits<std::int64_t>::max() / per_writer) return 0;
+    return writers * per_writer;
   }
 };
 

@@ -47,16 +47,16 @@ struct StatePlane {
     return {hi, int(lo), e};
   }
 
-  __device__ void store(unsigned char* output, unsigned leaf, unsigned channel, int m, int e,
-                        bool live) const {
+  __device__ void store(unsigned char* output, unsigned leaf, unsigned channel, int m,
+                        int e) const {
     auto* data = output + atom(leaf);
     const unsigned row = (first + leaf) % state_page::kLeaves;
-    ops::store_global_u16_if(data + page.hi(row) + 2 * channel, m >> 8, live);
-    ops::store_global_u8_if(data + page.lo(row) + channel, m, live);
+    ops::store_global_u16_if(data + page.hi(row) + 2 * channel, m >> 8, true);
+    ops::store_global_u8_if(data + page.lo(row) + channel, m, true);
     auto* exponents = data + page.tail(row) + state_page::kExpAt;
-    ops::store_global_u8_if(exponents + channel / 32, e, live & !(channel & 31));
+    ops::store_global_u8_if(exponents + channel / 32, e, !(channel & 31));
     static_for<3>([&](auto i) {
-      ops::store_global_u8_if(exponents + i + 1, 0, live & (!channel) & ((i + 1) * 32 >= page.dv));
+      ops::store_global_u8_if(exponents + i + 1, 0, (!channel) & ((i + 1) * 32 >= page.dv));
     });
   }
 
@@ -115,8 +115,7 @@ struct StatePlane {
           });
           const unsigned x = physical(start + j);
           values = j + cols < n ? capture(j + cols) : ops::TensorQuartet{};
-          static_for<cols>(
-              [&](auto k) { store(args.exit, x + k * step, channel, m[k], e[k], true); });
+          static_for<cols>([&](auto k) { store(args.exit, x + k * step, channel, m[k], e[k]); });
         }
       }
     }

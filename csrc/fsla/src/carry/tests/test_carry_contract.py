@@ -257,7 +257,8 @@ def test_continuation_matches_whole_carry(widths, sparse, channels):
 
 
 @pytest.mark.parametrize("live", [(1, 1), (None, None)], ids=["sparse-read", "dense-read"])
-def test_read_only_windows_preserve_full_precision_mass(live):
+@pytest.mark.parametrize("channels", [32, 64])
+def test_read_only_windows_preserve_full_precision_mass(live, channels):
     """Even when readout reuses the mass columns, the state must retain bits below BF16 precision."""
     import fsla
     from fsla.ops.carry import carry
@@ -266,8 +267,8 @@ def test_read_only_windows_preserve_full_precision_mass(live):
     from tests.descriptors import call_descriptor
 
     tokens = 2 * window_of() + 64
-    routes, values, masks, density = _bundle((32, 32), 64, shape=(1, tokens, 1), live=live, empty_prefix=tokens)
-    state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=values.device)
+    routes, values, masks, density = _bundle((32, 32), channels, shape=(1, tokens, 1), live=live, empty_prefix=tokens)
+    state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=channels, device=values.device)
     entry = torch.zeros(1, *state.shape[2:], device=values.device)
     entry[..., -1] = 1 + torch.arange(entry.shape[1], device=values.device) * 2.0**-19
     seed(state, entry)
@@ -370,7 +371,7 @@ def test_exit_mass_retains_small_writes_after_a_large_one(width):
     routes = RouteFactors.from_levels(Topology.opaque((width,)), [read], [write])
     values = torch.zeros(1, tokens, 1, 64, device=read.device, dtype=torch.bfloat16)
     masks = Masks(PREFILL, ((None,),), (None,))
-    density = torch.full((2, 1), 255, dtype=torch.uint8, device=read.device)
+    density = torch.full((1, 1, 2, 1), 255, dtype=torch.uint8, device=read.device)
     entry = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=read.device)
     call = oracle_pair.Call(routes=routes, values=values, masks=masks, density=density, entry=entry, carried=False)
     got = oracle_pair.subject(call)
@@ -378,7 +379,7 @@ def test_exit_mass_retains_small_writes_after_a_large_one(width):
     assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="exit state", cell=cells["state"])
 
 
-@pytest.mark.parametrize("channels", [8, 24, 32, 40, 72, 104, 128])
+@pytest.mark.parametrize("channels", [8, 16, 24, 32, 40, 72, 104, 112, 128])
 def test_carry_channel_tails_and_batch_stride(channels):
     """Each 32-channel slice owns an exponent. Distinct values across batches and heads
     expose an incorrect row stride or channel owner."""
@@ -387,7 +388,7 @@ def test_carry_channel_tails_and_batch_stride(channels):
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
     from measure.cells.decode import seed
-    from tests.oracle.tolerances import CARRY_STATE
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
     routes, values, masks, density = _bundle((64, 32), channels, shape=(2, 128, 2), live=(3, None))
     entry = fsla.dense_state(routes.topology, batch=2, write_heads=2, d_v=channels, device=values.device)
@@ -396,7 +397,8 @@ def test_carry_channel_tails_and_batch_stride(channels):
     call = oracle_pair.Call(routes=routes, values=values, masks=masks, density=density, entry=entry, carried=True)
     got = oracle_pair.subject(call)
     want, cells = oracle_pair.reference(call)
-    assert_slots_close(got["state"], want["state"], rule=CARRY_STATE, what="carry state", cell=cells["state"])
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+        assert_slots_close(got[slot], want[slot], rule=rule, what=slot, cell=cells[slot])
 
 
 @pytest.mark.parametrize("side", ["read", "write"])
@@ -496,3 +498,39 @@ def test_carry_records_only_the_planner_until_reset():
         _launch(*bundle)
     finally:
         ops.fsla_trace_reset()
+
+
+@pytest.mark.parametrize(("batch", "heads"), [(1, 2), (2, 1)])
+def test_mixed_writer_continuation_changes_tiles(batch, heads):
+    """Switch the writer with the sparse tile and keep the original state layout across calls."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.ops.carry import carry
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from tests.descriptors import call_descriptor
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
+
+    topology = Topology.opaque((32, 16))
+    tokens = 128
+    state = fsla.dense_state(topology, batch=batch, write_heads=heads, d_v=64, device="cuda")
+    axis = torch.arange(32, device="cuda")
+    position = torch.arange(tokens, device="cuda").view(1, tokens, 1, 1)
+    dense = torch.ones(batch, tokens, heads, 16, device="cuda")
+    gen = torch.Generator(device="cuda").manual_seed(27)
+    for step, widths in enumerate([(2, 30), (30, 2)]):
+        count = torch.tensor(widths, device="cuda").view(batch, 1, heads, 1)
+        rows = ((axis - position) % 32 < count).float()
+        routes = RouteFactors.from_levels(topology, (rows, dense), (rows, dense))
+        masks, density = fsla.masks_and_density(routes)
+        assert density[:, :, 0, 0].flatten().tolist() == [8 * width - 1 for width in widths]
+        values = torch.rand(batch, tokens, heads, 64, device="cuda", generator=gen).bfloat16()
+        call = oracle_pair.Call(routes, values, masks, density, state, bool(step))
+        want, cells = oracle_pair.reference(call)
+        num, den = carry(routes, values, masks, density, call_descriptor(routes, values, state, serving="carry"),
+                         state_in=state._plane if step else None, state_out=state._plane)
+        got = {"num": num.transpose(1, 2), "den": den.transpose(1, 2), "state": state.materialize()}
+        for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+            assert_slots_close(got[slot].double(), want[slot], rule=rule, what=slot, cell=cells[slot])

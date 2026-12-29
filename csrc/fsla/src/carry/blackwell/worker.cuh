@@ -534,7 +534,7 @@ struct Worker {
     const auto& route = arena.route;
     const auto workers = ops::warp_uniform(route.workers);
     const bool concurrent = workers < Layout::kSchedulers;
-    const auto reader_first = Layout::kSchedulers - workers;
+    const auto reader_first = route.reader_first();
     const StateOwner<Share> owner{team, rank, lane, slice};
 #pragma unroll 1
     for (unsigned w = 0; w < windows; ++w) {

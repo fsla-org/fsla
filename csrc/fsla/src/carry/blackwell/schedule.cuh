@@ -33,11 +33,11 @@ struct StateMap {
       const unsigned x = p.fold.order[i], y = p.read.order[i], k = 8 * i;
       out.fold_shift |= a << (8 * x);
       out.read_shift |= b << (8 * y);
-      out.mask |= unsigned(p.box[i] - 1) << k;
+      out.mask |= unsigned(p.fold_box[i] - 1) << k;
       out.read_mask |= unsigned(p.read_box[i] - 1) << k;
-      a += log(p.box[x]);
+      a += log(p.fold_box[x]);
       b += log(p.read_box[y]);
-      const unsigned wb = log(p.box[i]), rb = log(p.read_box[i]), total = log(p.enclosing(i));
+      const unsigned wb = log(p.fold_box[i]), rb = log(p.read_box[i]), total = log(p.enclosing(i));
       out.extent |= wb << k;
       out.read_extent |= rb << k;
       out.source_shift |= u << k;

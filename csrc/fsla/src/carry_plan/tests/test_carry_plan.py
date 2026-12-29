@@ -28,7 +28,7 @@ def test_read_terms_and_offset_mask_storage_reach_the_launch(monkeypatch):
     misaligned = torch.arange(33, dtype=torch.int32)[1:].reshape(1, 1, 1, 32)
     regular = torch.zeros(1, 1, 1, 16, dtype=torch.int32)
     masks = Masks(PREFILL, ((regular, None), (None, misaligned)), (regular, None))
-    density = torch.full((3, 2), 255, dtype=torch.uint8)
+    density = torch.full((1, 1, 3, 2), 255, dtype=torch.uint8)
     seen = []
     retained = []
 
@@ -80,10 +80,12 @@ def _check(widths, dv, tokens, density, absent=(), order=None, writers=1):
     rows = [tuple(None if (r, i) in absent else _packed(w, tokens, writers, r * depth + i)
                   for i, w in enumerate(widths)) for r in range(read_terms + 1)]
     masks = Masks(PREFILL, tuple(rows[:-1]), rows[-1])
-    d = torch.tensor(density, dtype=torch.uint8, device="cuda")
+    d = torch.tensor(density, dtype=torch.uint8, device="cuda").repeat(1, writers, 1, 1)
     call = _call(widths, dv, tokens, heads[0], order)
     packed = plan_carry(masks, d, widths, heads, tokens, dv, call).cpu()
-    return check_plan(packed, masks, widths, dv, tokens, writers)
+    plans = check_plan(packed, masks, widths, dv, tokens, writers)
+    assert all(p == plans[0] for p in plans)
+    return plans[0]
 
 
 @pytest.mark.cuda
@@ -151,14 +153,66 @@ def test_every_plane_absent():
 @pytest.mark.cuda
 def test_descriptor_and_payload_mismatches_are_refused_before_launch():
     call = _call((16,), 64, 32, 1, (0,))
-    density = torch.zeros((2, 1), dtype=torch.uint8, device="cuda")
+    density = torch.zeros((1, 1, 2, 1), dtype=torch.uint8, device="cuda")
     with pytest.raises(RuntimeError, match="d_v"):
         plan_carry(Masks(PREFILL, ((None,),), (None,)), density, [16], (1, 1), 32, 32, call)
     with pytest.raises(RuntimeError, match="workspace"):
-        extension().carry_plan(torch.zeros(255, dtype=torch.uint8, device="cuda"), density, [], [],
+        extension().carry_plan(torch.zeros(127, dtype=torch.uint8, device="cuda"), density, [], [],
                                [16], 1, 1, 32, 64, list(call.words))
 
 
 @pytest.mark.cuda
 def test_one_cta_range_and_publication():
     _check((16,), 64, 33, [[0], [255]], absent={(0, 0)})
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize(("batch", "heads"), [(1, 4), (4, 1), (2, 2)])
+def test_writer_specific_tiles_and_uncompressed_plane_offsets(batch, heads):
+    """One box per writer. Vary the read and fold choices independently across a short strip."""
+    widths, tokens, writers = (32, 16), 65, batch * heads
+    read, write = (_packed(32, tokens, writers, side).view(batch, heads, -1, 32) for side in (0, 1))
+    masks = Masks(PREFILL, ((read, None),), (write, None))
+    low, high = [15, 255], [239, 255]
+    choices = [(low, low), (high, low), (high, high), (low, high)]
+    call = _call(widths, 64, tokens, writers, (0, 1))
+    for order in (choices, choices[::-1]):
+        density = torch.tensor(order, dtype=torch.uint8, device="cuda").view(batch, heads, 2, 2)
+        packed = plan_carry(masks, density, widths, (writers, writers), tokens, 64, call).cpu()
+        assert packed.numel() == writers * (128 + 2 * 32 * 3 * 4)
+        plans = check_plan(packed, masks, widths, 64, tokens, writers)
+        for (_, fold, read_tile, _, _), (r, w) in zip(plans, order, strict=True):
+            assert fold == ((1, 16) if w == low else widths)
+            assert read_tile == ((1, 16) if r == low else widths)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize(("terms", "extent"), [(9, 8), (16, 4)])
+def test_second_term_group_affects_its_own_writer(terms, extent):
+    widths, tokens = (32, 16), 65
+    mask = _packed(32, tokens, 2, 1)
+    masks = Masks(PREFILL, ((mask, None),) * terms, (mask, None))
+    density = torch.tensor([15, 255], dtype=torch.uint8, device="cuda").repeat(1, 2, terms + 1, 1)
+    density[0, 1, terms - 1, 0] = 239
+    call = _call(widths, 64, tokens, 2 * terms, (0, 1))
+    packed = plan_carry(masks, density, widths, (2 * terms, 2), tokens, 64, call).cpu()
+    first, second = check_plan(packed, masks, widths, 64, tokens, 2)
+    assert first[2] == (1, 16) and second[2] == (extent, 16)
+    assert first[1] == second[1] == (1, 16)
+
+
+@pytest.mark.cuda
+def test_density_axes_and_record_storage_are_checked():
+    call = _call((16,), 64, 64, 2, (0,))
+    mask = _packed(16, 64, 2, 0)
+    masks = Masks(PREFILL, ((mask,),), (None,))
+    d = torch.zeros((1, 2, 2, 1), dtype=torch.uint8, device="cuda")
+    with pytest.raises(RuntimeError, match="density"):
+        plan_carry(masks, d[0, 0], [16], (2, 2), 64, 64, call)
+    with pytest.raises(RuntimeError, match="mask"):
+        plan_carry(masks, d.view(2, 1, 2, 1), [16], (2, 2), 64, 64, call)
+    with pytest.raises(RuntimeError, match="workspace"):
+        extension().carry_plan(torch.zeros(255, dtype=torch.uint8, device="cuda"), d, [], [],
+                               [16], 2, 2, 64, 64, list(call.words))
+    with pytest.raises(RuntimeError, match="workspace"):
+        extension().carry_plan_bytes(torch.cuda.current_device(), [16], [0, 0], 2**56, 2**56, 64)

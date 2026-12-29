@@ -23,7 +23,6 @@ inline constexpr int kCarryMaxLevels = CarryLayout::kMaxLevels;
 struct CarryTraversal {
   std::uint16_t extent[kCarryMaxLevels];
   std::uint8_t order[kCarryMaxLevels];
-  int lines;
 };
 
 struct CarryBlock {

@@ -1,6 +1,6 @@
 ---
 id: kernels/carry-plan/blackwell
-spec: The Blackwell planning launch balances reuse across a full state box, selects a dense tile for each side and partitions the supply rings once per call.
+spec: The Blackwell planning launch balances reuse across a full state box, selects a dense tile for each side and assigns storage separately for each writer.
 applies-to:
   - "fsla/ops/carry_plan.py"
   - "csrc/fsla/src/carry_plan/**"
@@ -13,14 +13,16 @@ guide: docs/guides/blackwell/carry.md
 
 The [planning launch](../planning-launch.md) and [carry](../carry/blackwell.md) share a launch calculation. The
 [descriptor](../../interface/descriptors.md) selects the compiled envelope before launch. Only the device reads
-density and mask data. All CTAs of the call consume the same geometry. The private record is in the existing workspace.
+density and mask data. A writer is a sequence and a write head of this step. Its index is
+`b * H_w + h`. It has one geometry across all its read terms, windows and channel slices.
+All writers share the physical cluster size and compiled arm. Density affects cost estimates only.
 
 ### Launch envelope
 
 Let d be the true value width and N the product of aligned level widths. The share S is 32 for d below 64 and 64 otherwise.
 One CTA owns V = min(N, 32768/S) leaves and one of ceil(d/S) slices. Each head has N/V boxes. The [window](../window.md) is common to the prefill arms.
 
-Reserve a fixed record and aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
+Reserve a 128-byte record per writer followed by aligned range-word regions. A sufficient bound in 32-bit words per write batch-head,
 before alignment, is ceil(T/32) times the sum of aligned widths over present write and per-term masks. If only the union
 of the read terms' presence bits is available when sizing, charge every term for each present read level.
 Use checked arithmetic for the full allocation, launch dimensions and strides. The bound covers extent one and
@@ -49,13 +51,14 @@ Per-CTA shared memory and TMEM do not contribute to the layer's global workspace
 
 ### One cooperative launch
 
-Each CTA has four warps and signals the dependent launch at entry. One warp in CTA zero selects geometry, with lanes evaluating
-levels for the write and each read term. It publishes the record to the cooperative grid before range writers consume it. All CTAs,
-including CTA zero, share the word work in disjoint ranges. Size the grid within cooperative residency. All CTAs
+Each CTA has four warps and signals the dependent launch at entry. Warp zero of each CTA
+selects writers in grid strides. It uses each writer's own density matrix and the common
+topology and launch envelope. All CTAs publish together before reducing masks.
+Size the grid within cooperative residency. All CTAs
 participate in the publication edge, including those with no word to write. The carry may prepare independent
 storage early but waits for the planning grid before consuming the workspace.
 
-A writer ORs the [mask](../../interface/masks.md) words for the digits in one aligned level range. For extent one
+Each range ORs the [mask](../../interface/masks.md) words for the digits in one aligned level range. For extent one
 the original word already has that meaning. An absent mask imposes no restriction. Carry intersects the level
 words within each term or write for the same token group, keeps only tokens inside the window, and lists each eligible token once
 per tile and term or write. A zero bit proves absence. A one permits work. The planner never materializes a Cartesian table of lists.
@@ -113,16 +116,22 @@ descriptor. Runtime structure uses the generated uniform cases of the selected a
    Sequential groups share their arena across phases and preserve live mass
    outside the read landing. See the [implementation guide](../../../guides/blackwell/carry.md).
 
-The 384-byte record contains four 16-bit fold box extents at byte 0 and the two 16-byte traversals at 8 and 24.
-Four 16-bit read box extents start at 40. The unsigned group size is at 48, followed by two reserved zero words. Range bases start at 60. The twelve unsigned words at 336 give box, fold and read volumes,
-fragment width, workers per phase, fold split width, read band, banks per fold interval, bytes per panel, fold and
-read raw pitches and the exclusive end byte. All offsets are local to their allocation.
-The [carry](../carry/blackwell.md) uses only the selected record and the supplied or projected masks.
+The records start at the workspace base in writer order. Each contains four 16-bit fold extents at
+byte 0 and four 16-bit read extents at byte 8 for the two boxes. The fold and read traversals at 16
+and 28 each contain four 16-bit tile extents and four byte indices. The logical group size is at 40.
+The twelve unsigned words at byte 48 give box, fold and read volumes, fragment width, workers per
+phase, fold split width, read band, banks per fold interval, bytes per panel, fold and read raw
+pitches and the exclusive end byte. Ignore unused levels and padding.
+
+Place each supplied plane in argument order after the records. Each writer reserves
+`ceil(T/32) × aligned_width` words in that plane. Compress only the rows within its reservation,
+to `aligned_width / extent` words each. The next writer always starts at the full reservation
+boundary. An extent of one reads the source mask directly. Unused workspace words are never inputs.
 
 ### Irreducible work
 
 The [timing cells](../carry/blackwell.md#irreducible-work) use opaque routing with masks on both sides.
-For depth D and G terms the planner reads (G + 1)D density bytes. For T tokens, the write and each term present ceil(T/32) 32-bit words per
+For depth D and G terms the planner reads (G + 1)D density bytes per writer. For T tokens, the write and each term present ceil(T/32) 32-bit words per
 digit. The table gives that input footprint if every supplied mask is consumed once. An absent mask or an
 aliased extent-one word needs no copy. No tensor contraction or floating-point reduction is required.
 

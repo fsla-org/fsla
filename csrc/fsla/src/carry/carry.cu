@@ -4,6 +4,7 @@
 #include "carry/api.cuh"
 
 #include <algorithm>
+#include <bit>
 
 #include "carry/blackwell/launch.cuh"
 #include "carry/blackwell/mask_supply.cuh"
@@ -143,6 +144,10 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   STD_TORCH_CHECK(call.grid_fits(writers), "carry grid exceeds the launch range");
   const I64 boxes = writers * call.boxes_per_writer();
   std::vector<I64> widths(call.widths, call.widths + levels);
+  const auto density_shape = density.sizes();
+  STD_TORCH_CHECK(
+      density_shape.size() == 4 && density_shape[0] == batch && density_shape[1] == heads,
+      "carry density batch and write heads must match values");
   const auto planning =
       carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths);
   const auto sum = validate(num, device, Dtype::Float, {batch, heads, tokens, dv}, "carry num");
@@ -175,14 +180,14 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   };
   input(Range::of(density, "carry density"));
   for (const auto& mask : masks) {
-    STD_TORCH_CHECK(mask.sizes()[0] == batch, "carry mask batch disagrees with values");
     input(Range::of(mask, "carry mask"));
   }
   input(validate(values, device, Dtype::BFloat16, {batch, tokens, heads, dv}, "carry values"));
   input(validate(writer, device, Dtype::Float, {batch, heads, tokens}, "carry writer product"));
   input(validate(reader, device, Dtype::Float, {batch, terms, tokens}, "carry read product"));
   blackwell::ScheduleInputs args{};
-  args.record = planning.record;
+  args.records = planning.records;
+  args.box_bits = std::countr_zero(static_cast<std::uint64_t>(call.boxes_per_writer()));
   args.cluster = planning.cluster;
   args.terms = planning.read_terms;
   args.tokens = tokens;

@@ -37,7 +37,7 @@ struct PhaseStream {
 
 struct InstructionBatch {
   static constexpr unsigned kActions = plan::CarryBlock::kQuarter, kPackets = kActions;
-  static constexpr unsigned kPacket = plan::CarryBlock::kPacket, kPad = UINT16_MAX;
+  static constexpr unsigned kPacket = plan::CarryBlock::kPacket;
   static constexpr unsigned kRuns = plan::CarryBlock::kRuns;
   uint4 header;
   uint4 work[kRuns], operands[kRuns];
@@ -63,12 +63,6 @@ struct TokenPayload {
   __host__ __device__ static constexpr unsigned word(unsigned packet, unsigned pair) {
     return 4 * line(packet, pair >> 2) + (pair & 3);
   }
-};
-
-struct BatchHeader {
-  unsigned count, packets;
-
-  __host__ __device__ constexpr bool live(unsigned lane) const { return (packets >> lane) & 1; }
 };
 
 static_assert(sizeof(TokenPayload) == plan::CarryBlock::kPayloadBytes);

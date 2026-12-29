@@ -24,7 +24,8 @@ struct MaskSource {
 };
 
 struct ScheduleInputs {
-  const plan::CarryPlan* record;
+  const plan::CarryPlan* records;
+  unsigned box_bits;
   MaskSource masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
   unsigned widths[plan::kCarryMaxLevels];
   unsigned terms, tokens, cluster;
@@ -79,10 +80,10 @@ struct MaskBox {
   }
 
   template <int Levels, bool Read, class Log>
-  __host__ __device__ static MaskBox at(const ScheduleInputs& args, unsigned block, Log log) {
-    const auto& plan = *args.record;
+  __host__ __device__ static MaskBox at(const ScheduleInputs& args, const plan::CarryPlan& plan,
+                                        unsigned block, Log log) {
     const auto& side = Read ? plan.read : plan.fold;
-    const auto* box = Read ? plan.read_box : plan.box;
+    const auto* box = Read ? plan.read_box : plan.fold_box;
     unsigned outer = 0, shift = 0, extent = 0, columns = 0, pitch = 0;
     unsigned order = 0x4444u << (4 * Levels);
     static_for<Levels>([&](auto i) {
@@ -247,8 +248,11 @@ struct MaskSupply {
     const unsigned pitch = (box.pitch_shift >> shift) & 255;
     const auto words = args.words();
     const unsigned offset = at < words ? at : 0;
-    const auto start = std::uint64_t(box.writer) * words + offset;
-    return {reinterpret_cast<std::uintptr_t>(ptr) + (start << pitch) + 4 * box.column(level, first),
+    //: A writer reserves its original width even when its own rows are compressed.
+    const auto extent = (box.extent_shift >> shift) & 255;
+    const auto base = (std::uint64_t{box.writer} * words) << (pitch + extent);
+    return {reinterpret_cast<std::uintptr_t>(ptr) + base + (std::uint64_t{offset} << pitch)
+                + 4 * box.column(level, first),
             1u << pitch, at < words ? words - at : 0u};
   }
 };
