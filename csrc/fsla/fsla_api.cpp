@@ -37,12 +37,12 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
   m.def(
       "produce_decode(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
-      "Tensor[] digits, Tensor[] scales, Tensor(a!) values, int[] widths, int[] codes, "
+      "Tensor(a!)[] digits, Tensor(b!)[] scales, Tensor(c!) values, int[] widths, int[] codes, "
       "int[] gain_slots, int[] descriptor) -> ()");
   m.def(
       "produce_prefill(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
-      "Tensor[] digits, Tensor[] scales, Tensor[] masks, Tensor(a!) values, Tensor(b!) density, "
-      "Tensor(c!) counts, Tensor[] lo, Tensor(d!)? gains, int[] widths, int[] codes, "
+      "Tensor(a!)[] digits, Tensor(b!)[] scales, Tensor(c!)[] masks, Tensor(d!) values, "
+      "Tensor(e!) density, Tensor(f!) counts, Tensor(g!)[] lo, Tensor(h!)? gains, int[] widths, int[] codes, "
       "int[] gain_slots, int[] descriptor) -> ()");
 
   m.def(
