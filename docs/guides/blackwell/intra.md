@@ -126,9 +126,12 @@ Two warps share a lane quarter, each with 32 of the score tile's 64 columns. For
 factor is loaded from global memory first, so the term's commits cover its latency. For each pair of levels: wait for the pair's
 commit, issue both tiles' loads of 32 words a thread, wait for the loads and release both score tiles, then convert and
 multiply while the next pair's steps run. The first two levels multiply into the term's weight, the last two into a second product that then
-multiplies the first. After a term's last level the weight times the read factor is added into the terms' sum. After the
-last term in hand: load the 32 write factors from the values stage, multiply, clear the entries past the diagonal on the
-read block's own two write tiles alone, round to BF16 pairs, wait for the weight set's release, store and arrive.
+multiplies the first. After a term's last level the weight times the read factor is added into the terms' sum.
+After the last term in hand, the scale warps fill the mass columns where needed and load the 32 write factors
+from their half of the values stage. Every lane fences these shared memory accesses against the async proxy.
+This orders the mass stores before the value steps and the factor loads before the supply lane refills the stage.
+The warps multiply by the write factors, clear future entries on the read block's own two write tiles and round
+to BF16 pairs. They wait for the weight set's release, store the weights and synchronize before the leader arrives.
 
 ### The widening warp
 
@@ -200,7 +203,7 @@ For a warp's arrival, each lane fences its accesses, then the warp synchronizes 
 | A values stage released | The value group's commit | Supply lane, warp 14 |
 | A set of score tiles ready, one or two | A pair of levels' commit | The eight scale warps |
 | A set of score tiles released | Eight arrivals, a scale warp each after its two loads have landed | The issuer, before a pair's first step |
-| A weight set stored, two or one | Eight arrivals, a scale warp each after its store has landed | The issuer, before the value steps |
+| A weight set stored, two or one | Eight arrivals, one per scale warp after its factor reads and mass stores are fenced and its weight store has landed | The issuer, before the value steps |
 | A weight set released | The value group's commit | The scale warps, before their store |
 | The slices stored | Four arrivals, a drain warp each | The issuer, before the group's first Gram |
 | The slices released | The commit after the group's last Gram step | The drain warps, before their stores |

@@ -54,6 +54,15 @@ def bind_intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tenso
                dependent: bool = False, products=None):
     """The launch of the intra's arm over the call's operands, bound: the levels' read and write rows, the prepared
     writer and read products (``products``, else made here as the carry's are), the values and the planes."""
+    # The native entry sees the prepared products. Check the original contiguous scales before binding them.
+    outputs = [(name, plane.data_ptr(), plane.nbytes) for name, plane in (("num", num), ("den", den))]
+    for side in ("read", "write"):
+        for level, scale in enumerate(routes.scales(side)):
+            start = scale.data_ptr()
+            end = start + scale.nbytes
+            for name, base, size in outputs:
+                if base < end and start < base + size:
+                    raise RuntimeError(f"intra {name} overlaps intra {side} scale at level {level}")
     read = [block.data for block in routes.read]
     write = [block.data for block in routes.write]
     writer, reader = scale_products(routes) if products is None else products

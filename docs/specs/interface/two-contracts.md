@@ -10,7 +10,7 @@ applies-to:
 
 | | accepts | with the rest |
 |---|---|---|
-| the API (`prefill`, `decode_step`, `FSLA`, `fsla.dense_state`) | any logical level width from 1 to 256, any length; `FSLA` a logical `d_v` from 1, `prefill` and `decode_step` whole 8-channel pieces through 128 | the producer writes each level in the aligned topology, the next power of two at or above 16 (the `-inf` logit's solve: a zero digit past the logical width), the bundle and the state carrying both ([two topologies](../state/format.md#two-topologies)); `prefill` and `decode_step` keep `v` and `y` `d_v` wide, `FSLA`'s producer writes `v` at `d_v` rounded up to 8 |
+| the API (`prefill`, `decode_step`, `FSLA`, `fsla.dense_state`) | Logical level widths from 1 to 256. `FSLA` accepts arbitrary logical lengths and a logical `d_v` from 1. Direct `prefill` takes whole 64-token tiles and 1 to 16 read terms per write head. `decode_step` takes one token. Both ops take whole 8-channel pieces through 128. | The producer writes each level at the next power of two at or above 16 and zeros the remaining digits. The bundle and state carry [both topologies](../state/format.md#two-topologies). Both ops keep `v` and `y` `d_v` wide. The layer rounds its value width up to a multiple of 8 for the producer. |
 | a kernel | the descriptor's shape: `B_l` a power of two at or above 16, the caller's `d_v`, `N` a multiple of 16, a call of whole 64-token row tiles, the internal format's rows and values | refuses by name; never pads an operand in memory |
 
 The seam is the only translator of level widths. A padded digit gets amplitude exactly zero (`-inf` before the solve), so it
