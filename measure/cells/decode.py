@@ -83,7 +83,7 @@ def steps(cell, device: str = "cuda"):
     tokens = [slice(t, t + 1) for t in range(cell.tokens)]
     steps_ = [(RouteFactors.from_levels(routing, tuple(x[:, t] for x in drawn.read),
                                        tuple(x[:, t] for x in drawn.write), decode=True),
-               drawn.v[:, t]) for t in tokens]
+               drawn.v[:, t].contiguous()) for t in tokens]
     state = fsla.dense_state(routing, batch=cell.B, write_heads=cell.H, d_v=cell.dv, device=device)
     if drawn.entry is not None:
         seed(state, drawn.entry)
