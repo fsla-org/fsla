@@ -46,18 +46,27 @@ blackwell::Destination destination(const Tensor& y, int device, std::int64_t bat
           && dims[1] <= tokens && dims[1] > tokens - plan::IntraLayout::kWriteTile,
       "readout y needs [batch, logical tokens, write heads, d_v] within the final tile");
   const auto strides = y.strides();
-  STD_TORCH_CHECK(strides[3] == 1 && strides[2] == channels && strides[1] >= heads * channels
-                      && strides[1] % channels == 0 && strides[0] / strides[1] >= dims[1]
-                      && strides[0] % strides[1] == 0,
-                  "readout y needs contiguous heads and nonoverlapping token and batch pitches");
+  //: Singleton axes contribute no offset. Their strides need not describe the packed parent.
+  const auto width = heads * channels;
+  const auto length = dims[1];
+  const auto row_pitch = length == 1 ? width : strides[1];
+  const auto batch_unit = length == 1 ? channels : row_pitch;
+  STD_TORCH_CHECK(
+      strides[3] == 1 && (heads == 1 || strides[2] == channels) && row_pitch >= width
+          && row_pitch % channels == 0
+          && (batch == 1 || (strides[0] / row_pitch >= length && strides[0] % batch_unit == 0)),
+      "readout y needs contiguous heads and nonoverlapping token and batch pitches");
   const auto out = reinterpret_cast<std::uintptr_t>(y.const_data_ptr());
   STD_TORCH_CHECK(out % alignof(uint4) == 0, "readout y requires a 16-byte aligned base");
-  const auto sb = static_cast<std::uint64_t>(strides[0]);
-  const auto st = static_cast<std::uint64_t>(strides[1]);
-  //: The stride checks bound the last sequence's span by sb.
-  const auto tail = (dims[1] - 1) * st + heads * channels;
+  const auto sb = batch == 1 ? 0 : static_cast<std::uint64_t>(strides[0]);
+  const auto st = static_cast<std::uint64_t>(row_pitch);
   const auto room = (std::numeric_limits<std::uintptr_t>::max() - out) / sizeof(__nv_bfloat16);
-  STD_TORCH_CHECK(tail <= room && static_cast<std::uint64_t>(batch - 1) <= (room - tail) / sb,
+  const auto payload = static_cast<std::uint64_t>(width);
+  STD_TORCH_CHECK(
+      payload <= room && static_cast<std::uint64_t>(length - 1) <= (room - payload) / st,
+      "readout y address span overflows");
+  const auto tail = (length - 1) * st + payload;
+  STD_TORCH_CHECK(batch == 1 || static_cast<std::uint64_t>(batch - 1) <= (room - tail) / sb,
                   "readout y address span overflows");
   const auto end = out + ((batch - 1) * sb + tail) * sizeof(__nv_bfloat16);
   for (const auto* input : {&num, &den}) {
@@ -71,10 +80,11 @@ blackwell::Destination destination(const Tensor& y, int device, std::int64_t bat
 }  // namespace
 
 void run(Tensor num, Tensor den, Tensor y, double eps, std::vector<std::int64_t> descriptor) {
-  check_arch_table();
-  STD_TORCH_CHECK(num.is_cuda(), "readout num must be CUDA");
-  const auto device = num.get_device_index();
+  const auto device = check_arch_table(num, "readout num");
   const DeviceGuard guard(device);
+  STD_TORCH_CHECK(
+      eps >= std::numeric_limits<float>::min() && eps <= std::numeric_limits<float>::max(),
+      "readout eps must be in the positive normal FP32 range");
   const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "readout");
   const auto [arm, tokens, channels, terms, sms] = plan::readout_call(facts);
   const auto dims = num.sizes();

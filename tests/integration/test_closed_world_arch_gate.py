@@ -100,7 +100,7 @@ def _registered_entries() -> list[tuple[str, str]]:
     return [(m.group(1), m.group(2)) for m in re.finditer(r'm\.impl\(\s*"(\w+)"\s*,\s*TORCH_BOX\(&([\w:]+)\)\)', text)]
 
 
-ENTRIES = [(name, fn.rsplit("::", 1)[-1]) for name, fn in _registered_entries() if name not in _LAUNCHLESS]
+ENTRIES = [(name, fn) for name, fn in _registered_entries() if name not in _LAUNCHLESS]
 
 
 def test_the_entry_surfaces_are_declared_where_this_gate_looks():
@@ -122,7 +122,7 @@ def test_the_compile_time_half_is_a_table_and_a_static_assert():
 
 
 def _check_arch_table_definitions() -> list[pathlib.Path]:
-    return [tu for tu in DEVICE_TUS if "void check_arch_table() {" in tu.read_text()]
+    return [tu for tu in DEVICE_TUS if "int check_arch_table(" in tu.read_text()]
 
 
 def test_the_runtime_half_refuses_a_device_the_contract_does_not_hold():
@@ -135,8 +135,10 @@ def test_the_runtime_half_refuses_a_device_the_contract_does_not_hold():
         f"({[str(p.relative_to(REPO)) for p in defs]}); it needs exactly one -- a second "
         f"copy is a second thing that can drift from the capability table it checks, and "
         f"none at all is the runtime half of the closed-world arch rule missing")
-    assert "void check_arch_table() { (void)current_card(); }" in defs[0].read_text(), (
-        "the runtime half is the card's admission, one definition of it")
+    gate = defs[0].read_text()
+    assert "operand.is_cuda()" in gate
+    assert "return card_of(operand.get_device_index()).device;" in gate, (
+        "admit the operand's card even when another GPU is current")
     text = (REPO / "csrc" / "fsla" / "src" / "common" / "select.cu").read_text()
     body = text[text.index("Card admit(int device) {"):]
     body = body[:body.index("\n}\n") + 3]
@@ -166,8 +168,12 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     independent -- so the property is per entry, and this is what keeps the next one
     from being added without it.
     """
+    namespace, _, entry = entry.rpartition("::")
     match = None
     for path in (*DEVICE_TUS, REGISTRATION_TU):
+        # Several families register a function called run.
+        if namespace and f"namespace {namespace} {{" not in path.read_text():
+            continue
         #: a definition at namespace scope: its line starts at the margin, so an indented call of the same name is no match
         match = re.search(rf"^[\w:<>,&*][\w:<>,\s&*]*?\b{entry}\(.*?\)\s*\{{\n(.*?)\n^\}}",
                           path.read_text(), re.M | re.S)
@@ -176,8 +182,9 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     assert match, (
         f"cannot find the definition of {entry}; it is registered as an operator, so it is "
         f"a named function in a device translation unit or in {REGISTRATION_TU.name}")
-    first = next(line.strip() for line in match.group(1).splitlines() if line.strip())
-    assert first == "check_arch_table();", (
+    first, guard = [line.strip() for line in match.group(1).splitlines() if line.strip()][:2]
+    assert guard == "const DeviceGuard guard(device);", f"{name} must select the admitted device"
+    assert first.startswith("const auto device = check_arch_table("), (
         f"{name} launches, so the closed-world arch refusal must be its "
         f"FIRST statement; found {first!r}")
 

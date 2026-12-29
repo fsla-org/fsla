@@ -53,9 +53,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
          Tensor values, Tensor density, Tensor counts, std::vector<Tensor> lo,
          std::optional<Tensor> gains, std::vector<I64> widths, std::vector<I64> codes,
          std::vector<I64> gain_slots, std::vector<I64> descriptor) {
-  check_arch_table();
-  STD_TORCH_CHECK(x.is_cuda(), "the producer's hidden states must be CUDA");
-  const auto device = x.get_device_index();
+  const auto device = check_arch_table(x, "the producer's hidden states");
   const DeviceGuard guard(device);
   const auto& card = card_of(device);
   const auto checked = produce::checked_routing(x, route_W, route_bias, gain_bias, v_W, widths,

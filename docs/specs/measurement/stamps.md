@@ -59,7 +59,8 @@ has no per-library, per-launch binding of a buffer's rows to the launches of sev
   traced call owns two passes on its host thread. Nested calls participate in the current pass. During
   `fsla_trace_hold` only stamped arms bind rows and **no arm launches**. During `fsla_trace_play` every arm launches
   once in order, with no row copies between launches. In prefill only the planning launch binds rows
-  before all four launches. Numerical carry, intra and readout consume no positions in the stamped list. Replay checks
+  before all four launches. Numerical carry, intra and readout consume no positions in the stamped list.
+  Prefill zeros the joint planes once before HOLD. The bound calls use the same planes in both passes. Replay checks
   each stamped unit, kernel, grid size, warp count and capacity. A repeated stamped unit would overwrite its own base
   and is refused. `fsla_trace_done` checks the count before returning the play result. An exception in either pass
   calls `fsla_trace_reset` to discard the incomplete recording and restore live execution before propagating the error;

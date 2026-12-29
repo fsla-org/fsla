@@ -85,7 +85,7 @@ def test_writes_cannot_overlap_inputs_or_each_other():
     num, den = output_planes(routes, values)
     products = scale_products(routes)
     with pytest.raises(RuntimeError, match="intra den overlaps intra writer factor"):
-        intra_ops.intra(routes, values, num, products[0], descriptor, products=products)
+        intra_ops.bind_intra(routes, values, num, products[0], descriptor, products=products)()
     with pytest.raises(RuntimeError, match="intra num overlaps intra den"):
         intra_ops.intra(routes, values, num, num.flatten()[-den.numel():].view_as(den), descriptor)
     with pytest.raises(RuntimeError, match="intra den overlaps intra values"):

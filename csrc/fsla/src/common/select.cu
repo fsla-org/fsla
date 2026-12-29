@@ -51,10 +51,4 @@ const Card& card_of(int device) {
   return cards.emplace(device, admit(device)).first->second;
 }
 
-const Card& current_card() {
-  int dev = 0;
-  FSLA_CUDA_CHECK(cudaGetDevice(&dev));
-  return card_of(dev);
-}
-
 }  // namespace fsla

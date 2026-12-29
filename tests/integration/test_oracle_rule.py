@@ -14,6 +14,7 @@ import pytest
 import torch
 from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_close
 
+from fsla.ops.constants import READOUT_EPS
 from fsla.state_format import bytes_equal, decode_pages, encode_pages
 from tests.oracle.cells import ReadoutCell, state_rounded, stored_step
 from tests.oracle.tolerances import (
@@ -105,6 +106,29 @@ def test_a_slot_whose_allowance_is_zero_must_be_exact_and_a_non_finite_slot_fail
     for bad in (float("nan"), float("inf")):
         with pytest.raises(AssertionError):
             assert_slots_close(torch.tensor([bad]), torch.tensor([1.0]), rule=DECODE_Y, what="not finite")
+
+
+def test_bf16_outputs_allow_half_a_subnormal_step_but_refuse_the_next_step():
+    step = 2.0 ** -133
+    # A single product 2^-65 * 2^-69 lands exactly halfway between zero and the first subnormal.
+    logits = torch.tensor([0., step / 2, -step / 2, 2.0 ** -126], dtype=torch.float64)
+    cell = Cell(magnitudes=logits.abs())
+    allowed, _ = allowances(logits, PROJECTION_LOGITS, cell)
+    assert allowed[0] == 0 and allowed[-1] == 3 * step / 2
+    assert_slots_close(logits.bfloat16(), logits, rule=PROJECTION_LOGITS, cell=cell, what="tiny logits")
+    assert bool((allowed[1:3] < step).all())
+
+    # One nonzero value over 51 matching reads gives a quotient between two subnormal outputs.
+    mass = 51
+    y = torch.tensor([0., 2.0 ** -126 / (mass + READOUT_EPS)], dtype=torch.float64)
+    cell = ReadoutCell(read_terms=1, magnitudes=y * (1.0 + mass / (mass + READOUT_EPS)))
+    allowed, _ = allowances(y, PREFILL_READOUT, cell)
+    assert allowed[0] == 0 and step / 2 <= allowed[1] < step
+    rounded = y.bfloat16()
+    assert_slots_close(rounded, y, rule=PREFILL_READOUT, cell=cell, what="tiny quotient")
+    with pytest.raises(AssertionError):
+        assert_slots_close(rounded.double() + torch.tensor([0., step], dtype=torch.float64),
+                           y, rule=PREFILL_READOUT, cell=cell, what="one step beyond rounding")
 
 
 def test_decodes_readout_rule_passes_the_oracle_rounded_to_its_bf16_output_and_no_error_twice_that():
@@ -243,7 +267,6 @@ def test_the_producers_rules_grade_each_plane_by_its_own_slot():
 @pytest.mark.parametrize("read_terms", [1, 2, 3, 4, 8])
 def test_the_prefill_readouts_rule_holds_its_own_arithmetic_on_planes_at_their_share(read_terms):
     """Unequal term magnitudes, cancellation and cold reads with a declared incoming error."""
-    from fsla.ops.constants import READOUT_EPS
     from tests.oracle.readout import model
 
     gen = torch.Generator().manual_seed(5)

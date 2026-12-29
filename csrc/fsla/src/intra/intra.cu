@@ -78,9 +78,7 @@ void write_panel(blackwell::Arguments& args, int level, I64 rows) {
 void run(Tensor num, Tensor den, std::vector<Tensor> read, std::vector<Tensor> write,
          Tensor write_factor, Tensor read_factor, Tensor values, std::vector<I64> descriptor,
          bool dependent) {
-  check_arch_table();
-  STD_TORCH_CHECK(values.is_cuda(), "intra values must be CUDA");
-  const auto device = values.get_device_index();
+  const auto device = check_arch_table(values, "intra values");
   const DeviceGuard guard(device);
   const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "intra");
   const auto call = plan::intra_call(facts);
