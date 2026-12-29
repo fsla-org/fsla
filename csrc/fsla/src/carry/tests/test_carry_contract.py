@@ -534,3 +534,43 @@ def test_mixed_writer_continuation_changes_tiles(batch, heads):
         got = {"num": num.transpose(1, 2), "den": den.transpose(1, 2), "state": state.materialize()}
         for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
             assert_slots_close(got[slot].double(), want[slot], rule=rule, what=slot, cell=cells[slot])
+
+
+def test_mixed_local_and_distributed_publications():
+    """Oppose traversal orders on just one writer. Exercise 512-leaf boxes and the last eight channels."""
+    from fsla_devtools.compare import assert_slots_close
+
+    import fsla
+    from csrc.fsla.src.carry.tests import oracle_pair
+    from csrc.fsla.src.carry_plan.tests.record import publication_group
+    from fsla.ops.carry import carry
+    from fsla.ops.carry_plan import plan_workspace, present_masks
+    from fsla.ops.window import window_of
+    from fsla.routing.factors import RouteFactors
+    from fsla.routing.types import Topology
+    from tests.descriptors import call_descriptor
+    from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
+
+    tokens, heads, channels = 3 * window_of() + 64, 2, 72
+    topology = Topology.opaque((64, 64))
+    index = torch.arange(tokens, device="cuda").view(1, tokens, 1, 1)
+    one = (torch.arange(64, device="cuda") == index % 64).float()
+    all_digits = torch.ones_like(one)
+    write = (torch.cat((all_digits, one), dim=2), torch.cat((one, all_digits), dim=2))
+    read = (one.expand_as(write[0]), all_digits.expand_as(write[1]))
+    routes = RouteFactors.from_levels(topology, read, write)
+    masks, density = fsla.masks_and_density(routes)
+    gen = torch.Generator(device="cuda").manual_seed(17)
+    values = torch.rand(1, tokens, heads, channels, device="cuda", generator=gen).bfloat16()
+    state = fsla.dense_state(topology, batch=1, write_heads=heads, d_v=channels, device="cuda")
+    call = oracle_pair.Call(routes, values, masks, density, state, True)
+    want, cells = oracle_pair.reference(call)
+    workspace = plan_workspace(topology.widths, present_masks(masks)[2], (heads, heads), tokens, values.device)
+    num, den = carry(routes, values, masks, density, call_descriptor(routes, values, state, serving="carry"),
+                     state_in=state._plane, state_out=state._plane, workspace=workspace)
+    plan = workspace.cpu().numpy()
+    assert publication_group(plan, 0) in (2, 4)
+    assert publication_group(plan, 1) == 1
+    got = {"num": num.transpose(1, 2), "den": den.transpose(1, 2), "state": state.materialize()}
+    for slot, rule in (("num", CARRY_NUM), ("den", CARRY_DEN), ("state", CARRY_STATE)):
+        assert_slots_close(got[slot].double(), want[slot], rule=rule, what=slot, cell=cells[slot])

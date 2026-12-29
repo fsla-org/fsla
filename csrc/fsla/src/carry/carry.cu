@@ -30,7 +30,6 @@ std::vector<std::vector<std::int64_t>> arms() { return CarryArmSet::rows(); }
 
 unsigned cluster_width(const plan::CarryCall& call, std::int64_t writers, int sms) {
   const auto per_writer = call.boxes_per_writer();
-  STD_TORCH_CHECK(call.grid_fits(writers), "carry cluster grid exceeds the launch range");
   const auto boxes = static_cast<unsigned>(writers * per_writer);
   const auto blocks = std::int64_t{boxes} * call.slices();
   const auto waves = (blocks + sms - 1) / sms;
@@ -141,8 +140,6 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
   STD_TORCH_CHECK(call.stateful == (entry.has_value() || exit.has_value()),
                   "carry state must match its descriptor");
   const I64 leaves = I64{1} << call.total_bits;
-  STD_TORCH_CHECK(call.grid_fits(writers), "carry grid exceeds the launch range");
-  const I64 boxes = writers * call.boxes_per_writer();
   std::vector<I64> widths(call.widths, call.widths + levels);
   const auto density_shape = density.sizes();
   STD_TORCH_CHECK(
@@ -150,6 +147,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
       "carry density batch and write heads must match values");
   const auto planning =
       carry_plan::prepare(call, device, writers, workspace, density, masks, slots, widths);
+  const I64 boxes = writers * call.boxes_per_writer();
   const auto sum = validate(num, device, Dtype::Float, {batch, heads, tokens, dv}, "carry num");
   const auto mass = validate(den, device, Dtype::Float, {batch, heads, tokens}, "carry den");
   const auto scratch = Range::of(workspace, "carry workspace");

@@ -22,6 +22,8 @@ blocks, an accumulator a block. A STAGE is 64 of the hidden width: a group's sli
 the tile's weights.
 
 The raw launch checks operand byte ranges before clearing counters or launching either form.
+The prefill density output needs byte alignment and the 64-bit counter array needs eight-byte
+alignment. Both must be contiguous and disjoint from every other operand.
 The hidden input range extends from the slice origin through the end of the last sequence,
 including any gaps between sequences. Every nonempty output must be disjoint from all input
 ranges and other outputs.

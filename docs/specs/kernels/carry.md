@@ -62,6 +62,14 @@ state, since the weights are nonnegative. This also bounds partial sums when sig
 `CARRY_NUM`, `CARRY_DEN` and `CARRY_STATE` multiply them by the
 following bounds for D ≤ 4, T ≤ 2^18 tokens and N ≤ 2^16 leaves. Write u = 2^-24 and b = 2^-8.
 
+These limits bound the error derivation. The launch can admit larger shapes. With G terms,
+N aligned leaves and read tile volume R, up to G × N / R partials can reach a single FP32
+output element. A mask can reduce that count. A longer sequence does not by itself increase
+the number of read partials per output element. When a partial falls below half the spacing
+of the running sum, it can round away. Numerator and mass can lose different fractions.
+For example, adding 16 repeatedly in FP32 stops changing the sum at 2^28. Smaller additions
+can be lost earlier in a sum of unequal terms. The bounds below do not certify larger shapes.
+
 - A writer has one fp32 rounding for the unit, D for the scales and D−1 for other digits. The term
   has one for the unit, D−1 for digits and D−1 for the precomputed read scale product.
   Reference dequantization divides each byte by 255 and multiplies by the scale in fp32. The bound charges up to

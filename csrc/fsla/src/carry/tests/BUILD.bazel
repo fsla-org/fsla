@@ -71,6 +71,7 @@ device_test(
     data = [
         ":oracle_pair",
         "//:pyproject.toml",
+        "//csrc/fsla/src/carry_plan/tests:record.py",
         "//:library",
         "//fsla/ops:decode",
         "//fsla/ops:prefill",

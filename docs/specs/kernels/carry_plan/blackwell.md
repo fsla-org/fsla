@@ -29,7 +29,8 @@ Use checked arithmetic for the full allocation, launch dimensions and strides. T
 does not rely on a density estimate.
 
 Grid X enumerates enclosing boxes within write batch-heads in fold traversal order,
-with the group rank varying fastest. Grid Y enumerates slices. The host checks
+with the group rank varying fastest. Grid Y enumerates slices. The standalone planner and integrated carry
+both require the numerical grid to fit, including calls with no masks. The host checks
 physical cluster sizes four and two in descending order, restricted to divisors of
 the boxes per writer. Use the largest whose occupancy on the compiled numerical
 arm does not increase the estimated number of waves over a local launch. Use

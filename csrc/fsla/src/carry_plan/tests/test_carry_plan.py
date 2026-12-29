@@ -216,3 +216,22 @@ def test_density_axes_and_record_storage_are_checked():
                                [16], 2, 2, 64, 64, list(call.words))
     with pytest.raises(RuntimeError, match="workspace"):
         extension().carry_plan_bytes(torch.cuda.current_device(), [16], [0, 0], 2**56, 2**56, 64)
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("masked", [False, True])
+def test_writer_grid_limit_is_independent_of_mask_presence(masked):
+    """With 2**32 leaves and 512 per CTA the last legal writer count is 255."""
+    widths = (256,) * 4
+    for writers in (255, 256):
+        plane = _packed(256, 64, writers, 0) if masked else None
+        masks = Masks(PREFILL, ((plane, None, None, None),), (None,) * 4)
+        density = torch.full((1, writers, 2, 4), 255, dtype=torch.uint8, device="cuda")
+        call = _call(widths, 64, 64, writers, (0, 1, 2, 3))
+        args = masks, density, widths, (writers, writers), 64, 64, call
+        if writers == 255:
+            plan_carry(*args)
+            torch.cuda.synchronize()
+        else:
+            with pytest.raises(RuntimeError, match="carry grid exceeds"):
+                plan_carry(*args)

@@ -783,3 +783,35 @@ def test_pooled_producer_outputs_are_refused_before_writes(monkeypatch, pooled):
     with pytest.raises(RuntimeError, match=pooled):
         raw(*args)
     assert all(bool((output == 73).all()) for output in outputs)
+
+
+@torch.no_grad()
+def test_density_and_counter_views_need_only_natural_alignment(monkeypatch):
+    """Exercise both the byte stores and the 64-bit masked counters at shifted addresses."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import entmax
+
+    layer, routing = biased_layer((16,), (entmax(),), ((entmax(),),), hidden=64, heads=2, d_v=8, seed=11)
+    x = torch.zeros(2, 65, 64, device="cuda", dtype=torch.bfloat16)
+    raw = produce.extension().produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
+    launch_prefill(x, routing, layer._weights(x))
+    raw(*args)
+    expected = args[9:11]
+    arenas = [t.new_full((t.numel() + 2,), 73) for t in expected]
+    args[9:11] = [a[1:-1].view_as(t) for a, t in zip(arenas, expected, strict=True)]
+    assert [v.data_ptr() % 16 for v in args[9:11]] == [1, 8]
+    raw(*args)
+    for got, want, arena in zip(args[9:11], expected, arenas, strict=True):
+        assert torch.equal(got, want)
+        assert arena[0] == 73 and arena[-1] == 73
+
+    counts = args[10]
+    counts.fill_(73)
+    args[9] = counts.view(torch.uint8).flatten()[1:1 + expected[0].numel()].view_as(expected[0])
+    with pytest.raises(RuntimeError, match="overlap"):
+        raw(*args)
+    assert (counts == 73).all()

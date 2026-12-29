@@ -93,8 +93,10 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
       "the producer's output length must match the input or fill its last prefill tile");
   operand(values, device, Dtype::BFloat16, {batch, tokens, heads, channels},
           "the producer's values");
-  operand(density, device, Dtype::Byte, {batch, heads, sides, levels}, "the producer's density");
-  operand(counts, device, Dtype::Long, {batch, heads, rows + 1}, "the producer's counts");
+  operand(density, device, Dtype::Byte, {batch, heads, sides, levels}, "the producer's density",
+          alignof(std::uint8_t));
+  operand(counts, device, Dtype::Long, {batch, heads, rows + 1}, "the producer's counts",
+          alignof(std::uint64_t));
   const I64 tiles = (tokens + kRowTokens - 1) / kRowTokens;
   const I64 words = (tokens + kWordTokens - 1) / kWordTokens;
   STD_TORCH_CHECK(

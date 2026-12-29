@@ -12,6 +12,11 @@ import torch
 _RECORD = 128
 
 
+def publication_group(packed, writer):
+    """Read a writer's actual subgroup from the published records."""
+    return struct.unpack_from("<I", packed, writer * _RECORD + 40)[0]
+
+
 def _traversal(record, offset, depth):
     fields = struct.unpack_from("<4H4B", record, offset)
     return tuple(fields[:depth]), tuple(fields[4:4 + depth])
@@ -56,7 +61,7 @@ def _check_geometry(record, widths, dv):
     volume = 1024 // parts
     assert math.prod(box) == min(math.prod(widths), volume)
     read_box = struct.unpack_from("<4H", record, 8)[:depth]
-    group, = struct.unpack_from("<I", record, 40)
+    group = publication_group(record, 0)
     assert group in (1, 2, 4)
     assert math.prod(read_box) == math.prod(box)
     assert math.prod(map(max, box, read_box)) == group * math.prod(box)
