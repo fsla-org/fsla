@@ -1,3 +1,2 @@
 {"python": "3.11"}
-{"pinned_at": "b111605271a5", "reviewed": true, "sha256": "82216d066dc7110d", "target": "docs/rules/kernels/process.md#the-complete-program-first"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "a4aac83ffb3fa971", "target": "docs/rules/kernels/process.md#the-dag-first"}
+{"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "076f75b63ab12dd3", "target": "docs/rules/kernels/process.md#the-complete-program-first"}

@@ -22,7 +22,7 @@ import dataclasses
 
 import pytest
 import torch
-from fsla_devtools.compare import assert_slots_close
+from fsla_devtools.compare import allowances, assert_slots_close
 
 import fsla
 from fsla.execution.context import context_of
@@ -359,8 +359,10 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
 @torch.no_grad()
 def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, order, singleton):
     """Both traversals see gaps across sequences, a clipped final range and a nonzero batch origin."""
+    from fsla.execution import prefill
     from fsla.ops import produce
 
+    torch.manual_seed(7)
     window = window_of()
     batch, length, hidden = 4, window + 17, 64
     choice = order(max_tokens=window, max_heads=1 if singleton else 2)
@@ -371,14 +373,23 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     storage = torch.full((batch + 1, pitch), torch.nan, dtype=torch.bfloat16, device="cuda")
     x = storage[1:, hidden:(length + 1) * hidden].view(batch, length, hidden).normal_()
     fresh = layer.new_state(batch, x.device)
+    # Only input preparation changes. Capture what both producers actually handed to each step.
+    steps = []
+    run = prefill._prefill_into
+
+    def observe(routes, values, masks, density, *, state, out):
+        steps.append((routes, values, masks, density, state.clone(), out))
+        return run(routes, values, masks, density, state=state, out=out)
+
+    monkeypatch.setattr(prefill, "_prefill_into", observe)
     pack = produce._inputs
     with monkeypatch.context() as control:
         control.setattr(produce, "_inputs", lambda part, w: pack(part.clone(memory_format=torch.contiguous_format), w))
         expected, after = layer._prefill(x, fresh.clone(), output="projected")
-
+    packed = steps.copy()
+    steps.clear()
     actual, state = layer._prefill(x, fresh, output="projected")
     assert state is fresh
-    assert torch.equal(actual, expected)
     assert bytes_equal(state._plane, after._plane)
 
 
@@ -415,3 +426,37 @@ def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
     torch.cuda.current_stream().wait_stream(reader)
     assert reader in recorded
     torch.testing.assert_close(actual, expected)
+
+
+    # One intra term, zero incoming state. Only the continuation can reorder nonzero carry adds.
+    assert torch.equal(actual[:, :window], expected[:, :window])
+    tail_rows = 0
+    for left, right in zip(packed, steps, strict=True):
+        routes, values, masks, density, before, y = left
+        other, v, other_masks, d, entry, result = right
+        assert y.shape == result.shape
+        assert torch.equal(v, values) and torch.equal(d, density)
+        assert bytes_equal(before._plane, entry._plane)
+        for a, b in zip((*routes.read, *routes.write), (*other.read, *other.write), strict=True):
+            assert torch.equal(a.data, b.data) and torch.equal(a.scale, b.scale)
+        for a, b in zip(masks.tensors(), other_masks.tensors(), strict=True):
+            assert torch.equal(a, b)
+        if y.shape[1] == window:
+            continue
+        tail_rows += y.shape[0] * y.shape[1]
+        _check_continued_readout(routes, values, before, y, result)
+    assert tail_rows == batch * (length - window)
+
+
+def _check_continued_readout(routes, values, before, packed, sliced):
+    """Anchor both orders to the same FP64 result. Their distance is bounded by the sum of their slot errors."""
+    valid = slice(0, packed.shape[1])
+    routes, values = _cut(routes, valid), values[:, valid]
+    read, write = routes.dequantized()
+    initial = before.materialize().double()
+    ref, _ = naive_fsla(values.double(), read, write, routes.topology, None, initial_state=initial)
+    cell = prefill_readout_cell(routes, values, ref, initial)
+    for label, observed in (("packed", packed), ("sliced", sliced)):
+        assert_slots_close(observed.double(), ref, rule=PREFILL_READOUT, what=label, cell=cell)
+    bound, _ = allowances(ref, PREFILL_READOUT, cell)
+    assert ((packed.double() - sliced.double()).abs() <= 2 * bound).all()

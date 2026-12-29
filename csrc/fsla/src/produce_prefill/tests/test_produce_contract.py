@@ -823,6 +823,13 @@ def test_raw_prefill_accepts_naturally_aligned_density_and_counts(monkeypatch):
         for storage in (density_storage, count_storage):
             assert storage[0].item() == storage[-1].item() == 73
 
+    # An otherwise valid density view inside counts must fail before the counter reset.
+    args[10].fill_(73)
+    args[9] = args[10].view(torch.uint8).flatten()[1:1 + density.numel()].view_as(density)
+    with pytest.raises(RuntimeError, match="overlap"):
+        raw(*args)
+    assert (count_storage == 73).all()
+
 
 @pytest.mark.parametrize("pooled", ["density", "counts"])
 @torch.no_grad()

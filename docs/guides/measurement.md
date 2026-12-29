@@ -76,8 +76,8 @@ takes each entry on each cell alone: the caching allocator's peak over its calls
 its own label (`@fsla//measure:memory`).
 
 Call by call, because the effects measured are the size of this host's clock drift: within one rep every member meets
-the same clock, where blocks let a clock change land between arms and a fixed order charges drift to one arm. A timing
-only compares within the session that interleaved it.
+the same clock, where blocks let a clock change land between arms and a fixed order charges drift to one arm. For a reported comparison use samples interleaved in one session.
+For working decisions during a climb see the [comparison rule](../rules/measurement/comparisons.md).
 
 ## <a id="preconditions"></a>Preconditions, which the session's worker and program hold
 
@@ -171,7 +171,7 @@ as diagnostics. A ratio also requires passing evidence for the other member.
 
 ## The reference
 
-Every reported carry number sits beside FlashAttention at the same point, measured in the same interleaved session:
+For a published carry comparison against FlashAttention, measure both at the same point in one interleaved session. Use
 fsla-bench's attention entry (`fsla_bench/measure/attention.py`) on the group's QKV cell, causal, width `dv`, bf16,
 through torch's flash backend: Dao's FlashAttention-2 compiled into torch, or FA3 (Hopper) and FA4 (Blackwell), which
 the entry's `impl` activates through `torch.nn.attention.activate_flash_attention_impl`. The backend is forced, so torch
@@ -246,7 +246,7 @@ cross-check of a session's.
 <a id="comparing-two-builds"></a>
 ## Comparing two builds
 
-A change is judged against its baseline in ONE session: fsla-bench's `baseline` bundle is the commit a run names
+For a published comparison, judge the change against its baseline in one session. fsla-bench's `baseline` bundle is the commit a run names
 (`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of fsla's master), built by its own pins, its `candidate`
 the checkout the run names, and each group's session
 holds both bundles' entries of its arms (below, [bundles](#bundles)):

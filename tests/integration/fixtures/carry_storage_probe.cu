@@ -1019,8 +1019,9 @@ bool turns() {
   return true;
 }
 
-template <int D>
+template <int D, unsigned Share>
 bool exchange(CarryPlan plan, unsigned group) {
+  constexpr unsigned volume = fsla::plan::CarryShapeLayout<Share>::kVolume;
   const auto log = [](unsigned n) { return unsigned(std::countr_zero(n)); };
   plan.group = group;
   const auto map = bw::StateMap::of<D>(plan, log);
@@ -1032,13 +1033,13 @@ bool exchange(CarryPlan plan, unsigned group) {
     outside *= args.widths[j] / span;
   }
   for (unsigned block : {0u, outside - 1, outside, 2 * outside - 1}) {
-    std::vector<unsigned> seen(group * 1024);
+    std::vector<unsigned> seen(group * volume);
     for (unsigned s = 0; s < group; ++s) {
       const auto f = bw::MaskBox::at<D, false>(args, plan, block * group + s, log);
       if (f.writer != block / outside) return false;
-      for (unsigned x = 0; x < 1024; ++x) {
+      for (unsigned x = 0; x < volume; ++x) {
         const auto dst = map.template target<D>(x, s);
-        if (dst.peer >= group || dst.leaf >= 1024 || ++seen[dst.peer * 1024 + dst.leaf] != 1)
+        if (dst.peer >= group || dst.leaf >= volume || ++seen[dst.peer * volume + dst.leaf] != 1)
           return false;
         const auto r = bw::MaskBox::at<D, true>(args, plan, block * group + dst.peer, log);
         if (r.writer != f.writer) return false;
@@ -1058,7 +1059,7 @@ bool exchange(CarryPlan plan, unsigned group) {
 }
 
 //: Opposed density orders, including a prefix split across two levels on either side.
-template <int D>
+template <int D, unsigned Share>
 bool partitions(unsigned group, unsigned f, unsigned r, std::array<unsigned, D> axes) {
   CarryPlan p{};
   p.group = group;
@@ -1077,16 +1078,20 @@ bool partitions(unsigned group, unsigned f, unsigned r, std::array<unsigned, D> 
   set(p.read_box, f / group, r);
   set(p.fold.extent, f, 1);
   set(p.read.extent, 1, r);
-  return valid<D>(p, 1024, f, r) && exchange<D>(p, group);
+  return valid<D, Share>(p, fsla::plan::CarryShapeLayout<Share>::kVolume, f, r)
+         && exchange<D, Share>(p, group);
 }
 
+template <unsigned Share>
 bool distributed_boxes() {
+  constexpr unsigned volume = fsla::plan::CarryShapeLayout<Share>::kVolume;
   for (unsigned group : {2u, 4u})
     for (unsigned f = 16; f <= 128; f *= 2) {
-      const unsigned r = group * 1024 / f;
-      if (r > 256) continue;
-      if (!partitions<2>(group, f, r, {0, 1}) || !partitions<3>(group, f, r, {2, 0, 1})
-          || !partitions<4>(group, f, r, {3, 1, 0, 2}))
+      const unsigned r = group * volume / f;
+      if (r < 16 || r > 256) continue;
+      if (!partitions<2, Share>(group, f, r, {0, 1})
+          || !partitions<3, Share>(group, f, r, {2, 0, 1})
+          || !partitions<4, Share>(group, f, r, {3, 1, 0, 2}))
         return false;
     }
   return true;
@@ -1318,7 +1323,7 @@ int main() {
     return 16;
   if (!local_descriptors()) return 15;
   if (!read_image<32>() || !read_image<64>() || !read_chunks()) return 12;
-  if (!distributed_boxes()) return 13;
+  if (!distributed_boxes<32>() || !distributed_boxes<64>()) return 13;
   if (!mass_lanes()) return 14;
   if (!read_coefficients()) return 9;
   if (!tensor_maps()) return 10;

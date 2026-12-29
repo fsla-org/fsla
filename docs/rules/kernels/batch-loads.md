@@ -6,7 +6,6 @@ applies-to:
 enforced-by: each kernel's `:check` (its declared bound on `step_port`, the shared loads a step moves); review: that the load is a batch load laid out as the operand
 guide: docs/guides/atoms.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 ## Good
 

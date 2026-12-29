@@ -1,6 +1,6 @@
 ---
 id: interface/descriptors
-spec: Each call builds its descriptor -- the validated context of every device fact and call fact -- and matchers pick the arm; there is no plan object.
+spec: Each call builds its descriptor from validated facts. Matchers select compiled arms. Runtime planning stays internal to the implementation.
 applies-to:
   - "fsla/ops/descriptor.py"
   - "fsla/ops/produce.py"
@@ -51,16 +51,18 @@ or zero for absent levels, and use the same alignment rule.
   Its matcher (`common/plan/produce_decode_arms.h`) selects `stamp`. Public calls are unstamped.
   Internal measurements can request [stamps](../measurement/stamps.md).
 
-A descriptor field that states a choice names an ACTION (a side of a level walked by its lists), never a property of the
-data (dense, sparse, an activation, a count of live digits). Everything derived from the facts -- the window, the grid,
-the segment, the workspace's layout -- is computed by the family's ONE launch function in `common/plan/` right before the
-launch and stored nowhere; only `common/plan/` reads hardware facts. <a id="plan-never-changes-result"></a>What a kernel decides during the call from the call's
-own data (the prefill's carve and tiles, from its densities) never changes the result: forcing any of it on the same data
-matches the oracle.
+Keep the public call independent of hardware choices. The matcher selects the compiled arm,
+and the launch code derives the grid and workspace envelope from validated facts. Masks and
+density are operands. A kernel may use them to choose a layout within that envelope.
 
-Inside, one launch bundle a kernel family (`DecodeLaunch`, `PrefillLaunch`) carries three named parts -- the descriptor,
-the operands (the masks among them) and the workspace -- built by a call's launch step and never public. The workspace is
-sized by the call's descriptor and passed between the call's steps. A mask is an operand, not a descriptor field.
+<a id="plan-never-changes-result"></a>A runtime plan must preserve the mathematical result.
+Check different legal plans for the same operands against the oracle under the same numerical
+contract. Only the mask permits omitting contributions.
+
+The call owns the launch operands and workspace. For example, the prefill planner publishes
+a record per writer and the carry consumes those records. A prepared measurement can reuse
+a plan while its planning inputs, workspace and launch assumptions remain valid.
+A descriptor cache hit alone cannot establish that a plan is reusable.
 
 SELECTION IS GENERIC AND SWAPPABLE: descriptor, then matcher, then arm; the dispatch consumes the arm alone, so a
 matcher's logic -- a cost model among them -- is replaced without its callers changing.

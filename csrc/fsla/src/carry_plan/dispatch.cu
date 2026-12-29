@@ -102,6 +102,7 @@ blackwell::Arguments prepare(const plan::CarryCall& call, int device, I64 writer
   STD_TORCH_CHECK(writers > 0 && batch_terms % writers == 0 && batch_terms / writers >= 1
                       && batch_terms / writers <= plan::kMaxReadTerms,
                   "carry_plan needs 1 to ", plan::kMaxReadTerms, " read terms per head");
+  STD_TORCH_CHECK(call.grid_fits(writers), "carry grid exceeds the launch range");
   args.writers = static_cast<unsigned>(writers);
   args.token_words = (tokens + 31) / 32;
   args.read_terms = static_cast<int>(batch_terms / writers);

@@ -21,8 +21,8 @@ and normalizes once per write head ([recurrence](../semantics/recurrence.md)). T
 All terms of a head share one normalization.
 
 A call carries ALL ITS INPUTS and nothing else -- the rows, the values, the masks, the density and the state. Each call builds its own descriptor and workspace internally
-([descriptors](descriptors.md)); <a id="state-argument"></a>the state is its own argument, in and out. There is no plan object, no configuration
-argument and no statistics argument.
+([descriptors](descriptors.md)); <a id="state-argument"></a>the state is its own argument, in and out. The caller supplies no internal plan,
+hardware configuration or performance statistics.
 
 Direct `decode_step` calls take `d_v` in multiples of eight from 8 through 128. The caller supplies the same
 width for the values and state. The layer arranges any padding in the projection weights so its producer

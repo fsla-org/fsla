@@ -1,17 +1,15 @@
 # Pipelining a kernel
 
-How a kernel keeps its binding stream busy: the steady state designed first, two stages in flight, every asynchronous
-write's two edges, and no phase that idles the stream the kernel is priced on. The rule is
-[`rules/kernels/pipelines.md`](../rules/kernels/pipelines.md).
+Plan how to keep the limiting resource busy across the whole kernel. Follow the
+[pipeline rule](../rules/kernels/pipelines.md).
 
 ## Design the steady state first
 
-Before a component is written, the design states ONE WARP's steady-state window (or item) as a timeline: each phase,
-the stream it runs under, every load issued a stage ahead of its use (its load-to-use distance in issue cycles against
-the card's latencies, warpline's facts), and the registers live in each phase. Components get interfaces split at
-those stages -- an issue half and a wait half -- so the composition overlaps by construction, never by a later
-rebuild. More warps is not the overlap mechanism: a warp's own steps cover its pipe at the warps a scheduler its
-registers admit. Components passing alone and the time going in the composition is the failure this prevents.
+Draw a timeline for each role and its interacting peers. Mark the independent items, issue
+points, first dependent uses, last readers and reuse points. Count the register values,
+shared slots and tensor storage that must coexist. Include the first and last items, partial
+batches, empty work and phase transitions. Compare software interleaving with independent
+workers using the same resource envelope. Check the timeline against the integrated build.
 
 A kernel is priced at the LARGEST of its floors (issue, tensor, shared, DRAM), and its design names the overlap that
 makes it so: which stream binds, and how every other phase runs under it -- the next stage's loads issued before it, a
@@ -34,18 +32,24 @@ structure that puts it there.
 A kernel's `:inspect` shows this from its counters and, where it has one, its stamped runs: a measured phase that leaves the floor's binding stream idle is time
 the design must explain, a serial phase with its reason or named as a miss ([floors](floors.md#a-kernels-measurements)).
 
-## Two stages in flight
+## Work in flight and storage depth
 
-Overlap needs two stages in flight in any form: the second stage is a second shared-memory slot (a ring's next stage),
-or registers where the operand is register-resident. FlashAttention-3's producer acquires a stage before issuing, the
-consumer waits, issues the GEMM, waits for it and releases the stage at once
-(`hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp`, its pipeline types per operand and the invariant documented where it bites).
+Depth counts slots of a resource. Batch size counts the operations issued together.
+Workers can advance distinct instruction streams. These quantities may differ even within
+one phase.
 
-Synchronization carries exactly two facts, "landed" and "drained": a stage's FULL and EMPTY barriers (mbarriers), or,
-where the fact is one role's hand-off to another and both are whole warps of the CTA, a NAMED BARRIER of the two
-roles' threads, the producer arriving and the waiter syncing -- cheaper than shared-memory barriers with suspending
-waits for a role-to-role hand-off. A copy's landing stays the copy's own. No pipeline state is implicit in loop parity
-without a comment naming the invariant.
+For example, a carry team can expand a pair of fragments in registers while an earlier
+MMA uses the team's tensor input. Probe completion before expansion, wait before writing
+that input, and signal readiness only after the stores are ordered. This overlaps work
+with one input slot. A two-slot page ring independently allows a producer to publish
+another page. The ring's depth says nothing about how many tensor inputs are available.
+
+For each resource, identify the event that grants ownership and the event that returns it.
+Use full and empty barriers for a ring when appropriate. A named CTA barrier can order
+a role handoff. Hardware completion, including a copy's landing, still needs its own proof.
+Document the generation invariant when using loop parity. Compare feasible allocations
+together when one buffer's depth changes another buffer's capacity or the number of
+resident CTAs.
 
 ## The two edges of an asynchronous write
 
@@ -53,12 +57,11 @@ An asynchronous write -- TMA, `cp.async.bulk`, `wgmma`, `cp.async` -- has two ha
 
 - its COMPLETION edge (read after write): the wait or barrier phase behind which the first read of the new contents
   stands;
-- its ISSUE edge (write after read): the barrier after the last read of the old contents by ANY warp. A warp's wait
-  orders that warp against its own copies, never against another warp's reads of the bytes it is about to overwrite.
+- its ISSUE edge (write after read) comes after the final read of the previous contents
+  by every participant. A warp waiting for its own copies cannot by itself retire a peer's reads.
 
-Every shared tenant an asynchronous operation writes states both edges in its ledger. The two edges are a stage's
-empty and full barriers; where a kernel has no stage ring (per-lane copies behind the CTA's own edges), the issue is
-placed past the edge that ends the last read.
+For every asynchronously written allocation, record both edges and the participants they
+cover. Include the ordering required when accesses cross proxies.
 
 ## Work between an issue and its wait
 

@@ -7,7 +7,6 @@ applies-to:
 enforced-by: //:ratchet_coverage (every kernel's timing entry and floor), each kernel's `:floor` (`kernel_floor`, bazel/floor.bzl) and review: the counts against the irreducible work
 guide: docs/guides/building-with-warpline.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 A kernel is measured by its time, its counters and warpline's floor of its own instruction stream. A stamped run is optional: a kernel has one when a question needs real wait durations on the card, and none is required of a kernel.
 

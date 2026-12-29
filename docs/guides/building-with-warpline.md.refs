@@ -1,9 +1,10 @@
 {"python": "3.11"}
-{"pinned_at": "b5f7778d9aba", "reviewed": true, "sha256": "39831012e0da1a02", "target": "docs/guides/components.md#stating-a-component"}
+{"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "214f049d90a3a0dd", "target": "docs/guides/components.md#stating-a-component"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/floors.md"}
 {"pinned_at": "307d24c4fc21", "reviewed": true, "sha256": "740d724c161afc45", "target": "docs/guides/floors.md#a-kernels-measurements"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "9586ddbb1ab0106f", "target": "docs/guides/floors.md#how-a-run-becomes-a-floor"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
+{"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "46f9e4315e6590a3", "target": "docs/rules/kernels/development-order.md#moving-on"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/measurement.md"}
 {"pinned_at": "56da952a3c41", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/process.md"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "docs/specs/measurement/stamps.md"}

@@ -6,7 +6,6 @@ applies-to:
 enforced-by: //tools/lint:primitives_census_sm_100a (the census of each built architecture), //:inline_ptx (no inline PTX outside the atoms), //:warp_primitives (no raw warp intrinsic or `cub::Warp*` outside the atoms); review: a kernel-local copy of a primitive
 guide: docs/guides/atoms.md
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 An atom's contract is what the algorithm needs, never what an instruction does.
 

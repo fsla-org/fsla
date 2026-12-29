@@ -5,7 +5,6 @@ applies-to:
   - "csrc/fsla/src/**"
 enforced-by: //tools/lint:primitives_census_sm_100a, the census of each built architecture (an emulated primitive); review: a design's named dependencies
 ---
-FAMILIES: every family's implementation; a family's own version of this rule is `docs/rules/kernels/<family>/`, and none exists.
 
 A dependency the next generation changes cites a documented fact, never an invented design. An operation an architecture lacks is a declared fact with its cost, never an `#if` branch.
 

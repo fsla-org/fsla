@@ -29,10 +29,17 @@ the warp hung, the display driver stopped answering, and the host had to be rest
   `?:`) or a lane-divergent predicate: `part && lane_broadcast(x)` splits the warp at an instruction that needs every
   lane, and the split never completes -- a hang that survives removing every explicit wait. Hoist the collective;
   predicate its result.
-- A fence orders only the fencing thread's own accesses. In any publish/consume pair (data then counter, counter then
-  data), every lane that issued the data accesses fences before the `__syncwarp` that precedes the one-lane counter
-  update, and every lane that reads the data after a one-lane check fences after the broadcast and before its loads. A
-  leader-only fence covers the leader only.
+- Trace the payload separately from the flag. Identify each writer, the publication, the matching
+  acquire and each reader. A leader's fence alone cannot publish peer writes. A shuffle alone
+  cannot make its acquire visible to peers. If lanes rely on their own fences, check that each
+  writer fences before publishing and each reader fences before loading.
+- For example, in the prefill producer each CTA finishes its counter updates and synchronizes.
+  One lane increments the writer's completion count with a GPU-scope acquire-release atomic.
+  The final increment observes the preceding increments through that atomic chain. The warp
+  synchronizes after the increment, then broadcasts the count. Its participating lanes can read
+  the completed counters. The barrier orders these accesses. The broadcast selects the last run.
+  This argument covers ordinary global accesses within that warp. Check asynchronous completion
+  and proxy fences separately for tensor and copy operations.
 - Shared stores handed to another warp's step are fenced (`publish_fence()`) before the arrival that hands them over; a
   four-producer form without it failed by a different count each run.
 - A region marked `//: @barrier-free <reason>` ... `//: @barrier-free-end` holds no CTA or grid barrier.
