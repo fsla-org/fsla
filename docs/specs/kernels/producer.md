@@ -33,7 +33,8 @@ contiguous routing rows, masks and density. Density has shape `[B, H_w, 1 + G, D
 per sequence and write head. Each writer in the step contributes `(1 + G) D` density bytes
 through prefill. The producer also uses an int64 temporary of shape `[B, H_w, R + 1]`,
 where R counts write rows and untied read rows. The extra slot is the writer's completion
-counter. These counters are live only during production.
+counter. These counters are live only during production. The raw prefill launch requires
+contiguous density and count tensors with 1-byte and 8-byte alignment respectively.
 The raw launch checks the effective 128-byte alignment of
 each digit and saved residue tensor before clearing counters or writing outputs.
 For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the

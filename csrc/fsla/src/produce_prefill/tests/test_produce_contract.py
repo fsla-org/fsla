@@ -791,6 +791,39 @@ def test_writer_density_follows_only_its_sequence_and_head(terms, whole_tiles):
     assert torch.equal(got, torch.cat([run(part) for part in x.split(1)]))
 
 
+@torch.no_grad()
+def test_raw_prefill_accepts_naturally_aligned_density_and_counts(monkeypatch):
+    """Shift both outputs by one element. Preserve their neighbors across repeated multi-CTA runs."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import entmax, softmax, tied
+
+    layer, routing = biased_layer((13, 16), (entmax(1.5), softmax()), ((tied(), entmax(2)),),
+                                  hidden=64, heads=2, d_v=16, seed=37)
+    x = torch.randn(2, 513, 64, device="cuda", dtype=torch.bfloat16)
+    raw = produce.extension().produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
+    launch_prefill(x, routing, layer._weights(x), whole_tiles=True)
+    raw(*args)
+    density, counts = args[9:11]
+
+    def shifted(tensor):
+        storage = tensor.new_full((tensor.numel() + 2,), 73)
+        view = storage[1:-1].view_as(tensor)
+        assert view.data_ptr() % 16 == tensor.element_size()
+        return storage, view
+
+    density_storage, args[9] = shifted(density)
+    count_storage, args[10] = shifted(counts)
+    for _ in range(2):
+        raw(*args)
+        assert torch.equal(args[9], density) and torch.equal(args[10], counts)
+        for storage in (density_storage, count_storage):
+            assert storage[0].item() == storage[-1].item() == 73
+
+
 @pytest.mark.parametrize("pooled", ["density", "counts"])
 @torch.no_grad()
 def test_pooled_producer_outputs_are_refused_before_writes(monkeypatch, pooled):
