@@ -234,7 +234,7 @@ dir_device_test(
 dir_device_test(
     name = "test_layer_execution",
     dir = "integration",
-    data = DATA["test_layer_execution"] + ["//tests/integration:stream_discipline.py"],
+    data = DATA["test_layer_execution"] + ["//:pyproject.toml", "//tests/integration:stream_discipline.py"],
     timeout = "moderate",
 )
 
@@ -267,7 +267,7 @@ dir_device_test(
 dir_device_test(
     name = "test_stream_discipline_fixture",
     dir = "integration",
-    data = DATA["test_stream_discipline_fixture"],
+    data = DATA["test_stream_discipline_fixture"] + ["//:pyproject.toml"],
     timeout = "moderate",
 )
 
