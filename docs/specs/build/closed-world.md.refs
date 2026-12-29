@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "b6c72322593594c1", "target": "csrc/fsla/src/common/arch_runtime.cu::check_arch_table"}
+{"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "6c0ebb3df3484f86", "target": "csrc/fsla/src/common/arch_runtime.cu::check_arch_table"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "csrc/third_party"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "hardware/parts"}
 {"pinned_at": "0b17987b700c", "reviewed": true, "sha256": "", "target": "tools/build_record.py"}

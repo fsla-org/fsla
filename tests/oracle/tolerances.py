@@ -41,9 +41,16 @@ from fsla_devtools.compare import Clause, Rule
 #: The derived bf16 family budget. See the module docstring for the derivation.
 BF16_RTOL = 1e-2
 
-#: One bf16 rounding's largest relative error: a round to nearest moves an 8-significant-bit value by at most 2^-8
-#: of itself, and keeping a float's HIGH HALF (a truncation) by at most two of them.
+#: Half a normal BF16 step relative to the start of its binade.
 U_BF16 = 2.0 ** -8
+#: The smallest normal is 2^-126. Seven fraction bits put adjacent subnormals 2^-133 apart.
+_BF16_HALF_STEP = 2.0 ** -134
+
+
+def bf16_rounding(magnitude):
+    """One round to nearest with gradual underflow, given a bound on the unrounded magnitude."""
+    return torch.where(magnitude == 0, 0.0, (U_BF16 * magnitude).clamp_min(_BF16_HALF_STEP))
+
 
 #: THE PRODUCTION ENTMAX SOLVE'S RATIFIED TOLERANCES against the fp64 reference solve (values and their gradients),
 #: and the stored bf16 levels' (`tests/integration/test_production_levels.py` states their derivation beside the seam).
@@ -55,10 +62,10 @@ STORED_ROUTE_RTOL, STORED_ROUTE_ATOL = 4e-3, 2e-3
 
 def _derive_projection(reference, cell):
     """The projection's declared class: a bf16-operand, fp32-accumulate, bf16-out GEMM is off by at most
-    ``2^-8 (2 sum_k |x_k| |W_k| + |z|)`` a logit (the operand sum before cancellation, the output): the cell's
+    twice 2^-8 of the operand sum before cancellation plus one BF16 rounding of the output. The cell's
     ``magnitudes`` are the operand sum, the same projection run in fp64 on the parameters' magnitudes."""
     assert cell.magnitudes is not None, "the projection's rule reads the operand magnitudes from its cell"
-    return (Clause(atol=U_BF16 * (2.0 * cell.magnitudes.double() + reference.double().abs())),)
+    return (Clause(atol=2.0 * U_BF16 * cell.magnitudes.double() + bf16_rounding(reference.double().abs())),)
 
 
 #: THE CLAUSES ARE MEASURED, and these are the measurements (`pytest --oracle-margins=FILE`, read with
@@ -73,9 +80,8 @@ DECODE_Y_MEASURED = (Clause(atol=3.52e-3), Clause(atol=1.25e-3, rtol=1.0), Claus
 
 
 def _derive_decode_y(reference, cell):
-    """Decode's readout: each measured clause (`DECODE_Y_MEASURED`) and the output's one bf16 rounding, `U_BF16` of the
-    oracle's `|y|`. The clauses are absolute caps read where `|y|` is small; from `|y|` 1 the rounding alone passes them."""
-    rounding = U_BF16 * reference.double().abs()
+    """Add one BF16 output rounding to each measured Decode clause."""
+    rounding = bf16_rounding(reference.double().abs())
     return tuple(Clause(atol=clause.atol + rounding, rtol=clause.rtol) for clause in DECODE_Y_MEASURED)
 
 
@@ -186,7 +192,8 @@ CARRY_STATE_MAGNITUDE = _CARRY_STATE - 1
 _CARRY_TILES = 2 ** 16 // 16
 _CARRY_PARTIAL = _CARRY_STATE * (1 + U_BF16) * _CARRY_READ * (1 + 2 * _CARRY_U) ** _CARRY_TILES
 PREFILL_STATE_MAGNITUDE = CARRY_STATE_MAGNITUDE
-PREFILL_READOUT_ROUNDING = U_BF16 + 2.0 ** -21
+_PREFILL_FP32_ROUNDING = 2.0 ** -21
+PREFILL_READOUT_ROUNDING = U_BF16 + _PREFILL_FP32_ROUNDING
 
 
 def carry_share(read_terms: int) -> float:
@@ -202,17 +209,16 @@ def readout_share(read_terms: int) -> float:
 
 
 def _derive_prefill_readout(reference, cell):
-    """The readout's derived class: `(1 + PREFILL_READOUT_ROUNDING) delta_G / (1 - delta_G)` of each slot's `(M + |y| den) /
-    (den + eps)` (the cell's ``magnitudes``, `delta_G` `readout_share(cell.read_terms)`) and `PREFILL_READOUT_ROUNDING` of the
-    oracle's `|y|`, with the cell's ``upstream_atol`` (added once by the rule's form) carried through the quotient and the
-    rounding."""
+    """Propagate plane and incoming errors through the quotient before charging the final BF16 rounding."""
     assert cell.magnitudes is not None, "the prefill readout's rule reads the readout's magnitudes from its cell"
     share = readout_share(cell.read_terms)
-    quotient = (1.0 + PREFILL_READOUT_ROUNDING) / (1.0 - share)
     y = reference.double().abs()
     upstream = torch.as_tensor(cell.upstream_atol, dtype=torch.float64, device=y.device)
-    return (Clause(atol=quotient * share * cell.magnitudes.double().to(y.device)
-                   + PREFILL_READOUT_ROUNDING * y + (quotient - 1.0) * upstream),)
+    magnitude = cell.magnitudes.double().to(y.device)
+    # Rule adds upstream once. Only its amplification belongs in this clause.
+    amplified = share * (magnitude + upstream) / (1.0 - share)
+    upper = y + amplified + upstream
+    return (Clause(atol=amplified + _PREFILL_FP32_ROUNDING * upper + bf16_rounding(upper)),)
 
 
 def _derive_prefill_state(reference, cell):

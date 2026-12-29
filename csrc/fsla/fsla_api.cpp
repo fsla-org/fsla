@@ -18,14 +18,12 @@
 #include "decode/api.cuh"
 #include "produce_decode/api.cuh"
 #include "produce_prefill/api.cuh"
-#include "common/arch_runtime.cuh"
 #include "common/build_stamp.cuh"
 #include "common/torch_seam.cuh"
 #include "intra/api.cuh"
 #include "readout/api.cuh"
 #include "src/common/plan/plan_api.cuh"
 
-using fsla::check_arch_table;
 using fsla::Tensor;
 
 STABLE_TORCH_LIBRARY(fsla, m) {

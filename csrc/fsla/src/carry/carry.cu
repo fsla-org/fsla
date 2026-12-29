@@ -114,9 +114,7 @@ void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<T
          std::vector<I64> slots, std::vector<Tensor> read, std::vector<Tensor> write, Tensor writer,
          Tensor reader, Tensor values, std::optional<Tensor> entry, std::optional<Tensor> exit,
          std::vector<I64> descriptor, bool prepared) {
-  check_arch_table();
-  STD_TORCH_CHECK(values.is_cuda(), "carry values must be CUDA");
-  const auto device = values.get_device_index();
+  const auto device = check_arch_table(values, "carry values");
   const DeviceGuard guard(device);
   const auto facts = plan::checked_descriptor<plan::prefill::Kernel>(descriptor, device, "carry");
   const auto call = plan::carry_call(facts);

@@ -23,7 +23,6 @@ struct Card {
 
 //: `device`'s card, admitted once a process -- see docs/specs/kernels/families.md
 const Card& card_of(int device);
-const Card& current_card();
 
 //: TRUE where build `b`'s kernels compile -- see docs/specs/kernels/families.md
 constexpr bool in_image(Build b) {

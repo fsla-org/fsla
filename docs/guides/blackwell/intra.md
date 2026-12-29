@@ -90,6 +90,10 @@ Each row is a level of work. Nothing waits on work its own role just issued.
 | The accumulator's load | Drain warps | The read block's last value commit | Every load of a thread's row, then one wait | The accumulator's release |
 | The reductions | Drain warps | Nothing: the warp's own pace | One four-wide reduction a warp, then about a microsecond asleep, through the later read block; the CTA's last block at once | Nothing |
 
+At exit all warps rendezvous after the reductions. The issuer releases tensor memory. Every thread
+executes `ops::dependency_wait()` before returning from `intra_kernel`. This places the wait for carry
+after all independent work. A CTA waiting here still occupies resources until it can exit.
+
 ### The issuer's order
 
 For tile pair j of a group the issuer issues the Grams of pair j + 1, every term in hand level by level, and then the value

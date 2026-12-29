@@ -40,6 +40,11 @@ fp32 limit can round to infinity even when applying the read weight first would 
 For example, (2²³ − 1) × 2¹⁰⁵ is finite in fp32 and rounds to infinity in bf16. The persistent state
 write reads the fp32 accumulator directly, so this conversion affects only the readout image.
 
+For a finite conversion to BF16 with gradual underflow and no overflow, rounding to nearest
+moves a normal input by at most 2^-8 of its magnitude. Below 2^-126, adjacent values differ by
+2^-133. The projection, decode and prefill comparisons use `bf16_rounding` in
+`tests/oracle/tolerances.py` for this final conversion. Exact zero rounds to zero.
+
 A u8 byte is exact in bf16. The [joint readout rule](../kernels/intra.md#tolerances) charges the weighted sum
 on both planes before division and one final narrowing. THE OUTPUT LINE IS FP32: a CTA's partials and its adds across CTAs are fp32, with no
 per-channel bound, no state-carried maximum and no line choice on the device; an f16 line is taken only if a measurement

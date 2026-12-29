@@ -74,9 +74,7 @@ void disjoint(const Tensor& storage, const Tensor& operand) {
 void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vector<I64> slots,
          std::vector<I64> widths, I64 batch_terms, I64 writers, I64 tokens, I64 channels,
          std::vector<I64> descriptor) {
-  check_arch_table();
-  STD_TORCH_CHECK(density.is_cuda(), "carry_plan density must be CUDA");
-  const auto device = density.get_device_index();
+  const auto device = check_arch_table(density, "carry_plan density");
   const DeviceGuard guard(device);
   const auto& card = card_of(device);
   const auto facts =

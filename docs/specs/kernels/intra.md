@@ -17,12 +17,12 @@ materialized. It reads no state. Its ruled form:
 - <a id="own-kernel"></a>ITS OWN KERNEL, AFTER THE PRODUCER, LAUNCHED DEPENDENT ON THE CARRY ON ONE STREAM (programmatic dependent
   launch): the call's launches are the planning launch, the carry
   dependent on it, the intra dependent on the carry and the readout after them ([readout](#readout)), in that order on
-  the caller's stream with nothing between them (`fsla/ops/prefill.py`). Every carry CTA lets the intra launch at its entry, so the intra's CTAs start once every carry CTA
-  has started, on the SMs the carry leaves, and wait on no grid: the intra reads nothing the carry writes, its sums
-  reductions into the planes beside the carry's (`fsla.ops.intra.intra`'s `dependent`). Never two literal streams: a second
-  stream would let the intra start during the planning launch and take SMs the carry needs. The prefill is never timed
-  serially (the intra after the carry): the overlap is built and free, so what it buys is not measured. The intra launched
-  alone (its oracle and its perf row) is launched without `dependent`.
+  the caller's stream with nothing between them (`fsla/ops/prefill.py`). Each carry CTA signals at entry.
+  Once all have signaled, intra can start on the SMs the carry leaves. Intra consumes no carry results.
+  Both grids add to the same planes with atomic reductions. Intra waits for carry at exit, after its
+  own reductions, as required by the [PTX dependent launch contract](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-griddepcontrol).
+  A second stream would let intra start during planning and take SMs the carry needs. Composed prefill
+  uses the dependent launch. Standalone intra runs without `dependent` and has no prerequisite grid.
 - <a id="whole-width"></a>THE WHOLE VALUE WIDTH IN ONE CTA: up to 128 channels as one or two 64-channel slices, never carved across CTAs, so the
   level products are computed once; the value step's N is the arm's stored width plus eight mass columns.
 - <a id="same-plane"></a>THE SAME FP32 PLANES AS THE CARRY. The contiguous numerator is `[B, H_w, T, d_v]`
@@ -62,10 +62,13 @@ At most G(L+1) contributions reach one slot in
 any order. The first addition into zero is exact. Thus for each cell the relative magnitude
 allowance is `delta_G = max(P, 1 + 2^-7) (1+u)^(G(L+1)-1) - 1`.
 The readout divides once by joint mass plus epsilon. With `A = (M + |y| den) / (den + eps)`,
-M the sum on absolute operands and den the joint mass, the quotient contributes at most
-`delta_G / (1 - delta_G) A`. Finish rounding contributes `beta = 2^-8 + 2^-21` of the computed quotient.
-Thus `PREFILL_READOUT` allows `(1+beta) delta_G / (1-delta_G) A + beta |y|`, including cold reads.
-An incoming numerator allowance U adds `(1+beta) U / ((1-delta_G)(den + eps))`.
+M the sum on absolute operands and den the joint mass, let U be the incoming numerator allowance
+divided by `den + eps`. The quotient error is bounded by `B = (delta_G A + U) / (1 - delta_G)`.
+With `X = |y| + B`, the magnitude bound before finish rounding, `PREFILL_READOUT` allows
+`B + 2^-21 X + bf16_rounding(X)`. The last term is zero at X = 0 and otherwise
+`max(2^-8 X, 2^-134)`, half a subnormal step at the smallest magnitudes. This assumes rounding to
+nearest with gradual underflow and no overflow. Cold reads with zero magnitude and no incoming error
+still require exact zero.
 `PREFILL_STATE` uses the carry exit bound including two s24 quanta.
 
 <a id="readout"></a>THE READOUT IS ONE SMALL FINAL KERNEL, launched after the intra on the same stream (`fsla.ops.readout`,
@@ -83,8 +86,8 @@ Readout loads `num[b, w, t, :]` and `den[b, w, t]` and writes the normalized row
 bf16 `y[b, t, w, :]` in the same launch for each logical token. The value width is the caller's `d_v`, a multiple of 8 ([true d_v](../interface/two-contracts.md#true-d-v)).
 The joint planes still cover whole tiles. The destination can omit padding in the last tile and
 can be a regular view of a larger token-major tensor as specified in the [readout contract](readout/blackwell.md).
-The planes are whole only once the carry and the intra are both done, which the stream's order
-gives: the intra waits on no grid, so its grid's end does not mark the carry's. Its oracle is `tests.oracle.readout.model`, the
+Intra waits for carry before exiting. Readout follows intra in ordinary stream order and reads the
+completed planes. Its oracle is `tests.oracle.readout.model`, the
 definition above on the host (`csrc/fsla/src/readout/tests/oracle_pair.py`); the composed prefill is graded against the fp64
 recurrence ([tolerances](#tolerances)).
 

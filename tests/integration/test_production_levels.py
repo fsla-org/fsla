@@ -17,6 +17,8 @@ from tests.oracle.tolerances import (
     ENTMAX_VALUES,
     PROJECTION_LOGITS,
     STORED_LEVELS,
+    U_BF16,
+    bf16_rounding,
 )
 
 #: THE SEAM: a comparison that crosses the STORAGE boundary carries the bf16 operand
@@ -246,7 +248,7 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
     same order, and the fp32 accumulation (`2^-24` per step) is not one of them. On each
     logit slot:
 
-        dz <= 2^-8 * (2 * sum_k |x_k| |W_k|  +  |z|)    (the operands before cancellation, the output)
+        dz <= 2^-8 * 2 * sum_k |x_k| |W_k| + bf16_rounding(|z|)    (the operands before cancellation, the output)
 
     The operand sum is the same projection run in fp64 on the parameters' magnitudes, so it
     lands in the logits' own layout (`fsla_devtools.compare.assert_slots_close`).
@@ -274,8 +276,7 @@ def _logit_floor(params, logits64) -> float:
     x = params["x"].double().abs()
     weight = fuse_gain_columns(params["route_W"], params["gain_W"]).double().abs()
     operands = float(torch.einsum("bld,hcd->blhc", x, weight).max())
-    scale = float(logits64.abs().max())
-    return 2.0 * 2.0 ** -8 * operands + 2.0 ** -8 * scale
+    return 2.0 * U_BF16 * operands + float(bf16_rounding(logits64.abs().max()))
 
 
 def _production_logits(topology, params):
@@ -325,7 +326,8 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
     oracle_params = {name: tensor.to(torch.float64) for name, tensor in production_params.items()}
 
     logits = _production_logits(topology, production_params)
-    production = _run_producer(production_params, topology)
+    # Match the fused projection's operand dtype while keeping the original draw for the FP64 comparison.
+    production = _run_producer({**production_params, "x": production_params["x"].bfloat16()}, topology)
     # Only the FP64 composition uses the independent solver.
     monkeypatch.setattr(composition, "routing_levels", oracle_factor_levels)
     oracle = _run_producer(oracle_params, topology)
