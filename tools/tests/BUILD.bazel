@@ -35,6 +35,17 @@ cpu_test(
     ],
 )
 
+cpu_test(
+    name = "test_wheels",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "//tools:build_record.py",
+        "//tools:wheels.py",
+    ],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

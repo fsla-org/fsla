@@ -19,6 +19,12 @@ classifiers     = [
   "Environment :: GPU :: NVIDIA CUDA :: 13",
 ]
 
+[project.urls]
+Repository = "https://github.com/fsla-org/fsla"
+Documentation = "https://github.com/fsla-org/fsla/tree/master/docs"
+Issues = "https://github.com/fsla-org/fsla/issues"
+Releases = "https://github.com/fsla-org/fsla/releases"
+
 # NO SOURCE BUILD: the backend refuses, naming the graph's targets (tools/no_source_build.py).
 [build-system]
 requires      = []

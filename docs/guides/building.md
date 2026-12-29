@@ -219,49 +219,71 @@ every kernel's host code goes through `csrc/fsla/src/common/torch_seam.cuh`, and
 (`torch.ops.fsla.*`) instead of binding a pybind module ([`docs/specs/build/stable-abi.md`](../specs/build/stable-abi.md)).
 `tools/build_flags.py` pins the targeted minimum (`TORCH_MIN = (2, 13)`, passed as `-DTORCH_TARGET_VERSION`, so any
 stable call newer than the minimum fails to compile), and every unit compiles against Python's limited API
-(`-DPy_LIMITED_API`, torch's minimum CPython; the `_C.abi3.so` name). One binary therefore loads under every torch from 2.13 on and every CPython from 3.10 on.
+(`-DPy_LIMITED_API`, torch's minimum CPython; the `_C.abi3.so` name). The target is one binary across torch from 2.13 and CPython from 3.10.
 
 2.13 is the minimum because it is the first torch whose stable surface has everything the host code uses; the newest
 piece is the native handle of the current CUDA stream. Raising the minimum is a one-line change in `tools/build_flags.py`; lowering
 it needs every call above the new minimum replaced first, and the compiler names each one. The gate for a change here is
 a build against the minimum torch and the battery on the minimum and on the newest.
 
-## <a id="wheels"></a>Two wheels: `fsla` and its binary plugin `fsla-cu13`
+## <a id="wheels"></a>Install the wheels
+
+Use a fresh virtual environment. The examples below use CPython 3.11 on Linux x86-64. Release assets
+are available only once the corresponding [release](https://github.com/fsla-org/fsla/releases) is published.
+For locally built candidates, start in the directory containing both wheels and SHA256SUMS and omit the downloads.
 
 ```bash
-pip install "fsla[cu13]"
+python3.11 -m venv .venv
+source .venv/bin/activate
+v=0.1.0
+base="https://github.com/fsla-org/fsla/releases/download/v$v"
+core="fsla-$v-py3-none-any.whl"
+plugin="fsla_cu13-$v-cp310-abi3-linux_x86_64.whl"
+curl -fLO "$base/SHA256SUMS"
+curl -fLO "$base/$core"
 ```
 
-installs two distributions at one version. **`fsla`** is pure Python (`py3-none-any`): the layer, routing and
-FP64 reference. **`fsla-cu13`** (`cp310-abi3-linux_x86_64`) is the binary plugin of the cu13 toolchain: the package
-`fsla_cu13` holding the fatbin `_C.abi3.so` for every built architecture and the build record `_build_config.py`. A future toolchain is a second plugin
-beside it, never a rebuild of `fsla`.
+**CPU reference only.** A CPU build of PyTorch is enough for the FP64 example in the [README](../../README.md).
 
-`fsla` loads the plugin when a kernel is first called (`fsla/ops/_ext.py`). It reads the plugin's build record BEFORE
-its library, and a record of another version refuses without registering an operator: the two are one version. With no
-plugin, or a mismatched one, the first kernel call raises, naming `pip install "fsla[cu13]==<version>"`; the pure-Python
-parts (the oracle, the configuration objects) still import. The `cu13` extra, the wheel's only one, is the wheels tool's, not
-`pyproject.toml`'s, because it pins `fsla`'s own version; every other field of the metadata is `pyproject.toml`'s `[project]`.
+```bash
+grep -F "  $core" SHA256SUMS | sha256sum -c -
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.0
+python -m pip install "./$core"
+python -m pip check
+```
 
-A checkout's binary stays a build output: `bazel run //:library` writes nothing into the tree (a file nothing commits is never
-written into the source tree), and the library is at `.bazel/bin/fsla_cu13/_C.abi3.so`. The checkout's venv (`bazel run //:dev_env`)
-has a `.pth` file naming `.bazel/bin`, and the tracked package's `__init__` extends its path to the directories of
-that name on `sys.path`, so `import fsla_cu13._C` finds the built library and a wheel's one directory is the same package.
-A tool run by the graph is handed the file as an input. The ruled form of a rented box (2026-11-26) is graph-native, and it is not built: the box runs its actions in the one
-action image (the pinned devbox_base, fsla-devtools' `pins/devbox_base_pin.json`), pulls the library from a remote cache with a
-read-only key, and its session runs graph targets, so it holds the same `.bazel/bin/fsla_cu13/` a checkout's build writes and no
-copy carried to it. Owed: the remote cache the library is pulled from and its read-only key for the box; until they exist a machine without Bazel puts a copy of `.bazel/bin/fsla_cu13/` where its `PYTHONPATH` names a parent of it.
+**B200 inference.** Use an NVIDIA driver with CUDA 13 support and the CUDA 13 PyTorch build.
+Install the two exact files together. Their metadata requires a matching pair.
 
-**The wheels package the graph's distributed library** (`//:library_distributed`, the contract without the internal descriptors:
-[`build-graph.md`](build-graph.md#two-libraries)). `bazel run //:wheels` refuses a tree with changes, then refuses the build unless its record names this
-version and the toolchain and is no iteration build. It writes
-`dist/fsla-<v>-py3-none-any.whl` and `dist/fsla_cu13-<v>-cp310-abi3-linux_x86_64.whl`, byte-reproducible for a commit
-(fixed member order and timestamps). `bazel run //tools:wheels -- --check dist` installs them into a scratch venv over
-the environment's torch and requires `fsla` alone to refuse naming the extra, and both together to load and name
-the decode kernel's call facts ([`docs/guides/tools/wheels.md`](tools/wheels.md)).
+```bash
+curl -fLO "$base/$plugin"
+sha256sum -c SHA256SUMS
+python -m pip install --index-url https://download.pytorch.org/whl/cu130 torch==2.14.0+cu130
+python -m pip install "./$core" "./$plugin"
+python -m pip check
+```
 
-The platform tag is the build host's, `linux_x86_64`: the wheels install on a machine whose glibc is at least the build
-host's. A `manylinux` tag, which PyPI requires, is not claimed.
+Use examples from the same version. See the [README](../../README.md).
+The plugin targets B200 with native sm_100a code assembled by CUDA 13.5. It ships no PTX.
+It relies on the driver's libcuda.so.1, PyTorch and its CUDA runtime. The binary wheel uses the
+linux_x86_64 tag. There is no manylinux certification. The ABI minima above describe build targets.
+Consult the release validation record for the actual Python, PyTorch, driver, glibc and OS combinations tested.
+
+### Build from a checkout
+
+Use a complete Git checkout for packaging. Source archives lack the metadata needed to identify a clean commit.
+The pure Python core includes the layer, routing and FP64 reference. The CUDA plugin carries the extension and
+its build record. When a kernel is first called, `fsla/ops/_ext.py` checks the record's version before loading
+the extension. A missing or mismatched plugin raises an import error linking the corresponding release.
+The configuration objects and oracle remain usable independently.
+
+`bazel run //:library` makes the development extension available under the graph's output directory.
+The development environment adds that directory to Python's search path. The package in
+`fsla_cu13/__init__.py` extends its path to the build outputs.
+
+**The wheels package the graph's distributed library** (`//:library_distributed`, the contract without internal
+descriptors, see [the two libraries](build-graph.md#two-libraries)). Use `bazel run //:wheels` on a clean
+commit with an empty output directory. See [building and checking both wheels](tools/wheels.md).
 
 ## Dependencies
 

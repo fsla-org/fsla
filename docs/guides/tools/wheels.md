@@ -1,28 +1,37 @@
-# `tools/wheels.py` — the two wheels
+# Build and verify the FSLA wheels
 
-Mirrors `tools/wheels.py`. It packages the graph's library of a clean commit as the two distributions
-([`docs/guides/building.md#wheels`](../building.md#wheels)): `fsla`, pure Python, and `fsla-cu13`, the binary plugin.
-`bazel run //:wheels` runs it (`bazel/defs.bzl`'s `fsla_wheels`), handing it the library and its record from its
-runfiles.
+See [installation](../building.md#wheels) for the user commands. From a clean checkout, set WHEEL_DIR
+to a new absolute path outside the repository and run the host checks.
 
-## The refusals
+```bash
+bazel test --config=gate //...
+bazel build --config=gate //:library //:library_distributed
+bazel run --config=gate //:wheels -- --out "$WHEEL_DIR"
+bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR"
+bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.11 --torch 2.14.0+cu130
+bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.10 --torch 2.13.0+cu130
+```
 
-A wheel names a commit, so the tool refuses before it packages anything: a tree with changes (`_clean_commit`); and a
-record that is not this version's build under this toolchain, or is an iteration build, or is not the distributed library
-(the tree's own carries the internal descriptors' arms, a measurement's: [`measurement/stamps.md`](../../specs/measurement/stamps.md))
-(`_verify`).
+## Contents and provenance
 
-## The packages
+The builder in `tools/wheels.py` checks the clean Git revision, toolchain, version and distributed build record.
+It refuses iteration builds and nonempty output directories. Only tracked Python modules directly under declared
+runtime packages ship. The plugin also carries the distributed library and its build configuration.
+Both wheels include LICENSE and NOTICE, project URLs and exact cross-package pins (the core's pin is conditional
+on the cu13 extra). The builder checks the inventory, package metadata, RECORD digests and library identity.
+The build manifest records the source commit, proposed tag, build parameters and SHA-256 hashes.
+SHA256SUMS contains both wheel hashes. A manifest identifies a build independently of validation and publication.
 
-The two wheels are one build's output split by package, so `fsla` never carries a binary and `fsla-cu13` never carries
-the Python package: `fsla` is the tracked `fsla/` package and the project's metadata, which `metadata` writes from
-`pyproject.toml`'s `[project]` in the form setuptools wrote it, so a resolver reads the same fields it read before;
-`fsla-cu13` is the tracked `fsla_cu13/` package, the graph's library and record,
-with metadata that requires `fsla` at exactly its version. A commit's wheels are the same bytes each time (fixed member
-order and timestamps).
+## Host checks
 
-## The check
+The short check borrows the graph interpreter's PyTorch directory in a temporary environment. It checks
+the core-only error message, then adds the plugin. Supplying both versions instead creates an independent
+environment, installs the requested CUDA PyTorch build and resolves both local files together with pip.
+It runs pip check and lists the installed packages. These commands need network access for dependencies.
+Both checks import every public name, load the plugin, query decode metadata and execute the CPU reference
+outside the checkout. No device is used. On a host without a driver, `--driver-optional` permits a reported
+skip only for a missing libcuda.so.1. A driver-equipped host must still pass the strict check before release.
 
-`check` makes a scratch venv, with the graph's pinned uv (`bazel run //tools:wheels -- --check DIR` hands it as `--uv`; never a `uv` on `PATH`), whose only borrowed package directory is the one holding the running interpreter's torch,
-installs `fsla` alone and runs `_PROBE` (a kernel call must refuse, naming `fsla[cu13]`), then installs `fsla-cu13` and
-runs it again (the binary must load and name the decode kernel's call facts). It prints both verdicts and `wheels check OK` or `FAIL`.
+The manually dispatched wheel workflow builds twice with separate output bases and disabled action cache reads,
+compares like-for-like artifacts and runs the host installation checks. It uploads candidate evidence to the
+workflow run. Maintainers must verify inference and numerical agreement on B200 before publishing a release.

@@ -12,7 +12,7 @@ from fsla import __version__
 #: THE BINARY PLUGIN (wheel naming D, docs/guides/building.md#wheels): `fsla` is pure Python and the build of each toolchain is
 #: its own distribution, `fsla-cu13`, whose package holds the extension and its build record. A
 #: checkout's in-place build lays out the same package, so an installed wheel and a checkout take this one import.
-PLUGIN, EXTRA = "fsla_cu13", "cu13"
+PLUGIN = "fsla_cu13"
 
 
 def _load():
@@ -46,13 +46,9 @@ def _loaded():
 _MISSING = """\
 No FSLA kernel can run: {why}.
 
-Install the binary for your CUDA toolchain at this version:
-
-    pip install "fsla[{extra}]=={version}"
-
-It carries the kernels for every built architecture. A checkout builds
-the same package in place (`bazel run //:library`, docs/guides/building.md), and refuses an architecture that
-is not built (docs/guides/bringup.md).
+Install the matching core and CUDA plugin wheels together from
+https://github.com/fsla-org/fsla/releases/tag/v{version}
+For a source checkout, see docs/guides/building.md#wheels.
 
 There is no CPU or pure-torch fallback by design: `fsla.oracle.naive.naive_fsla` is a float64 reference for checking the
 kernel, not a substitute for it.\
@@ -63,7 +59,7 @@ def extension():
     """Return the compiled extension module, or raise with an actionable message."""
     ops, why = _loaded()
     if ops is None:
-        raise ImportError(_MISSING.format(why=why, extra=EXTRA, version=__version__))
+        raise ImportError(_MISSING.format(why=why, version=__version__))
     return ops
 
 

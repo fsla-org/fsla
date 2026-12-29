@@ -1,0 +1,55 @@
+"""Exercise the release artifacts with a small stand-in for the distributed library."""
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import wheels  # noqa: E402
+
+
+def test_matched_wheels(tmp_path, monkeypatch):
+    project = (wheels.ROOT / "pyproject.toml").read_bytes()
+    monkeypatch.setattr(wheels, "ROOT", tmp_path)
+    (tmp_path / "pyproject.toml").write_bytes(project)
+    (tmp_path / "README.md").write_text("[Guide](docs/README.md)")
+    for name in ("LICENSE", "NOTICE", "fsla/__init__.py", "fsla/oracle/naive.py", "fsla/tests/test_op.py",
+                 "fsla/BUILD.bazel", "fsla_cu13/__init__.py", "fsla_cu13/BUILD.bazel"):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(name)
+
+    def tracked(*args):
+        return "\n".join(str(p.relative_to(tmp_path)) for p in (tmp_path / args[-1]).rglob("*") if p.is_file())
+
+    monkeypatch.setattr(wheels, "_git", tracked)
+    library = tmp_path / "library.so"
+    library.write_bytes(b"distributed")
+    config = tmp_path / "config.py"
+    version = "1.2.3"
+    record = dict(version=version, toolchain="cu13", iteration=False, distributed=True)
+    config.write_text(wheels.build_record.render(record))
+    first, second = tmp_path / "first", tmp_path / "second"
+    for out in (first, second):
+        pair = wheels.build(library, config, out, version)
+        wheels._manifest(pair, "abc", version, library)
+    assert {p.name: p.read_bytes() for p in first.iterdir()} == {p.name: p.read_bytes() for p in second.iterdir()}
+    assert json.loads((first / "build.json").read_text())["commit"] == "abc"
+    with zipfile.ZipFile(pair[0]) as core:
+        assert sorted(p for p in core.namelist() if p.startswith("fsla/")) == ["fsla/__init__.py", "fsla/oracle/naive.py"]
+        assert b"/blob/v1.2.3/docs/README.md" in core.read("fsla-1.2.3.dist-info/METADATA")
+    with zipfile.ZipFile(pair[1]) as plugin:
+        assert plugin.read("fsla_cu13/_C.abi3.so") == library.read_bytes()
+        assert all(not p.endswith(".bazel") for p in plugin.namelist())
+    with pytest.raises(SystemExit, match="version"):
+        wheels.build(library, config, tmp_path / "wrong", "1.2.4")
+    library.write_bytes(b"different")
+    with pytest.raises(ValueError, match="differs"):
+        wheels._manifest(pair, "abc", version, library)
+    with zipfile.ZipFile(pair[0]) as original, zipfile.ZipFile(tmp_path / "changed.whl", "w") as changed:
+        for name in original.namelist():
+            changed.writestr(name, original.read(name) + (b"x" if name.endswith("/WHEEL") else b""))
+    with pytest.raises(ValueError, match="incorrect RECORD"):
+        wheels._inspect(tmp_path / "changed.whl", "fsla", version)

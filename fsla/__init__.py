@@ -48,7 +48,7 @@ and the op decides how it runs, inside the call.
 | oracle | `naive_fsla` | STABLE signature, EXACT semantics — it is the definition |
 """
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 
 from typing import TYPE_CHECKING
 

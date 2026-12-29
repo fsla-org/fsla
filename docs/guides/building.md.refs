@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": ".github/workflows/gate.yml"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "README.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "acebe9891d302655", "target": "bazel/arms.py::is_iteration"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
@@ -26,6 +27,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/specs/platform/contract.md"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
 {"pinned_at": "1377bd7a9c2f", "reviewed": true, "sha256": "651acefcc29e06d9", "target": "fsla/ops/decode.py::arms"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "fsla_cu13/__init__.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla_cu13/_build_config.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/build_flags.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "185bf90e60ccc831", "target": "tools/build_record.py::rule3"}

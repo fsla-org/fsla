@@ -1,0 +1,46 @@
+name: wheel qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@99c88a8b90a0525ddede18c6151c90426a32bb82
+      - name: Build twice with independent action caches
+        shell: bash
+        run: |
+          for pass in 1 2; do
+            output="$RUNNER_TEMP/ob-$pass"
+            flags=(--config=gate --disk_cache= --remote_cache= --noremote_accept_cached)
+            bazel --output_base="$output" build "${flags[@]}" //:library //:library_distributed
+            sha256sum .bazel/bin/fsla_cu13/_C.abi3.so > "$RUNNER_TEMP/development-$pass.sha256"
+            bazel --output_base="$output" run "${flags[@]}" //:wheels -- --out "$RUNNER_TEMP/wheels-$pass"
+            bazel --output_base="$output" clean --expunge
+          done
+          cmp "$RUNNER_TEMP/development-1.sha256" "$RUNNER_TEMP/development-2.sha256"
+          diff -r "$RUNNER_TEMP/wheels-1" "$RUNNER_TEMP/wheels-2"
+      - name: Check the same artifacts on both Python and PyTorch pairs
+        shell: bash
+        run: |
+          check=(bazel run --config=gate //tools:wheels -- --check "$RUNNER_TEMP/wheels-1" --driver-optional)
+          {
+            "${check[@]}"
+            "${check[@]}" --python 3.10 --torch 2.13.0+cu130
+            "${check[@]}" --python 3.11 --torch 2.14.0+cu130
+          } 2>&1 | tee "$RUNNER_TEMP/install.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/wheels-1/
+            ${{ runner.temp }}/development-1.sha256
+            ${{ runner.temp }}/install.log

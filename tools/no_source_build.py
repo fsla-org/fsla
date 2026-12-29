@@ -5,7 +5,7 @@ two wheels (docs/guides/building.md#wheels), so a source install is not supporte
 rather than building a package without its kernels."""
 
 REFUSAL = ("fsla does not build from source: `bazel run //:library` builds a checkout's extension and `bazel run "
-           "//:wheels` its wheels (docs/guides/building.md#wheels); install `fsla[cu13]` from those")
+           "//:wheels` its wheels (docs/guides/building.md#wheels); install both wheel files together")
 
 
 def build_wheel(*_args, **_kwargs):

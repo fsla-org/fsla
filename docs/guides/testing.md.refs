@@ -28,7 +28,7 @@
 {"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "5b57e4625ce56ea1", "target": "fsla/__init__.py::naive_fsla"}
 {"pinned_at": "4e1aa3dc842f", "reviewed": true, "sha256": "", "target": "fsla/ops/_ext.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "164600ef62f1fce1", "target": "fsla/ops/_ext.py::KernelNotBuilt"}
-{"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "6a45544887a2248d", "target": "fsla/ops/_ext.py::extension"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "2609d0f049e5c6a9", "target": "fsla/ops/_ext.py::extension"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "eb73cd8edad04804", "target": "fsla/ops/_ext.py::owed_descriptor"}
 {"pinned_at": "18866ac0f96b", "reviewed": true, "sha256": "", "target": "fsla/oracle/naive.py"}
 {"pinned_at": "4363613bebdf", "reviewed": true, "sha256": "", "target": "hardware/tests"}

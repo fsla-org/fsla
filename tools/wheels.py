@@ -1,27 +1,20 @@
-"""THE WHEELS: the graph's library of a clean commit, packaged as `fsla` (pure Python) and `fsla-cu13` (the binary
-plugin).
-
-    bazel run //:wheels                          # dist/fsla-<v>-py3-none-any.whl,
-    dist/fsla_cu13-<v>-cp310-abi3-linux_x86_64.whl bazel run //tools:wheels -- --check dist     # install both into a scratch
-    venv and prove what each one does alone
-
-Wheel naming D (docs/guides/building.md#wheels): `pip install "fsla[cu13]"` installs both at one version. The binary in
-`fsla-cu13` is `//:library`'s, which its gates passed, and the build's record must name this version and the toolchain
-and be no iteration build. The metadata is `pyproject.toml`'s `[project]`, with the `cu13` extra
-pinned to this version. Docs: docs/guides/tools/wheels.md.
-"""
+"""Build and verify the FSLA core and CUDA plugin wheels. See docs/guides/tools/wheels.md."""
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import csv
 import hashlib
 import io
+import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import zipfile
+from email.parser import BytesParser
 from pathlib import Path
 
 import tomllib
@@ -34,8 +27,7 @@ TOOLCHAIN = "cu13"
 PLUGIN = f"fsla_{TOOLCHAIN}"
 PLUGIN_TAG = "cp310-abi3-linux_x86_64"  #: the limited API torch builds against (3.10), and the host's platform
 EPOCH = (1980, 1, 1, 0, 0, 0)  #: every member's timestamp, so one commit's wheels are the same bytes
-#: a package's files are its tracked files but these placeholders, which keep an empty directory in git
-PLACEHOLDERS = (".gitkeep",)
+RUNTIME = ("fsla", "fsla/execution", "fsla/operands", "fsla/ops", "fsla/oracle", "fsla/routing")
 
 
 def _git(*args: str) -> str:
@@ -49,10 +41,11 @@ def _clean_commit() -> str:
     return _git("rev-parse", "HEAD").strip()
 
 
-def _record(path: Path) -> dict:
-    scope: dict = {}
-    exec(path.read_text(), scope)  # noqa: S102 -- the build's own generated record
-    return scope["BUILD_CONFIG"]
+def _record(data: bytes) -> dict:
+    for node in ast.parse(data).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BUILD_CONFIG" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise ValueError("missing BUILD_CONFIG")
 
 
 def _verify(record: dict, version: str) -> None:
@@ -68,9 +61,10 @@ def _verify(record: dict, version: str) -> None:
 
 
 def _package(name: str) -> dict[str, bytes]:
-    """A package's tracked files, its placeholders left out."""
+    """Only direct Python modules in declared runtime packages ship."""
+    dirs = RUNTIME if name == "fsla" else (PLUGIN,)
     return {path: (ROOT / path).read_bytes() for path in _git("ls-files", "--", name).splitlines()
-            if Path(path).name not in PLACEHOLDERS}
+            if Path(path).parent.as_posix() in dirs and path.endswith(".py") and not Path(path).name.startswith("test_")}
 
 
 def _wheel_file(members: dict[str, bytes], dist_info: str, out: Path) -> Path:
@@ -94,22 +88,17 @@ def _wheel_meta(tag: str, purelib: bool) -> bytes:
             f"Tag: {tag}\n").encode()
 
 
-#: the licence files a project's metadata names, by setuptools' patterns, in its order
-LICENCE_PATTERNS = ("LICEN[CS]E*", "COPYING*", "NOTICE*", "AUTHORS*")
-
-
-def _licence_files() -> list[str]:
-    found: list[str] = []
-    for pattern in LICENCE_PATTERNS:
-        found += sorted(p.name for p in ROOT.glob(pattern) if p.is_file() and p.name not in found)
-    return found
+def _description(project: dict, version: str) -> str:
+    """Relative README destinations need a base when read from wheel metadata."""
+    base = f"{project['urls']['Repository']}/blob/v{version}/"
+    return re.sub(r"(\]\()(?![a-zA-Z]+:|/|#)(?:\./)?", lambda m: m[1] + base, (ROOT / project["readme"]).read_text())
 
 
 def metadata(project: dict, version: str) -> tuple[str, list[str]]:
     """`fsla`'s METADATA from `[project]` (core metadata 2.4, as setuptools writes it: the licence's text folded under
     `License`, the README its body), with its one extra, `cu13`, pinned to this version; and the licence files it
     names."""
-    licences = _licence_files()
+    licences = [project["license"]["file"], "NOTICE"]
     extras = {TOOLCHAIN: [f"{PLUGIN.replace('_', '-')}=={version}"]}
     licence = (ROOT / project["license"]["file"]).read_text().replace("\n", "\n" + " " * 8)
     lines = ["Metadata-Version: 2.4", f"Name: {project['name']}", f"Version: {version}",
@@ -117,17 +106,18 @@ def metadata(project: dict, version: str) -> tuple[str, list[str]]:
              f"License: {licence}", f"Keywords: {','.join(project['keywords'])}",
              *(f"Classifier: {c}" for c in project["classifiers"]), f"Requires-Python: {project['requires-python']}",
              "Description-Content-Type: text/markdown", *(f"License-File: {name}" for name in licences),
+             *(f"Project-URL: {k}, {v}" for k, v in project["urls"].items()),
              *(f"Requires-Dist: {d}" for d in project["dependencies"])]
     for extra, requirements in extras.items():
         lines += [f"Provides-Extra: {extra}", *(f'Requires-Dist: {r}; extra == "{extra}"' for r in requirements)]
-    lines += ["Dynamic: license-file", "Dynamic: provides-extra", "", (ROOT / project["readme"]).read_text()]
+    lines += ["", _description(project, version)]
     return "\n".join(lines), licences
 
 
 def build(library: Path, record_path: Path, out: Path, version: str) -> list[Path]:
     """`fsla` takes the `fsla` package and the project's metadata; `fsla-cu13` takes the plugin package, the graph's
     library and record, and metadata of its own."""
-    record = _record(record_path)
+    record = _record(record_path.read_bytes())
     _verify(record, version)
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     text, licence_files = metadata(project, version)
@@ -148,74 +138,172 @@ def build(library: Path, record_path: Path, out: Path, version: str) -> list[Pat
     #: holds the licence's whole text), the License-File entries name the same files
     lines = text.split("\n\n", 1)[0].splitlines()
     header = [line for line in lines if line.split(":", 1)[0] in ("Author", "Author-email", "License-File", "Classifier",
-                                                                   "Requires-Python")]
+                                                                   "Requires-Python", "Project-URL")]
     torch = next(line for line in lines if re.match(r"Requires-Dist: torch\b", line))
     plugin[f"{plugin_info}/METADATA"] = "\n".join([
         "Metadata-Version: 2.4", f"Name: fsla-{TOOLCHAIN}", f"Version: {version}",
-        f"Summary: FSLA's kernels built by the {TOOLCHAIN} toolchain; "
-        f"install as fsla[{TOOLCHAIN}]", *header, f"Requires-Dist: fsla=={version}", torch, ""]).encode()
+        f"Summary: FSLA kernels for {TOOLCHAIN}", *header, f"Requires-Dist: fsla=={version}", torch, ""]).encode()
     plugin[f"{plugin_info}/WHEEL"] = _wheel_meta(PLUGIN_TAG, purelib=False)
     plugin[f"{plugin_info}/top_level.txt"] = f"{PLUGIN}\n".encode()
 
     out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise SystemExit(f"refusing to mix release artifacts in non-empty {out}")
     return [_wheel_file(core, info, out / f"fsla-{version}-py3-none-any.whl"),
             _wheel_file(plugin, plugin_info, out / f"{PLUGIN}-{version}-{PLUGIN_TAG}.whl")]
 
 
+def _inspect(path: Path, name: str, version: str) -> dict:
+    """Check the archived bytes against the inventory, metadata, and RECORD."""
+    info = f"{name}-{version}.dist-info"
+    record = f"{info}/RECORD"
+    with zipfile.ZipFile(path) as whl:
+        contents = {item: whl.read(item) for item in whl.namelist()}
+        if len(contents) != len(whl.namelist()):
+            raise ValueError(f"duplicate member in {path}")
+    expected = _package(name)
+    for license_file in ("LICENSE", "NOTICE"):
+        expected[f"{info}/licenses/{license_file}"] = (ROOT / license_file).read_bytes()
+    details = {}
+    if name == PLUGIN:
+        config = contents[f"{PLUGIN}/_build_config.py"]
+        build_config = _record(config)
+        _verify(build_config, version)
+        binary = contents[f"{PLUGIN}/_C.abi3.so"]
+        expected.update({f"{PLUGIN}/_build_config.py": config, f"{PLUGIN}/_C.abi3.so": binary})
+        details = {"build": build_config, "binary_sha256": hashlib.sha256(binary).hexdigest()}
+    for leaf in ("METADATA", "WHEEL", "top_level.txt", "RECORD"):
+        expected[f"{info}/{leaf}"] = contents[f"{info}/{leaf}"]
+    if contents != expected:
+        raise ValueError(f"wrong package contents in {path}")
+    meta = BytesParser().parsebytes(contents[f"{info}/METADATA"])
+    requirement = f"fsla=={version}" if name == PLUGIN else f'fsla-cu13=={version}; extra == "cu13"'
+    if (meta["Name"] != name.replace("_", "-") or meta["Version"] != version or not meta["Project-URL"]
+            or requirement not in meta.get_all("Requires-Dist", [])):
+        raise ValueError(f"incorrect package metadata in {path}")
+    rows = list(csv.reader(io.StringIO(contents[record].decode())))
+    if len(rows) != len(contents) or {r[0] for r in rows} != contents.keys():
+        raise ValueError(f"incomplete RECORD in {path}")
+    for member, digest, size in rows:
+        data = contents[member]
+        actual = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        if (digest, size) != (("", "") if member == record else (f"sha256={actual}", str(len(data)))):
+            raise ValueError(f"incorrect RECORD in {path} for {member}")
+    return {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "members": len(contents), **details}
+
+
+def _manifest(wheels: list[Path], sha: str, version: str, library: Path) -> None:
+    assets = {path.name: _inspect(path, name, version) for path, name in zip(wheels, ("fsla", PLUGIN), strict=True)}
+    if assets[wheels[1].name]["binary_sha256"] != hashlib.sha256(library.read_bytes()).hexdigest():
+        raise ValueError("packaged library differs from the distributed build")
+    out = wheels[0].parent
+    manifest = {"commit": sha, "tag": f"v{version}", "assets": assets}
+    (out / "build.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    (out / "SHA256SUMS").write_text("".join(f"{entry['sha256']}  {name}\n" for name, entry in assets.items()))
+
+
 _PROBE = """
+import importlib.metadata as md
+import platform
+import sys
+from pathlib import Path
+
 import fsla
+import torch
 from fsla.ops import _ext
-try:
-    _ext.extension()
-    print("LOADED", _ext.extension().fsla_call_facts("decode"))
-except ImportError as e:
-    print("REFUSED", str(e).splitlines()[0], "|", [l.strip() for l in str(e).splitlines() if "pip install" in l])
+
+assert Path(fsla.__file__).is_relative_to(sys.prefix)
+assert md.version("fsla") == fsla.__version__
+for public in fsla.__all__:
+    getattr(fsla, public)
+print(platform.python_version(), platform.libc_ver(), torch.__version__, fsla.__file__)
+if sys.argv[1] == "core":
+    try:
+        _ext.extension()
+    except ImportError as error:
+        assert f"/releases/tag/v{fsla.__version__}" in str(error)
+        print("Core-only refusal passed")
+    else:
+        raise AssertionError("unexpected kernel plugin")
+else:
+    import fsla_cu13
+    assert Path(fsla_cu13.__file__).is_relative_to(sys.prefix)
+    assert md.version("fsla-cu13") == fsla.__version__
+    if sys.argv[2]:
+        assert torch.__version__ == sys.argv[2]
+        assert Path(torch.__file__).is_relative_to(sys.prefix)
+    try:
+        print("Plugin loaded", _ext.extension().fsla_call_facts("decode"))
+    except ImportError as error:
+        if sys.argv[3] != "driver-optional" or "libcuda.so.1: cannot open shared object file" not in str(error):
+            raise
+        print("SKIPPED plugin load because the NVIDIA driver is absent")
 """
 
 
-def check(wheels: Path, uv: Path) -> int:
-    """A scratch venv over this interpreter's torch: `fsla` alone refuses a kernel naming the extra, and with
-    `fsla-cu13` beside it the binary loads and names the decode kernel's call facts."""
+def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_optional: bool) -> int:
+    """Probe the pair over the graph's torch or resolve dependencies in an isolated environment."""
+    wheels = wheels.resolve()
     (core,) = wheels.glob("fsla-*-py3-none-any.whl")
     (plugin,) = wheels.glob(f"{PLUGIN}-*.whl")
-    torch_site = Path(subprocess.run([sys.executable, "-c", "import torch, pathlib; print(pathlib.Path(torch.__file__)"
-                                      ".parents[1])"], capture_output=True, text=True, check=True).stdout.strip())
+    version = build_record.version(ROOT / "fsla" / "__init__.py")
+    _inspect(core, "fsla", version)
+    _inspect(plugin, PLUGIN, version)
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
-        subprocess.run([str(uv), "venv", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", "--seed",
-                        str(venv)], check=True, capture_output=True)
         py = str(venv / "bin" / "python")
-        site = Path(subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
-                                   capture_output=True, text=True, check=True).stdout.strip())
-        (site / "zz_torch.pth").write_text(f"{torch_site}\n")
-        verdicts = []
-        for wheel in (core, plugin):
-            subprocess.run([py, "-m", "pip", "install", "--no-deps", "-q", str(wheel)], check=True)
-            probe = subprocess.run([py, "-c", _PROBE], cwd=tmp, capture_output=True, text=True)
-            verdicts.append(probe.stdout.strip() or probe.stderr.strip()[-600:])
-            print(f"{wheel.name}: {verdicts[-1]}")
-    ok = verdicts[0].startswith("REFUSED") and f"fsla[{TOOLCHAIN}]" in verdicts[0] and verdicts[1].startswith("LOADED")
-    print("wheels check", "OK" if ok else "FAIL")
-    return 0 if ok else 1
+        env = {"HOME": tmp, "TMPDIR": tmp, "PATH": os.environ["PATH"], "PIP_CONFIG_FILE": os.devnull,
+               "PIP_DISABLE_PIP_VERSION_CHECK": "1", "CUDA_VISIBLE_DEVICES": ""}
+        subprocess.run([str(uv), "venv", "--python", python or sys.executable, "--seed", str(venv)], check=True)
+        opts = dict(cwd=tmp, env=env, check=True)
+        if torch:
+            subprocess.run([py, "-I", "-m", "pip", "install", "--no-cache-dir", "--index-url",
+                            "https://download.pytorch.org/whl/cu130", f"torch=={torch}"], **opts)
+            subprocess.run([py, "-I", "-m", "pip", "install", str(core), str(plugin)], **opts)
+            subprocess.run([py, "-I", "-m", "pip", "check"], **opts)
+            subprocess.run([py, "-I", "-m", "pip", "list", "--format=freeze"], **opts)
+        else:
+            import torch as builder_torch
+
+            site = subprocess.check_output([py, "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+                                           text=True, cwd=tmp).strip()
+            (Path(site) / "zz_torch.pth").write_text(f"{Path(builder_torch.__file__).parents[1]}\n")
+            subprocess.run([py, "-I", "-m", "pip", "install", "--no-deps", "-q", str(core)], **opts)
+            subprocess.run([py, "-I", "-c", _PROBE, "core"], **opts)
+            subprocess.run([py, "-I", "-m", "pip", "install", "--no-deps", "-q", str(plugin)], **opts)
+        mode = "driver-optional" if driver_optional else "driver-required"
+        subprocess.run([py, "-I", "-c", _PROBE, "pair", torch or "", mode], **opts)
+        script = Path(tmp) / "cpu_reference.py"
+        script.write_bytes((ROOT / "tests/integration/cpu_reference.py").read_bytes())
+        subprocess.run([py, "-I", str(script)], **opts)
+    print("wheels check OK")
+    return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=ROOT / "dist")
     ap.add_argument("--check", type=Path, metavar="DIR", help="check the wheels in DIR instead of building")
+    ap.add_argument("--python", help="Python version to qualify together with --torch")
+    ap.add_argument("--torch", help="resolve dependencies with this exact CUDA torch build in a new environment")
+    ap.add_argument("--driver-optional", action="store_true", help="allow an absent libcuda.so.1 on a CPU runner")
     ap.add_argument("--uv", type=Path, help="the graph's pinned uv, which `--check` makes its scratch venv with")
     ap.add_argument("--library", type=Path, help="the graph's library (`bazel run //:wheels` passes it)")
     ap.add_argument("--record", type=Path, help="the graph's build record")
     a = ap.parse_args()
+    if bool(a.python) != bool(a.torch) or (a.torch and not a.check):
+        ap.error("--python and --torch require each other and --check")
     if a.check:
         if not a.uv:
             raise SystemExit("--check makes its venv with the graph's pinned uv: `bazel run //tools:wheels -- --check DIR`")
-        return check(a.check, a.uv)
+        return check(a.check, a.uv, a.python, a.torch, a.driver_optional)
     if not (a.library and a.record):
         raise SystemExit("the wheels package the graph's build: `bazel run //:wheels`")
     sha = _clean_commit()
     version = build_record.version(ROOT / "fsla" / "__init__.py")
-    for wheel in build(a.library, a.record, a.out, version):
+    wheels = build(a.library, a.record, a.out, version)
+    _manifest(wheels, sha, version, a.library)
+    for wheel in wheels:
         print(f"{wheel}  ({wheel.stat().st_size / 1e6:.1f} MB)  commit {sha[:12]}")
     return 0
 

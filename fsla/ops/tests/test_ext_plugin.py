@@ -1,4 +1,4 @@
-"""`fsla` loads its kernels from the binary plugin at exactly its own version, and refuses otherwise by naming the extra.
+"""`fsla` loads its kernels from the binary plugin at exactly its own version, and refuses otherwise by linking the release.
 
 No GPU: the plugin's modules are planted, so what is tested is the loader's decision (`fsla.ops._ext._load`), never the
 binary.
@@ -46,11 +46,17 @@ def test_another_version_never_loads_its_library(monkeypatch):
     assert module is None and "0.0.0" in why and __version__ in why
 
 
-def test_the_refusal_names_the_extra_at_this_version():
-    message = _ext._MISSING.format(why="no plugin", extra=_ext.EXTRA, version=__version__)
-    assert f'pip install "fsla[{_ext.EXTRA}]=={__version__}"' in message
-    with pytest.raises(ImportError):
-        raise ImportError(message)
+def test_a_missing_shared_library_names_the_load_failure(monkeypatch):
+    _plant(monkeypatch, record_version=__version__, library_error="missing shared object")
+    module, why = _ext._load()
+    assert module is None and "missing shared object" in why
+
+
+def test_the_refusal_links_the_matching_release(monkeypatch):
+    monkeypatch.setattr(_ext, "_loaded", lambda: (None, "no plugin"))
+    with pytest.raises(ImportError) as error:
+        _ext.extension()
+    assert f"https://github.com/fsla-org/fsla/releases/tag/v{__version__}" in str(error.value)
 
 
 def test_importing_fsla_loads_no_extension_until_a_kernel_is_called():
