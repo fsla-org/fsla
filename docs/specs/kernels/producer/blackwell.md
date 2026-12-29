@@ -41,7 +41,7 @@ time, so a short call reaches twice the SMs. It walks its pairs in turn as one p
 pair's first steps, as a tile's are under the next tile's. A sequence's odd last block is a pair with one live block,
 the same body: the CTA arrives on the absent block's hand-offs and issues none of its steps. A block's lanes past the
 call's tokens store zeros where their routing tile is the call's and nothing elsewhere. No CTA waits on another. CTAs
-join only through the density's counters.
+join only within a writer through that writer's density counters.
 
 The launch splits a sequence's pairs evenly into runs, as many a write head as put a CTA on each of the card's SMs, and
 at least one. It orders the CTAs so that those running together read operands the L2 holds: the heads are taken in
@@ -99,10 +99,11 @@ time, and within a stage the pair's live blocks.
    digit's signed residual beside it and the gains it applied.
 6. **Values.** The value columns ride in one of the head's tiles and take no solve. Their sums round once to BF16 and
    are stored from registers, token-major.
-7. **Density.** A CTA's live counts a term and level accumulate in registers and are added to the launch's counters by
-   integer reductions, one a row that can make zeros, each after its row's solve. The last CTA to arrive on the join counter writes the
-   [density](../../interface/density.md#rows) bytes. A level [without a mask](../../interface/masks.md#no-mask-dense)
-   takes its byte from the declaration.
+7. **Density.** Each sequence and write head has its own counters. For each masked row a
+   solver warp adds its live digit count after rounding. Each CTA signals completion once.
+   Warp zero of the last CTA for that writer writes the writer's [density](../../interface/density.md#rows)
+   matrix in parallel. A level [without a mask](../../interface/masks.md#no-mask-dense) takes its
+   byte from the declaration. A tied read shares the write count.
 
 ### The tensor step
 
@@ -276,7 +277,7 @@ its gain. The labels give the routing's widths, the read terms, the hidden width
   again for each tile, are execution costs of the tiling.
 - Bytes written, a token and head: `(1 + G) ΣB` digit bytes at the aligned widths, 4 bytes of scale a row and `2 d_v` of
   values; a 32-bit mask word for each 32 tokens and digit of a level that can make zeros, here half the levels of each
-  side; and `(1 + G) D` density bytes a call.
+  side. Each sequence and write head also writes `(1 + G) D` density bytes per step.
 - Projection: each token, head, column and element of the hidden width is one multiply-add, two FLOPs.
 - Rows: one a token, head and level of the write and of each term, `(1 + G) D`; its logits its level's width. A row
   needs its max and the sums its activation's threshold or normalizer takes. The semantics require no particular number

@@ -29,7 +29,12 @@ class, so no threshold counts them and no exponent sums them, and each solves to
 its aligned width, its width class -- every 16-digit block and every mask column of it; the density counts the live digits over the
 aligned width (a level with no mask is its logical width's digits live of it). The two [families](families.md) have their own CTA schedules
 ([Blackwell](producer/blackwell.md)). Both write head-major scales and token-major values. Prefill writes
-contiguous routing rows, masks and density. The raw launch checks the effective 128-byte alignment of
+contiguous routing rows, masks and density. Density has shape `[B, H_w, 1 + G, D]` with a matrix
+per sequence and write head. Each writer in the step contributes `(1 + G) D` density bytes
+through prefill. The producer also uses an int64 temporary of shape `[B, H_w, R + 1]`,
+where R counts write rows and untied read rows. The extra slot is the writer's completion
+counter. These counters are live only during production.
+The raw launch checks the effective 128-byte alignment of
 each digit and saved residue tensor before clearing counters or writing outputs.
 For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the
 [lo plane](../precision/lo-plane.md) and gains. Gradient-bearing calls through
@@ -38,8 +43,8 @@ provides the fp64 reference.
 
 The layer requests `whole_tiles` on prefill. The input and producer descriptor keep the logical token count.
 The producer writes every operand to the end of the last 64-token routing tile. Extra positions have zero
-digits, scales, values and mask bits, and zero residues and gains when present. Masked density counts live
-digits over the physical extent. An absent mask keeps the declared dense ratio. A standalone call keeps its
+digits, scales, values and mask bits, and zero residues and gains when present. Each writer counts live masked digits
+over its own physical extent. An absent mask keeps the declared dense ratio. A standalone call keeps its
 input length by default.
 
 Softmax, sparsemax and entmax 1.5 are invariant to a common shift of a row. Before adding a

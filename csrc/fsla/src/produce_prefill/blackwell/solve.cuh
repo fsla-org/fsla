@@ -426,7 +426,9 @@ struct Row {
 #pragma unroll 1
     for (int j = job.chunks; j < job.aligned; ++j) store_zeros(args, job, at, j, previous);
     //: @region density
-    if (masked) ops::fan_in_count_if(args.counts + job.row, ops::lane_sum(out.live), at.first);
+    if (masked)
+      ops::fan_in_count_if(args.writer_counts(at.plane) + job.row, ops::lane_sum(out.live),
+                           at.first);
   }
 };
 

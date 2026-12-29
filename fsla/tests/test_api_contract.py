@@ -180,7 +180,7 @@ def test_a_grouped_layer_produces_its_read_terms_each_by_its_own_tuple():
                                write[0] / write[0].amax(-1, keepdim=True), rtol=0, atol=1 / 255)
     assert not torch.equal(read[1][:, :, 1::2], write[1]), "the untied term's level is its own solve"
     _admitted(routes, values.double())
-    assert tuple(density.shape) == (3, 2)
+    assert tuple(density.shape) == (2, 2, 3, 2)
 
 
 def test_the_layers_read_terms_is_the_count_of_the_routings_read_tuples():

@@ -71,8 +71,8 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     assembled = blocked or (split and not token_first)
     state = 0 if c.stateful or not split else (total if token_first else writers) * c.state_bytes_per_head
     block = p.block_context(c)
-    density = (1 + c.read_terms) * len(c.widths)
-    counts = (1 + c.producer_rows) * 8
+    density = writers * (1 + c.read_terms) * len(c.widths)
+    counts = writers * (1 + c.producer_rows) * 8
     peaks = []
     length = p.tokens
     workspace, inputs = step_bytes(block, length)

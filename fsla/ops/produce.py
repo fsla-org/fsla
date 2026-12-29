@@ -36,7 +36,7 @@ def produce_prefill(
 ) -> tuple[RouteFactors, torch.Tensor, Masks, torch.Tensor]:
     """``x [B, T, hidden]`` -> ``(RouteFactors, v, Masks, density)``, the operands the prefill takes: the values RAW,
     ``v_proj``'s output as it is (bf16 ``[B, T, H_w, d_v]``; fp64 on the fp64 reference), the masks one a (head, level),
-    token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[1 + G, D]`` of those masks
+    token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[B, H_w, 1 + G, D]`` of those masks
     (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
     zeros is its logical over its aligned width): one fused launch on BF16 CUDA inputs with no gradient
     (:func:`launch_prefill`), the torch composition on CPU or for FP64. With ``whole_tiles`` the layer requests every plane
@@ -298,10 +298,10 @@ def launch_prefill(  #: reserved: the training oracle requests lo until the back
     scales = sides(lambda level, read: torch.empty((B, H_w * (G if read else 1), T), dtype=torch.float32, device=device))
     masks = sides(mask_of)
     values = torch.empty((B, T, H_w, d_v), dtype=torch.bfloat16, device=device)
-    #: a count a projected row (the write's levels and each read term's untied ones), then the launch's join
+    #: a count a projected row (the write's levels and each read term's untied ones), then the writer's join
     counted = 1 + sum(code != _TIED for code in codes)
-    density = torch.empty((1 + G, D), dtype=torch.uint8, device=device)
-    counts = torch.empty(counted, dtype=torch.int64, device=device)
+    density = torch.empty((B, H_w, 1 + G, D), dtype=torch.uint8, device=device)
+    counts = torch.empty((B, H_w, counted), dtype=torch.int64, device=device)
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
     extension().produce_prefill(*_inputs(x, weights), digits, scales, masks, values, density, counts, residues, gain,
                                  widths, codes, slots, list(made.words))

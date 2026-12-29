@@ -35,6 +35,20 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 | Head groups | As many heads as their weights fit half the card's L2, and at least one |
 | Runs | A sequence's pairs of token blocks split evenly, as many runs a write head as put a CTA on each of the card's SMs, at least one and at most a run a pair |
 
+## Publishing writer densities
+
+A run belongs to one writer. Each solver warp adds its post-rounding live count to the
+writer's row using the same predicate as the mask ballot. The counter array is contiguous
+int64 `[B, H_w, rows + 1]`. The final slot holds the completion count. The launch clears the
+array once on its stream before the kernel. Tied read rows need no additional counter.
+
+After the CTA rendezvous, lane zero of warp zero performs one acquire-release increment on
+its writer's completion slot. The warp synchronizes and broadcasts the previous count. Only
+the last of that writer's runs reads its counters. Four adjacent lanes cover a side's four
+possible levels. A warp covers eight sides per pass, with at most three passes for the write
+and sixteen terms. Each lane writes one byte per active pass to its writer's matrix. No CTA
+waits for another writer, and no extra kernel or host read is needed.
+
 ## Tensor memory
 
 A lane is a token of a block. Columns are 32-bit.

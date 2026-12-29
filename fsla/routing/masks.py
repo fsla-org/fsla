@@ -4,7 +4,7 @@
 token, ONE MASK A (HEAD, LEVEL), THE WRITE SIDE INCLUDED: each write head's on each level and each read term's own
 (docs/specs/interface/masks.md). A bit of 0 is the caller's GUARANTEE that the entry's row is zero and a bit of 1 guarantees
 nothing. A bit is data and is never tested against the rows. The decode step takes no masks: it ballots the digits it
-loads. The prefill's DENSITY, ``[1 + G, D]``, is its own input beside the masks, one row per term and one for the write. Rows
+loads. The prefill's DENSITY, ``[B, H_w, 1 + G, D]``, is its own input beside the masks, one matrix per writer. Rows
 ``0 .. G - 1`` read term ``g``, row ``G`` the write side: :func:`masks_and_density` builds both from a bundle's rows and
 :func:`density_of_masks` the density of masks a caller already has.
 
@@ -176,27 +176,17 @@ def mask_digits(routes: RouteFactors, row: int, level: int) -> torch.Tensor:
 
 
 def _live_byte(live: torch.Tensor, total: int) -> torch.Tensor:
-    """The share of a level's ALIGNED ``(token, digit)`` pairs that are live as a byte: ``live`` of them (an int64 scalar)
-    of ``total`` (the batch, the tokens, the write heads and the level's ALIGNED width, so the digits past the logical
-    width, never live, count in the total) -> int64 scalar ``b = n - 1`` with ``n = (2 * 256 * live + total) // (2 *
-    total)`` the share in 256ths, rounded to the nearest, a half up, in integers, and held to ``1..256`` (a level is never
-    wholly dead: every token is live on a digit of every level)."""
+    """Round each [batch, write head] count to a 256th with ties up, then encode in 0..255.
+    The denominator is the number of token rows times the aligned level width for one writer.
+    """
     return ((2 * 256 * live + total) // (2 * total)).clamp(1, 256) - 1
-
-
-def _density(rows, device: torch.device) -> torch.Tensor:
-    """``[1 + G, D]`` uint8 on ``device``, one row per read term and one for the write. Each entry
-    is ``(live, total)``: the live digits and the aligned digits of its (head, level), whose byte :func:`_live_byte` makes. A
-    level with no mask (dense) has its LOGICAL width's digits live of the aligned total, a constant made with no read."""
-    return torch.stack([torch.stack([_live_byte(torch.as_tensor(live, dtype=torch.int64, device=device), total)
-                                     for live, total in row]) for row in rows]).to(torch.uint8)
 
 
 def masks_and_density(routes: RouteFactors, dense=None) -> tuple[Masks, torch.Tensor]:
     """THE PREFILL'S MASKS AND DENSITY from a bundle's rows: a digit is live where its row is not zero. Returns the
-    :data:`PREFILL`-layout :class:`Masks` and ``density`` ``[1 + G, D]`` uint8 on the rows' device,
+    :data:`PREFILL`-layout :class:`Masks` and ``density`` ``[B, H_w, 1 + G, D]`` uint8 on the rows' device,
     one row per read term and one for the write, an entry a level: a byte ``b`` for the share ``(b + 1) / 256`` of the (head,
-    level)'s ``(token, digit)`` pairs, over the batch and the write heads, that are live, over the
+    level)'s ``(token, digit)`` pairs, within one sequence and write head, that are live, over the
     ALIGNED width (255 where every aligned digit is, 0 where one in 256 or fewer is). With ``live`` those pairs and
     ``total`` all of them,
     ``b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1``: the nearest 256th, a half up, in integer
@@ -232,9 +222,9 @@ def masks_and_density(routes: RouteFactors, dense=None) -> tuple[Masks, torch.Te
 
 
 def density_of_masks(routes: RouteFactors, masks: Masks) -> torch.Tensor:
-    """THE DENSITY of :data:`PREFILL` masks a caller already has: ``[1 + G, D]`` uint8 on the masks' device
+    """THE DENSITY of :data:`PREFILL` masks a caller already has: ``[B, H_w, 1 + G, D]`` uint8 on the masks' device
     (read term ``g``, then the write side), an entry a level -- a byte ``b`` for the share ``(b + 1) / 256`` of the
-    (head, level)'s ``(token, digit)`` pairs, over the batch and the write heads, whose bit is set (255 where every bit
+    (head, level)'s ``(token, digit)`` pairs, within one sequence and write head, whose bit is set (255 where every bit
     is, 0 where one in 256 or fewer is), rounded as :func:`masks_and_density` rounds it:
     ``b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1``, ``total`` over the ALIGNED width (the digits past
     the logical width are never live). An absent entry (dense) counts its LOGICAL width's digits live (255 where the width
@@ -245,16 +235,17 @@ def density_of_masks(routes: RouteFactors, masks: Masks) -> torch.Tensor:
     if masks.consumer != PREFILL:
         raise ValueError(f"the density is the prefill's: the masks are {masks.consumer!r}-layout, not {PREFILL!r}")
     masks.check(routes)
-    cells = routes.batch * routes.tokens * routes.write_heads
     aligned = routes.aligned_topology.widths
     logical = routes.topology.widths
 
-    def counted(row: int, level: int):
-        """``(live, total)``: a present entry's set bits (never past the logical width) and a dense one's logical width's
-        digits, over ``cells`` of the aligned width."""
-        live = (cells * logical[level] if masks.entry(row, level) is None
-                else masks.live(routes, row, level).sum(dtype=torch.int64))
-        return live, cells * aligned[level]
+    def entry(row: int, level: int) -> torch.Tensor:
+        if masks.entry(row, level) is None:
+            live = torch.full((routes.batch, routes.write_heads), routes.tokens * logical[level],
+                              dtype=torch.int64, device=routes.device)
+        else:
+            live = masks.live(routes, row, level).sum(dim=(1, 3), dtype=torch.int64)
+        return _live_byte(live, routes.tokens * aligned[level])
 
-    rows = tuple(tuple(counted(row, level) for level in range(routes.topology.D)) for row in range(masks.read_terms + 1))
-    return _density(rows, routes.device)
+    entries = [entry(row, level) for row in range(masks.read_terms + 1) for level in range(routes.topology.D)]
+    return torch.stack(entries, dim=-1).view(routes.batch, routes.write_heads, masks.read_terms + 1,
+                                             routes.topology.D).to(torch.uint8)

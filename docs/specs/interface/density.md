@@ -1,23 +1,36 @@
 ---
 id: interface/density
-spec: The prefill takes a uint8 density per level for the write and each read term, byte b meaning (b + 1) / 256 of the level's digits live and 255 the dense flag; it chooses a layout among exact forms and changes no result.
+spec: Prefill takes a contiguous uint8 density per sequence, write head, side and level. Density estimates work. Only the masks authorize skipping.
 applies-to:
   - "fsla/routing/masks.py"
   - "fsla/ops/prefill.py"
 ---
 ## What
 
-One `torch.uint8` tensor `[1 + G, D]` on the rows' device: <a id="rows"></a>row g for each term 0 ≤ g < G of the read with G terms, row `G` for the write. A byte `b`
-is `(b + 1) / 256` of the level's digits live, <a id="logical-width"></a>counted over its ALIGNED width (Blake 2026-12-03, the amendment of
-"Any level width": the digits past the logical width are never live; [two topologies](../state/format.md#two-topologies)); every byte is valid, so the call checks type, shape, dtype and device and
-nothing about values. A level-side with no mask (absent, dense) is dense over its LOGICAL width: its byte is the logical over the aligned width
-(255 where they are one), never a whole 100% assumed, and its mask is never read. The helpers round to the nearest 256th in integers: with `live` set bits of `total`
-(token, digit) pairs, `b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1`.
+<a id="rows"></a>Prefill takes one contiguous `torch.uint8` tensor `[B, H_w, 1 + G, D]` on the
+routing device. Each writer is a sequence and a write head of this step. Its index in the
+flattened leading dimensions is `b * H_w + h`. Its matrix has one row per read term in
+order, followed by the write at row `G`. Level is the fastest axis. Even a single writer
+retains both leading dimensions. The tensor occupies `B * H_w * (1 + G) * D` bytes.
+The input is read as bytes and requires no alignment beyond its dtype.
 
-The density is the one measured statistic a kernel keys on: it chooses a LAYOUT among forms that are all exact, through
-`uniform_switch`, once a call, and changes no result while the masks keep their guarantee. The host reads no density;
-decode takes none. <a id="independence"></a>Within a level the digits' liveness is independent given the density (the declared assumption), so a
-tile's expected token list is computed from the density alone.
+<a id="logical-width"></a>For a present mask, count set bits for the writer over the bundle's
+token rows and the level's logical digits. The producer sets a bit exactly when the stored
+digit is nonzero. The denominator is the number of token rows times the [aligned width](../state/format.md#two-topologies).
+The layer's final tile includes its zero token padding. A standalone call uses the bundle's
+token count and ignores unused bits in its last word. An absent mask declares all logical
+digits live, giving the logical width divided by the aligned width. A tied read uses its
+own writer's write count.
+
+With `live` and `total` defined above, round to the nearest 256th, ties upward, and store
+`b = clamp((2 * 256 * live + total) // (2 * total), 1, 256) - 1`. The encoded fraction is
+`(b + 1) / 256`. All bytes are valid. The boundary checks shape, dtype, contiguity and
+device without reading values on the host. A byte of 255 does not prove that every bit is
+set. Decode takes no density.
+
+<a id="independence"></a>The planner estimates work under the assumption that digit activity
+within a level is independent given the writer's density. Density can guide the choice of
+layout. Mask eligibility is independent of that estimate.
 
 ## Why
 

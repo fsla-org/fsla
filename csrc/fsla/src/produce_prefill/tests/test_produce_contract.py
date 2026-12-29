@@ -333,8 +333,8 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
     if case == "outputs":
         scales[1] = values.view(torch.float32).flatten()[-4:-3].view(1, 1, 1)
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
-    density = torch.empty(0 if decode else (2, 1), device="cuda", dtype=torch.uint8)
-    counts = torch.full((0 if decode else 3,), 73, device="cuda", dtype=torch.int64)
+    density = torch.empty(0 if decode else (1, 1, 2, 1), device="cuda", dtype=torch.uint8)
+    counts = torch.full((0,) if decode else (1, 1, 3), 73, device="cuda", dtype=torch.int64)
     with torch.no_grad():
         weights = layer._weights(x)
         desc = (decode_descriptor if decode else prefill_descriptor)(x, routing, weights)
@@ -381,8 +381,8 @@ def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
     digits = [torch.full(shape, 73, device="cuda", dtype=torch.uint8) for _ in range(2)]
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
     values = torch.full((1, 1, 1, 8), 73, device="cuda", dtype=torch.bfloat16)
-    density = torch.empty(0 if decode else (2, 1), device="cuda", dtype=torch.uint8)
-    counts = torch.empty(0 if decode else 3, device="cuda", dtype=torch.int64)
+    density = torch.empty(0 if decode else (1, 1, 2, 1), device="cuda", dtype=torch.uint8)
+    counts = torch.empty(0 if decode else (1, 1, 3), device="cuda", dtype=torch.int64)
     with torch.no_grad():
         weights = layer._weights(x)
         desc = (decode_descriptor if decode else prefill_descriptor)(x, routing, weights)
@@ -419,7 +419,7 @@ def test_raw_routing_views_check_the_effective_base_before_any_write(decode, res
     digits = [output(shape, torch.uint8) for _ in range(2)]
     scales = [output((1, 1, 1), torch.float32) for _ in range(2)]
     values = output((1, 1, 1, 8), torch.bfloat16)
-    density, counts = output((2, 1), torch.uint8), output((3,), torch.int64)
+    density, counts = output((1, 1, 2, 1), torch.uint8), output((1, 1, 3), torch.int64)
     masks = [output((0,), torch.int32) for _ in range(2)]
     lo = [output(shape, torch.uint8) for _ in range(2)] if residue else []
     gains = output((1, 1, 2, 1), torch.float32) if residue else None
@@ -468,7 +468,7 @@ def test_raw_producer_refuses_residue_mismatches_before_any_write(saved, planes,
     scales = [output((1, 1, 1), torch.float32) for _ in range(2)]
     masks = [torch.empty(0, device="cuda", dtype=torch.int32) for _ in range(2)]
     values = output((1, 1, 1, 8), torch.bfloat16)
-    density, counts = output((2, 1), torch.uint8), output((3,), torch.int64)
+    density, counts = output((1, 1, 2, 1), torch.uint8), output((1, 1, 3), torch.int64)
     lo = [output(digits[0].shape, torch.uint8) for _ in range(2 if planes == "wrong_shape" else planes)]
     if planes == "wrong_shape":
         lo[1] = lo[1].flatten()
@@ -717,3 +717,69 @@ def test_raw_hidden_refusals_precede_every_write(monkeypatch, decode):
     assert bool((backing == 1).all()) and bool((values == 73).all())
     if not decode:
         assert bool((args[10] == 73).all())
+
+
+@pytest.mark.parametrize("terms", [1, 4, 16])
+@pytest.mark.parametrize("whole_tiles", [False, True])
+@torch.no_grad()
+def test_writer_density_follows_only_its_sequence_and_head(terms, whole_tiles):
+    """Four distinct writers with multiple CTA runs, a partial tail and a read tied to each write."""
+    import fsla
+    from fsla.routing.masks import density_of_masks
+
+    write = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax(), fsla.entmax(2), fsla.softmax()), gain=False)
+    read = fsla.RoutingTerm((fsla.tied(), fsla.entmax(1.5), fsla.tied(), fsla.softmax()), gain=False)
+    routing = fsla.Routing(topology=(16, 13, 16, 16), write=write, read=(read,) * terms)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=2, d_v=8).cuda().eval()
+    layer.route_W.zero_()
+    layout = routing.layout()
+    for h in range(2):
+        for level in (0, 2):
+            layer.route_W[h, layout.write_columns(level).start, h] = 4
+        for g in range(terms):
+            layer.route_W[h, layout.read_columns(g, 1).start, h] = 4 if g % 2 == 0 else 0
+    x = torch.zeros(2, 513, 64, dtype=torch.bfloat16, device="cuda")
+    lengths = ((0, 128), (320, 513))
+    for b, row in enumerate(lengths):
+        for h, n in enumerate(row):
+            x[b, :n, h] = 1
+
+    def run(part):
+        made = launch_prefill(part, routing, layer._weights(part), whole_tiles=whole_tiles)
+        assert made.density.shape == (len(part), 2, terms + 1, 4) and made.density.is_contiguous()
+        assert torch.equal(made.density, density_of_masks(made.routes, made.masks))
+        return made.density
+
+    got = run(x)
+    total = (576 if whole_tiles else 513) * 16
+    live = 513 * 16 - 15 * torch.tensor(lengths, device=x.device)
+    expected = (((512 * live + total) // (2 * total)).clamp(1, 256) - 1).byte()
+    assert torch.equal(got[:, :, -1, 0], expected)
+    assert torch.equal(got[:, :, :-1, 0], expected.unsqueeze(-1).expand(-1, -1, terms))
+    assert (got[:, :, -1, 1] == 207).all()
+    assert torch.equal(got, run(x.flip(0)).flip(0))
+    assert torch.equal(got, torch.cat([run(part) for part in x.split(1)]))
+
+
+@pytest.mark.parametrize("pooled", ["density", "counts"])
+@torch.no_grad()
+def test_pooled_producer_outputs_are_refused_before_writes(monkeypatch, pooled):
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import softmax
+
+    layer, routing = biased_layer((16,), (softmax(),), ((softmax(),),), hidden=64, heads=2, d_v=8, seed=11)
+    x = torch.zeros(2, 65, 64, device="cuda", dtype=torch.bfloat16)
+    raw = produce.extension().produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
+    launch_prefill(x, routing, layer._weights(x))
+    index = 9 if pooled == "density" else 10
+    args[index] = args[index][0, 0]
+    outputs = (*args[5], *args[6], *args[7], args[8], args[9], args[10])
+    for output in outputs:
+        output.fill_(73)
+    with pytest.raises(RuntimeError, match=pooled):
+        raw(*args)
+    assert all(bool((output == 73).all()) for output in outputs)
