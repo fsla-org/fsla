@@ -2,12 +2,10 @@ id: leader-only-fence
 language: cpp
 severity: error
 message: >-
-  docs/rules/kernels/warp-collectives.md: a fence orders only the FENCING THREAD's own
-  accesses. Gating `__threadfence`/`__threadfence_block`/`__threadfence_system`
-  behind a single-lane predicate (`if (lane == 0) { ...; __threadfence(); }`)
-  leaves every OTHER lane's writes unordered ("seven of eight
-  lanes unordered"). Every lane that issued the data must execute the fence
-  itself; only the counter update after it may be single-lane.
+  docs/rules/kernels/warp-collectives.md: a conditional thread fence alone cannot
+  order other lanes' accesses. Every lane relying on a fence must execute it.
+  For a leader handoff use the synchronization atoms and show how peer writes
+  reach the release and how the acquire reaches peer reads.
 files:
   - "csrc/fsla/**"
   - "tools/lint/fixtures/**"

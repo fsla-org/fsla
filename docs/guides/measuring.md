@@ -19,10 +19,16 @@ unacceptable devloop. We need to stop until we know what the hell is going in"; 
 
 ## Comparing two builds
 
-- Two builds are compared only inside one interleaved session: the declared timing session, the baseline a bundle of its
-  commit, at the card's own clocks, each member's clock reads recorded beside its samples -- or by the profiler's cycles of
-  one launch each. Times from separate runs are never compared. A locked clock is for isolation work (a component's
-  cycles in its kernel's stamped run, one mechanism targeted), never a claim about real-world performance.
+For a working decision follow the [comparison rule](../rules/measurement/comparisons.md).
+Use the same inputs and settings in the fast timing sessions. Record the GPU and spread.
+Separate sessions on the same GPU model can guide iteration. If noise could reverse the
+decision, repeat the affected measurements or interleave them. A timing comparison guides
+the climb. The canonical suite is required for acceptance.
+
+For a published comparison of builds, use one interleaved session with the baseline and
+candidate bundles. Record the card's own clocks alongside each member's samples. Use locked
+clocks only to isolate mechanisms.
+
 - The comparison is valid only with the same grid and block (`launch__grid_size`), the baseline run with its own
   schedule for the cell, `smsp__inst_executed`, `sm__cycles_active` and `sm__cycles_elapsed` beside the time (idle SMs
   and tail waves are reported, not inferred), and the GPU quiet (no sanitizer or profiler child alive).
