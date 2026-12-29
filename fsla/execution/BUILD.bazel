@@ -22,6 +22,7 @@ filegroup(
         "//fsla/ops:window",
         "//fsla:_state",
         ":init",
+        ":strategies",
     ],
 )
 

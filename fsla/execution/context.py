@@ -9,6 +9,7 @@ from typing import Literal
 import torch
 
 from fsla._state import format_of
+from fsla.execution.strategies import InfeasibleStrategy
 from fsla.ops.produce import HIDDEN_ALIGNMENT
 
 
@@ -43,6 +44,10 @@ class ExecutionContext:
     gain_columns: int
     producer_rows: int
     aliased_mask_digits: int
+
+    def __post_init__(self):
+        if min(self.length, self.batch, self.write_heads) < 1:
+            raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
 
 
 def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> ExecutionContext:

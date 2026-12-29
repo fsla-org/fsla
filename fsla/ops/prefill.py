@@ -128,8 +128,8 @@ def _check_density(density, routes) -> None:
         )
     if density.dtype is not torch.uint8:
         raise ValueError(
-            f"prefill's `density` is a uint8 tensor (a byte b is the share (b + 1) / 256 of a level's digits; 255 is every "
-            f"digit live), got {density.dtype}"
+            f"prefill's `density` is a uint8 tensor (a byte b estimates a live share of (b + 1) / 256, "
+            f"rounded to the nearest 256th), got {density.dtype}"
         )
     if not density.is_contiguous():
         raise ValueError("prefill's `density` must be contiguous")
@@ -154,7 +154,7 @@ def prefill(
     state: FSLAState | None = None,
     decay: DecayConfig = None,
 ) -> tuple[torch.Tensor, FSLAState | None]:
-    """Run a single segment and return its output and the caller's state, updated in place."""
+    """Run whole 64-token tiles and return the physical output and the caller's state, updated in place."""
     return _prefill_into(routes, values, masks, density, state=state, decay=decay, out=None), state
 
 
@@ -175,6 +175,9 @@ class _PrefillNode(torch.autograd.Function):
     def forward(_node, ctx, descriptor, out, *_operands):
         with span("backing"):
             plane = None if ctx.state is None else ctx.state._entry(ctx.routes, d_v=ctx.values.shape[-1])
+        if plane is not None and plane.is_cuda:
+            # The caller orders updates. Protect the private backing when a continuation is released after enqueue.
+            plane.record_stream(torch.cuda.current_stream(plane.device))
         workspace = _build_workspace(ctx.routes, ctx.masks)
         with span("launch"):
             if out is not None:

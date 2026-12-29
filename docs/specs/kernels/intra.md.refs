@@ -3,8 +3,8 @@
 {"pinned_at": "0104e66f23a5", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/readout/tests/oracle_pair.py"}
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "54281f8e7befd672", "target": "docs/specs/interface/bundle.md#contiguous-rows"}
 {"pinned_at": "3e1313206847", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
-{"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "44c2a1ff4601281b", "target": "docs/specs/interface/op.md#bf16-output"}
-{"pinned_at": "7a02dba8cd79", "reviewed": true, "sha256": "c111f4de01504800", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
+{"pinned_at": "532297126c1a", "reviewed": true, "sha256": "65ada67664187abc", "target": "docs/specs/interface/op.md#bf16-output"}
+{"pinned_at": "532297126c1a", "reviewed": true, "sha256": "d623629352ac0ef0", "target": "docs/specs/interface/two-contracts.md#true-d-v"}
 {"pinned_at": "2b6a706670ff", "reviewed": true, "sha256": "0cbaa177cd2304b2", "target": "docs/specs/kernels/carry.md#oracle-rule"}
 {"pinned_at": "17f4528c5591", "reviewed": true, "sha256": "32abed91a93826aa", "target": "docs/specs/kernels/intra.md#readout"}
 {"pinned_at": "138d8fe9fea1", "reviewed": true, "sha256": "fbec7b4fa0815d1c", "target": "docs/specs/kernels/intra.md#tolerances"}

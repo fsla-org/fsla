@@ -78,7 +78,7 @@ import fsla
 routing = fsla.Routing(topology=(256, 256),
                        write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                        read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),))
-layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64, layer_idx=0).cuda().eval()
+layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64).cuda().eval()
 
 cont = fsla.LayerContinuation(state=layer.new_state(batch=B, device="cuda"))
 with torch.no_grad():

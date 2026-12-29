@@ -39,8 +39,8 @@ def produce_prefill(
     token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[B, H_w, 1 + G, D]`` of those masks
     (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
     zeros is its logical over its aligned width): one fused launch on BF16 CUDA inputs with no gradient
-    (:func:`launch_prefill`), the torch composition on CPU or for FP64. With ``whole_tiles`` the layer requests every plane
-    through the last routing tile, with zero rows after the input tokens."""
+    (:func:`launch_prefill`), the torch composition on CPU or for FP64. For direct prefill, pass ``whole_tiles=True`` to extend
+    every plane through the last 64-token tile with zero rows. Otherwise values and scales keep the input length."""
     layout = _admitted(x, routing, weights)
     if _fused(x):
         made = launch_prefill(x, routing, weights, whole_tiles=whole_tiles)

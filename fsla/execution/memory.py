@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.geometry import _blocks, _physical, _shape, _StepShape
+from fsla.execution.geometry import _block_floor, _physical, _shape, _StepShape
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
 from fsla.ops.produce import hidden_copy_bytes
 
@@ -39,7 +39,7 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
 
 def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy) -> int:
     """Peak live working tensor bytes for a candidate, excluding parameters and public inputs and outputs."""
-    return _peak(context, strategy, _shape(context, strategy))[0]
+    return _peak(context, strategy, _shape(context, strategy))
 
 
 def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
@@ -56,7 +56,22 @@ def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
     return first
 
 
-def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tuple[int, str]:
+def _step_storage(context, shape, sizes):
+    """Share the native answer across orders within one search, including rejected geometries."""
+    if sizes is None:
+        return step_bytes(shape.block_context(context), shape.tokens)
+    if shape not in sizes:
+        try:
+            sizes[shape] = step_bytes(shape.block_context(context), shape.tokens)
+        except _StepTooLarge:
+            sizes[shape] = None
+            raise
+    if sizes[shape] is None:
+        raise _StepTooLarge("step exceeds native limits")
+    return sizes[shape]
+
+
+def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes=None) -> int:
     """Peak over producer and op. Output projection reuses the op vectors and writes the public output.
 
     A shorter tail fits any pitch that holds the regular step. Its token origin is window aligned,
@@ -70,12 +85,10 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     full = c.output == "full"
     assembled = blocked or (split and not token_first)
     state = 0 if c.stateful or not split else (total if token_first else writers) * c.state_bytes_per_head
-    block = p.block_context(c)
     density = writers * (1 + c.read_terms) * len(c.widths)
     counts = writers * (1 + c.producer_rows) * 8
-    peaks = []
     length = p.tokens
-    workspace, inputs = step_bytes(block, length)
+    workspace, inputs = _step_storage(c, p, sizes)
     tiled = _physical(length)
     rows = tiled * writers
     # C++ prices the workspace's mask union on both sides. The producer shares a tied read mask with its write.
@@ -87,12 +100,9 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape) -> tu
     vectors = total * span * c.value_width * 2 if full else 0
     assembly = vectors if assembled else 0
     fixed = state + density + inputs
-    peaks.append((fixed + assembly - factors + counts + copy,
-                  f"producer (state {state}, assembly {assembly}, copy {copy}, counts {counts})"))
-    peaks.append((fixed + vectors + workspace + joint,
-                  f"prefill (state {state}, vectors {vectors}, workspace {workspace}, joint {joint}, "
-                  f"operands {inputs + density})"))
-    return max(peaks)
+    producer = assembly - factors + counts + copy
+    prefill = vectors + workspace + joint
+    return fixed + max(producer, prefill)
 
 
 def _grid_limits(context: ExecutionContext) -> tuple[int, int]:
@@ -102,8 +112,7 @@ def _grid_limits(context: ExecutionContext) -> tuple[int, int]:
     if context.window < 1 or context.multiprocessors < 1:
         raise InfeasibleStrategy("grid sizing requires a device prefill window and SM count")
     required, pair = extension().fsla_step_bytes(*_step_shape(context), 1)[2:]
-    total = context.batch * context.write_heads
-    writers = min(_blocks(context, min(total, required)))
+    writers = _block_floor(context, required)
     tokens = -(-context.multiprocessors // writers) * pair
     return writers, min(context.length, -(-tokens // context.window) * context.window)
 
@@ -143,10 +152,14 @@ def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, 
     if max_heads is not None:
         _positive("max_heads", max_heads)
 
+    return _largest_fitting_tokens(context, budget, order, max_heads, None)
+
+
+def _largest_fitting_tokens(context, budget, order, max_heads, sizes):
     def fits(tokens):
         choice = _candidate(context, order, max_heads, tokens)
         try:
-            return working_memory_bytes(context, choice) <= budget
+            return _peak(context, choice, _shape(context, choice), sizes) <= budget
         except _StepTooLarge:
             return False
 

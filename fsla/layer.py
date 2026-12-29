@@ -5,12 +5,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 
-from fsla._state import DenseState, dense_state
+from fsla._state import DenseState, FSLAState, dense_state
 from fsla.execution.context import ExecutionContext, context_of
 from fsla.execution.prefill import execute
 from fsla.execution.selectors import default_execution
@@ -24,9 +23,6 @@ from fsla.routing.decay import validate_decay_source
 from fsla.routing.producer import Routing, _init_packed_router
 from fsla.routing.projection import ProducerWeights
 from fsla.routing.side_gain import init_side_gain_bias
-
-if TYPE_CHECKING:
-    from fsla._state import FSLAState
 
 __all__ = ["FSLA", "LayerContinuation"]
 
@@ -43,6 +39,8 @@ def _unpack_continuation(continuation):
         return None
     if not isinstance(continuation, LayerContinuation):
         raise TypeError(f"FSLA.forward expects a LayerContinuation, got {type(continuation).__name__}")
+    if continuation.state is not None and not isinstance(continuation.state, FSLAState):
+        raise TypeError("LayerContinuation.state must be an FSLAState or None")
     return continuation.state
 
 
@@ -57,7 +55,6 @@ class FSLA(nn.Module):
         num_heads: int,
         d_v: int = 64,
         decay=None,
-        layer_idx: int | None = None,
         execution: Callable[[ExecutionContext], ExecutionStrategy] = default_execution,
     ) -> None:
         super().__init__()
@@ -87,7 +84,6 @@ class FSLA(nn.Module):
         self.op_d_v = op_value_width(d_v)
         self.routing = routing
         self.decay = decay
-        self.layer_idx = layer_idx
 
         #: Gain columns follow the routing logits in write then read-term order.
         route = torch.empty(num_heads, columns, hidden_size, dtype=torch.float32)

@@ -90,7 +90,7 @@ def test_only_layer_decode_requests_dependent_launch(monkeypatch):
 
     layer, tokens = _fixture(64, False, "cpu")
     x = tokens[0]
-    state = object()
+    state = layer.new_state(x.shape[0], x.device)
     requested = []
 
     def record(routes, values, target, *, decay, dependent):

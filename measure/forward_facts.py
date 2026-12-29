@@ -3,7 +3,8 @@
 """Untimed evidence for the FSLA forward timing entries. A test label names required evidence only.
 
 The entry's cell keeps its original dimensions under cell_fields. The outer workload describes the call actually
-made, including the one token following a layer cell's prefill. All shapes and support counts exclude padded tokens.
+made, including the one token following a layer cell's prefill. Support counts exclude token padding.
+Writer density uses physical tiles.
 """
 from __future__ import annotations
 
@@ -76,6 +77,11 @@ class Support:
 
     def __init__(self) -> None:
         self.counts = defaultdict(Counter)
+        self.density = []
+
+    def writers(self, density, start=0, batch=0, head=0):
+        """Keep each physical [sequence, writer, side, level] matrix with its logical origins."""
+        self.density.append({"token": start, "batch": batch, "head": head, "bytes": density.tolist()})
 
     def add(self, routes, length: int, first_head: int) -> None:
         for side, terms in (("write", 1), ("read", routes.read_terms)):
@@ -109,9 +115,12 @@ def _layer_support(layer, x, shape, decode: bool) -> Support:
             selected = block_weights(weights, block, layer.op_d_v)
             for start, end in shape.bounds(x.shape[1]):
                 part = x[slice(*block.batch), start:end]
-                routes = produce_prefill(part, layer.routing, selected, whole_tiles=True)[0]
+                bundle = produce_prefill(part, layer.routing, selected, whole_tiles=True)
+                routes, density = bundle[0], bundle[3]
+                del bundle
+                support.writers(density, start, block.batch[0], block.heads[0])
                 support.add(routes, end - start, block.heads[0])
-                del routes
+                del routes, density
     return support
 
 
@@ -119,7 +128,7 @@ def _plan(context, strategy, shape) -> dict:
     from fsla.execution.memory import _peak
 
     return _ranges(shape.bounds(context.length), shape.blocks(context.batch, context.write_heads),
-                   type(strategy).__name__, dataclasses.asdict(strategy), _peak(context, strategy, shape)[0])
+                   type(strategy).__name__, dataclasses.asdict(strategy), _peak(context, strategy, shape))
 
 
 def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> dict:
@@ -209,12 +218,19 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
     elif boundary == "op" or name == "kernel_decode":
         support = Support()
         support.add(launch.inputs[0], tokens, 0)
+        if not decode:
+            support.writers(launch.inputs[3])
     elif name in ("kernel_produce_prefill", "kernel_produce_decode"):
         result = launch.call()
         support = Support()
         support.add(result.routes if decode else result[0], tokens, 0)
+        if not decode:
+            support.writers(result[3])
         del result
 
+    densities = support.density if support is not None else []
+    if launch.density is not None:
+        densities.append({"token": 0, "batch": 0, "head": 0, "bytes": launch.density.tolist()})
     holds_layer = projected or name in ("kernel_produce_prefill", "kernel_produce_decode")
     # Store byte counts alone. Holding the setup tensors would change what the worker measures.
     layout = inventory(state=launch.plane, inputs=launch.inputs,
@@ -241,6 +257,7 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         "retained": retained, "state_bytes": memory["state"], "inventory": layout,
         "logical_state_bytes": logical, "state_padding_bytes": memory["state"] - logical,
         "prefix_plan": prefix, **plan,
+        "writer_density": densities,
         "support": None if support is None else support.report(spec.routing.D),
         "stages": _sequence(name, boundary, decode), "oracle": oracle_requirement(subject, spec),
     }

@@ -51,7 +51,8 @@ REFUSED = [(10_000, 500), (800, 500), (1_025, 1_023)]
 @pytest.mark.parametrize("length,maximum,steps,tokens,last", CASES)
 def test_the_plan_is_the_largest_whole_windows_under_the_token_maximum(length, maximum, steps, tokens, last):
     (plan,) = _planned([(length, maximum, None, 2, 4)])
-    assert (plan.steps, plan.tokens, plan.last(length)) == (steps, tokens, last)
+    assert (plan.steps, plan.tokens) == (steps, tokens)
+    assert plan.bounds(length)[-1] == (length - last, length)
     assert plan.blocks(2, 4) == [HeadBlock(batch=(0, 2), heads=(0, 4))], "no head maximum: one block of every head"
     bounds = plan.bounds(length)
     assert len(bounds) == steps and bounds[0][0] == 0 and bounds[-1][1] == length
@@ -100,7 +101,8 @@ def test_every_plan_of_a_sweep_covers_each_write_head_once_in_contiguous_blocks_
         if most is not None and most < batch * heads:
             whole = most // heads if most >= heads else 0
             assert (plan.block_sequences, plan.block_heads) == ((whole, heads) if whole else (1, most)), "the most a block"
-        assert plan.bounds(length)[-1][1] == length and 0 < plan.last(length) <= plan.tokens <= (tokens or length)
+        start, end = plan.bounds(length)[-1]
+        assert end == length and 0 < end - start <= plan.tokens <= (tokens or length)
 
 
 def test_selector_sees_one_context_and_returns_an_immutable_choice():
@@ -432,7 +434,6 @@ def _host_planner(monkeypatch, *, window=64):
 @pytest.mark.parametrize("retained", [False, True])
 @pytest.mark.parametrize("most", [1, 4, 6])
 def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, order, retained, most):
-    from fsla.execution.memory import _peak
     from fsla.execution.prefill import _observe_execution
 
     _host_planner(monkeypatch)
@@ -468,7 +469,6 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     assert context.length == 129 and context.read_terms == 2
     assert context.capability == (0, 0) and context.multiprocessors == 0
     assert context.logical_widths == _HOST_WIDTHS and context.hidden_width == 32
-    assert fsla.working_memory_bytes(context, strategy) == _peak(context, strategy, shape)[0]
     bounds = shape.bounds(context.length)
     blocks = shape.blocks(context.batch, context.write_heads)
     assert bounds == [(0, 64), (64, 128), (128, 129)]
@@ -545,8 +545,11 @@ def test_rejected_choices_precede_any_projection_or_mutation(monkeypatch):
     with pytest.raises(ValueError, match="continuation state"):
         layer(x.expand(2, -1, -1), fsla.LayerContinuation(state))
     assert (state._plane == 7).all()
-    with pytest.raises(fsla.InfeasibleStrategy, match="positive length"):
-        layer(x[:, :0])
+    layer.execution = lambda c: pytest.fail("invalid context reached selection")
+    for empty in (x[:, :0], x[:0]):
+        with pytest.raises(fsla.InfeasibleStrategy, match="positive length"):
+            layer(empty, fsla.LayerContinuation(state))
+    assert (state._plane == 7).all()
     with pytest.raises(dataclasses.FrozenInstanceError):
         context_of(layer, x, stateful=False, output="full").length = 1
 
@@ -778,6 +781,76 @@ def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum,
             assert fsla.working_memory_bytes(c, choice) <= budget
             assert (shape.tokens, shape.block_sequences * shape.block_heads, type(choice) is fsla.HeadFirst) == max(
                 (t, n, k is fsla.HeadFirst) for size, t, n, k in allowed if size <= budget)
+
+
+@pytest.mark.parametrize("packed", [False, True])
+@torch.no_grad()
+def test_storage_at_both_fused_launch_boundaries(monkeypatch, packed):
+    """Count actual CPU storage handed to each launch, including aliased and partially shared masks."""
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.ops.carry import output_planes, scale_products
+
+    sparse, dense = fsla.entmax(1.5), fsla.softmax()
+    write = fsla.RoutingTerm((sparse, sparse))
+    read = (fsla.RoutingTerm((fsla.tied(), fsla.tied())), fsla.RoutingTerm((dense, sparse)))
+    routing = fsla.Routing(topology=(13, 29), write=write, read=read)
+    layer = fsla.FSLA(routing, hidden_size=1024, num_heads=2, d_v=35).eval()
+    x = torch.zeros(2, 65, 1024 * (2 if packed else 1), dtype=torch.bfloat16)
+    if packed:
+        x = x[..., ::2]
+    context = context_of(layer, x, stateful=False, output="projected")
+    peaks = {}
+
+    def storage(tensors):
+        return sum({s.data_ptr(): s.nbytes() for t in tensors if t.numel()
+                    for s in (t.untyped_storage(),)}.values())
+
+    def producer(hidden, route, bias, gains, v, digits, scales, masks, values, density, counts, *args):
+        assert (hidden.data_ptr() != x.data_ptr()) == packed
+        peaks["producer"] = storage([*digits, *scales, *masks, values, density, counts]) + (hidden.nbytes if packed else 0)
+        for plane in scales:
+            plane.zero_()
+
+    def prefill(routes, values, masks, density, *, state, out):
+        assert masks.read[0][0] is masks.write[0]
+        operands = [*_block_tensors(routes, values), *masks.tensors(), density,
+                    *scale_products(routes), *output_planes(routes, values)]
+        # Each writer reserves a record and the full union of masked widths for every read and write.
+        workspace = 4 * (128 + 3 * (16 + 32) * 128 // 8)
+        peaks["prefill"] = storage(operands) + workspace
+        return out.zero_()
+
+    _host_planner(monkeypatch)
+    monkeypatch.setattr(produce, "_fused", lambda *_: True)
+    monkeypatch.setattr(produce, "prefill_descriptor", lambda *a, **k: SimpleNamespace(words=()))
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=producer))
+    monkeypatch.setattr("fsla.execution.prefill._prefill_into", prefill)
+    layer._prefill(x, None, output="projected")
+    assert (peaks["producer"] > peaks["prefill"]) == packed
+    assert fsla.working_memory_bytes(context, fsla.HeadFirst()) == max(peaks.values())
+
+
+def test_search_shares_native_probes_only_within_one_selection(monkeypatch):
+    from fsla.execution import memory
+
+    layer = _host_layer(heads=3)
+    x = torch.empty(2, 193, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=64)
+    calls = []
+
+    def probe(block, length):
+        calls.append((block.batch, block.write_heads, length))
+        return 128, 1024 * length
+
+    monkeypatch.setattr(memory, "step_bytes", probe)
+    budget = fsla.working_memory_bytes(c, fsla.TokenFirst(64, 1))
+    for policy in (fsla.minimize_working_memory(), fsla.maximize_tokens_within_budget(budget)):
+        for _ in range(2):
+            calls.clear()
+            policy(c)
+            assert calls and len(calls) == len(set(calls))
 
 
 def test_grid_minima_and_default_use_legal_writer_counts_and_windows(monkeypatch):

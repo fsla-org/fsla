@@ -229,7 +229,7 @@ dir_device_test(
 dir_device_test(
     name = "test_layer_execution",
     dir = "integration",
-    data = DATA["test_layer_execution"],
+    data = DATA["test_layer_execution"] + ["//tests/integration:stream_discipline.py"],
     timeout = "moderate",
 )
 

@@ -31,9 +31,6 @@ class _StepShape:
     def block_context(self, context: ExecutionContext) -> ExecutionContext:
         return replace(context, batch=self.block_sequences, write_heads=self.block_heads)
 
-    def last(self, length: int) -> int:
-        return length - (self.steps - 1) * self.tokens
-
     def bounds(self, length: int) -> list[tuple[int, int]]:
         return [(start, min(start + self.tokens, length)) for start in range(0, length, self.tokens)]
 
@@ -49,8 +46,6 @@ def _plan(length, strategy: ExecutionStrategy, batch, heads, window) -> _StepSha
     """Round upper bounds down to complete windows and contiguous groups of batch-major writers."""
     if type(strategy) not in (HeadFirst, TokenFirst):
         raise TypeError("expected a HeadFirst or TokenFirst execution strategy")
-    if min(length, batch, heads) < 1:
-        raise InfeasibleStrategy("prefill requires positive length, batch and write heads")
     writers = min(strategy.max_heads or batch * heads, batch * heads)
     sequences, block_heads = (writers // heads, heads) if writers >= heads else (1, writers)
     span = length
@@ -67,6 +62,12 @@ def _plan(length, strategy: ExecutionStrategy, batch, heads, window) -> _StepSha
 
 def _shape(context: ExecutionContext, strategy: ExecutionStrategy) -> _StepShape:
     return _plan(context.length, strategy, context.batch, context.write_heads, context.window)
+
+
+def _block_floor(context: ExecutionContext, minimum: int) -> int:
+    """Round up to a head range in one sequence or a whole number of sequences."""
+    heads = context.write_heads
+    return minimum if minimum <= heads else min(context.batch, -(-minimum // heads)) * heads
 
 
 def _blocks(context: ExecutionContext, minimum: int):

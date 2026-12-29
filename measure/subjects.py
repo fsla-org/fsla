@@ -52,6 +52,7 @@ class Launch:
     inputs: tuple = ()
     scratch: tuple = ()
     outputs: tuple = ()
+    density: torch.Tensor | None = None
     plane: torch.Tensor | None = None
     snapshot: torch.Tensor | None = None
 
@@ -197,7 +198,7 @@ def carry(fx) -> Launch:
 
     reset()
     rows = tuple(block.data for block in (*routes.read, *routes.write))
-    return Launch(call=replay, reset=reset, inputs=(rows, products, values, replay.args[3:5]),
+    return Launch(call=replay, reset=reset, density=density, inputs=(rows, products, values, replay.args[3:5]),
                   scratch=(replay.args[2],), outputs=(num, den), plane=plane, snapshot=snapshot,
                   state_bytes=plane.numel() if plane is not None else None)
 
@@ -220,7 +221,7 @@ def carry_plan(fx) -> Launch:
     workspace, run = bind_plan(masks, density, widths, heads, routes.tokens, int(values.shape[-1]), call)
     run()
     #: Report the original density and mask views retained by the launch.
-    return Launch(call=run, inputs=run.args[1:3], outputs=(workspace,))
+    return Launch(call=run, density=density, inputs=run.args[1:3], outputs=(workspace,))
 
 
 def intra(fx) -> Launch:

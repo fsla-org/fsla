@@ -35,7 +35,8 @@ channels made by zero rows of the value projection in the same GEMM, no copy of 
 `op_d_v`. Each head of the output projection stores zero columns up to `op_d_v`, so the op's `y` feeds it directly.
 
 For prefill the layer chooses the logical token range and requests whole 64-token output tiles from the
-producer. The op sees that physical length on every operand. The layer discards the unused output suffix.
+producer. The routing, values and joint planes cover the physical length. Layer readout writes only the
+logical tokens directly into its destination. Standalone prefill returns the full physical extent.
 Padded positions have zero digits, scales, values and stored mask bits, even when routing has bias. They
 leave the state unchanged. Decode still supplies exactly one token.
 

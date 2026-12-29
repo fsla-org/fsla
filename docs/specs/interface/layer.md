@@ -1,6 +1,6 @@
 ---
 id: interface/layer
-spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, layer_idx, execution)` owns the projections, refuses training mode, and always returns its continuation.
+spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, decay, execution)` owns the projections, refuses training mode, and always returns its continuation.
 applies-to:
   - "fsla/layer.py"
   - "fsla/projections.py"
@@ -36,7 +36,8 @@ is one token of a carried sequence with no host read inside -- the producer's la
 projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
 Evaluation also refuses gradient-bearing operands, including a trainable output weight when the call
 uses it. Run inference under `torch.no_grad()` or with all participating operands frozen.
-Batched projection reads across gaps left by clipping and can write into a slice of the final output.
+Token-first projection writes each range into its slice of the final output. In a batch, consecutive
+sequences in that slice remain separated by the full prompt pitch.
 
 ### Prefill execution
 

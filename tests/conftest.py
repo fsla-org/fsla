@@ -289,7 +289,7 @@ def build_routing(*, widths=(16,), routing=None, bias=False, gain_bias_init=None
 
 def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=None,
                 decay=None, decay_rate=2.0 ** -8,
-                bias=False, layer_idx=None, **kwargs):
+                bias=False, **kwargs):
     """A :class:`fsla.FSLA` over :func:`build_routing`.
 
     ``decay`` takes ``None`` (no decay), ``'learned'`` or ``'constant'`` -- the two
@@ -303,8 +303,7 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
     sources = {"learned": LearnedDecay, "constant": ConstantDecay}
     source = None if decay is None else sources[decay](
         decay_rate, widths=declared.widths, num_heads=num_heads)
-    return FSLA(declared, hidden_size=hidden_size, num_heads=num_heads, d_v=d_v, decay=source,
-                layer_idx=layer_idx)
+    return FSLA(declared, hidden_size=hidden_size, num_heads=num_heads, d_v=d_v, decay=source)
 
 
 # -----------------------------------------------------------------------------

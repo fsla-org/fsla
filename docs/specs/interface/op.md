@@ -31,9 +31,9 @@ Direct `decode_step` calls take `d_v` in multiples of eight from 8 through 128. 
 width for the values and state. The layer arranges any padding in the projection weights so its producer
 writes that width directly.
 
-`decode_step` has no host participation after a sequence's first step and is capturable in a CUDA graph: it reads and
-updates the state's plane in place, and its second call builds its descriptor by a memoized lookup, with no device read
-and no allocation. A step serves `B H_w` write heads from 1 to 536870911 (`2^29 - 1`),
+`decode_step` reads and updates the state in place. A warm eager call reuses the descriptor and scratch
+for its shape, allocates the output and dispatches the kernel. CUDA graph replay reuses the captured
+buffers and launches without re-entering the Python operation. A step serves `B H_w` write heads from 1 to 536870911 (`2^29 - 1`),
 with term count `G` in {1, 2, 4, 8, 16}. The descriptor's `batch_heads` counts these write heads. Scratch holds
 one joint row and one arrival count per write head. A step whose addressing passes 32 bits is refused by name
 at the entry.

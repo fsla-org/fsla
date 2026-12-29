@@ -55,8 +55,9 @@ memory at load and stores back only the stored channels, so one state serves the
 storage alone: no interface between ops carries it, the call's values and outputs are `d_v` wide
 ([true d_v](../interface/two-contracts.md#true-d-v)), and a state channel past `d_v` stays zero.
 
-<a id="state-interface"></a>THE STATE IS AN INTERFACE, `fsla.FSLAState` (format, bound shape, device, dtype, whether it carries anything,
-`materialize`, `clone`), with one implementation, the DENSE STATE (`fsla.dense_state(...)`; `layer.new_state(batch,
+<a id="state-interface"></a>THE STATE IS AN INTERFACE, `fsla.FSLAState` (format, bound shape, device,
+`materialize`, `clone`). The format specifies the dtype. Supplying a state handle requests continuation.
+The single implementation is the DENSE STATE (`fsla.dense_state(...)`; `layer.new_state(batch,
 device)` the layer's convenience): one `[B H_w, N/16, page_bytes]` plane with every page resident, addressed by the atom
 index. A stateless carry call uses the same arm with null state operands. It starts at zero and skips the global state loads and stores. The
 plane advances in place each call; only the format is immutable. `materialize()` decodes the pages to `[B, H_w, N,

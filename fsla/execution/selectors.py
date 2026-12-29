@@ -6,13 +6,14 @@ from __future__ import annotations
 from functools import partial
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.geometry import _blocks, _physical
+from fsla.execution.geometry import _blocks, _physical, _shape
 from fsla.execution.memory import (
     _candidate,
     _grid_limits,
+    _largest_fitting_tokens,
+    _peak,
     _split_windows,
     _StepTooLarge,
-    largest_fitting_tokens,
     working_memory_bytes,
 )
 from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
@@ -47,10 +48,11 @@ def _minimum(context, *, min_tokens, min_heads, orders):
         if not last or first > last:
             continue
         # Both storage and launch requirements grow with the regular span.
+        sizes = {}
         for rank, order in enumerate(orders):
             choice = _candidate(context, order, heads, first * context.window)
             try:
-                size = working_memory_bytes(context, choice)
+                size = _peak(context, choice, _shape(context, choice), sizes)
             except _StepTooLarge:
                 continue
             key = (size, 1, -heads, rank)
@@ -71,8 +73,9 @@ def _maximize(context, *, budget, min_tokens, min_heads, orders):
     total = context.batch * context.write_heads
     longest, best = 0, None
     for heads in _blocks(context, min(total, min_heads)):
+        sizes = {}
         for order in orders:
-            tokens = largest_fitting_tokens(context, budget, order=order, max_heads=heads)
+            tokens = _largest_fitting_tokens(context, budget, order, heads, sizes)
             if tokens is not None and tokens >= min(min_tokens, context.length) and tokens > longest:
                 longest, best = tokens, _candidate(context, order, heads, tokens)
                 if tokens == context.length:

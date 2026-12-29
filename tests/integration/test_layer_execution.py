@@ -380,3 +380,38 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     assert state is fresh
     assert torch.equal(actual, expected)
     assert bytes_equal(state._plane, after._plane)
+
+
+@pytest.mark.parametrize("heads", [1, None])
+@torch.no_grad()
+def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
+    """Dropping a continuation on another stream protects both the plane and views of it."""
+    from tests.integration.stream_discipline import allocator_pressure
+
+    term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()))
+    layer = fsla.FSLA(fsla.Routing(topology=(16, 16), write=term, read=(term,)), hidden_size=64,
+                      num_heads=2, d_v=32, execution=lambda _: fsla.HeadFirst(max_heads=heads)).cuda().eval()
+    x = torch.randn(2, 65, 64, device="cuda", dtype=torch.bfloat16)
+    state = layer.new_state(2, x.device)
+    layer(x, fsla.LayerContinuation(state))
+    expected, _ = layer(x, fsla.LayerContinuation(state.clone()))
+    base = state._plane.untyped_storage().data_ptr()
+    recorded = []
+    record = torch.Tensor.record_stream
+
+    def observe(tensor, stream):
+        if tensor.untyped_storage().data_ptr() == base:
+            recorded.append(stream)
+        return record(tensor, stream)
+
+    monkeypatch.setattr(torch.Tensor, "record_stream", observe)
+    reader = torch.cuda.Stream()
+    reader.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(reader):
+        torch.cuda._sleep(5_000_000)
+        actual = layer(x, fsla.LayerContinuation(state))[0]
+    del state
+    allocator_pressure()
+    torch.cuda.current_stream().wait_stream(reader)
+    assert reader in recorded
+    torch.testing.assert_close(actual, expected)

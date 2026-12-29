@@ -258,6 +258,9 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
     assert info["prefix_plan"]["strategy_limits"] == {"max_tokens": None, "max_heads": None}
     assert info["strategy"] == "TokenFirst" and info["strategy_limits"] == {"max_tokens": 2, "max_heads": 1}
     assert info["segments"] == [2, 2] and len(info["head_blocks"]) == 4
+    assert {(d["token"], d["batch"], d["head"]) for d in info["writer_density"]} == {
+        (t, b, h) for t in (0, 2) for b in range(spec.B) for h in range(spec.H)}
+    assert all(len(d["bytes"]) == len(d["bytes"][0]) == 1 for d in info["writer_density"])
     assert all(row["samples"] == spec.tokens * spec.B for row in info["support"])
     assert info["working_memory_bytes"] > 0
     assert info["prefix_plan"]["working_memory_bytes"] > 0
@@ -394,7 +397,7 @@ def _validate(case, terms, dv):
             return state
 
         layer.new_state = new_state
-        launch = subject.build(fx)
+        launch, observed = facts.prepare(subject, fx)
         boundary = subject.level
         entry = states[0].materialize().double() if states else None
         y, state, cells = _reference(layer, launch.inputs, boundary, entry, grade_prefill=not subject.decodes,
@@ -449,8 +452,8 @@ def _validate(case, terms, dv):
         if folder := os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"):
             key = f"{name}-{terms}-{dv}"
             assert key in NUMERICAL_CASES
-            record = {"built": {"scope": boundary, "subject": name, "case": case,
-                                "fixture": "controlled", "execution": "graph", "cell": dataclasses.asdict(fx["cell"])},
+            record = {"built": {**observed, "subject": name, "case": case, "fixture": "controlled",
+                                "execution": "graph", "cell": observed["cell_fields"]},
                       "rule": rules, "status": "failed" if failures else "passed", "exact_checks": not failures,
                       "errors": raw}
             path = Path(folder) / f"{key}.json"

@@ -193,7 +193,7 @@ def projection_dtype(x: torch.Tensor) -> torch.dtype:
 
 def geometry(x: torch.Tensor, weights: ProducerWeights) -> tuple[int, int]:
     """``(write heads, d_v)`` as the arguments state them: the write heads are ``route_W``'s leading extent, ``hidden`` is
-    ``x``'s last (and ``route_W``'s middle), ``d_v`` is ``v_W``'s rows over the heads. A shape that does not state them is
+    ``x``'s last (and ``route_W``'s last), ``d_v`` is ``v_W``'s rows over the heads. A shape that does not state them is
     refused naming the shapes."""
     route_W, v_W = weights.route_W, weights.v_W
     if route_W.ndim != 3:

@@ -469,8 +469,8 @@ def test_layer_constructor():
     signature = inspect.signature(fsla.FSLA.__init__)
     assert list(signature.parameters) == [
         "self", "routing", "hidden_size", "num_heads",
-        "d_v", "decay", "layer_idx", "execution"]
-    for name in ("hidden_size", "num_heads", "d_v", "decay", "layer_idx", "execution"):
+        "d_v", "decay", "execution"]
+    for name in ("hidden_size", "num_heads", "d_v", "decay", "execution"):
         assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 

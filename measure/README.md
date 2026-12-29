@@ -45,9 +45,9 @@ handed in by the graph (`FSLA_DATA`).
 kernel this line carries, each taking a registry cell and returning the launch to time,
 with everything the launch does not pay for built outside the timed callable. The roster
 mirrors the oracle roster one for one — a bench roster that does not match the correctness
-roster is a roster with kernels nobody measures — and it includes the carry, whose body
-does not exist on this line and whose arm therefore refuses by name rather than reporting
-a number for something that did not run. `provider.py` is fsla's runner: given a central cell
+roster is a roster with kernels nobody measures. The carry subject prepares a plan outside
+timing and replays the numerical carry with that workspace. The planner has its own timing
+subject. The public prefill op pays for both launches. `provider.py` is fsla's runner: given a central cell
 it offers the subjects this binary runs on it, or refuses the cell by a
 fact of the cell or the binary, never by its name; each entry runs in its bundle's environment.
 
