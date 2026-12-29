@@ -8,6 +8,21 @@ implementations. Where each part lives is
 or spec that governs it. The design is the owner's ([`rules/kernels/process.md`](../rules/kernels/process.md)): an implementation
 builds an approved design and makes no design pick of its own.
 
+## Adding a family
+
+Start from the [family declarations](../specs/kernels/families.md#adding-a-family). Register the device part,
+regenerate the flags with `bazel run //:flags_update`, set the gate architecture and select the card in
+[`bazel/floor.bzl`](../../bazel/floor.bzl). Follow the steps below for each kernel. Regenerate the summary
+with `bazel run //:readme_update` and the full contract with `bazel run //:support_update`.
+
+| What the build checks | Where to look |
+| --- | --- |
+| The binary contains only built architectures and ships no PTX | [Closed build](../specs/build/closed-world.md), `//:library_checks.closed_world`, [runtime admission](../../csrc/fsla/src/common/arch_runtime.cu) |
+| Every supported descriptor selects an implementation | [Descriptors](../specs/interface/descriptors.md) and the family matchers evaluated by `arms_gen` |
+| Each arm has its own translation unit | [Build rule](../rules/build/one-arm-per-unit.md), `//csrc/fsla:ast_grep` and `//:lint_standards` |
+| An unsupported call fails before that kernel launches | [Entry checks](../rules/interface/seam-refuses.md) and [descriptor validation](../../fsla/ops/descriptor.py) |
+| A kernel declares its tests, sanitizer, timing and performance checks | [Checklist](../rules/kernels/checklist.md) and `//:ratchet_coverage` |
+
 ## 1. The implementation spec
 
 The owner reviews and approves `docs/specs/kernels/<kernel>/<family>.md` before code. Use the front matter in the
@@ -45,7 +60,8 @@ descriptors, `hardware/kernels/<op>/descriptors/<family>_*.json`, each composing
 ([`specs/interface/descriptors.md`](../specs/interface/descriptors.md)); a context the kernel does not serve yet is an owed
 descriptor (`descriptors/owed/`) naming it. The support table is generated from them:
 
-    bazel run //:support_update        # docs/specs/platform/support.md and the README's table
+    bazel run //:support_update        # docs/specs/platform/support.md
+    bazel run //:readme_update         # the summary and layer example
     bazel test //hardware/...          # the registry's checks
 
 ## 4. The arm key and the matcher

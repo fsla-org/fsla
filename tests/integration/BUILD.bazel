@@ -143,6 +143,33 @@ DATA = {
 }
 
 cpu_test(
+    name = "test_examples",
+    data = [
+        ":cpu_reference.py",
+        "//fsla:layer",
+        "//fsla/oracle:naive",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_examples_device",
+    file = "test_examples",
+    data = [
+        ":low_level.py",
+        ":stateful_layer.py",
+        "//fsla:layer",
+        "//:library",
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+cpu_test(
     name = "test_graph_edges",
     data = [
         "//:pyproject.toml",

@@ -16,10 +16,10 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "bazel/tests/test_arm_family.py"}
 {"pinned_at": "eb300a330326", "reviewed": true, "sha256": "", "target": "bazel/verdicts.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
-{"pinned_at": "8e3e028728d4", "reviewed": true, "sha256": "04805f0301a5db5b", "target": "docs/guides/build-graph.md#arms"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "4b988a025c2df485", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "0debacefd4a6122e", "target": "docs/guides/build-graph.md#census"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "2202400a40107486", "target": "docs/guides/build-graph.md#checks"}
-{"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "450aca677a48de61", "target": "docs/guides/build-graph.md#compile"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "deb868d19dadd78d", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "90126c951ebd", "reviewed": true, "sha256": "462902cdaa378c18", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
 {"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "cf9e02db228ce481", "target": "docs/guides/build-graph.md#gates"}
@@ -52,6 +52,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "hardware"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "measure/__init__.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "tests/integration/stateful_layer.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_cuda_toolkit_pin.py"}
 {"pinned_at": "4e4af33606f7", "reviewed": true, "sha256": "", "target": "tests/integration/test_scoped_units.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tests/integration/test_units_list.py"}
@@ -66,4 +67,5 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/lint/lint_standards.py"}
 {"pinned_at": "8996c5562a06", "reviewed": true, "sha256": "95d498ff16125c9a", "target": "tools/lint/unit_lints.py::toolchain_flags"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "tools/no_source_build.py"}
+{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "tools/supported.py"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "22d0cd03c74b617b", "target": "tools/toolchains.py::rule1"}

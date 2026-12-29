@@ -23,8 +23,7 @@ them
   fsla-devtools checkout's). A contract architecture the build does not build is refused here: the contract is what is built.
 
     bazel run //tools:supported              # print the tables
-    bazel run //:readme_update               # write README.md's block (the graph's action runs
-                                             # `supported.py --pin <pin> --readme README.md --out <file>`)
+    bazel run //:readme_update               # write the README's summary and executable example
     bazel run //:support_update              # write docs/specs/platform/support.md's block, the same way
 """
 from __future__ import annotations
@@ -205,15 +204,19 @@ def table() -> str:
     ) or "No complete operation has an active descriptor."
 
 
-def render(readme: str) -> str:
+def render(readme: str, example: Path | None = None) -> str:
     """A file's text with each generated block it holds written: the one writer of the blocks. A file holding none is
     refused."""
     new = readme
-    held = [marker for marker in BLOCKS if block(new, marker) is not None]
+    held = {marker: produce for marker, produce in BLOCKS.items() if block(new, marker) is not None}
     if not held:
         raise SystemExit(f"the file holds no generated block (the markers: {sorted(BLOCKS)})")
-    for marker in held:
-        produce = BLOCKS[marker]
+    if example is not None:
+        marker = "tools/supported.py --example"
+        if block(new, marker) is None:
+            raise SystemExit("missing README example block")
+        held[marker] = lambda: f"```python\n{example.read_text().rstrip()}\n```"
+    for marker, produce in held.items():
         begin, end = markers(marker)
         head, rest = new.split(begin, 1)
         _, tail = rest.split(end, 1)
@@ -226,6 +229,7 @@ def main() -> int:
     ap.add_argument(
         "--readme", type=Path, help="the file (the README, docs/specs/platform/support.md) to write its generated blocks into"
     )
+    ap.add_argument("--example", type=Path, help="the standalone layer example for the README")
     ap.add_argument("--out", type=Path, help="where to write the file's text with its generated blocks")
     ap.add_argument("--pin", type=Path, help="fsla-devtools' CUDA toolkit pin (the graph's action's input); by default "
                     "the machine's fsla-devtools checkout's")
@@ -239,7 +243,7 @@ def main() -> int:
             print(f"--- {marker}")
             print(produce())
         return 0
-    a.out.write_text(render(a.readme.read_text()))
+    a.out.write_text(render(a.readme.read_text(), a.example))
     return 0
 
 
