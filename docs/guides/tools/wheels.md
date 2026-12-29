@@ -25,6 +25,7 @@ SHA256SUMS contains both wheel hashes. A manifest identifies a build independent
 
 ## Host checks
 
+Each check verifies both archives against the manifest, checksums and clean source commit before installation.
 The short check borrows the graph interpreter's PyTorch directory in a temporary environment. It checks
 the core-only error message, then adds the plugin. Supplying both versions instead creates an independent
 environment, installs the requested PyTorch build and resolves the local files with pip. The CPU build tests the core alone.

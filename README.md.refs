@@ -1,4 +1,5 @@
 {"python": "3.11"}
+{"pinned_at": "f0c97df16604", "reviewed": true, "sha256": "", "target": ".github/CONTRIBUTING.md"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "LICENSE"}
 {"pinned_at": "fb093e2012a7", "reviewed": true, "sha256": "", "target": "NOTICE"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "d919eddff209ff19", "target": "README.md#citation"}

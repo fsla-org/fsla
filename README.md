@@ -123,7 +123,7 @@ These checks do not measure performance.
 
 ## Development
 
-See the [contributor guide](https://github.com/fsla-org/fsla/blob/master/.github/CONTRIBUTING.md)
+See the [contributor guide](.github/CONTRIBUTING.md)
 and [source setup](docs/guides/setup.md). Run the host checks with `bazel test --config=gate //...`.
 Use the [kernel guide](docs/guides/implementing-a-kernel.md) to add a hardware family.
 

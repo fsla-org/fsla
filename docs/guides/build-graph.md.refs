@@ -18,7 +18,7 @@
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "4b988a025c2df485", "target": "docs/guides/build-graph.md#arms"}
 {"pinned_at": "95881f9eb652", "reviewed": true, "sha256": "0debacefd4a6122e", "target": "docs/guides/build-graph.md#census"}
-{"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "2202400a40107486", "target": "docs/guides/build-graph.md#checks"}
+{"pinned_at": "f0c97df16604", "reviewed": true, "sha256": "2899dc7f9c80247e", "target": "docs/guides/build-graph.md#checks"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "deb868d19dadd78d", "target": "docs/guides/build-graph.md#compile"}
 {"pinned_at": "90126c951ebd", "reviewed": true, "sha256": "462902cdaa378c18", "target": "docs/guides/build-graph.md#declarations"}
 {"pinned_at": "79f122a6f032", "reviewed": true, "sha256": "b85589db354bccc2", "target": "docs/guides/build-graph.md#front-door"}
@@ -32,7 +32,7 @@
 {"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "8c863791f48330f6", "target": "docs/guides/measurement.md#sessions"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
-{"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "56c3e7139345861d", "target": "docs/guides/setup.md#the-build-limit"}
+{"pinned_at": "f0c97df16604", "reviewed": true, "sha256": "34c01b5a70eca1fc", "target": "docs/guides/setup.md#the-build-limit"}
 {"pinned_at": "25e4525bada3", "reviewed": true, "sha256": "dd5baf0fb9d96b8c", "target": "docs/guides/setup.md#the-devices"}
 {"pinned_at": "f42ede43df36", "reviewed": true, "sha256": "5bf123b70f83e198", "target": "docs/guides/testing.md#running-it"}
 {"pinned_at": "1373b6959bf0", "reviewed": true, "sha256": "cb9d2b9fa3a3eb82", "target": "docs/guides/testing.md#the-sanitizer-lane"}

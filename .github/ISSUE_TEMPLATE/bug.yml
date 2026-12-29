@@ -1,0 +1,50 @@
+name: Reproducible problem
+description: Report an installation, build, correctness or performance problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove credentials, private paths and proprietary data from examples and logs.
+        For a source build, see the [host checks](https://github.com/fsla-org/fsla/blob/master/docs/guides/setup.md).
+  - type: input
+    id: version
+    attributes:
+      label: Release or source revision
+      description: Give both wheel filenames and their source, or the output of git rev-parse HEAD.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and device
+      description: Include OS, architecture, Python, torch, CUDA runtime, driver, GPU model and memory. Indicate CPU-only if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: inputs
+    attributes:
+      label: Inputs and state
+      description: For inference, give batch, token counts per call, hidden and value widths, routing, heads, terms, dtype, seed and state reuse.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproducer
+      description: Supply the precise install or build command and a short standalone example with synthetic inputs.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Include reference values or tolerances for numerical differences.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include relevant output, traceback, and which host checks passed or failed.
+      render: text
+    validations:
+      required: true

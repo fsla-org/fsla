@@ -192,18 +192,31 @@ def _inspect(path: Path, name: str, version: str) -> dict:
     return {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "members": len(contents), **details}
 
 
-def _manifest(wheels: list[Path], sha: str, version: str, library: Path) -> None:
+def _inventory(wheels: list[Path], sha: str, version: str) -> tuple[dict, str]:
     assets = {path.name: _inspect(path, name, version) for path, name in zip(wheels, ("fsla", PLUGIN), strict=True)}
-    if assets[wheels[1].name]["binary_sha256"] != hashlib.sha256(library.read_bytes()).hexdigest():
+    checksums = "".join(f"{entry['sha256']}  {name}\n" for name, entry in assets.items())
+    return {"commit": sha, "tag": f"v{version}", "assets": assets}, checksums
+
+
+def _manifest(wheels: list[Path], sha: str, version: str, library: Path) -> None:
+    manifest, checksums = _inventory(wheels, sha, version)
+    if manifest["assets"][wheels[1].name]["binary_sha256"] != hashlib.sha256(library.read_bytes()).hexdigest():
         raise ValueError("packaged library differs from the distributed build")
     out = wheels[0].parent
-    manifest = {"commit": sha, "tag": f"v{version}", "assets": assets}
     (out / "build.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    (out / "SHA256SUMS").write_text("".join(f"{entry['sha256']}  {name}\n" for name, entry in assets.items()))
+    (out / "SHA256SUMS").write_text(checksums)
+
+
+def _check_manifest(wheels: list[Path], sha: str, version: str) -> None:
+    out = wheels[0].parent
+    manifest, checksums = _inventory(wheels, sha, version)
+    if json.loads((out / "build.json").read_text()) != manifest or (out / "SHA256SUMS").read_text() != checksums:
+        raise ValueError("release inventory does not match the checkout and both wheels")
 
 
 _PROBE = """
 import importlib.metadata as md
+import importlib.util
 import platform
 import sys
 from pathlib import Path
@@ -221,9 +234,11 @@ if sys.argv[2]:
     assert torch.__version__ == sys.argv[2]
     assert Path(torch.__file__).is_relative_to(sys.prefix)
 if sys.argv[1] == "core":
+    assert importlib.util.find_spec("fsla_cu13") is None
     try:
         _ext.extension()
     except ImportError as error:
+        assert "no `fsla_cu13` binary plugin is installed" in str(error)
         assert f"/releases/tag/v{fsla.__version__}" in str(error)
         print("Core-only refusal passed")
     else:
@@ -247,8 +262,7 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
     (core,) = wheels.glob("fsla-*-py3-none-any.whl")
     (plugin,) = wheels.glob(f"{PLUGIN}-*.whl")
     version = build_record.version(ROOT / "fsla" / "__init__.py")
-    _inspect(core, "fsla", version)
-    _inspect(plugin, PLUGIN, version)
+    _check_manifest([core, plugin], _clean_commit(), version)
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
         py = str(venv / "bin" / "python")

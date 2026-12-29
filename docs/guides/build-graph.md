@@ -317,8 +317,9 @@ an IPv4 address, a credential format, a provider id or a ledger event id is refu
 free runners): the gate's targets (`bazel build --config=gate //...`, the whole CPU graph), built twice, each on a fresh output base with no disk or
 remote cache, and every executed spawn's outputs compared by path and digest (fsla-devtools'
 `bazel --repro digests` reads one build's JSON execution log, `bazel --repro compare` the two); a difference names the
-mnemonic and the path and fails the run. The first output base and its log go once their outputs are read, so the
-runner holds one build's disk. It needs no secret. It guards a compile's reproducibility fixes (one line-table
+mnemonic and the path and fails the run. The gate's `--noexecution_log_sort` lets Bazel emit spawns in execution order.
+The comparison matches outputs by path, so the server can skip sorting the full log in memory.
+The runner deletes the first output base and log after recording their digests to make room for the second build. It needs no secret. It guards a compile's reproducibility fixes (one line-table
 directory a compile, `PWD=/proc/self/cwd`; the source's execution-root path for cudafe++'s internal-linkage hash; the
 object's path as the module id's seed; the intermediates named after the object: [above](#compile); no ptxas timing in a compile's report) and finds the next. It
 compares one executor with itself; the fixes that make a compile independent of its place also make a local object

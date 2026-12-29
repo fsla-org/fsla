@@ -45,9 +45,16 @@ def test_matched_wheels(tmp_path, monkeypatch):
         assert all(not p.endswith(".bazel") for p in plugin.namelist())
     with pytest.raises(SystemExit, match="version"):
         wheels.build(library, config, tmp_path / "wrong", "1.2.4")
+    wheels._check_manifest(pair, "abc", version)
+    with pytest.raises(ValueError, match="inventory"):
+        wheels._check_manifest(pair, "another", version)
     library.write_bytes(b"different")
     with pytest.raises(ValueError, match="differs"):
         wheels._manifest(pair, "abc", version, library)
+    replacement = wheels.build(library, config, tmp_path / "other", version)
+    pair[1].write_bytes(replacement[1].read_bytes())
+    with pytest.raises(ValueError, match="inventory"):
+        wheels._check_manifest(pair, "abc", version)
     with zipfile.ZipFile(pair[0]) as original, zipfile.ZipFile(tmp_path / "changed.whl", "w") as changed:
         for name in original.namelist():
             changed.writestr(name, original.read(name) + (b"x" if name.endswith("/WHEEL") else b""))
