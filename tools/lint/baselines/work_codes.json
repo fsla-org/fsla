@@ -2,12 +2,6 @@
  "lint": "work_codes",
  "findings": [
   {
-   "path": "docs/guides/provenance.md",
-   "message": "names the work code 'V2'",
-   "line_sha256": "35eb35d58c20eb3d",
-   "count": 1
-  },
-  {
    "path": "tests/oracle/reference.py",
    "message": "names the work code 'K31'",
    "line_sha256": "1148f34562a3c15d",

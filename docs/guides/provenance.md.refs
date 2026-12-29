@@ -1,4 +1,6 @@
 {"python": "3.11"}
+{"pinned_at": "1a4d5e96ca7d", "reviewed": true, "sha256": "", "target": "LICENSE"}
+{"pinned_at": "1a4d5e96ca7d", "reviewed": true, "sha256": "", "target": "NOTICE"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party/cutlass/LICENSE.txt"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "csrc/third_party/cutlass/PIN.json"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "fsla_cu13/_build_config.py"}
