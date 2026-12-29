@@ -8,37 +8,41 @@ import torch
 from fsla import Routing, RoutingTerm, entmax, softmax, tied
 from fsla.routing import activations
 from fsla.routing.projection import RouterLayout, router_logits
-from fsla.routing.types import EntmaxActivation, OpaqueActivation, SoftmaxActivation, Tied, Topology
+from fsla.routing.types import EntmaxActivation, Tied
+from fsla.topology import Topology
+
+
+def _layout(widths, write, read):
+    return Routing(widths, RoutingTerm(write, gain=False), tuple(RoutingTerm(t, gain=False) for t in read)).layout()
 
 
 def test_the_tied_marker_is_a_marker_and_reads_the_write_side():
     assert tied() == Tied() and type(tied()) is Tied
-    topology = Topology(widths=(4, 8), write=(entmax(1.5), softmax()), read=((tied(), entmax(2.0)),))
-    assert topology.read_activation(0, 0) == EntmaxActivation(1.5)
-    assert topology.read_activation(0, 1) == EntmaxActivation(2.0)
-    assert topology.can_zero("read", 0) and topology.can_zero("write", 0)
-    assert topology.can_zero("read", 1) and not topology.can_zero("write", 1)
+    layout = _layout((4, 8), (entmax(1.5), softmax()), ((tied(), entmax(2.0)),))
+    assert layout.read_activation(0, 0) == EntmaxActivation(1.5)
+    assert layout.read_activation(0, 1) == EntmaxActivation(2.0)
+    assert layout.can_zero("read", 0) and layout.can_zero("write", 0)
+    assert layout.can_zero("read", 1) and not layout.can_zero("write", 1)
     #: a tied softmax level is legal and dense on both sides
-    dense = Topology(widths=(3,), write=(softmax(),), read=((tied(),),))
+    dense = _layout((3,), (softmax(),), ((tied(),),))
     assert not dense.can_zero("read", 0) and not dense.can_zero("write", 0)
 
 
 def test_the_topology_derives_its_shape_and_is_frozen():
-    topology = Topology(widths=(2, 3, 5, 4), write=(softmax(),) * 4, read=((softmax(),) * 4,))
+    topology = Topology((2, 3, 5, 4))
     assert topology.D == 4 and topology.N == 120
     assert topology.radix_strides == (60, 20, 4, 1)
     assert topology.padded_widths == (16, 16, 16, 16)
-    assert topology.padded() == Topology(widths=(16,) * 4, write=topology.write, read=topology.read)
     with pytest.raises(FrozenInstanceError):
         topology.widths = ()
 
 
 def test_the_read_terms_are_the_declared_tuples_and_their_count_is_g():
-    one = Topology(widths=(4,), write=(softmax(),), read=((entmax(1.5),),))
+    one = _layout((4,), (softmax(),), ((entmax(1.5),),))
     assert one.read_terms == 1
-    alike = Topology(widths=(4,), write=(softmax(),), read=((entmax(1.5),),) * 3)
-    assert alike.read_terms == 3 and alike.read == ((entmax(1.5),),) * 3
-    two = Topology(widths=(4,), write=(softmax(),), read=((entmax(1.5),), (tied(),)))
+    alike = _layout((4,), (softmax(),), ((entmax(1.5),),) * 3)
+    assert alike.read_terms == 3 and alike.terms == ((entmax(1.5),),) * 3
+    two = _layout((4,), (softmax(),), ((entmax(1.5),), (tied(),)))
     assert two.read_terms == 2
     #: a head that may make zeros on a level makes the level's read side one that may
     assert two.can_zero("read", 0)
@@ -50,13 +54,13 @@ def test_the_read_terms_are_the_declared_tuples_and_their_count_is_g():
         (lambda: EntmaxActivation(True), TypeError, "alpha"),
         (lambda: EntmaxActivation(1), ValueError, "ratified"),
         (lambda: EntmaxActivation(1.8), ValueError, "ratified"),
-        (lambda: Topology(widths=(4, 4), write=(softmax(),), read=((softmax(), softmax()),)), ValueError, "D=2"),
-        (lambda: Topology(widths=(4, 4), write=(softmax(), softmax()), read=((softmax(),),)), ValueError,
+        (lambda: _layout((4, 4), (softmax(),), ((softmax(), softmax()),)), ValueError, "D=2"),
+        (lambda: _layout((4, 4), (softmax(), softmax()), ((softmax(),),)), ValueError,
          "depth D=2"),
-        (lambda: Topology(widths=(4,), write=("softmax",), read=((softmax(),),)), TypeError, "registry"),
-        (lambda: Topology(widths=(0,), write=(softmax(),), read=((softmax(),),)), ValueError, ">= 1"),
-        (lambda: Topology(widths=(257,), write=(softmax(),), read=((softmax(),),)), ValueError, "<= 256"),
-        (lambda: Topology(widths=(4,), write=(softmax(),), read=()), ValueError, "read term"),
+        (lambda: _layout((4,), ('softmax',), ((softmax(),),)), TypeError, "registry"),
+        (lambda: Topology((0,)), ValueError, ">= 1"),
+        (lambda: Topology((257,)), ValueError, "<= 256"),
+        (lambda: _layout((4,), (softmax(),), ()), TypeError, "nonempty"),
     ],
 )
 def test_invalid_topologies_are_rejected_naming_the_reason(factory, error, match):
@@ -70,44 +74,40 @@ def test_an_activation_whose_row_is_not_nonnegative_is_refused(monkeypatch):
     monkeypatch.setitem(activations.ACTIVATION_REGISTRY, ("softmax", None),
                         activations.ActivationProperties(exact_zeros=False, nonnegative=False, simplex=False))
     with pytest.raises(ValueError, match="nonnegative"):
-        Routing(topology=(4,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((tied(),)),))
+        Routing(widths=(4,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((tied(),)),))
     with pytest.raises(ValueError, match="nonnegative"):
-        Topology(widths=(4,), write=(entmax(1.5),), read=((softmax(),),))
+        _layout((4,), (entmax(1.5),), ((softmax(),),))
 
 
 @pytest.mark.parametrize("read_alpha,write_alpha", [(1.5, 1.5), (1.5, 2.0)])
 def test_an_untied_sparse_read_over_a_sparse_write_is_declared_as_two_solves(read_alpha, write_alpha):
-    untied = Routing(topology=(4,), write=RoutingTerm((entmax(write_alpha),)), read=(RoutingTerm((entmax(read_alpha),)),))
+    untied = Routing(widths=(4,), write=RoutingTerm((entmax(write_alpha),)), read=(RoutingTerm((entmax(read_alpha),)),))
     assert untied.columns() == 4 + 4 + untied.gain_columns and untied.layout().tied_terms(0) == ()
-    one = Routing(topology=(4,), write=RoutingTerm((entmax(write_alpha),)), read=(RoutingTerm((tied(),)),))
+    one = Routing(widths=(4,), write=RoutingTerm((entmax(write_alpha),)), read=(RoutingTerm((tied(),)),))
     assert one.columns() == 4 + one.gain_columns and one.layout().tied_terms(0) == (0,)
 
 
 def test_the_routing_refuses_its_malformed_declarations_by_name():
     with pytest.raises(TypeError, match="tuple of ints"):
-        Routing(topology=[4], write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
+        Routing(widths=[4], write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
     with pytest.raises(TypeError, match="RoutingTerm"):
-        Routing(topology=(4,), write=RoutingTerm((softmax(),)), read=(softmax(),))
+        Routing(widths=(4,), write=RoutingTerm((softmax(),)), read=(softmax(),))
     with pytest.raises(ValueError, match=">= 1"):
-        Routing(topology=(0,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
+        Routing(widths=(0,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
     #: any logical width from 1 to 256 (docs/specs/state/format.md#two-topologies): a level of one digit is declared
-    assert Routing(topology=(1,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),)).topology.widths == (1,)
+    assert Routing(widths=(1,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),)).topology.widths == (1,)
     with pytest.raises(TypeError, match="registry"):
-        Routing(topology=(4,), write=RoutingTerm((tied(),)), read=(RoutingTerm((softmax(),)),))
-    with pytest.raises(TypeError, match="solves"):
-        Routing(topology=(4,), write=RoutingTerm((OpaqueActivation(),)), read=(RoutingTerm((softmax(),)),))
-    routing = Routing(topology=(4, 8), write=RoutingTerm((softmax(), softmax())),
+        Routing(widths=(4,), write=RoutingTerm((tied(),)), read=(RoutingTerm((softmax(),)),))
+    routing = Routing(widths=(4, 8), write=RoutingTerm((softmax(), softmax())),
                       read=(RoutingTerm((softmax(), softmax())), RoutingTerm((tied(), tied()))))
-    assert tuple(term.levels for term in routing.read) == routing.topology.read
+    assert tuple(term.levels for term in routing.read) == routing.layout().terms
     assert routing.layout().read_terms == routing.read_terms == len(routing.read) == 2
 
 
 def test_the_packed_layout_is_the_write_levels_then_each_read_terms_untied_levels():
     """``route_W`` carries NO column that is not read: the write levels' columns, in level order, then each read term's
     untied levels' (head 0's, then head 1's), each at its level's width; a tied entry has none."""
-    topology = Topology(widths=(4, 2, 3), write=(softmax(),) * 3,
-                        read=((softmax(), tied(), softmax()), (tied(), softmax(), tied())))
-    layout = RouterLayout(topology)
+    layout = _layout((4, 2, 3), (softmax(),) * 3, ((softmax(), tied(), softmax()), (tied(), softmax(), tied())))
     assert layout.level_offsets == (0, 4, 6, 9)
     assert [layout.write_columns(level) for level in range(3)] == [slice(0, 4), slice(4, 6), slice(6, 9)]
     assert layout.read_columns(0, 0) == slice(9, 13)
@@ -119,18 +119,16 @@ def test_the_packed_layout_is_the_write_levels_then_each_read_terms_untied_level
     assert layout.packed_router_width == 18
     assert layout.tied_terms(0) == (1,) and layout.tied_terms(1) == (0,)
     #: one read tuple for every head lays out each head's columns in turn
-    assert RouterLayout(Topology(widths=(4,), write=(softmax(),), read=((softmax(),),) * 3)).packed_router_width == 16
+    assert _layout((4,), (softmax(),), ((softmax(),),) * 3).packed_router_width == 16
 
 
 def test_only_untied_sparse_read_levels_allocate_mask_storage():
-    topology = Topology(widths=(4, 2, 3), write=(entmax(1.5), softmax(), softmax()),
-                        read=((tied(), entmax(2.0), softmax()),))
-    layout = RouterLayout(topology)
+    layout = _layout((4, 2, 3), (entmax(1.5), softmax(), softmax()), ((tied(), entmax(2.0), softmax()),))
     assert [layout.has_read_mask_storage(i) for i in range(3)] == [False, True, False]
 
 
 def test_the_projection_validates_the_packed_parameter_against_the_layout():
-    routing = Routing(topology=(2, 3), write=RoutingTerm((softmax(), softmax()), gain=False),
+    routing = Routing(widths=(2, 3), write=RoutingTerm((softmax(), softmax()), gain=False),
                       read=(RoutingTerm((softmax(), softmax()), gain=False),))
     layout = routing.layout()
     #: write-0, write-1, read-0, read-1: 2, 3, 2, 3 -- 10 columns, every one consumed
@@ -144,7 +142,7 @@ def test_the_projection_validates_the_packed_parameter_against_the_layout():
     with pytest.raises(ValueError, match="route_bias"):
         router_logits(x, torch.randn(2, 10, 5), layout, route_bias=torch.randn(2, 12), projection_dtype=torch.float32)
     #: ONE BIAS A COLUMN: the bias covers the routing columns alone, and the gain's columns come out unbiased
-    layout = RouterLayout(routing.topology, (0,))
+    layout = RouterLayout(routing.topology, layout.write, layout.terms, (0,))
     route_W, bias = torch.randn(2, 11, 5), torch.randn(2, 10)
     with pytest.raises(ValueError, match="route_bias"):
         router_logits(x, route_W, layout, route_bias=torch.randn(2, 11), projection_dtype=torch.float32)
@@ -154,9 +152,9 @@ def test_the_projection_validates_the_packed_parameter_against_the_layout():
 
 
 def test_a_wide_level_is_bounded_without_limiting_total_capacity():
-    assert Topology(widths=(256,) * 3, write=(softmax(),) * 3, read=((SoftmaxActivation(),) * 3,)).N == 256 ** 3
+    assert Topology((256,) * 3).N == 256 ** 3
 
 
 def test_production_routing_width_limit_rejects_at_the_level():
-    with pytest.raises(ValueError, match="width must be <= 256"):
-        Topology(widths=(257,), write=(softmax(),), read=((softmax(),),))
+    with pytest.raises(ValueError, match="<= 256"):
+        Topology((257,))

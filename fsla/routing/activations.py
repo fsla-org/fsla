@@ -2,36 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """The activation registry: one table, and every rule reads it.
 
-A routing activation used to be a class whose
-properties were prose in a docstring and a hand-written `can_zero`. Now it is a TAG
-with a ROW, and the row is the only place the properties live.
-
-**The shape, and why it is this shape.**
-
-* *Users* write plain tagged constructors -- `softmax()`, `entmax(1.5)` -- and never
-  see or supply property metadata. Property metadata supplied by a caller is
-  metadata that can be supplied WRONG, and a validator reading it would then be
-  validating a claim rather than a fact.
-* *The package* keeps :data:`ACTIVATION_REGISTRY`, `tag -> ActivationProperties`,
-  as the single source of truth. It is a plain serializable table, centrally
-  auditable, and it is deliberately the same closed-world pattern as the arch table
-  and the spill manifest: a thing either has a ratified row or it does not run.
-* *Every validator reads COLUMNS, never tags.* A rule says "independent routing refuses two
-  `exact_zeros` sides", not "independent routing refuses two entmax sides". **No case list over activations
-  may exist anywhere outside this module** -- that is the invariant that makes adding a
-  variant a one-row change instead of a hunt.
-* *An unknown tag is a hard panic at config construction*, not a default and not a
-  warning. A closed-world lookup is what makes "every rule applies to every variant"
-  true by construction rather than by review.
+The producer looks up activation properties by tag. Static mask choices use `exact_zeros`.
+A tied read uses the matching write activation. Two independent solves can both have exact zeros.
+Unknown tags fail at declaration time.
 
 **The columns.**
 
 | column | question it answers | who reads it |
 |---|---|---|
-| `exact_zeros` | does it produce exact structural zeros, not merely small values? | `fsla.routing.types.mask_rows` (which
+| `exact_zeros` | does it produce exact structural zeros, not merely small values? | `RouterLayout.mask_rows` (which
 prefill (head, level)s get a mask), the read mask allocation (`fsla.routing.projection.RouterLayout`) |
-| `nonnegative` | is every output entry `>= 0`? | `fsla.routing.types.Topology`, which refuses a level-side whose activation is
-not: v1's routing is nonnegative and its readout normalized (docs/specs/interface/routing.md) |
+| `nonnegative` | is every output entry `>= 0`? | `fsla.routing.producer.Routing`, which requires nonnegative
+activations for normalized readout (docs/specs/interface/routing.md) |
 | `simplex` | does the activation always sum to one? | The default for a term's gain, after resolving tied levels |
 
 The op is agnostic to activations: it eats tensors and masks and cannot tell what produced them, so no
@@ -74,7 +56,7 @@ class ActivationProperties:
 ActivationTag = tuple[str, float | None]
 
 
-#: THE TABLE. v0.1 has exactly two families and three tags, plus the opaque row. Every row is
+#: THE TABLE. v0.1 has exactly two families and three tags. Every row is
 #: nonnegative: a signed activation arrives with the unnormalized readout, together.
 #:
 #: * `softmax` -- dense: never exactly zero.
@@ -86,15 +68,7 @@ ACTIVATION_REGISTRY: dict[ActivationTag, ActivationProperties] = {
     ("softmax", None): ActivationProperties(exact_zeros=False, nonnegative=True, simplex=True),
     ("entmax", 1.5): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=True),
     ("entmax", 2.0): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=True),
-    ("opaque", None): ActivationProperties(exact_zeros=True, nonnegative=True, simplex=False),
 }
-
-#: THE ROW FOR A CELL WE DID NOT SOLVE. A caller with its own levels builds the bundle
-#: with :meth:`~fsla.routing.factors.RouteFactors.from_levels`, so a level may be filled
-#: by a map this table has never heard of. Such a cell is `opaque`, and `exact_zeros` is TRUE,
-#: the CONSERVATIVE reading: it means "may produce zeros", so nothing may assume this cell's
-#: support is the full rectangle. `nonnegative` is TRUE because the rows' form holds nothing else:
-#: the factory refuses a negative entry (`fsla.routing.quant.ROWS`).
 
 #: The column names, derived from the dataclass.
 ACTIVATION_COLUMNS: tuple[str, ...] = tuple(ActivationProperties.__annotations__)

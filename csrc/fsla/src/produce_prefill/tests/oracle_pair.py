@@ -7,8 +7,8 @@ import torch
 from fsla_devtools.compare import Cell
 from fsla_devtools.compare.pair import Pair
 
+from fsla.operands.masks import WORD_BITS, density_of_masks, mask_digits
 from fsla.ops.produce import launch_prefill
-from fsla.routing.masks import WORD_BITS, density_of_masks, mask_digits
 from fsla.routing.side_gain import softplus_side_gain
 from tests.oracle.producer import Call, checked_digits, layer_cells, prepare, want_planes
 from tests.oracle.tolerances import (

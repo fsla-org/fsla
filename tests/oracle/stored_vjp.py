@@ -49,7 +49,7 @@ def gradient_from_stored(layout: RouterLayout, reads, writes, read_cotangents, w
         cotangent = write_cotangents[index].double()
         for g in layout.tied_terms(index):
             cotangent = cotangent + term(read_cotangents[index], g).double()
-        d_logits[..., span] = activation_vjp(writes[index], cotangent, layout.topology.write[index])
+        d_logits[..., span] = activation_vjp(writes[index], cotangent, layout.write[index])
         covered.append(span)
         for g, entries in enumerate(layout.terms):
             span = layout.read_columns(g, index)

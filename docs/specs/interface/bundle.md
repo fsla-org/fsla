@@ -2,15 +2,17 @@
 id: interface/bundle
 spec: The bundle is the internal format: one scaled block a level-side, its contiguous u8 rows and scales plane-major, and nothing floating stored.
 applies-to:
-  - "fsla/routing/types.py"
-  - "fsla/routing/quant.py"
-  - "fsla/routing/factors.py"
+  - "fsla/topology.py"
+  - "fsla/operands/quant.py"
+  - "fsla/operands/factors.py"
 ---
 ## What
 
 `RouteFactors(topology, read, write)` holds one `ScaledBlock` a level-side; `RouteFactors.from_levels(topology, read,
 write)` is the framework's epilogue, floating levels in and the blocks out. <a id="read-terms"></a>Each of the `H_w` write heads has one read with G terms.
-Term g of head w comes from entry g of `routing.read`. The read side has logical axes w and g. Flatten them
+The bundle derives G by dividing the read plane count by the write plane count. Both must be positive and the
+division must be exact. `fsla.Topology(widths)` contains only logical widths. It derives physical widths, depth,
+leaf count and radix strides. The read side has logical axes w and g. Flatten them
 as h = w G + g for storage, with g varying fastest. The write side has only w. Let P be H_w G for the read
 side and H_w for the write side.
 

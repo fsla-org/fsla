@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 import torch
 
 if TYPE_CHECKING:
-    from fsla.routing.factors import RouteFactors
+    from fsla.operands.factors import RouteFactors
 
 __all__ = ["PREFILL", "Masks", "aligned_words", "density_of_masks", "mask_digits", "masks_and_density", "pack_tokens",
            "unpack_tokens"]
@@ -117,7 +117,7 @@ class Masks:
     def expected_shape(self, routes, level: int) -> tuple[int, ...]:
         """The shape every row's ``level`` mask has against ``routes``: ``[B, H_w, ceil(T / 32), B_l]``, the level's
         ALIGNED width (the data format)."""
-        return (routes.batch, routes.write_heads, -(-routes.tokens // WORD_BITS), routes.aligned_topology.widths[level])
+        return (routes.batch, routes.write_heads, -(-routes.tokens // WORD_BITS), routes.topology.padded_widths[level])
 
     def check(self, routes) -> None:
         """Shape, dtype and device against the bundle, and nothing about the values; an absent (``None``) entry is dense
@@ -179,7 +179,7 @@ def _live_byte(live: torch.Tensor, total: int) -> torch.Tensor:
 
 def stored_mask(routes: RouteFactors, row: int, level: int) -> torch.Tensor:
     """One token-packed plane from this operand's stored support."""
-    return aligned_words(pack_tokens(mask_digits(routes, row, level) != 0), routes.aligned_topology.widths[level])
+    return aligned_words(pack_tokens(mask_digits(routes, row, level) != 0), routes.topology.padded_widths[level])
 
 
 def masks_and_density(routes: RouteFactors, dense=None) -> tuple[Masks, torch.Tensor]:
@@ -214,7 +214,7 @@ def density_of_masks(routes: RouteFactors, masks: Masks) -> torch.Tensor:
     if masks.consumer != PREFILL:
         raise ValueError(f"the density is the prefill's: the masks are {masks.consumer!r}-layout, not {PREFILL!r}")
     masks.check(routes)
-    aligned = routes.aligned_topology.widths
+    aligned = routes.topology.padded_widths
     logical = routes.topology.widths
 
     def entry(row: int, level: int) -> torch.Tensor:

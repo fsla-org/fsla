@@ -9,7 +9,7 @@ import torch
 import torch.nn.functional as F
 from einops import rearrange
 
-from fsla.routing.factors import RouteFactors
+from fsla.operands.factors import RouteFactors
 from fsla.routing.producer import Routing
 from fsla.routing.projection import ProducerWeights, RouterLayout, geometry, projection_dtype, router_logits
 from fsla.routing.side_gain import softplus_side_gain
@@ -72,7 +72,7 @@ def _solve(
 ) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
     reads, writes = [], []
     for index in range(layout.D):
-        write_factor = _activation(logits[..., layout.write_columns(index)], layout.topology.write[index])
+        write_factor = _activation(logits[..., layout.write_columns(index)], layout.write[index])
         terms = []
         for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)

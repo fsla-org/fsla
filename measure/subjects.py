@@ -148,11 +148,11 @@ def bundle_of(spec, drawn, tokens: slice = slice(None)):
     """``(routes, values, masks, density)``: the cell's draw over ``tokens`` in the format the kernels read, the
     masks and the density the library's own from the bundle's rows (``fsla.masks_and_density``), with no mask on a level
     the cell states is dense, as a producer hands none on a level that cannot make zeros."""
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.masks import masks_and_density
-    from fsla.routing.types import Topology
+    from fsla.operands.factors import RouteFactors
+    from fsla.operands.masks import masks_and_density
+    from fsla.topology import Topology
 
-    topology = Topology.opaque(spec.routing.topology, drawn.read[0].shape[2] // drawn.write[0].shape[2])
+    topology = Topology(spec.routing.topology)
     #: the cell's drawn write gain folded into write level 0, as a producer folds its own (docs/specs/interface/operands.md)
     read = [x[:, tokens] for x in drawn.read]
     write = [x[:, tokens] for x in drawn.write]
@@ -214,7 +214,7 @@ def carry_plan(fx) -> Launch:
     spec = fx["cell"]
     routes, values, masks, density = bundle_of(spec, realize(spec))
     heads = [routes.batch * routes.term_planes, routes.batch * routes.write_heads]
-    widths = [int(w) for w in routes.aligned_topology.widths]
+    widths = [int(w) for w in routes.topology.padded_widths]
     call = descriptor_of(PrefillContext(routes=routes, values=values, masks=masks, density=density,
                                         stamp=stamp_level(fx)), serving="carry_plan")
 

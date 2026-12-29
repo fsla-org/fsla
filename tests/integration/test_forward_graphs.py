@@ -33,7 +33,7 @@ def _fixture(width, sparse, device):
     """One-hot or uniform rows and signed permutations make routing and projection exact at their storage seams."""
     activation = fsla.entmax(1.5) if sparse else fsla.softmax()
     term = fsla.RoutingTerm((activation, activation), gain=False)
-    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,) * (2 if sparse else 1))
+    routing = fsla.Routing(widths=(16, 16), write=term, read=(term,) * (2 if sparse else 1))
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).to(device).eval()
     layer.route_W.zero_()
     if sparse:

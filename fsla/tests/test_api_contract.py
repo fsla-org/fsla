@@ -26,10 +26,10 @@ import pytest
 import torch
 
 import fsla
+from fsla.operands import quant
+from fsla.operands.factors import RouteFactors
+from fsla.operands.quant import ScaledBlock
 from fsla.ops.produce import produce_prefill
-from fsla.routing import quant
-from fsla.routing.factors import RouteFactors
-from fsla.routing.quant import ScaledBlock
 
 
 def _routes(*, widths=(4, 4), hidden=32, heads=2, read=None, **kwargs):
@@ -37,7 +37,7 @@ def _routes(*, widths=(4, 4), hidden=32, heads=2, read=None, **kwargs):
     layer's."""
     D = len(widths)
     read = ((fsla.softmax(),) * D,) if read is None else read
-    routing = fsla.Routing(topology=tuple(widths), write=fsla.RoutingTerm((fsla.softmax(),) * D),
+    routing = fsla.Routing(widths=tuple(widths), write=fsla.RoutingTerm((fsla.softmax(),) * D),
                            read=tuple(fsla.RoutingTerm(levels) for levels in read), **kwargs)
     return fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=32)
 
@@ -148,8 +148,7 @@ def test_a_malformed_hand_built_bundle_is_refused_by_its_structure(break_it, mes
 
 def _grouped(heads, write_heads, *, B=2, T=6):
     """A hand-built bundle of ``heads`` term planes over ``write_heads`` write heads, the layer's topology."""
-    base, gen = _factors(_routes()).topology, torch.Generator().manual_seed(11)
-    topology = dataclasses.replace(base, read=base.read * max(heads // write_heads, 1))
+    topology, gen = _factors(_routes()).topology, torch.Generator().manual_seed(11)
 
     def side(h):
         return tuple(torch.rand((B, T, h, w), generator=gen).softmax(-1) for w in topology.widths)
@@ -166,7 +165,7 @@ def test_a_bundle_has_one_plane_per_head_and_term():
 
 
 def test_a_grouped_layer_produces_its_read_terms_each_by_its_own_tuple():
-    """THE ROUTING'S G READ TERMS (docs/specs/interface/routing.md): the topology's ``G`` term planes read each write head,
+    """THE ROUTING'S G READ TERMS (docs/specs/interface/routing.md): the producer's ``G`` term planes read each write head,
     term ``g`` by the routing's ``g``-th read tuple -- a tied entry its write head's rows on that level -- and the
     producer's bundle is the grouped one the prefill admits."""
     layer = _routes(read=((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.softmax()))).double()
@@ -187,6 +186,29 @@ def test_the_layers_read_terms_is_the_count_of_the_routings_read_tuples():
     two = ((fsla.softmax(), fsla.softmax()), (fsla.tied(), fsla.tied()))
     assert _routes(read=two).read_terms == 2
     assert _routes(read=((fsla.softmax(), fsla.softmax()),) * 3).read_terms == 3
+
+
+def test_storage_order_survives_group_changes_block_views_and_decode(monkeypatch):
+    from fsla.ops import _ext, decode, descriptor, prefill
+
+    monkeypatch.setattr(_ext, "device_index", lambda device: 0)
+    monkeypatch.setattr(decode, "device_index", lambda device: 0)
+    monkeypatch.setattr(descriptor, "_prefill_descriptor", lambda *args: args)
+    monkeypatch.setattr(decode, "_decode_descriptor", lambda *args: args)
+    state = fsla.dense_state(fsla.Topology((4, 4)), batch=2, write_heads=2, d_v=8, device="cpu", order=(1, 0))
+    block = state._view((1, 2), (0, 1))
+    for terms in (1, 3):
+        routes = _grouped(terms, 1, B=1)
+        values = torch.zeros(1, routes.tokens, 1, 8)
+        assert block._entry(routes, d_v=8).data_ptr() == state._plane[2].data_ptr()
+        ctx = prefill.PrefillContext(routes, values, None, None)
+        assert prefill.descriptor_of(ctx)[5] == (0, 1)
+        assert prefill.descriptor_of(dataclasses.replace(ctx, order=(1, 0)))[5] == (1, 0)
+        assert prefill.descriptor_of(dataclasses.replace(ctx, state=block, order=(0, 1)))[5] == (1, 0)
+        read, write = routes.dequantized()
+        compact = RouteFactors.from_levels(routes.topology, tuple(r[:, :1] for r in read),
+                                            tuple(w[:, :1] for w in write), decode=True)
+        assert decode.descriptor_of(compact, values[:, :1], block)[:4] == ((16, 16), 8, terms, (1, 0))
 
 
 def test_the_write_heads_must_divide_the_term_planes():
@@ -231,11 +253,11 @@ def test_the_factory_refuses_an_entry_its_form_does_not_hold(planted):
 
 def test_tiny_positive_rows_keep_their_maximum_digit_beside_zero_rows():
     """Check the stored bytes directly so a shared quantization error cannot hide in the reference."""
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
     maxima = torch.tensor([0., 2.0 ** -126, 2.0 ** -110, 2.0 ** -100, 1e-30, 1., 2.0 ** 110])
     level = maxima.view(1, -1, 1, 1) * torch.tensor([1., 0.5, 0.])
-    bundle = RouteFactors.from_levels(Topology.opaque((3,)), (level,), (level,))
+    bundle = RouteFactors.from_levels(Topology((3,)), (level,), (level,))
     expected = torch.tensor([[0, 0, 0]] + [[255, 128, 0]] * (len(maxima) - 1), dtype=torch.uint8)
     for block in (bundle.read[0], bundle.write[0]):
         assert torch.equal(block.scale[0, 0], maxima)
@@ -253,7 +275,7 @@ def test_the_form_checks_low_precision_signs_even_without_a_native_comparison():
 def test_a_zero_digit_is_a_zero_at_every_level():
     """docs/specs/interface/operands.md: a level's rows are u8 with no floor under them -- a zero digit dequantizes to an exact
     zero in a live row, and a dead row (scale 0) stays zero."""
-    from fsla.routing import quant
+    from fsla.operands import quant
 
     scale = torch.tensor([2.0, 0.0]).view(1, 1, 2)
     data = quant.plane_major(torch.tensor([[255, 0, 3], [0, 0, 0]], dtype=torch.uint8).view(1, 2, 1, 3))
@@ -264,9 +286,9 @@ def test_a_zero_digit_is_a_zero_at_every_level():
 def test_rows_are_u8_at_every_depth():
     """The producer writes u8 rows at every depth, each against its own max (the bundle carries no flag); a row of any other
     type is refused, and a deep bundle dequantizes to its levels within half a digit a row."""
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
-    deep = Topology.opaque((4, 4, 4))
+    deep = Topology((4, 4, 4))
     level = torch.rand(1, 2, 1, 4, dtype=torch.float64) + 0.1
     bundle = RouteFactors.from_levels(deep, (level,) * 3, (level,) * 3)
     assert all(row.dtype is torch.uint8 for row in bundle.read_rows + bundle.write_rows)
@@ -335,11 +357,11 @@ def test_the_bundle_carries_v_shape_disagreement_to_the_caller_not_to_the_kernel
 
 def test_a_producer_outside_the_framework_still_emits_the_format_or_nothing():
     """A module may construct a bundle from logical levels. Layer construction requires a routing declaration."""
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
     class Uniform(torch.nn.Module):
         hidden_size, num_heads = 32, 2
-        topology = Topology.opaque((4,))
+        topology = Topology((4,))
 
         def forward(self, stream):
             B, T = stream.shape[0], stream.shape[1]
@@ -377,7 +399,7 @@ def test_one_producer_covers_many_levels_in_the_order_they_were_declared():
     producer = _routes(widths=(4, 6))
     assert producer.routing.topology.widths == (4, 6)
     factors = _factors(producer)
-    assert factors.topology.widths == (4, 6) and factors.aligned_topology.widths == (16, 16)
+    assert factors.topology.widths == (4, 6) and factors.topology.padded_widths == (16, 16)
     assert [block.width for block in factors.read] == [16, 16]
     assert [rows.shape[-1] for rows in factors.read_rows] == [4, 6]
 
@@ -403,7 +425,7 @@ def test_the_public_levels_are_the_formats_rows_dequantized():
 def test_mixed_routing_devices_fail_before_any_data_read():
     read = torch.empty(1, 64, 1, 16, device="meta")
     with pytest.raises(ValueError, match="share one device"):
-        RouteFactors.from_levels(fsla.Topology.opaque((16,)), (read,), (torch.zeros_like(read, device="cpu"),))
+        RouteFactors.from_levels(fsla.Topology((16,)), (read,), (torch.zeros_like(read, device="cpu"),))
 
 
 def test_every_public_name_is_given_by_the_module_that_defines_it_when_first_asked_for():
@@ -480,28 +502,7 @@ def test_the_layer_prefill_path_refuses_before_any_kernel_runs(monkeypatch):
 
 
 def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
-    """The release blocker this gate exists to close, gated FOREVER.
-
-    **THE DEFECT.** A module under `fsla/` reached a package under `measure/`
-    by inserting that directory onto `sys.path` RELATIVE TO ITS OWN FILE. That
-    resolves from a source checkout and from nowhere else: the `fsla` wheel packages
-    the `fsla/` package alone (`tools/wheels.py`), so an installed wheel has no
-    `measure/` sibling and every relocated name raised `ModuleNotFoundError`
-    there.
-
-    **WHY A SUBPROCESS OVER A SYNTHESIZED LAYOUT.** `tests/conftest.py` puts
-    `measure/` on `sys.path` for the bench packages, so an in-process import
-    proves nothing about a wheel. This builds the INSTALLED layout -- a directory
-    whose only entry is the `fsla` package -- runs a fresh interpreter with exactly
-    that on the path, and imports the whole prefill path there. A regression
-    re-introducing a `measure/` reach fails here with the import error itself,
-    and one that merely IMPORTS a measure module fails on the second assertion.
-
-    The module list is the prefill path itself -- the facade, the prefill call, the
-    state, decode, the page codec -- and nothing else: a module the prefill path does not
-    resolve does not belong in a probe about what the prefill path resolves. The
-    general `measure/` clause is the release blocker.
-    """
+    """In a fresh interpreter the standalone ops load from the installed package without layer production."""
     import os
     import pathlib
     import subprocess
@@ -520,11 +521,13 @@ def test_the_prefill_path_imports_from_the_INSTALLED_package_layout():
             "import sys;"
             # Everything the CUDA prefill path resolves, imported by name.
             "import fsla;"
-            "from fsla.layer import FSLA;"
             "from fsla.ops.validation import refuse_backward;"
             "from fsla.ops.prefill import prefill;"
             "from fsla.ops.decode import step;"
             "from fsla.state_format import MMA_K_QUANTUM, decode_pages, encode_pages;"
+            "from fsla import Topology, RouteFactors, masks_and_density, dense_state;"
+            "assert 'fsla.routing' not in sys.modules;"
+            "from fsla.layer import FSLA;"
             # Nothing may have come from the checkout's `measure/` or `tests/` tree (by path: the
             # environment itself may sit under a directory of either name, a test's runfiles).
             f"trees = {tuple(str(r / d) for r in {root, pathlib.Path(__file__).parents[2]} for d in ('measure', 'tests'))!r};"

@@ -18,33 +18,35 @@ import pytest
 import torch
 
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.types import Topology, entmax, softmax
+from fsla.routing.projection import RouterLayout
+from fsla.routing.types import entmax, softmax
 from fsla.routing.types import tied as tied_entry
-from tests.conftest import layout_of, produce_routing, raw_side_gain
+from fsla.topology import Topology
+from tests.conftest import produce_routing, raw_side_gain
 
 #: THE FORMAT'S ROUNDING BUDGET on a row's sum: each digit is within half a u8 step of its row max, so a
-#: width-w row's sum is within w / 510 of its own sum times its max (`fsla.routing.quant`).
+#: width-w row's sum is within w / 510 of its own sum times its max (`fsla.operands.quant`).
 _ROW_BUDGET = 16 / 510 + 1e-4
 #: the fixtures' value width; it is the LAYER's fact, so a topology no longer carries one and these gates state their
 #: own.
 _D_V = 5
 
 
-def _topology(mixed: bool = False, tied: bool = False) -> Topology:
+def _layout(mixed: bool = False, tied: bool = False) -> RouterLayout:
     """A softmax level of width 4; ``mixed`` a second softmax level of width 3; ``tied`` a tied entmax level of width 3."""
     levels = [(4, softmax(), softmax())]
     if mixed:
         levels.append((3, softmax(), softmax()))
     if tied:
         levels.append((3, entmax(1.5), tied_entry()))
-    return Topology(widths=tuple(w for w, _, _ in levels), write=tuple(wr for _, wr, _ in levels),
-                    read=(tuple(r for _, _, r in levels),))
+    return RouterLayout(Topology(tuple(w for w, _, _ in levels)), tuple(wr for _, wr, _ in levels),
+                        (tuple(r for _, _, r in levels),))
 
 
-def _params(topology: Topology, *, B, L, H, dm, dtype, seed=0, gain_sides=2):
+def _params(layout: RouterLayout, *, B, L, H, dm, dtype, seed=0, gain_sides=2):
     torch.manual_seed(seed)
     x = torch.randn(B, L, dm, dtype=dtype, requires_grad=True)
-    route_W = torch.randn(H, layout_of(topology).packed_router_width, dm, dtype=dtype, requires_grad=True)
+    route_W = torch.randn(H, layout.packed_router_width, dm, dtype=dtype, requires_grad=True)
     gain_W = torch.randn(H, gain_sides, dm, dtype=dtype, requires_grad=True)
     gain_bias = torch.zeros(H, gain_sides, dtype=dtype, requires_grad=True)
     v = torch.randn(B, L, H, _D_V, dtype=dtype)
@@ -56,20 +58,20 @@ def test_producer_output_satisfies_oracle_contract_and_differentiates(dtype):
     """Item 4: run the Stage 1 oracle end-to-end on the producer's output, fp64
     and fp32, and check gradients reach every producer input (value stream,
     router weights, side gains)."""
-    topology = _topology(mixed=True)
+    layout = _layout(mixed=True)
     B, L, H, dm = 2, 9, 2, 7
     x, route_W, gain_W, gain_bias, v = _params(
-        topology, B=B, L=L, H=H, dm=dm, dtype=dtype, gain_sides=1)
+        layout, B=B, L=L, H=H, dm=dm, dtype=dtype, gain_sides=1)
 
-    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, topology)
-    assert len(out.read_levels) == topology.D
-    assert len(out.write_levels) == topology.D
-    for level, width in enumerate(topology.widths):
+    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, layout)
+    assert len(out.read_levels) == layout.D
+    assert len(out.write_levels) == layout.D
+    for level, width in enumerate(layout.widths):
         for side in (out.read_levels, out.write_levels):
             assert side[level].shape == (B, L, H, width)
             assert torch.isfinite(side[level]).all() and bool((side[level] >= 0).all())
 
-    y, _ = naive_fsla(v, out.read_levels, out.write_levels, topology, None)
+    y, _ = naive_fsla(v, out.read_levels, out.write_levels, layout.topology, None)
     assert torch.isfinite(y).all()
     y.sum().backward()
     for name, tensor in [("x", x), ("route_W", route_W), ("gain_W", gain_W), ("gain_bias", gain_bias)]:
@@ -82,21 +84,21 @@ def test_producer_output_satisfies_oracle_contract_with_a_tied_routing_level(dty
     """Item 4's gate, repeated with a tied read entry in the mix: the producer's
     packed projection, solve and storage all admit it end to end, with no code path
     that only knows two solves a level."""
-    topology = _topology(mixed=True, tied=True)
+    layout = _layout(mixed=True, tied=True)
     B, L, H, dm = 2, 9, 2, 7
     x, route_W, gain_W, gain_bias, v = _params(
-        topology, B=B, L=L, H=H, dm=dm, dtype=dtype, gain_sides=1)
+        layout, B=B, L=L, H=H, dm=dm, dtype=dtype, gain_sides=1)
 
-    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, topology)
-    assert len(out.read_levels) == len(out.write_levels) == topology.D
-    tied_index = topology.D - 1
+    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, layout)
+    assert len(out.read_levels) == len(out.write_levels) == layout.D
+    tied_index = layout.D - 1
     torch.testing.assert_close(
         out.read_levels[tied_index], out.write_levels[tied_index], rtol=0, atol=0)
-    for level, width in enumerate(topology.widths):
+    for level, width in enumerate(layout.widths):
         assert out.read_levels[level].shape == (B, L, H, width)
         assert torch.isfinite(out.read_levels[level]).all() and bool((out.read_levels[level] >= 0).all())
 
-    y, _ = naive_fsla(v, out.read_levels, out.write_levels, topology, None)
+    y, _ = naive_fsla(v, out.read_levels, out.write_levels, layout.topology, None)
     assert torch.isfinite(y).all()
     y.sum().backward()
     for name, tensor in [("x", x), ("route_W", route_W), ("gain_W", gain_W), ("gain_bias", gain_bias)]:
@@ -105,18 +107,18 @@ def test_producer_output_satisfies_oracle_contract_with_a_tied_routing_level(dty
 
 
 def test_the_write_gain_is_write_level_0s_magnitude():
-    """THE GAIN IS FOLDED INTO WRITE LEVEL 0 and nowhere else (docs/specs/interface/operands.md): on an all-softmax topology
+    """THE GAIN IS FOLDED INTO WRITE LEVEL 0 and nowhere else (docs/specs/interface/operands.md): on an all-softmax layout
     every level is unit-sum by its solve, so write level 0's row sum IS the producer's write gain -- to the format's
     rounding of that row -- and every other level, and every read level, sums to one."""
-    topology = _topology(mixed=True)
+    layout = _layout(mixed=True)
     B, L, H, dm = 1, 4, 1, 5
     x, route_W, gain_W, gain_bias, v = (t.detach() for t in _params(
-        topology, B=B, L=L, H=H, dm=dm, dtype=torch.float64, gain_sides=1))
-    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, topology)
-    gain = raw_side_gain(x, route_W, gain_W, gain_bias, layout_of(topology))
+        layout, B=B, L=L, H=H, dm=dm, dtype=torch.float64, gain_sides=1))
+    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, layout)
+    gain = raw_side_gain(x, route_W, gain_W, gain_bias, layout)
     assert float((gain - 1).abs().max()) > 1e-2, "a gain of one would make this gate vacuous"
     ones = torch.ones(B, L, H, dtype=torch.float64)
-    for level in range(topology.D):
+    for level in range(layout.D):
         torch.testing.assert_close(out.read_levels[level].sum(-1).double(), ones, rtol=0, atol=_ROW_BUDGET)
         want = gain if level == 0 else ones
         torch.testing.assert_close(out.write_levels[level].sum(-1).double(), want, rtol=_ROW_BUDGET, atol=0)
@@ -136,13 +138,12 @@ def test_the_levels_are_stored_as_their_solve_produced_them_at_fp64():
     from fsla.routing.projection import router_logits
     from tests.oracle.routing import routing_factor_levels
 
-    topology = Topology(widths=(4, 5), write=(softmax(), softmax()), read=((entmax(1.5), softmax()),))
+    layout = RouterLayout(Topology((4, 5)), (softmax(), softmax()), ((entmax(1.5), softmax()),))
     B, L, H, dm = 2, 6, 3, 7
     x, route_W, gain_W, gain_bias, v = (t.detach() for t in _params(
-        topology, B=B, L=L, H=H, dm=dm, dtype=torch.float64, gain_sides=1))
-    layout = layout_of(topology)
+        layout, B=B, L=L, H=H, dm=dm, dtype=torch.float64, gain_sides=1))
 
-    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, topology)
+    out = produce_routing(x, v, route_W, None, gain_W, gain_bias, layout)
 
     logits, _ = router_logits(x, route_W, layout, route_bias=None, projection_dtype=torch.float64)
     reads_raw, writes_raw = routing_factor_levels(logits, layout)
@@ -152,9 +153,9 @@ def test_the_levels_are_stored_as_their_solve_produced_them_at_fp64():
         T, width = tensor.shape[1], tensor.shape[2]
         return tensor.reshape(B, H, T, width).permute(0, 2, 1, 3)
 
-    #: THE FORMAT ROUNDS EACH LEVEL'S ROW against its max (`fsla.routing.quant`): |delta| <= m / 510 a digit, so a
+    #: THE FORMAT ROUNDS EACH LEVEL'S ROW against its max (`fsla.operands.quant`): |delta| <= m / 510 a digit, so a
     #: level holds to that and a leaf product to m_0 * m_1 / 255 (+ the second order term).
-    for level in range(topology.D):
+    for level in range(layout.D):
         raw = unfold(reads_raw[level])
         bound = raw.abs().amax(-1, keepdim=True) / 510.0 * 1.01 + 1e-13
         excess = ((out.read_levels[level] - raw).abs() - bound).clamp_min(0)
@@ -177,7 +178,7 @@ def test_sparse_projection_preserves_a_sub_ulp_signal_before_biased_addition():
     from fsla.routing.producer import Routing, RoutingTerm
     from fsla.routing.projection import ProducerWeights
 
-    routing = Routing(topology=(256,), write=RoutingTerm((entmax(2.0),), gain=False),
+    routing = Routing(widths=(256,), write=RoutingTerm((entmax(2.0),), gain=False),
                       read=(RoutingTerm((tied_entry(),), gain=False),), bias=True)
 
     def solve(dtype):

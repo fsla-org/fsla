@@ -15,10 +15,10 @@ import pytest
 import torch
 
 import fsla
+from fsla.operands.quant import tile_shape
 from fsla.ops import decode as decode_ops
 from fsla.ops.descriptor import Descriptor
 from fsla.ops.produce import produce_decode
-from fsla.routing.quant import tile_shape
 
 
 @pytest.mark.parametrize("routes", [None, SimpleNamespace(tokens=1, compact=True)])
@@ -28,7 +28,7 @@ def test_direct_decode_requires_a_route_factors_bundle(routes):
 
 
 def _layer_step(logical):
-    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((fsla.softmax(),)),
+    routing = fsla.Routing(widths=(16,), write=fsla.RoutingTerm((fsla.softmax(),)),
                            read=(fsla.RoutingTerm((fsla.softmax(),)),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=logical).double()
     x = torch.ones(1, 1, 32, dtype=torch.float64)
@@ -57,7 +57,8 @@ def test_decode_accepts_the_layer_producers_padded_values_and_state(logical, wid
 
 def test_decode_refuses_a_state_with_the_same_head_count_split_across_different_sequences():
     layer, routes, values = _layer_step(32)
-    state = fsla.dense_state(layer.routing, batch=2, write_heads=1, d_v=32, device=values.device)
+    state = fsla.dense_state(layer.routing.topology, order=layer.routing.layout().preferred_order,
+                             batch=2, write_heads=1, d_v=32, device=values.device)
     with pytest.raises(ValueError, match=r"state \[B, H_w\]=\(1, 2\).*got \(2, 1\)"):
         fsla.decode_step(routes, values, state)
 
@@ -79,7 +80,7 @@ class _Entry:
 
 @pytest.mark.parametrize("widths, read_terms", [((16, 32), 1), ((64, 256), 2), ((256, 256), 4)])
 def test_the_step_hands_the_entry_the_compact_rows_and_reads_its_output_by_write_head(monkeypatch, widths, read_terms):
-    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+    routing = fsla.Routing(widths=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * read_terms)
     torch.manual_seed(5)
     d_v = 16

@@ -7,11 +7,11 @@ import pytest
 import torch
 from fsla_devtools.compare import allowances
 
+from fsla.operands.factors import RouteFactors
 from fsla.ops.constants import READOUT_EPS
 from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.factors import RouteFactors
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 from tests.oracle.cells import prefill_readout_cell, with_gain
 from tests.oracle.draws import _decay_dials, _simplex, _topology
 from tests.oracle.tolerances import PREFILL_READOUT, PREFILL_READOUT_ROUNDING, readout_share
@@ -37,7 +37,7 @@ def _draw(widths, H, H_w, decayed, seed):
 def _run(widths, read, write, v, g_write, state, dials):
     decay = None if dials is None else LeafMassDecay(dials=dials)
     return naive_fsla(
-        v, read, with_gain(write, g_write), _topology(widths, read[0].shape[2] // v.shape[2]), decay,
+        v, read, with_gain(write, g_write), _topology(widths), decay,
         initial_state=state, output_final_state=True
     )
 
@@ -93,7 +93,7 @@ def test_the_decay_is_the_write_heads():
 @pytest.mark.parametrize("window", [1, 2])
 def test_opposite_terms_cancel_but_their_magnitudes_add(monkeypatch, window):
     monkeypatch.setattr("fsla.ops.window.window_of", lambda: window)
-    topology = Topology.opaque((2,), read_terms=2)
+    topology = Topology((2,))
     reads = torch.eye(2).expand(1, 2, 2, 2)
     writes = torch.eye(2).reshape(1, 2, 1, 2)
     routes = RouteFactors.from_levels(topology, (reads,), (writes,))
@@ -106,10 +106,3 @@ def test_opposite_terms_cancel_but_their_magnitudes_add(monkeypatch, window):
     expected = (1 + PREFILL_READOUT_ROUNDING) * 2 * error / ((1 - error) * (2 + READOUT_EPS))
     assert allowance.shape == y.shape
     assert allowance[0, 1, 0, 0].item() == pytest.approx(expected)
-
-
-@pytest.mark.parametrize("declared", [1, 3])
-def test_the_topologys_read_terms_must_be_the_planes_ratio(declared):
-    read, write, v, g_write, state, _ = _draw((4, 4), 4, 2, False, seed=6)
-    with pytest.raises(ValueError, match=f"read_terms={declared}"):
-        naive_fsla(v, read, with_gain(write, g_write), _topology((4, 4), declared), None, initial_state=state)

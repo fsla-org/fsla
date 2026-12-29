@@ -36,7 +36,7 @@ filegroup(
     name = "carry_plan",
     srcs = [
         "carry_plan.py",
-        "//fsla/routing:masks",
+        "//fsla/operands:masks",
         ":_ext",
         ":init",
     ],
@@ -54,7 +54,7 @@ filegroup(
     name = "decode",
     srcs = [
         "decode.py",
-        "//fsla/routing:factors",
+        "//fsla/operands:factors",
         "//fsla:_state",
         ":_ext",
         ":constants",
@@ -89,8 +89,8 @@ filegroup(
     name = "prefill",
     srcs = [
         "prefill.py",
-        "//fsla/routing:factors",
-        "//fsla/routing:masks",
+        "//fsla/operands:factors",
+        "//fsla/operands:masks",
         "//fsla:_state",
         ":_ext",
         ":carry",
@@ -108,13 +108,13 @@ filegroup(
     name = "produce",
     srcs = [
         "produce.py",
+        "//fsla/operands:factors",
+        "//fsla/operands:init",
+        "//fsla/operands:masks",
+        "//fsla/operands:quant",
         "//fsla/routing:composition",
-        "//fsla/routing:factors",
-        "//fsla/routing:init",
-        "//fsla/routing:masks",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
-        "//fsla/routing:quant",
         "//fsla/routing:types",
         ":_ext",
         ":descriptor",
@@ -145,7 +145,7 @@ filegroup(
     name = "validation",
     srcs = [
         "validation.py",
-        "//fsla/routing:factors",
+        "//fsla/operands:factors",
         ":init",
     ],
 )

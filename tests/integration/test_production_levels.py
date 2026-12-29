@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import pytest
 import torch
-from conftest import fuse_gain_columns, layout_of, produce_routing, raw_side_gain
+from conftest import fuse_gain_columns, produce_routing, raw_side_gain
 from fsla_devtools.compare import Cell, assert_slots_close
 
 from fsla.routing import composition
 from fsla.routing.composition import route_logits, routing_levels
 from fsla.routing.producer import Routing, RoutingTerm
 from fsla.routing.projection import ProducerWeights, RouterLayout
-from fsla.routing.types import Topology, entmax, softmax, tied
+from fsla.routing.types import entmax, softmax, tied
+from fsla.topology import Topology
 from tests.oracle.routing import routing_factor_levels as oracle_factor_levels
 from tests.oracle.tolerances import (
     ENTMAX_GRADIENTS,
@@ -34,7 +35,7 @@ _CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="fused producti
 
 
 def _layout(widths, write, read) -> RouterLayout:
-    return RouterLayout(Topology(widths=tuple(widths), write=tuple(write), read=tuple(read)))
+    return RouterLayout(Topology(tuple(widths)), tuple(write), tuple(read))
 
 
 #: the shapes every solve gate sweeps
@@ -126,14 +127,14 @@ def _check_against_oracle(layout: RouterLayout, logits, *, label: str):
     oracle_reads, oracle_writes = oracle_factor_levels(oracle, layout)
 
     assert len(reads) == len(writes) == layout.D
-    topology, S, T = layout.topology, logits.shape[0], logits.shape[1]
+    S, T = logits.shape[0], logits.shape[1]
     for level in range(layout.D):
         assert reads[level].shape == (S * layout.read_terms, T, layout.widths[level])
         assert writes[level].shape == (S, T, layout.widths[level])
-        if topology.can_zero("read", level):
+        if layout.can_zero("read", level):
             _assert_support_identical(
                 reads[level], oracle_reads[level], f"{label} read level {level}")
-        if topology.can_zero("write", level):
+        if layout.can_zero("write", level):
             _assert_support_identical(
                 writes[level], oracle_writes[level], f"{label} write level {level}")
         _assert_levels_match(reads[level], oracle_reads[level])
@@ -209,16 +210,15 @@ def test_the_solve_never_reaches_the_reference_cpu(monkeypatch):
     assert logits.grad is not None
 
 
-def _producer_topology(alpha: float) -> Topology:
-    return Topology(widths=(4, 3), write=(entmax(alpha), softmax()), read=((tied(), softmax()),))
+def _producer_layout(alpha: float) -> RouterLayout:
+    return RouterLayout(Topology((4, 3)), (entmax(alpha), softmax()), ((tied(), softmax()),))
 
 
 _D_V = 32
 
 
-def _producer_params(topology: Topology, *, dtype, device, sides, B=2, L=48, H=2, dm=16,
+def _producer_params(layout: RouterLayout, *, dtype, device, sides, B=2, L=48, H=2, dm=16,
                      seed=404):
-    layout = layout_of(topology)
     generator = torch.Generator(device=device).manual_seed(seed)
 
     def _randn(*shape):
@@ -233,10 +233,10 @@ def _producer_params(topology: Topology, *, dtype, device, sides, B=2, L=48, H=2
     }
 
 
-def _run_producer(params, topology):
+def _run_producer(params, layout):
     return produce_routing(
         params["x"], params["v"], params["route_W"], None, params["gain_W"],
-        params["gain_bias"], topology)
+        params["gain_bias"], layout)
 
 
 @_CUDA
@@ -256,17 +256,17 @@ def test_the_projection_lands_inside_its_bf16_output_envelope():
     envelope is built from. MEASURED 2026-09-14: the worst slot sits at 0.40 of its
     allowance.
     """
-    topology = _producer_topology(1.5)
-    params = _producer_params(topology, dtype=torch.float32, device="cuda", sides=1)
-    logits = _production_logits(topology, params)
+    layout = _producer_layout(1.5)
+    params = _producer_params(layout, dtype=torch.float32, device="cuda", sides=1)
+    logits = _production_logits(layout, params)
     assert logits.dtype is torch.bfloat16
 
     oracle_params = {name: tensor.to(torch.float64) for name, tensor in params.items()}
-    logits64 = _production_logits(topology, oracle_params)
+    logits64 = _production_logits(layout, oracle_params)
     assert logits64.dtype is torch.float64
 
     magnitudes = {name: tensor.to(torch.float64).abs() for name, tensor in params.items()}
-    terms = _production_logits(topology, magnitudes)
+    terms = _production_logits(layout, magnitudes)
     assert_slots_close(_flat64(logits), logits64, rule=PROJECTION_LOGITS, cell=Cell(magnitudes=terms),
                        what="the routing logits")
 
@@ -279,12 +279,12 @@ def _logit_floor(params, logits64) -> float:
     return 2.0 * U_BF16 * operands + float(bf16_rounding(logits64.abs().max()))
 
 
-def _production_logits(topology, params):
+def _production_logits(layout, params):
     """The routing logits the shipped producer computes for these parameters: its projection step
     (`route_logits`), under the caller's parameter tensors -- reconstructing it is how a gate ends up measuring a
     second implementation."""
-    routing = Routing(topology=topology.widths, write=RoutingTerm(topology.write, gain=bool(params["gain_W"].shape[1])),
-                      read=tuple(RoutingTerm(levels, gain=False) for levels in topology.read))
+    routing = Routing(widths=layout.widths, write=RoutingTerm(layout.write, gain=bool(params["gain_W"].shape[1])),
+                      read=tuple(RoutingTerm(levels, gain=False) for levels in layout.terms))
     weights = ProducerWeights(route_W=fuse_gain_columns(params["route_W"], params["gain_W"]), route_bias=None,
                               gain_bias=params["gain_bias"], v_W=params["x"].new_zeros(0))
     logits, _ = route_logits(params["x"], routing, weights)
@@ -318,19 +318,18 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
     amplitude of ~0 (entmax's `((z - tau)/2)^2` is continuous at the boundary), so a
     flip large enough to matter is a flip large enough to fail this.
     """
-    topology = _producer_topology(alpha)
-    layout = layout_of(topology)
+    layout = _producer_layout(alpha)
 
     production_params = _producer_params(
-        topology, dtype=torch.float32, device="cuda", sides=1)
+        layout, dtype=torch.float32, device="cuda", sides=1)
     oracle_params = {name: tensor.to(torch.float64) for name, tensor in production_params.items()}
 
-    logits = _production_logits(topology, production_params)
+    logits = _production_logits(layout, production_params)
     # Match the fused projection's operand dtype while keeping the original draw for the FP64 comparison.
-    production = _run_producer({**production_params, "x": production_params["x"].bfloat16()}, topology)
+    production = _run_producer({**production_params, "x": production_params["x"].bfloat16()}, layout)
     # Only the FP64 composition uses the independent solver.
     monkeypatch.setattr(composition, "routing_levels", oracle_factor_levels)
-    oracle = _run_producer(oracle_params, topology)
+    oracle = _run_producer(oracle_params, layout)
 
     #: THE ENVELOPE RE-DERIVES with the projection's operand class, it is not widened.
     #: The two arms are handed logits differing by the projection's declared class
@@ -353,14 +352,14 @@ def test_producer_production_path_matches_its_oracle_path(monkeypatch, alpha, ca
 
     flips = elements = 0
     flipped_mass = 0.0
-    for level in range(topology.D):
+    for level in range(layout.D):
         level_0_write = (production.write_levels[level] / gain, oracle.write_levels[level] / gain,
-                         topology.can_zero("write", level), envelope + envelope / (2.0 * gain))
+                         layout.can_zero("write", level), envelope + envelope / (2.0 * gain))
         for got, want, zeroable, extra in (
             (production.read_levels[level], oracle.read_levels[level],
-             topology.can_zero("read", level), torch.full_like(gain, envelope)),
+             layout.can_zero("read", level), torch.full_like(gain, envelope)),
             level_0_write if level == 0 else (production.write_levels[level], oracle.write_levels[level],
-                                              topology.can_zero("write", level), torch.full_like(gain, envelope)),
+                                              layout.can_zero("write", level), torch.full_like(gain, envelope)),
         ):
             want, extra = want.to(got.dtype), extra.expand_as(got)
             if not zeroable:

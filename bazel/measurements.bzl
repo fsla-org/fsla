@@ -82,29 +82,29 @@ def session_identity(package, cell):
     the kernel's package and the cell. Each session's place, the kernel it is of, is warpline's, read from what ran."""
     return "%s@%s" % (package, cell)
 
-def _kernel_inspect_impl(name, visibility, arm, cells, package, clocks, reps, counter_reps, detail):
+def _kernel_inspect_impl(name, visibility, arm, cells, package, clocks, reps, counter_reps, stamp_level):
     check_kernel_target(name, "inspect", arm, package)
     for cell in checked_cells(name, cells):
-        _cell_sessions(cell_target(name, cells, cell), visibility, arm, cell, package, clocks, reps, counter_reps, detail)
+        _cell_sessions(cell_target(name, cells, cell), visibility, arm, cell, package, clocks, reps, counter_reps, stamp_level)
 
-    #: the first cell's suffixed name, the unsuffixed overlap's
+    #: The first cell also has a fully qualified name.
     native.alias(name = "%s.%s" % (name, cells[0]), visibility = visibility, actual = ":" + name)
 
-def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_reps, detail):
+def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_reps, stamp_level):
     """One cell's sessions and their overlap, `name` the cell's target (`cell_target`): its timing entry's arm `arm`, every
     session of the cell's identity (`session_identity`)."""
     identity = session_identity(package, cell)
     entry = "//measure:%s_%s" % (arm, cell)
 
-    #: THE STAMPED TWIN ENTRY: the timing entry at the stamp level coarse, the arm the stamped sessions run
-    timing_entry(
-        name = name + ".entry_stamped",
-        cells = ["@fsla_cells//:" + cell],
-        executor = "measure.provider:timed",
-        params = json.encode({"arm": arm, "stamp_level": 1}),
-        tags = ["manual"],
-    )
-    if detail:
+    if stamp_level:
+        timing_entry(
+            name = name + ".entry_stamped",
+            cells = ["@fsla_cells//:" + cell],
+            executor = "measure.provider:timed",
+            params = json.encode({"arm": arm, "stamp_level": 1}),
+            tags = ["manual"],
+        )
+    if stamp_level == 2:
         timing_entry(
             name = name + ".entry_detailed",
             cells = ["@fsla_cells//:" + cell],
@@ -154,6 +154,9 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
             venv = VENV,
             **common
         )
+        if not stamp_level:
+            native.alias(name = session, actual = ":" + session + ".plain", visibility = visibility)
+            continue
         warpline_session(
             name = session + ".coarse",
             entry = ":%s.entry_stamped" % name,
@@ -176,7 +179,7 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
             venv = VENV,
             **common
         )
-        if detail:
+        if stamp_level == 2:
             warpline_session(
                 name = session + ".detail_bare",
                 entry = ":%s.entry_detailed" % name,
@@ -197,12 +200,13 @@ def _cell_sessions(name, visibility, arm, cell, package, clocks, reps, counter_r
 
 kernel_inspect = macro(
     doc = """`:inspect`, warpline's SESSIONS of the kernel and their OVERLAP, for debugging and inspection, on each of its cells, one cell a run:
-    the first cell's under `inspect` (`inspect.<first cell>` an alias of the overlap), each other's under `inspect.<cell>`, and under each a
+    the first cell's under `inspect` (`inspect.<first cell>` an alias), each other's under `inspect.<cell>`, and under each a
     target a clock of `clocks` (0: the card's own clock; a level in MHz: `.<mhz>`). Every session of a cell names its IDENTITY, the
     kernel's package and the cell (`session_identity`), the caller's own text: the kernel it is of, its place, is warpline's, read from
     what ran (the profile's one kernel; a stamped-only run's, the harness's probe of its launch). No kernel's name is declared here.
 
-    `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools' harness over a
+    At level zero `:inspect` aliases `:inspect.plain`. Counters are available at every level.
+    At coarse and above `:inspect` is three sessions (`warpline_session`: one build under one setting of the instruments, its reps run by devtools' harness over a
     timing entry, a device action of its own) and their overlap (`warpline_overlap`, a CPU action): `inspect.plain` (the unstamped arm
     profiled: its time-sampled series), `inspect.coarse` (the coarse-stamped arm's twin entry, `inspect.entry_stamped`, profiled: its records and
     series) and `inspect.coarse_bare` (the stamped arm outside the profiler, the L2 flushed before each rep as `:time`'s: a real run's
@@ -220,7 +224,7 @@ kernel_inspect = macro(
         "clocks": attr.int_list(default = [0], configurable = False, doc = "0, the card's own clock, and the levels to lock, MHz: an `:inspect` each"),
         "reps": attr.int(default = 30, configurable = False, doc = "the call's repetitions in each session the overlap stacks (the sampled and the stamped ones)"),
         "counter_reps": attr.int(default = 3, configurable = False, doc = "the call's repetitions in `inspect.counters`, the per-instruction counters' own short session"),
-        "detail": attr.bool(configurable = False, doc = "the kernel has a detail stamp level (a phase's steps, its climb's): `inspect.detail_bare`, its arm at detail outside the profiler, the L2 flushed, is made beside the three"),
+        "stamp_level": attr.int(default = 0, values = [0, 1, 2], configurable = False, doc = "Highest inspection level supported on these cells. 0 plain, 1 coarse, 2 detail."),
     },
 )
 

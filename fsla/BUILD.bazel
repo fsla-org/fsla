@@ -16,10 +16,9 @@ filegroup(
     name = "_state",
     srcs = [
         "_state.py",
-        "//fsla/routing:topology",
-        "//fsla/routing:types",
         ":init",
         ":state_format",
+        ":topology",
     ],
 )
 
@@ -60,6 +59,14 @@ filegroup(
     ],
 )
 
+filegroup(
+    name = "topology",
+    srcs = [
+        "topology.py",
+        ":init",
+    ],
+)
+
 #: EVERY MODULE of the package, for what carries or reads the whole of it (a timing entry's bundle, a check that walks the source)
 filegroup(
     name = "package",
@@ -71,6 +78,10 @@ filegroup(
         "//fsla/execution:prefill",
         "//fsla/execution:selectors",
         "//fsla/execution:strategies",
+        "//fsla/operands:factors",
+        "//fsla/operands:init",
+        "//fsla/operands:masks",
+        "//fsla/operands:quant",
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
         "//fsla/ops:carry_plan",
@@ -90,20 +101,17 @@ filegroup(
         "//fsla/oracle:naive",
         "//fsla/routing:activations",
         "//fsla/routing:composition",
-        "//fsla/routing:factors",
         "//fsla/routing:init",
-        "//fsla/routing:masks",
         "//fsla/routing:producer",
         "//fsla/routing:projection",
-        "//fsla/routing:quant",
         "//fsla/routing:side_gain",
-        "//fsla/routing:topology",
         "//fsla/routing:types",
         "//fsla:_state",
         "//fsla:init",
         "//fsla:layer",
         "//fsla:projections",
         "//fsla:state_format",
+        "//fsla:topology",
     ],
 )
 

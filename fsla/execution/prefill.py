@@ -73,7 +73,8 @@ def check_state(routing, state, context):
     if state.shape != expected or state.device != context.device:
         raise ValueError(f"expected continuation state {expected} on {context.device}, "
                          f"got {state.shape} on {state.device}")
-    state.format.check(format_of(routing.topology, batch_heads=context.batch * context.write_heads, d_v=width))
+    state.format.check(format_of(routing.topology, order=state.format.order,
+                                 batch_heads=context.batch * context.write_heads, d_v=width))
 
 
 def head_first(layer, context, shape, x, weights, state):
@@ -93,7 +94,8 @@ def _assemble(layer, context, shape, x, weights, state):
         batch, heads = slice(*block.batch), slice(*block.heads)
         live = None if state is None else state._view(block.batch, block.heads)
         if live is None and shape.steps > 1:
-            live = dense_state(layer.routing, batch=batch.stop - batch.start, write_heads=heads.stop - heads.start,
+            live = dense_state(layer.routing.topology, order=layer.routing.layout().preferred_order,
+                               batch=batch.stop - batch.start, write_heads=heads.stop - heads.start,
                                d_v=width, device=x.device)
         for start, end in bounds:
             _block_step(layer, x, weights, block, start, end, live, out=out[batch, start:end, heads])
@@ -109,7 +111,8 @@ def token_first(layer, context, shape, x, weights, state):
     width, full = context.value_width, context.output == "full"
     blocks = shape.blocks(context.batch, context.write_heads)
     live = state if state is not None else dense_state(
-        layer.routing, batch=context.batch, write_heads=context.write_heads, d_v=width, device=x.device)
+        layer.routing.topology, order=layer.routing.layout().preferred_order,
+        batch=context.batch, write_heads=context.write_heads, d_v=width, device=x.device)
     out = (torch.empty_like(x, memory_format=torch.contiguous_format) if full
            else x.new_empty((context.batch, context.length, context.write_heads, width), dtype=torch.bfloat16))
     for start, end in shape.bounds(context.length):
@@ -138,4 +141,5 @@ def step(layer, x: torch.Tensor, weights: ProducerWeights, state, *, out=None):
     routes, values, masks, density = produce_prefill(x, layer.routing, weights, whole_tiles=True)
     if out is None:
         out = values.new_empty((x.shape[0], x.shape[1], routes.write_heads, layer.op_d_v), dtype=torch.bfloat16)
-    return _prefill_into(routes, values, masks, density, state=state, out=out)
+    return _prefill_into(routes, values, masks, density, state=state, out=out,
+                         order=layer.routing.layout().preferred_order)

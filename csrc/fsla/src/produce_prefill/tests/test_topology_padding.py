@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """PADDING AT THE PRODUCER: the descriptor's logical-vs-padded split.
 
-No CUDA/GPU anywhere in this file: `fsla.routing.topology.padded_level_width` and
-`Topology.padded_widths`/`.padded()`, the one derivation of the aligned widths the producer writes, are pure
+No CUDA/GPU anywhere in this file: `fsla.topology.padded_level_width` and
+`Topology.padded_widths`, the one derivation of the aligned widths the producer writes, are pure
 Python/dataclass derivations. `tests/integration/test_padding_seam.py` is the fp64 oracle's half,
 `csrc/fsla/src/carry/tests/test_carry_contract.py` the kernel boundary's.
 
@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from fsla.routing.topology import PADDED_LEVEL_FLOOR, padded_level_width
-from fsla.routing.types import Topology, entmax, softmax, tied
+from fsla.topology import PADDED_LEVEL_FLOOR, Topology, padded_level_width
 
 
 def test_the_floor_matches_the_states_own_floor():
@@ -45,7 +44,7 @@ def test_padded_level_width_refuses_a_non_positive_or_inexact_width():
 
 def _topology(widths):
     widths = tuple(widths)
-    return Topology(widths=widths, write=(softmax(),) * len(widths), read=((softmax(),) * len(widths),))
+    return Topology(widths)
 
 
 def test_topology_widths_stays_logical_forever():
@@ -64,21 +63,3 @@ def test_topology_widths_stays_logical_forever():
 def test_topology_padded_widths_is_per_level_padded_level_width(widths, padded):
     topology = _topology(widths)
     assert topology.padded_widths == padded
-
-
-def test_topology_is_padded_predicate():
-    assert _topology((256, 256)).is_padded
-    assert not _topology((31, 45)).is_padded
-
-
-def test_topology_padded_returns_an_equivalent_topology_at_the_padded_widths():
-    topology = Topology(widths=(31, 45), write=(entmax(1.5), softmax()), read=((tied(), entmax(2.0)), (softmax(), tied())))
-    padded = topology.padded()
-    assert padded.widths == (32, 64)
-    #: every activation and marker is kept, so the padded Topology describes the SAME model, never a different one.
-    assert padded.write == topology.write and padded.read == topology.read
-
-
-def test_topology_padded_is_idempotent_on_an_already_padded_topology():
-    topology = _topology((256, 256))
-    assert topology.padded().widths == topology.widths

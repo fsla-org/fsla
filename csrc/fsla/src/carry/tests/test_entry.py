@@ -13,7 +13,7 @@ def test_prepare_carry_keeps_workspace_and_operands(monkeypatch):
     """Exercise binding on CPU without loading the CUDA extension."""
     digits = torch.zeros(1, 1, 64, 16, dtype=torch.uint8)
     level = SimpleNamespace(data=digits)
-    routes = SimpleNamespace(read=(level,), write=(level,), aligned_topology=SimpleNamespace(widths=(16,)),
+    routes = SimpleNamespace(read=(level,), write=(level,), topology=SimpleNamespace(padded_widths=(16,)),
                              read_terms=1, term_planes=1, batch=1, write_heads=1, tokens=64)
     masks = SimpleNamespace(read_terms=1, read=((None,),), write=(None,), entry=lambda *_: None)
     descriptor = SimpleNamespace(words=(12, 34))

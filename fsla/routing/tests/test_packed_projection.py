@@ -2,13 +2,14 @@ import pytest
 import torch
 
 from fsla.routing.projection import RouterLayout, router_logits
-from fsla.routing.types import Topology, entmax, softmax, tied
+from fsla.routing.types import entmax, softmax, tied
+from fsla.topology import Topology
 
 
 def _layout(levels, untied_levels, branch, read_terms=1):
     """``levels`` softmax levels of width ``branch``; the read entry of a level not in ``untied_levels`` is tied."""
     read = tuple(softmax() if level in untied_levels else tied() for level in range(levels))
-    return RouterLayout(Topology(widths=(branch,) * levels, write=(softmax(),) * levels, read=(read,) * read_terms))
+    return RouterLayout(Topology((branch,) * levels), (softmax(),) * levels, (read,) * read_terms)
 
 
 def _reference(hidden, route_W, bias):
@@ -46,7 +47,7 @@ def test_the_packed_router_is_the_projection_and_its_gradients(untied_levels):
 def test_a_tied_read_entry_has_no_columns_of_its_own():
     """A tied entry reads the write side's routing on its level: the projection carries no column for it, and its
     level's rows are the write solve's."""
-    layout = RouterLayout(Topology(widths=(4, 3), write=(entmax(1.5), softmax()), read=((tied(), softmax()),)))
+    layout = RouterLayout(Topology((4, 3)), (entmax(1.5), softmax()), ((tied(), softmax()),))
     #: write-0 (w=4), write-1 (w=3), read-1 (untied, w=3) -> 10 columns
     assert layout.packed_router_width == 10
     assert layout.read_columns(0, 0) is None and layout.read_columns(0, 1) == slice(7, 10)

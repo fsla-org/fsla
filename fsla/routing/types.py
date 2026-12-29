@@ -1,16 +1,10 @@
-"""The routing's contract types: the activations, the tied marker and the topology.
-
-A routing is declared ONCE as a :class:`Topology`: the level widths, one flat activation a write level, and the read
-terms' activations -- one tuple per term -- each entry an activation or the
-:func:`tied` marker. The layer's declaration (:class:`fsla.routing.producer.Routing`) builds one, and a bundle
-(:class:`fsla.routing.factors.RouteFactors`) carries the one its rows are shaped by.
-"""
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Activation declarations and sharing markers for the FSLA producer."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
-from math import prod
 from typing import Any, TypeAlias
 
 from fsla.routing.activations import (
@@ -18,11 +12,6 @@ from fsla.routing.activations import (
     ActivationTag,
     properties_for,
     validate_alpha,
-)
-from fsla.routing.topology import (
-    padded_level_width,
-    validate_level_width,
-    validate_routing_shape,
 )
 
 
@@ -108,29 +97,6 @@ Activation: TypeAlias = RoutingActivation
 
 
 @dataclass(frozen=True, slots=True)
-class OpaqueActivation:
-    """The activation of a cell this package did not solve.
-
-    A caller of the op with its own levels builds the bundle with
-    :meth:`~fsla.routing.factors.RouteFactors.from_levels`, so a level may be filled by a map with no registry row of
-    its own. Its cell still has to answer every question the rules ask -- density and ratification -- and it answers
-    them from ONE row, ``("opaque", None)``, whose columns are argued in ``fsla/routing/activations.py``.
-    """
-
-    @property
-    def tag(self) -> ActivationTag:
-        return ("opaque", None)
-
-    @property
-    def properties(self) -> ActivationProperties:
-        return properties_for(self.tag, owner="OpaqueActivation")
-
-    @property
-    def can_zero(self) -> bool:
-        return self.properties.exact_zeros
-
-
-@dataclass(frozen=True, slots=True)
 class Tied:
     """THE TIED MARKER, a read entry's position-held statement that this read term's level IS the write side's on that
     level: the same rows, one solve, no read logits of its own. It is a marker and not an activation -- it has no
@@ -143,7 +109,7 @@ def tied() -> Tied:
 
 
 #: One entry of a read term's tuple.
-ReadEntry: TypeAlias = SoftmaxActivation | EntmaxActivation | OpaqueActivation | Tied
+ReadEntry: TypeAlias = SoftmaxActivation | EntmaxActivation | Tied
 
 
 def _checked_activation(activation, *, owner: str) -> None:
@@ -151,134 +117,3 @@ def _checked_activation(activation, *, owner: str) -> None:
     if not activation_properties(activation, owner=owner).nonnegative:
         raise ValueError(f"{owner}: {activation!r}'s registry row is not nonnegative, and every routing activation is "
                          "(the readout is normalized; signed weights arrive with the unnormalized readout, together)")
-
-
-@dataclass(frozen=True, slots=True)
-class Topology:
-    """THE ROUTING, DECLARED ONCE: the level widths, a flat activation a write level, and the read terms' tuples.
-
-    ``widths``: one width a level, outermost first, ``D = len(widths)`` in ``[1, 4]`` and each in ``[1, 256]``
-    (``validate_routing_shape``). ``write``: one activation a level. ``read``: one tuple a read term, ``G`` of them (a
-    caller can repeat entries as ``(row,) * G``) -- each tuple one entry a level, an activation or :func:`tied`. Every
-    read term has the write side's widths: the read side states none. Every activation is a registry row, and the row
-    nonnegative.
-
-    **The value width is not here, and that is the point.** ``d_v`` is the width of the state each leaf holds, a fact
-    about the VALUE stream: the layer sizes ``v_proj``/``o_proj`` with it and the op reads it off the values at call
-    time.
-    """
-
-    widths: tuple[int, ...]
-    write: tuple[Any, ...]
-    read: tuple[tuple[ReadEntry, ...], ...]
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.widths, (tuple, list)):
-            raise TypeError(f"Topology.widths is one width a level, a tuple of ints, got {self.widths!r}")
-        widths = tuple(self.widths)
-        for level, width in enumerate(widths):
-            validate_level_width(width, owner=f"Topology.widths[{level}]")
-        validate_routing_shape(widths, owner="Topology")
-        D = len(widths)
-        if not isinstance(self.write, (tuple, list)) or len(self.write) != D:
-            raise ValueError(f"Topology.write is one activation a level (D={D}), got {self.write!r}")
-        write = tuple(self.write)
-        for level, activation in enumerate(write):
-            _checked_activation(activation, owner=f"Topology.write[{level}]")
-        if not isinstance(self.read, (tuple, list)) or not self.read:
-            raise ValueError(f"Topology.read is one tuple a read term, got {self.read!r}")
-        read = []
-        for g, entries in enumerate(self.read):
-            if not isinstance(entries, (tuple, list)) or len(entries) != D:
-                raise ValueError(f"Topology.read[{g}] is one entry a level, the topology's depth D={D}; got "
-                                 f"{entries!r}")
-            for level, entry in enumerate(entries):
-                if type(entry) is not Tied:
-                    _checked_activation(entry, owner=f"Topology.read[{g}][{level}]")
-            read.append(tuple(entries))
-        object.__setattr__(self, "widths", widths)
-        object.__setattr__(self, "write", write)
-        object.__setattr__(self, "read", tuple(read))
-
-    @classmethod
-    def opaque(cls, widths, read_terms: int = 1) -> Topology:
-        """The topology of levels this package did not solve, ``read_terms`` read terms per write head: every cell the
-        ``("opaque", None)`` row."""
-        widths = tuple(widths)
-        return cls(widths=widths, write=(OpaqueActivation(),) * len(widths),
-                   read=((OpaqueActivation(),) * len(widths),) * read_terms)
-
-    @property
-    def D(self) -> int:
-        return len(self.widths)
-
-    @property
-    def padded_widths(self) -> tuple[int, ...]:
-        """Per-level ``B_l``: the next power of two at or above 16 that admits ``b_l``.
-
-        The KERNEL-FACING widths (``StateFormat.B``'s law): every ``B_l`` this
-        property names is already a legal ``fsla._state.StateFormat`` level width.
-        Derived from :attr:`widths` alone -- never a second input a caller supplies,
-        so a padded width can never disagree with the logical one it pads.
-        """
-        return tuple(padded_level_width(width) for width in self.widths)
-
-    @property
-    def is_padded(self) -> bool:
-        """Whether every level is ALREADY at its padded width -- the dense fast path.
-
-        ``widths == padded_widths`` for an ideal (power-of-two >= 16, every level)
-        model: :meth:`padded` still returns an equivalent ``Topology`` in that case,
-        so a caller may always call it uniformly (docs/rules/kernels/no-fuzzy-threshold.md: a structure
-        branch is a derived fact, never a data-dependent shortcut).
-        """
-        return self.widths == self.padded_widths
-
-    def padded(self) -> Topology:
-        """The SAME routing at its aligned widths: every activation and marker kept, each width padded. It is the
-        topology the producer writes its data in (``RouteFactors.aligned_topology``)."""
-        return Topology(widths=self.padded_widths, write=self.write, read=self.read)
-
-    @property
-    def N(self) -> int:
-        """Leaf capacity: ``N = prod_l width_l`` -- derived, never configured."""
-        return prod(self.widths)
-
-    @property
-    def radix_strides(self) -> tuple[int, ...]:
-        """MSB-first mixed-radix strides: ``stride_l = prod(width_{l+1..D-1})``."""
-        widths = self.widths
-        return tuple(prod(widths[index + 1:]) for index in range(len(widths)))
-
-    @property
-    def read_terms(self) -> int:
-        """One term per declared read tuple."""
-        return len(self.read)
-
-    def read_activation(self, g: int, level: int):
-        """Term ``g``'s activation on ``level``, a tied entry the write side's (``g`` indexes :attr:`read`)."""
-        entry = self.read[g][level]
-        return self.write[level] if type(entry) is Tied else entry
-
-    def can_zero(self, side: str, level: int) -> bool:
-        """Whether ``side``'s ``level`` may hold exact zeros, from the registry: the write activation's ``exact_zeros``,
-        and on the read side any read term's."""
-        if side == "write":
-            return activation_properties(self.write[level]).exact_zeros
-        if side == "read":
-            return any(activation_properties(self.read_activation(g, level)).exact_zeros
-                       for g in range(len(self.read)))
-        raise ValueError(f"side must be 'read' or 'write', got {side!r}")
-
-
-@cache
-def mask_rows(topology) -> tuple[tuple[bool, ...], ...]:
-    """WHICH (HEAD, LEVEL)S CAN MAKE EXACT ZEROS, in the density's rows: ``G + 1`` tuples of a bool a level, rows
-    ``0 .. G - 1`` read term ``g`` (a tied entry the write side's activation), row ``G`` the write side -- from the
-    declaration's activation metadata (an opaque level, which may have zeros, included) and never from the data; asked
-    once a topology. THE PREFILL'S MASKS: the producer makes a mask
-    exactly for these (head, level)s and leaves the rest absent, dense."""
-    rows = [tuple(activation_properties(topology.read_activation(g, level)).exact_zeros
-                  for level in range(topology.D)) for g in range(topology.read_terms)]
-    rows.append(tuple(topology.can_zero("write", level) for level in range(topology.D)))
-    return tuple(rows)

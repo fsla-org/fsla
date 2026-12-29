@@ -10,7 +10,7 @@ import torch
 
 from fsla.ops.constants import READOUT_EPS
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 from tests.oracle import reference
 from tests.oracle.chunked import leaf_products, recurrence
 
@@ -35,7 +35,7 @@ def entry_of(B=2, H_w=2, d_v=5, seed=1):
 def test_the_chunked_recurrence_is_naive_fsla_for_any_chunk_a_populated_entry_and_a_partial_last_chunk(chunk, populated):
     v, read, write = operands()
     entry = entry_of() if populated else None
-    want_y, want_state = naive_fsla(v, read, write, Topology.opaque(WIDTHS, 3), None, initial_state=entry,
+    want_y, want_state = naive_fsla(v, read, write, Topology(WIDTHS), None, initial_state=entry,
                                     output_final_state=True)
     got = recurrence(v, read, write, WIDTHS, entry=entry, chunk=chunk)
     torch.testing.assert_close(got.y(), want_y, rtol=1e-11, atol=1e-12)

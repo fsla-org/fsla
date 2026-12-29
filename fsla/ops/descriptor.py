@@ -100,14 +100,14 @@ def order_facts(kernel: str, order: tuple[int, ...]) -> dict[str, int]:
 
 
 @cache
-def _decode_descriptor(topology, d_v: int, read_terms: int, order: tuple[int, ...],
+def _decode_descriptor(widths: tuple[int, ...], d_v: int, read_terms: int, order: tuple[int, ...],
                        batch_heads: int, device: int, stamp: int = 0) -> Descriptor:
     return descriptor(kernel="decode", device=device, stamp=stamp, d_v=d_v, read_terms=read_terms, batch_heads=batch_heads,
-                      **level_facts("decode", tuple(topology.widths)), **order_facts("decode", order))
+                      **level_facts("decode", widths), **order_facts("decode", order))
 
 
 @cache
-def _prefill_descriptor(topology, d_v: int, tokens: int, batch_terms: int, stateful: bool, order,
+def _prefill_descriptor(widths: tuple[int, ...], d_v: int, tokens: int, batch_terms: int, stateful: bool, order,
                         device: int, stamp: int, serving: str = "") -> Descriptor:
     return descriptor(
         kernel="prefill",
@@ -119,6 +119,6 @@ def _prefill_descriptor(topology, d_v: int, tokens: int, batch_terms: int, state
         stateful=int(stateful),
         #: the stamp level of the call's kernels: none on every call but a measurement's (docs/specs/measurement/stamps.md)
         stamp=stamp,
-        **level_facts("prefill", tuple(topology.widths)),
+        **level_facts("prefill", widths),
         **order_facts("prefill", order),
     )

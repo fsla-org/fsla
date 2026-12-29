@@ -17,7 +17,7 @@ filegroup(
     name = "contract",
     srcs = [
         "contract.py",
-        "//fsla/routing:types",
+        "//fsla:topology",
         ":init",
     ],
 )
@@ -27,7 +27,7 @@ filegroup(
     srcs = [
         "naive.py",
         "//fsla/ops:constants",
-        "//fsla/routing:types",
+        "//fsla:topology",
         ":contract",
         ":init",
     ],

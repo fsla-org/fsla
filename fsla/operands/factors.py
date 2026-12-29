@@ -4,7 +4,7 @@
 
 Linear attention's op takes ``(q, k, v)``. FSLA's takes ``(routes, v)``, where ``routes``
 is the ``(q, k)`` pair AFTER the feature map -- the read-side and write-side levels, each a
-scaled block (:class:`fsla.routing.quant.ScaledBlock`). That bundle is :class:`RouteFactors`,
+scaled block (:class:`fsla.operands.quant.ScaledBlock`). That bundle is :class:`RouteFactors`,
 and it is the whole producer contract: **any callable that returns a well-formed one is a
 producer.** There is no producer base class to subclass, no per-level tier and no assembly
 gateway, because none of them was a boundary anything checked -- the bundle's own invariants
@@ -18,14 +18,14 @@ declared :class:`~fsla.routing.producer.Routing`; :meth:`RouteFactors.from_level
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
 
-from fsla.routing import quant
-from fsla.routing.quant import ScaledBlock
-from fsla.routing.types import Topology
+from fsla.operands import quant
+from fsla.operands.quant import ScaledBlock
+from fsla.topology import Topology
 
 __all__ = ["RouteFactors"]
 
@@ -36,7 +36,7 @@ SIDES = ("read", "write")
 class RouteFactors:
     """The feature-mapped routing sides in THE INTERNAL FORMAT: q and k as scaled blocks, one a level-side.
 
-    ``read``/``write``: one :class:`~fsla.routing.quant.ScaledBlock` in the ``ROWS`` form a level, its rows PLANE-MAJOR
+    ``read``/``write``: one :class:`~fsla.operands.quant.ScaledBlock` in the ``ROWS`` form a level, its rows PLANE-MAJOR
     over ``H`` term planes read and ``H_w`` write heads (each read by ``H / H_w`` consecutive term planes), each
     row UNIT-MAX -- u8 with its largest digit at 255, at every level, a zero a zero -- and its scale the row's max, fp32
     plane-major ``[B, H, T]`` (``H_w`` on the write side). An all-zero row is a dead token at that level. Whatever magnitude a
@@ -45,21 +45,16 @@ class RouteFactors:
     requires a gradient -- the straight-through gradient's anchor for :meth:`dequantized` -- so an inference bundle holds the
     rows and nothing else.
 
-    The format is written by the framework's producers and by nothing else (ruled 2026-09-26): a new
-    production is a producer class here. Direct construction is legal for a fixture; ``__post_init__``
-    holds it to the format's invariants (`docs/specs/interface/op.md` section 2.1).
+    Direct callers and layer production share the same structural contract. The bundle carries
+    no activation declarations. A direct caller supplies stored blocks or builds them with ``from_levels``.
 
-    TWO TOPOLOGIES (Blake 2026-12-03, docs/specs/state/format.md#two-topologies): ``topology`` is the LOGICAL one, each
-    level's width as declared (1 to 256) -- what a user reads: :meth:`rows`, :meth:`dequantized` and the references are
-    at it -- and ``aligned_topology`` the ALIGNED one, each width its next power of two at or above 16
-    (:meth:`~fsla.routing.types.Topology.padded`, the one shared function), derived here and never handed: the DATA
-    FORMAT, which the blocks are written in (a digit past the logical width a zero byte) and every kernel reads.
+    The logical topology determines the aligned row widths. Each writer owns the same positive
+    number of read planes, derived from the supplied rows.
     """
 
     topology: Topology
     read: tuple[ScaledBlock, ...]
     write: tuple[ScaledBlock, ...]
-    aligned_topology: Topology = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Shapes, devices, forms and ``None``-ness only -- never a device reduction."""
@@ -69,8 +64,7 @@ class RouteFactors:
             raise TypeError(
                 f"RouteFactors.topology must be a Topology, got {type(self.topology).__name__}")
 
-        object.__setattr__(self, "aligned_topology", self.topology.padded())
-        D, widths = self.topology.D, self.aligned_topology.widths
+        D, widths = self.topology.D, self.topology.padded_widths
         prefixes, first = {}, None
         for side in SIDES:
             blocks, prefix = getattr(self, side), None
@@ -98,16 +92,14 @@ class RouteFactors:
             prefixes[side] = prefix
 
         (b, t, h), (bw, tw, hw) = prefixes["read"], prefixes["write"]
-        if (b, t) != (bw, tw) or hw < 1 or h % hw:
+        if (b, t) != (bw, tw) or hw < 1 or h < 1 or h % hw:
             raise ValueError(f"write and read must share B and T and H_w must divide the term planes, got {prefixes}")
-        if h // hw != self.topology.read_terms:
-            raise ValueError(f"expected {self.topology.read_terms} read terms per head, got {h // hw}")
 
     @classmethod
     def from_levels(cls, topology: Topology, read, write, *, decode: bool = False) -> RouteFactors:
         """THE FACTORY: any nonnegative, finite floating levels at the LOGICAL widths in, the format out -- each level
         written at its ALIGNED width (exact zero digits past the logical one) and quantized into the rows' form against
-        its own row max (`fsla.routing.quant.ROWS`: u8), refusing an entry the form does not hold, with one host read for
+        its own row max (`fsla.operands.quant.ROWS`: u8), refusing an entry the form does not hold, with one host read for
         them all. Set ``decode`` to store a single token in one physical row."""
         read, write = tuple(read), tuple(write)
         # Reject mixed placements before the single validation reduction or any cross-device copy.
@@ -157,7 +149,7 @@ class RouteFactors:
     @property
     def read_terms(self) -> int:
         """Number of terms in each read."""
-        return self.topology.read_terms
+        return self.term_planes // self.write_heads
 
     @property
     def device(self) -> torch.device:
@@ -190,7 +182,7 @@ class RouteFactors:
 
     def dequantized(self) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
         """``(read, write)``: the levels as fp32 values at their LOGICAL widths, ``rows x scale``, computed at the call
-        (:meth:`~fsla.routing.quant.ScaledBlock.dequantized`). With a ``source`` the producer's gradient steps
+        (:meth:`~fsla.operands.quant.ScaledBlock.dequantized`). With a ``source`` the producer's gradient steps
         straight through the rounding. A consumer still computing on floating levels calls this at its seam, and the
         call goes when that consumer reads the rows."""
         widths = self.topology.widths

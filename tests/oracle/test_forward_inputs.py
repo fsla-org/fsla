@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from csrc.fsla.src.decode.tests import oracle_pair as decode
-from fsla.routing.masks import density_of_masks
+from fsla.operands.masks import density_of_masks
 from hardware.kernels.prefill.tests import oracle_pair as prefill
 from measure.cells import by_name, realize
 from measure.cells.decode import steps, topology

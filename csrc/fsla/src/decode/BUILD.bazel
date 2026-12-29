@@ -170,6 +170,7 @@ kernel_time(
 #: many repetitions.
 kernel_inspect(
     name = "inspect",
+    stamp_level = 1,
     visibility = ["//:__subpackages__"],
     arm = "kernel_decode",
     cells = CELLS[2:],

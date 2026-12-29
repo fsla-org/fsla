@@ -113,7 +113,7 @@ def probe():
 def _inputs(heads=2):
     """A prefill launch's operands on the CPU: a layer's producer over random tokens, 64 value channels."""
     torch.manual_seed(0)
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=heads, d_v=64)
     x = torch.randn(1, 64, 32)

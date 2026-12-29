@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 import torch
 
-from fsla.routing.types import mask_rows
 from measure.cells import by_name
 from measure.cells.layer import build
 
@@ -23,9 +22,9 @@ pytestmark = [pytest.mark.cuda,
               pytest.mark.skipif(not torch.cuda.is_available(), reason="the producer is built on the GPU")]
 
 
-def _write_density(routes) -> float:
+def _write_density(routes, layout) -> float:
     #: only the write levels the producer walks by lists (exact zeros): a dense level's zeros are values that rounded to zero
-    walked = mask_rows(routes.topology)[-1]
+    walked = layout.mask_rows[-1]
     rows = [routes.rows(level, "write") for level in range(routes.topology.D) if walked[level]]
     return sum(int((r != 0).sum()) for r in rows) / sum(r.numel() for r in rows)
 
@@ -42,7 +41,7 @@ def test_the_logit_gain_sweeps_the_realized_density():
         fixture = build(cell)
         # Keep the same FP32 draw for each gain and present it in the fused producer's input dtype.
         fixture["x"] = fixture["x"].bfloat16()
-        densities.append(_write_density(fixture["routes"]))
+        densities.append(_write_density(fixture["routes"], fixture["layer"].routing.layout()))
     assert all(a >= b for a, b in zip(densities, densities[1:])), (
         f"realized write densities {densities} do not fall as the gain rises; the gain is not the density knob")
     assert densities[0] >= 4.0 * max(densities[-1], 1e-9), (

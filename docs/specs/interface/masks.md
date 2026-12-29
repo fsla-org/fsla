@@ -2,7 +2,7 @@
 id: interface/masks
 spec: The write and each read term have one mask bit per (head, level, token, digit). On the prefill a 0 is the caller's guarantee the row is zero, and decode takes none.
 applies-to:
-  - "fsla/routing/masks.py"
+  - "fsla/operands/masks.py"
   - "fsla/ops/prefill.py"
 ---
 ## What

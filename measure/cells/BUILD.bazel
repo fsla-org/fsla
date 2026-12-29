@@ -20,7 +20,7 @@ filegroup(
         ":init",
         "//fsla:state_format",
         "//fsla/routing:types",
-        "//fsla/routing:factors",
+        "//fsla/operands:factors",
         "//fsla:init",
     ],
 )

@@ -2,7 +2,7 @@
 id: interface/density
 spec: Prefill takes a contiguous uint8 density per sequence, write head, side and level. Density estimates work. Only the masks authorize skipping.
 applies-to:
-  - "fsla/routing/masks.py"
+  - "fsla/operands/masks.py"
   - "fsla/ops/prefill.py"
 ---
 ## What

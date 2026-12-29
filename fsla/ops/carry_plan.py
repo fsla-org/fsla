@@ -15,8 +15,8 @@ from functools import partial
 
 import torch
 
+from fsla.operands.masks import Masks
 from fsla.ops._ext import device_index, extension
-from fsla.routing.masks import Masks
 
 __all__ = ["plan_carry", "plan_workspace", "present_masks"]
 

@@ -10,9 +10,11 @@ from fsla.ops import produce
 
 
 def test_the_call_refuses_an_activation_the_kernel_does_not_solve_by_name():
-    from fsla.routing.types import OpaqueActivation, entmax, softmax, tied
+    from types import SimpleNamespace
+
+    from fsla.routing.types import entmax, softmax, tied
 
     assert [produce._code(a) for a in (softmax(), entmax(1.5), entmax(2.0))] == [0, 1, 2]
     assert produce._code(tied()) == produce._TIED
     with pytest.raises(ValueError, match="solves softmax and entmax at alpha 1.5 and 2"):
-        produce._code(OpaqueActivation())
+        produce._code(SimpleNamespace(tag=("future", None)))

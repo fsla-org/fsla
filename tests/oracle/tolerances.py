@@ -139,7 +139,7 @@ PRODUCE_LO_LEVELS = Rule(
     ),
 )
 #: THE QUANTIZATION ITSELF: each level-side's u8 rows as every kernel and the oracle read them (``digit / 255 x scale`` in
-#: fp32, `fsla.routing.quant.ScaledBlock.dequantized`) against the fp64 floating level the producer quantizes, DERIVED from
+#: fp32, `fsla.operands.quant.ScaledBlock.dequantized`) against the fp64 floating level the producer quantizes, DERIVED from
 #: the two clauses above, not measured. The composition's digit is ``rint`` of the fp32 ``255 level / max``, four fp32
 #: roundings from the exact ratio (``1020 2^-24`` of a digit); the launch's digit is within `PRODUCE_DIGIT_ATOL` of it and its
 #: scale within `PRODUCE_SCALE_RTOL` of the fp32 max (itself within ``2^-24`` of the max), and the dequantization rounds

@@ -9,7 +9,6 @@ descriptor is made, naming the fact; a call the contract owes (`descriptors/owed
 """
 from __future__ import annotations
 
-from fsla._state import level_order
 from fsla.ops._ext import device_index
 from fsla.ops.descriptor import Descriptor, _prefill_descriptor
 
@@ -18,10 +17,10 @@ def prefill_descriptor(topology, *, d_v: int, tokens: int, batch_terms: int, sta
                        device=None, serving: str = "") -> Descriptor:
     """The prefill's validated descriptor on ``device`` (the current device for ``None``): the padded widths are the
     declaration's and the state's level order the one a state over the topology is constructed with
-    (`fsla._state.level_order`); ``tokens`` is the call's length, ``batch_terms`` B times H, ``stateful`` whether a state is
+    by default; ``tokens`` is the call's length, ``batch_terms`` B times H, ``stateful`` whether a state is
     handed in or out; ``serving`` the kernel the descriptor is for (empty: the op's own call)."""
-    return _prefill_descriptor(topology, int(d_v), int(tokens), int(batch_terms), bool(stateful),
-                               level_order(topology), device_index(device), 0, serving)
+    return _prefill_descriptor(topology.padded_widths, int(d_v), int(tokens), int(batch_terms), bool(stateful),
+                               tuple(range(topology.D)), device_index(device), 0, serving)
 
 
 def call_descriptor(routes, values, state=None, *, serving: str = "") -> Descriptor:

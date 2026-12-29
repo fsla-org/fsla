@@ -30,7 +30,7 @@ filegroup(
     name = "geometry",
     srcs = [
         "geometry.py",
-        "//fsla/routing:quant",
+        "//fsla/operands:quant",
         ":context",
         ":init",
         ":strategies",

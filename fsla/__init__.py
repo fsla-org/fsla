@@ -23,7 +23,7 @@ nonnegative activation a write level, and the read terms' tuples -- and computes
 caller of the op with its own levels builds the bundles with the same format utilities, ``RouteFactors.from_levels`` and
 ``ScaledBlock.quantize``, and hands its bf16 values as they are:
 
-    routing = Routing(topology=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
+    routing = Routing(widths=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
                       read=(RoutingTerm((softmax(), entmax(1.5))),))
     layer = FSLA(routing, hidden_size=1024, num_heads=8, d_v=64).eval()
 
@@ -66,16 +66,16 @@ _EXPORTS = {
     "FSLA": "fsla.layer",
     "LayerContinuation": "fsla.layer",
     "naive_fsla": "fsla.oracle.naive",
-    "RouteFactors": "fsla.routing.factors",
-    "Masks": "fsla.routing.masks",
-    "density_of_masks": "fsla.routing.masks",
-    "masks_and_density": "fsla.routing.masks",
+    "RouteFactors": "fsla.operands.factors",
+    "Masks": "fsla.operands.masks",
+    "density_of_masks": "fsla.operands.masks",
+    "masks_and_density": "fsla.operands.masks",
     "Routing": "fsla.routing.producer",
     "RoutingTerm": "fsla.routing.producer",
-    "ScaledBlock": "fsla.routing.quant",
+    "ScaledBlock": "fsla.operands.quant",
     "EntmaxActivation": "fsla.routing.types",
     "SoftmaxActivation": "fsla.routing.types",
-    "Topology": "fsla.routing.types",
+    "Topology": "fsla.topology",
     "entmax": "fsla.routing.types",
     "softmax": "fsla.routing.types",
     "tied": "fsla.routing.types",
@@ -110,14 +110,15 @@ if TYPE_CHECKING:
         TokenFirst,
     )
     from fsla.layer import FSLA, LayerContinuation
+    from fsla.operands.factors import RouteFactors
+    from fsla.operands.masks import Masks, density_of_masks, masks_and_density
+    from fsla.operands.quant import ScaledBlock
     from fsla.ops.decode import decode_step
     from fsla.ops.prefill import prefill
     from fsla.oracle.naive import naive_fsla
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.masks import Masks, density_of_masks, masks_and_density
     from fsla.routing.producer import Routing, RoutingTerm
-    from fsla.routing.quant import ScaledBlock
-    from fsla.routing.types import EntmaxActivation, SoftmaxActivation, Topology, entmax, softmax, tied
+    from fsla.routing.types import EntmaxActivation, SoftmaxActivation, entmax, softmax, tied
+    from fsla.topology import Topology
 
 
 def __getattr__(name: str):
@@ -147,7 +148,7 @@ __all__ = [
     "density_of_masks",
     "Routing",
     "RoutingTerm",
-    # the scaled block: a routing level-side's rows and the values (fsla/routing/quant.py)
+    # the scaled block: a routing level-side's rows and the values (fsla/operands/quant.py)
     "ScaledBlock",
     # layer
     "FSLA",

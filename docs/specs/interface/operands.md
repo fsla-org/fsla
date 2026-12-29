@@ -2,7 +2,7 @@
 id: interface/operands
 spec: q and k are scaled blocks -- unit-max u8 rows and the row's fp32 scale -- and the values are raw bf16; FSLA is normalized attention only.
 applies-to:
-  - "fsla/routing/quant.py"
+  - "fsla/operands/quant.py"
   - "fsla/routing/types.py"
   - "fsla/routing/activations.py"
 ---

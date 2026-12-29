@@ -136,10 +136,10 @@ def test_stamp_rows_require_an_aligned_pair():
 def test_large_joint_mass_preserves_the_quotient(exponent, width):
     """A single matching leaf has equal numerator and mass on both decode join paths."""
     import fsla
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.operands.factors import RouteFactors
+    from fsla.topology import Topology
 
-    topology = Topology.opaque((16,))
+    topology = Topology((16,))
     row = torch.zeros((1, 1, 1, 16), device="cuda")
     row[..., 0] = 1
     routes = RouteFactors.from_levels(topology, (row * 2.0**(exponent - 63),), (row * 2.0**63,), decode=True)
@@ -154,11 +154,11 @@ def test_large_joint_mass_preserves_the_quotient(exponent, width):
 def test_digit_scaling_preserves_small_coefficients(exponent, width):
     """Four matching one-hot levels give unit joint mass even when one coefficient is tiny."""
     import fsla
+    from fsla.operands.factors import RouteFactors
     from fsla.oracle.naive import naive_fsla
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
-    topology = Topology.opaque((16,) * 4)
+    topology = Topology((16,) * 4)
     row = torch.zeros((1, 1, 1, 16), device="cuda")
     row[..., 0] = 1
     routes = RouteFactors.from_levels(topology, (row * 2.0**-exponent,) * 4, (row * 2.0**exponent,) * 4, decode=True)
@@ -188,7 +188,8 @@ def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
     entry = state.materialize()
 
     def narrow(start, end):
-        part = fsla.dense_state(routes.topology, batch=cell.B, write_heads=cell.H, d_v=end - start, device=device)
+        part = fsla.dense_state(routes.topology, order=state.format.order, batch=cell.B, write_heads=cell.H,
+                                d_v=end - start, device=device)
         seed(part, torch.cat((entry[..., start:end], entry[..., -1:]), dim=-1))
         return part
 
@@ -215,11 +216,11 @@ def test_wide_step_matches_the_same_channels_in_narrow_pages(width):
 def test_read_only_negative_endpoint(width, ctas):
     """The first two pages contribute to the read. Only the third page receives a write."""
     import fsla
+    from fsla.operands.factors import RouteFactors
     from fsla.ops import decode as decode_ops
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
-    topology = Topology.opaque((64,))
+    topology = Topology((64,))
     row = torch.zeros((1, 1, 1, 64), device="cuda")
     row[..., :32] = 1
     weight = (2 - 2.0**-22) * 2.0**63
@@ -353,7 +354,7 @@ def test_decode_graph_replays_a_chain(projected, width, whole_heads, monkeypatch
     from fsla.ops.produce import produce_decode
 
     torch.manual_seed(7433)
-    routing = fsla.Routing(topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+    routing = fsla.Routing(widths=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
     if whole_heads:

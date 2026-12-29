@@ -21,7 +21,7 @@ def _routes(depth: int, read_terms: int = 1):
     """A layer's producer's bundle over random tokens on the CPU, ``depth`` levels of 16 digits."""
     torch.manual_seed(depth)
     levels = (fsla.softmax(),) * depth
-    routing = fsla.Routing(topology=(16,) * depth, write=fsla.RoutingTerm(levels),
+    routing = fsla.Routing(widths=(16,) * depth, write=fsla.RoutingTerm(levels),
                            read=(fsla.RoutingTerm(levels),) * read_terms)
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=DV)
     x = torch.randn(B, T, 32)

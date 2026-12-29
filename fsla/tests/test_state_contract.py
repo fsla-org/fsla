@@ -1,7 +1,7 @@
 """THE STATE OWNS ITS FORMAT: the constructed format, pinned without a kernel.
 
 `fsla/_state.py::StateFormat` is what every kernel derives its addressing from and what every call is checked against
-(docs/specs/state/format.md). It is FIXED AT CONSTRUCTION (`fsla.dense_state(routing, batch=, write_heads=, d_v=,
+(docs/specs/state/format.md). It is FIXED AT CONSTRUCTION (`fsla.dense_state(topology, batch=, write_heads=, d_v=,
 device=)`, docs/specs/state/format.md): the per-level widths `B_l` in the declared order, the STORAGE level order
 (`order`, the declared levels outermost first, set from the routing: the fewest parties reading a level dense outermost,
 ties in the declared order), the page rectangle, the stored width `DV` (`d_v` at the 32-channel group), the dtype and the
@@ -27,10 +27,10 @@ from fsla._state import (
     StateFormat,
     aligned_width,
     format_of,
-    level_order,
     stored_width,
 )
-from fsla.routing.types import Topology, entmax, softmax, tied
+from fsla.routing.types import entmax, softmax, tied
+from fsla.topology import Topology
 
 
 def _format(**over):
@@ -40,9 +40,7 @@ def _format(**over):
     return StateFormat(**fields)
 
 
-#: the alternating split: the write side sparse on level 0 and dense on 1, the read side the other way round
-ALTERNATING = Topology(widths=(16, 16), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
-ALTERNATING_G4 = Topology(widths=(16, 16), write=ALTERNATING.write, read=ALTERNATING.read * 4)
+GEOMETRY = Topology((16, 16))
 
 
 def test_the_descriptor_is_exactly_these_eight_fields():
@@ -92,18 +90,24 @@ def test_dv_is_whole_channel_groups_and_the_stored_width_rounds_up_to_one():
 
 def test_the_level_order_puts_the_fewest_dense_read_terms_outermost_ties_declared():
     #: G = 1: level 0 is dense for the read term, level 1 for the write side -- a tie, so the declared order
-    assert level_order(ALTERNATING) == (0, 1)
-    #: G = 4 read terms dense on level 0 outnumber the write side on level 1: level 0 goes innermost
-    assert level_order(ALTERNATING_G4) == (1, 0)
-    #: a tied read entry reads as the write side's activation
-    tied_read = Topology(widths=(16, 16), write=(softmax(), entmax(1.5)), read=((entmax(1.5), tied()),))
-    assert level_order(tied_read) == (1, 0)
+    write = fsla.RoutingTerm((entmax(1.5), softmax()))
+    read = fsla.RoutingTerm((softmax(), entmax(1.5)))
+    assert fsla.Routing(GEOMETRY.widths, write, (read,)).layout().preferred_order == (0, 1)
+    assert fsla.Routing(GEOMETRY.widths, write, (read,) * 4).layout().preferred_order == (1, 0)
+    tied_read = fsla.RoutingTerm((entmax(1.5), tied()))
+    assert fsla.Routing(GEOMETRY.widths, read, (tied_read,)).layout().preferred_order == (1, 0)
+
+
+@pytest.mark.parametrize("order", [(1, 1), (0,), (False, True), (0., 1.)])
+def test_storage_order_must_be_a_permutation_of_level_indices(order):
+    with pytest.raises(ValueError, match="permutation"):
+        fsla.dense_state(GEOMETRY, order=order, batch=1, write_heads=1, d_v=8, device="cpu")
 
 
 def test_construction_fixes_the_format_and_a_zeroed_plane():
-    s = fsla.dense_state(ALTERNATING_G4, batch=2, write_heads=3, d_v=40, device="cpu")
+    s = fsla.dense_state(GEOMETRY, order=(1, 0), batch=2, write_heads=3, d_v=40, device="cpu")
     assert isinstance(s, DenseState)
-    assert s.format == format_of(ALTERNATING_G4, batch_heads=6, d_v=40)
+    assert s.format == format_of(GEOMETRY, order=(1, 0), batch_heads=6, d_v=40)
     assert s.format.DV == 64 and s.format.order == (1, 0) and s.shape == (2, 3, 256, 41)
     assert s._plane.shape == (6, 16, s.format.page_bytes) and not s._plane.any()
 
@@ -121,17 +125,17 @@ def test_a_state_is_on_its_planes_device_as_torch_resolved_it(monkeypatch):
             self.device = torch.device("cuda", 0) if device == torch.device("cuda") else device
 
     monkeypatch.setattr(torch, "zeros", lambda shape, *, dtype, device: _Plane(device))
-    s = fsla.dense_state(ALTERNATING_G4, batch=2, write_heads=3, d_v=40, device="cuda")
+    s = fsla.dense_state(GEOMETRY, order=(1, 0), batch=2, write_heads=3, d_v=40, device="cuda")
     assert asked == [torch.device("cuda")] and s.device == torch.device("cuda", 0)
-    routes = types.SimpleNamespace(topology=ALTERNATING_G4, batch=2, write_heads=3, device=torch.device("cuda", 0))
+    routes = types.SimpleNamespace(topology=GEOMETRY, batch=2, write_heads=3, device=torch.device("cuda", 0))
     assert s._entry(routes, d_v=40) is s._plane
     with pytest.raises(ValueError, match="this state is on cuda:0; the call's routing is on cuda:1"):
         s._entry(types.SimpleNamespace(**{**vars(routes), "device": torch.device("cuda", 1)}), d_v=40)
-    assert fsla.dense_state(ALTERNATING_G4, batch=1, write_heads=1, d_v=32, device="cpu").device == torch.device("cpu")
+    assert fsla.dense_state(GEOMETRY, order=(1, 0), batch=1, write_heads=1, d_v=32, device="cpu").device == torch.device("cpu")
 
 
 def test_materialize_undoes_the_storage_order_alone():
-    s = fsla.dense_state(ALTERNATING_G4, batch=1, write_heads=1, d_v=32, device="cpu")
+    s = fsla.dense_state(GEOMETRY, order=(1, 0), batch=1, write_heads=1, d_v=32, device="cpu")
     from fsla.state_format import encode_pages
 
     #: a leaf's value is its storage index; the declared view reads it back at (d0, d1) = storage (d1, d0)
@@ -151,7 +155,7 @@ def test_check_refuses_a_call_that_disagrees_naming_the_field(field, over):
         _format().check(_format(**over))
 
 
-ODD = Topology(widths=(3, 31), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
+ODD = Topology((3, 31))
 
 
 def test_a_state_of_odd_widths_stores_their_aligned_widths_and_reports_the_logical_leaves():
@@ -180,7 +184,7 @@ def test_materialize_drops_the_digits_past_the_logical_width_and_undoes_the_orde
 
 def test_entry_rejects_a_different_logical_width_with_identical_storage():
     state = fsla.dense_state(ODD, batch=1, write_heads=1, d_v=8, device="cpu")
-    different = Topology(widths=(4, 31), write=ODD.write, read=ODD.read)
+    different = Topology((4, 31))
     assert ODD.padded_widths == different.padded_widths
     routes = types.SimpleNamespace(topology=different, batch=1, write_heads=1, device=state.device)
     with pytest.raises(ValueError, match="widths="):

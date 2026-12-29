@@ -49,7 +49,7 @@ def drawn_cells(draw) -> Cell:
     #: a cohort divides the length exactly and means something only once k_tok narrows the support
     cohort = draw(st.sampled_from([None, 32, 64])) if k_tok is not None and len(widths) > 1 else None
     sparse = "dense" if k_tok is None else f"k{k_tok}"
-    routing = Routing(topology=widths, write=tuple("dense" if level % 2 else sparse for level in range(len(widths))),
+    routing = Routing(widths=widths, write=tuple("dense" if level % 2 else sparse for level in range(len(widths))),
                       read=(tuple(sparse if level % 2 else "dense" for level in range(len(widths))),))
     return Cell(kind="carry", seed=seed, tokens=tokens, routing=routing, dv=dv, draw="cohort" if cohort else "iid",
                 cohort=cohort, tier="oracle")

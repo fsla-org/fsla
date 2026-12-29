@@ -26,7 +26,7 @@ import pytest
 import torch
 
 from fsla.oracle.naive import _leaf_capacity, _radix_strides, naive_fsla
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 from tests.oracle.cells import with_gain
 from tests.oracle.draws import _topology
 

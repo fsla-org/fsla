@@ -20,8 +20,8 @@ is fsla's reading:
   producer's own solve or the layer's decoded token. A layer arm's fixture builds each part (the layer, the inputs, the
   produced routes) when the arm first reads it.
 * `cells/decode.py` — what the decode step is handed on a decode cell (`step`): its draw as the step's bundle over the
-  cell's routing (`topology`: a `dense` entry the dense activation, a `k<n>` entry an opaque one, so the state's level
-  order is the cell's density's), its values, and a dense state, empty or holding a carried cell's entry (`seed`).
+  cell's logical widths, its values and a dense state, empty or holding a carried cell's entry (`seed`).
+  Storage uses the cell's explicit order when present. Otherwise the fewest dense parties come first.
 
 **`BUILD.bazel`, `entries.bzl` — THE TIMING ENTRIES AND SESSIONS, THE DIFF SIDES, THE INSTRUMENTS AND THE RECORDS'
 STORES.** `entries.bzl` declares one `timing_entry` an arm and a cell (`<arm>_<cell>`), timed by devtools' one stopwatch: every

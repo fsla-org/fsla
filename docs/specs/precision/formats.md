@@ -4,7 +4,7 @@ spec: Every accumulator is fp32 or an exact integer; storage and operands are on
 applies-to:
   - "csrc/fsla/src/**"
   - "fsla/ops/**"
-  - "fsla/routing/quant.py"
+  - "fsla/operands/quant.py"
 ---
 ## What
 

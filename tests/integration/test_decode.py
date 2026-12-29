@@ -24,7 +24,7 @@ from tests.integration.stream_discipline import (
 def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
     """The layer chains producer and decode. The reference orders them on the stream and projects the logical channels."""
     torch.manual_seed(7430)
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * 2)
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=width).cuda().eval()
     prefix = torch.randn(1, 256, 256, device="cuda", dtype=torch.bfloat16)
@@ -51,7 +51,7 @@ def test_decode_from_a_folded_prefix_matches_the_stream_ordered_step(width):
 @torch.no_grad()
 def test_two_sequences_share_a_cold_layer_across_streams():
     """The second sequence must see complete routing, padded value and output weights."""
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=45).cuda().eval()
     tokens = torch.randn(2, 1, 1, 256, device="cuda", dtype=torch.bfloat16)
@@ -78,7 +78,7 @@ def test_decode_handoff_keeps_hidden_allocations_alive(monkeypatch):
     """A caller can release a sequence after ordering its last step on another stream."""
     from fsla.ops import decode as decode_ops
 
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=2, d_v=32).cuda().eval()
     token = torch.randn(1, 1, 256, device="cuda", dtype=torch.bfloat16)
@@ -113,7 +113,7 @@ def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
         from tests.integration.stream_discipline import allocator_pressure
 
         term = fsla.RoutingTerm((fsla.softmax(),) * 2)
-        routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+        routing = fsla.Routing(widths=(16, 16), write=term, read=(term,))
         layer = fsla.FSLA(routing, hidden_size=256, num_heads=1, d_v=32).cuda().eval()
         token = torch.randn(1, 1, 256, device="cuda", dtype=torch.bfloat16)
         with torch.no_grad():
@@ -148,7 +148,7 @@ def test_cold_capture_keeps_uninitialized_scratch_private_until_eager_decode():
 @torch.no_grad()
 def test_output_projection_uses_bf16_under_cuda_fp16_autocast():
     term = fsla.RoutingTerm((fsla.softmax(),) * 2)
-    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+    routing = fsla.Routing(widths=(16, 16), write=term, read=(term,))
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=1, d_v=32).cuda().eval()
     layer.o_proj.weight.fill_(1)
     x = torch.full((1, 1, 32), 4096.0, device="cuda", dtype=torch.bfloat16)

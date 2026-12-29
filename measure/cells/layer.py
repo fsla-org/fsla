@@ -26,7 +26,7 @@ def routing(cell, *, bias: bool = False):
         return {"softmax": softmax, "tied": tied}[op]() if alpha is None else entmax(alpha)
 
     r = cell.routing
-    return Routing(topology=r.topology, write=RoutingTerm(tuple(map(activation, r.write))),
+    return Routing(widths=r.topology, write=RoutingTerm(tuple(map(activation, r.write))),
                    read=tuple(RoutingTerm(tuple(map(activation, levels))) for levels in r.read), bias=bias)
 
 

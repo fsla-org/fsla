@@ -75,7 +75,7 @@ def test_alternating_residual_requests_cache_distinct_descriptors(monkeypatch):
     from fsla.routing.types import softmax
 
     term = RoutingTerm((softmax(),))
-    routing = Routing(topology=(16,), write=term, read=(term,))
+    routing = Routing(widths=(16,), write=term, read=(term,))
     x = torch.empty(1, 1, 64, dtype=torch.bfloat16)
     from fsla.routing.projection import ProducerWeights
 

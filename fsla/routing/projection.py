@@ -15,7 +15,8 @@ from functools import cached_property
 
 import torch
 
-from fsla.routing.types import Tied, Topology
+from fsla.routing.types import ReadEntry, RoutingActivation, Tied, activation_properties
+from fsla.topology import Topology
 
 __all__ = ["ProducerWeights", "RouterLayout", "geometry", "projection_dtype", "router_logits"]
 
@@ -33,6 +34,8 @@ class RouterLayout:
     level offsets in its solve plane, and the solve's support-word columns. Every number is derived from it."""
 
     topology: Topology
+    write: tuple[RoutingActivation, ...]
+    terms: tuple[tuple[ReadEntry, ...], ...]
     gain_terms: tuple[int, ...] = ()
 
     @property
@@ -48,12 +51,30 @@ class RouterLayout:
 
     @property
     def read_terms(self) -> int:
-        return self.topology.read_terms
+        return len(self.terms)
 
-    @property
-    def terms(self) -> tuple[tuple, ...]:
-        """The read terms' tuples."""
-        return self.topology.read
+    def read_activation(self, g: int, level: int):
+        entry = self.terms[g][level]
+        return self.write[level] if type(entry) is Tied else entry
+
+    @cached_property
+    def mask_rows(self) -> tuple[tuple[bool, ...], ...]:
+        """Producer mask presence in density order, with write last."""
+        rows = [tuple(activation_properties(self.read_activation(g, i)).exact_zeros for i in range(self.D))
+                for g in range(self.read_terms)]
+        return (*rows, tuple(activation_properties(a).exact_zeros for a in self.write))
+
+    def can_zero(self, side: str, level: int) -> bool:
+        if side == "write":
+            return self.mask_rows[-1][level]
+        if side == "read":
+            return any(row[level] for row in self.mask_rows[:-1])
+        raise ValueError(f"side must be 'read' or 'write', got {side!r}")
+
+    @cached_property
+    def preferred_order(self) -> tuple[int, ...]:
+        """Sparse levels outermost, retaining declaration order for ties."""
+        return tuple(sorted(range(self.D), key=lambda i: sum(not row[i] for row in self.mask_rows)))
 
     @property
     def D(self) -> int:
@@ -104,7 +125,7 @@ class RouterLayout:
 
     def has_read_mask_storage(self, level: int) -> bool:
         """An untied sparse term allocates masks for every read term at this level."""
-        return any(type(term[level]) is not Tied and term[level].can_zero for term in self.terms)
+        return any(type(term[level]) is not Tied and self.mask_rows[g][level] for g, term in enumerate(self.terms))
 
 
 def router_logits(

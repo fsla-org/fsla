@@ -10,9 +10,9 @@ from __future__ import annotations
 import pytest
 import torch
 
+from fsla.operands.masks import PREFILL, Masks, mask_digits, pack_tokens, unpack_tokens
 from fsla.ops.produce import produce_decode, produce_prefill
-from fsla.routing.masks import PREFILL, Masks, mask_digits, pack_tokens, unpack_tokens
-from fsla.routing.types import Topology, entmax, mask_rows, softmax, tied
+from fsla.routing.types import entmax, softmax, tied
 from tests.conftest import build_layer
 
 # --------------------------------------------------------------- the layouts, bit by bit
@@ -115,14 +115,11 @@ def test_masks_are_validated_for_shape_and_dtype_and_never_for_values():
 
 
 def test_the_walk_rule_reads_the_declaration_alone():
-    """The producer-owned rule chooses from the DECLARATION: the (head, level)s that can make exact zeros, which the prefill's
-    masks are made for, in the density's rows (each read term's, then the write side's); no operand is read, and the
-    declaration is hashable (the rule's cache key)."""
+
+    from fsla import Routing, RoutingTerm
+
     layer, _x = _layer_and_x(1)
-    assert mask_rows(layer.routing.topology) == ((False, False), (False, False))
-    topology = Topology(widths=(256, 256), write=(softmax(), softmax()), read=((softmax(), softmax()),))
-    assert mask_rows(topology) == ((False, False), (False, False))
-    assert hash(topology) == hash(topology)
-    #: each read term its own entries, a tied one the write side's activation
-    grouped = Topology(widths=(16, 16), write=(entmax(1.5), softmax()), read=((softmax(), softmax()), (tied(), entmax(2.0))))
-    assert mask_rows(grouped) == ((False, False), (True, True), (True, False))
+    assert layer.routing.layout().mask_rows == ((False, False), (False, False))
+    grouped = Routing((16, 16), RoutingTerm((entmax(1.5), softmax())),
+                      (RoutingTerm((softmax(), softmax())), RoutingTerm((tied(), entmax(2.0)))))
+    assert grouped.layout().mask_rows == ((False, False), (True, True), (True, False))

@@ -7,7 +7,7 @@ the seam the ops take the plane in through. The dense state is the one implement
 page_bytes]`` plane of the stored page format, the whole leaf space resident, ZEROED where it is made. Its FORMAT is
 fixed when it is constructed, from the routing and the call's shape, and never changes (docs/specs/state/format.md).
 
-    s = fsla.dense_state(routing, batch=B, write_heads=H_w, d_v=d_v, device="cuda")
+    s = fsla.dense_state(topology, batch=B, write_heads=H_w, d_v=d_v, device="cuda")
     y1, s = fsla.prefill(routes1, values1, masks1, density1, state=s)
     y2, s = fsla.decode_step(routes2, values2, s)
 
@@ -27,11 +27,11 @@ from dataclasses import dataclass
 
 import torch
 
-from fsla.routing.topology import MAX_BRANCH_WIDTH
-from fsla.routing.topology import padded_level_width as aligned_width
 from fsla.state_format import MMA_K_QUANTUM
+from fsla.topology import MAX_BRANCH_WIDTH, Topology
+from fsla.topology import padded_level_width as aligned_width
 
-__all__ = ["DenseState", "FSLAState", "StateFormat", "aligned_width", "dense_state", "format_of", "level_order",
+__all__ = ["DenseState", "FSLAState", "StateFormat", "aligned_width", "dense_state", "format_of",
            "stored_width"]
 
 #: The page rectangle, as a bit count: an atom is the trailing ``log2(MMA_K_QUANTUM)`` bits of the leaf order, 16
@@ -58,23 +58,6 @@ def stored_width(d_v: int) -> int:
     if type(d_v) is not int or d_v < 1:
         raise ValueError(f"d_v is a positive exact int, got {d_v!r}")
     return -(-d_v // CHANNEL_GROUP) * CHANNEL_GROUP
-
-
-def level_order(topology) -> tuple[int, ...]:
-    """THE STATE'S LEVEL ORDER (docs/specs/state/format.md): the declared levels, outermost first, ordered by how
-    many parties -- the write side and the ``G`` read terms -- read each one dense (its activation makes no exact
-    zeros), the fewest outermost and ties in the declared order. Read from the routing's declaration alone."""
-    from fsla.routing.types import Tied, activation_properties
-
-    write = topology.write
-
-    def dense(activation) -> int:
-        return 0 if activation_properties(activation).exact_zeros else 1
-
-    counts = [dense(write[level]) + sum(dense(write[level] if type(head[level]) is Tied else head[level])
-                                        for head in topology.read)
-              for level in range(topology.D)]
-    return tuple(sorted(range(topology.D), key=lambda level: (counts[level], level)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +92,7 @@ class StateFormat:
                     f"holds the logical width (the floor is K_max, which keeps every span inside one level's run and the "
                     f"atom inside one level); level {level} is {width} logical and {stored} stored, not "
                     f"{aligned_width(width)}")
-        if sorted(self.order) != list(range(self.D)):
+        if any(type(i) is not int for i in self.order) or sorted(self.order) != list(range(self.D)):
             raise ValueError(f"the level order is a permutation of the {self.D} declared levels, got {self.order!r}")
         if self.page_bits != PAGE_RECTANGLE_BITS:
             raise ValueError(f"the page rectangle is the trailing {PAGE_RECTANGLE_BITS} bits of the leaf order")
@@ -169,29 +152,28 @@ class StateFormat:
                     "somebody else's bytes. Construct a state for this call's routing and shape.")
 
 
-def format_of(topology, *, batch_heads: int, d_v: int) -> StateFormat:
-    """The format of ``batch_heads`` write streams over ``topology`` (its logical widths, stored at their aligned widths,
-    with G terms per read), at value width ``d_v``: what construction fixes and what a call presents."""
-    widths = tuple(topology.widths)
-    stored = tuple(aligned_width(width) for width in widths)
+def format_of(topology: Topology, *, batch_heads: int, d_v: int, order: tuple[int, ...] | None = None) -> StateFormat:
+    """Physical state geometry in the requested storage order."""
+    if not isinstance(topology, Topology):
+        raise TypeError("expected a fsla.Topology")
+    widths = topology.widths
+    stored = topology.padded_widths
+    order = tuple(range(topology.D)) if order is None else tuple(order)
     n = 1
     for width in stored:
         n *= width
-    return StateFormat(D=len(widths), widths=widths, B=stored, order=level_order(topology),
+    return StateFormat(D=len(widths), widths=widths, B=stored, order=order,
                        page_bits=PAGE_RECTANGLE_BITS, DV=stored_width(d_v), dtype=STATE_DTYPE,
                        ids=batch_heads * (n >> PAGE_RECTANGLE_BITS))
 
 
-def dense_state(routing, *, batch: int, write_heads: int, d_v: int, device) -> DenseState:
-    """THE CONSTRUCTOR: a dense state of ``batch`` sequences' ``write_heads`` write heads over ``routing`` (a
-    :class:`fsla.Routing`, or its :class:`~fsla.routing.types.Topology`), with G terms per read, at
-    value width ``d_v``, on ``device``; its plane allocated and zeroed here."""
-
-    topology = getattr(routing, "topology", routing)
+def dense_state(topology: Topology, *, batch: int, write_heads: int, d_v: int, device,
+                order: tuple[int, ...] | None = None) -> DenseState:
+    """Zeroed state in declaration order by default. An explicit order lists level indices outermost first."""
     for name, value in (("batch", batch), ("write_heads", write_heads)):
         if type(value) is not int or value < 1:
             raise ValueError(f"a state's {name} is a positive exact int, got {value!r}")
-    fmt = format_of(topology, batch_heads=batch * write_heads, d_v=d_v)
+    fmt = format_of(topology, batch_heads=batch * write_heads, d_v=d_v, order=order)
     plane = torch.zeros((batch * write_heads, fmt.atoms_per_bh, fmt.page_bytes), dtype=torch.uint8,
                         device=torch.device(device))
     return DenseState(fmt, (batch, write_heads, fmt.leaves, d_v + 1), plane)
@@ -297,7 +279,7 @@ class DenseState(FSLAState):
             raise ValueError(f"this state holds d_v={self._shape[3] - 1}; the call presents d_v={d_v}")
         if routes.device != self._plane.device:
             raise ValueError(f"this state is on {self._plane.device}; the call's routing is on {routes.device}")
-        self._format.check(format_of(routes.topology,
+        self._format.check(format_of(routes.topology, order=self.format.order,
                                      batch_heads=routes.batch * routes.write_heads, d_v=d_v))
         return self._plane
 

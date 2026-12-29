@@ -31,17 +31,14 @@ import torch
 
 from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import _leaf_product, naive_fsla
-from fsla.routing.types import (
-    Topology,
-    softmax,
-)
 from fsla.state_format import bytes_equal
+from fsla.topology import Topology
 from tests.oracle.cells import with_gain
 
 
 def _topology(widths) -> Topology:
     widths = tuple(widths)
-    return Topology(widths=widths, write=(softmax(),) * len(widths), read=((softmax(),) * len(widths),))
+    return Topology(widths)
 
 
 def _one_hot(width: int, digit: int, *, dtype=torch.float64) -> torch.Tensor:

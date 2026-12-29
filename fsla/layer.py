@@ -123,9 +123,9 @@ class FSLA(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
     def new_state(self, batch: int, device) -> DenseState:
-        """A zeroed state for ``batch`` sequences of this layer (:func:`fsla.dense_state` over its routing, write heads
-        and value width): only a convenience over the constructor."""
-        return dense_state(self.routing, batch=batch, write_heads=self.num_heads, d_v=self.op_d_v, device=device)
+        """A zeroed state with the storage order preferred by this layer’s producer."""
+        return dense_state(self.routing.topology, order=self.routing.layout().preferred_order,
+                           batch=batch, write_heads=self.num_heads, d_v=self.op_d_v, device=device)
 
     def forward(
         self,

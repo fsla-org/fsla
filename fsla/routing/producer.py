@@ -5,13 +5,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cached_property
 
 import torch
 import torch.nn as nn
 
 from fsla.routing.projection import RouterLayout
-from fsla.routing.types import ReadEntry, RoutingActivation, Tied, Topology, activation_properties
+from fsla.routing.types import ReadEntry, RoutingActivation, Tied, _checked_activation, activation_properties
+from fsla.topology import Topology
 
 __all__ = ["Routing", "RoutingTerm"]
 
@@ -49,49 +50,54 @@ class Routing:
     at zero logits. The bias flag controls only the activation columns.
     """
 
-    topology: Topology
+    widths: tuple[int, ...]
     write: RoutingTerm
     read: tuple[RoutingTerm, ...]
     gain_bias_init: float | None = None
     bias: bool = False
 
     def __post_init__(self) -> None:
-        widths = self.topology
-        if not isinstance(widths, tuple) or not all(type(w) is int for w in widths):
-            raise TypeError(f"Routing.topology is the level widths, a tuple of ints, outermost first; got {widths!r}")
+        if not isinstance(self.widths, tuple):
+            raise TypeError("Routing.widths must be a tuple of ints")
+        depth = self.topology.D
         if not isinstance(self.write, RoutingTerm):
             raise TypeError("Routing.write must be a RoutingTerm")
         if not isinstance(self.read, tuple) or not self.read or not all(isinstance(t, RoutingTerm) for t in self.read):
             raise TypeError("Routing.read must be a nonempty tuple of RoutingTerm objects")
         if type(self.bias) is not bool:
             raise TypeError(f"bias must be a bool, got {self.bias!r}")
-        topology = Topology(widths=widths, write=self.write.levels, read=tuple(t.levels for t in self.read))
-        for level, activation in enumerate(topology.write):
+        write = self.write.levels
+        if len(write) != depth:
+            raise ValueError(f"one write activation per level at depth D={depth}")
+        for level, activation in enumerate(write):
             _solved(activation, f"Routing.write.levels[{level}]")
-        for g, entries in enumerate(topology.read):
-            for level, entry in enumerate(entries):
+        reads = []
+        for g, term in enumerate(self.read):
+            if len(term.levels) != depth:
+                raise ValueError(f"one read activation per level at depth D={depth} for term {g}")
+            for level, entry in enumerate(term.levels):
                 if type(entry) is not Tied:
                     _solved(entry, f"Routing.read[{g}].levels[{level}]")
-        read = tuple(term._resolve(topology.read_activation(g, level) for level in range(topology.D))
-                     for g, term in enumerate(self.read))
-        object.__setattr__(self, "topology", topology)
-        object.__setattr__(self, "write", self.write._resolve(topology.write))
-        object.__setattr__(self, "read", read)
+            reads.append(term._resolve(write[i] if type(a) is Tied else a for i, a in enumerate(term.levels)))
+        object.__setattr__(self, "write", self.write._resolve(write))
+        object.__setattr__(self, "read", tuple(reads))
+
+    @cached_property
+    def topology(self) -> Topology:
+        return Topology(self.widths)
 
     @property
     def read_terms(self) -> int:
-        """Number of terms in the single read of each head."""
-        return self.topology.read_terms
+        return len(self.read)
 
-    @property
-    def widths(self) -> tuple[int, ...]:
-        """One branch width per level, in level order."""
-        return self.topology.widths
+    @cached_property
+    def _layout(self) -> RouterLayout:
+        enabled = tuple(i for i, term in enumerate((self.write, *self.read)) if term.gain)
+        return RouterLayout(self.topology, self.write.levels, tuple(t.levels for t in self.read), enabled)
 
     def layout(self) -> RouterLayout:
-        """The packed activation and gain spans for this declaration."""
-        enabled = tuple(i for i, term in enumerate((self.write, *self.read)) if term.gain)
-        return _layout(self.topology, enabled)
+        """Projection geometry and static mask choices for the declared solves."""
+        return self._layout
 
     @property
     def gain_columns(self) -> int:
@@ -103,12 +109,8 @@ class Routing:
         return self.layout().packed_router_width + self.gain_columns
 
 
-@cache
-def _layout(topology: Topology, enabled: tuple[int, ...]) -> RouterLayout:
-    return RouterLayout(topology, enabled)
-
-
 def _solved(activation, owner: str) -> None:
+    _checked_activation(activation, owner=owner)
     if not isinstance(activation, RoutingActivation):
         raise TypeError(f"{owner} is an activation the producer solves (softmax(), entmax(alpha)) or, on the read side, "
                         f"tied(); got {activation!r}")

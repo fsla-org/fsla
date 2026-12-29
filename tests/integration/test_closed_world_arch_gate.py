@@ -206,7 +206,7 @@ def test_this_device_is_tabulated_and_the_gate_admits_it():
     #: refuses by name where no device part of the registry states this device's architecture: the part is then the one to add
     registry.device_arch(*torch.cuda.get_device_capability())
     L, width = 32, 16
-    routing = Routing(topology=(width,), write=RoutingTerm((softmax(),), gain=False),
+    routing = Routing(widths=(width,), write=RoutingTerm((softmax(),), gain=False),
                       read=(RoutingTerm((softmax(),), gain=False),))
     #: `route_W`'s columns a write head are the routing's own (every level's write and read slots, then the gain's)
     weights = ProducerWeights(

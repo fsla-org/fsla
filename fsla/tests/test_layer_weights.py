@@ -13,7 +13,7 @@ from fsla.routing.types import softmax
 
 def _layer(width=13, heads=2):
     term = RoutingTerm((softmax(), softmax()), gain=True)
-    return FSLA(Routing(topology=(16, 16), write=term, read=(term,), bias=True),
+    return FSLA(Routing(widths=(16, 16), write=term, read=(term,), bias=True),
                 hidden_size=32, num_heads=heads, d_v=width).eval()
 
 

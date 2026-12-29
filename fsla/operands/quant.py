@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import torch
 
-from fsla.routing.topology import padded_level_width
+from fsla.topology import padded_level_width
 
 __all__ = [
     "AMP_LEVELS",
@@ -151,7 +151,7 @@ class ScaledBlock:
 
     def __post_init__(self) -> None:
         if type(self.form) is not Form:
-            raise TypeError(f"ScaledBlock.form is a fsla.routing.quant.Form (ROWS), got {self.form!r}")
+            raise TypeError(f"ScaledBlock.form is a fsla.operands.quant.Form (ROWS), got {self.form!r}")
         if type(self.width) is not int or self.width < 1:
             raise ValueError(f"ScaledBlock.width is the rows' digits, an int of at least 1, got {self.width!r}")
         if (not isinstance(self.scale, torch.Tensor) or self.scale.dtype is not torch.float32

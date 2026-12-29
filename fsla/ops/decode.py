@@ -10,13 +10,13 @@ from weakref import WeakKeyDictionary
 import torch
 
 from fsla._state import FSLAState, stored_width
+from fsla.operands.factors import RouteFactors
 from fsla.ops._ext import call_passes, device_index, extension
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.descriptor import Descriptor, _decode_descriptor
 from fsla.ops.prefill import VALUE_PIECE
 from fsla.ops.trace import span
 from fsla.ops.validation import refuse_backward
-from fsla.routing.factors import RouteFactors
 
 #: The widest stored value row served by the decode arms.
 MAX_VALUE_WIDTH = 128
@@ -63,7 +63,7 @@ def descriptor_of(routes, values, state, *, stamp=0):
     (:func:`fsla.ops.descriptor._decode_descriptor`): after a call's first, a host dictionary lookup, no
     device memory read and no allocation, which keeps the step capturable."""
     device = device_index(routes.device)
-    return _decode_descriptor(routes.aligned_topology, values.shape[-1], routes.read_terms, state.format.order,
+    return _decode_descriptor(routes.topology.padded_widths, values.shape[-1], routes.read_terms, state.format.order,
                               routes.batch * routes.write_heads, device, stamp)
 
 

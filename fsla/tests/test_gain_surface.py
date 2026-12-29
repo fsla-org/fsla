@@ -18,7 +18,7 @@ _HIDDEN = _H * _DV
 
 def _layer(*, gain: bool, **kwargs) -> FSLA:
     #: the alternating scheme: every side has a dense level (docs/specs/interface/bundle.md)
-    routing = Routing(topology=(4, 4), write=RoutingTerm((entmax(1.5), softmax()), gain=gain),
+    routing = Routing(widths=(4, 4), write=RoutingTerm((entmax(1.5), softmax()), gain=gain),
                       read=(RoutingTerm((softmax(), entmax(1.5)), gain=False),),
                       **kwargs)
     return FSLA(routing, hidden_size=_HIDDEN, num_heads=_H, d_v=_DV).double()
@@ -64,12 +64,12 @@ def test_defaults_follow_the_registry_after_resolving_ties(monkeypatch):
     levels = (entmax(1.5), softmax())
     read = (RoutingTerm((tied(), softmax())), RoutingTerm((softmax(), tied())),
             RoutingTerm(levels, gain=True), RoutingTerm((softmax(), softmax()), gain=False))
-    routing = Routing(topology=(4, 4), write=RoutingTerm(levels), read=read)
+    routing = Routing(widths=(4, 4), write=RoutingTerm(levels), read=read)
     assert routing.write.gain is False
     assert tuple(t.gain for t in routing.read) == (False, True, True, False)
     assert routing.gain_columns == 2
     assert routing.layout().gain_offsets == (None, None, 0, 1, None)
-    defaults = Routing(topology=(4, 4), write=RoutingTerm((softmax(), softmax())), read=(read[0],))
+    defaults = Routing(widths=(4, 4), write=RoutingTerm((softmax(), softmax())), read=(read[0],))
     assert defaults.write.gain and defaults.read[0].gain
     assert defaults.layout().gain_offsets == (0, 1)
 
@@ -78,7 +78,7 @@ def test_defaults_follow_the_registry_after_resolving_ties(monkeypatch):
 def test_gain_columns_scale_only_their_own_first_level(flags):
     def make(enabled):
         w, a, b = enabled
-        r = Routing(topology=(4, 4), write=RoutingTerm((softmax(), softmax()), gain=w),
+        r = Routing(widths=(4, 4), write=RoutingTerm((softmax(), softmax()), gain=w),
                     read=(RoutingTerm((tied(), softmax()), gain=a), RoutingTerm((softmax(), softmax()), gain=b)))
         return FSLA(r, hidden_size=_HIDDEN, num_heads=_H, d_v=_DV).double()
 

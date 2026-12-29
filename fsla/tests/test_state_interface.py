@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE STATE IS AN INTERFACE WITH ONE IMPLEMENTATION, the dense state, pinned without a kernel or a device.
 
-`fsla.FSLAState` is the interface a caller and the ops hold; `fsla.dense_state(routing, batch=, write_heads=, d_v=,
+`fsla.FSLAState` is the interface a caller and the ops hold; `fsla.dense_state(topology, batch=, write_heads=, d_v=,
 device=)` constructs the one implementation, `fsla._state.DenseState`, its format fixed and its plane zeroed there
 (docs/specs/state/format.md).
 """
@@ -15,13 +15,13 @@ import torch
 
 import fsla
 from fsla._state import DenseState, FSLAState
-from fsla.routing.types import Topology, entmax, softmax
+from fsla.topology import Topology
 
 #: what a caller may ask of a state, and the seam the ops take the plane in through.
 _ASKED = ("format", "shape", "device", "materialize", "clone")
 _SEAM = ("_entry", "_view")
 
-TOPOLOGY = Topology(widths=(16, 16), write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
+TOPOLOGY = Topology((16, 16))
 
 
 def _state() -> DenseState:
@@ -43,8 +43,9 @@ def test_the_dense_state_satisfies_the_interface():
     assert not getattr(DenseState, "__abstractmethods__", frozenset())
 
 
-def test_the_public_constructor_takes_the_routing_and_the_calls_shape():
-    assert list(inspect.signature(fsla.dense_state).parameters) == ["routing", "batch", "write_heads", "d_v", "device"]
+def test_the_public_constructor_takes_the_topology_and_the_calls_shape():
+    assert list(inspect.signature(fsla.dense_state).parameters) == [
+        "topology", "batch", "write_heads", "d_v", "device", "order"]
     assert "dense_state" in fsla.__all__ and "FSLAState" in fsla.__all__
 
 

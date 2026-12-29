@@ -81,7 +81,7 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
     """
     from fsla.oracle.contract import LeafMassDecay
     from fsla.oracle.naive import naive_fsla
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
 
     cell = build_cell(record)
     drawn = carry_cells.realize(cell, B=batch, H=heads, device="cpu")
@@ -96,8 +96,7 @@ def oracle(record: dict, *, batch: int = 1, heads: int = 2, **_params) -> dict:
                                           for w in cell.routing.topology))
     #: Drawn levels already carry their magnitudes. One plane per term, no learned projection in a carry draw.
     widths = cell.routing.topology
-    read_terms = read[0].shape[2] // write[0].shape[2]
-    topology = Topology.opaque(widths, read_terms=read_terms)
+    topology = Topology(widths)
     operands = _flatten(v=v, g_write=g_write, read=read, write=write,
                         dials=None if decay is None else decay.dials)
     #: a CARRIED cell enters with its own state, which is the cell's claim and not this comparison's

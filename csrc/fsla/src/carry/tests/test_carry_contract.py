@@ -1,7 +1,7 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
 """THE CARRY'S CONTRACT AT ITS BOUNDARY (docs/specs/interface/two-contracts.md), on a card: the call takes its descriptor's
-strict shape -- each level at its aligned width (the producer's, `fsla.routing.topology.padded_level_width`) -- and refuses
+strict shape -- each level at its aligned width (the producer's, `fsla.topology.padded_level_width`) -- and refuses
 a value width off the kernel's 8-channel piece by name before any launch.
 
 Symbols: ``B`` batch, ``T`` tokens, ``H`` read terms, ``H_w`` write heads, ``d_v`` value channels."""
@@ -31,8 +31,8 @@ def _bundle(logical, d_v, *, shape=(1, 64, 1), live=None, empty_prefix=0):
     """A bundle of the given batch, token and write-head counts with aligned routing levels. `live` keeps that many
     digits a row of each level it names a count for, the rest exact zeros."""
     import fsla
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.operands.factors import RouteFactors
+    from fsla.topology import Topology
 
     gen = torch.Generator(device="cuda").manual_seed(0)
     B, T, H = shape
@@ -50,7 +50,7 @@ def _bundle(logical, d_v, *, shape=(1, 64, 1), live=None, empty_prefix=0):
     if empty_prefix:
         for rows in write:
             rows[:, :empty_prefix].zero_()
-    routes = RouteFactors.from_levels(Topology.opaque(logical), read, write)
+    routes = RouteFactors.from_levels(Topology(logical), read, write)
     values = torch.randn(B, T, H, d_v, device="cuda", generator=gen).to(torch.bfloat16)
     masks, density = fsla.masks_and_density(routes)
     return routes, values, masks, density
@@ -90,14 +90,14 @@ def test_empty_middle_fold_preserves_mass_in_the_last_interval():
 
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.window import window_of
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
     window = window_of()
     tokens = 2 * window + 64
-    top = Topology.opaque((128,))
+    top = Topology((128,))
     read = torch.zeros(1, tokens, 1, 128, device="cuda")
     read[..., 112] = 1
     write = torch.zeros_like(read)
@@ -210,16 +210,16 @@ def test_continuation_matches_whole_carry(widths, sparse, channels):
 
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.carry import carry
     from fsla.ops.window import window_of
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from tests.descriptors import call_descriptor
     from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
     window = window_of()
     tokens = 2 * window + 64
-    topology = Topology.opaque(widths)
+    topology = Topology(widths)
     t = torch.arange(tokens, device="cuda")
     levels = []
     stride = 1
@@ -284,8 +284,8 @@ def test_empty_fold_preserves_the_next_read_landing():
 
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.operands.factors import RouteFactors
+    from fsla.topology import Topology
     from measure.cells.decode import seed
     from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
@@ -293,7 +293,7 @@ def test_empty_fold_preserves_the_next_read_landing():
     write = torch.zeros_like(read)
     read[..., 0] = 1
     write[..., 32] = 1
-    top = Topology.opaque((128,))
+    top = Topology((128,))
     routes = RouteFactors.from_levels(top, [read], [write])
     values = torch.ones(1, 128, 1, 64, dtype=torch.bfloat16, device=read.device)
     state = fsla.dense_state(top, batch=1, write_heads=1, d_v=64, device=read.device)
@@ -308,15 +308,15 @@ def test_empty_fold_preserves_the_next_read_landing():
 def test_read_mass_preserves_small_terms():
     """Four subnormal contributions sum exactly to a normal denominator."""
     import fsla
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.carry import carry
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from measure.cells.decode import seed
     from tests.descriptors import call_descriptor
 
     read = torch.zeros(1, 64, 4, 16, device="cuda")
     read[..., 0] = 2.0 ** -63
-    routes = RouteFactors.from_levels(Topology.opaque((16,), 4), [read], [torch.zeros_like(read[:, :, :1])])
+    routes = RouteFactors.from_levels(Topology((16,)), [read], [torch.zeros_like(read[:, :, :1])])
     values = torch.zeros(1, 64, 1, 32, dtype=torch.bfloat16, device="cuda")
     state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=32, device="cuda")
     entry = torch.zeros(1, 16, 33, device="cuda")
@@ -331,17 +331,17 @@ def test_read_mass_preserves_small_terms():
 def test_odd_packet_runs_update_each_leaf_once(writers):
     """Both full intervals receive an odd explicit run, an empty window and a full implicit run."""
     import fsla
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.carry import carry
     from fsla.ops.window import window_of
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from tests.descriptors import call_descriptor
 
     window = window_of()
     levels = torch.ones(1, 3 * window, 1, 32, device="cuda")
     write = levels.clone()
     write[:, writers:2 * window] = 0
-    routes = RouteFactors.from_levels(Topology.opaque((32, 32)), [levels, levels], [write, levels])
+    routes = RouteFactors.from_levels(Topology((32, 32)), [levels, levels], [write, levels])
     masks, density = fsla.masks_and_density(routes)
     values = torch.ones(1, 3 * window, 1, 64, device="cuda", dtype=torch.bfloat16)
     state = fsla.dense_state(routes.topology, batch=1, write_heads=1, d_v=64, device=values.device)
@@ -359,16 +359,16 @@ def test_exit_mass_retains_small_writes_after_a_large_one(width):
 
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.masks import PREFILL, Masks
-    from fsla.routing.types import Topology
+    from fsla.operands.factors import RouteFactors
+    from fsla.operands.masks import PREFILL, Masks
+    from fsla.topology import Topology
     from tests.oracle.tolerances import CARRY_STATE
 
     tokens = 1 << 18
     read = torch.ones(1, tokens, 1, width, device="cuda")
     write = torch.full_like(read, 255 * 2.0**-34)
     write[:, 0] = 1.0077663660049438
-    routes = RouteFactors.from_levels(Topology.opaque((width,)), [read], [write])
+    routes = RouteFactors.from_levels(Topology((width,)), [read], [write])
     values = torch.zeros(1, tokens, 1, 64, device=read.device, dtype=torch.bfloat16)
     masks = Masks(PREFILL, ((None,),), (None,))
     density = torch.full((1, 1, 2, 1), 255, dtype=torch.uint8, device=read.device)
@@ -429,7 +429,7 @@ def test_routing_alignment_uses_the_effective_base_before_planning(side, offset)
     object.__setattr__(block, "data", shifted)
     descriptor = call_descriptor(routes, values, serving="carry")
     heads = routes.batch * routes.term_planes, routes.batch * routes.write_heads
-    workspace = plan_workspace(routes.aligned_topology.widths, present_masks(masks)[2], heads,
+    workspace = plan_workspace(routes.topology.padded_widths, present_masks(masks)[2], heads,
                                routes.tokens, values.device)
 
     def launch():
@@ -446,7 +446,7 @@ def test_routing_alignment_uses_the_effective_base_before_planning(side, offset)
 
 def test_a_mask_at_an_unaligned_width_is_refused_at_the_launch():
     """The same level's mask at its logical 40 columns, not the aligned 64, is refused by the planning launch."""
-    from fsla.routing.masks import Masks
+    from fsla.operands.masks import Masks
 
     routes, values, masks, density = _bundle((40, 16), 64, live=(4, None))
     narrow = Masks(masks.consumer, masks.read, (masks.write[0][..., :40].contiguous(), masks.write[1]))
@@ -506,13 +506,13 @@ def test_mixed_writer_continuation_changes_tiles(batch, heads):
 
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.carry import carry
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from tests.descriptors import call_descriptor
     from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
-    topology = Topology.opaque((32, 16))
+    topology = Topology((32, 16))
     tokens = 128
     state = fsla.dense_state(topology, batch=batch, write_heads=heads, d_v=64, device="cuda")
     axis = torch.arange(32, device="cuda")
@@ -542,16 +542,16 @@ def test_mixed_local_and_distributed_publications():
     import fsla
     from csrc.fsla.src.carry.tests import oracle_pair
     from csrc.fsla.src.carry_plan.tests.record import publication_group
+    from fsla.operands.factors import RouteFactors
     from fsla.ops.carry import carry
     from fsla.ops.carry_plan import plan_workspace, present_masks
     from fsla.ops.window import window_of
-    from fsla.routing.factors import RouteFactors
-    from fsla.routing.types import Topology
+    from fsla.topology import Topology
     from tests.descriptors import call_descriptor
     from tests.oracle.tolerances import CARRY_DEN, CARRY_NUM, CARRY_STATE
 
     tokens, heads, channels = 3 * window_of() + 64, 2, 72
-    topology = Topology.opaque((64, 64))
+    topology = Topology((64, 64))
     index = torch.arange(tokens, device="cuda").view(1, tokens, 1, 1)
     one = (torch.arange(64, device="cuda") == index % 64).float()
     all_digits = torch.ones_like(one)

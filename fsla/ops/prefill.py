@@ -9,6 +9,8 @@ from typing import Any
 import torch
 
 from fsla._state import FSLAState
+from fsla.operands.factors import RouteFactors
+from fsla.operands.masks import PREFILL, Masks
 from fsla.ops._ext import call_passes
 from fsla.ops.carry import bind_carry, output_planes, scale_products
 from fsla.ops.carry_plan import plan_workspace, present_masks
@@ -16,8 +18,6 @@ from fsla.ops.intra import bind_intra
 from fsla.ops.readout import bind_readout
 from fsla.ops.trace import span
 from fsla.ops.validation import BackwardNotImplemented, operands_of, refuse_backward
-from fsla.routing.factors import RouteFactors
-from fsla.routing.masks import PREFILL, Masks
 
 #: THE OP'S VALUE-WIDTH LAW (docs/specs/interface/two-contracts.md#unaligned-edge): ``d_v`` a whole number of its kernels'
 #: 8-channel pieces (a value line's 16 bytes at stride ``d_v``), up to 128; any other is refused by name
@@ -40,17 +40,18 @@ class PrefillContext:
     density: Any
     state: Any = None
     stamp: int = 0
+    order: tuple[int, ...] | None = None
 
 
 def descriptor_of(ctx: PrefillContext, serving: str = ""):
     """Resolve one call, or a specific kernel when measuring a partial composition."""
-    from fsla._state import level_order
     from fsla.ops._ext import device_index
     from fsla.ops.descriptor import _prefill_descriptor
 
     routes = ctx.routes
-    order = ctx.state.format.order if ctx.state is not None else level_order(routes.topology)
-    return _prefill_descriptor(routes.aligned_topology, int(ctx.values.shape[-1]), routes.tokens,
+    order = ctx.state.format.order if ctx.state is not None else (
+        ctx.order if ctx.order is not None else tuple(range(routes.topology.D)))
+    return _prefill_descriptor(routes.topology.padded_widths, int(ctx.values.shape[-1]), routes.tokens,
                                routes.batch * routes.term_planes, ctx.state is not None, order,
                                device_index(routes.device), ctx.stamp, serving)
 
@@ -89,7 +90,7 @@ def validate_context(ctx: PrefillContext) -> None:
         raise ValueError(f"prefill state batch and write heads must be {(routes.batch, routes.write_heads)} "
                          f"to match the routing bundle, got {ctx.state.shape[:2]}")
     if type(ctx.masks) is not Masks:
-        raise TypeError(f"prefill's `masks` is a fsla.routing.masks.Masks, got {type(ctx.masks).__name__}; the producer "
+        raise TypeError(f"prefill's `masks` is a fsla.operands.masks.Masks, got {type(ctx.masks).__name__}; the producer "
                         "emits it beside the bundle (docs/specs/interface/masks.md)")
     if ctx.masks.consumer != PREFILL:
         raise ValueError(f"prefill takes the {PREFILL!r}-layout masks, got {ctx.masks.consumer!r}")
@@ -136,7 +137,7 @@ def _check_density(density, routes) -> None:
 def _build_workspace(routes, masks) -> torch.Tensor:
     """Allocate the planning record and range words for the active mask levels."""
     _tensors, _slots, masked = present_masks(masks)
-    widths = [int(w) for w in routes.aligned_topology.widths]  # the data format the kernel reads
+    widths = [int(w) for w in routes.topology.padded_widths]  # the data format the kernel reads
     heads = (routes.batch * routes.term_planes, routes.batch * routes.write_heads)
     return plan_workspace(widths, masked, heads, routes.tokens, routes.device)
 
@@ -153,9 +154,10 @@ def prefill(
     return _prefill_into(routes, values, masks, density, state=state, out=None), state
 
 
-def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None) -> torch.Tensor:
+def _prefill_into(routes, values, masks, density, *, state, out: torch.Tensor | None,
+                  order: tuple[int, ...] | None = None) -> torch.Tensor:
     """Bind a layer-owned vector view, or allocate a physical result for the standalone op."""
-    ctx = PrefillContext(routes, values, masks, density, state=state)
+    ctx = PrefillContext(routes, values, masks, density, state=state, order=order)
     validate_context(ctx)
     if out is not None and out.requires_grad:
         raise BackwardNotImplemented("FSLA prefill requires a destination without gradients")

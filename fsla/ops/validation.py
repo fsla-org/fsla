@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import torch
 
 if TYPE_CHECKING:
-    from fsla.routing.factors import RouteFactors
+    from fsla.operands.factors import RouteFactors
 
 
 class BackwardNotImplemented(NotImplementedError):

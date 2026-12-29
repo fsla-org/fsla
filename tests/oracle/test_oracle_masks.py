@@ -10,7 +10,7 @@ import torch
 
 from fsla.ops.constants import READOUT_EPS
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 
 
 def test_the_oracle_has_no_scheduling_inputs():
@@ -22,7 +22,7 @@ def test_a_zero_read_digit_can_have_a_nonzero_gradient():
     v = torch.tensor([[[[3.0]]]], dtype=torch.float64)
     read = torch.tensor([[[[0.0, 1.0]]]], dtype=torch.float64, requires_grad=True)
     write = torch.tensor([[[[2.0, 0.0]]]], dtype=torch.float64)
-    y, _ = naive_fsla(v, (read,), (write,), Topology.opaque((2,)), None)
+    y, _ = naive_fsla(v, (read,), (write,), Topology((2,)), None)
     assert y.item() == 0.0
     (grad,) = torch.autograd.grad(y.sum(), read)
     torch.testing.assert_close(grad, write * (3.0 / READOUT_EPS))

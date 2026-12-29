@@ -43,7 +43,7 @@ def _components(actual, expected):
 @torch.no_grad()
 def stress(controlled):
     """Grade fold and decode against the same stored operands. Never restart FP64 from a rounded state."""
-    topology = fsla.Topology.opaque((WIDTH,))
+    topology = fsla.Topology((WIDTH,))
     state = fsla.dense_state(topology, batch=1, write_heads=1, d_v=WIDTH, device="cuda")
     q, k, v = _inputs(controlled, "cuda")
     reference = None

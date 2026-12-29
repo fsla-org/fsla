@@ -200,6 +200,9 @@ def _kernel_carried(subject: str, spec, stamp_level: int = 0) -> bool:
     from fsla.ops import decode
     from measure.subjects import SUBJECTS
 
+    if stamp_level and spec.kind == "layer":
+        # Only the single-token producer forwards a stamp level to a descriptor.
+        return subject == "kernel_produce_decode" and (stamp_level,) in _carried("produce_decode")
     if stamp_level and spec.kind == "carry":
         from hardware.registry import contexts
 

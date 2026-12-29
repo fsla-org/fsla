@@ -30,7 +30,7 @@ def carry(routes, values, masks, density, descriptor, state_in=None, state_out=N
           workspace=None) -> tuple[torch.Tensor, torch.Tensor]:
     """``(num, den)``: fp32 ``[B, H_w, T, d_v]`` and ``[B, H_w, T]``, the weighted sums across terms
     from ``state_in`` or a zero state.
-    ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (rows and scales are plane-major),
+    ``routes`` is the bundle's :class:`~fsla.operands.factors.RouteFactors` (rows and scales are plane-major),
     ``values``
     v_proj's raw bf16 ``[B, T, H_w, d_v]``, ``masks`` and ``density`` the prefill's (``fsla.masks_and_density``: a mask
     a (head, level), the density ``[B, H_w, 1 + G, D]``); ``state_in`` and ``state_out`` the state's planes ``[B H_w, N / 16,
@@ -57,7 +57,7 @@ def prepare_carry(routes, values, masks, density, descriptor, num, den, *, state
 def bind_carry(routes, values, masks, density, descriptor, num, den, state_in=None, state_out=None,
                workspace=None, products=None):
     """Bind both launches. Reusing the plan requires the same immutable mask and density inputs."""
-    widths = routes.aligned_topology.widths
+    widths = routes.topology.padded_widths
     if len(masks.write) != len(widths) or any(len(row) != len(widths) for row in masks.read):
         raise ValueError("carry requires one mask entry per level and head")
     if routes.read_terms != masks.read_terms:

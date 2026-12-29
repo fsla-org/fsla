@@ -73,8 +73,10 @@ while the kernel is over and fails once it is within, so a kernel that arrives f
 
 `:inspect` is for debugging and inspection, never a gate: warpline's SESSIONS of the kernel's
 call on each of its cells, one cell a run (the profiler's passes are a session's cost, and a profile is one cell's): the first
-cell's under `inspect` (`inspect.<first cell>` an alias of the overlap), each other's under `inspect.<cell>` (`inspect.<cell>.counters`,
-`inspect.<cell>.coarse`, ...), each over the same cells list as `:time`. Every session of a cell names its IDENTITY, the kernel's
+cell's under `inspect` (`inspect.<first cell>` an alias of the default inspection), each other's under `inspect.<cell>` (`inspect.<cell>.counters`,
+`inspect.<cell>.coarse`, ...), for the cells in `kernel_inspect`.
+Every cell has plain and counters sessions. At level zero `inspect` aliases the plain session.
+At coarse or higher the default inspection also collects stamps and builds the overlap. Every session of a cell names its IDENTITY, the kernel's
 package and the cell (`csrc/fsla/src/carry@carry-alt-k4-16x16-T1024-s59245`: `kernel_inspect`'s `session_identity`), the caller's
 own text, never a kernel's name: no kernel's name is declared in a kernel's measurements, and the kernel a session is of, its
 place, is warpline's, read from what ran (the profile's one kernel; a stamped-only run's, the harness's probe of its launch). Each session is one build under one setting of the instruments, its reps run by devtools' harness over a timing entry

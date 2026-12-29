@@ -73,6 +73,7 @@ py_targets_test(
     data = [
         "//fsla:tracked",
         "//fsla/execution:tracked",
+        "//fsla/operands:tracked",
         "//fsla/ops:tracked",
         "//fsla/oracle:tracked",
         "//fsla/routing:tracked",

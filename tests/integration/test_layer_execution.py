@@ -27,10 +27,10 @@ from fsla_devtools.compare import allowances, assert_slots_close
 import fsla
 from fsla.execution.context import context_of
 from fsla.execution.geometry import _shape
+from fsla.operands.quant import ScaledBlock, plane_major
 from fsla.ops.produce import produce_prefill
 from fsla.ops.window import window_of
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.quant import ScaledBlock, plane_major
 from fsla.state_format import bytes_equal
 from tests.oracle.cells import entry_rounding, prefill_readout_cell, state_quantum
 from tests.oracle.tolerances import PREFILL_READOUT
@@ -42,7 +42,7 @@ WIDTHS = (256, 256)
 
 
 def _routing() -> fsla.Routing:
-    return fsla.Routing(topology=tuple(WIDTHS[:2]), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+    return fsla.Routing(widths=tuple(WIDTHS[:2]), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                         read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),))
 
 
@@ -66,7 +66,7 @@ def test_only_real_tokens_contribute_to_the_carry_fold(tokens):
     """Every input contributes one unit of mass and one in each value channel to the first leaf.
     A nonzero bias would route a zero input there too. The layer must request inert extra positions."""
     term = fsla.RoutingTerm((fsla.entmax(2.0), fsla.entmax(2.0)), gain=False)
-    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,), bias=True)
+    routing = fsla.Routing(widths=(16, 16), write=term, read=(term,), bias=True)
     layer = fsla.FSLA(routing, hidden_size=64, num_heads=1, d_v=64).cuda().eval()
     with torch.no_grad():
         layer.route_W.zero_()
@@ -335,7 +335,7 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     def requested():
         return torch.cuda.memory_stats(x.device)["requested_bytes.all.current"]
 
-    def allocations(routes, values, masks, density, *, state, out):
+    def allocations(routes, values, masks, density, *, state, out, order=None):
         workspace = _build_workspace(routes, masks)
         products = scale_products(routes)
         joint = output_planes(routes, values)
@@ -367,7 +367,7 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     batch, length, hidden = 4, window + 17, 64
     choice = order(max_tokens=window, max_heads=1 if singleton else 2)
     term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
-    routing = fsla.Routing(topology=(16, 16), write=term, read=(term,))
+    routing = fsla.Routing(widths=(16, 16), write=term, read=(term,))
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=16, execution=lambda _: choice).cuda().eval()
     pitch = (length + 2) * hidden + int(singleton)
     storage = torch.full((batch + 1, pitch), torch.nan, dtype=torch.bfloat16, device="cuda")
@@ -377,9 +377,9 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     steps = []
     run = prefill._prefill_into
 
-    def observe(routes, values, masks, density, *, state, out):
+    def observe(routes, values, masks, density, *, state, out, order=None):
         steps.append((routes, values, masks, density, state.clone(), out))
-        return run(routes, values, masks, density, state=state, out=out)
+        return run(routes, values, masks, density, state=state, out=out, order=order)
 
     monkeypatch.setattr(prefill, "_prefill_into", observe)
     pack = produce._inputs
@@ -391,6 +391,24 @@ def test_sliced_hidden_states_match_packed_steps_and_continuation(monkeypatch, o
     actual, state = layer._prefill(x, fresh, output="projected")
     assert state is fresh
     assert bytes_equal(state._plane, after._plane)
+    # One intra term, zero incoming state. Only the continuation can reorder nonzero carry adds.
+    assert torch.equal(actual[:, :window], expected[:, :window])
+    tail_rows = 0
+    for left, right in zip(packed, steps, strict=True):
+        routes, values, masks, density, before, y = left
+        other, v, other_masks, d, entry, result = right
+        assert y.shape == result.shape
+        assert torch.equal(v, values) and torch.equal(d, density)
+        assert bytes_equal(before._plane, entry._plane)
+        for a, b in zip((*routes.read, *routes.write), (*other.read, *other.write), strict=True):
+            assert torch.equal(a.data, b.data) and torch.equal(a.scale, b.scale)
+        for a, b in zip(masks.tensors(), other_masks.tensors(), strict=True):
+            assert torch.equal(a, b)
+        if y.shape[1] == window:
+            continue
+        tail_rows += y.shape[0] * y.shape[1]
+        _check_continued_readout(routes, values, before, y, result)
+    assert tail_rows == batch * (length - window)
 
 
 @pytest.mark.parametrize("heads", [1, None])
@@ -400,7 +418,7 @@ def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
     from tests.integration.stream_discipline import allocator_pressure
 
     term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()))
-    layer = fsla.FSLA(fsla.Routing(topology=(16, 16), write=term, read=(term,)), hidden_size=64,
+    layer = fsla.FSLA(fsla.Routing(widths=(16, 16), write=term, read=(term,)), hidden_size=64,
                       num_heads=2, d_v=32, execution=lambda _: fsla.HeadFirst(max_heads=heads)).cuda().eval()
     x = torch.randn(2, 65, 64, device="cuda", dtype=torch.bfloat16)
     state = layer.new_state(2, x.device)
@@ -426,26 +444,6 @@ def test_prefill_handoff_protects_state_backing(monkeypatch, heads):
     torch.cuda.current_stream().wait_stream(reader)
     assert reader in recorded
     torch.testing.assert_close(actual, expected)
-
-
-    # One intra term, zero incoming state. Only the continuation can reorder nonzero carry adds.
-    assert torch.equal(actual[:, :window], expected[:, :window])
-    tail_rows = 0
-    for left, right in zip(packed, steps, strict=True):
-        routes, values, masks, density, before, y = left
-        other, v, other_masks, d, entry, result = right
-        assert y.shape == result.shape
-        assert torch.equal(v, values) and torch.equal(d, density)
-        assert bytes_equal(before._plane, entry._plane)
-        for a, b in zip((*routes.read, *routes.write), (*other.read, *other.write), strict=True):
-            assert torch.equal(a.data, b.data) and torch.equal(a.scale, b.scale)
-        for a, b in zip(masks.tensors(), other_masks.tensors(), strict=True):
-            assert torch.equal(a, b)
-        if y.shape[1] == window:
-            continue
-        tail_rows += y.shape[0] * y.shape[1]
-        _check_continued_readout(routes, values, before, y, result)
-    assert tail_rows == batch * (length - window)
 
 
 def _check_continued_readout(routes, values, before, packed, sliced):

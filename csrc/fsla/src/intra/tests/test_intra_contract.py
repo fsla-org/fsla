@@ -123,9 +123,9 @@ def test_outputs_cannot_overwrite_original_scales(side, prepared):
 @pytest.mark.parametrize("side", ["read", "write"])
 def test_native_routing_views_are_checked_before_either_add(side):
     """Bypass ScaledBlock validation and give the native entry a view at the last level."""
+    from fsla.operands.quant import ROW_ALIGNMENT
     from fsla.ops.carry import output_planes
     from fsla.ops.intra import bind_intra
-    from fsla.routing.quant import ROW_ALIGNMENT
     from measure.cells import realize
     from measure.subjects import bundle_of
     from tests.descriptors import call_descriptor

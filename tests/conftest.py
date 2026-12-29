@@ -66,7 +66,7 @@ def reference_produce(layer, x):
 
     layout = layer.routing.layout()
     routes, v, _read, _write = compose(x, layer.routing, layout, layer._weights(x))
-    from fsla.routing.masks import masks_and_density
+    from fsla.operands.masks import masks_and_density
 
     masks, _ = masks_and_density(routes)
     return routes, v, masks
@@ -271,7 +271,7 @@ def build_routing(*, widths=(16,), routing=None, bias=False, gain_bias_init=None
 
     per_level = routing if isinstance(routing, list) else [routing] * len(widths)
     pairs = [(softmax(), softmax()) if pair is None else pair for pair in per_level]
-    return Routing(topology=tuple(widths), write=RoutingTerm(tuple(w for w, _ in pairs)),
+    return Routing(widths=tuple(widths), write=RoutingTerm(tuple(w for w, _ in pairs)),
                    read=(RoutingTerm(tuple(r for _, r in pairs)),), bias=bias, gain_bias_init=gain_bias_init)
 
 
@@ -297,14 +297,6 @@ def build_layer(*, hidden_size=64, num_heads=4, d_v=32, widths=(16,), routing=No
 # numerics are the REAL producer's, not a second derivation of them.
 
 
-def layout_of(topology):
-    """The `RouterLayout` of a `Topology` -- exactly what a declared `Routing` lays out
-    (`Routing.layout`)."""
-    from fsla.routing.projection import RouterLayout
-
-    return RouterLayout(topology=topology)
-
-
 def fuse_gain_columns(route_W, gain_W):
     """`route_W` with `gain_W` as its trailing columns -- THE fused parameter's layout.
 
@@ -327,7 +319,7 @@ def raw_side_gain(x, route_W, gain_W, gain_bias, layout):
     from fsla.routing.side_gain import softplus_side_gain
 
     columns = gain_W.shape[1]
-    layout = type(layout)(layout.topology, tuple(range(columns)))
+    layout = type(layout)(layout.topology, layout.write, layout.terms, tuple(range(columns)))
     _, gain_logits = router_logits(
         x, fuse_gain_columns(route_W, gain_W), layout, route_bias=None,
         projection_dtype=x.dtype)
@@ -337,7 +329,7 @@ def raw_side_gain(x, route_W, gain_W, gain_bias, layout):
     return softplus_side_gain(biased[..., 0]).to(x.dtype)
 
 
-def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, topology):
+def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, layout):
     """The producer, run over bare parameter tensors -> a plain namespace.
 
     ``v`` sizes the value half the producer also computes (from a zero weight: these gates read the routing) and is
@@ -353,8 +345,8 @@ def produce_routing(x, v, route_W, route_bias, gain_W, gain_bias, topology):
 
     H, _, hidden_size = route_W.shape
     d_v = v.shape[-1]
-    routing = Routing(topology=topology.widths, write=RoutingTerm(topology.write, gain=bool(gain_W.shape[1])),
-                      read=tuple(RoutingTerm(levels, gain=False) for levels in topology.read), bias=route_bias is not None)
+    routing = Routing(widths=layout.widths, write=RoutingTerm(layout.write, gain=bool(gain_W.shape[1])),
+                      read=tuple(RoutingTerm(levels, gain=False) for levels in layout.terms), bias=route_bias is not None)
     #: THE WEIGHTS IN THE PRODUCER'S CONTRACT FORM: the projection's dtype
     fused = fuse_gain_columns(route_W, gain_W).to(projection_dtype(x))
     weights = ProducerWeights(route_W=fused,

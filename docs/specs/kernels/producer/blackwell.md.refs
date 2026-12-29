@@ -3,7 +3,7 @@
 {"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "8cdb20cd9f418516", "target": "docs/specs/interface/density.md#rows"}
 {"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "bc035df56570d91a", "target": "docs/specs/interface/masks.md#mask-bit"}
 {"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "4a4c6af90e5d65c8", "target": "docs/specs/interface/masks.md#no-mask-dense"}
-{"pinned_at": "138d8fe9fea1", "reviewed": true, "sha256": "60a00a29f1586974", "target": "docs/specs/interface/routing.md#tied-copies"}
+{"pinned_at": "0694e0dd40b7", "reviewed": true, "sha256": "282616a225a74a11", "target": "docs/specs/interface/routing.md#tied-copies"}
 {"pinned_at": "3c90c2ffd0d2", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/producer.md"}
 {"pinned_at": "487aad143586", "reviewed": true, "sha256": "43f4cbf651768ba0", "target": "docs/specs/kernels/producer.md#aligned"}
 {"pinned_at": "4af9f0aa9e54", "reviewed": true, "sha256": "aae6ff3277ad2eec", "target": "docs/specs/kernels/producer.md#decode-mode"}

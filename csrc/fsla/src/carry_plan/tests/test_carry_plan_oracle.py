@@ -16,7 +16,7 @@ from tests.descriptors import call_descriptor
 @pytest.mark.parametrize("cell", carry_cells(tier="oracle"), ids=lambda cell: cell.name)
 def test_published_plan_and_ranges(cell):
     routes, values, masks, density = bundle_of(cell, realize(cell))
-    widths = routes.aligned_topology.widths
+    widths = routes.topology.padded_widths
     heads = routes.batch * routes.term_planes, routes.batch * routes.write_heads
     call = call_descriptor(routes, values, serving="carry_plan")
     packed = plan_carry(masks, density, widths, heads, routes.tokens, values.shape[-1], call)

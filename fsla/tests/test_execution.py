@@ -136,7 +136,7 @@ def _routing(sparse: tuple[str | None, str | None] = ("write", "read"), widths: 
     def side(duty, name):
         return fsla.entmax(1.5) if duty == name else fsla.softmax()
 
-    return fsla.Routing(topology=tuple(widths), write=fsla.RoutingTerm(tuple(side(duty, "write") for duty in sparse)),
+    return fsla.Routing(widths=tuple(widths), write=fsla.RoutingTerm(tuple(side(duty, "write") for duty in sparse)),
                         read=(fsla.RoutingTerm(tuple(side(duty, "read") for duty in sparse)),), **kwargs)
 
 
@@ -155,7 +155,7 @@ _HOST_WIDTHS = (16, 32)
 def _host_layer(heads: int = 4, read_terms: int = 1) -> fsla.FSLA:
     torch.manual_seed(0)
     routing = _routing(widths=_HOST_WIDTHS)
-    routing = fsla.Routing(topology=_HOST_WIDTHS, write=routing.write, read=routing.read * read_terms)
+    routing = fsla.Routing(widths=_HOST_WIDTHS, write=routing.write, read=routing.read * read_terms)
     return fsla.FSLA(routing, hidden_size=32, num_heads=heads, d_v=64).eval()
 
 
@@ -177,7 +177,7 @@ def test_a_blocks_weights_produce_exactly_the_whole_produces_rows_of_its_heads_i
 
     for read_terms in (1, 2):
         routing = fsla.Routing(
-            topology=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+            widths=(16, 32), write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
             read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),
                   fsla.RoutingTerm((fsla.tied(), fsla.softmax())))[:read_terms], bias=True)
         layer = fsla.FSLA(routing, hidden_size=32, num_heads=4, d_v=64).double().eval()
@@ -220,7 +220,7 @@ def _stand_in(calls: list):
     """A stand-in for the op on the host: it records each call's sequences, heads and tokens, returns the values as the
     readout, and for a state checks it through the seam and adds one to every byte of the plane it runs on."""
 
-    def prefill(routes, values, masks, density, *, state, out):
+    def prefill(routes, values, masks, density, *, state, out, order=None):
         calls.append((routes.batch, routes.write_heads, routes.tokens))
         if state is not None:
             plane = state._entry(routes, d_v=values.shape[-1])
@@ -317,7 +317,7 @@ def test_the_memory_planner_prices_the_very_operands_the_layer_hands_to_prefill(
     layer = fsla.FSLA(_routing(widths=(13, 35), bias=True), hidden_size=32, num_heads=3, d_v=35).eval()
     x = torch.randn(2, length, 32, dtype=torch.bfloat16)
 
-    def check(routes, values, masks, density, *, state, out):
+    def check(routes, values, masks, density, *, state, out, order=None):
         physical = (length + 63) // 64 * 64
         assert routes.tokens == physical and values.shape == (2, physical, 3, 40)
         masks.check(routes)
@@ -485,7 +485,7 @@ def test_binding_execution_traverses_in_order_and_selects_once(monkeypatch, orde
     destinations = []
     record = _stand_in([])
 
-    def capture(*args, state, out):
+    def capture(*args, state, out, order=None):
         destinations.append((out.data_ptr(), out.stride(), out.shape))
         return record(*args, state=state, out=out)
 
@@ -599,7 +599,7 @@ def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_
     _host_planner(monkeypatch)
     term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
     read = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
-    layer = fsla.FSLA(fsla.Routing(topology=(13, 35), write=term, read=(read,)), hidden_size=32, num_heads=2, d_v=35)
+    layer = fsla.FSLA(fsla.Routing(widths=(13, 35), write=term, read=(read,)), hidden_size=32, num_heads=2, d_v=35)
     x = torch.empty(2, 33, 32, dtype=torch.bfloat16)
     full = context_of(layer, x, stateful=False, output="full")
     assert (full.logical_value_width, full.value_width, full.stored_value_width) == (35, 40, 64)
@@ -795,7 +795,7 @@ def test_storage_at_both_fused_launch_boundaries(monkeypatch, packed):
     sparse, dense = fsla.entmax(1.5), fsla.softmax()
     write = fsla.RoutingTerm((sparse, sparse))
     read = (fsla.RoutingTerm((fsla.tied(), fsla.tied())), fsla.RoutingTerm((dense, sparse)))
-    routing = fsla.Routing(topology=(13, 29), write=write, read=read)
+    routing = fsla.Routing(widths=(13, 29), write=write, read=read)
     layer = fsla.FSLA(routing, hidden_size=1024, num_heads=2, d_v=35).eval()
     x = torch.zeros(2, 65, 1024 * (2 if packed else 1), dtype=torch.bfloat16)
     if packed:
@@ -813,7 +813,7 @@ def test_storage_at_both_fused_launch_boundaries(monkeypatch, packed):
         for plane in scales:
             plane.zero_()
 
-    def prefill(routes, values, masks, density, *, state, out):
+    def prefill(routes, values, masks, density, *, state, out, order=None):
         assert masks.read[0][0] is masks.write[0]
         operands = [*_block_tensors(routes, values), *masks.tensors(), density,
                     *scale_products(routes), *output_planes(routes, values)]

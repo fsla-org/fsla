@@ -18,8 +18,8 @@ from fsla._state import stored_width
 from fsla.execution.geometry import HeadBlock
 from fsla.execution.prefill import _observe_execution, block_weights
 from fsla.ops.prefill import op_value_width
-from fsla.routing.types import Topology
 from fsla.state_format import page_layout
+from fsla.topology import Topology
 
 #: Required tests by subject. A setup run cannot certify a passing result for the current revision and dispatch.
 _FORWARD = "//measure/tests:test_forward_oracle_device"
@@ -237,7 +237,7 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
                        parameters=tuple(layer.parameters()) if holds_layer else (),
                        outputs=launch.outputs, workspace=launch.scratch, benchmark_only=launch.snapshot)
     memory = layout["physical_bytes"]
-    padded = Topology.opaque(spec.routing.topology, spec.group).padded_widths
+    padded = Topology(spec.routing.topology).padded_widths
     #: Useful state bytes at logical widths, with one s24 mantissa per value, a float mass and the
     #: exponent bytes actually used by each leaf. All extra channels, leaves and unused tail bytes are padding.
     logical = 0

@@ -11,10 +11,10 @@ import pytest
 import torch
 
 from csrc.fsla.src.carry_plan.tests.record import check_plan
+from fsla.operands.masks import PREFILL, Masks
 from fsla.ops._ext import extension
 from fsla.ops.carry_plan import bind_plan, plan_carry
 from fsla.ops.descriptor import descriptor
-from fsla.routing.masks import PREFILL, Masks
 
 
 def test_round_trip_of_planner_probabilities():

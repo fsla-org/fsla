@@ -32,14 +32,11 @@ import torch
 
 from fsla.oracle.contract import LeafMassDecay
 from fsla.oracle.naive import naive_fsla
-from fsla.routing.types import (
-    Topology,
-    softmax,
-)
+from fsla.topology import Topology
 from tests.oracle.cells import with_gain
 
 WIDTHS = (4, 4)
-_TOPOLOGY = Topology(widths=WIDTHS, write=(softmax(),) * len(WIDTHS), read=((softmax(),) * len(WIDTHS),))
+_TOPOLOGY = Topology(WIDTHS)
 B, T, H, D_V = 2, 5, 2, 8
 
 

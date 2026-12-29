@@ -56,10 +56,10 @@ def context_of(layer, x: torch.Tensor, *, stateful: bool, output: str) -> Execut
     from fsla.ops.window import _window_of
 
     topology = layer.routing.topology
-    widths = tuple(topology.padded_widths)
-    masked = tuple(sum(1 << level for level in range(topology.D) if topology.can_zero(side, level))
-                   for side in ("read", "write"))
+    widths = topology.padded_widths
     layout = layer.routing.layout()
+    masked = tuple(sum(1 << level for level in range(topology.D) if layout.can_zero(side, level))
+                   for side in ("read", "write"))
     fmt = format_of(layer.routing.topology, batch_heads=1, d_v=layer.op_d_v)
     props = torch.cuda.get_device_properties(x.device) if x.is_cuda else None
     shared = sum(width for i, width in enumerate(widths)

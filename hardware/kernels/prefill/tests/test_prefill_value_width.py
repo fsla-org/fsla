@@ -35,7 +35,7 @@ LAYER_WIDTHS = (63, 100, 64)
 def _bundle(d_v: int):
     """``(routes, values, masks, density)`` on the CPU: a layer's producer over random tokens, the values ``d_v`` wide."""
     torch.manual_seed(d_v)
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v)
     x = torch.randn(B, T, 32, dtype=torch.bfloat16)
@@ -142,7 +142,7 @@ def test_a_value_width_off_the_piece_is_refused_by_name(d_v, monkeypatch):
 
 def _layer(d_v: int):
     torch.manual_seed(d_v)
-    routing = fsla.Routing(topology=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
+    routing = fsla.Routing(widths=(16, 16), write=fsla.RoutingTerm((fsla.softmax(),) * 2),
                            read=(fsla.RoutingTerm((fsla.softmax(),) * 2),))
     return fsla.FSLA(routing, hidden_size=32, num_heads=H, d_v=d_v).eval()
 

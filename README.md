@@ -75,7 +75,7 @@ import torch
 import fsla
 
 # two levels of 256 digits: N = 65,536 features; level 0 sparse on the write side, level 1 on the read side
-routing = fsla.Routing(topology=(256, 256),
+routing = fsla.Routing(widths=(256, 256),
                        write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                        read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),))
 layer = fsla.FSLA(routing, hidden_size=1024, num_heads=8, d_v=64).cuda().eval()
@@ -109,7 +109,7 @@ weights = ProducerWeights(
 
 # Complete the last 64-token tile with zero rows that leave state unchanged.
 routes, values, masks, density = produce_prefill(x, routing, weights, whole_tiles=True)
-state = fsla.dense_state(routing, batch=x.shape[0], write_heads=H, d_v=d_v, device="cuda")
+state = fsla.dense_state(routes.topology, batch=x.shape[0], write_heads=H, d_v=d_v, device="cuda")
 y, state = fsla.prefill(routes, values, masks, density, state=state)
 y = y[:, :x.shape[1]]
 

@@ -78,6 +78,6 @@ def _blocks(context: ExecutionContext, minimum: int):
 
 
 def _physical(tokens: int) -> int:
-    from fsla.routing.quant import TILE_TOKENS
+    from fsla.operands.quant import TILE_TOKENS
 
     return -(-tokens // TILE_TOKENS) * TILE_TOKENS

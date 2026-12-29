@@ -7,8 +7,8 @@ import pytest
 import torch
 
 import fsla
+from fsla.operands.quant import TILE_TOKENS
 from fsla.ops.produce import produce_decode
-from fsla.routing.quant import TILE_TOKENS
 from tests.conftest import reference_produce
 
 
@@ -27,7 +27,7 @@ def _step_digits(block) -> torch.Tensor:
 
 @pytest.mark.parametrize("widths, read_terms", [((13, 35), 1), ((64, 256), 2), ((256, 256), 4)])
 def test_the_steps_row_address_reads_the_bundles_stored_digits(widths, read_terms):
-    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
+    routing = fsla.Routing(widths=widths, write=fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax())),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),) * read_terms)
     torch.manual_seed(3)
     layer = fsla.FSLA(routing, hidden_size=32, num_heads=2, d_v=16).double()

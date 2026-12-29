@@ -26,28 +26,16 @@ from fsla.routing.activations import (
     properties_for,
     ratified_entmax_alphas,
 )
-from fsla.routing.types import (
-    EntmaxActivation,
-    SoftmaxActivation,
-    Topology,
-    entmax,
-    softmax,
-    tied,
-)
+from fsla.routing.projection import RouterLayout
+from fsla.routing.types import EntmaxActivation, SoftmaxActivation, entmax, softmax, tied
+from fsla.topology import Topology
 
 # --- the table itself --------------------------------------------------------
 
 
 def test_v0_1_ratifies_exactly_the_two_declared_activation_families():
-    """v0.1 ships exactly two ratified families, plus the opaque row.
-
-    A fourth row appearing without a version bump and a docs change is the thing this
-    catches. ``("opaque", None)`` is the row a level filled by a FOREIGN producer reads,
-    and it is a row rather than a special case precisely so that every rule quantifying
-    over cells covers such a level without knowing it is one.
-    """
     assert set(ACTIVATION_REGISTRY) == {
-        ("softmax", None), ("entmax", 1.5), ("entmax", 2.0), ("opaque", None)}
+        ("softmax", None), ("entmax", 1.5), ("entmax", 2.0)}
 
 
 def test_every_row_declares_every_column():
@@ -125,23 +113,22 @@ def test_the_public_constructors_take_no_property_metadata():
 
 # --- rules read columns, never names -----------------------------------------
 
-def _topology(read, write, *, width=4):
+def _layout(read, write, *, width=4):
     """One level: ``write`` its write activation, ``read`` its one read term's entry (an activation or ``tied()``)."""
-    return Topology(widths=(width,), write=(write,), read=((read,),))
+    return RouterLayout(Topology((width,)), (write,), ((read,),))
 
 
 def test_per_level_and_per_side_configuration_is_addressable_as_a_grid():
     """Per-level AND per-side configuration -- and per read term -- is what makes level-split pure
     CONFIGURATION (M-3) rather than a code path."""
-    topology = Topology(widths=(4, 4), write=(entmax(1.5), softmax()),
-                        read=((softmax(), entmax(2.0)), (tied(), softmax())))
-    assert topology.read_activation(0, 0).tag == ("softmax", None)
-    assert topology.read_activation(1, 0).tag == ("entmax", 1.5)
-    assert topology.write[0].tag == ("entmax", 1.5)
-    assert [topology.can_zero(side, level) for side in ("read", "write") for level in range(2)] == [
+    layout = RouterLayout(Topology((4, 4)), (entmax(1.5), softmax()), ((softmax(), entmax(2.0)), (tied(), softmax())))
+    assert layout.read_activation(0, 0).tag == ("softmax", None)
+    assert layout.read_activation(1, 0).tag == ("entmax", 1.5)
+    assert layout.write[0].tag == ("entmax", 1.5)
+    assert [layout.can_zero(side, level) for side in ("read", "write") for level in range(2)] == [
         True, True, True, False]
     with pytest.raises(ValueError, match="side must be"):
-        topology.can_zero("both", 0)
+        layout.can_zero("both", 0)
 
 
 class _Future:
@@ -149,29 +136,29 @@ class _Future:
 
 
 def test_an_activation_with_a_row_is_configurable_without_widening_an_isinstance_list():
-    """Admission to the topology is a registry lookup, so a variant with a row is usable at once, on either side and
+    """Activation properties come from a registry lookup, so a variant with a row is usable at once, on either side and
     under a tied read. A duck-typed activation stands in for a future family the shipped classes cannot express -- if
     this needed a second edit in `types.py`, the registry would not be the single source of truth it claims to be."""
     ACTIVATION_REGISTRY[("future_family", None)] = ActivationProperties(exact_zeros=False, nonnegative=True, simplex=False)
     try:
-        topology = _topology(_Future(), _Future())
-        assert topology.read_activation(0, 0).tag == ("future_family", None)
-        assert _topology(tied(), _Future()).read_activation(0, 0).tag == ("future_family", None)
+        layout = _layout(_Future(), _Future())
+        assert layout.read_activation(0, 0).tag == ("future_family", None)
+        assert _layout(tied(), _Future()).read_activation(0, 0).tag == ("future_family", None)
     finally:
         del ACTIVATION_REGISTRY[("future_family", None)]
 
     with pytest.raises(UnknownActivation):
-        _topology(_Future(), softmax())
+        _ = _layout(_Future(), softmax()).mask_rows
 
 
 def test_two_exact_zero_sides_of_a_level_are_two_solves_untied_and_one_solve_tied():
     """Stated against the `exact_zeros` column: an untied read that makes zeros over a write that does is its own solve
     with its own mask storage and projection columns. A tied term shares both."""
-    untied = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
+    untied = fsla.Routing(widths=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
                           read=(fsla.RoutingTerm((entmax(1.5),)),)).layout()
     assert untied.has_read_mask_storage(0)
     assert untied.read_columns(0, 0) == slice(4, 8) and untied.packed_router_width == 8
-    shared = fsla.Routing(topology=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
+    shared = fsla.Routing(widths=(4,), write=fsla.RoutingTerm((entmax(1.5),)),
                           read=(fsla.RoutingTerm((tied(),)),)).layout()
     assert not shared.has_read_mask_storage(0)
     assert shared.read_columns(0, 0) is None and shared.packed_router_width == 4

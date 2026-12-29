@@ -60,7 +60,7 @@ def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_
     import fsla
     from fsla.routing.types import entmax, softmax
 
-    routing = fsla.Routing(topology=(4, 5), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+    routing = fsla.Routing(widths=(4, 5), write=fsla.RoutingTerm((entmax(1.5), softmax())),
                            read=(fsla.RoutingTerm((entmax(1.5), softmax())),), bias=True)
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=2, d_v=32).cuda().eval()
     x = torch.randn(1, 8, hidden, device="cuda").bfloat16()
@@ -77,10 +77,10 @@ def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_tho
     the write side's own tensor; the density is that of the masks. The routing takes an entmax 1.5, a sparsemax and a
     softmax solve, a tied level, widths that are no multiple of 16, and a gain a term."""
     import fsla
-    from fsla.routing.masks import density_of_masks
+    from fsla.operands.masks import density_of_masks
     from fsla.routing.types import entmax, softmax, tied
 
-    routing = fsla.Routing(topology=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+    routing = fsla.Routing(widths=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
                            read=(fsla.RoutingTerm((softmax(), entmax(2))), fsla.RoutingTerm((tied(), entmax(1.5)))),
                            bias=True)
     torch.manual_seed(11)
@@ -113,7 +113,7 @@ def test_prefill_reuses_bias_lines_only_after_the_last_stage(sides, biased):
 
     heads, width = 4, 129
     term = fsla.RoutingTerm((entmax(2.0),), gain=False)
-    routing = fsla.Routing(topology=(width,), write=term, read=(term,) * (sides - 1), bias=biased)
+    routing = fsla.Routing(widths=(width,), write=term, read=(term,) * (sides - 1), bias=biased)
     layer = fsla.FSLA(routing, hidden_size=256, num_heads=heads, d_v=8).cuda().eval()
     x = torch.ones(1, 37 * 256 + 17, 256, device="cuda", dtype=torch.bfloat16)
     with torch.no_grad():
@@ -141,7 +141,7 @@ def test_a_run_of_several_pairs_writes_each_pair_as_a_call_of_that_pair_alone():
     from fsla.routing.types import entmax, softmax, tied
 
     tokens, pair = 2900, 256
-    routing = fsla.Routing(topology=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+    routing = fsla.Routing(widths=(12, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
                            read=(fsla.RoutingTerm((softmax(), entmax(2))), fsla.RoutingTerm((tied(), entmax(1.5)))),
                            bias=True)
     torch.manual_seed(13)
@@ -210,7 +210,7 @@ def test_a_call_of_each_shape_of_the_measurement_sweep_runs(batch, heads, terms,
     depth = len(widths)
     write = tuple(softmax() if kind == _DENSE or level % 2 else entmax(1.5) for level in range(depth))
     read = tuple(softmax() if kind == _DENSE or level % 2 == 0 else entmax(1.5) for level in range(depth))
-    routing = fsla.Routing(topology=widths, write=fsla.RoutingTerm(write),
+    routing = fsla.Routing(widths=widths, write=fsla.RoutingTerm(write),
                            read=tuple(fsla.RoutingTerm(read) for _ in range(terms)))
     torch.manual_seed(17)
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=heads, d_v=64).cuda().bfloat16().eval()
@@ -233,7 +233,7 @@ def test_a_head_blocks_slice_of_the_weights_runs_as_those_heads_of_the_whole_cal
     from fsla.routing.types import entmax, softmax
 
     first, last = 1, 3
-    routing = fsla.Routing(topology=(11, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
+    routing = fsla.Routing(widths=(11, 20), write=fsla.RoutingTerm((entmax(1.5), softmax())),
                            read=tuple(fsla.RoutingTerm((softmax(), entmax(1.5))) for _ in range(4)), bias=True)
     torch.manual_seed(23)
     layer = fsla.FSLA(routing, hidden_size=64, num_heads=3, d_v=32).cuda().eval()
@@ -265,7 +265,7 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
     The standalone call remains at the input length and both calls agree on every real token.
     With two sequences and two heads, twenty pairs put the B200 on the two-block path. The final
     box then holds either 17 tokens and an empty block or one token in the second block."""
-    from fsla.routing.masks import density_of_masks
+    from fsla.operands.masks import density_of_masks
     from fsla.routing.types import entmax, softmax, tied
 
     layer, routing = biased_layer((13, 35), (entmax(1.5), softmax()),
@@ -306,7 +306,7 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
 def test_only_the_declared_routing_and_value_channels_are_live(decode):
     """The two heads each end with three zero value channels. Both sides have a partial digit block and
     a whole padded block. Prefill also has a partial token tile and mask word, decode a partial sequence group."""
-    from fsla.routing.masks import WORD_BITS
+    from fsla.operands.masks import WORD_BITS
     from fsla.routing.types import entmax, softmax, tied
 
     layer, routing = biased_layer((13, 35), (entmax(1.5), softmax()), ((tied(), entmax(2.0)),),
@@ -559,7 +559,7 @@ def test_prefill_held_rows_keep_their_columns_and_tails(widths):
 
     write = fsla.RoutingTerm((entmax(1.5), softmax(), entmax(2.0)), gain=False)
     read = fsla.RoutingTerm((tied(), tied(), tied()), gain=False)
-    routing = fsla.Routing(topology=widths, write=write, read=(read,), bias=True)
+    routing = fsla.Routing(widths=widths, write=write, read=(read,), bias=True)
     logits = torch.cat([torch.linspace(-2, 2, width).roll(3 * i) for i, width in enumerate(widths)])
     assert not _held_to_the_composition(routing, route_bias=logits)
 
@@ -571,7 +571,7 @@ def test_an_entmax_row_whose_support_changes_at_every_sweep_is_solved_within_the
     from fsla.routing.types import entmax
 
     row = torch.tensor([0.0] + [-1.125] * 23 + [-1.5625] * 24 + [-1.75] * 88 + [-1.9375] * 120)
-    routing = fsla.Routing(topology=(256,), write=fsla.RoutingTerm((entmax(1.5),), gain=False),
+    routing = fsla.Routing(widths=(256,), write=fsla.RoutingTerm((entmax(1.5),), gain=False),
                            read=(fsla.RoutingTerm((entmax(1.5),), gain=False),), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.cat([row, row]))
 
@@ -582,7 +582,7 @@ def test_a_softmax_row_is_the_same_under_a_large_common_shift():
     import fsla
     from fsla.routing.types import softmax
 
-    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=False),
+    routing = fsla.Routing(widths=(16,), write=fsla.RoutingTerm((softmax(),), gain=False),
                            read=(fsla.RoutingTerm((softmax(),), gain=False),), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.full((32,), 53900.0))
 
@@ -598,7 +598,7 @@ def test_a_sparse_solve_preserves_its_scale_under_a_large_common_shift(alpha, wi
     from fsla.routing.types import entmax
 
     term = fsla.RoutingTerm((entmax(alpha),), gain=False)
-    routing = fsla.Routing(topology=(width,), write=term, read=(term,), bias=True)
+    routing = fsla.Routing(widths=(width,), write=term, read=(term,), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.full((2 * width,), shift))
 
 
@@ -611,7 +611,7 @@ def test_a_common_bias_preserves_small_contributions_across_hidden_stages(width,
 
     write = fsla.RoutingTerm((entmax(2.0),), gain=False)
     read = fsla.RoutingTerm((tied(),), gain=False)
-    routing = fsla.Routing(topology=(width,), write=write, read=(read,), bias=True)
+    routing = fsla.Routing(widths=(width,), write=write, read=(read,), bias=True)
     weight = torch.zeros(1, width, 512)
     weight[0, 0, ::64] = 0.125
     assert not _held_to_the_composition(routing, route_bias=torch.full((width,), shift),
@@ -654,7 +654,7 @@ def test_small_projection_beside_a_common_bias(shift):
 
     write = fsla.RoutingTerm((entmax(2.0),), gain=False)
     read = fsla.RoutingTerm((tied(),), gain=False)
-    routing = fsla.Routing(topology=(256,), write=write, read=(read,), bias=True)
+    routing = fsla.Routing(widths=(256,), write=write, read=(read,), bias=True)
     weight = torch.zeros(1, 256, 512)
     weight[0, 0, 0] = 3 / 65536
     misses = _held_to_the_composition(routing, route_bias=torch.full((256,), shift), hidden=512, route_weight=weight)
@@ -667,7 +667,7 @@ def test_a_gain_far_below_zero_keeps_its_small_value():
     import fsla
     from fsla.routing.types import softmax
 
-    routing = fsla.Routing(topology=(16,), write=fsla.RoutingTerm((softmax(),), gain=True),
+    routing = fsla.Routing(widths=(16,), write=fsla.RoutingTerm((softmax(),), gain=True),
                            read=(fsla.RoutingTerm((softmax(),), gain=True),), bias=True)
     assert not _held_to_the_composition(routing, route_bias=torch.zeros(32), gain_bias=-18.0)
 
@@ -755,11 +755,11 @@ def test_raw_hidden_refusals_precede_every_write(monkeypatch, decode):
 def test_writer_density_follows_only_its_sequence_and_head(terms, whole_tiles):
     """Four distinct writers with multiple CTA runs, a partial tail and a read tied to each write."""
     import fsla
-    from fsla.routing.masks import density_of_masks
+    from fsla.operands.masks import density_of_masks
 
     write = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax(), fsla.entmax(2), fsla.softmax()), gain=False)
     read = fsla.RoutingTerm((fsla.tied(), fsla.entmax(1.5), fsla.tied(), fsla.softmax()), gain=False)
-    routing = fsla.Routing(topology=(16, 13, 16, 16), write=write, read=(read,) * terms)
+    routing = fsla.Routing(widths=(16, 13, 16, 16), write=write, read=(read,) * terms)
     layer = fsla.FSLA(routing, hidden_size=64, num_heads=2, d_v=8).cuda().eval()
     layer.route_W.zero_()
     layout = routing.layout()

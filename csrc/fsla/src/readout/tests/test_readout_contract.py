@@ -6,10 +6,9 @@ from __future__ import annotations
 import pytest
 import torch
 
-import fsla
 from fsla.ops import readout as readout_ops
 from fsla.ops._ext import extension
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 from tests.descriptors import prefill_descriptor
 from tests.oracle.readout import model
 
@@ -17,8 +16,7 @@ pytestmark = pytest.mark.cuda
 
 
 def _call(batch, heads, tokens, width):
-    levels = (fsla.softmax(),) * 2
-    return prefill_descriptor(Topology((16, 16), levels, (levels,)), d_v=width,
+    return prefill_descriptor(Topology((16, 16)), d_v=width,
                               tokens=tokens, batch_terms=batch * heads, stateful=False, serving="readout")
 
 

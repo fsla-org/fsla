@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import torch
 
-from fsla.routing.types import Topology, softmax
+from fsla.topology import Topology
 
 
-def _topology(widths, read_terms=1):
-    """The routing every fixture here is built over: untied softmax on both sides, `read_terms` terms a head."""
+def _topology(widths):
+    """Logical level widths of the draw."""
     widths = tuple(widths)
-    return Topology(widths=widths, write=(softmax(),) * len(widths), read=((softmax(),) * len(widths),) * read_terms)
+    return Topology(widths)
 
 
 def _simplex(shape, p_nonzero, generator, device):

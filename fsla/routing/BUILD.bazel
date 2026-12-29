@@ -25,7 +25,7 @@ filegroup(
     name = "composition",
     srcs = [
         "composition.py",
-        ":factors",
+        "//fsla/operands:factors",
         ":init",
         ":producer",
         ":projection",
@@ -35,28 +35,10 @@ filegroup(
 )
 
 filegroup(
-    name = "factors",
-    srcs = [
-        "factors.py",
-        ":init",
-        ":quant",
-        ":types",
-    ],
-)
-
-filegroup(
-    name = "masks",
-    srcs = [
-        "masks.py",
-        ":factors",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "producer",
     srcs = [
         "producer.py",
+        "//fsla:topology",
         ":init",
         ":projection",
         ":types",
@@ -67,17 +49,9 @@ filegroup(
     name = "projection",
     srcs = [
         "projection.py",
+        "//fsla:topology",
         ":init",
         ":types",
-    ],
-)
-
-filegroup(
-    name = "quant",
-    srcs = [
-        "quant.py",
-        ":init",
-        ":topology",
     ],
 )
 
@@ -90,20 +64,11 @@ filegroup(
 )
 
 filegroup(
-    name = "topology",
-    srcs = [
-        "topology.py",
-        ":init",
-    ],
-)
-
-filegroup(
     name = "types",
     srcs = [
         "types.py",
         ":activations",
         ":init",
-        ":topology",
     ],
 )
 

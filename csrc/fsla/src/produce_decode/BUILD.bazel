@@ -109,6 +109,7 @@ kernel_time(
 
 kernel_inspect(
     name = "inspect",
+    stamp_level = 1,
     visibility = ["//:__subpackages__"],
     arm = "kernel_produce_decode",
     cells = PRODUCE_DECODE_CELLS[:1] + PRODUCE_DECODE_CELLS[3:4],

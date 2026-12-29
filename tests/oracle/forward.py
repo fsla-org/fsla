@@ -30,11 +30,11 @@ import torch
 from fsla_devtools.compare import Cell, Layout
 
 import fsla
+from fsla.operands.masks import masks_and_density
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.produce import _admitted, produce_prefill
 from fsla.ops.window import window_of
 from fsla.routing.composition import compose
-from fsla.routing.masks import masks_and_density
 from fsla.routing.projection import ProducerWeights
 from measure.cells import by_name, realize
 from measure.cells.decode import seed

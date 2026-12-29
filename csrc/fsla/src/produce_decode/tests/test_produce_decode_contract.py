@@ -114,7 +114,7 @@ def test_decode_biases_follow_each_pass_and_its_gain_octets(width, biased):
     from fsla.routing.types import softmax, tied
     from tests.oracle.tolerances import PRODUCE_DIGIT_ATOL, PRODUCE_SCALE_RTOL
 
-    routing = fsla.Routing(topology=(width,), write=fsla.RoutingTerm((softmax(),)),
+    routing = fsla.Routing(widths=(width,), write=fsla.RoutingTerm((softmax(),)),
                            read=tuple(fsla.RoutingTerm((tied(),)) for _ in range(16)), bias=biased)
     layer = fsla.FSLA(routing, hidden_size=1088, num_heads=2, d_v=8).cuda().eval()
     with torch.no_grad():
@@ -162,7 +162,7 @@ def test_decode_selects_routing_columns_across_the_first_ring_and_later_passes(h
     import fsla
     from fsla.routing.types import entmax, tied
 
-    routing = fsla.Routing(topology=(width,), write=fsla.RoutingTerm((entmax(2.0),), gain=False),
+    routing = fsla.Routing(widths=(width,), write=fsla.RoutingTerm((entmax(2.0),), gain=False),
                            read=(fsla.RoutingTerm((tied(),), gain=False),))
     layer = fsla.FSLA(routing, hidden_size=hidden, num_heads=1, d_v=8).cuda().eval()
     with torch.no_grad():

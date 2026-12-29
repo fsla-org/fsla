@@ -38,7 +38,7 @@ __all__ = ["MAX_LEVELS", "MAX_LEVEL_WIDTH", "MAX_VALUE_WIDTH", "MIN_LEVEL_WIDTH"
 
 def intra(routes, values: torch.Tensor, num: torch.Tensor, den: torch.Tensor, descriptor) -> None:
     """ADD the within-window pairs into ``num`` fp32 ``[B, H_w, T, d_v]`` and ``den`` fp32 ``[B, H_w, T]``,
-    weighting each term before addition. ``routes`` is the bundle's :class:`~fsla.routing.factors.RouteFactors` (contiguous u8
+    weighting each term before addition. ``routes`` is the bundle's :class:`~fsla.operands.factors.RouteFactors` (contiguous u8
     ``[B, P, T, W]`` digits at each level with 128-byte aligned bases and plane-major scales).
     ``values`` holds v_proj's raw bf16 ``[B, T, H_w, d_v]`` output. The intra's matcher picks an arm from
     the prefill ``descriptor`` (:class:`fsla.ops.descriptor.Descriptor`). Standalone calls use ordinary stream ordering."""

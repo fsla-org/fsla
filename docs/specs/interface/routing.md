@@ -8,13 +8,13 @@ applies-to:
 ## What
 
 ```python
-Routing(topology=(256, 256),
+Routing(widths=(256, 256),
         write=RoutingTerm((entmax(1.5), softmax()), gain=True),
         read=(RoutingTerm((softmax(), entmax(1.5))),
               RoutingTerm((softmax(), entmax(1.5)), gain=False)))
 ```
 
-`topology` lists the widths outermost first. A `RoutingTerm(levels, gain=None)` declares a product of level
+`widths` lists the logical widths outermost first. A `RoutingTerm(levels, gain=None)` declares a product of level
 activations and one optional learned magnitude. <a id="read-tuples"></a>`write` is one such product and
 `read` is a nonempty tuple of them. Each write head has one read with `read_terms = len(read)` summands.
 A read of G terms has nonnegative rank at most G. Its output has one joint normalization.
@@ -43,8 +43,8 @@ The layer stores `route_W` in bf16 and `route_bias` and `gain_bias` in fp32. Inf
 directly. A caller using them on another stream must order that stream after initialization or replacement.
 
 PRODUCTION LIVES IN THE FRAMEWORK: a new kind of production is added as its activation's registry row, its solve in the
-producer, its reference and its oracle; there is no duck-typed producer and the layer takes no callable feature map. A level
-from a production naming none of our activations is opaque (`Topology.opaque` with the widths and `read_terms`).
+producer, its reference and its oracle; there is no duck-typed producer and the layer takes no callable feature map. Direct op callers use `fsla.Topology(widths)` and supply
+their own [operands](bundle.md). Only the layer producer interprets activations, ties and gains.
 
 ## Why
 

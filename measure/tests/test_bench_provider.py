@@ -111,6 +111,10 @@ def test_stamped_entries_require_a_kernel(binary, monkeypatch):
 
     tables = {"carry": [(2, 32, 4096, 0)], "carry_plan": [(2, 32, 4096, 1)], "decode": binary.decode}
     monkeypatch.setattr(provider, "_carried", lambda family: tables[family])
+    tables["produce_decode"] = [(0,), (1,)]
+    assert set(provider.arms(by_name(LAYER_DECODE), stamp_level=1)) == {"kernel_produce_decode"}
+    tables["produce_decode"] = [(0,)]
+    assert not provider.arms(by_name(LAYER_DECODE), stamp_level=1)
     assert set(provider.arms(by_name(DECODE_CELL), stamp_level=1)) == {"kernel_decode"}
     assert not provider.arms(by_name(DECODE_CELL), stamp_level=2)
     cell = by_name("carry-alt-k4-256x256-T1024-s26361")
@@ -210,10 +214,10 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
     from measure.cells.layer import routing
 
     assert routing(by_name("layer-alt-entmax1.5-64x64-T2048-s0")) == Routing(
-        topology=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
+        widths=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
         read=(RoutingTerm((softmax(), entmax(1.5))),))
     assert routing(by_name("layer-dense-softmax-256-T128-h2-dec8-fp32-s10")) == Routing(
-        topology=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
+        widths=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
 
 
 @pytest.mark.parametrize("arm", ["kernel_carry_plan", "kernel_carry"])

@@ -8,25 +8,26 @@ applies-to:
 ---
 ## What
 
-<a id="construction"></a>A state is constructed from the `fsla.Routing` and the call's shape (the batch, the write heads, the value width) and its
+<a id="construction"></a>A state is constructed from `fsla.Topology(widths)` and the call's shape (the batch, the write heads, the value width) and its
 device; its `StateFormat` is fixed there and its plane allocated and zeroed there. The format holds `D` and the per-level
 widths, the logical and the aligned ([two topologies](#two-topologies)); the leaf order, MSB-first mixed radix over the STATE'S LEVEL ORDER (the first level
 most significant, the storage-innermost varying fastest); the page rectangle, the order's trailing four bits (16 digits of
 the storage-innermost level); `DV`, `d_v` rounded up to the format's 32-channel group and no further; and the stored
-form. <a id="level-order"></a>THE LEVEL ORDER is set from the routing's static facts, best effort: the levels ordered by how many parties -- the
-write side and the `G` terms of the read -- read them dense, the fewest outermost, ties in the declared order, so the innermost is
-the level the carve keeps wide; it is recorded in the format. <a id="declared-order"></a>The oracle and `materialize()` report leaves in the
+form. <a id="level-order"></a>Direct construction defaults to declaration order. An explicit `order` is a permutation of zero-based level indices,
+outermost first. The state owns that order across calls, including calls with different read term counts.
+The layer chooses its initial order by how many parties read a level densely. The parties are the
+write side and the `G` terms of the read. The fewest come first, with ties in declaration order. <a id="declared-order"></a>The oracle and `materialize()` report leaves in the
 declared level order, the permutation undone there and nowhere else. <a id="owners-format"></a>The format -- its order, its page and
 the page's layout -- is the owner's: fixed axes, never chosen by an agent or by a measurement alone.
 
 <a id="two-topologies"></a>TWO TOPOLOGIES. A routing declares each level at any LOGICAL width from 1 to 256 -- what a user reads; its data is
-written in the ALIGNED topology, each width the next power of two at or above 16 (`fsla.routing.topology.padded_level_width`,
-the one shared function; `Topology.padded`) -- what every kernel reads, and the only widths a kernel takes (its descriptors'
+written in the ALIGNED topology, each width the next power of two at or above 16 (`fsla.topology.padded_level_width`,
+the one shared function; `Topology.padded_widths`) -- what every kernel reads, and the only widths a kernel takes (its descriptors'
 `width_bits_k`, powers of two from 16 to 256: any other is refused by name). The floor, `K_max`, keeps every span inside one
 level's run and the atom inside one level. The producer derives the aligned topology from the logical one and writes the
 data in it (`RouteFactors.from_levels`, `fsla.ops.produce`): a digit past the logical width is a zero byte and a mask bit
-0 (a mask bit says the digit is nonzero). THE BUNDLE AND THE STATE CARRY BOTH: `RouteFactors.topology` (logical) and
-`.aligned_topology`; `StateFormat.widths` (logical) and `.B` (aligned, checked at construction against the shared
+0 (a mask bit says the digit is nonzero). The bundle exposes `RouteFactors.topology.widths` and the derived
+`RouteFactors.topology.padded_widths`. The state stores `StateFormat.widths` (logical) and `.B` (aligned, checked at construction against the shared
 function), and a state refuses a call whose logical widths differ even where the aligned ones agree. The leaves are
 addressed over the aligned widths; a digit past a logical width is never routed, so its leaves stay zero -- exact, since
 an unrouted leaf has no mass. READS AT THE LOGICAL WIDTHS are the user's and the references': `RouteFactors.rows` and

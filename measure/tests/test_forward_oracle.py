@@ -140,7 +140,7 @@ def test_boundaries_and_metadata(monkeypatch, case, batch):
     def prefill(route, v, masks, density, *, state=None):
         return observe(route, v, state, "prefill")
 
-    def into(route, v, masks, density, *, state, out):
+    def into(route, v, masks, density, *, state, out, order=None):
         observe(route, v, state, "prefill")
         return out.copy_(v[:, :out.shape[1]])
 
@@ -235,7 +235,7 @@ def test_selection_is_observed_once_per_real_call_and_bound_to_the_record(monkey
             return fsla.HeadFirst()
         return fsla.TokenFirst(max_tokens=2, max_heads=1)
 
-    def prefill(routes, v, masks, density, *, state, out):
+    def prefill(routes, v, masks, density, *, state, out, order=None):
         state._plane.add_(1)
         return out.copy_(v[:, :out.shape[1]])
 

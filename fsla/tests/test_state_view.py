@@ -14,14 +14,14 @@ import torch
 
 import fsla
 from fsla._state import format_of
-from fsla.routing.types import Topology, entmax, softmax
 from fsla.state_format import encode_pages
+from fsla.topology import Topology
 
 WIDTHS, DV, B, H = (16, 32), 64, 3, 4
 N = WIDTHS[0] * WIDTHS[1]
 
 
-TOPOLOGY = Topology(widths=WIDTHS, write=(entmax(1.5), softmax()), read=((softmax(), entmax(1.5)),))
+TOPOLOGY = Topology(WIDTHS)
 
 
 def _constructed() -> fsla.FSLAState:

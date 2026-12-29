@@ -9,16 +9,16 @@ from functools import cache
 import torch
 import torch.nn.functional as F
 
+from fsla.operands import quant
+from fsla.operands.factors import RouteFactors
+from fsla.operands.masks import PREFILL, Masks, density_of_masks, stored_mask
 from fsla.ops._ext import device_index, extension
 from fsla.ops.descriptor import Descriptor, descriptor
 from fsla.ops.validation import BackwardNotImplemented, requires_backward
-from fsla.routing import quant
 from fsla.routing.composition import compose
-from fsla.routing.factors import RouteFactors
-from fsla.routing.masks import PREFILL, Masks, density_of_masks, stored_mask
 from fsla.routing.producer import Routing
 from fsla.routing.projection import ProducerWeights, RouterLayout, geometry
-from fsla.routing.types import Tied, mask_rows
+from fsla.routing.types import Tied
 
 __all__ = [
     "Decoded", "Produced", "decode_descriptor", "launch_decode", "launch_prefill", "prefill_descriptor",
@@ -36,8 +36,8 @@ def produce_prefill(
 ) -> tuple[RouteFactors, torch.Tensor, Masks, torch.Tensor]:
     """``x [B, T, hidden]`` -> ``(RouteFactors, v, Masks, density)``, the operands the prefill takes: the values RAW,
     ``v_proj``'s output as it is (bf16 ``[B, T, H_w, d_v]``; fp64 on the fp64 reference), the masks one a (head, level),
-    token-packed (:data:`fsla.routing.masks.PREFILL`), and the density ``[B, H_w, 1 + G, D]`` of those masks
-    (:func:`fsla.routing.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
+    token-packed (:data:`fsla.operands.masks.PREFILL`), and the density ``[B, H_w, 1 + G, D]`` of those masks
+    (:func:`fsla.operands.masks.density_of_masks`, after the solve; a (head, level) whose activation cannot make exact
     zeros is its logical over its aligned width): one fused launch on BF16 CUDA inputs with no gradient
     (:func:`launch_prefill`), the torch composition on CPU or for FP64. For direct prefill, pass ``whole_tiles=True`` to extend
     every plane through the last 64-token tile with zero rows. Otherwise values and scales keep the input length."""
@@ -57,11 +57,10 @@ def produce_prefill(
             routes = replace(routes, read=tuple(map(extend, routes.read)), write=tuple(map(extend, routes.write)))
             v = F.pad(v, (0, 0, 0, 0, 0, rest))
     # Composition shares tied digits before gains, exactly as the native producer does.
-    topology = routes.topology
-    present = mask_rows(topology)
+    present = layout.mask_rows
     write = tuple(stored_mask(routes, routes.read_terms, i) if live else None for i, live in enumerate(present[-1]))
     read = tuple(tuple(write[i] if type(entry) is Tied else stored_mask(routes, g, i) if present[g][i] else None
-                       for i, entry in enumerate(term)) for g, term in enumerate(topology.read))
+                       for i, entry in enumerate(term)) for g, term in enumerate(layout.terms))
     masks = Masks(PREFILL, read, write)
     return routes, v, masks, density_of_masks(routes, masks)
 
@@ -175,7 +174,7 @@ def _facts(x: torch.Tensor, routing: Routing, weights: ProducerWeights) -> dict[
     require_bf16_hidden(x)
     layout = routing.layout()
     H_w, d_v = geometry(x, weights)
-    write = [_code(a) for a in layout.topology.write]
+    write = [_code(a) for a in layout.write]
     read = [_code(entry) for term in layout.terms for entry in term]
     return producer_call_facts(tuple(layout.topology.widths), layout.read_terms, H_w, x.shape[-1], d_v,
                                x.shape[0] * H_w * layout.read_terms, write, read)
@@ -243,7 +242,7 @@ def _inputs(x: torch.Tensor, weights: ProducerWeights, *, decode: bool = False) 
 
 
 def _routing(layout: RouterLayout) -> tuple:
-    codes = [_code(a) for a in layout.topology.write] + [_code(entry) for term in layout.terms for entry in term]
+    codes = [_code(a) for a in layout.write] + [_code(entry) for term in layout.terms for entry in term]
     return list(layout.topology.widths), codes, [-1 if slot is None else slot for slot in layout.gain_offsets]
 
 
@@ -293,7 +292,7 @@ def launch_prefill(  #: reserved: the training oracle requests lo until the back
     digits = rows_of(quant.ROWS.dtype)
     residues = rows_of(quant.ROWS.dtype) if lo else []
     T = _tile_tokens(digits[0]) if whole_tiles else input_tokens
-    zeros, words = mask_rows(topology), -(-T // 32)
+    zeros, words = layout.mask_rows, -(-T // 32)
 
     def mask_of(level: int, read: bool) -> torch.Tensor:
         """The level's write mask, or its read terms' masks as one tensor; no element where none of them has one."""

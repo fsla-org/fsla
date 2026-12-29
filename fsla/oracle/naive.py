@@ -35,7 +35,7 @@ import torch
 
 from fsla.ops.constants import READOUT_EPS
 from fsla.oracle.contract import LeafMassDecay, initial_cache, validate_inputs, validate_levels
-from fsla.routing.types import Topology
+from fsla.topology import Topology
 
 
 def _leaf_capacity(widths: tuple[int, ...]) -> int:
@@ -54,7 +54,7 @@ def _radix_strides(widths: tuple[int, ...]) -> tuple[int, ...]:
     """MSB-first mixed-radix strides: ``stride_l = prod(width_{l+1..D-1})``.
 
     **THE ORACLE DERIVES ITS OWN LEAF ADDRESSES, AND THAT IS THE POINT.** This is
-    three lines that `fsla.routing.types.Topology.radix_strides` also computes, and
+    three lines that `fsla.topology.Topology.radix_strides` also computes, and
     the duplication is deliberate: it is the difference between a reference and a
     second opinion. Every Tier 1 gate compares the kernel against this file, and the
     kernel's addressing comes from that production property; importing it here would
@@ -136,7 +136,7 @@ def naive_fsla(
     clock still.
 
     The oracle reads the rows alone. The number of terms is the ratio of the read
-    and write plane counts, and the topology's `read_terms` must equal it (a mismatch is refused). Masks and
+    and write plane counts. Masks and
     density guide the prefill schedule and have no role in the recurrence or its gradients
     (docs/specs/interface/masks.md).
 

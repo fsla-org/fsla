@@ -52,8 +52,8 @@ are.
 
 The device runs are the kernel's measurements next to it ([floors](floors.md#a-kernels-measurements)): `bazel build
 --gpu_work //csrc/fsla/src/<kernel>:time` times it on its cells, one session (each call's GPU time, one CUDA graph replay of it, and its kernels' windows where the session traces; `:time.<cell>` a cell's own, `:time.store` stores the session),
-`bazel build --gpu_work //csrc/fsla/src/<kernel>:inspect` runs the unstamped arm profiled and the stamped arm, the call's reps back
-to back, overlapped into one view, on a platform its needs route it to; `python -m warpline summary` reads a stamped launch's
+`bazel build --gpu_work //csrc/fsla/src/<kernel>:inspect` profiles the plain arm. Where the kernel declares coarse support,
+it also runs the stamped arm and overlaps the sessions in one view. `python -m warpline summary` reads a stamped launch's
 record. The time is read against the kernel's FLOOR: warpline's floor of what the cell's launch executed (its counters
 session, `inspect.counters`), at the time's clock (`:floor` and `:floor.<cell>`, `kernel_floor`: warpline's
 `warpline_run_floor_test` over each cell's record of the `:time` session and its counters session), and the instruction

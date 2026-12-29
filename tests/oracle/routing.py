@@ -35,7 +35,7 @@ def routing_factor_levels(
 
     for index in range(layout.D):
         write_factor = _activation_factors(
-            logits[..., layout.write_columns(index)], layout.topology.write[index])
+            logits[..., layout.write_columns(index)], layout.write[index])
         terms = []
         for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)
