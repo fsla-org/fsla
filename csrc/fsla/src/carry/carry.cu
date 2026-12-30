@@ -7,7 +7,7 @@
 #include <bit>
 
 #include "carry/blackwell/launch.cuh"
-#include "carry/blackwell/mask_supply.cuh"
+#include "carry/blackwell/inputs.cuh"
 #include "carry_plan/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"
@@ -52,8 +52,7 @@ unsigned cluster_width(const plan::CarryCall& call, std::int64_t writers, int sm
   return chosen;
 }
 
-void blackwell::DigitMaps::encode(unsigned level, void* base, unsigned width, std::uint64_t rows,
-                                  bool read) {
+void DigitMaps::encode(unsigned level, void* base, unsigned width, std::uint64_t rows, bool read) {
   constexpr auto line = plan::CarryLayout::kUnit;
   //: FIXED by the shared routing tensor alignment contract.
   STD_TORCH_CHECK(base && reinterpret_cast<std::uintptr_t>(base) % kRoutingAlignment == 0,

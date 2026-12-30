@@ -3,6 +3,7 @@ id: kernels/carry
 spec: Each window reads its entry state and adds its writes to form the next window's entry state. A CTA owns a leaf box and a channel slice for the whole call.
 applies-to:
   - "csrc/fsla/src/carry/**"
+  - "csrc/fsla/src/common/carry/**"
   - "fsla/ops/carry.py"
 ---
 ## What

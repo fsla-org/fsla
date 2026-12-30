@@ -51,6 +51,61 @@ Document the generation invariant when using loop parity. Compare feasible alloc
 together when one buffer's depth changes another buffer's capacity or the number of
 resident CTAs.
 
+## Sharing a resource
+
+Use the headers in `csrc/fsla/src/common/resource/` for the parts of a handoff that the
+participants share. Each kernel supplies its keys, live counts, storage layout and completion
+events. These are separate decisions.
+
+| Decision | Mechanism | What the caller must establish |
+|---|---|---|
+| Which copy | `Shards<Slot, Count>` or `shard_index(key, count)` | A positive count. Owners mapping to one copy agree on admission order. |
+| Which stage | `Stages<Depth>` for an ordinal, `Visit<Depth>` for a cursor or `Ring` for a run-time depth | A positive depth fixed for the lifetime of the ring. Advance on actual uses of that shard. |
+| When data is ready | `Credit` or a hardware completion | Count every writer and order all its stores before publication. |
+| When storage is free | The other barrier in `Credit` | All readers have finished, including asynchronous hardware reads. |
+| Who takes the next turn | `TensorTurn<Warps>` for two alternating groups | Both groups agree on their sides and each contributes exactly one arrival per warp per turn. |
+
+All types above live in `fsla::resource`. An owner key selects an address. It grants no right
+to write there. If the participants already own disjoint slots, the indexing helpers alone
+suffice. A tensor-memory column or a dynamic shared offset can use the index without
+embedding any barrier in its storage.
+
+For example, with four groups, two shards and three stages, groups 0 and 2 visit shard 0,
+and groups 1 and 3 visit shard 1. In each shard, visits 0, 1, 2, 3 select stages 0, 1, 2, 0
+with parities 0, 0, 0, 1. Count visits in the order of use of that shard. Two groups each
+counting their own first visit as zero would collide. Keep a shared ordering proof even
+when every group computes its own ordinal. For a runtime depth, start a zero-initialized
+`Ring` and pass the same depth to each advance. Its lap also distinguishes initial fill.
+
+### Fixed participants
+
+`ResourceSlot<T>` keeps a payload beside its ready and free barriers. Initialize the barriers
+with the actual writer and reader arrival counts, then complete initialization and visibility
+before anyone uses the slot. For an ordinary shared payload, call `reserve` and `publish` on the
+writer side and `acquire` and `release` on the reader side with the slot's shared base address.
+Pass the current parity to both waits. Each releasing warp elects one lane. On a fresh ring the producer may reserve stage zero immediately.
+For a stage's generation p, wait for the preceding release at parity p XOR 1 before reuse.
+Publish at p. Readers wait at p, finish the last access and return credit. Parity wraps
+after two generations, so the producer must stay within the credits even across empty work.
+An explicit empty record consumes a visit. Work that emits no record consumes none.
+
+For ordinary shared stores, `Credit::publish` runs the block fence on each participating lane,
+joins the warp, then arrives once from lane zero. For tensor copies or MMA reads use their
+own transaction and completion protocol. A software arrival cannot certify hardware completion.
+The [carry page ring](blackwell/carry.md#resource-lifetime) uses one writer warp and four
+reader warps. The reader can return a credit after its final payload capture even if it still
+has arithmetic to perform on the captured values.
+
+### Alternating tensor results
+
+A tensor turn protects one result shared by two fixed groups. Side zero starts. Each side
+waits on the opposite parity before accessing the result. Release only after the final
+tensor loads complete and the participating lanes have joined. A closing group has one warp
+continue passing empty turns for its whole group until both sides have closed. This lets
+a stream with no stripes finish beside a busy stream. Finish restores the initial turn.
+This protocol requires two ordered sides and one to 32 warps per side. It does not arbitrate
+arbitrary competing writers.
+
 ## The two edges of an asynchronous write
 
 An asynchronous write -- TMA, `cp.async.bulk`, `wgmma`, `cp.async` -- has two hazards, and a wait covers only one:

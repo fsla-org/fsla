@@ -5,20 +5,21 @@
 
 #include <cstddef>
 
-#include "carry/blackwell/packet.cuh"
-#include "carry/blackwell/resource.cuh"
+#include "common/carry/packet.cuh"
+#include "common/resource/credit.cuh"
+#include "common/resource/stage.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/warp.cuh"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 struct Delivery {
   InstructionBatch control;
   TokenPayload data;
 };
 
-using Page = ResourceSlot<Delivery>;
-using PageVisit = Visit<plan::CarryBlock::kDeliveryDepth>;
+using Page = resource::ResourceSlot<Delivery>;
+using PageVisit = resource::Visit<plan::CarryBlock::kDeliveryDepth>;
 
 struct PhaseRecord {
   uint4 address, control;
@@ -65,23 +66,14 @@ struct PageCursor {
     visit.advance();
   }
 
-  __host__ __device__ constexpr unsigned ready() const {
-    return base + offsetof(Page, credit) + offsetof(Credit, ready);
-  }
-
-  __host__ __device__ constexpr unsigned free() const {
-    return base + offsetof(Page, credit) + offsetof(Credit, free);
-  }
-
   __host__ __device__ constexpr unsigned payload() const { return base + offsetof(Delivery, data); }
 
-  __device__ void acquire() const { ops::mbar_wait_suspended(ready(), visit.parity()); }
+  __device__ void acquire() const { Page::acquire(base, visit.parity()); }
 
-  __device__ void reserve() const { ops::mbar_wait_suspended(free(), visit.parity() ^ 1); }
+  __device__ void reserve() const { Page::reserve(base, visit.parity()); }
 
   __device__ void release(bool elected) {
-    ops::warp_sync();
-    ops::mbar_arrive_if(free(), elected);
+    Page::release(base, elected);
     advance();
   }
 };
@@ -98,9 +90,7 @@ struct PageWriter {
                               lane == InstructionBatch::kActions - 1);
     ops::store_shared_u128_if(line + offsetof(InstructionBatch, operands), record.operands,
                               slot < count);
-    ops::publish_fence();
-    ops::warp_sync();
-    ops::mbar_arrive_if(page.ready(), lane == 0);
+    Page::publish(page.base, lane);
     page.advance();
   }
 
@@ -123,4 +113,18 @@ struct PageWriter {
     publish(record, count, mask, slot);
   }
 };
-}  // namespace fsla::carry::blackwell
+
+struct Snapshot {
+  unsigned record;
+
+  __device__ unsigned field(unsigned run, unsigned column) const {
+    return ops::lane_broadcast(record, InstructionBatch::index(run, column));
+  }
+
+  ops::SmemAddr payload;
+
+  __device__ unsigned pair(unsigned column, unsigned index, bool live) const {
+    return ops::load_shared_u32_if(payload + 4 * TokenPayload::word(column, index), live);
+  }
+};
+}  // namespace fsla::carry

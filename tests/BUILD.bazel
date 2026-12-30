@@ -77,6 +77,23 @@ cuda_unit(
     deps = ["//csrc/fsla:headers"],
 )
 
+#: Host checks for shared resource ownership and stage reuse.
+cuda_unit(
+    name = "resource_unit",
+    srcs = ["//tests/integration/fixtures:resource_probe.cu"],
+    archs = _PROBE_ARCHS,
+    copts = _PROBE_COPTS + ["-std=c++20"],
+    deps = ["//csrc/fsla:headers"],
+)
+
+cc_binary(
+    name = "resource_probe",
+    deps = [
+        ":resource_unit",
+        "@cuda_tools//:cuda_runtime_static",
+    ],
+)
+
 #: Host placement and lifetime checks for carry.
 cuda_unit(
     name = "carry_storage_unit",

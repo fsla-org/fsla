@@ -3,10 +3,10 @@
 // One tensor interval, with packet references local to its record.
 #pragma once
 
-#include "carry/blackwell/program.cuh"
+#include "common/carry/program.cuh"
 #include "plan/carry_plan.h"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 struct FoldGeometry {
   unsigned fragments, fan_bits, banks = 4;
@@ -59,4 +59,4 @@ struct FoldPackets {
     return first + (repeat << shift);
   }
 };
-}  // namespace fsla::carry::blackwell
+}  // namespace fsla::carry

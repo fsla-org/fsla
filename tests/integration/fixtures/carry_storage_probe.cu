@@ -9,11 +9,11 @@
 #include <random>
 #include <vector>
 
-#include "carry/blackwell/fold.cuh"
+#include "common/carry/fold.cuh"
 #include "carry/blackwell/image.cuh"
 #include "carry/blackwell/read_worker.cuh"
-#include "carry/blackwell/fold_worker.cuh"
-#include "carry/blackwell/mask_supply.cuh"
+#include "common/carry/expansion.cuh"
+#include "common/carry/mask_supply.cuh"
 #include "carry/blackwell/schedule.cuh"
 #include "plan/carry_plan.h"
 
@@ -39,10 +39,10 @@ unsigned topology_width(const CarryPlan& plan, unsigned level) {
 //: Walk actual register and tensor-map coordinates against a mixed-radix decoder.
 template <int Depth, bool Read, unsigned Share = 32, unsigned PacketRows = 16>
 bool projections(const CarryPlan& plan, unsigned volume, unsigned tile, unsigned span) {
-  namespace carry = fsla::carry::blackwell;
+  namespace carry = fsla::carry;
   const auto& side = Read ? plan.read : plan.fold;
   constexpr unsigned rows = Read ? 32 : PacketRows;
-  carry::ScheduleInputs args{};
+  carry::blackwell::ScheduleInputs args{};
   const auto* extents = Read ? plan.read_box : plan.fold_box;
   unsigned blocks = plan.group;
   for (int i = 0; i < Depth; ++i) {
@@ -233,9 +233,9 @@ bool valid(const CarryPlan& plan, unsigned volume, unsigned fold, unsigned read)
     }
     return bytes;
   };
-  unsigned end = CarryBlock::kFixedBytes + 4 * sizeof(fsla::carry::blackwell::WorkerScratch);
+  unsigned end = CarryBlock::kFixedBytes + 4 * sizeof(fsla::carry::WorkerScratch);
   if (end != 118 * 1024 || r.split != std::max(8u, r.span() / 2)) return false;
-  using Expansion = fsla::carry::blackwell::Expansion<Depth, Share>;
+  using Expansion = fsla::carry::Expansion<Depth, Share>;
   if (r.span() > Expansion::kMaxSpan || r.split > 16 * Expansion::kVectors) return false;
   const auto span = std::max(8u, n * banks / 4);
   const auto fp = 64 * pitch(plan.fold, span);
@@ -273,7 +273,7 @@ bool shapes(CarryPlan& plan, int axis = 0, unsigned volume = 1) {
       plan.fold.order[i] = i;
       plan.read.order[i] = Depth - 1 - i;
     }
-    const auto map = fsla::carry::blackwell::StateMap::of<Depth>(
+    const auto map = fsla::carry::StateMap::of<Depth>(
         plan, [](unsigned n) { return std::countr_zero(n); });
     plan.group = 1;
     for (unsigned x = 0; x < volume; ++x) {
@@ -317,21 +317,7 @@ bool widths() {
   return shapes<1>(plan) && shapes<2>(plan) && shapes<3>(plan) && shapes<4>(plan);
 }
 
-namespace bw = fsla::carry::blackwell;
-
-template <unsigned Count>
-bool slot_keys() {
-  bw::Visit<Count> visit;
-  for (unsigned j = 0; j < 5 * Count; ++j) {
-    if (visit.stage() != j % Count || visit.parity() != j / Count % 2) return false;
-    visit.advance();
-  }
-  bw::Shards<unsigned, Count> slots{};
-  for (unsigned i = 0; i < Count; ++i) slots[i] = i;
-  for (unsigned key = 0; key < CarryBlock::kWorkers; ++key)
-    if (slots[key] != key % Count) return false;
-  return true;
-}
+namespace bw = fsla::carry;
 
 //: For each bundle pair, the projected key is equal exactly when every
 //: scalar column can be reused. Vary the axis boundaries.
@@ -368,7 +354,7 @@ bool origins() {
   plan.fold.order[1] = plan.read.order[0] = 1;
   plan.fold.extent[0] = plan.read.extent[1] = 16;
   plan.fold.extent[1] = plan.read.extent[0] = 2;
-  bw::ScheduleInputs args{};
+  bw::blackwell::ScheduleInputs args{};
   args.widths[0] = 256;
   args.widths[1] = 128;
   const auto log = [](unsigned n) { return unsigned(std::countr_zero(n)); };
@@ -425,7 +411,7 @@ bool boundaries() {
         }
   }
   for (unsigned tokens = 1; tokens <= 8193; ++tokens) {
-    bw::ScheduleInputs args{};
+    bw::blackwell::ScheduleInputs args{};
     args.tokens = tokens;
     unsigned total = 0;
     for (unsigned w = 0; w <= args.words(); ++w) {
@@ -579,9 +565,6 @@ bool publication() {
           || std::count(mass.begin(), mass.end(), 1u) != volume)
         return false;
     }
-  for (unsigned visit = 0; visit < 1025; ++visit)
-    if (bw::Stages<2>::stage(visit) != visit % 2 || bw::Stages<2>::parity(visit) != visit / 2 % 2)
-      return false;
   return true;
 }
 
@@ -686,7 +669,7 @@ bool delivery() {
     }
   //: Four ranks may release independently, including on close. Neither
   //: slot can be reused before every reader has advanced.
-  constexpr auto a = offsetof(bw::CarryPrefix, ring);
+  constexpr auto a = offsetof(bw::blackwell::CarryPrefix, ring);
   constexpr auto b = CarryBlock::kFixedBytes + offsetof(bw::WorkerScratch, next);
   constexpr auto init = bw::PageCursor::bind(a, b);
   auto producer = init;
@@ -696,8 +679,8 @@ bool delivery() {
     auto port = bw::PageCursor::bind(first, second);
     for (unsigned v = 0; v < 128; ++v) {
       const unsigned base = v % 2 ? second : first;
-      if (port.base != base || port.payload() != base + 144 || port.ready() != base + 1168
-          || port.free() != base + 1176 || port.visit.parity() != v / 2 % 2)
+      if (port.base != base || port.payload() != base + 144 || bw::Page::ready(port.base) != base + 1168
+          || bw::Page::free(port.base) != base + 1176 || port.visit.parity() != v / 2 % 2)
         return false;
       port.advance();
     }
@@ -786,7 +769,7 @@ bool tensor_slots() {
         if (!(read && Share == 32 && workers == 4 && t == 3) && !reserve(Tiles::mass_column(t), 8))
           return false;
         if (!read) continue;
-        const auto i = bw::shard_index(t - (4 - workers), Shape::kPartialSlots);
+        const auto i = fsla::resource::shard_index(t - (4 - workers), Shape::kPartialSlots);
         if (!readers[i]++ && !reserve(Tiles::partial_column(i, Share), Share + 8)) return false;
         if (readers[i] > 1 && (workers != 4 || Share != 64 || t != i + 2)) return false;
       }
@@ -847,7 +830,7 @@ template <unsigned Share>
 bool read_image() {
   using Shape = fsla::plan::CarryShapeLayout<Share>;
   constexpr unsigned lines = Share / 8;
-  using Image = bw::ReadImage<Share>;
+  using Image = bw::blackwell::ReadImage<Share>;
   for (unsigned tile = 16; tile <= Shape::kVolume; tile *= 2) {
     const auto span = std::min(tile, Shape::kSegment);
     for (unsigned step = 16; step <= std::min(32u, tile); step *= 2) {
@@ -869,8 +852,8 @@ bool read_image() {
     std::array<bool, Shape::kVolume*(Share + 8)> seen{};
     for (unsigned y = 0; y < Shape::kVolume; ++y) {
       const auto slab = y & ~15u;
-      const auto leading = bw::ReadImage<Share>::leading(y / span, span);
-      const auto seed = bw::ReadImage<Share>::seed(y / span, span);
+      const auto leading = bw::blackwell::ReadImage<Share>::leading(y / span, span);
+      const auto seed = bw::blackwell::ReadImage<Share>::seed(y / span, span);
       const auto desc =
           fsla::ops::MatrixDescriptor::mn<2 * Share>(seed + lines * (slab % span), 0, Share).value;
       if (desc != fsla::ops::MatrixDescriptor::mn<2 * Share>(lines * slab, leading, Share).value)
@@ -881,8 +864,8 @@ bool read_image() {
                         + (c % Share) / 8;
         line ^= (line >> 3) & (lines - 1);
         const unsigned address = 8 * line + c % 8;
-        const auto expected = c < Share ? (bw::ReadImage<Share>::value(y) ^ (c / 8))
-                                        : bw::ReadImage<Share>::mass(y, bits);
+        const auto expected = c < Share ? (bw::blackwell::ReadImage<Share>::value(y) ^ (c / 8))
+                                        : bw::blackwell::ReadImage<Share>::mass(y, bits);
         if ((desc >> 61) != 128 / Share || line != expected || address >= seen.size()
             || seen[address])
           return false;
@@ -988,44 +971,13 @@ bool phases() {
   return true;
 }
 
-//: The low worker retains phase zero on close. An exhausted stream
-//: must keep passing empty turns while its peer still owns stripes.
-bool turns() {
-  for (unsigned left : {0u, 1u, 2u, 15u, 32u, 63u, 64u, 8192u})
-    for (unsigned right = 0; right <= 65; ++right) {
-      unsigned barrier = 0, closed = 0;
-      for (unsigned window = 0; window < 3; ++window) {
-        unsigned stripes[2]{left, right};
-        unsigned passes = 0;
-        bool finished[2]{};
-        while (!finished[0] || !finished[1]) {
-          if (finished[barrier] || passes > 2 * (std::max(left, right) + 1)) return false;
-          if (stripes[barrier])
-            --stripes[barrier];
-          else {
-            const auto pass = bw::StripeTurn::close(barrier, closed);
-            closed = pass.next;
-            finished[barrier] = pass.finished;
-            if (!pass.signal) break;
-          }
-          ++passes;
-          barrier ^= 1;
-        }
-        if (!finished[0] || !finished[1] || stripes[0] || stripes[1] || barrier || closed
-            || passes != 2 * (std::max(left, right) + 1))
-          return false;
-      }
-    }
-  return true;
-}
-
 template <int D, unsigned Share>
 bool exchange(CarryPlan plan, unsigned group) {
   constexpr unsigned volume = fsla::plan::CarryShapeLayout<Share>::kVolume;
   const auto log = [](unsigned n) { return unsigned(std::countr_zero(n)); };
   plan.group = group;
   const auto map = bw::StateMap::of<D>(plan, log);
-  bw::ScheduleInputs args{};
+  bw::blackwell::ScheduleInputs args{};
   unsigned outside = 1;
   for (int j = 0; j < D; ++j) {
     const auto span = plan.enclosing(j);
@@ -1108,7 +1060,7 @@ bool local_descriptors() {
       if (line != byte / 16) return false;
       const auto panel = MatrixDescriptor::mn<0>(line, 8, 32);
       const auto selector = MatrixDescriptor::mn<0>(line, 8, 16);
-      const auto read = MatrixDescriptor::mn<64>(line, bw::ReadImage<32>::leading(0, 64), 32);
+      const auto read = MatrixDescriptor::mn<64>(line, bw::blackwell::ReadImage<32>::leading(0, 64), 32);
       if (((panel.value >> 16) & 32767) != 8 || ((selector.value >> 16) & 32767) != 8
           || ((read.value >> 16) & 32767) != 4096)
         return false;
@@ -1175,7 +1127,7 @@ bool read_coefficients() {
   const auto unpack = [](unsigned h) { return std::bit_cast<float>(h << 16); };
   for (int depth = 1; depth <= 4; ++depth) {
     const auto unit = static_cast<float>(std::pow(255.0, -depth));
-    const auto scaled = bw::ScheduleInputs::read_unit(depth);
+    const auto scaled = bw::blackwell::ScheduleInputs::read_unit(depth);
     std::array<bool, 1 << 16> seen{};
     for (unsigned digits = 0; digits < (1u << (8 * (depth - 1))); ++digits) {
       float plain = unit, shifted = scaled;
@@ -1259,7 +1211,7 @@ bool read_rows() {
           if (!dense.implicit || dense.count != 32 || dense.id != 3968 + i) return false;
           for (unsigned turn = 0; turn < 2; ++turn) {
             const unsigned src = 16 * turn + lane / 2;
-            const auto vec = bw::ReadDrain::vector(src, lane % 2);
+            const auto vec = bw::ChannelDrain::vector(src, lane % 2);
             if (vec != 32 * turn + (lane ^ ((lane >> 3) & 1))) return false;
             if (src < rows.count && !(lane & 1)) ++seen[32 * q + src];
           }
@@ -1319,7 +1271,7 @@ bool schedule() {
 int main() {
   if (!product_order() || !prefix_lifetime()) return 17;
   if (!run_pages<128>() || !run_pages<128, 1>() || !run_pages<128, 3>() || !run_pages<128, 8>()
-      || !phases() || !turns())
+      || !phases())
     return 16;
   if (!local_descriptors()) return 15;
   if (!read_image<32>() || !read_image<64>() || !read_chunks()) return 12;
@@ -1338,6 +1290,5 @@ int main() {
   if (!paired_rows() || !panel_coverage() || !fold_runs() || !publication<32>()
       || !publication<64>() || !delivery())
     return 5;
-  if (!slot_keys<1>() || !slot_keys<2>() || !slot_keys<4>() || !slot_keys<16>()) return 8;
   return 0;
 }
