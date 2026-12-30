@@ -11,12 +11,13 @@ import torch
 from fsla._state import format_of
 from fsla.execution.strategies import InfeasibleStrategy
 from fsla.ops.produce import HIDDEN_ALIGNMENT
+from fsla.routing.projection import RouterLayout
 
 
 @dataclass(frozen=True, slots=True)
 class TrainingStorage:
     """Whole-call storage outside the block schedule. FP32 results reuse their accumulator."""
-    maxima: int
+    layout: RouterLayout
     edges: int
     accumulation: int
     returned: int

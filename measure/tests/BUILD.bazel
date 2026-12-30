@@ -69,6 +69,7 @@ cpu_test(
         "//measure/cells:init",
         "//measure/cells:layer",
         "//tests:conftest.py",
+        "//tests/oracle:layer_training",
         "//tests/oracle:tolerances.py",
     ],
 )

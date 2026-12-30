@@ -358,27 +358,48 @@ results_store(
     visibility = ["//:__subpackages__"],
 )
 
-_TRAINING_INPUTS = [
-    ":layer_training.py",
-    ":backward_inputs",
-    ":backward_reference.py",
-    ":reference.py",
-    ":stored_vjp.py",
-    ":tolerances.py",
-    "//fsla:init",
-    "//fsla:layer",
-    "//fsla/ops:constants",
-    "//fsla/ops:prefill",
-    "//fsla/ops:produce",
-    "//fsla/ops:window",
-    "//fsla/routing:projection",
-    "//fsla/routing:types",
-]
+filegroup(
+    name = "layer_training",
+    srcs = [
+        "layer_training.py",
+        ":backward_inputs",
+        ":backward_reference.py",
+        ":producer.py",
+        ":reference.py",
+        ":stored_vjp.py",
+        ":tolerances.py",
+        "//fsla:_state",
+        "//fsla/execution:prefill",
+        "//fsla/execution:strategies",
+        "//fsla/ops:constants",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//fsla/routing:projection",
+        "//fsla/routing:types",
+        "//measure:training.py",
+        "//measure:subjects.py",
+        "//measure/cells:layer",
+    ],
+    visibility = ["//measure/tests:__pkg__"],
+)
 
 dir_device_test(
     name = "test_training_reference",
     dir = "oracle",
-    data = _TRAINING_INPUTS + ["//tests:conftest.py"],
+    data = [
+        ":layer_training",
+        ":producer.py",
+        "//fsla:init",
+        "//fsla:layer",
+        "//fsla/execution:context",
+        "//fsla/execution:geometry",
+        "//fsla/ops:_ext",
+        "//fsla/ops:constants",
+        "//fsla/ops:window",
+        "//measure:training.py",
+        "//measure/cells:init",
+        "//tests:conftest.py",
+    ],
     timeout = "long",
 )
 
@@ -395,7 +416,7 @@ kernel_oracle(
         )
         for cell in BACKWARD_ORACLE
     ],
-    data = _TRAINING_INPUTS,
+    data = [":layer_training"],
 )
 
 #: this package's part of the tree the checks read

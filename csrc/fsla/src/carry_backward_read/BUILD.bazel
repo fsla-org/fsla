@@ -38,21 +38,24 @@ kernel_time(
     climb_cells = BACKWARD_CLIMB,
 )
 
-kernel_oracle(
-    name = "oracle",
-    visibility = ["//:__subpackages__"],
-    pair = "csrc.fsla.src.carry_backward_read.tests.oracle_pair:carry_backward_read",
-    arms = [
-        arm(
-            cell,
-            owed = "carry_backward_read has no numerical arm yet",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
-            timeout_s = 120,
-        )
-        for cell in BACKWARD_ORACLE
-    ],
-    data = ["//csrc/fsla/src/carry_backward_read/tests:oracle_pair"],
-)
+[
+    kernel_oracle(
+        name = "oracle" + suffix,
+        visibility = ["//:__subpackages__"],
+        pair = "csrc.fsla.src.carry_backward_read.tests.oracle_pair:carry_backward_read" + suffix,
+        arms = [
+            arm(
+                cell,
+                owed = "carry_backward_read has no numerical arm yet",
+                raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
+                timeout_s = 120,
+            )
+            for cell in BACKWARD_ORACLE
+        ],
+        data = ["//csrc/fsla/src/carry_backward_read/tests:oracle_pair"],
+    )
+    for suffix in ["", "_boundary"]
+]
 
 tree_part(
     name = "tracked",

@@ -238,10 +238,11 @@ cache effects that change duration.
 <a id="comparing-two-builds"></a>
 ## Comparing two builds
 
-For a published comparison, judge the change against its baseline in one session. fsla-bench's `baseline` bundle is the commit a run names
+Judge each configuration by its own independent samples. The two records can come
+from separate sessions. fsla-bench's `baseline` bundle is the commit a run names
 (`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of fsla's master), built by its own pins, its `candidate`
-the checkout the run names, and each group's session
-holds both bundles' entries of its arms (below, [bundles](#bundles)):
+the checkout the run names. A single command can collect both
+[bundles](#bundles) for a group.
 
 ```bash
 bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
@@ -257,7 +258,9 @@ under `ncu`.
 For `independent/v1`, divide the candidate's
 `pooled.gpu_ms` by the reference's for a latency ratio. For speedup, divide the reference time by
 the candidate time. Check both members' workload, scope, validation, builds, device, timer and
-worker coverage. Keep raw timings and the reasons for excluding a comparison when correctness
+worker coverage. Record both source runs and check the identity and dependencies of each
+measured entry. Reuse a reference across sessions only while those checks hold. Preserve
+the raw timings, numerical evidence and reasons for excluding a comparison when correctness
 or coverage is unresolved.
 
 Report the worker medians and flag uncertainty if the difference is within process spread or
@@ -285,9 +288,10 @@ bound is a tool that can report a number nobody ships.
 * **A flat percentage threshold.** Read a measured difference alongside worker variation,
   coverage and timer resolution.
 
-## <a id="bundles"></a>Two commits in one session: bundles
+## <a id="bundles"></a>Comparing bundles
 
-A published comparison uses entries from both commits in one session. fsla-bench names
+A cross-commit session can collect both configurations together. Each still runs independently.
+For comparisons across sessions, identify both source records. fsla-bench names
 two BUNDLES (fsla-devtools' `bundle` tag): `baseline`, a commit of this repository a run names (`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of
 fsla's master), and
 `candidate`, the checkout a run names (`--repo_env=FSLA_CANDIDATE=PATH`). Each is built in ITS OWN workspace through

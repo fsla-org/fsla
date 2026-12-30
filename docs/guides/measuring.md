@@ -24,8 +24,9 @@ Use the same inputs and settings in the fast timing sessions. Record the GPU and
 Separate sessions on the same GPU model can guide iteration. If noise could reverse the
 decision, repeat the affected measurements. The canonical suite is required for acceptance.
 
-For a published comparison of builds, measure the baseline and candidate bundles in one
-[independent timing session](measurement.md#sessions) on the same card. Each configuration
+For a published comparison, check both bundles against the
+[independent timing protocol](measurement.md#sessions). Results may come from different
+sessions. Keep the member and run IDs and verify matching conditions. Each configuration
 runs in a fresh process on each pass. Compare the median of each configuration's worker medians
 and report the spread across workers. Record the card's own clocks alongside each member's
 samples. Use locked clocks only to isolate mechanisms.

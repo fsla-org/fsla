@@ -22,15 +22,19 @@ class SavedAttention:
     logical_tokens: int
 
 
-def _seeds(saved, dy, segmented):
+def _seeds(saved, dy, segmented, *, finish):
     """A logical vector cotangent can have arbitrary strides. Only this segment is packed."""
     made, c = saved.made, saved.logical_channels
-    padded = torch.zeros_like(made.values)
-    padded[:, :dy.shape[1], :, :c].copy_(dy[..., :c])
+    if dy.shape == made.values.shape and c == dy.shape[-1] and dy.is_contiguous() and dy.data_ptr() % 16 == 0:
+        padded = dy
+    else:
+        padded = torch.zeros_like(made.values)
+        padded[:, :dy.shape[1], :, :c].copy_(dy[..., :c])
     dn, dd = torch.empty_like(saved.num), torch.empty_like(saved.den)
-    backward.bind_readout_backward(saved.num, saved.den, padded, dn, dd, made=made, order=saved.order,
+    r = torch.empty_like(dd) if finish else None
+    backward.bind_readout_backward(saved.num, saved.den, padded, dn, dd, r, made=made, order=saved.order,
                                     logical_tokens=dy.shape[1], segmented=segmented)()
-    return dn, dd
+    return (dn, dd), (padded, r, dd) if finish else None
 
 
 def _factor_grads(blocks):
@@ -50,10 +54,10 @@ def _scan(saved, seeds, logical, ascending, boundary):
     return dw, dv
 
 
-def _finish(saved, seeds, logical, dr, write, segmented):
+def _finish(saved, local, logical, dr, write, segmented):
     """Intra adds to both scan destinations once. Mask value padding before projection."""
     dw, dv = write
-    backward.bind_intra_backward(saved.made, *seeds, dr, dw, dv, order=saved.order, logical_tokens=logical,
+    backward.bind_intra_backward(saved.made, *local, dr, dw, dv, order=saved.order, logical_tokens=logical,
                                  segmented=segmented)()
     if saved.logical_channels < dv.shape[-1]:
         dv[..., saved.logical_channels:].zero_()
@@ -71,8 +75,9 @@ def prefill_backward(saved: SavedAttention, d_vectors: torch.Tensor, *, read_fir
         raise ValueError("attention cotangent must match the logical BF16 vector destination")
     backward.attention_descriptor(r.topology.padded_widths, b, h, r.read_terms, c, logical, False,
                                   saved.order, device_index(r.device))
-    seeds = _seeds(saved, d_vectors, False)
+    seeds, local = _seeds(saved, d_vectors, False, finish=True)
     first = _scan(saved, seeds, logical, read_first, None)
     second = _scan(saved, seeds, logical, not read_first, None)
     dr, write = (first, second) if read_first else (second, first)
-    return _finish(saved, seeds, logical, dr, write, False)
+    del seeds
+    return _finish(saved, local, logical, dr, write, False)

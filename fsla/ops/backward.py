@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache, partial
 from math import prod
 
@@ -15,7 +16,7 @@ from fsla.ops.carry_plan import present_masks
 from fsla.ops.constants import READOUT_EPS
 from fsla.ops.descriptor import Descriptor, descriptor, level_facts, order_facts
 from fsla.ops.prefill import _check_launch_layout, _check_value_width
-from fsla.ops.produce import _facts, _inputs, _routing
+from fsla.ops.produce import _facts, _inputs, _routing, producer_call_facts
 from fsla.routing.projection import ProducerWeights
 
 
@@ -61,13 +62,16 @@ def _check(tensor, shape, dtype, device, name):
         raise ValueError(f"{name} must be contiguous {dtype} {tuple(shape)} on {device}")
 
 
-def _attention(made, dn, dd, order, logical, name, stateful=False):
+def _attention(made, vector, dd, order, logical, name, stateful=False):
     routes = made.routes
     b, t, h, c = made.values.shape
     if (b, t, h) != (routes.batch, _length(logical), routes.write_heads) or t != routes.tokens:
         raise ValueError("backward values and routing rows must cover the same physical segment")
     device = routes.device
-    _check(dn, (b, h, t, c), torch.float32, device, "d_num")
+    if name == "intra_backward":
+        _check(vector, (b, t, h, c), torch.bfloat16, device, "dy")
+    else:
+        _check(vector, (b, h, t, c), torch.float32, device, "d_num")
     _check(dd, (b, h, t), torch.float32, device, "d_den")
     return attention_descriptor(routes.topology.padded_widths, b, h, routes.read_terms, c, logical, stateful,
                                 order, device_index(device), name)
@@ -86,10 +90,85 @@ def _gradients(planes, gradients, name):
     return list(gradients)
 
 
-def _shared(made, dn, dd):
+def _shared(made):
     _check_launch_layout(made.routes, made.values, made.masks)
     made.masks.check(made.routes)
-    return (*_factors(made), list(made.routes.topology.widths), made.density, made.values, dn, dd)
+    return (*_factors(made), list(made.routes.topology.widths), made.density, made.values)
+
+
+@dataclass(frozen=True, slots=True)
+class Workspace:
+    """A byte extent and base alignment from the binding's native owner."""
+
+    size: int
+    alignment: int
+
+    def __post_init__(self):
+        a = self.alignment
+        if type(a) is not int or a < 1 or a & (a - 1):
+            raise ValueError("workspace alignment must be a positive power of two")
+        if type(self.size) is not int or self.size < 0 or self.reserved >= 2**63:
+            raise ValueError("invalid workspace allocation size")
+
+    @property
+    def reserved(self) -> int:
+        return self.size + self.alignment - 1 if self.size else 0
+
+    def allocate(self, device) -> torch.Tensor:
+        storage = torch.empty(self.reserved, dtype=torch.uint8, device=device)
+        offset = -storage.data_ptr() % self.alignment
+        return storage.narrow(0, offset, self.size)
+
+    def check(self, tensor, device) -> None:
+        _check(tensor, (self.size,), torch.uint8, device, "workspace")
+        if tensor.data_ptr() % self.alignment:
+            raise ValueError(f"workspace requires {self.alignment}-byte alignment")
+
+
+@dataclass(frozen=True, slots=True)
+class BackwardWorkspace:
+    """Allocation bytes at each call, including the dependent plan for either scan."""
+
+    readout: int
+    read: int
+    write: int
+    intra: int
+    producer: int
+
+
+def _workspace(name, desc, *geometry):
+    """The planner and all binders share this host-only ABI. Missing implementations must refuse."""
+    query = getattr(extension(), name + "_bytes")
+    return Workspace(*query(desc.device, *geometry, list(desc.words)))
+
+
+def _mask_geometry(made):
+    _, _, masked = present_masks(made.masks)
+    return masked, list(made.routes.topology.widths)
+
+
+@lru_cache(maxsize=1024)
+def workspace_for(layout, masked, batch, heads, hidden, channels, logical, segmented, edges, device) -> BackwardWorkspace:
+    """Price a complete segment from declarations only, before any production."""
+    widths, codes, slots = _routing(layout)
+    terms = layout.read_terms
+    attention = attention_descriptor(layout.topology.padded_widths, batch, heads, terms, channels,
+                                     logical, segmented, layout.preferred_order, device)
+    facts = producer_call_facts(tuple(widths), terms, heads, hidden, channels, batch * heads * terms,
+                                codes[:layout.D], codes[layout.D:])
+    facts.update(logical_tokens=logical, tokens=_length(logical), edges=edges)
+    projection = _projection_descriptor(device, tuple(sorted(facts.items())))
+    geometry = list(masked), widths
+
+    def scan(consumer):
+        plan = _workspace("carry_backward_plan", attention, *geometry, consumer)
+        work = _workspace("carry_backward_" + consumer, attention, *geometry)
+        return plan.reserved + work.reserved
+
+    return BackwardWorkspace(
+        _workspace("readout_backward", attention).reserved, scan("read"), scan("write"),
+        _workspace("intra_backward", attention, *geometry).reserved,
+        _workspace("produce_prefill_backward", projection, widths, codes, slots).reserved)
 
 
 def _plan_descriptor(made, order, logical_tokens, consumer, segmented):
@@ -102,35 +181,32 @@ def _plan_descriptor(made, order, logical_tokens, consumer, segmented):
                                 logical_tokens, segmented, order, device_index(r.device), "carry_backward_plan")
 
 
-def _plan_bytes(made, consumer, desc):
-    _, _, masked = present_masks(made.masks)
-    widths = list(made.routes.topology.widths)
-    return extension().carry_backward_plan_bytes(desc.device, masked, widths, consumer, list(desc.words))
-
-
 def plan_workspace(made, *, order, logical_tokens, consumer, segmented=False) -> torch.Tensor:
     """Size a new plan for one consumer. The dependent numerical binding owns the planning launch."""
     desc = _plan_descriptor(made, order, logical_tokens, consumer, segmented)
-    size = _plan_bytes(made, consumer, desc)
-    return torch.empty(size, dtype=torch.uint8, device=made.values.device)
+    spec = _workspace("carry_backward_plan", desc, *_mask_geometry(made), consumer)
+    return spec.allocate(made.values.device)
 
 
 def bind_carry_backward_plan(made, workspace, *, order, logical_tokens, consumer) -> Callable:
     """Isolate the unsegmented planning launch for its own comparisons and measurements."""
     desc = _plan_descriptor(made, order, logical_tokens, consumer, False)
-    _check(workspace, (_plan_bytes(made, consumer, desc),), torch.uint8, made.routes.device, "plan workspace")
+    _workspace("carry_backward_plan", desc, *_mask_geometry(made), consumer).check(workspace, made.routes.device)
     masks, slots, _ = present_masks(made.masks)
     return partial(extension().carry_backward_plan, workspace, made.density, masks, slots,
                    list(made.routes.topology.widths), consumer, list(desc.words))
 
 
-def bind_readout_backward(num, den, dy, dn, dd, *, made, order, logical_tokens, segmented=False) -> Callable:
+def bind_readout_backward(num, den, dy, dn, dd, r, *, made, order, logical_tokens, segmented=False) -> Callable:
     """Overwrite joint seeds. The input cotangent has zero padding in the last tile."""
     desc = _attention(made, dn, dd, order, logical_tokens, "readout_backward", segmented)
     _check(num, dn.shape, torch.float32, dn.device, "num")
     _check(den, dd.shape, torch.float32, dd.device, "den")
     _check(dy, made.values.shape, torch.bfloat16, dn.device, "dy")
-    return partial(extension().readout_backward, num, den, dy, dn, dd, READOUT_EPS, list(desc.words))
+    if r is not None:
+        _check(r, dd.shape, torch.float32, dd.device, "r")
+    scratch = _workspace("readout_backward", desc).allocate(dn.device)
+    return partial(extension().readout_backward, num, den, dy, dn, dd, r, READOUT_EPS, scratch, list(desc.words))
 
 
 def bind_carry_backward_read(made, dn, dd, d_read, state, *, order, logical_tokens) -> Callable:
@@ -141,8 +217,9 @@ def bind_carry_backward_read(made, dn, dd, d_read, state, *, order, logical_toke
     plane = None if state is None else state._entry(made.routes, d_v=dn.shape[-1])
     workspace = plan_workspace(made, order=order, logical_tokens=logical_tokens, consumer="read",
                                segmented=state is not None)
-    return partial(extension().carry_backward_read, *_shared(made, dn, dd),
-                   _gradients(made.routes.read, d_read, "d_read"), plane, workspace, list(desc.words))
+    scratch = _workspace("carry_backward_read", desc, *_mask_geometry(made)).allocate(dn.device)
+    return partial(extension().carry_backward_read, *_shared(made), dn, dd,
+                   _gradients(made.routes.read, d_read, "d_read"), plane, workspace, scratch, list(desc.words))
 
 
 def bind_carry_backward_write(made, dn, dd, d_write, d_values, adjoint, *, order, logical_tokens) -> Callable:
@@ -154,17 +231,30 @@ def bind_carry_backward_write(made, dn, dd, d_write, d_values, adjoint, *, order
     _check(d_values, made.values.shape, torch.float32, dn.device, "d_values")
     workspace = plan_workspace(made, order=order, logical_tokens=logical_tokens, consumer="write",
                                segmented=adjoint is not None)
-    return partial(extension().carry_backward_write, *_shared(made, dn, dd),
-                   _gradients(made.routes.write, d_write, "d_write"), d_values, adjoint, workspace, list(desc.words))
+    scratch = _workspace("carry_backward_write", desc, *_mask_geometry(made)).allocate(dn.device)
+    return partial(extension().carry_backward_write, *_shared(made), dn, dd,
+                   _gradients(made.routes.write, d_write, "d_write"), d_values, adjoint, workspace, scratch, list(desc.words))
 
 
-def bind_intra_backward(made, dn, dd, d_read, d_write, d_values, *, order, logical_tokens, segmented=False) -> Callable:
+def bind_intra_backward(made, dy, r, dd, d_read, d_write, d_values, *, order, logical_tokens, segmented=False) -> Callable:
     """Add diagonal-inclusive within-window contributions to the carry destinations."""
-    desc = _attention(made, dn, dd, order, logical_tokens, "intra_backward", segmented)
-    _check(d_values, made.values.shape, torch.float32, dn.device, "d_values")
-    return partial(extension().intra_backward, *_shared(made, dn, dd),
+    desc = _attention(made, dy, dd, order, logical_tokens, "intra_backward", segmented)
+    _check(r, dd.shape, torch.float32, dd.device, "r")
+    _check(d_values, made.values.shape, torch.float32, dd.device, "d_values")
+    scratch = _workspace("intra_backward", desc, *_mask_geometry(made)).allocate(dd.device)
+    return partial(extension().intra_backward, *_shared(made), dy, r, dd,
                    _gradients(made.routes.read, d_read, "d_read"), _gradients(made.routes.write, d_write, "d_write"),
-                   d_values, list(desc.words))
+                   d_values, scratch, list(desc.words))
+
+
+def _hidden_destination(x, dx):
+    """A logical slice can keep its parent batch pitch. Each token row is dense."""
+    if dx is None:
+        return
+    b, t, d = x.shape
+    if (not isinstance(dx, torch.Tensor) or dx.dtype != torch.float32 or dx.device != x.device or dx.shape != x.shape
+            or dx.stride(2) != 1 or dx.stride(1) != d or (b > 1 and dx.stride(0) < t * d)):
+        raise ValueError("hidden gradient requires dense FP32 token rows and disjoint batches matching x")
 
 
 def bind_produce_prefill_backward(x, routing, weights: ProducerWeights, made, d_read, d_write, d_values,
@@ -181,12 +271,16 @@ def bind_produce_prefill_backward(x, routing, weights: ProducerWeights, made, d_
     _check(made.gain, (b, h, layout.gain_columns, t), torch.float32, x.device, "saved gains")
     _check(made.maxima, (b, h, len(layout.maximum_sides), t), torch.float32, x.device, "saved maxima")
     _check(d_values, made.values.shape, torch.float32, x.device, "d_values")
-    for source, grad in zip((x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W), outputs, strict=True):
+    _hidden_destination(x, dx)
+    sources = weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W
+    for source, grad in zip(sources, outputs[1:], strict=True):
         if grad is not None:
             if source is None:
                 raise ValueError("cannot request the gradient of an absent producer input")
             _check(grad, source.shape, torch.float32, x.device, "projection gradient")
+    geometry = _routing(layout)
+    scratch = _workspace("produce_prefill_backward", desc, *geometry).allocate(x.device)
     return partial(extension().produce_prefill_backward, *_inputs(x, weights), *_factors(made),
                    list(made.lo[0]), list(made.lo[1]), made.gain, made.maxima,
                    _gradients(made.routes.read, d_read, "d_read"), _gradients(made.routes.write, d_write, "d_write"),
-                   d_values, *outputs, *_routing(layout), list(desc.words))
+                   d_values, *outputs, *geometry, scratch, list(desc.words))

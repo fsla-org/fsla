@@ -14,8 +14,11 @@ import torch
 from fsla_devtools.cells.streams import Stream
 
 from fsla.ops import backward
+from fsla.ops.constants import READOUT_EPS
 from fsla.ops.produce import Produced, launch_prefill
 from fsla.routing.projection import ProducerWeights
+from fsla.state_format import MMA_K_QUANTUM, encode_pages
+from measure.cells.layer import seeded_layer
 from measure.subjects import Launch
 
 
@@ -29,15 +32,29 @@ class Call:
     inputs: dict
     outputs: dict[str, torch.Tensor]
 
+    def results(self) -> dict[str, torch.Tensor]:
+        """Inspect updated boundaries only after the launch, outside measurement."""
+        if "replay" in self.inputs:
+            return {**self.outputs, "state_out": self.inputs["replay"].materialize()}
+        if "adjoint" in self.inputs:
+            return {**self.outputs, "d_state_in": self.inputs["adjoint"]}
+        return self.outputs
+
     def launch(self) -> Launch:
         run = self.bind()
         outputs = tuple(self.outputs.values())
+        replay = self.inputs.get("replay")
+        plane = replay._plane if replay is not None else self.inputs.get("adjoint")
+        snapshot = None if plane is None else plane.clone()
 
         def reset():
             for tensor in outputs:
                 tensor.zero_()
+            if snapshot is not None:
+                plane.copy_(snapshot)
 
         return Launch(call=run, reset=reset, inputs=(self.made, self.inputs), outputs=outputs,
+                      plane=plane, snapshot=snapshot, state_bytes=None if plane is None else plane.nbytes,
                       density=self.made.density)
 
 
@@ -79,12 +96,40 @@ def _projection(made, layer, x, weights, generator):
     return Call(made, tokens, bind, inputs, outputs)
 
 
+def _boundary(layer, made, order, generator, *, replay):
+    """Seed reachable leaves in storage order. Keep an independent canonical input for the oracle."""
+    routes = made.routes
+    b, h, c = routes.batch, routes.write_heads, made.values.shape[-1]
+    widths = routes.topology.widths
+    stored = tuple(routes.topology.padded_widths[level] for level in order)
+    state = layer.new_state(b, made.values.device) if replay else None
+    cols = state.format.cols if replay else c + 1
+    data = torch.zeros((b, h, *stored, cols), device=made.values.device, dtype=torch.float32)
+    live = data.permute(0, 1, *(2 + order.index(i) for i in range(len(order))), data.ndim - 1)
+    for i, width in enumerate(widths):
+        live = live.narrow(2 + i, 0, width)
+    live[..., :layer.d_v].normal_(generator=generator)
+    mass = live[..., -1]
+    if replay:
+        mass.uniform_(1, 8, generator=generator)
+        pages = encode_pages(data.reshape(b * h, -1, MMA_K_QUANTUM, cols))
+        state._plane.copy_(pages.view_as(state._plane))
+        return dict(replay=state, state_in=state.materialize())
+    mass.normal_(generator=generator)
+    return dict(adjoint=data.view(b, h, -1, cols), d_state_out=live.reshape(b, h, -1, cols).clone(), order=order)
+
+
 @torch.no_grad()
-def prepare(kernel: str, fx: dict) -> Call:
-    """Prepare a stateless whole-sequence call. Only the target binder performs backward selection."""
-    cell, layer = fx["cell"], fx["layer"]
+def prepare(kernel: str, fx: dict, *, boundary: bool = False) -> Call:  #: reserved: carry boundary oracle pairs
+    """Only the target binder performs backward selection. A scan can start inside a sequence."""
+    if boundary and kernel not in ("carry_backward_read", "carry_backward_write"):
+        raise ValueError(f"{kernel} has no scan boundary")
+    cell = fx["cell"]
     tokens = cell.tokens
     x = fx["x"][:, :tokens].contiguous()
+    if "layer" not in fx:
+        fx["layer"] = seeded_layer(cell, x.device, bias=True)
+    layer = fx["layer"]
     weights = layer._weights(x)
     made = launch_prefill(x, layer.routing, weights, whole_tiles=True, lo=True)
     # Independent of the cell's hidden, projection, bias and synthetic value streams.
@@ -98,20 +143,29 @@ def prepare(kernel: str, fx: dict) -> Call:
         workspace = backward.plan_workspace(made, consumer=consumer, **geometry)
         bind = partial(backward.bind_carry_backward_plan, made, workspace, consumer=consumer, **geometry)
         return Call(made, tokens, bind, dict(consumer=consumer), dict(workspace=workspace))
-    dn = _zeros(made.values.transpose(1, 2))
-    dd = _zeros(dn[..., 0])
-    if kernel == "readout_backward":
-        num, den = _zeros(dn), _zeros(dd)
-        # A cold first token and strictly positive mass on the other logical rows.
-        den[:, :, 1:tokens].uniform_(1, 8, generator=generator)
-        num[:, :, 1:tokens, :layer.d_v].normal_(generator=generator)
+    dd = _zeros(made.values[..., 0].transpose(1, 2))
+    if kernel == "intra_backward":
         dy = torch.zeros_like(made.values)
         dy[:, :tokens, :, :layer.d_v].normal_(generator=generator)
-        bind = partial(backward.bind_readout_backward, num, den, dy, dn, dd, made=made, **geometry)
-        return Call(made, tokens, bind, dict(num=num, den=den, dy=dy), dict(d_num=dn, d_den=dd))
-
-    dn[:, :, :tokens, :layer.d_v].normal_(generator=generator)
+        r = _zeros(dd)
+        r[:, :, :tokens].uniform_(1, 8, generator=generator).add_(READOUT_EPS).reciprocal_()
+        inputs = dict(dy=dy, r=r, d_den=dd)
+    else:
+        dn = _zeros(made.values.transpose(1, 2))
+        if kernel == "readout_backward":
+            num, den, r = _zeros(dn), _zeros(dd), _zeros(dd)
+            # A cold first token and strictly positive mass on the other logical rows.
+            den[:, :, 1:tokens].uniform_(1, 8, generator=generator)
+            num[:, :, 1:tokens, :layer.d_v].normal_(generator=generator)
+            dy = torch.zeros_like(made.values)
+            dy[:, :tokens, :, :layer.d_v].normal_(generator=generator)
+            bind = partial(backward.bind_readout_backward, num, den, dy, dn, dd, r, made=made, **geometry)
+            return Call(made, tokens, bind, dict(num=num, den=den, dy=dy), dict(d_num=dn, d_den=dd, r=r))
+        dn[:, :, :tokens, :layer.d_v].normal_(generator=generator)
+        inputs = dict(d_num=dn, d_den=dd)
     dd[:, :, :tokens].normal_(generator=generator)
+    if boundary:
+        inputs.update(_boundary(layer, made, geometry["order"], generator, replay=kernel == "carry_backward_read"))
     outputs = {}
 
     def destination(side):
@@ -120,14 +174,17 @@ def prepare(kernel: str, fx: dict) -> Call:
         return planes
 
     if kernel == "carry_backward_read":
-        bind = partial(backward.bind_carry_backward_read, made, dn, dd, destination("read"), None, **geometry)
+        bind = partial(backward.bind_carry_backward_read, made, dn, dd, destination("read"),
+                       inputs.get("replay"), **geometry)
     elif kernel in ("carry_backward_write", "intra_backward"):
         values = outputs["values"] = _zeros(made.values)
         write = destination("write")
         if kernel == "carry_backward_write":
-            bind = partial(backward.bind_carry_backward_write, made, dn, dd, write, values, None, **geometry)
+            bind = partial(backward.bind_carry_backward_write, made, dn, dd, write, values,
+                           inputs.get("adjoint"), **geometry)
         else:
-            bind = partial(backward.bind_intra_backward, made, dn, dd, destination("read"), write, values, **geometry)
+            bind = partial(backward.bind_intra_backward, made, dy, r, dd, destination("read"), write, values,
+                           **geometry)
     else:
         raise ValueError(f"unknown backward kernel {kernel!r}")
-    return Call(made, tokens, bind, dict(d_num=dn, d_den=dd), outputs)
+    return Call(made, tokens, bind, inputs, outputs)

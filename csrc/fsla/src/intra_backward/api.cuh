@@ -9,10 +9,15 @@
 
 namespace fsla::intra_backward {
 
+std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> masked,
+                                std::vector<std::int64_t> widths,
+                                std::vector<std::int64_t> descriptor);
+
 void run(std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
          std::vector<Tensor> write_scale, std::vector<Tensor> masks,
          std::vector<std::int64_t> slots, std::vector<std::int64_t> widths, Tensor density,
-         Tensor values, Tensor dn, Tensor dd, std::vector<Tensor> d_read,
-         std::vector<Tensor> d_write, Tensor d_values, std::vector<std::int64_t> descriptor);
+         Tensor values, Tensor dy, Tensor r, Tensor dd, std::vector<Tensor> d_read,
+         std::vector<Tensor> d_write, Tensor d_values, Tensor scratch,
+         std::vector<std::int64_t> descriptor);
 
 }  // namespace fsla::intra_backward

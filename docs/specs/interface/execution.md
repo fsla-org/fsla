@@ -134,9 +134,18 @@ with ascending first on a tie. Freeze that choice before production. Apply the o
 strategy objective to those peaks. Search legal window cuts explicitly for training since
 the location and size of the tail can change the larger overlap. Include returned gradients
 and output storage. Existing
-caller tensors and gradients, optimizer state and allocator overhead are separate. The estimate
-covers the host bindings. Each newly admitted numerical arm must include its private workspace
-in this bound before it can serve a training call.
+caller tensors and gradients, optimizer state and allocator overhead are separate.
+
+Each candidate uses the same host-only backward workspace queries as the binders,
+including the final writer block and token remainder. Count the entire backing allocation
+of aligned scratch. Charge the packed cotangent at readout even if the incoming strides turn
+out to permit direct use. On the first segmented visit release it before the scan.
+On the second visit or a single range, include the packed BF16 cotangent and one FP32
+reciprocal per writer-token row from readout through intra. During either scan count
+the corresponding planner and numerical workspace together. Release d_num after the
+last scan on this visit. Intra retains d_den, both gradient families and its workspace. During the projection pullback charge its workspace and hidden input preparation,
+after releasing the seeds. The hidden gradient accumulates into its final FP32 storage.
+Take the largest simultaneous live set over these phases.
 
 ### Geometry and search
 

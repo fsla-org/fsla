@@ -30,8 +30,8 @@ template <class K>
 
 namespace fsla::carry_backward_plan {
 
-std::int64_t bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>, std::string,
-                   std::vector<std::int64_t> descriptor) {
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
+                                std::string, std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_plan");
 }
 
@@ -44,9 +44,14 @@ void run(Tensor, Tensor, std::vector<Tensor>, std::vector<std::int64_t>, std::ve
 
 namespace fsla::carry_backward_read {
 
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
+                                std::vector<std::int64_t> descriptor) {
+  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_read");
+}
+
 void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
          std::vector<Tensor>, std::vector<std::int64_t>, std::vector<std::int64_t>, Tensor, Tensor,
-         Tensor, Tensor, std::vector<Tensor>, std::optional<Tensor>, Tensor,
+         Tensor, Tensor, std::vector<Tensor>, std::optional<Tensor>, Tensor, Tensor,
          std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_read");
 }
@@ -55,9 +60,14 @@ void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vec
 
 namespace fsla::carry_backward_write {
 
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
+                                std::vector<std::int64_t> descriptor) {
+  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_write");
+}
+
 void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
          std::vector<Tensor>, std::vector<std::int64_t>, std::vector<std::int64_t>, Tensor, Tensor,
-         Tensor, Tensor, std::vector<Tensor>, Tensor, std::optional<Tensor>, Tensor,
+         Tensor, Tensor, std::vector<Tensor>, Tensor, std::optional<Tensor>, Tensor, Tensor,
          std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_write");
 }
@@ -66,9 +76,14 @@ void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vec
 
 namespace fsla::intra_backward {
 
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
+                                std::vector<std::int64_t> descriptor) {
+  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "intra_backward");
+}
+
 void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
          std::vector<Tensor>, std::vector<std::int64_t>, std::vector<std::int64_t>, Tensor, Tensor,
-         Tensor, Tensor, std::vector<Tensor>, std::vector<Tensor>, Tensor,
+         Tensor, Tensor, Tensor, std::vector<Tensor>, std::vector<Tensor>, Tensor, Tensor,
          std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "intra_backward");
 }
@@ -77,12 +92,17 @@ void run(std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vec
 
 namespace fsla::produce_prefill_backward {
 
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
+                                std::vector<std::int64_t>, std::vector<std::int64_t> descriptor) {
+  plan::match_owed<plan::produce_prefill_backward::Kernel>(descriptor, "produce_prefill_backward");
+}
+
 void run(Tensor, Tensor, std::optional<Tensor>, Tensor, Tensor, std::vector<Tensor>,
          std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
          std::vector<std::int64_t>, std::vector<Tensor>, std::vector<Tensor>, Tensor, Tensor,
          std::vector<Tensor>, std::vector<Tensor>, Tensor, std::optional<Tensor>,
          std::optional<Tensor>, std::optional<Tensor>, std::optional<Tensor>, std::optional<Tensor>,
-         std::vector<std::int64_t>, std::vector<std::int64_t>, std::vector<std::int64_t>,
+         std::vector<std::int64_t>, std::vector<std::int64_t>, std::vector<std::int64_t>, Tensor,
          std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::produce_prefill_backward::Kernel>(descriptor, "produce_prefill_backward");
 }
@@ -91,7 +111,12 @@ void run(Tensor, Tensor, std::optional<Tensor>, Tensor, Tensor, std::vector<Tens
 
 namespace fsla::readout_backward {
 
-void run(Tensor, Tensor, Tensor, Tensor, Tensor, double, std::vector<std::int64_t> descriptor) {
+std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t> descriptor) {
+  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "readout_backward");
+}
+
+void run(Tensor, Tensor, Tensor, Tensor, Tensor, std::optional<Tensor>, double, Tensor,
+         std::vector<std::int64_t> descriptor) {
   plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "readout_backward");
 }
 

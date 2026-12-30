@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from fsla_devtools.cells.streams import Stream
 
 from fsla.execution.prefill import select
 from fsla.execution.strategies import HeadFirst, TrainingStrategy, WriteFirst
@@ -14,6 +15,8 @@ from fsla.ops._ext import KernelNotBuilt
 from measure.cells import by_name
 from measure.forward_facts import prepare
 from measure.subjects import SUBJECTS
+from measure.training import TrainingCall, fixture
+from tests.oracle.layer_training import Call, training
 
 _CELL = "layer-dense-softmax-4-T40-w96-b3-dv32-h2-s7"
 
@@ -44,6 +47,9 @@ class Layer(torch.nn.Module):
 def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
     cell = by_name(_CELL)
     layer = Layer()
+    # A routing with gains disabled owns an empty gain_bias, detached from the public computation.
+    layer.gain_bias = torch.nn.Parameter(torch.empty(2, 0))
+    layer.register_parameter("frozen", torch.nn.Parameter(torch.ones(1), requires_grad=False))
     monkeypatch.setattr("measure.training.seeded_layer", lambda *args, **kwargs: layer)
     monkeypatch.setattr("fsla.execution.memory.working_memory_bytes", lambda *_: 120)
     monkeypatch.setattr("fsla.execution.memory.training_bytes", lambda *_: (100, 150, 120))
@@ -54,6 +60,8 @@ def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
     assert info["phase"] == phase and info["scan_order"] == "WriteFirst" and info["forward_order"] == "HeadFirst"
     assert info["working_memory_bytes"] == info["estimated_write_first_bytes"] == 120
     assert info["retained_graph"] == (phase == "backward")
+    assert info["gradient_targets"] == ["hidden_states", "scale"]
+    assert info["dy_seed"] == (None if phase == "forward" else Stream.QUERY.seed(cell.seed))
     assert launch.inputs[0].requires_grad and not fx["x"].requires_grad
     for _ in range(2):
         layer.events.clear()
@@ -65,6 +73,46 @@ def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
             dx, dw = result[-2:]
             assert torch.equal(dx, 2 * launch.inputs[1]) and dw.shape == layer.scale.shape
         assert layer.scale.grad is None and launch.inputs[0].grad is None
+
+
+def test_timing_and_oracle_share_the_same_ordinary_draw(monkeypatch):
+    cell = by_name(_CELL)
+    x = torch.ones(cell.B, cell.tokens + 2, cell.hidden_size, dtype=torch.bfloat16)
+    x[:, cell.tokens:] = -1
+    monkeypatch.setattr("tests.oracle.layer_training.saved_fixture", lambda c: dict(cell=c, x=x))
+    timed = fixture(dict(cell=cell, x=x))
+    compared = training.prepare(cell, {}).data
+    assert timed.layer.training and compared.layer.training
+    assert timed.targets().keys() == compared.targets().keys() == training.slots.keys() - {"output"}
+    for name, tensor in timed.targets().items():
+        assert tensor.requires_grad and torch.equal(tensor, compared.targets()[name]), name
+    assert not timed.layer.route_bias.any() and not timed.layer.gain_bias.any()
+    assert torch.equal(timed.x, x[:, :cell.tokens]) and timed.x.is_contiguous()
+    assert timed.dy.dtype == torch.bfloat16 and timed.dy.shape == timed.x.shape
+    assert torch.equal(timed.dy, compared.dy) and timed.dy.any(-1).all()
+
+
+def test_ordinary_oracle_executes_once_and_records_the_public_choice():
+    layer = Layer()
+    layer.gain_bias = torch.nn.Parameter(torch.empty(2, 0))
+    layer.register_parameter("frozen", torch.nn.Parameter(torch.ones(1), requires_grad=False))
+    x = torch.ones(1, 4, 8, dtype=torch.bfloat16, requires_grad=True)
+    call = Call(TrainingCall(layer, x, torch.ones_like(x)))
+    with pytest.raises(RuntimeError, match="observed execution plan"):
+        training.reference(call)
+    actual = training.subject(call)
+    assert layer.events == ["forward", "backward"]
+    assert call.selection[1] == TrainingStrategy(HeadFirst(), WriteFirst())
+    assert actual.keys() == {"output", "hidden_states", "scale"}
+    assert torch.equal(actual["hidden_states"], 2 * call.data.dy)
+
+
+def test_ordinary_oracle_refuses_a_disconnected_parameter():
+    layer = Layer()
+    layer.unused = torch.nn.Parameter(torch.zeros(1))
+    x = torch.ones(1, 4, 8, dtype=torch.bfloat16, requires_grad=True)
+    with pytest.raises(RuntimeError, match="not have been used|unused"):
+        training.subject(Call(TrainingCall(layer, x, torch.ones_like(x))))
 
 
 @pytest.mark.parametrize("phase", ["forward", "backward", "step"])

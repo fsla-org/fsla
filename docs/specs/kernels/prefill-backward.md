@@ -64,10 +64,10 @@ belongs to the entry using it and lasts through its final consumer.
 | Entry | Inputs and destinations | Ownership |
 | --- | --- | --- |
 | `carry_backward_plan` | Masks, writer densities, scan consumer and geometry | Publish a fresh plan for one scan |
-| `readout_backward` | Saved joint numerator and denominator, BF16 vector cotangent, epsilon | Overwrite shared FP32 seeds |
+| `readout_backward` | Saved joint numerator and denominator, BF16 vector cotangent, epsilon | Overwrite FP32 d_num, d_den and the optional reciprocal r |
 | `carry_backward_read` | Weighted factors, structural masks, density, values, seeds, optional replay pages | Add earlier-window read gradients and advance replay pages |
 | `carry_backward_write` | Same operands, optional signed exit adjoint | Add later-window write and value gradients and return entry adjoint in place |
-| `intra_backward` | Same forward operands and seeds | Add causal pairs in the same window, including the diagonal once |
+| `intra_backward` | Forward operands, padded BF16 dy, FP32 r and d_den | Add causal pairs in the same window, including the diagonal once |
 | `produce_prefill_backward` | Hidden states, parameters, saved solves and completed gradients | Combine tied uses and add requested projection derivatives |
 
 The [Python bindings](../../../fsla/ops/backward.py) and the native schemas in
@@ -76,6 +76,9 @@ contain one contiguous plane per level in declaration order. Gradient lists matc
 with FP32 elements. The planner and both numerical paths take the logical digit widths
 separately so a dense destination also excludes aligned padding. A tied read has a separate destination. Use token-packed structural masks and
 the same slot numbers as carry. Joint planes and seeds are FP32 [B,H,T,C] and [B,H,T].
+Readout takes (num, den, dy, d_num, d_den, r, epsilon, scratch, descriptor).
+The optional destination r is a disjoint contiguous FP32 [B,H,T] plane. Intra takes
+(dy, r, d_den) immediately after values. Both carry scans take (d_num, d_den) there.
 Values, vector cotangents and value gradients are [B,T,H,C]. The signed adjoint is contiguous
 FP32 [B,H,N,C+1] in the replay state's leaf order. Its last channel is mass. It is never serialized
 through the forward state encoding.
@@ -84,6 +87,32 @@ A binder may be measured with synthetic upstream operands. A single-entry descri
 only its own missing kernel. The composed call resolves both full backward descriptors and the
 forward descriptors for every distinct geometry, including tails, before starting production.
 A registered schema does not provide a numerical implementation.
+
+### Workspace and destinations
+
+Each entry owns a pure host query named after the entry with the suffix _bytes.
+It takes the device index, validated descriptor words and only the relevant declaration
+facts. Readout needs no extra geometry. The planner, carry and intra receive maskable
+level bits in read then write order and logical widths. The planner also receives
+the scan consumer. The producer receives logical widths, solve codes and gain slots.
+Requested gradient bits are in its descriptor. Neither actual density nor device data
+can be required for sizing. An unserved descriptor must refuse the query.
+
+Return two integers in order, the payload size in bytes and its positive power-of-two
+alignment. A served entry using no scratch returns zero bytes and alignment one.
+For a nonempty payload the binder reserves size plus alignment minus one bytes,
+then passes an aligned contiguous uint8 view of exactly the payload size. The base
+allocation stays live through the call. A scan's plan and numerical scratch are
+distinct simultaneous allocations. Validate extents, alignment and writable ranges
+before dispatch. Each entry initializes all scratch that it reads, including on replay.
+
+The producer accumulates directly into the layer's FP32 hidden-gradient slice.
+Its rows are dense along the hidden and token axes. The batch stride may retain
+the full prompt pitch, and batches must be disjoint. Writer blocks update shared
+destinations in caller-stream order. Parameter slices keep their packed layout.
+For an already contiguous, 16-byte-aligned cotangent covering the physical tile
+and all channels, readout uses the supplied rows directly. Otherwise the layer
+packs the current segment with zero token and channel padding.
 
 ### Planner binding
 
@@ -109,8 +138,12 @@ derivatives before its projection reductions.
    saves in inference.
 2. For a token and writer use m = den + epsilon, y = num/m before narrowing, and
    b = [dy/m, −dot(dy,y)/m]. Add epsilon once. All terms share b. Zero cotangents on physical
-   token and channel padding. A single range shares its seeds between traversals. For multiple
-   ranges regenerate them from immutable sums on each traversal.
+   token and channel padding. In the same pass publish the exact FP32 reciprocal r = 1/m
+   used by readout for both seeds when intra follows. Store zero on token padding only.
+   A logical zero-mass row has reciprocal 1/epsilon. A single range shares its seeds
+   between traversals. For multiple ranges regenerate them from immutable sums on each
+   traversal. Omit r on the first visit. Keep the original padded dy, r and the same
+   d_den through intra on the completing visit only. Retain none across visits.
 3. For each writer block, perform the two scans in the [selected order](../interface/execution.md).
    The ascending scan traverses ranges in increasing order from empty replay state S.
    Let W be the product of the writer factors, R the sum of the read products, and u = [v,1].
@@ -123,7 +156,9 @@ derivatives before its projection reductions.
    single segment the two carry kernels can keep both boundaries internal. Clear write and value
    destinations once per segment.
 5. Retain the first scan’s results until the second visit to each range. On that visit add intra contributions to all three destinations. For a causal pair (t,j) differentiate its
-   score with dot(d_num[t],v[j]) + d_den[t]. Multiply by all the *other* level dot products for
+   score with r[t] × dot(dy[t],v[j]) + d_den[t]. Apply the reciprocal after the dot product.
+   For the value gradient, sum the scores across read terms, multiply by r[t], then contract
+   against dy. Multiply by all the *other* level dot products for
    a differentiated level. Carry likewise contracts all other levels. Never divide by a factor
    or a dot product. No production buffer has both a sequence axis and a leaf axis.
 6. Differentiate the weighted floating levels once the two sources have accumulated. Combine
@@ -137,6 +172,12 @@ Take the identity derivative through storage rounding, including BF16 output and
 round trips. Planning metadata, quantizer scales and mask bits receive no gradients. This is a
 training approximation. Compare errors against the same stored operands and report deviations
 from the unrounded FP64 recurrence separately.
+
+Each backward kernel is compared against its FP64 reference evaluated at the actual stored
+input operands. Its derived per-slot tolerance accounts for every internal rounding operation,
+including coefficient expansion, state accumulation, snapshot publication, tensor contractions,
+reductions and output conversion. The reference retains FP64 arithmetic throughout. Quantization
+at an upstream storage boundary is evaluated separately at that boundary.
 
 Reconstruct an ungained row from the [residual contract](../precision/lo-plane.md). A use s of
 a solve p has factor gₛ p at level zero and p at other levels. Compute each enabled gain derivative

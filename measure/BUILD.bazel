@@ -53,8 +53,11 @@ filegroup(
         "entries.bzl",
         "subjects.py",
         "//fsla/ops:backward",
+        "//fsla/ops:constants",
         "//fsla/ops:produce",
         "//fsla/routing:projection",
+        "//fsla:state_format",
+        "//measure/cells:layer",
     ],
 )
 
