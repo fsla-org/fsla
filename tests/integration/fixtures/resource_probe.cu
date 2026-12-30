@@ -12,6 +12,17 @@
 namespace {
 namespace res = fsla::resource;
 
+//: Detached credit tables contain only the two barrier words.
+static_assert(sizeof(res::Credit) == 2 * sizeof(std::uint64_t));
+static_assert(offsetof(res::Credit, ready) == 0);
+static_assert(offsetof(res::Credit, free) == sizeof(std::uint64_t));
+static_assert(requires(res::Credit& credit, unsigned phase, unsigned lane, bool elected) {
+  credit.reserve(phase);
+  credit.publish(lane);
+  credit.acquire(phase);
+  credit.release(elected);
+});
+
 template <unsigned Count, unsigned Depth>
 bool ownership() {
   using Slot = res::ResourceSlot<unsigned>;

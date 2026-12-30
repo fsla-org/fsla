@@ -13,24 +13,47 @@
 
 namespace fsla::resource {
 
+//: A CTA-local barrier pair for fixed participants. One ordered visit
+//: per shard and stage. The payload can have a separate address space.
 struct Credit {
   std::uint64_t ready, free;
-
-  __device__ __forceinline__ static void publish(ops::SmemAddr address, unsigned lane) {
-    ops::publish_fence();
-    ops::warp_sync();
-    ops::mbar_arrive_if(address, lane == 0);
-  }
 
   __device__ void initialize(unsigned writers, unsigned readers) {
     ops::mbar_init(ops::smem_addr(&ready), writers);
     ops::mbar_init(ops::smem_addr(&free), readers);
   }
+
+  __device__ void reserve(unsigned parity) const { reserve(ops::smem_addr(&free), parity); }
+
+  __device__ void publish(unsigned lane) const { publish(ops::smem_addr(&ready), lane); }
+
+  __device__ void acquire(unsigned parity) const { acquire(ops::smem_addr(&ready), parity); }
+
+  __device__ void release(bool elected) const { release(ops::smem_addr(&free), elected); }
+
+  //: Use an already bound barrier address when the caller carries offsets.
+  __device__ static void reserve(ops::SmemAddr free_address, unsigned parity) {
+    ops::mbar_wait_suspended(free_address, parity ^ 1);
+  }
+
+  __device__ __forceinline__ static void publish(ops::SmemAddr ready_address, unsigned lane) {
+    ops::publish_fence();
+    ops::warp_sync();
+    ops::mbar_arrive_if(ready_address, lane == 0);
+  }
+
+  __device__ static void acquire(ops::SmemAddr ready_address, unsigned parity) {
+    ops::mbar_wait_suspended(ready_address, parity);
+  }
+
+  __device__ static void release(ops::SmemAddr free_address, bool elected) {
+    ops::warp_sync();
+    ops::mbar_arrive_if(free_address, elected);
+  }
 };
 
-//: One ordered cohort of writer warps and reader warps per generation. The caller
-//: assigns generations in shard order. The same participants advance once per turn.
-//: For changing participants, order admission separately before parity can wrap.
+//: A colocated payload and credit. Only the two address calculations
+//: depend on the payload layout.
 template <class T>
 struct ResourceSlot {
   static_assert(std::is_standard_layout_v<T>);
@@ -46,7 +69,7 @@ struct ResourceSlot {
   }
 
   __device__ static void reserve(ops::SmemAddr base, unsigned parity) {
-    ops::mbar_wait_suspended(free(base), parity ^ 1);
+    Credit::reserve(free(base), parity);
   }
 
   __device__ static void publish(ops::SmemAddr base, unsigned lane) {
@@ -54,12 +77,11 @@ struct ResourceSlot {
   }
 
   __device__ static void acquire(ops::SmemAddr base, unsigned parity) {
-    ops::mbar_wait_suspended(ready(base), parity);
+    Credit::acquire(ready(base), parity);
   }
 
   __device__ static void release(ops::SmemAddr base, bool elected) {
-    ops::warp_sync();
-    ops::mbar_arrive_if(free(base), elected);
+    Credit::release(free(base), elected);
   }
 };
 

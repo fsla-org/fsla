@@ -40,8 +40,7 @@ struct ImageCredit {
     ops::after_tensor_handoff();
     const unsigned count = ops::warp_uniform(group);
     const auto credit = count == 1 ? ops::smem_addr(&image.free) : ops::smem_addr(&retired);
-    ops::warp_sync();
-    ops::mbar_arrive_if(credit, lane == 0);
+    resource::Credit::release(credit, lane == 0);
     if (!worker && count > 1) {
       ops::mbar_wait_suspended(ops::smem_addr(&retired), version);
 

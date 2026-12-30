@@ -130,22 +130,43 @@ has a sufficient hardware completion would create an unnecessary dependency.
 
 ### Fixed participants
 
-`ResourceSlot<T>` keeps a payload beside its ready and free barriers. Initialize the barriers
-with the actual writer and reader arrival counts, then complete initialization and visibility
-before anyone uses the slot. For an ordinary shared payload, call `reserve` and `publish` on the
-writer side and `acquire` and `release` on the reader side with the slot's shared base address.
-Pass the current parity to both waits. Each releasing warp elects one lane. On a fresh ring the producer may reserve stage zero immediately.
-For a stage's generation p, wait for the preceding release at parity p XOR 1 before reuse.
-Publish at p. Readers wait at p, finish the last access and return credit. Parity wraps
-after two generations, so the producer must stay within the credits even across empty work.
-An explicit empty record consumes a visit. Work that emits no record consumes none.
+A `Credit` is the pair of CTA-local shared-memory barriers for one physical stage. It can
+live in a control table while the data occupies a separate shared tile or tensor-memory
+columns. The kernel maps both to the same logical visit. Its resource plan determines
+which producers and readers participate, how many arrivals complete each barrier and
+what orders a change of participants. Initialize the barriers and establish visibility
+before the first visit.
 
-For ordinary shared stores, `Credit::publish` runs the block fence on each participating lane,
-joins the warp, then arrives once from lane zero. For tensor copies or MMA reads use their
-own transaction and completion protocol. A software arrival cannot certify hardware completion.
-The [carry page ring](blackwell/carry.md#resource-lifetime) uses one writer warp and four
-reader warps. The reader can return a credit after its final payload capture even if it still
-has arithmetic to perform on the captured values.
+For an ordinary warp handoff, the two sides use the same stage and current parity p.
+
+| Writer | Reader |
+|---|---|
+| `credit.reserve(p)` waits for the preceding release at parity p XOR 1. | `credit.acquire(p)` waits for the current publication at p. |
+| Write the payload. | Finish every access to the payload. |
+| `credit.publish(lane)` fences every lane, joins the warp and arrives once from lane zero. | `credit.release(elected)` joins the warp and arrives once from the elected lane. |
+
+Each participating warp calls the operation with all lanes. Pass the lane index to publish
+and a predicate selecting exactly one lane per warp to release. Each side advances its
+own cursor once per transaction. On the first lap each free barrier permits immediate use.
+Parity repeats every two generations. An explicit empty handoff consumes a visit, while
+a skipped transaction advances neither endpoint.
+
+The wait operations only wait. If a TMA transaction completes the ready barrier, use its
+byte accounting and completion in place of the software publication for that arrival.
+If an MMA is the last reader, its commit can signal the free barrier. An extra arrival
+would advance the generation incorrectly. The caller owns tensor and async-proxy fences.
+Cluster transfers also require their own scope and receiver protocol.
+
+`ResourceSlot<T>` places the payload beside the same credit. Its operations take the slot's
+shared base address and delegate to the corresponding credit operations. Code carrying
+individual shared addresses can also call the static `Credit` operations directly. Reserve
+and release take the free barrier address. Publish and acquire take the ready barrier address.
+
+The [carry page ring](blackwell/carry.md#resource-lifetime) uses an embedded credit with
+one writer warp and four reader warps. The reader can return a credit after its last
+payload capture even if it still has arithmetic to perform on the captured values.
+Carry image publication keeps a detached credit in the control region. The image has
+its own layout and the peer reuse protocol counts all readers before returning a credit.
 
 ### Alternating tensor results
 

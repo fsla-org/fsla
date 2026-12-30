@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "b2f2c2b5c014", "reviewed": true, "sha256": "", "target": "csrc/fsla/src/common/carry"}
-{"pinned_at": "a4764b2976dc", "reviewed": true, "sha256": "27c1c4bd3ad2efdf", "target": "docs/guides/pipelining.md#sharing-a-resource"}
+{"pinned_at": "969b648e50da", "reviewed": true, "sha256": "270b22b8124597e5", "target": "docs/guides/pipelining.md#sharing-a-resource"}
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "", "target": "docs/rules/kernels/instruction-budget.md"}
 {"pinned_at": "12ca9db1fc05", "reviewed": true, "sha256": "642d2f5929fa9fda", "target": "docs/specs/interface/execution.md#memory-handle"}
 {"pinned_at": "69f6bca4a5ca", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry/blackwell.md"}

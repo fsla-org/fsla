@@ -478,7 +478,7 @@ struct Worker {
         if (concurrent) join_publishers();
         ops::after_tensor_handoff();
         owner.publish(arena, route);
-        resource::Credit::publish(ops::smem_addr(&arena.publication.image.ready), lane);
+        arena.publication.image.publish(lane);
         if (concurrent)
           join_publishers();
         else
