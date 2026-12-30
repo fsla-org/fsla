@@ -524,3 +524,17 @@ def test_seeded_suite_cells_and_coverage():
             assert spec.context == 1048576
     assert {c.tokens for c in cells if c.group == 1} == {1 << i for i in range(12, 21)}
     assert {c.gain for c in cells if c.tokens == 65536 and c.group == 4} == {1, 4, 8, 16}
+
+
+@pytest.mark.parametrize("terms", [1, 4])
+def test_sampled_causal_rows_match_stored_recurrence(terms):
+    from measure.tests.forward_sizes import _late_rows, _sampled
+
+    assert _late_rows(4096, 65536) == [4096, 4097, 32768, 65534, 65535]
+    assert _late_rows(128, 65536) == [128, 4095, 4096, 4097, 32768, 65534, 65535]
+    fx = _fixture("stateless", terms=terms)
+    layer, x = fx["layer"], fx["x"]
+    y, _, _ = _reference(layer, produce_prefill(x, layer.routing, layer._weights(x)), "op", tokens=x.size(1))
+    expected = y[..., :layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
+    rows = [0, 2, 3]
+    torch.testing.assert_close(_sampled(layer, x, rows, block=3), expected[:, rows])

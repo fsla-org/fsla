@@ -103,7 +103,7 @@ change.
 3. **Census before writing.** The census of the static manifest (`bazel build //:static_manifest`, then warpline's
    `census`, [`census.md`](census.md)) under the new toolkit against the current toolchain's census: every entry's spill, registers and in-loop locals. A
    worse entry is a kernel finding, not a verdict on the toolkit.
-4. **Build** under the new toolchain, and run the
-   suite's timing A/B against the current toolchain's build of the same source in one interleaved
-   session, repeated; isolate any regression (compiler against library) before choosing.
+4. **Build** the same source with both toolchains. Run both builds in one independent
+   timing session on the same card, with a fresh process for each configuration on each pass.
+   Repeat the session and isolate any regression to the compiler or library before choosing.
 5. **Retire the old toolchain**: the pin names one toolkit, so moving it retires the old one.

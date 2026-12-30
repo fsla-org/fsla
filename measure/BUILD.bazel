@@ -1,7 +1,7 @@
 """THE TIMING ENTRIES AND SESSIONS, THE DIFF SIDES, THE INSTRUMENTS AND THE RECORDS' STORES (docs/guides/measurement.md): each
 entry one arm of `provider.py` on a central cell, in this tree's bundle (`entries.bzl`: every subject on every cell of
 its kind it takes); each diff side one surface of `tests/oracle/sides.py` on its cells; each session one `bazel build`
-of a device action that measures its entries interleaved, its worker holding what its needs name, and stores the record;
+of a device action that times each entry and cell in a fresh process on an exclusive card and stores the record;
 each store one `bazel build` that records a build output -- an instrument on the device among them, a device action --
 through the store step, the one action that writes into the store. Another workspace (fsla-bench) consumes this package's entries and sides
 as a bundle of this commit (fsla-devtools' `bundle` tag), so two commits time in one session.
