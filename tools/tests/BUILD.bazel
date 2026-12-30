@@ -42,6 +42,7 @@ cpu_test(
         "//tests:conftest.py",
         "//tests/oracle:tolerances.py",
         "//tools:build_record.py",
+        "//tools:release.py",
         "//tools:wheels.py",
     ],
 )

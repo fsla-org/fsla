@@ -279,7 +279,8 @@ _TIER_TOOLKIT = {
 
 def _pytest_tier_impl(name, visibility, tier, tags, **kwargs):
     given = _given(kwargs)
-    _pytest_tier(name = name, visibility = visibility, venv = VENV, tags = _tagged([tier], tags),
+    release = ["release"] if tier == "integration" and given.get("needs") else []
+    _pytest_tier(name = name, visibility = visibility, venv = VENV, tags = _tagged([tier], release, tags),
                  **(_TIER_TOOLKIT | (_DEVICE if given.get("needs") else {}) | given))
 
 pytest_tier = macro(

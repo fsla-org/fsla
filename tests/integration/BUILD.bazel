@@ -168,7 +168,7 @@ device_lane(
     venv = VENV,
     size = "large",
     timeout = "moderate",
-    tags = ["integration", "wheel"],
+    tags = ["integration", "wheel", "release"],
 )
 
 cpu_test(

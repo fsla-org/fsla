@@ -1,17 +1,27 @@
 # Build and verify the FSLA wheels
 
 See [installation](../building.md#wheels) for the user commands. From a clean checkout, set WHEEL_DIR
-to a new absolute path outside the repository and run the host checks.
+to a new absolute path outside the repository. Use the same directory for both phases.
 
 ```bash
-bazel test --config=gate //...
-bazel build --config=gate --remote_download_outputs=toplevel //:library //:library_distributed
-bazel run --config=gate //:wheels -- --out "$WHEEL_DIR"
-bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR"
-bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.11 --torch 2.14.0+cpu
-bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.11 --torch 2.14.0+cu130
-bazel run --config=gate //tools:wheels -- --check "$WHEEL_DIR" --python 3.10 --torch 2.13.0+cu130
+bazel run //tools:release -- host "$WHEEL_DIR"
+bazel run //tools:release -- device "$WHEEL_DIR"
 ```
+
+The host phase runs the normal gate, makes two builds with separate empty output bases and
+action-cache reads disabled, compares the artifacts byte for byte, then checks installation.
+The candidate is in `wheels/`. The comparison copy is in `repeat/`. The host installation
+matrix covers Python 3.11 with CPU and CUDA builds of torch 2.14.0 and Python 3.10 with
+torch 2.13.0 and CUDA 13. The manual wheel workflow runs this same host command with
+`--driver-optional` for runners without a driver.
+
+The device phase needs a B200. It verifies the candidate against the current commit, queries
+the entire test graph for the `release` tag and runs the selection through Bazel. Selecting
+labels explicitly includes manual checks that wildcard test patterns omit. The command
+partitions the selection by package to bound the router's outstanding reservations. It requests
+fresh comparison batches and test results. A failed test or a missing successful test summary
+stops qualification. The build event files for each attempt stay under the output directory.
+Neither command creates a tag or publishes a package.
 
 ## Contents and provenance
 
@@ -37,11 +47,6 @@ the [configuration example](../configuration.md) and CPU reference. CUDA checks 
 outside the checkout. No device is used. On a host without a driver, `--driver-optional` permits a reported
 skip only for a missing libcuda.so.1. A driver-equipped host must still pass the strict check before release.
 
-The manually dispatched wheel workflow builds twice with separate output bases and disabled action cache reads,
-compares like-for-like artifacts and runs the host installation checks. It uploads candidate evidence to the
-workflow run. Maintainers must verify inference and numerical agreement on B200 before publishing a release.
-
-
 ## Check staged wheels
 
 Use the same clean commit and wheel directory throughout. The commands below pass the directory
@@ -57,8 +62,6 @@ bazel test --config=gate --repo_env=FSLA_WHEEL_DIR="$WHEEL_DIR" --test_output=al
 bazel test --gpu_work --jobs=1 --repo_env=FSLA_WHEEL_DIR="$WHEEL_DIR" --test_output=all //tests/integration:installed_device
 ```
 
-Run the source integration, oracle and sanitizer targets separately. Their built extensions can
-carry instrumentation or a different descriptor set. Report these results separately from tests
-of the installed archives. Preserve the build events, test logs, runtime hashes, device properties,
-tool versions, skips and failures for the validation manifest. A missing required check leaves
-the candidate unqualified.
+The release selection includes integration tests, kernel and composed prefill oracles, the carry
+planner oracle, sanitizer tests and the installed device test. Source tests can carry instrumentation
+or a different descriptor set. Keep their results separate from the installed archive checks.

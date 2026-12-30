@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import release  # noqa: E402
 import wheels  # noqa: E402
 
 
@@ -72,3 +73,21 @@ def test_matched_wheels(tmp_path, monkeypatch):
             changed.writestr(name, original.read(name) + (b"x" if name.endswith("/WHEEL") else b""))
     with pytest.raises(ValueError, match="incorrect RECORD"):
         wheels._inspect(tmp_path / "changed.whl", "fsla", version)
+
+
+def test_every_selected_release_test_must_pass(tmp_path):
+    events = tmp_path / "events.jsonl"
+
+    def result(target, status):
+        return json.dumps({"id": {"testSummary": {"label": target}}, "testSummary": {"overallStatus": status}}) + "\n"
+
+    selected = ["//a:test", "//b:test"]
+    events.write_text(result(selected[0], "PASSED"))
+    with pytest.raises(ValueError, match="coverage"):
+        release.check_results(events, selected)
+    for status in ("FAILED", "INCOMPLETE", "FLAKY"):
+        events.write_text(result(selected[0], "PASSED") + result(selected[1], status))
+        with pytest.raises(ValueError, match="did not pass"):
+            release.check_results(events, selected)
+    events.write_text("".join(result(t, "PASSED") for t in reversed(selected)))
+    release.check_results(events, selected)

@@ -26,6 +26,7 @@ def _kernel_oracle_impl(name, visibility, pair, arms, data, arm_timeout_s):
         registry = CELLS.keys(),
         needs = DEVICE_NEEDS,
         tier = "oracle",
+        tags = ["release"],
         size = "small",
         arm_timeout_s = arm_timeout_s,
         data = [

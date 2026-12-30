@@ -34,7 +34,7 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
 
 
-def _clean_commit() -> str:
+def clean_commit() -> str:
     dirty = _git("status", "--porcelain")
     if dirty.strip():
         raise SystemExit(f"refusing: a wheel is a commit, and this tree has changes:\n{dirty}")
@@ -286,13 +286,20 @@ else:
 """
 
 
-def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_optional: bool) -> int:
-    """Probe the pair over the graph's torch or resolve dependencies in an isolated environment."""
+def verify(wheels: Path) -> tuple[Path, Path]:
+    """Verify the wheel inventory against the clean checkout and return the exact archives."""
     wheels = wheels.resolve()
     (core,) = wheels.glob("fsla-*-py3-none-any.whl")
     (plugin,) = wheels.glob(f"{PLUGIN}-*.whl")
     version = build_record.version(ROOT / "fsla" / "__init__.py")
-    _check_manifest([core, plugin], _clean_commit(), version)
+    _check_manifest([core, plugin], clean_commit(), version)
+    return core, plugin
+
+
+def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_optional: bool) -> int:
+    """Probe the pair over the graph's torch or resolve dependencies in an isolated environment."""
+    wheels = wheels.resolve()
+    core, plugin = verify(wheels)
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
         py = str(venv / "bin" / "python")
@@ -329,7 +336,7 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
         script = Path(tmp) / "cpu_reference.py"
         script.write_bytes((ROOT / "tests/integration/cpu_reference.py").read_bytes())
         subprocess.run([py, "-I", str(script)], **opts)
-        print("Verified build", _clean_commit(), hashlib.sha256((wheels / "build.json").read_bytes()).hexdigest())
+        print("Verified build", clean_commit(), hashlib.sha256((wheels / "build.json").read_bytes()).hexdigest())
     print("wheels check OK")
     return 0
 
@@ -353,7 +360,7 @@ def main() -> int:
         return check(a.check, a.uv, a.python, a.torch, a.driver_optional)
     if not (a.library and a.record):
         raise SystemExit("the wheels package the graph's build: `bazel run //:wheels`")
-    sha = _clean_commit()
+    sha = clean_commit()
     version = build_record.version(ROOT / "fsla" / "__init__.py")
     if f'version: "{version}"' not in (ROOT / "CITATION.cff").read_text().splitlines():
         raise ValueError("the software citation and package versions differ")
