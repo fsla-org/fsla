@@ -106,6 +106,11 @@ def describe(subject, fx: dict, launch: Launch, selections: list) -> tuple[Launc
         "setup": "retained eager forward" if retained else "untimed eager admission",
         "cotangents": None if phase == "forward" else "synthetic",
         "gradient_targets": ["hidden_states", *_parameters(layer)],
+        "parameters": {name: dict(shape=list(t.shape), elements=t.numel(), dtype=str(t.dtype))
+                       for name, t in _parameters(layer).items()},
+        "streams": {s.name: s.seed(cell.seed) for s in (Stream.HIDDEN, Stream.ROUTER, Stream.VALUE_WEIGHT,
+                                                      Stream.OUTPUT_WEIGHT, Stream.QUERY) if phase != "forward"
+                    or s != Stream.QUERY},
         "dy_stream": None if phase == "forward" else Stream.QUERY.name,
         "dy_seed": None if phase == "forward" else Stream.QUERY.seed(cell.seed),
         "inventory": inventory(inputs=launch.inputs, parameters=tuple(layer.parameters()), outputs=launch.outputs),

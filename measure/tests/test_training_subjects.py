@@ -61,6 +61,9 @@ def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
     assert info["working_memory_bytes"] == info["estimated_write_first_bytes"] == 120
     assert info["retained_graph"] == (phase == "backward")
     assert info["gradient_targets"] == ["hidden_states", "scale"]
+    assert info["parameters"] == {"scale": dict(shape=[], elements=1, dtype="torch.float32")}
+    assert ("QUERY" in info["streams"]) == (phase != "forward")
+    assert len(set(info["streams"].values())) == len(info["streams"])
     assert info["dy_seed"] == (None if phase == "forward" else Stream.QUERY.seed(cell.seed))
     assert launch.inputs[0].requires_grad and not fx["x"].requires_grad
     for _ in range(2):

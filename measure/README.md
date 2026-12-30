@@ -128,3 +128,12 @@ The training descriptors are owed. These targets propagate missing coverage at e
 All three phases use the standard independent timing protocol with CUDA graph replay.
 Before admitting a numerical implementation, check replay against eager calls with changing
 inputs or cotangents. No training entry uses the inference memory session.
+
+For each zero-context layer cell, the instrument
+`//measure/tests:training.fsla.<phase>.<cell>` checks full-size graph replay against eager
+execution and records finiteness for the selected phase. Its separate FP64 comparison
+applies the layer oracle to early, middle and late inputs gathered into a short causal
+sequence. This checks the stored-operand derivative on a representative sequence. It
+does not establish long-range numerical accuracy. The matching `store_training.fsla`
+target preserves failed admission and numerical results as diagnostics. Require separate
+evidence of the forward and the individual numerical components before drawing conclusions.
