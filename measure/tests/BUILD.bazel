@@ -72,7 +72,7 @@ _FORWARD_DATA = [item for item in _BENCH_DATA if item not in (
 
 cpu_test(
     name = "test_forward_oracle",
-    data = _FORWARD_DATA,
+    data = _FORWARD_DATA + ["forward_sizes.py", "forward_variations.py"],
 )
 
 device_test(
@@ -185,6 +185,12 @@ numerical_evidence(
     name = "forward_sizes",
     suite = "measure/tests/forward_sizes.py",
     data = _FORWARD_DATA + ["test_forward_oracle.py", "forward_sizes.py", "//:library"],
+)
+
+numerical_evidence(
+    name = "forward_variations",
+    suite = "measure/tests/forward_variations.py",
+    data = _FORWARD_DATA + ["test_forward_oracle.py", "forward_sizes.py", "forward_variations.py", "//:library"],
 )
 
 #: this package's part of the tree the checks read

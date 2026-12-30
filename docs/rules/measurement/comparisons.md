@@ -9,6 +9,13 @@ guide: docs/guides/measuring.md
 ---
 A cross-system comparison lives in fsla-bench.
 
+## Controlled parameter sweeps
+
+Keep the random draws fixed wherever the geometry permits. For a logit-gain sweep, use a
+single seed for all gains, including the centre measured in the same session. Verify that the
+inputs and initial weights agree and that only the routing projection receives the scale.
+Identify any independent draws when comparing configurations with different geometry.
+
 ## A climb's working decisions
 
 A representative `:time_climb` or `:time_<variant>_climb` session can guide an optimization.

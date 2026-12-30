@@ -13,7 +13,7 @@ from tests.oracle.producer import build
 
 
 def test_decode_rejects_a_nonzero_padded_digit():
-    call = build(by_name("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7"), device="cpu")
+    call = build(by_name("layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-w96-b3-dv32-h2-s7"), device="cpu")
     with torch.no_grad():
         x = call.x[:, :1]
         routes, values = produce_decode(x, call.layer.routing, call.layer._weights(x))

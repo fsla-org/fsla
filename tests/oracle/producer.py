@@ -8,6 +8,7 @@ from typing import Any
 
 import torch
 from fsla_devtools.cells.layer import realize
+from fsla_devtools.cells.streams import Stream
 
 from fsla.routing.composition import compose
 from measure.cells.layer import seeded_layer
@@ -35,8 +36,8 @@ def build(cell, device: str = "cuda") -> Call:
     folded into its own first level."""
     layer = seeded_layer(cell, device, bias=True)
     with torch.no_grad():
-        layer.route_bias.normal_(std=BIAS_STD)
-        layer.gain_bias.normal_(std=BIAS_STD)
+        layer.route_bias.normal_(std=BIAS_STD, generator=Stream.ROUTE_BIAS.generator(cell.seed, device))
+        layer.gain_bias.normal_(std=BIAS_STD, generator=Stream.GAIN_BIAS.generator(cell.seed, device))
         x, _v = realize(cell, device=device).prefill
         weights = layer._weights(x)
         wide = type(weights)(route_W=weights.route_W.double(),

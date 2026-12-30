@@ -12,6 +12,7 @@ import dataclasses
 from collections import Counter, defaultdict
 
 import torch
+from fsla_devtools.cells.streams import PROTOCOL as DRAW_PROTOCOL
 from fsla_devtools.timing.memory import inventory
 
 from fsla._state import stored_width
@@ -250,6 +251,7 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         "workload": workload, "decode": decode, "bias": layer.routing.bias if layer is not None else None,
         "scope": boundary, "context": context, "tokens": tokens, "total_tokens": context + tokens, "batch": spec.B,
         "dtype": spec.dtype, "hidden": spec.hidden_size if layer is not None else None, "heads": spec.H, "d_v": spec.dv,
+        "draw_protocol": DRAW_PROTOCOL if spec.kind == "layer" else None,
         "slots": spec.routing.N, "terms": spec.group, "gain": spec.gain, "seed": spec.seed, "causal": True,
         "routing": dataclasses.asdict(spec.routing), "cell_fields": dataclasses.asdict(spec),
         "op_d_v": width, "stored_d_v": stored_width(width), "padded_widths": list(padded),

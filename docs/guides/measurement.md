@@ -475,6 +475,8 @@ rule before citing a result. The record identifies the source commit and the ins
 | `//csrc/fsla/src/carry_plan/tests:store_plan_numerics` | Exact published plan and range checks |
 | `//tests/oracle:store_forward` | FP64, stored operands and production comparisons |
 | `//measure/tests:store_forward_numerics` | Production op, projected and full forward cases with per-component error data |
+| `//measure/tests:store_forward_sizes` | Seeded centre, extreme shapes and populated decode. Includes the gain-four and one-term centre controls |
+| `//measure/tests:store_forward_variations` | Supplemental grids, batches, continuations, gains, read terms and the remaining one-term lengths |
 | `//tests/integration:store_graph_numerics` | Captured launch order, replay and state observations |
 | `//tests/integration:store_state_stress` | Controlled and seeded chains of 64 folds of 1,024 tokens each |
 

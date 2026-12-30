@@ -111,7 +111,7 @@ device_session(
     members = {
         "stateless": ":" + entry_name("op_prefill_synthetic_stateless", "carry-alt-k4-256x256-T65536-s6276"),
         "retaining": ":" + entry_name("op_prefill_synthetic_retaining", "carry-alt-k4-256x256-T65536-s6276"),
-        "continued": ":" + entry_name("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-q4-h4-g4-ctx4096-s7431"),
+        "continued": ":" + entry_name("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-w2048-q4-h4-g4-ctx4096-s7431"),
     },
     needs = TIMING_NEEDS,
     split_store = True,
@@ -120,7 +120,7 @@ device_session(
 device_session(
     name = "session.kernel-produce-prefill-h512-t2048",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-64x64-T2048-s0")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-64x64-T2048-w512-b2-s0")],
     needs = TIMING_NEEDS,
 )
 
@@ -128,7 +128,7 @@ device_session(
 device_session(
     name = "session.kernel-produce-prefill-h256-t65536",
     visibility = ["//:__subpackages__"],
-    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-256x256-T65536-h4-s11")],
+    entries = [":" + entry_name("kernel_produce_prefill", "layer-alt-entmax1.5-256x256-T65536-w256-h4-s11")],
     needs = TIMING_NEEDS,
 )
 

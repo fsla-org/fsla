@@ -20,9 +20,9 @@ from tests.oracle.producer import build, want_planes
 
 #: the producer's oracle cells at alpha 1.5 and its short shape: a tied level, both sides sparse, a group of three
 CELLS = {
-    "tied": "layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-dv32-h2-s7",
-    "both_sparse": "layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-dv32-h2-s7",
-    "grouped": "layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-q3-dv32-h2-s7",
+    "tied": "layer-w.entmax1.5.softmax-r.tied.softmax-4x5-T40-w96-b3-dv32-h2-s7",
+    "both_sparse": "layer-w.entmax1.5.softmax-r.entmax1.5.softmax-4x5-T40-w96-b3-dv32-h2-s7",
+    "grouped": "layer-w.entmax1.5.softmax-r.tied.entmax1.5-r.softmax.softmax-r.entmax1.5.tied-4x5-T40-w96-b3-q3-dv32-h2-s7",
 }
 
 

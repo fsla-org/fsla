@@ -8,8 +8,8 @@ values drawn from a seed -- and how the layer is built to read it, in FSLA's own
 write activation a level, a read tuple a read term) and the logit gain the routing projection is scaled by. `routing`
 turns the cell's entries into an `fsla.Routing`; `build` makes the fixture.
 
-**A LAYER ON A CELL IS DETERMINISTIC.** The layer's parameters are seeded from the cell's own seed immediately before
-construction and the inputs come from the cell's draw, which never moves with how the layer is built.
+The synthetic layer uses independent CPU streams for routing, value and output weights.
+The input generator and caller's random state are independent of layer construction.
 """
 from __future__ import annotations
 
@@ -48,11 +48,18 @@ class Fixture(dict):
 def seeded_layer(cell, device, *, bias=False):  #: reserved: both producer oracles exercise routing biases
     """Apply the declared logit gain in timings and producer oracles."""
     import torch
+    from fsla_devtools.cells.streams import Stream
 
     from fsla import FSLA
 
-    torch.manual_seed(cell.seed)
-    layer = FSLA(routing(cell, bias=bias), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv)
+    # The router is initialized first. Reuse each projection's own logical initialization
+    # and padding contract with a fresh stream. No generator state escapes setup.
+    with torch.random.fork_rng(devices=[]), torch.device("cpu"):
+        torch.default_generator.manual_seed(Stream.ROUTER.seed(cell.seed))
+        layer = FSLA(routing(cell, bias=bias), hidden_size=cell.hidden_size, num_heads=cell.H, d_v=cell.dv)
+        for projection, stream in ((layer.v_proj, Stream.VALUE_WEIGHT), (layer.o_proj, Stream.OUTPUT_WEIGHT)):
+            torch.default_generator.manual_seed(stream.seed(cell.seed))
+            projection.reset_parameters()
     layer.to(device, cell.torch_dtype).eval()
     if cell.gain != 1.0:
         with torch.no_grad():

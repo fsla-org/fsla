@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: fsla-org/fsla-devtools/.github/actions/graph@fd3ccb50e6fc4be366c5ea0a850b39aae1462548
+      - uses: fsla-org/fsla-devtools/.github/actions/graph@df229a960ea1ab49994d0e69b0798bece37b2e15
       - name: Prepare the local cache directory
         run: mkdir -p "$HOME/.cache/fsla/nativelink"
       - name: Build twice with independent action caches

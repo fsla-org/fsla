@@ -8,7 +8,7 @@ input -- a carry cell's routing amplitudes, gain, values and the state it enters
 values, and the routing and logit gain its layer is built with; a decode cell's one step, its routing at a stated
 density, its values and the state it steps from -- with its draw and the regime it proves, every kind in one form
 (`fsla_devtools.cells.form.Cell`) and named by its own fields (`carry-alt-k4-256x256-T1024-s26361`,
-`layer-alt-entmax1.5-64x64-T2048-s0`, `decode-alt-k4-256x256-carried-h4-s7106`), so a name means one input everywhere it
+`layer-alt-entmax1.5-64x64-T2048-w512-b2-s0`, `decode-alt-k4-256x256-carried-h4-s7106`), so a name means one input everywhere it
 appears, in fsla and in the libraries fsla is compared against. A cell's routing is stated in `fsla.Routing`'s terms:
 the topology, a write entry a level, one read tuple per term. A cell names nothing fsla runs it with. `measure/cells/`
 is fsla's reading:
@@ -61,3 +61,11 @@ bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048
 bazel build --gpu_work //measure:store_oracle_tier
 ```
 
+
+## Controlled draws
+
+Every layer fixture seeds its routing, value and output projections independently during setup.
+Prompt length and batch size leave all three matrices fixed. A different grid or read-term
+count can resize the router while preserving the other two matrices. Prefix and new-token
+inputs have separate streams. Compare identical shapes and the same draw protocol when
+checking for identical data. The layer's ordinary initialization remains unchanged.

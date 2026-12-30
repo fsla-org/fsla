@@ -19,7 +19,7 @@ from measure.cells import by_name  # noqa: E402
 from measure.subjects import SUBJECTS  # noqa: E402
 
 #: a layer cell that takes decode steps, and a decode cell (one step's input)
-LAYER_DECODE = "layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4"
+LAYER_DECODE = "layer-alt-entmax1.5-16x16-T128-w128-b2-h2-dec8-fp32-s4"
 DECODE_CELL = "decode-alt-k4-64x64-q2-dv32-s7102"
 
 
@@ -55,7 +55,7 @@ def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
         "op_prefill_stateless", "op_prefill_retaining", "op_decode_empty", "op_decode_populated", "layer_decode_populated",
         "layer_decode_empty", "layer_prefill_stateless", "layer_prefill_retaining"}
     #: a prefill-only layer cell takes no decoded token: its decode steps are none (a fact of the cell)
-    assert "projected_decode_empty" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-s0"))
+    assert "projected_decode_empty" not in provider.arms(by_name("layer-alt-entmax1.5-64x64-T2048-w512-b2-s0"))
 
 
 def test_a_decode_cell_has_prepared_and_public_steps(binary):
@@ -193,7 +193,7 @@ def test_a_layer_fixture_builds_only_the_parts_an_arm_reads_so_the_solve_never_r
     monkeypatch.setitem(layer.PARTS, "layer", part("layer", lambda fx: SimpleNamespace(routing="R")))
     monkeypatch.setitem(layer.PARTS, "drawn", part("drawn", lambda fx: SimpleNamespace(x="X", v="V")))
     monkeypatch.setitem(layer.PARTS, "routes", part("routes", lambda fx: (fx["layer"], fx["x"])))
-    cell = by_name("layer-alt-entmax1.5-64x64-T2048-s0")
+    cell = by_name("layer-alt-entmax1.5-64x64-T2048-w512-b2-s0")
     fx = layer.build(cell)
     assert built == []
     assert (fx["cell"], fx["layer"].routing) == (cell, "R")
@@ -213,10 +213,10 @@ def test_a_layer_cells_routing_is_the_fsla_routing_its_entries_name():
     from fsla import Routing, RoutingTerm, entmax, softmax
     from measure.cells.layer import routing
 
-    assert routing(by_name("layer-alt-entmax1.5-64x64-T2048-s0")) == Routing(
+    assert routing(by_name("layer-alt-entmax1.5-64x64-T2048-w512-b2-s0")) == Routing(
         widths=(64, 64), write=RoutingTerm((entmax(1.5), softmax())),
         read=(RoutingTerm((softmax(), entmax(1.5))),))
-    assert routing(by_name("layer-dense-softmax-256-T128-h2-dec8-fp32-s10")) == Routing(
+    assert routing(by_name("layer-dense-softmax-256-T128-w128-b2-h2-dec8-fp32-s10")) == Routing(
         widths=(256,), write=RoutingTerm((softmax(),)), read=(RoutingTerm((softmax(),)),))
 
 

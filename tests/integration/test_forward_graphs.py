@@ -386,7 +386,7 @@ def test_prefill_graph(scope, order, mode, timed, evidence):
 
 
 _CARRY = "carry-alt-k4-16x16-T1024-s59245"
-_LAYER = "layer-alt-entmax1.5-12x100x20-T300-q4-dv32-h3-g4-s7321"
+_LAYER = "layer-alt-entmax1.5-12x100x20-T300-w1000-q4-dv32-h3-g4-s7321"
 _PREFILL = ("carry_plan", "carry", "intra", "readout")
 _SUBJECTS = (
     ("kernel_produce_prefill", _LAYER, ("produce_prefill",)),
@@ -398,7 +398,7 @@ _SUBJECTS = (
     ("kernel_readout", _CARRY, ("readout",)),
     ("op_prefill_synthetic_stateless", _CARRY, _PREFILL),
     ("op_prefill_synthetic_retaining", _CARRY, _PREFILL),
-    ("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-q4-h4-g4-ctx4096-s7431", _PREFILL),
+    ("op_prefill_continued", "layer-alt-entmax1.5-16x16x16x16-T1024-w2048-q4-h4-g4-ctx4096-s7431", _PREFILL),
 )
 
 

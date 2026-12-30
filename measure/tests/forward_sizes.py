@@ -27,21 +27,21 @@ from tests.oracle.tolerances import BF16_RTOL
 
 #: Each paired control draws its own registered inputs. The largest grids use a bounded causal prefix.
 _PROMPTS = (
-    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
-    "layer-dense-softmax-16x16x16x16-T65536-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-16x16-T65536-q4-h4-g4-s7410",
-    "layer-dense-softmax-16x16-T65536-q4-h4-g4-s7410",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-dense-softmax-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-dense-softmax-16x16-T65536-w2048-q4-h4-g4-s7401",
 )
 _EXTREMES = (
-    "layer-alt-entmax1.5-16x16x16x16-T65536-h4-g4-s7407",
-    "layer-alt-entmax1.5-16x16x16x16-T65536-q16-h4-g4-s7408",
-    "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
-    "layer-dense-softmax-32x32x32x32-T65536-q4-h4-g4-s7414",
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q16-h4-g4-s7401",
+    "layer-alt-entmax1.5-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
+    "layer-dense-softmax-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-s7401",
 )
 _PREFIXES = (
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-dec1-s7430",
-    "layer-dense-softmax-16x16x16x16-T1048576-q4-h4-g4-dec1-s7430",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-dec1-s7430",
+    "layer-dense-softmax-16x16x16x16-T1048576-w2048-q4-h4-g4-dec1-s7430",
 )
 NUMERICAL_CASES = {f"{name}.{draw}": (name, draw) for name, draws in (
     ("layer_prefill_stateless", _PROMPTS + _EXTREMES),
@@ -83,11 +83,12 @@ def _observe(name, draw):
 
     with patch.object(layer, "new_state", allocate):
         launch, built = forward_facts.prepare(subject, fx)
-    entry = states[0].materialize().double() if subject.decodes else None
+    prefix = cell.tokens if subject.decodes else cell.context
+    entry = states[0].materialize().double() if prefix else None
     actual = _replay(launch)
     x, = launch.inputs
-    count = min(x.size(1), 128 if cell.routing.N > 65536 else 65536)
-    tokens = x[:, :count]
+    count = min(x.size(1), 128 if cell.routing.N > 65536 else 65536 // cell.B)
+    tokens = x[:, :count].contiguous()
     produce = produce_decode if subject.decodes else produce_prefill
     operands = produce(tokens, layer.routing, layer._weights(tokens))
     y, state, _ = _reference(layer, operands, "op", entry, tokens=count)
@@ -97,8 +98,8 @@ def _observe(name, draw):
         observed = states[0].materialize().double()
         raw["numerator"] = _screen(observed[..., :-1], state[..., :-1])
         raw["mass"] = _screen(observed[..., -1], state[..., -1])
-    if subject.decodes:
-        expected = _prefix_mass(layer, fx["x"][:, :cell.tokens])
+    if prefix:
+        expected = _prefix_mass(layer, fx["x"][:, :prefix])
         raw["prefix_mass"] = _screen(entry[..., -1].sum(dim=-1), expected)
     finite = bool(actual.isfinite().all())
     passed = finite and all(row["passed"] for row in raw.values())
@@ -111,10 +112,14 @@ def _observe(name, draw):
 @pytest.mark.cuda
 @pytest.mark.parametrize("case", sorted(NUMERICAL_CASES))
 def test_seeded_graph(case: str) -> None:
+    run_seeded_graph(case, NUMERICAL_CASES[case])
+
+
+def run_seeded_graph(case: str, subject_cell: tuple[str, str]) -> None:
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream):
-        result = _observe(*NUMERICAL_CASES[case])
+        result = _observe(*subject_cell)
     stream.synchronize()
     path = Path(os.environ["TEST_UNDECLARED_OUTPUTS_DIR"]) / f"{case}.json"
     path.write_text(json.dumps(result, sort_keys=True, allow_nan=False) + "\n")

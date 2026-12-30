@@ -39,12 +39,13 @@ CASES = {
     "empty": ("op_decode_empty", "projected_decode_empty", "layer_decode_empty"),
 }
 
-NUMERICAL_CASES = {f"{name}-{terms}-{dv}" for mode, names in CASES.items() for name in names
-                   for terms, dv in ([(1, 64), (4, 45)] if mode == "empty" else [(4, 64)])}
+PREFILL_CASES = (("stateless", 1), ("stateless", 4), ("retaining", 4), ("continued", 4), ("populated", 4))
+NUMERICAL_CASES = ({f"{name}-{terms}-64" for mode, terms in PREFILL_CASES for name in CASES[mode]}
+                   | {f"{name}-{terms}-{dv}" for name in CASES["empty"] for terms, dv in [(1, 64), (4, 45)]})
 
 
 def _fixture(case, *, terms=4, dv=45, device="cpu", batch=1):
-    base = by_name("layer-alt-entmax1.5-16x16-T128-h2-dec8-fp32-s4")
+    base = by_name("layer-alt-entmax1.5-16x16-T128-w128-b2-h2-dec8-fp32-s4")
     routing = dataclasses.replace(base.routing, read=(base.routing.read[0],) * terms)
     spec = dataclasses.replace(base, B=batch, tokens=4, hidden=256, dv=dv, dtype="bf16", group=terms, routing=routing,
                                context=3 if case == "continued" else 0, decode_steps=int(case in ("empty", "populated")))
@@ -468,16 +469,16 @@ def test_empty_decode_timing_paths(terms, dv):
 
 
 @pytest.mark.cuda
-@pytest.mark.parametrize("case", ("stateless", "retaining", "continued", "populated"))
-def test_production_prefill_timing_paths(case):
-    _validate_on_stream(case, 4, 64)
+@pytest.mark.parametrize("case,terms", PREFILL_CASES)
+def test_production_prefill_timing_paths(case, terms):
+    _validate_on_stream(case, terms, 64)
 
 
 @pytest.mark.cuda
 @pytest.mark.parametrize("draw", [
-    "layer-alt-entmax1.5-16x16x16x16-T65536-q4-h4-g4-s7401",
-    "layer-alt-entmax1.5-32x32x32x32-T65536-q4-h4-g4-s7414",
-    "layer-alt-entmax1.5-16x16x16x16-T1048576-q4-h4-g4-s7423",
+    "layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-32x32x32x32-T65536-w2048-q4-h4-g4-s7401",
+    "layer-alt-entmax1.5-16x16x16x16-T1048576-w2048-q4-h4-g4-s7401",
 ])
 def test_default_policy_on_benchmark_shapes(draw, capsys):
     """Check the matcher’s storage estimates without allocating the full prompt."""
@@ -505,3 +506,21 @@ def test_default_policy_on_benchmark_shapes(draw, capsys):
     with capsys.disabled():
         print(f"\n{draw} W={c.window} SMs={c.multiprocessors} minimum=({heads}, {tokens}) "
               f"choice={selected} peak={peak} fixed_65536={bound}")
+
+
+def test_seeded_suite_cells_and_coverage():
+    from measure.tests import forward_sizes, forward_variations
+
+    sizes = forward_sizes.NUMERICAL_CASES
+    variants = forward_variations.NUMERICAL_CASES
+    assert sizes.keys().isdisjoint(variants)
+    cells = []
+    for subject, name in (sizes | variants).values():
+        spec = by_name(name)
+        assert spec.name == name and subject in SUBJECTS
+        if subject == "layer_prefill_stateless":
+            cells.append(spec)
+        elif subject == "layer_prefill_continued":
+            assert spec.context == 1048576
+    assert {c.tokens for c in cells if c.group == 1} == {1 << i for i in range(12, 21)}
+    assert {c.gain for c in cells if c.tokens == 65536 and c.group == 4} == {1, 4, 8, 16}
