@@ -66,6 +66,8 @@ def _build(out: Path, directory: Path) -> str:
 def host(out: Path, optional: bool) -> None:
     out.mkdir(parents=True, exist_ok=False)
     bazel("test", GATE, f"--build_event_json_file={out}/host.jsonl", "//...")
+    # Each checkout has one build scope. Release its gate server before starting the isolated output bases.
+    bazel("shutdown")
     first, second = out / "wheels", out / "repeat"
     digest = _build(out, first)
     if digest != _build(out, second) or {p.name for p in first.iterdir()} != {p.name for p in second.iterdir()}:
