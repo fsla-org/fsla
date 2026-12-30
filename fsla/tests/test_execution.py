@@ -609,7 +609,7 @@ def test_padded_peak_includes_the_op_planes_and_counts_shared_mask_storage_only_
     total = base["workspace"] + base["inputs"] - 4 * 64 * 16 // 8 + 4 * 4 + 4 * 64 * 41 * 4
     whole = fsla.HeadFirst()
     assert fsla.working_memory_bytes(full, whole) == total + 4 * 33 * 40 * 2
-    assert fsla.working_memory_bytes(dataclasses.replace(full, output="projected"), whole) == total
+    assert fsla.working_memory_bytes(dataclasses.replace(full, output="projected"), whole) == total + 4 * 33 * 40 * 2
     assert fsla.working_memory_bytes(dataclasses.replace(full, stateful=True), whole) == fsla.working_memory_bytes(full, whole)
 
 
@@ -708,16 +708,16 @@ def test_trainable_output_map_refuses_before_the_first_state_update(monkeypatch,
     assert not state._plane.any()
 
 
-def test_split_projection_budget_excludes_public_output_and_includes_hidden_packing(monkeypatch):
+def test_split_projection_budget_includes_public_output_and_hidden_packing(monkeypatch):
     _host_planner(monkeypatch)
     term = fsla.RoutingTerm((fsla.softmax(),))
     layer = fsla.FSLA(fsla.Routing((16,), term, (term,)), hidden_size=256, num_heads=1, d_v=8).eval()
-    x = torch.empty(2, 12287, 512, dtype=torch.bfloat16)[..., ::2]
+    x = torch.empty(2, 49151, 512, dtype=torch.bfloat16)[..., ::2]
     c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=4096)
     choice = fsla.TokenFirst(4096)
     # The strided input needs packing. The projection writes the public output directly.
     size = fsla.working_memory_bytes(c, choice)
-    assert size == 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 * (2 + 24)
+    assert size == x.nbytes + 2 * 4096 * (2 * 256 + 2 * (16 + 4) + 2 * 8) + 2 * (2 + 24)
     assert fsla.maximize_tokens_within_budget(size, min_heads=2, order=fsla.TokenFirst)(c) == choice
     with pytest.raises(fsla.InfeasibleStrategy):
         fsla.maximize_tokens_within_budget(size - 1, min_heads=2, order=fsla.TokenFirst)(c)
@@ -741,7 +741,7 @@ def test_selector_failure_preserves_state(monkeypatch):
 
 @pytest.mark.parametrize("length,minimum,pitch", [(17, 65, None), (192, 64, None), (257, 65, None), (409, 1, None),
                                                    (257, 1, 128), (257, 65, 128)])
-@pytest.mark.parametrize("stateful,output", [(False, "full"), (True, "full"), (False, "projected")])
+@pytest.mark.parametrize("stateful,output", [(False, "full"), (True, "full"), (False, "projected"), (True, "projected")])
 def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum, pitch, stateful, output):
     """Exhaust all physical blocks and ranges on a small grid, including short final ranges."""
     from fsla.execution import memory
@@ -760,7 +760,7 @@ def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum,
             for tokens in [*range(64, length, 64), length]:
                 strategy = order(max_heads=heads, max_tokens=tokens)
                 table.append((fsla.working_memory_bytes(c, strategy), tokens, heads, order))
-    for order, heads in [(fsla.HeadFirst, 2), (fsla.TokenFirst, 6)]:
+    for order, heads in [(k, n) for k in (fsla.HeadFirst, fsla.TokenFirst) for n in (1, 2, 3, 6)]:
         fixed = [(size, t) for size, t, n, k in table if n == heads and k is order]
         for size, _ in fixed:
             for budget in (size - 1, size):
@@ -771,11 +771,15 @@ def test_search_matches_every_legal_step_and_order(monkeypatch, length, minimum,
                    and n >= min(min_heads, 6) and order in (None, k)]
         choice = fsla.minimize_working_memory(min_tokens=minimum, min_heads=min_heads, order=order)(c)
         shape = _shape(c, choice)
-        expected = min(allowed, key=lambda v: (v[0], v[1] != length, -v[2], v[3] is fsla.TokenFirst, v[1]))
+        expected = min(allowed, key=lambda v: (v[0], -v[1], -v[2], v[3] is fsla.TokenFirst))
         assert (fsla.working_memory_bytes(c, choice), shape.tokens, shape.block_sequences * shape.block_heads,
                 type(choice)) == expected
-        for budget in sorted({row[0] for row in allowed}):
+        for budget in sorted({n for row in allowed for n in (row[0] - 1, row[0])}):
             choose = fsla.maximize_tokens_within_budget(budget, min_tokens=minimum, min_heads=min_heads, order=order)
+            if budget < expected[0]:
+                with pytest.raises(fsla.InfeasibleStrategy):
+                    choose(c)
+                continue
             choice = choose(c)
             shape = _shape(c, choice)
             assert fsla.working_memory_bytes(c, choice) <= budget
@@ -819,7 +823,7 @@ def test_storage_at_both_fused_launch_boundaries(monkeypatch, packed):
                     *scale_products(routes), *output_planes(routes, values)]
         # Each writer reserves a record and the full union of masked widths for every read and write.
         workspace = 4 * (128 + 3 * (16 + 32) * 128 // 8)
-        peaks["prefill"] = storage(operands) + workspace
+        peaks["prefill"] = storage([*operands, out]) + workspace
         return out.zero_()
 
     _host_planner(monkeypatch)
@@ -959,7 +963,7 @@ def test_misaligned_second_sequence_is_charged_before_the_first_write(monkeypatc
     monkeypatch.setattr(memory, "step_bytes", lambda b, t: (384, b.batch * t * 128))
     choice = order(max_tokens=64, max_heads=1)
     peak = fsla.working_memory_bytes(c, choice)
-    assert peak == 4 + 64 * (128 - 8) + 8 * (1 + c.producer_rows) + x[1].nbytes
+    assert peak == 2 * 64 * c.value_width * 2 + 4 + 64 * (128 - 8) + 8 * (1 + c.producer_rows) + x[1].nbytes
     assert fsla.largest_fitting_tokens(c, peak, order=order, max_heads=1) == 64
     assert fsla.largest_fitting_tokens(c, peak - 1, order=order, max_heads=1) is None
 
@@ -976,3 +980,52 @@ def test_hidden_map_stride_limits_and_unused_dimensions():
     assert cost(2, limit) == 256
     assert cost(2, limit // 2 - 8, decode=True) == 0
     assert cost(2, limit // 2, decode=True) == 256
+
+
+@pytest.mark.parametrize("terms", [1, 4])
+def test_full_projection_sets_the_peak_with_all_writers_in_one_step(monkeypatch, terms):
+    from fsla.execution import memory
+
+    route = _routing(("write", "read", "write", "read"), widths=(16,) * 4)
+    layer = fsla.FSLA(dataclasses.replace(route, read=route.read * terms), hidden_size=2048, num_heads=4, d_v=64)
+    x = torch.empty(1, 65536, 2048, device="meta", dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=False, output="full"), window=4096,
+                            multiprocessors=148, device=torch.device("cuda:0"))
+
+    class Native:
+        @staticmethod
+        def fsla_step_bytes(device, widths, masks, planes, writers, channels, hidden, gains, tokens):
+            row = _step(tokens, 148, heads=writers, read_terms=planes // writers, widths=widths,
+                        masks=masks, channels=channels, hidden=hidden, gains=gains)
+            return row["workspace"], row["inputs"], row["fill"], row["intra_tokens"]
+
+    monkeypatch.setattr("fsla.ops._ext.extension", Native)
+    assert memory._grid_limits(c) == (2, 20480)
+    assert fsla.default_execution(c) == fsla.HeadFirst()
+    peak = 288 * 2**20
+    for order in (fsla.HeadFirst, fsla.TokenFirst):
+        for heads in (2, 3, 4):
+            for span in range(20480, 65537, 4096):
+                assert fsla.working_memory_bytes(c, order(max_heads=heads, max_tokens=span)) >= peak
+        assert fsla.largest_fitting_tokens(c, peak, order=order) == c.length
+        assert fsla.largest_fitting_tokens(c, x.nbytes - 1, order=order) is None
+    assert fsla.working_memory_bytes(c, fsla.HeadFirst()) == peak
+    assert fsla.working_memory_bytes(c, fsla.TokenFirst(c.length)) == peak
+
+
+def test_minimum_chooses_the_longest_split_on_a_projection_plateau(monkeypatch):
+    from fsla.execution import memory
+
+    layer = _host_layer(heads=1)
+    x = torch.empty(1, 257, 32, dtype=torch.bfloat16)
+    c = dataclasses.replace(context_of(layer, x, stateful=True, output="full"), window=64,
+                            hidden_width=512, input_strides=(257 * 512, 512, 1))
+    monkeypatch.setattr(memory, "step_bytes", lambda block, n: (128, n * 1152))
+    # Projection needs 257 * (512 + 64) * 2 bytes. The attention phase crosses it at 192 tokens.
+    budget = 257 * (512 + 64) * 2
+    assert fsla.working_memory_bytes(c, fsla.HeadFirst(max_tokens=64)) == budget
+    assert fsla.working_memory_bytes(c, fsla.HeadFirst(max_tokens=128)) == budget
+    assert fsla.working_memory_bytes(c, fsla.HeadFirst(max_tokens=192)) > budget
+    assert fsla.minimize_working_memory()(c) == fsla.HeadFirst(max_tokens=128)
+    assert fsla.largest_fitting_tokens(c, budget, order=fsla.HeadFirst) == 128
+    assert fsla.largest_fitting_tokens(c, budget - 1, order=fsla.HeadFirst) is None

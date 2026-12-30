@@ -59,7 +59,7 @@ choice, including any preference for timing or traversal order. The library does
 
 | Selector | Objective | Tie order |
 | --- | --- | --- |
-| `minimize_working_memory(min_tokens=1, min_heads=1, order=None)` | Minimum modeled peak subject to regular block bounds | Whole span, more writers, head-first, then the smaller split span |
+| `minimize_working_memory(min_tokens=1, min_heads=1, order=None)` | Minimum modeled peak subject to regular block bounds | Longer logical span, more concurrent writers, then head-first |
 | `maximize_tokens_within_budget(memory_budget_bytes, min_tokens=1, min_heads=1, order=None)` | Longest logical token range within the budget | More writers, then head-first |
 
 Pass all bounds except the byte budget by keyword. Use `order=HeadFirst` or `order=TokenFirst` to fix the
@@ -77,20 +77,28 @@ execution = fsla.maximize_tokens_within_budget(512 * 2**20, order=fsla.TokenFirs
 
 ### Working storage
 
-<a id="memory-handle"></a>`fsla.working_memory_bytes(context, strategy)` models the peak simultaneously live
-internal tensor storage for fused inference. Parameters and public inputs and outputs, including an in-place
-continuation, are excluded. A projected call's assembled vectors are public output. A full call counts
-them as working storage. Track retained state and allocator peaks separately.
+<a id="memory-handle"></a>`fsla.working_memory_bytes(context, strategy)` models the maximum live tensor
+storage allocated by a fused inference call, **including its returned tensor**. Both selectors and
+`largest_fitting_tokens` use this definition. Existing byte budgets must cover the result as well.
+Pre-existing parameters, caller inputs and supplied continuation storage are excluded. An input copy
+or private continuation created by this call counts for as long as it remains live. Count each backing
+allocation once, including when several views share it.
+
+| Boundary | Live vector and output storage |
+| --- | --- |
+| Full head-first, or either order with one range | Attention holds full vectors. Projection holds those vectors plus the BF16 result after block temporaries are released. Take the larger peak. |
+| Full token-first with multiple ranges | The full BF16 result remains live throughout. Each range projects its vectors into the corresponding slice. |
+| Projected, either order | Whole-prompt vectors are the result. There is no separate output map or hidden-width result. |
 
 The producer phase includes aligned routing, scales, values, mask backing allocations, density, counts
 and the largest simultaneous hidden input copy. A compatible BF16 slice keeps the prompt's batch
 pitch across token ranges. When blocks contain one sequence each, an unused batch stride can
 leave a later block misaligned even if the first starts aligned. The estimate includes that block's
 copy. Whole-window token offsets preserve alignment. A tied mask shares storage. The op adds the planning
-workspace, prepared products, FP32 numerator and mass. Count a full forward's logical BF16 vectors once,
-from their allocation through projection. A single block can allocate them after the producer. Multiple
-blocks or head-first ranges share a destination allocated before the first producer. A split token-first
-projection writes BF16 results into the public output slice directly. The peak includes any live private state.
+workspace, prepared products, FP32 numerator and mass. A direct step allocates vectors after production. An assembled destination exists before production,
+including the projected endpoint's whole-prompt destination when token-first splits a single writer block.
+Split token-first holds private state across all writers when stateless. Head-first needs just one block's
+private state. A full span needs none. Native per-step scratch remains separate from this call budget.
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
 
@@ -116,7 +124,11 @@ legal logical span for the specified order and head bound, or `None` when no spa
 and the head bound defaults to all writers. Test the whole prompt separately since a split introduces
 temporary state. The regular step bounds every shorter tail. Increasing the span beyond the batch
 pitch requires packing at that span and all larger spans. Working bytes and index requirements
-therefore grow monotonically across split spans, allowing binary search.
+are therefore nondecreasing across split spans for each block and order. The projection phase may
+keep the peak constant across many spans. The minimum selector prices the first legal split and full
+span for each block, then uses the resulting exact byte minimum as the budget for the longest-fitting
+search. Ties use realized regular geometry after rounding. Both searches share native probe results
+within one selection. Neither uses trial launches or free-memory observations.
 
 ## Why
 

@@ -43,6 +43,8 @@ sequences in that slice remain separated by the full prompt pitch.
 
 `execution` selects a [traversal](execution.md) from the call's immutable metadata before the first projection.
 A single token with a live state takes decode. Every other forward takes prefill.
+A prefill budget includes live storage for its returned tensor. The selector excludes the caller's
+input and any supplied continuation.
 
 ```python
 def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:

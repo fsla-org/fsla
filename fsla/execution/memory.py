@@ -38,7 +38,7 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
 
 
 def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy) -> int:
-    """Peak live working tensor bytes for a candidate, excluding parameters and public inputs and outputs."""
+    """Peak live tensor bytes allocated by this call, including its result and excluding caller storage."""
     return _peak(context, strategy, _shape(context, strategy))
 
 
@@ -72,18 +72,21 @@ def _step_storage(context, shape, sizes):
 
 
 def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes=None) -> int:
-    """Peak over producer and op. Output projection reuses the op vectors and writes the public output.
+    return max(_phase_bytes(c, strategy, p, sizes))
 
-    A shorter tail fits any pitch that holds the regular step. Its token origin is window aligned,
-    so the regular step also bounds its input preparation.
+
+def _phase_bytes(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
+    """Bytes live at producer, attention and output projection, in order.
+
+    A single token range takes the head-first path in either order. The regular step bounds
+    all remainders because a whole window preserves input alignment.
     """
-    token_first = isinstance(strategy, TokenFirst)
+    split = p.steps > 1
+    token_first = split and isinstance(strategy, TokenFirst)
     writers = p.block_sequences * p.block_heads
     total = c.batch * c.write_heads
     blocked = writers != total
-    split = p.steps > 1
     full = c.output == "full"
-    assembled = blocked or (split and not token_first)
     state = 0 if c.stateful or not split else (total if token_first else writers) * c.state_bytes_per_head
     density = writers * (1 + c.read_terms) * len(c.widths)
     counts = writers * (1 + c.producer_rows) * 8
@@ -96,13 +99,16 @@ def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes
     factors = 4 * rows * (1 + c.read_terms * (len(c.widths) > 1))
     joint = rows * (c.value_width + 1) * 4
     copy = _input_bytes(c, p.block_sequences, length)
-    span = length if token_first else c.length
-    vectors = total * span * c.value_width * 2 if full else 0
-    assembly = vectors if assembled else 0
-    fixed = state + density + inputs
-    producer = assembly - factors + counts + copy
-    prefill = vectors + workspace + joint
-    return fixed + max(producer, prefill)
+    # Only split token-first projection streams the vectors into an already allocated result.
+    span = length if full and token_first else c.length
+    vectors = total * span * c.value_width * 2
+    result = c.batch * c.length * c.hidden_width * 2 if full else 0
+    assembled = blocked or (split and not (full and token_first))
+    fixed = state + density + inputs + (result if token_first else 0)
+    producer = fixed - factors + counts + copy + (vectors if assembled else 0)
+    attention = fixed + vectors + workspace + joint
+    projection = result + vectors + (state if token_first else 0) if full else 0
+    return producer, attention, projection
 
 
 def _grid_limits(context: ExecutionContext) -> tuple[int, int]:
@@ -145,7 +151,7 @@ def _split_windows(context):
 
 def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, *,
                            order: type[HeadFirst] | type[TokenFirst], max_heads: int | None = None) -> int | None:
-    """Largest legal logical token span in the budget for one order and head bound, or None."""
+    """Largest legal span fitting the call peak, including returned storage, or None."""
     budget = _positive("memory_budget_bytes", memory_budget_bytes)
     if order not in (HeadFirst, TokenFirst):
         raise TypeError("order must be HeadFirst or TokenFirst")
@@ -155,7 +161,7 @@ def largest_fitting_tokens(context: ExecutionContext, memory_budget_bytes: int, 
     return _largest_fitting_tokens(context, budget, order, max_heads, None)
 
 
-def _largest_fitting_tokens(context, budget, order, max_heads, sizes):
+def _largest_fitting_tokens(context, budget, order, max_heads, sizes, minimum=1):
     def fits(tokens):
         choice = _candidate(context, order, max_heads, tokens)
         try:
@@ -166,13 +172,15 @@ def _largest_fitting_tokens(context, budget, order, max_heads, sizes):
     # Removing the split can release state and assembly storage at once.
     if _physical(context.length) < 2 ** 31 and fits(context.length):
         return context.length
+    if minimum >= context.length:
+        return None
     hi = _split_windows(context)
     # Growing the span past the batch pitch adds a copy that every larger regular span also needs.
-    lo = 0
+    lo = (minimum - 1) // context.window
     while lo < hi:
         mid = (lo + hi + 1) // 2
         if fits(mid * context.window):
             lo = mid
         else:
             hi = mid - 1
-    return lo * context.window or None
+    return lo * context.window if lo * context.window >= minimum else None

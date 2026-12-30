@@ -133,6 +133,7 @@ def _plan(context, strategy, shape) -> dict:
 
 def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> dict:
     return {"strategy": strategy, "strategy_limits": limits, "working_memory_bytes": working_bytes,
+            "working_memory_model": "call-peak/v1" if working_bytes is not None else None,
             "segments": [end - start for start, end in bounds], "segment_count": len(bounds),
             "segment_bounds": bounds, "head_blocks": [dataclasses.asdict(block) for block in blocks],
             "split_owner": "layer" if len(bounds) > 1 or len(blocks) > 1 else "none"}

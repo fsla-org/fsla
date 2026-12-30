@@ -158,7 +158,11 @@ Each read term has its own product.
 The layer fixture (`measure/cells/layer.py`'s `Fixture`) creates its inputs on demand.
 The timing provider observes the layer's actual prefill selection during setup. It records the strategy, its
 limits, the resolved token ranges and head blocks, and the modeled `working_memory_bytes` at the measured
-boundary. For a populated prefix its independent selection is in `prefix_plan`. Decode and public op calls
+boundary. The `working_memory_model` tag `call-peak/v1` includes newly allocated output storage.
+Keep historical unversioned estimates separate. They exclude the public output. Compare the current
+estimate to warmed eager peak allocation minus the live starting allocation. Allocator rounding and
+library workspaces can affect that difference. For a populated prefix its independent selection is in
+`prefix_plan`. Decode and public op calls
 make no prefill selection for the timed tokens. Their strategy and layer working-memory estimates are null.
 During warmup and capture the same selection must recur for the recorded input. Each call selects once and
 graph replays reuse the captured calls. The separate eager allocator peak includes live fixtures. Count only the

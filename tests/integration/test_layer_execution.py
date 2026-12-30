@@ -349,9 +349,10 @@ def test_peak_of_live_carry_operands_and_assembly(monkeypatch, order, retained, 
     initial = requested()
     observed.clear()
     result, _ = layer._prefill(x, state, output=output)
-    # The full head-first projection is made after the last prefill. The other paths preallocate their public output.
-    public = 0 if output == "full" and order is fsla.HeadFirst else result.nbytes
-    assert max(observed) - public == budget
+    if output == "full" and order is fsla.HeadFirst:
+        vectors = context.batch * context.length * context.write_heads * context.value_width * 2
+        observed.append(result.nbytes + vectors)
+    assert max(observed) == budget
 
 
 @pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
