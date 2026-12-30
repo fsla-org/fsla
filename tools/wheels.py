@@ -198,23 +198,41 @@ def _inventory(wheels: list[Path], sha: str, version: str) -> tuple[dict, str]:
     return {"commit": sha, "tag": f"v{version}", "assets": assets}, checksums
 
 
+def _requirements(manifest: dict, base: str) -> str:
+    return "".join(f"{base}/{name}#sha256={info['sha256']}\n" for name, info in sorted(manifest["assets"].items()))
+
+
+def _release_files(manifest: dict, checksums: str) -> dict[str, str]:
+    base = f"https://github.com/fsla-org/fsla/releases/download/{manifest['tag']}"
+    files = {"build.json": json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+             "b200.txt": _requirements(manifest, base)}
+    checksums += "".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n" for name, text in files.items())
+    return {**files, "SHA256SUMS": checksums}
+
+
 def _manifest(wheels: list[Path], sha: str, version: str, library: Path) -> None:
     manifest, checksums = _inventory(wheels, sha, version)
     if manifest["assets"][wheels[1].name]["binary_sha256"] != hashlib.sha256(library.read_bytes()).hexdigest():
         raise ValueError("packaged library differs from the distributed build")
     out = wheels[0].parent
-    (out / "build.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    (out / "SHA256SUMS").write_text(checksums)
+    for name, text in _release_files(manifest, checksums).items():
+        (out / name).write_text(text)
 
 
 def _check_manifest(wheels: list[Path], sha: str, version: str) -> None:
     out = wheels[0].parent
     manifest, checksums = _inventory(wheels, sha, version)
-    if json.loads((out / "build.json").read_text()) != manifest or (out / "SHA256SUMS").read_text() != checksums:
+    expected = _release_files(manifest, checksums)
+    validation = out / "validation.json"
+    if validation.exists():
+        expected["SHA256SUMS"] += f"{hashlib.sha256(validation.read_bytes()).hexdigest()}  validation.json\n"
+    if any((out / name).read_bytes() != text.encode() for name, text in expected.items()):
         raise ValueError("release inventory does not match the checkout and both wheels")
 
 
 _PROBE = """
+import hashlib
+import zipfile
 import importlib.metadata as md
 import importlib.util
 import platform
@@ -226,6 +244,15 @@ import torch
 from fsla.ops import _ext
 
 assert Path(fsla.__file__).is_relative_to(sys.prefix)
+site = Path(fsla.__file__).parent.parent
+for archive in sys.argv[4:]:
+    with zipfile.ZipFile(archive) as wheel:
+        for member in wheel.namelist():
+            if member.startswith(("fsla/", "fsla_cu13/")):
+                installed = site / member
+                assert installed.read_bytes() == wheel.read(member), member
+                if member.endswith((".so", "_build_config.py")):
+                    print("Verified", member, hashlib.sha256(installed.read_bytes()).hexdigest())
 assert md.version("fsla") == fsla.__version__
 for public in fsla.__all__:
     getattr(fsla, public)
@@ -249,6 +276,9 @@ else:
     assert md.version("fsla-cu13") == fsla.__version__
     try:
         print("Plugin loaded", _ext.extension().fsla_call_facts("decode"))
+        for name in ("_C", "_build_config"):
+            loaded = Path(sys.modules["fsla_cu13." + name].__file__)
+            assert loaded.resolve() == (site / "fsla_cu13" / loaded.name).resolve()
     except ImportError as error:
         if sys.argv[3] != "driver-optional" or "libcuda.so.1: cannot open shared object file" not in str(error):
             raise
@@ -275,7 +305,9 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
             index = "cpu" if cpu_only else "cu130"
             subprocess.run([py, "-I", "-m", "pip", "install", "--no-cache-dir", "--index-url",
                             f"https://download.pytorch.org/whl/{index}", f"torch=={torch}"], **opts)
-            files = [str(core)] if cpu_only else [str(core), str(plugin)]
+            local = Path(tmp) / "b200.txt"
+            local.write_text(_requirements(json.loads((wheels / "build.json").read_text()), wheels.as_uri()))
+            files = [str(core)] if cpu_only else ["-r", str(local)]
             subprocess.run([py, "-I", "-m", "pip", "install", *files], **opts)
             subprocess.run([py, "-I", "-m", "pip", "check"], **opts)
             subprocess.run([py, "-I", "-m", "pip", "list", "--format=freeze"], **opts)
@@ -289,10 +321,15 @@ def check(wheels: Path, uv: Path, python: str | None, torch: str | None, driver_
             subprocess.run([py, "-I", "-c", _PROBE, "core", ""], **opts)
             subprocess.run([py, "-I", "-m", "pip", "install", "--no-deps", "-q", str(plugin)], **opts)
         mode = "driver-optional" if driver_optional else "driver-required"
-        subprocess.run([py, "-I", "-c", _PROBE, "core" if cpu_only else "pair", torch or "", mode], **opts)
+        archives = [str(core)] if cpu_only else [str(core), str(plugin)]
+        subprocess.run([py, "-I", "-c", _PROBE, "core" if cpu_only else "pair", torch or "", mode, *archives], **opts)
+        guide = (ROOT / "docs/guides/configuration.md").read_text()
+        example = guide.split("```python\n", 1)[1].split("```", 1)[0]
+        subprocess.run([py, "-I", "-c", example], **opts)
         script = Path(tmp) / "cpu_reference.py"
         script.write_bytes((ROOT / "tests/integration/cpu_reference.py").read_bytes())
         subprocess.run([py, "-I", str(script)], **opts)
+        print("Verified build", _clean_commit(), hashlib.sha256((wheels / "build.json").read_bytes()).hexdigest())
     print("wheels check OK")
     return 0
 
@@ -318,6 +355,8 @@ def main() -> int:
         raise SystemExit("the wheels package the graph's build: `bazel run //:wheels`")
     sha = _clean_commit()
     version = build_record.version(ROOT / "fsla" / "__init__.py")
+    if f'version: "{version}"' not in (ROOT / "CITATION.cff").read_text().splitlines():
+        raise ValueError("the software citation and package versions differ")
     wheels = build(a.library, a.record, a.out, version)
     _manifest(wheels, sha, version, a.library)
     for wheel in wheels:

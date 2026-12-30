@@ -30,6 +30,11 @@ jobs:
           done
           cmp "$RUNNER_TEMP/development-1.sha256" "$RUNNER_TEMP/development-2.sha256"
           diff -r "$RUNNER_TEMP/wheels-1" "$RUNNER_TEMP/wheels-2"
+      - name: Check the installed archives in the test sandbox
+        run: |
+          bazel test --config=gate --test_output=all --repo_env=FSLA_WHEEL_DIR="$RUNNER_TEMP/wheels-1" \
+            //tests/integration:installed_host 2>&1 | tee "$RUNNER_TEMP/sandbox.log"
+        shell: bash
       - name: Check the same artifacts on both Python and PyTorch pairs
         shell: bash
         run: |
@@ -49,5 +54,7 @@ jobs:
         if: always()
         with:
           name: install-${{ github.sha }}
-          path: ${{ runner.temp }}/install.log
+          path: |
+            ${{ runner.temp }}/install.log
+            ${{ runner.temp }}/sandbox.log
           if-no-files-found: warn

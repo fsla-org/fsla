@@ -8,7 +8,7 @@ The PyTorch layer can prefill a prompt, process additional chunks and decode one
 This research preview supports **forward inference only**.
 
 [Draft preprint](https://github.com/fsla-org/fsla-paper/blob/pdf/generic-preprint.pdf) ·
-[Examples](docs/guides/examples.md) · [Evidence](#evidence) · [Citation](#citation)
+[Configuration](docs/guides/configuration.md) · [Examples](docs/guides/examples.md) · [Evidence](#evidence) · [Citation](#citation)
 
 ## Install
 
@@ -21,6 +21,14 @@ checksum verification. Install PyTorch first. Choose the wheels for the same ver
 - **B200 inference** — Use Linux x86-64 with CUDA 13 PyTorch and install both `fsla` and the
   matching `fsla-cu13` plugin. The plugin ships native `sm_100a` code without PTX.
   An unsupported device or a missing plugin raises an error. There is no automatic CPU fallback.
+
+For the B200 pair, install the matching CUDA 13 build of PyTorch first. Then use the versioned
+requirements file, which checks both wheel hashes and lets pip resolve dependencies.
+
+```sh
+python -m pip install -r https://github.com/fsla-org/fsla/releases/download/v0.2.0/b200.txt
+python -m pip check
+```
 
 Wheel users need no compiler or Bazel. For a checkout, use the [source setup](docs/guides/setup.md).
 The repository does not support `pip install .`.
@@ -164,7 +172,7 @@ separately when referring to the method. The [original v0.1 draft](https://doi.o
   title   = {{FSLA}: Factored Sparse Linear Attention kernels},
   author  = {Bottum, Blake},
   year    = {2026},
-  version = {0.1.0},
+  version = {0.2.0},
   url     = {https://github.com/fsla-org/fsla}
 }
 

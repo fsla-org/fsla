@@ -1,5 +1,7 @@
 """THE INTEGRATION TESTS, one target a file (tests/tier.bzl): device tests, on the first platform that serves the build's architecture; each tagged `integration` (`bazel test --gpu_work //... --test_tag_filters=integration`)."""
 
+load("@fsla_devtools//bazel:defs.bzl", "device_lane", "pytest_tier")
+load("@fsla_env//:flags.bzl", "VENV")
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "package_hermetic_test", "tree_part")
 load("//tests:tier.bzl", "DEVTOOLS_PINS", "HOST_TOOLCHAIN", "cpu_test", "device_test", "dir_device_test", "numerical_evidence")
@@ -141,6 +143,31 @@ DATA = {
         "//tests:conftest.py",
     ],
 }
+
+#: These checks install the declared artifacts outside the test tree and verify each runtime file.
+_INSTALLED = ["installed.py", "cpu_reference.py", "//fsla:init"]
+
+pytest_tier(
+    name = "installed_host",
+    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "host", "{build.json}"],
+    data = _INSTALLED,
+    tools = {"@uv//:uv": "uv", "@fsla_wheels//:pair": "build.json"},
+    venv = VENV,
+    size = "medium",
+    tags = ["manual", "integration", "wheel"],
+)
+
+device_lane(
+    name = "installed_device",
+    needs = ["card_b200", "gpu_exclusive"],
+    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "device", "{build.json}"],
+    data = _INSTALLED + ["stateful_layer.py", "low_level.py"],
+    tools = {"@uv//:uv": "uv", "@fsla_wheels//:pair": "build.json"},
+    venv = VENV,
+    size = "large",
+    timeout = "moderate",
+    tags = ["integration", "wheel"],
+)
 
 cpu_test(
     name = "test_examples",

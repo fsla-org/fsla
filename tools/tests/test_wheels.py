@@ -1,4 +1,5 @@
 """Exercise the release artifacts with a small stand-in for the distributed library."""
+import hashlib
 import json
 import sys
 import zipfile
@@ -37,6 +38,17 @@ def test_matched_wheels(tmp_path, monkeypatch):
         wheels._manifest(pair, "abc", version, library)
     assert {p.name: p.read_bytes() for p in first.iterdir()} == {p.name: p.read_bytes() for p in second.iterdir()}
     assert json.loads((first / "build.json").read_text())["commit"] == "abc"
+    req = second / "b200.txt"
+    urls = [f"https://github.com/fsla-org/fsla/releases/download/v{version}/{w.name}"
+            f"#sha256={hashlib.sha256(w.read_bytes()).hexdigest()}" for w in pair]
+    assert req.read_text().splitlines() == urls
+    for line in (second / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split("  ")
+        assert hashlib.sha256((second / name).read_bytes()).hexdigest() == digest
+    req.write_text("wrong")
+    with pytest.raises(ValueError, match="inventory"):
+        wheels._check_manifest(pair, "abc", version)
+    req.write_bytes((first / "b200.txt").read_bytes())
     with zipfile.ZipFile(pair[0]) as core:
         assert sorted(p for p in core.namelist() if p.startswith("fsla/")) == ["fsla/__init__.py", "fsla/oracle/naive.py"]
         assert b"/blob/v1.2.3/docs/README.md" in core.read("fsla-1.2.3.dist-info/METADATA")
