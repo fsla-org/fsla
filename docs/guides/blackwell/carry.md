@@ -24,7 +24,7 @@ exit state from one call. State-only consumers request exit state and ignore bot
 
 The [execution selector](../../specs/interface/execution.md#memory-handle) cuts the logical sequence on window
 boundaries. For a step of L real tokens the layer requests T = 64 × ceil(L/64) positions from the producer.
-The planner and allocator use T for every operand and for the workspace, including the final partial window.
+Carry inputs and workspace use T even in the final partial window. The layer allocates its returned vectors or hidden results at logical length.
 For example, 40 real tokens require 64 positions and two mask words per masked digit.
 
 The layout in `common/plan/carry_plan.h` starts with a 128-byte aligned record for each writer.
