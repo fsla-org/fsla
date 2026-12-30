@@ -51,7 +51,7 @@ a BF16 tensor of the same shape and a `fsla.LayerContinuation`.
   Discard every alias or restore a known good clone before retrying. See the
   [continuation contract](../specs/interface/continuation.md).
 
-### Size the state and workspace separately
+### Budget for retained state and prefill separately
 
 Multiply batch size, write head count and the product of the padded level widths. Each resulting
 slot costs 3 × V + 8 bytes, where V is the value width rounded up to a multiple of 32.
@@ -59,11 +59,15 @@ A level rounds up to a power of two with a minimum of 16. The example therefore 
 1 × 2 × 16 × 16 × (3 × 32 + 8) = 53,248 bytes of [state storage](../specs/state/format.md).
 Each clone adds the same amount. This excludes parameters, outputs, scratch and allocator overhead.
 
-For long prompts, pass `execution=fsla.maximize_tokens_within_budget(512 * 2**20)` to the constructor
-for a 512 MiB working budget. The selector can split heads and token ranges. Internal token splits
-fall on whole windows with a possible shorter final range. A budget below the smallest legal step
-raises `fsla.InfeasibleStrategy`. The [estimate](../specs/interface/execution.md) excludes public tensors,
-retained continuation and external library workspace. A fitting estimate cannot guarantee allocation.
+For a 512 MiB prefill budget, pass `execution=fsla.maximize_tokens_within_budget(512 * 2**20)`
+to the constructor. The [estimate](../specs/interface/execution.md) counts the peak live tensor
+storage allocated by the call, including the returned output, input copies and temporary state.
+It excludes existing parameters, caller inputs, supplied continuation storage, allocator overhead
+and external library workspace.
+
+The selector can split heads and token ranges. Token splits fall on whole windows with a possible
+shorter final range. The full output must still fit. If no plan fits the budget, the selector
+raises `fsla.InfeasibleStrategy`. A fitting estimate cannot guarantee allocation.
 
 ## Supply custom routing
 
