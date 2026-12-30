@@ -265,7 +265,7 @@ python -m pip check
 Use examples from the same version. See the [README](../../README.md).
 The plugin targets B200 with native sm_100a code assembled by CUDA 13.5. It ships no PTX.
 It relies on the driver's libcuda.so.1, PyTorch and its CUDA runtime. The binary wheel uses the
-linux_x86_64 tag. There is no manylinux certification. The ABI minima above describe build targets.
+linux_x86_64 tag. The ABI minima above describe build targets.
 Consult the release validation record for the actual Python, PyTorch, driver, glibc and OS combinations tested.
 
 ### Build from a checkout

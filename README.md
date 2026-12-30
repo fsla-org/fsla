@@ -1,9 +1,11 @@
 # FSLA — Factored Sparse Linear Attention
 
-FSLA is a PyTorch layer for **stateful inference on NVIDIA B200**. Prefill a prompt, continue it in
-chunks and decode one token at a time. The state has a fixed size for a given topology and batch.
-The CUDA layer takes and returns BF16 hidden states. An independent FP64 reference runs on a CPU.
-The GPU implementation supports forward inference only. It makes no training or model-quality claims.
+Factored Sparse Linear Attention (FSLA) uses factored addresses to read and update a recurrent
+state. For a fixed layer configuration and batch size, state storage remains constant as the
+sequence grows.
+
+The PyTorch layer can prefill a prompt, process additional chunks and decode one token at a time.
+This research preview supports **forward inference only**.
 
 [Draft preprint](https://github.com/fsla-org/fsla-paper/blob/pdf/generic-preprint.pdf) ·
 [Examples](docs/guides/examples.md) · [Evidence](#evidence) · [Citation](#citation)
@@ -13,7 +15,7 @@ The GPU implementation supports forward inference only. It makes no training or 
 Follow the [wheel instructions](docs/guides/building.md#wheels) for dependency versions, downloads and
 checksum verification. Install PyTorch first. Choose the wheels for the same version as your examples.
 
-- **CPU reference** — Install the pure Python `fsla` wheel with PyTorch and einops. Save
+- **FP64 CPU reference** — Install the pure Python `fsla` wheel with PyTorch and einops. Save
   [cpu_reference.py](tests/integration/cpu_reference.py) and run `python -I cpu_reference.py`.
   It checks two outputs and the state against hand calculations and prints `CPU reference passed`.
 - **B200 inference** — Use Linux x86-64 with CUDA 13 PyTorch and install both `fsla` and the
@@ -91,6 +93,7 @@ and temporary buffers.
 
 ## Supported configurations
 
+The CUDA layer takes and returns BF16 hidden states.
 The [full contract](docs/specs/platform/support.md) lists the parameters accepted by each operation.
 The generated table summarizes the compiled implementations. Its ranges are per operation.
 A valid end-to-end configuration must satisfy every operation it calls.
