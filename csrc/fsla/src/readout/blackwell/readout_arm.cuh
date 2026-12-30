@@ -9,6 +9,7 @@
 
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
+#include "common/resource/stage.cuh"
 #include "common/select.cuh"
 #include "common/stamp_rows.cuh"
 #include "readout/blackwell/launch.cuh"
@@ -70,17 +71,17 @@ __global__ __launch_bounds__(kThreads, 1) void readout_kernel(
   }
 
   //: @region readout
-  unsigned slot = 0, parity = 0;
+  resource::Visit<S::kDepth> cursor{};
   const Piece start = walk.start(lane);
   const bool high = Slot::high_first(lane);
   Trip held{};
   bool prefetched = false;
 #pragma unroll 1
   for (unsigned i = first; i < end; i += kWarps) {
-    const Stage current = ring.at(slot);
+    const Stage current = ring.at(cursor.stage());
     const Run run = walk.run(i);
     if (!prefetched) {
-      ops::mbar_wait_suspended(current.ready, parity);
+      ops::mbar_wait_suspended(current.ready, cursor.parity());
       held = load(*current.slot, lane, start.row, high);
     }
     Piece piece = start;
@@ -108,11 +109,9 @@ __global__ __launch_bounds__(kThreads, 1) void readout_kernel(
     }
 
     //: Overlap the next run's first trip only when every lane has acquired its slot.
-    const bool wrap = slot + 1 == S::kDepth;
-    const unsigned next = wrap ? 0 : slot + 1;
-    const unsigned phase = parity ^ wrap;
-    const Stage following = ring.at(next);
-    const bool landed = ops::mbar_test(following.ready, phase, i + kWarps < end);
+    const auto next = cursor.next();
+    const Stage following = ring.at(next.stage());
+    const bool landed = ops::mbar_test(following.ready, next.parity(), i + kWarps < end);
     prefetched = ops::lane_all(landed);
     const Trip last = held;
     if (prefetched) held = load(*following.slot, lane, start.row, high);
@@ -124,8 +123,7 @@ __global__ __launch_bounds__(kThreads, 1) void readout_kernel(
       ops::warp_sync();
       current.issue(args, walk.run(refill), lead);
     }
-    slot = next;
-    parity = phase;
+    cursor = next;
   }
 }
 

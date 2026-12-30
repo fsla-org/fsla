@@ -51,6 +51,37 @@ Document the generation invariant when using loop parity. Compare feasible alloc
 together when one buffer's depth changes another buffer's capacity or the number of
 resident CTAs.
 
+## Work ownership and data lifetime
+
+Describe a scheduled item by the data it needs, the result it owns and the operations
+it repeats. Separately state which worker executes it and how the worker locates each
+operand. Changing the number of buffers can change the wait schedule without changing
+which contributions the item owes. Keep the logical item independent of its neighbours
+unless the arithmetic or an explicit dependency requires their order.
+
+Trace each input from its producer through its last reader. Keep reusable work local to
+a lane or warp where possible. Compare the cost of recomputing a small value with the
+storage, transfer and synchronization needed to share it. A worker may release an ID
+page after its final register capture while its tensor operand remains busy. Acquire the
+next resource just before the first access that needs it. Before overlapping phases,
+account for every buffer and register range they hold at the same time.
+
+The resource contract is the same across memory spaces. The implementation depends on scope.
+
+| Scope | Placement and lifetime |
+|---|---|
+| Registers | Keep a fragment through its last use. Check the live range and dependency chain in the compiled code. |
+| CTA shared memory | `SmemLayout` assigns named tiles and their launch budget. The kernel plan lays out the buffers inside each tile. |
+| Tensor memory | The kernel plan assigns column ranges. A dependent accumulator keeps its issuer. Retire hardware reads and writes before reusing the columns. |
+| Cluster | Count incoming transfers at the receiver and return reuse credits after the last reader. A local barrier alone cannot release a peer's storage. |
+| Global memory between launches | Keep the buffer live through its last use. Ordinary launches on one stream can reuse storage in stream order. Across streams, order the next write after every last use and account for allocator lifetimes. Overlapping dependent launches need their own dependency before aliasing. |
+
+For example, the backward host bindings in `fsla/ops/prefill_backward.py` retain the
+denominator gradient through both carry and intra. Once the carry scan has consumed the
+numerator gradient, intra can use the vector cotangent and reciprocal instead. Releasing
+a reference makes storage eligible for reuse only when no other owner retains it. Check
+the actual peak before attributing a memory saving to a shorter lifetime.
+
 ## Sharing a resource
 
 Use the headers in `csrc/fsla/src/common/resource/` for the parts of a handoff that the
@@ -76,6 +107,26 @@ with parities 0, 0, 0, 1. Count visits in the order of use of that shard. Two gr
 counting their own first visit as zero would collide. Keep a shared ordering proof even
 when every group computes its own ordinal. For a runtime depth, start a zero-initialized
 `Ring` and pass the same depth to each advance. Its lap also distinguishes initial fill.
+
+### Looking ahead without advancing
+
+The cursor is the current visit. For a fixed depth, `cursor.next()` returns the following
+visit without changing the current one. For a runtime ring use `cursor.next(depth)`. The
+next visit wraps the stage and flips parity together. Neither call touches memory or signals
+a barrier. Assign the returned cursor after retiring the current work, or call `advance`
+when no lookahead is needed.
+
+In the [readout loop](blackwell/readout.md#the-stage-graph), the warp keeps its current
+slot while it probes the following run. It needs another run, a distinct live slot and
+a successful readiness test by every lane before loading early. A failed probe leaves
+the normal wait in the next iteration. The current slot still needs its own last-reader
+fence and warp join before refill. At depth one, the next visit names the same storage
+with opposite parity, so the cursor alone cannot enable an overlapping prefetch.
+
+Compare the integrated loop with the original instruction sequence when adopting a helper.
+Check wrap arithmetic, register lifetimes, convergence, wait placement and the final partial
+run. A private ring can use just the cursor. Adding a credit barrier to a ring that already
+has a sufficient hardware completion would create an unnecessary dependency.
 
 ### Fixed participants
 

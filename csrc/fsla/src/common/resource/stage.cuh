@@ -5,7 +5,8 @@
 
 #include <cuda_runtime.h>
 
-#include <limits>
+#include <bit>
+#include <type_traits>
 
 namespace fsla::resource {
 
@@ -18,17 +19,43 @@ struct Stages {
   __host__ __device__ static constexpr unsigned parity(unsigned visit) { return visit / Depth % 2; }
 };
 
-//: Wrap the cursor after two complete laps.
+//: A power-of-two ring packs parity above the stage bits. Other depths
+//: keep them separate so a lookahead needs no integer division.
 template <unsigned Depth>
 struct Visit {
-  static_assert(Depth > 0 && Depth <= std::numeric_limits<unsigned>::max() / 2);
-  unsigned index = 0;
+  static_assert(Depth > 0);
+  static constexpr bool kPacked = std::has_single_bit(Depth);
 
-  __host__ __device__ constexpr unsigned stage() const { return Stages<Depth>::stage(index); }
+  struct Position {
+    unsigned slot, phase;
+  };
 
-  __host__ __device__ constexpr unsigned parity() const { return index / Depth; }
+  std::conditional_t<kPacked, unsigned, Position> position{};
 
-  __host__ __device__ constexpr void advance() { index = (index + 1) % (2 * Depth); }
+  __host__ __device__ constexpr unsigned stage() const {
+    if constexpr (kPacked)
+      return Stages<Depth>::stage(position);
+    else
+      return position.slot;
+  }
+
+  __host__ __device__ constexpr unsigned parity() const {
+    if constexpr (kPacked)
+      return position / Depth;
+    else
+      return position.phase;
+  }
+
+  [[nodiscard]] __host__ __device__ constexpr Visit next() const {
+    if constexpr (kPacked) {
+      return {(position + 1) & (2 * Depth - 1)};
+    } else {
+      const bool wrap = position.slot + 1 == Depth;
+      return {{wrap ? 0 : position.slot + 1, position.phase ^ unsigned(wrap)}};
+    }
+  }
+
+  __host__ __device__ constexpr void advance() { *this = next(); }
 };
 
 //: A runtime depth stays positive and fixed while the ring is live.
@@ -40,12 +67,12 @@ struct Ring {
 
   __host__ __device__ constexpr unsigned parity() const { return lap & 1; }
 
-  __host__ __device__ constexpr void advance(unsigned depth) {
-    if (++index == depth) {
-      index = 0;
-      ++lap;
-    }
+  [[nodiscard]] __host__ __device__ constexpr Ring next(unsigned depth) const {
+    const bool wrap = index + 1 == depth;
+    return {wrap ? 0 : index + 1, lap + wrap};
   }
+
+  __host__ __device__ constexpr void advance(unsigned depth) { *this = next(depth); }
 };
 
 }  // namespace fsla::resource

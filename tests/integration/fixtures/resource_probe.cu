@@ -53,10 +53,42 @@ bool ownership() {
       if (shards[id][read[id].stage()].storage != n) return false;
       read[id].advance();
     }
-    if (read[id].index != write[id].index) return false;
+    if (read[id].stage() != write[id].stage() || read[id].parity() != write[id].parity())
+      return false;
   }
   return true;
 }
+
+template <unsigned Depth>
+constexpr bool lookahead() {
+  res::Visit<Depth> cursor{};
+  res::Ring runtime{};
+  for (unsigned i = 0; i < 8 * Depth; ++i) {
+    const auto following = cursor.next();
+    const auto ahead = runtime.next(Depth);
+    if (cursor.stage() != i % Depth || cursor.parity() != i / Depth % 2
+        || runtime.stage() != cursor.stage() || runtime.lap != i / Depth)
+      return false;
+    const unsigned expected = i + 1;
+    if (following.stage() != expected % Depth || following.parity() != expected / Depth % 2
+        || ahead.stage() != following.stage() || ahead.parity() != following.parity()
+        || ahead.lap != expected / Depth)
+      return false;
+    //: A missed probe may be retried without consuming either generation.
+    if (cursor.next().stage() != following.stage() || runtime.next(Depth).lap != ahead.lap)
+      return false;
+    if (i & 1) {
+      cursor = following;
+      runtime = ahead;
+    } else {
+      cursor.advance();
+      runtime.advance(Depth);
+    }
+  }
+  return true;
+}
+
+static_assert(lookahead<1>() && lookahead<2>() && lookahead<3>() && lookahead<4>() && lookahead<7>());
 
 //: The low worker retains phase zero on close. An exhausted stream
 //: must keep passing empty turns while its peer still owns stripes.
