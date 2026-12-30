@@ -79,7 +79,25 @@ def test_the_producer_covers_each_nonzero_digit_in_sparse_and_tied_levels():
             live = masks.live(routes, row, level)
             digits = mask_digits(routes, row, level)
             assert live.any() and (~live).any()
-            assert torch.equal(live, digits != 0)
+            assert not ((digits != 0) & ~live).any()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("alpha,gap", [(1.5, 2 - 2 ** -10), (2.0, 1 - 2 ** -19)])
+@torch.no_grad()
+def test_producer_uses_the_strict_solve_support_before_gains_and_rounding(dtype, alpha, gap):
+    layer = build_layer(hidden_size=32, num_heads=2, d_v=8, widths=(3,), routing=(entmax(alpha), tied()), bias=True)
+    layer.route_W.zero_()
+    layer.gain_bias.fill_(-1000)
+    layer.route_bias.copy_(torch.tensor([[0., -gap, -3.], [0., -1 / (alpha - 1), -3.]]))
+    x = torch.ones(2, 33, 32, dtype=dtype)
+    routes, _, masks, density = produce_prefill(x, layer.routing, layer._weights(x), whole_tiles=True)
+    assert masks.read[0][0] is masks.write[0]
+    bits = masks.bits(1, 0, 64)
+    assert bits[:, :33, :, 0].all() and bits[:, :33, 0, 1].all()
+    assert not bits[:, :, 1, 1].any() and not bits[..., 2:].any() and not bits[:, 33:].any()
+    assert not routes.write[0].data[..., 1].any() and not routes.write[0].scale.any()
+    assert (density[:, 0] == 16).all() and (density[:, 1] == 7).all()
 
 
 def test_the_producers_read_their_geometry_off_the_arguments_and_refuse_by_name():

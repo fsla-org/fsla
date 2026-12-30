@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""The two immutable choices returned by a prefill selector."""
+"""Immutable forward traversal and training scan choices."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -43,4 +43,32 @@ class TokenFirst:
             _positive("max_heads", self.max_heads)
 
 
-ExecutionStrategy = HeadFirst | TokenFirst
+@dataclass(frozen=True, slots=True)
+class ReadFirst:
+    """Replay in ascending order first and retain the read gradients."""
+
+
+@dataclass(frozen=True, slots=True)
+class WriteFirst:
+    """Scan in descending order first and retain the write and value gradients."""
+
+
+ForwardStrategy = HeadFirst | TokenFirst
+BackwardStrategy = ReadFirst | WriteFirst
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingStrategy:
+    """One segmentation, with independently chosen forward traversal and backward scan order."""
+
+    forward: ForwardStrategy
+    backward: BackwardStrategy
+
+    def __post_init__(self):
+        if type(self.forward) not in (HeadFirst, TokenFirst):
+            raise TypeError("forward must be HeadFirst or TokenFirst")
+        if type(self.backward) not in (ReadFirst, WriteFirst):
+            raise TypeError("backward must be ReadFirst or WriteFirst")
+
+
+ExecutionStrategy = ForwardStrategy | TrainingStrategy

@@ -40,6 +40,12 @@ KERNELS = ["carry", "carry_plan", "decode", "intra", "produce_decode", "produce_
 #: descriptors that do not wait on the family) into the family's rows (`//csrc/fsla:<family>_arm_plan`). A kernel's implementation
 #: brings its matcher with it (`csrc/fsla/src/<kernel>/<family>/`), and its entry here
 CONTRACT_FAMILIES = {
+    "carry_backward_plan": ["prefill_backward"],
+    "carry_backward_read": ["prefill_backward"],
+    "carry_backward_write": ["prefill_backward"],
+    "intra_backward": ["prefill_backward"],
+    "produce_prefill_backward": ["produce_prefill_backward"],
+    "readout_backward": ["prefill_backward"],
     "carry": ["prefill"],
     "carry_plan": ["prefill"],
     "decode": ["decode"],

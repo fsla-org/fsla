@@ -49,7 +49,7 @@ struct Arguments {
   const float* route_bias;
   const float* gain_bias;
   __nv_bfloat16* values;
-  float* gains;
+  float *gains, *maxima;
   std::uint64_t* counts;
   std::uint8_t* density;
   std::uint64_t ctas;
@@ -58,7 +58,8 @@ struct Arguments {
   //: A side and level's row whose count is its density, or its declared byte where it has none.
   std::uint8_t count_row[kSides][Layout::kMaxLevels];
   std::uint8_t declared[kSides][Layout::kMaxLevels];
-  std::int8_t gain_slot[kSides];
+  std::int8_t gain_slot[kSides], maximum_slot[kSides];
+  int maximum_count;
   std::uint16_t aligned[Layout::kMaxLevels];
   int batch, heads, tokens, hidden, channels, terms, levels;
   int input_tokens;  //: The hidden map ends here. The output stride can extend to the tile boundary.

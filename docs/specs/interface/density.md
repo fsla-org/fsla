@@ -15,8 +15,9 @@ retains both leading dimensions. The tensor occupies `B * H_w * (1 + G) * D` byt
 The input is read as bytes and requires no alignment beyond its dtype.
 
 <a id="logical-width"></a>For a present mask, count set bits for the writer over the bundle's
-token rows and the level's logical digits. The producer sets a bit exactly when the stored
-digit is nonzero. The denominator is the number of token rows times the [aligned width](../state/format.md#two-topologies).
+token rows and the level's logical digits. The producer counts the sparse solve's strict
+support, including active digits that round to zero. The denominator is the number of token
+rows times the [aligned width](../state/format.md#two-topologies).
 The layer's final tile includes its zero token padding. A standalone call uses the bundle's
 token count and ignores unused bits in its last word. An absent mask declares all logical
 digits live, giving the logical width divided by the aligned width. The producer shares the write count with each tied read.

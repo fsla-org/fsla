@@ -56,6 +56,11 @@ u8 step, in bf16, its scores fp32 with no conversion; a card whose INT8 rate is 
 intra's Gram step only. Each component has one form across densities and cards unless measurements show none wins
 everywhere. The family's error class is the bf16 output store's own, accepted on every card.
 
+For [prefill derivatives](../kernels/prefill-backward.md) use signed FP32 seeds, reductions and
+adjoint boundaries. The FP32 mass adjoint can be negative. Forward storage and internal page
+rounding use identity cotangent transport. Any narrowing of signed contractions requires its
+own numerical comparison.
+
 ## Why
 
 Blake (2026-12-17): "Migrate to precomputed scales and a joint plane, including the affected callers and specs".

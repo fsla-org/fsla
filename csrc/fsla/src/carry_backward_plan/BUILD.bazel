@@ -1,0 +1,85 @@
+"""Prepared backward entry. Timing refuses until its descriptor is served."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//bazel:measurements.bzl", "kernel_time")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//csrc/fsla:src.bzl", "header_selfcheck")
+load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_ORACLE", "BACKWARD_TIMING")
+
+package(default_visibility = ["//:__subpackages__"])
+
+filegroup(
+    name = "sources",
+    srcs = ["api.cuh"],
+)
+
+filegroup(
+    name = "headers",
+    srcs = ["api.cuh"],
+)
+
+filegroup(
+    name = "cuh",
+    srcs = ["api.cuh"],
+)
+
+header_selfcheck(
+    name = "header_selfcheck",
+    directory = package_name().removeprefix("csrc/fsla/src/"),
+    headers = ["api.cuh"],
+)
+
+#: The read consumer uses the canonical labels. The write consumer reverses the lists.
+kernel_time(
+    name = "time",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_carry_backward_plan",
+    cells = BACKWARD_TIMING,
+    climb_cells = BACKWARD_CLIMB,
+)
+
+kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
+    pair = "csrc.fsla.src.carry_backward_plan.tests.oracle_pair:carry_backward_plan",
+    arms = [
+        arm(
+            cell,
+            owed = "carry_backward_plan has no numerical arm yet",
+            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_plan",
+            timeout_s = 120,
+        )
+        for cell in BACKWARD_ORACLE
+    ],
+    data = ["//csrc/fsla/src/carry_backward_plan/tests:oracle_pair"],
+)
+
+kernel_time(
+    name = "time_write",
+    visibility = ["//:__subpackages__"],
+    arm = "kernel_carry_backward_plan_write",
+    cells = BACKWARD_TIMING,
+    climb_cells = BACKWARD_CLIMB,
+)
+
+kernel_oracle(
+    name = "oracle_write",
+    visibility = ["//:__subpackages__"],
+    pair = "csrc.fsla.src.carry_backward_plan.tests.oracle_pair:carry_backward_plan_write",
+    arms = [
+        arm(
+            cell,
+            owed = "carry_backward_plan has no numerical arm yet",
+            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_plan",
+            timeout_s = 120,
+        )
+        for cell in BACKWARD_ORACLE
+    ],
+    data = ["//csrc/fsla/src/carry_backward_plan/tests:oracle_pair"],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

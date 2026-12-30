@@ -1,0 +1,247 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""One autograd boundary across writer blocks and logical token ranges."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from math import prod
+
+import torch
+
+from fsla._state import dense_state
+from fsla.execution.context import TrainingStorage
+from fsla.execution.geometry import HeadBlock, _physical, _StepShape
+from fsla.execution.prefill import block_weights, select
+from fsla.execution.strategies import ReadFirst, TokenFirst, TrainingStrategy
+from fsla.operands.masks import PREFILL, Masks
+from fsla.ops import backward
+from fsla.ops._ext import device_index
+from fsla.ops.descriptor import _prefill_descriptor
+from fsla.ops.prefill import training_forward
+from fsla.ops.prefill_backward import SavedAttention, _finish, _scan, _seeds, prefill_backward
+from fsla.ops.produce import Produced, _bundle, launch_prefill, prefill_descriptor
+from fsla.ops.produce_prefill_backward import produce_prefill_backward
+from fsla.ops.validation import BackwardNotImplemented
+from fsla.routing.producer import Routing
+from fsla.routing.projection import ProducerWeights
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingPlan:
+    routing: Routing
+    shape: _StepShape
+    strategy: TrainingStrategy
+    channels: int
+    logical_channels: int
+    edges: int
+
+    @property
+    def read_first(self):
+        return isinstance(self.strategy.backward, ReadFirst)
+
+    @property
+    def order(self):
+        return self.routing.layout().preferred_order
+
+
+def _check_segments(plan, x, weights):
+    """Resolve all required descriptors, including both tails, before the first forward allocation."""
+    device = device_index(x.device)
+    routing, shape = plan.routing, plan.shape
+    widths = routing.topology.padded_widths
+    heads = weights.route_W.shape[0]
+    split = shape.steps > 1
+    for batch in {shape.block_sequences, x.shape[0] % shape.block_sequences or shape.block_sequences}:
+        for count in {shape.block_heads, heads % shape.block_heads or shape.block_heads}:
+            block = HeadBlock((0, batch), (0, count))
+            part = block_weights(weights, block, plan.channels)
+            for length in {shape.tokens, x.shape[1] % shape.tokens or shape.tokens}:
+                hidden = x[:batch, :length]
+                backward.attention_descriptor(widths, batch, count, routing.read_terms, plan.channels,
+                                              length, split, plan.order, device)
+                backward.projection_descriptor(hidden, routing, part, plan.edges)
+                prefill_descriptor(hidden, routing, part, lo=bool(plan.edges))
+                _prefill_descriptor(widths, plan.channels, _physical(length), batch * count * routing.read_terms,
+                                    split, plan.order, device, 0)
+
+
+def _state(plan, batch, heads, device):
+    if plan.shape.steps == 1:
+        return None
+    return dense_state(plan.routing.topology, batch=batch, write_heads=heads, d_v=plan.channels,
+                       device=device, order=plan.order)
+
+
+def _segment(block, bounds):
+    start, stop = bounds
+    return slice(*block.batch), slice(start, stop), slice(*block.heads)
+
+
+def _save(made, num, den):
+    """Store tensors only, using one slot per mask even for tied uses."""
+    blocks = [block for pair in zip(made.routes.write, made.routes.read, strict=True) for block in pair]
+    masks = made.masks.tensors()
+    slots = {id(mask): i for i, mask in enumerate(masks)}
+    rows = tuple(tuple(None if mask is None else slots[id(mask)] for mask in row)
+                 for row in (*made.masks.read, made.masks.write))
+    return rows, (num, den, made.values, made.density, made.gain, made.maxima,
+                  *(block.data for block in blocks), *(block.scale for block in blocks), *made.lo[0], *made.lo[1], *masks)
+
+
+def _restore(layout, rows, tensors):
+    num, den, values, density, gain, maxima, *planes = tensors
+    n = layout.D
+    routes = _bundle(layout, planes[:2*n], planes[2*n:4*n])
+    lo = (tuple(planes[4*n:5*n]), tuple(planes[5*n:6*n]))
+    masks = planes[6*n:]
+    table = tuple(tuple(None if slot is None else masks[slot] for slot in row) for row in rows)
+    return Produced(routes, values, Masks(PREFILL, table[:-1], table[-1]), density, lo, gain, maxima), num, den
+
+
+def _forward(node, plan, x, weights):
+    batch, length, _ = x.shape
+    heads = weights.route_W.shape[0]
+    shape = plan.shape
+    blocks, ranges = shape.blocks(batch, heads), shape.bounds(length)
+    vectors = x.new_empty((batch, length, heads, plan.channels))
+    slots, saved = {}, [x, weights.route_W, weights.route_bias, weights.gain_bias, weights.v_W]
+
+    def run(block, bounds, state):
+        b, t, h = _segment(block, bounds)
+        part = block_weights(weights, block, plan.channels)
+        made = launch_prefill(x[b, t], plan.routing, part, lo=bool(plan.edges), whole_tiles=True)
+        num, den = training_forward(made, state, plan.order, vectors[b, t, h])
+        if plan.edges:
+            rows, planes = _save(made, num, den)
+            slots[block, bounds] = rows, slice(len(saved), len(saved) + len(planes))
+            saved.extend(planes)
+
+    if isinstance(plan.strategy.forward, TokenFirst):
+        state = _state(plan, batch, heads, x.device)
+        for bounds in ranges:
+            for block in blocks:
+                run(block, bounds, state._view(block.batch, block.heads) if state is not None else None)
+    else:
+        for block in blocks:
+            state = _state(plan, block.batch[1] - block.batch[0], block.heads[1] - block.heads[0], x.device)
+            for bounds in ranges:
+                run(block, bounds, state)
+            del state
+    if plan.logical_channels < plan.channels:
+        vectors[..., plan.logical_channels:].zero_()
+    if plan.edges:
+        node.plan, node.slots = plan, slots
+        node.save_for_backward(*saved)
+    return vectors
+
+
+def _backward_block(node, tensors, block, dy, dx, weights, dweights):
+    plan = node.plan
+    layout = plan.routing.layout()
+    x = tensors[0]
+    ranges = plan.shape.bounds(x.shape[1])
+    batch = block.batch[1] - block.batch[0]
+    heads = block.heads[1] - block.heads[0]
+    part = block_weights(weights, block, plan.channels)
+    part_grads = _weight_views(dweights, block, plan.channels)
+    pending = {}
+    split = len(ranges) > 1
+
+    for first, ascending in ((True, plan.read_first), (False, not plan.read_first)):
+        boundary = None
+        if split:
+            if ascending:
+                boundary = _state(plan, batch, heads, x.device)
+            else:
+                leaves = prod(plan.routing.topology.padded_widths)
+                boundary = x.new_zeros((batch, heads, leaves, plan.channels + 1), dtype=torch.float32)
+        for bounds in (ranges if ascending else reversed(ranges)):
+            indices = _segment(block, bounds)
+            rows, selection = node.slots[block, bounds]
+            made, num, den = _restore(layout, rows, tensors[selection])
+            length = bounds[1] - bounds[0]
+            saved = SavedAttention(made, num, den, plan.order, plan.logical_channels, length)
+            if split:
+                seeds = _seeds(saved, dy[indices], True)
+                if first:
+                    pending[bounds] = _scan(saved, seeds, length, ascending, boundary)
+                    del seeds
+                    continue
+                current = _scan(saved, seeds, length, ascending, boundary)
+                previous = pending.pop(bounds)
+                dr, write = (current, previous) if ascending else (previous, current)
+                gradients = _finish(saved, seeds, length, dr, write, True)
+                del seeds, current, previous, dr, write
+            else:
+                gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first)
+
+            hidden = x[indices[:2]]
+            dh = None if dx is None else hidden.new_zeros(hidden.shape, dtype=torch.float32)
+            produce_prefill_backward(hidden, plan.routing, part, made, *gradients,
+                                     edges=plan.edges, accumulators=(dh, part_grads))
+            if dx is not None:
+                dx[indices[:2]].add_(dh)
+            del gradients, dh
+        del boundary
+        if not split:
+            break
+
+
+def _weight_views(weights, block, width):
+    first, last = block.heads
+    return ProducerWeights(*(None if t is None else t[first:last] for t in
+                             (weights.route_W, weights.route_bias, weights.gain_bias)),
+                           None if weights.v_W is None else weights.v_W[first*width:last*width])
+
+
+class TrainingPrefill(torch.autograd.Function):
+    """The layer owns private segment transitions. Only floating inputs cross the graph boundary."""
+
+    @staticmethod
+    def forward(ctx, x, route_W, route_bias, gain_bias, v_W, plan):
+        return _forward(ctx, plan, x, ProducerWeights(route_W, route_bias, gain_bias, v_W))
+
+    @staticmethod
+    def backward(ctx, dy):
+        if torch.is_grad_enabled():
+            raise BackwardNotImplemented("FSLA prefill supports first derivatives only")
+        tensors = ctx.saved_tensors
+        x, route_W, route_bias, gain_bias, v_W = tensors[:5]
+        weights = ProducerWeights(route_W, route_bias, gain_bias, v_W)
+        outputs = [t.new_zeros(t.shape, dtype=torch.float32) if t is not None and requested else None
+                   for t, requested in zip(tensors[:5], ctx.needs_input_grad[:5], strict=True)]
+        dx, *parameters = outputs
+        dweights = ProducerWeights(*parameters)
+        for block in ctx.plan.shape.blocks(x.shape[0], route_W.shape[0]):
+            _backward_block(ctx, tensors, block, dy, dx, weights, dweights)
+        return (*(None if g is None else g.to(t.dtype) for g, t in zip(outputs, tensors[:5], strict=True)), None)
+
+
+def train_prefill(layer, context, x) -> torch.Tensor:
+    """Validate the plan once. Only the projection outside the node records normal PyTorch ops."""
+    weights = layer._weights(x)
+    gain = weights.gain_bias
+    inputs = (x, weights.route_W, weights.route_bias, gain if gain.numel() else gain.detach(), weights.v_W)
+    edges = backward.edge_mask(*(t if t is not None and t.requires_grad and torch.is_grad_enabled() else None
+                                 for t in inputs))
+    for tensor in inputs[1:]:
+        if tensor is not None and tensor.device != x.device:
+            raise ValueError("training weights and hidden states must be on the same device")
+    if weights.route_W.dtype != torch.bfloat16 or weights.v_W.dtype != torch.bfloat16:
+        raise TypeError("training requires BF16 projection weights")
+    if any(t is not None and t.dtype != torch.float32 for t in (weights.route_bias, weights.gain_bias)):
+        raise TypeError("training requires FP32 biases")
+    requested = [t for i, t in enumerate(inputs) if edges & (1 << i)]
+    storage = TrainingStorage(
+        maxima=len(layer.routing.layout().maximum_sides), edges=edges,
+        accumulation=4 * sum(t.numel() for t in requested),
+        returned=sum(t.nbytes for t in requested if t.dtype != torch.float32),
+        output_weight=layer.o_proj.weight.nbytes if context.output == "full" and torch.is_grad_enabled()
+        and layer.o_proj.weight.requires_grad else 0)
+    context = replace(context, training=storage)
+    strategy, shape = select(layer, context, None)
+    plan = TrainingPlan(layer.routing, shape, strategy, context.value_width,
+                        context.logical_value_width, edges)
+    _check_segments(plan, x, weights)
+    vectors = TrainingPrefill.apply(*inputs, plan)
+    return layer.o_proj.project(vectors.flatten(2)) if context.output == "full" else vectors

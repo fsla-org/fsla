@@ -18,8 +18,11 @@ write heads, read terms, enabled gain columns, logical and aligned level widths,
 input strides and base address modulo 16, value widths
 (logical, op and stored), device capability, continuation and requested output. `output` is `full` for a public
 forward or `projected` for the endpoint before the output projection. `stateful` records a supplied live state.
-The selector returns an immutable value of type `ExecutionStrategy = HeadFirst | TokenFirst`.
-Prefill matches the returned class to choose the traversal. Both classes contain only their limits.
+The selector returns one immutable `ExecutionStrategy`. For inference it returns a
+`ForwardStrategy`, either `HeadFirst` or `TokenFirst`. For a call with `context.training` set
+it returns `TrainingStrategy(forward, backward)`. The forward strategy sets the limits and
+traversal. The backward strategy is `ReadFirst()` or `WriteFirst()`. Both scans reuse the
+forward segmentation. The layer honors both choices without consulting the selector again.
 Execution and working memory estimation use the same calculation for the step count, tokens per step,
 sequences per block and heads per block. Only the measurement harness records the realized traversal.
 Planning enforces the physical step limits before the first projection, including for an explicit strategy.
@@ -67,7 +70,7 @@ traversal. Minimums apply to regular steps. A short prompt or batch uses its ful
 the minimum. A final remainder may be smaller. Round minimums up to a legal head block and whole windows.
 Both selectors raise `InfeasibleStrategy` when no supported configuration meets the constraints.
 
-<a id="handles"></a>For one call use `execution=lambda _: fsla.HeadFirst()`. For a fixed token ceiling use
+<a id="handles"></a>For inference in one call use `execution=lambda _: fsla.HeadFirst()`. For a fixed token ceiling use
 `execution=lambda _: fsla.HeadFirst(max_tokens=65_536)`. An explicit ceiling stays binding.
 
 ```python
@@ -101,6 +104,39 @@ Split token-first holds private state across all writers when stateless. Head-fi
 private state. A full span needs none. Native per-step scratch remains separate from this call budget.
 An opaque external GEMM workspace, profiler buffers, allocator rounding, process memory, training and
 the FP64 reference are outside the model. A fitting estimate cannot guarantee physical allocation.
+
+### Training storage
+
+A [training call](../kernels/prefill-backward.md) passes the selector the requested projection
+edges and their FP32 accumulation and return sizes. The separate training estimate in
+`fsla/execution/memory.py::training_bytes` covers the larger of the two phase bounds.
+Both traversals assemble the full vector result before output projection. The estimate
+counts immutable saves across all blocks and ranges, including joint sums, residuals, maxima,
+gains, per-range density and shared masks.
+
+For each legal strategy price both orders of the independent scans. The first pass retains
+its FP32 destinations for the entire writer block. With U physical writer-token rows, G read
+terms, P aligned digits summed over levels and C padded channels, ascending first retains
+4 U G P bytes. Descending first retains 4 U (P+C) bytes. The second pass frees each range
+after its complementary gradients, intra contributions and producer pullback complete.
+Only one boundary is live at a time. Count s24 replay pages during ascent and the signed
+FP32 boundary during descent. For each visit count seeds, temporary vector cotangents and
+projection scratch through their actual last consumers. Account separately for a partial
+tail, which the descending scan visits first.
+
+For example, `TrainingStrategy(TokenFirst(65536), WriteFirst())` finishes one token range
+across all blocks in forward. Backward finishes one writer block at a time, walking its
+ranges in descending order first. `working_memory_bytes` prices that exact choice.
+
+The built-in selectors compare the maximum of forward and backward bytes for each order.
+They select the smaller peak
+with ascending first on a tie. Freeze that choice before production. Apply the ordinary
+strategy objective to those peaks. Search legal window cuts explicitly for training since
+the location and size of the tail can change the larger overlap. Include returned gradients
+and output storage. Existing
+caller tensors and gradients, optimizer state and allocator overhead are separate. The estimate
+covers the host bindings. Each newly admitted numerical arm must include its private workspace
+in this bound before it can serve a training call.
 
 ### Geometry and search
 

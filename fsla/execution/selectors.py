@@ -6,16 +6,24 @@ from __future__ import annotations
 from functools import partial
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.geometry import _blocks, _physical, _shape
+from fsla.execution.geometry import _blocks, _physical
 from fsla.execution.memory import (
     _candidate,
     _grid_limits,
     _largest_fitting_tokens,
-    _peak,
+    _priced,
     _split_windows,
     _StepTooLarge,
 )
-from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
+from fsla.execution.strategies import (
+    ExecutionStrategy,
+    HeadFirst,
+    InfeasibleStrategy,
+    ReadFirst,
+    TokenFirst,
+    TrainingStrategy,
+    _positive,
+)
 
 
 def _orders(order):
@@ -40,10 +48,12 @@ def _minimum(context, *, min_tokens, min_heads, orders):
         if _physical(context.length) < 2 ** 31:
             candidates.append(_candidate(context, orders[0], heads, context.length))
         if last and first <= last:
-            candidates.extend(_candidate(context, order, heads, first * context.window) for order in orders)
+            windows = range(first, last + 1) if context.training is not None else (first,)
+            candidates.extend(_candidate(context, order, heads, n * context.window)
+                              for n in windows for order in orders)
         for choice in candidates:
             try:
-                size = _peak(context, choice, _shape(context, choice), sizes)
+                size, _ = _priced(context, choice, sizes)
             except _StepTooLarge:
                 continue
             if best is None or size < best:
@@ -68,7 +78,8 @@ def _maximize(context, *, budget, min_tokens, min_heads, orders, sizes=None):
         for order in orders:
             tokens = _largest_fitting_tokens(context, budget, order, heads, sizes, min_tokens)
             if tokens is not None and tokens > longest:
-                longest, best = tokens, _candidate(context, order, heads, tokens)
+                longest = tokens
+                _, best = _priced(context, _candidate(context, order, heads, tokens), sizes)
                 if tokens == context.length:
                     return best
     if best is None:
@@ -86,6 +97,6 @@ def maximize_tokens_within_budget(memory_budget_bytes: int, *, min_tokens: int =
 def default_execution(context: ExecutionContext) -> ExecutionStrategy:
     """Minimize working bytes at the carry and intra grid targets for this device."""
     if context.window < 1:
-        return HeadFirst()
+        return HeadFirst() if context.training is None else TrainingStrategy(HeadFirst(), ReadFirst())
     heads, tokens = _grid_limits(context)
     return minimize_working_memory(min_tokens=tokens, min_heads=heads)(context)

@@ -68,13 +68,23 @@ is an oracle. The reference is the hand-written implicit-function VJP composed t
 at kink-free interior points (the support stable under the perturbation); a gap claimed to be fp32 noise is shown by
 running the production gradient in fp64 against the fp64 oracle, where it collapses to ~1e-6.
 
-**A backward that reads STORED values is graded against the gradient evaluated at those same stored values**
-(`tests/oracle/stored_vjp.py`; its rule is `ENTMAX_GRADIENTS_FROM_STORED` in `tests/oracle/tolerances.py`). Its coefficients are a nonlinear function of the bf16 values the forward stored, so its rule is
-the family budget `BF16_RTOL` on its result over the rule's own absolute floor, and the reference
-evaluates the operator's closed form (softmax and alpha-entmax with `s = p^(2 - alpha)` on the support, published) in
-fp64 at the kernel's own stored outputs, widened. `tests/integration/test_stored_vjp.py` holds each form to the fp64 oracle's
-autograd at unrounded values (random, near-boundary, large-magnitude, exact-tie and collapsed rows, both alphas). The error against the oracle's gradient at the unrounded
-values is reported by each gate, never gated. The kind's margins are to be recorded by the device run.
+**Check the backward at the operands it actually reads.** For attention, use the dequantized high
+bytes and the joint normalization seed. `tests/oracle/test_prefill_backward_reference.py` compares the
+sum of carry and intra gradients against FP64 autograd through the normalized recurrence. It seeds
+the output, the final state and both together. A loss on a partial final window reaches earlier writes.
+
+For activation derivatives, `tests/oracle/stored_vjp.py` rebuilds each ungained solve from high
+bytes, signed residuals and its original maximum. Apply each gain to its incoming gradient before
+summing tied uses. Compute the separate gain dot products with the ungained solve. A sparsemax
+digit that rounded to zero in both planes still participates in the support mean if its solver bit
+is set. For entmax 1.5 the weight is the square root of the reconstructed probability on that
+support. A row with zero total weight returns a zero pullback.
+
+`tests/integration/test_stored_vjp.py` checks the closed forms at unrounded inputs against FP64
+autograd and checks the producer's saved format on the device. Its separate host BF16 rounding
+exercise uses `ENTMAX_GRADIENTS_FROM_STORED` in `tests/oracle/tolerances.py`. This allowance
+applies only to that synthetic narrowing. Report the deviation from unrounded inputs separately.
+An exact diagnostic comparison for an owed backward kernel establishes no numerical error budget.
 
 **A derivation feeding kernel arithmetic is checked symbolically before its gates are trusted**: exact rationals on
 small adversarial instances, chunk boundaries included (2026-08-15: a dropped term that manifested only across a chunk

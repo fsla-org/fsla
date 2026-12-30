@@ -1,0 +1,18 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "common/torch_seam.cuh"
+
+namespace fsla::intra_backward {
+
+void run(std::vector<Tensor> read, std::vector<Tensor> write, std::vector<Tensor> read_scale,
+         std::vector<Tensor> write_scale, std::vector<Tensor> masks,
+         std::vector<std::int64_t> slots, std::vector<std::int64_t> widths, Tensor density,
+         Tensor values, Tensor dn, Tensor dd, std::vector<Tensor> d_read,
+         std::vector<Tensor> d_write, Tensor d_values, std::vector<std::int64_t> descriptor);
+
+}  // namespace fsla::intra_backward

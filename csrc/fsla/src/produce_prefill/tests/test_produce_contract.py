@@ -27,7 +27,7 @@ def test_producer_schemas_declare_all_writable_operands():
     ops = extension()
     common = {"digits", "scales", "values"}
     for op, outputs in ((ops.produce_decode, common),
-                        (ops.produce_prefill, common | {"masks", "density", "counts", "lo", "gains"})):
+                        (ops.produce_prefill, common | {"masks", "density", "counts", "lo", "gains", "maxima"})):
         arguments = op.default._schema.arguments
         assert {a.name for a in arguments if a.alias_info and a.alias_info.is_write} == outputs
 
@@ -73,7 +73,7 @@ def test_the_producer_refuses_a_shape_outside_its_descriptors_by_name(hidden, v_
 @pytest.mark.parametrize("tokens", [40, 200])
 def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_those_rows(tokens):
     """One write head of one sequence is one CTA, of one token block (40 tokens) or two (200). Every row's largest digit
-    is 255; a level that can make zeros has its mask, a bit set exactly where the row's digit is not zero, a tied term's
+    is 255; a level that can make zeros has its mask, covering every nonzero digit, a tied term's
     the write side's own tensor; the density is that of the masks. The routing takes an entmax 1.5, a sparsemax and a
     softmax solve, a tied level, widths that are no multiple of 16, and a gain a term."""
     import fsla
@@ -97,10 +97,65 @@ def test_a_call_of_one_cta_writes_unit_max_rows_and_the_masks_and_density_of_tho
             rows = rows[:, :, row:row + 1] if side == "read" else rows
             assert bool((rows.amax(dim=-1) == 255).all()), (row, level)
             if masks.entry(row, level) is not None:
-                assert torch.equal(masks.live(routes, row, level), rows != 0), (row, level)
+                assert not ((rows != 0) & ~masks.live(routes, row, level)).any(), (row, level)
     assert masks.entry(terms, 0) is not None and masks.entry(terms, 1) is None
     assert masks.entry(1, 0) is masks.entry(terms, 0)
     assert torch.equal(made.density, density_of_masks(routes, masks))
+
+
+@pytest.mark.parametrize("alpha,gap", [(1.5, 2 - 2 ** -10), (2.0, 1 - 2 ** -19)])
+@torch.no_grad()
+def test_sparse_support_survives_zero_bytes_and_zero_gains(alpha, gap):
+    """The second logit clears the threshold in head zero and ties it in head one."""
+    from fsla.routing.types import entmax, tied
+
+    layer, routing = biased_layer((3,), (entmax(alpha),), ((tied(),),), hidden=64, heads=2, d_v=8, seed=8)
+    layer.route_W.zero_()
+    layer.route_bias.copy_(torch.tensor([[0., -gap, -3.], [0., -1 / (alpha - 1), -3.]], device="cuda"))
+    layer.gain_bias.fill_(-1000)
+    x = torch.ones(2, 33, 64, device="cuda", dtype=torch.bfloat16)
+    weights = layer._weights(x)
+    for saved in (False, True):
+        made = launch_prefill(x, routing, weights, lo=saved, whole_tiles=True)
+        bits = made.masks.bits(1, 0, 64)
+        assert bits[:, :33, :, 0].all() and bits[:, :33, 0, 1].all()
+        assert not bits[:, :, 1, 1].any() and not bits[..., 2:].any() and not bits[:, 33:].any()
+        assert made.masks.entry(0, 0) is made.masks.entry(1, 0)
+        assert not made.routes.write[0].data[..., 1].any() and not made.routes.write[0].scale.any()
+        assert (made.density[:, 0] == 16).all() and (made.density[:, 1] == 7).all()
+        if saved:
+            assert not made.lo[1][0][..., 1].any()
+            assert not made.gain.any() and (made.maxima[..., :33] > 0).all()
+            assert not made.maxima[..., 33:].any()
+        else:
+            assert made.maxima is None
+
+
+@pytest.mark.parametrize("gains,sides", [
+    ((True, True, True), (0, 2)),
+    ((True, False, True), (2,)),
+    ((False, True, False), ()),
+    ((True, True, False), (0,)),
+])
+@torch.no_grad()
+def test_saved_maxima_are_per_distinct_solve_without_an_ungained_scale(gains, sides):
+    import fsla
+
+    write = fsla.RoutingTerm((fsla.softmax(),), gain=gains[0])
+    read = (fsla.RoutingTerm((fsla.tied(),), gain=gains[1]), fsla.RoutingTerm((fsla.entmax(2),), gain=gains[2]))
+    routing = fsla.Routing(widths=(4,), write=write, read=read, bias=True)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=2, d_v=8).cuda().eval()
+    layer.route_W.zero_()
+    layer.route_bias.zero_()
+    layer.route_bias[:, 4] = 2
+    layer.gain_bias.fill_(-1000)
+    x = torch.ones(2, 3, 64, device="cuda", dtype=torch.bfloat16)
+    made = launch_prefill(x, routing, layer._weights(x), lo=True)
+    assert routing.layout().maximum_sides == sides
+    assert made.maxima.shape == (2, 2, len(sides), 3) and made.maxima.is_contiguous()
+    for column, side in enumerate(sides):
+        expected = 0.25 if side == 0 else 1.0
+        torch.testing.assert_close(made.maxima[:, :, column], torch.full_like(made.maxima[:, :, column], expected))
 
 
 @pytest.mark.parametrize("sides, biased", [(5, False), (5, True), (2, True)])
@@ -283,6 +338,8 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
     assert torch.equal(values[:, :tokens], direct.values) and not values[:, tokens:].any()
     assert torch.equal(values, training.values)
     assert training.gain.shape[-1] == physical and not training.gain[..., tokens:].any()
+    assert training.maxima.shape == (2, 2, 2, physical) and not training.maxima[..., tokens:].any()
+    assert torch.equal(training.density, density)
     for side, residues in zip(("read", "write"), training.lo, strict=True):
         for level, block in enumerate(routes.side(side)):
             original = direct.routes.side(side)[level]
@@ -290,6 +347,7 @@ def test_whole_prefill_tiles_extend_all_operands_with_inert_tokens(tokens):
             assert torch.equal(block.scale[..., :tokens], original.scale)
             assert not block.rows()[:, tokens:].any() and not block.scale[..., tokens:].any()
             assert torch.equal(training.routes.side(side)[level].scale, block.scale)
+            assert torch.equal(training.routes.side(side)[level].data, block.data)
             if tokens % 64:
                 assert not residues[level][:, :, tokens:].any()
     masks.check(routes)
@@ -339,7 +397,7 @@ def test_a_level_width_outside_the_contract_is_refused_by_name_before_it_is_roun
     empty = torch.empty(0, device="cuda")
     with pytest.raises(RuntimeError, match="level width is 1 to 256, got 2147483647"):
         extension().produce_prefill(x, weights, None, torch.zeros(1, 0, device="cuda"), values, [], [], [],
-                                    empty, empty, empty, [], None, [2 ** 31 - 1], [0, 0], [-1, -1], [])
+                                    empty, empty, empty, [], None, None, [2 ** 31 - 1], [0, 0], [-1, -1], [])
 
 
 @pytest.mark.parametrize("decode", [False, True])
@@ -369,7 +427,7 @@ def test_raw_producer_checks_writable_byte_ranges_before_writing(decode, case):
         weights = layer._weights(x)
         desc = (decode_descriptor if decode else prefill_descriptor)(x, routing, weights)
         run = extension().produce_decode if decode else extension().produce_prefill
-        outputs = (values,) if decode else (masks, values, density, counts, [], None)
+        outputs = (values,) if decode else (masks, values, density, counts, [], None, None)
         args = (x, weights.route_W.bfloat16(), weights.route_bias, weights.gain_bias,
                 2 * torch.eye(64, device="cuda", dtype=torch.bfloat16),
                 digits, scales, *outputs, [16], [0, 0], [0, 1],
@@ -417,7 +475,7 @@ def test_bias_transfer_prefix_cannot_overlap_a_scale(operand, decode, first):
         weights = layer._weights(x)
         desc = (decode_descriptor if decode else prefill_descriptor)(x, routing, weights)
         run = extension().produce_decode if decode else extension().produce_prefill
-        outputs = (values,) if decode else (masks, values, density, counts, [], None)
+        outputs = (values,) if decode else (masks, values, density, counts, [], None, None)
         args = (x, weights.route_W, bias if operand == "route" else weights.route_bias,
                 bias if operand == "gain" else weights.gain_bias, weights.v_W,
                 digits, scales, *outputs, [16], [0, 0], [0, 1], list(desc.words))
@@ -453,7 +511,8 @@ def test_raw_routing_views_check_the_effective_base_before_any_write(decode, res
     masks = [output((0,), torch.int32) for _ in range(2)]
     lo = [output(shape, torch.uint8) for _ in range(2)] if residue else []
     gains = output((1, 1, 2, 1), torch.float32) if residue else None
-    outputs = (values,) if decode else (masks, values, density, counts, lo, gains)
+    maxima = output((1, 1, 2, 1), torch.float32) if residue else None
+    outputs = (values,) if decode else (masks, values, density, counts, lo, gains, maxima)
     target = lo if residue else digits
     n = digits[0].numel()
     arena = output((n + 256,), torch.uint8)
@@ -467,7 +526,7 @@ def test_raw_routing_views_check_the_effective_base_before_any_write(decode, res
             target[side] = arena[offset:offset + n].view(shape)
             with pytest.raises(RuntimeError, match="128-byte alignment"):
                 run(*args)
-            for tensor in (arena, *digits, *scales, values, density, counts, *lo, gains):
+            for tensor in (arena, *digits, *scales, values, density, counts, *lo, gains, maxima):
                 assert tensor is None or bool((tensor == 73).all())
         target[side] = arena[128:128 + n].view(shape)
         run(*args)
@@ -503,6 +562,7 @@ def test_raw_producer_refuses_residue_mismatches_before_any_write(saved, planes,
     if planes == "wrong_shape":
         lo[1] = lo[1].flatten()
     gain = output((1, 1, 1 if gains == "wrong_shape" else 2, 1), torch.float32) if gains else None
+    maxima = output((1, 1, 2, 1), torch.float32) if saved else None
     with torch.no_grad():
         weights = layer._weights(x)
         desc = prefill_descriptor(x, routing, weights, lo=saved)
@@ -510,9 +570,30 @@ def test_raw_producer_refuses_residue_mismatches_before_any_write(saved, planes,
         with pytest.raises(RuntimeError, match="residues|lo plane needs|gains needs"):
             extension().produce_prefill(x, weights.route_W.bfloat16(), weights.route_bias, weights.gain_bias,
                                         weights.v_W.bfloat16(), digits, scales, masks, values, density, counts,
-                                        lo, gain, [16], [0, 0], [0, 1], list(desc.words))
-    for tensor in (*digits, *scales, values, density, counts, *lo, gain):
+                                        lo, gain, maxima, [16], [0, 0], [0, 1], list(desc.words))
+    for tensor in (*digits, *scales, values, density, counts, *lo, gain, maxima):
         assert tensor is None or bool((tensor == 73).all())
+
+
+@torch.no_grad()
+def test_raw_saved_maxima_require_their_own_complete_storage(monkeypatch):
+    from types import SimpleNamespace
+
+    from fsla.ops import produce
+    from fsla.routing.types import softmax
+
+    layer, routing = biased_layer((16,), (softmax(),), ((softmax(),),), hidden=64, heads=1, d_v=8, seed=11)
+    x = torch.ones(1, 2, 64, device="cuda", dtype=torch.bfloat16)
+    raw = produce.extension().produce_prefill
+    args = []
+    monkeypatch.setattr(produce, "extension", lambda: SimpleNamespace(produce_prefill=lambda *a: args.extend(a)))
+    made = launch_prefill(x, routing, layer._weights(x), lo=True)
+    counts = args[10].fill_(73)
+    for bad, message in [(None, "residues"), (made.maxima[:, :, :1], "maxima needs"), (made.gain, "overlap")]:
+        args[13] = bad
+        with pytest.raises(RuntimeError, match=message):
+            raw(*args)
+        assert (counts == 73).all()
 
 
 def _held_to_the_composition(routing, *, route_bias, gain_bias=None, hidden=64, route_weight=None):

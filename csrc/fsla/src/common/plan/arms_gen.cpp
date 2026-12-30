@@ -346,9 +346,13 @@ int with_family(const std::string& family, Run run) {
   if (family == family::Readout::name) return run(family::Readout{});
   if (family == family::ProduceDecode::name) return run(family::ProduceDecode{});
   if (family == family::ProducePrefill::name) return run(family::ProducePrefill{});
-  refuse(
-      "no matcher '" + family
-      + "': expected carry, carry_plan, decode, intra, produce_decode, produce_prefill or readout");
+  if (family == family::CarryBackwardPlan::name) return run(family::CarryBackwardPlan{});
+  if (family == family::CarryBackwardRead::name) return run(family::CarryBackwardRead{});
+  if (family == family::CarryBackwardWrite::name) return run(family::CarryBackwardWrite{});
+  if (family == family::IntraBackward::name) return run(family::IntraBackward{});
+  if (family == family::ProducePrefillBackward::name) return run(family::ProducePrefillBackward{});
+  if (family == family::ReadoutBackward::name) return run(family::ReadoutBackward{});
+  refuse("no matcher '" + family + "' in plan/kernel_arms.h");
 }
 
 }  // namespace

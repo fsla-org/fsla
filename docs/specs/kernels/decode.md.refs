@@ -1,6 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "c007e94059180212", "target": "docs/specs/interface/bundle.md#decode-tile"}
-{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "edef7580dc423787", "target": "docs/specs/interface/operands.md#term-factor"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "9dbbdc62ab49404c", "target": "docs/specs/interface/operands.md#term-factor"}
 {"pinned_at": "f61268fb4985", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/families.md"}
 {"pinned_at": "68f1a7ae43e5", "reviewed": true, "sha256": "28715f3a790623b7", "target": "docs/specs/kernels/families.md#the-irreducible-work"}
 {"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "83d3d7f188366010", "target": "docs/specs/kernels/intra.md#readout"}

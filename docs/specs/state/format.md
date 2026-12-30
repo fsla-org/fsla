@@ -26,7 +26,8 @@ the one shared function; `Topology.padded_widths`) -- what every kernel reads, a
 `width_bits_k`, powers of two from 16 to 256: any other is refused by name). The floor, `K_max`, keeps every span inside one
 level's run and the atom inside one level. The producer derives the aligned topology from the logical one and writes the
 data in it (`RouteFactors.from_levels`, `fsla.ops.produce`): a digit past the logical width is a zero byte and a mask bit
-0 (a mask bit says the digit is nonzero). The bundle exposes `RouteFactors.topology.widths` and the derived
+0. A set producer bit indicates structural support even if the digit rounds to zero.
+The bundle exposes `RouteFactors.topology.widths` and the derived
 `RouteFactors.topology.padded_widths`. The state stores `StateFormat.widths` (logical) and `.B` (aligned, checked at construction against the shared
 function), and a state refuses a call whose logical widths differ even where the aligned ones agree. The leaves are
 addressed over the aligned widths; a digit past a logical width is never routed, so its leaves stay zero -- exact, since

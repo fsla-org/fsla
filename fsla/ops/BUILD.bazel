@@ -23,6 +23,22 @@ filegroup(
 )
 
 filegroup(
+    name = "backward",
+    srcs = [
+        "backward.py",
+        "//fsla/operands:quant",
+        "//fsla/routing:projection",
+        ":_ext",
+        ":carry_plan",
+        ":constants",
+        ":descriptor",
+        ":init",
+        ":prefill",
+        ":produce",
+    ],
+)
+
+filegroup(
     name = "carry",
     srcs = [
         "carry.py",
@@ -105,6 +121,17 @@ filegroup(
 )
 
 filegroup(
+    name = "prefill_backward",
+    srcs = [
+        "prefill_backward.py",
+        ":_ext",
+        ":backward",
+        ":init",
+        ":produce",
+    ],
+)
+
+filegroup(
     name = "produce",
     srcs = [
         "produce.py",
@@ -120,6 +147,16 @@ filegroup(
         ":descriptor",
         ":init",
         ":validation",
+    ],
+)
+
+filegroup(
+    name = "produce_prefill_backward",
+    srcs = [
+        "produce_prefill_backward.py",
+        "//fsla/routing:projection",
+        ":backward",
+        ":init",
     ],
 )
 

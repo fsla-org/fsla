@@ -38,14 +38,14 @@ contiguous density and count tensors with 1-byte and 8-byte alignment respective
 The raw launch checks the effective 128-byte alignment of
 each digit and saved residue tensor before clearing counters or writing outputs.
 For a training forward, `lo=True` sets `residues=1` on the `produce_prefill` descriptor and saves the
-[lo plane](../precision/lo-plane.md) and gains. Both fused launch functions refuse gradient-bearing
+[lo plane](../precision/lo-plane.md), gains and required ungained maxima. Both fused launch functions refuse gradient-bearing
 calls before allocating outputs. On CPU and for FP64 inputs, `fsla.ops.produce.produce_prefill`
 and `fsla.ops.produce.produce_decode` use the differentiable PyTorch composition. The native schemas mark
 every output tensor and output list as writable, including the optional saved planes.
 
 The layer requests `whole_tiles` on prefill. The input and producer descriptor keep the logical token count.
 The producer writes every operand to the end of the last 64-token routing tile. Extra positions have zero
-digits, scales, values and mask bits, and zero residues and gains when present. Each writer counts live masked digits
+digits, scales, values and mask bits, and zero residuals, gains and saved maxima when present. Each writer counts live masked digits
 over its own physical extent. An absent mask keeps the declared dense ratio. A standalone call keeps its
 input length by default.
 
@@ -60,7 +60,11 @@ Each enabled gain occupies one column of the same projection. The producer appli
 that column plus its own bias and multiplies the term's first-level scale by the result. It selects
 digits and support before applying any gain, including on tied levels. The floating levels used
 for the straight-through gradient and the fp64 reference carry that same factor once on level zero.
+The sparse mask uses a strict comparison with the final threshold before squaring or rounding.
 With the lo plane, the producer retains enabled gains as `[B, H_w, gain_columns, T]` in projection order.
+It also saves FP32 maxima as `[B, H_w, J, T]` for the J distinct level-zero solves that have
+no ungained scale among their uses. Both tensors have a zero-length column axis when empty.
+The ordinary forward and the saved variant produce the same operands, masks and density.
 Carry, intra and decode receive the scaled blocks without separate gain operands.
 
 <a id="solve-method"></a>THE SOLVE'S METHOD is a free axis -- Newton, Halley, bisection, a sorted or bracketed hybrid, packed

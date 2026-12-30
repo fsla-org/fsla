@@ -1,0 +1,19 @@
+"""Inputs to the isolated backward comparison."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+
+filegroup(
+    name = "oracle_pair",
+    srcs = [
+        "oracle_pair.py",
+        "//tests/oracle:backward_inputs",
+        "//fsla/operands:masks",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

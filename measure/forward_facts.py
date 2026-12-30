@@ -27,6 +27,13 @@ _FORWARD = "//measure/tests:test_forward_oracle_device"
 ORACLES = {
     "kernel_produce_prefill": "//csrc/fsla/src/produce_prefill:oracle.results",
     "kernel_produce_decode": "//csrc/fsla/src/produce_decode:oracle.results",
+    "kernel_readout_backward": "//csrc/fsla/src/readout_backward:oracle.results",
+    "kernel_carry_backward_plan": "//csrc/fsla/src/carry_backward_plan:oracle.results",
+    "kernel_carry_backward_plan_write": "//csrc/fsla/src/carry_backward_plan:oracle_write.results",
+    "kernel_carry_backward_read": "//csrc/fsla/src/carry_backward_read:oracle.results",
+    "kernel_carry_backward_write": "//csrc/fsla/src/carry_backward_write:oracle.results",
+    "kernel_intra_backward": "//csrc/fsla/src/intra_backward:oracle.results",
+    "kernel_produce_prefill_backward": "//csrc/fsla/src/produce_prefill_backward:oracle.results",
     "kernel_carry_plan": "//csrc/fsla/src/carry_plan/tests:test_carry_plan_oracle",
     "kernel_carry": "//csrc/fsla/src/carry:oracle.results",
     "kernel_intra": "//csrc/fsla/src/intra:oracle.results",
@@ -46,6 +53,9 @@ ORACLES = {
     "projected_decode_empty": _FORWARD,
     "projected_decode_populated": _FORWARD,
     "layer_prefill_stateless": _FORWARD,
+    "layer_training_forward_stateless": "//tests/oracle:oracle_training.results",
+    "layer_training_backward_stateless": "//tests/oracle:oracle_training.results",
+    "layer_training_step_stateless": "//tests/oracle:oracle_training.results",
     "layer_prefill_retaining": _FORWARD,
     "layer_prefill_continued": _FORWARD,
     "layer_decode_empty": _FORWARD,
@@ -126,10 +136,10 @@ def _layer_support(layer, x, shape, decode: bool) -> Support:
 
 
 def _plan(context, strategy, shape) -> dict:
-    from fsla.execution.memory import _peak
+    from fsla.execution.memory import working_memory_bytes
 
     return _ranges(shape.bounds(context.length), shape.blocks(context.batch, context.write_heads),
-                   type(strategy).__name__, dataclasses.asdict(strategy), _peak(context, strategy, shape))
+                   type(strategy).__name__, dataclasses.asdict(strategy), working_memory_bytes(context, strategy))
 
 
 def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> dict:
@@ -141,6 +151,10 @@ def _ranges(bounds, blocks, strategy=None, limits=None, working_bytes=None) -> d
 
 
 def _sequence(name: str, boundary: str, decode: bool) -> list[str]:
+    if name in ("kernel_carry_backward_read", "kernel_carry_backward_write"):
+        return ["carry_backward_plan", name.removeprefix("kernel_")]
+    if name == "kernel_carry_backward_plan_write":
+        return ["carry_backward_plan"]
     if boundary == "kernel":
         return [name.removeprefix("kernel_")]
     steps = ["decode"] if decode else ["scale_products", "carry_plan", "carry", "intra", "readout"]
@@ -167,6 +181,10 @@ def prepare(subject, fx: dict) -> tuple:
     """Record the setup prefix separately from the measured boundary. Neither needs a second selection."""
     with _observe_execution() as prefixes:
         launch = subject.build(fx)
+    if subject.name.startswith("layer_training_"):
+        from measure.training import describe
+
+        return describe(subject, fx, launch, prefixes)
     return _describe(subject, fx, launch, prefixes)
 
 
@@ -247,7 +265,17 @@ def _describe(subject, fx: dict, launch, prefixes) -> tuple:
         groups = page_layout(stored_width(width)).groups
         logical = spec.B * spec.H * spec.routing.N * (3 * spec.dv + 4 + groups)
     workload = ("decode" if decode else "continued" if context else "retaining" if retained else "stateless")
+    extra = {}
+    if "backward" in name.split("_"):
+        workload = "backward"
+        planner = name.startswith("kernel_carry_backward_plan")
+        extra = {"training_saves": True, "setup": "untimed prefill producer",
+                 "cotangents": None if planner else "synthetic"}
+        if name.startswith("kernel_carry_backward_"):
+            extra.update(planning="isolated" if planner else "included",
+                         consumer="write" if name.endswith("_write") else "read")
     return launch, {
+        **extra,
         "workload": workload, "decode": decode, "bias": layer.routing.bias if layer is not None else None,
         "scope": boundary, "context": context, "tokens": tokens, "total_tokens": context + tokens, "batch": spec.B,
         "dtype": spec.dtype, "hidden": spec.hidden_size if layer is not None else None, "heads": spec.H, "d_v": spec.dv,

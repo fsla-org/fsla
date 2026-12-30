@@ -1,0 +1,90 @@
+{
+  "name": "call",
+  "doc": "Backward prefill block geometry. Validate tile multiples and related extents at binding.",
+  "facts": {
+    "read_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 16
+      },
+      "declared_by": "G, the read terms per head, 1 to 16"
+    },
+    "write_heads": {
+      "value": {
+        "lo": 1,
+        "hi": 2147483647
+      },
+      "declared_by": "H_w, the call's write heads (route_W's first extent)"
+    },
+    "hidden": {
+      "value": {
+        "lo": 8,
+        "hi": 2147483647
+      },
+      "declared_by": "the hidden width of x, the producer's input (a multiple of 8: a row's 16-byte stride, refused otherwise by name)"
+    },
+    "d_v": {
+      "value": {
+        "lo": 8,
+        "hi": 128
+      },
+      "declared_by": "Physical value channels per writer, whole groups of eight through 128."
+    },
+    "tokens": {
+      "value": {
+        "lo": 64,
+        "hi": 2147483584
+      },
+      "declared_by": "Physical tokens in the segment, including final tile padding."
+    },
+    "batch_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 536870911
+      },
+      "declared_by": "B times H_w times G, the flattened term count"
+    },
+    "solve_softmax": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "1 when some level-side of the call is solved by softmax"
+    },
+    "solve_entmax_15": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "1 when some level-side of the call is solved by entmax at alpha 1.5"
+    },
+    "solve_entmax_2": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "1 when some level-side of the call is solved by entmax at alpha 2"
+    },
+    "copy_tied": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "1 when some read entry is tied to its write level, copied rather than solved"
+    },
+    "edges": {
+      "value": {
+        "lo": 0,
+        "hi": 31
+      },
+      "declared_by": "Requested gradients in order from bit zero: hidden, route weights, route bias, gain bias, value weights."
+    },
+    "logical_tokens": {
+      "value": {
+        "lo": 1,
+        "hi": 2147483647
+      },
+      "declared_by": "Input tokens in this segment before the final routing tile is filled."
+    }
+  }
+}

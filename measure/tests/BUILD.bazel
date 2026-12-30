@@ -50,6 +50,29 @@ cpu_test(
     data = _BENCH_DATA,
 )
 
+cpu_test(
+    name = "test_training_subjects",
+    data = [
+        "//:pyproject.toml",
+        "//fsla/execution:memory",
+        "//fsla/execution:prefill",
+        "//fsla/execution:strategies",
+        "//fsla/ops:_ext",
+        "//fsla/ops:prefill",
+        "//fsla:state_format",
+        "//fsla:topology",
+        "//measure:__init__.py",
+        "//measure:entries.bzl",
+        "//measure:forward_facts.py",
+        "//measure:subjects.py",
+        "//measure:training.py",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
 device_test(
     name = "test_bench_provider_device",
     file = "test_bench_provider",

@@ -103,12 +103,9 @@ ENTMAX_GRADIENTS = Rule(
     "entmax gradients", clauses=(Clause(atol=5.96e-5), Clause(atol=ENTMAX_GRAD_ATOL, rtol=ENTMAX_GRAD_RTOL))
 )
 STORED_LEVELS = Rule("stored bf16 levels", clauses=(Clause(atol=1.52e-1), Clause(atol=BF16_RTOL, rtol=BF16_RTOL)))
-#: THE ENTMAX AND SOFTMAX BACKWARDS' GRADIENTS INTO THE LOGITS, against the reference's gradient evaluated in fp64 at
-#: the SAME stored bf16 values the backward reads (`tests/oracle/stored_vjp.py`), so both sides evaluate one nonlinear
-#: function at one point. What is left is the kernel's fp32 arithmetic and the rounding of its bf16 result (`U_BF16` of
-#: the slot): the family budget `BF16_RTOL` on the result over the absolute floor this rule already carries
-#: (`ENTMAX_GRAD_ATOL`, the fp32 form's). Derived, not measured; the device run's margins (`--oracle-margins`) are to be
-#: recorded. The error against the oracle's gradient at the unrounded values is reported.
+#: Host composition only. The torch gradient is rounded to BF16 and compared with the closed form at
+#: the same activation values. Its BF16 rounding allowance does not apply to the fused producer's FP32
+#: pullback from high bytes, signed residuals, explicit support and saved gains.
 ENTMAX_GRADIENTS_FROM_STORED = Rule(
     "entmax gradients from stored values", clauses=(Clause(atol=ENTMAX_GRAD_ATOL, rtol=BF16_RTOL),)
 )
@@ -252,6 +249,9 @@ CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 #: rounded once): every slot EQUAL, an allowance of zero.
 READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
 
+#: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
+BACKWARD_DIAGNOSTIC = Rule("backward diagnostic", clauses=(Clause(atol=0.0),))
+
 #: EVERY RULE, for the test that holds each to declaring its clauses and their measurement.
 RULES = (
     DECODE_Y,
@@ -273,6 +273,7 @@ RULES = (
     PREFILL_READOUT,
     PREFILL_STATE,
     READOUT_MODEL,
+    BACKWARD_DIAGNOSTIC,
     CARRY_NUM,
     CARRY_DEN,
     CARRY_STATE,

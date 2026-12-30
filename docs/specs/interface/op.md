@@ -44,7 +44,7 @@ bases. A present mask also requires contiguous storage and a 16-byte aligned bas
 contiguous. The ops pass these tensors to the kernels as supplied and reject incompatible layouts.
 The routing digit planes have their own [bundle alignment](bundle.md#contiguous-rows).
 
-The prefill is the single autograd boundary, and a refusal rather than a branch: a call carrying a gradient anywhere in
+The direct prefill op remains forward-only. A call carrying a gradient anywhere in
 its operands is refused by name (`BackwardNotImplemented`) before anything else, and the prefill's autograd node raises
 it too. A call outside the contract is refused by name when it is made: the device, the widths or `d_v`. The fp64
 oracle is not reachable by dispatch.

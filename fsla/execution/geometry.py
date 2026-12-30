@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from fsla.execution.context import ExecutionContext
-from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst
+from fsla.execution.strategies import ForwardStrategy, HeadFirst, InfeasibleStrategy, TokenFirst
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +42,7 @@ class _StepShape:
         ]
 
 
-def _plan(length, strategy: ExecutionStrategy, batch, heads, window) -> _StepShape:
+def _plan(length, strategy: ForwardStrategy, batch, heads, window) -> _StepShape:
     """Round upper bounds down to complete windows and contiguous groups of batch-major writers."""
     if type(strategy) not in (HeadFirst, TokenFirst):
         raise TypeError("expected a HeadFirst or TokenFirst execution strategy")
@@ -60,7 +60,7 @@ def _plan(length, strategy: ExecutionStrategy, batch, heads, window) -> _StepSha
     return _StepShape((length + span - 1) // span, span, sequences, block_heads)
 
 
-def _shape(context: ExecutionContext, strategy: ExecutionStrategy) -> _StepShape:
+def _shape(context: ExecutionContext, strategy: ForwardStrategy) -> _StepShape:
     return _plan(context.length, strategy, context.batch, context.write_heads, context.window)
 
 

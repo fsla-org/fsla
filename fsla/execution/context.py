@@ -14,6 +14,16 @@ from fsla.ops.produce import HIDDEN_ALIGNMENT
 
 
 @dataclass(frozen=True, slots=True)
+class TrainingStorage:
+    """Whole-call storage outside the block schedule. FP32 results reuse their accumulator."""
+    maxima: int
+    edges: int
+    accumulation: int
+    returned: int
+    output_weight: int
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionContext:
     """Immutable prefill facts. Widths are aligned in `widths` and unpadded in `logical_widths`.
 
@@ -44,6 +54,7 @@ class ExecutionContext:
     gain_columns: int
     producer_rows: int
     aliased_mask_digits: int
+    training: TrainingStorage | None = None
 
     def __post_init__(self):
         if min(self.length, self.batch, self.write_heads) < 1:

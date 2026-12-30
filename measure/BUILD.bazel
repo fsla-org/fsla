@@ -22,6 +22,7 @@ load(
     "timing_entry",
     "tree_part",
 )
+load(":backward.bzl", "BACKWARD_CLIMB", "BACKWARD_TIMING")
 load(":entries.bzl", "diff_sides", "entry_name", "timing_entries")
 load("//bazel:measurements.bzl", "TIME_NEEDS")
 
@@ -33,14 +34,29 @@ package(default_visibility = ["//:__subpackages__"])
 exports_files(
     [
         "__init__.py",
+        "backward.py",
+        "backward.bzl",
         "entries.bzl",
         "forward_facts.py",
         "provider.py",
         "subjects.py",
+        "training.py",
     ],
     visibility = ["//:__subpackages__"],
 )
 
+filegroup(
+    name = "backward",
+    srcs = [
+        "__init__.py",
+        "backward.py",
+        "entries.bzl",
+        "subjects.py",
+        "//fsla/ops:backward",
+        "//fsla/ops:produce",
+        "//fsla/routing:projection",
+    ],
+)
 
 
 #: the Python a timing entry's executor imports, beside the library its bundle carries: this package, the `fsla` package,
@@ -104,6 +120,39 @@ ENTRIES = timing_entries()
 #: lock, so it runs at the card's own clocks, which it records (docs/guides/measurement.md#sessions)
 TIMING_NEEDS = TIME_NEEDS
 
+#: All three phases use the same public layer, input, weights and training policy.
+TRAINING_PHASES = ["forward", "backward", "step"]
+TRAINING_ENTRIES = [
+    ":" + entry_name("layer_training_" + phase + "_stateless", cell)
+    for cell in BACKWARD_TIMING
+    for phase in TRAINING_PHASES
+]
+
+device_session(
+    name = "training",
+    entries = TRAINING_ENTRIES,
+    needs = TIMING_NEEDS,
+    split_store = True,
+)
+
+device_session(
+    name = "training_climb",
+    entries = [
+        ":" + entry_name("layer_training_" + phase + "_stateless", cell)
+        for cell in BACKWARD_CLIMB
+        for phase in TRAINING_PHASES
+    ],
+    needs = TIMING_NEEDS,
+    split_store = True,
+)
+
+device_session(
+    name = "training_memory",
+    entries = TRAINING_ENTRIES,
+    memory = True,
+    needs = TIMING_NEEDS,
+)
+
 #: The public op on ready operands. The continued call builds its prefix outside the stopwatch.
 device_session(
     name = "session.op-prefill",
@@ -132,7 +181,7 @@ device_session(
     needs = TIMING_NEEDS,
 )
 
-#: EVERY ENTRY ALONE: the caching allocator's peak over its calls and what it holds outside it
+#: Each forward entry alone, excluding the independently validated training kernels.
 device_session(
     name = "memory",
     visibility = ["//:__subpackages__"],

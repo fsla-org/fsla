@@ -86,6 +86,31 @@ filegroup(
     ],
 )
 
+filegroup(
+    name = "training",
+    srcs = [
+        "training.py",
+        "//fsla/operands:masks",
+        "//fsla/ops:_ext",
+        "//fsla/ops:backward",
+        "//fsla/ops:descriptor",
+        "//fsla/ops:init",
+        "//fsla/ops:prefill",
+        "//fsla/ops:prefill_backward",
+        "//fsla/ops:produce",
+        "//fsla/ops:produce_prefill_backward",
+        "//fsla/ops:validation",
+        "//fsla/routing:producer",
+        "//fsla/routing:projection",
+        "//fsla:_state",
+        ":context",
+        ":geometry",
+        ":init",
+        ":prefill",
+        ":strategies",
+    ],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

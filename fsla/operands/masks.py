@@ -11,8 +11,9 @@ loads. The prefill's DENSITY, ``[B, H_w, 1 + G, D]``, is its own input beside th
 The density byte guides planning. A supplied mask remains valid input even at 255. A missing mask
 (``None``) leaves every digit eligible. Its byte is the LOGICAL width's share of the ALIGNED width
 (docs/specs/interface/density.md): 255 where they are one, 191 for a logical width of 24 padded to 32. It is its
-supplier's duty, which the call does not check. The producer can share a mask when it shares digits.
-Custom inputs derive each mask independently unless the caller explicitly marks that entry dense.
+supplier's duty, which the call does not check. Producer bits record strict solve support before
+rounding and gain. Tied uses share a mask. Custom inputs derive each mask independently from stored
+digits unless the caller explicitly marks that entry dense.
 
 The layout is the consumer's native one, made by :func:`fsla.ops.produce.produce_prefill` with no conversion between the
 producer and the op:
@@ -178,7 +179,7 @@ def _live_byte(live: torch.Tensor, total: int) -> torch.Tensor:
 
 
 def stored_mask(routes: RouteFactors, row: int, level: int) -> torch.Tensor:
-    """One token-packed plane from this operand's stored support."""
+    """One forward-only token-packed plane. Digit bytes cannot recover a solve's structural support."""
     return aligned_words(pack_tokens(mask_digits(routes, row, level) != 0), routes.topology.padded_widths[level])
 
 

@@ -183,6 +183,44 @@ device_test(
     ],
 )
 
+cpu_test(
+    name = "test_training",
+    data = [
+        "//:pyproject.toml",
+        "//csrc/fsla:plan_tool",
+        "//fsla/execution:context",
+        "//fsla/execution:training",
+        "//fsla/ops:_ext",
+        "//fsla/ops:backward",
+        "//fsla/ops:produce",
+        "//fsla/ops:validation",
+        "//fsla:init",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//tests:conftest.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+device_test(
+    name = "test_training_device",
+    tags = ["release"],
+    file = "test_training",
+    data = [
+        "//:library",
+        "//fsla/execution:context",
+        "//fsla/execution:training",
+        "//fsla/ops:_ext",
+        "//fsla/ops:backward",
+        "//fsla/ops:produce",
+        "//fsla/ops:validation",
+        "//fsla:init",
+        "//fsla:layer",
+        "//hardware:registry",
+        "//tests:conftest.py",
+    ],
+)
+
 #: this package's part of the tree the checks read
 tree_part(
     name = "tracked",

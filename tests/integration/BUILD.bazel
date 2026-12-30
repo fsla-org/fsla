@@ -184,6 +184,23 @@ cpu_test(
 )
 
 device_test(
+    name = "test_training_layer",
+    file = "test_training_layer",
+    data = [
+        "//fsla/ops:backward",
+        "//fsla/ops:window",
+        "//:library",
+        "//:pyproject.toml",
+        "//fsla:init",
+        "//fsla:layer",
+        "//fsla/ops:_ext",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+device_test(
     name = "test_examples_device",
     file = "test_examples",
     data = [
@@ -509,32 +526,64 @@ cpu_test(
     ],
 )
 
+_STORED_VJP_DATA = [
+    "//fsla/ops:_ext",
+    "//fsla/ops:carry",
+    "//fsla/ops:constants",
+    "//fsla/ops:init",
+    "//fsla/ops:produce",
+    "//fsla:state_format",
+    "//fsla/ops:window",
+
+    "//fsla/routing:composition",
+    "//tests/oracle:entmax_reference",
+    "//fsla/routing:types",
+    "//fsla/routing:producer",
+    "//fsla/routing:projection",
+    "//tests/oracle:routing_reference",
+    "//fsla/routing:side_gain",
+    "//fsla:init",
+    "//fsla:layer",
+    "//:pyproject.toml",
+    "//tests:conftest.py",
+    "//tests/integration:test_production_levels.py",
+    "//tests/oracle:cells.py",
+    "//tests/oracle:reference.py",
+    "//tests/oracle:stored_vjp.py",
+    "//tests/oracle:tolerances.py",
+]
+
 cpu_test(
     name = "test_stored_vjp",
-    data = [
-        "//fsla/ops:_ext",
-        "//fsla/ops:carry",
-        "//fsla/ops:constants",
-        "//fsla/ops:init",
-        "//fsla/ops:produce",
-        "//fsla:state_format",
-        "//fsla/ops:window",
+    data = _STORED_VJP_DATA,
+)
 
-        "//fsla/routing:composition",
-        "//tests/oracle:entmax_reference",
-        "//fsla/routing:types",
-        "//fsla/routing:producer",
-        "//fsla/routing:projection",
-        "//tests/oracle:routing_reference",
-        "//fsla/routing:side_gain",
-        "//fsla:init",
-        "//fsla:layer",
+device_test(
+    name = "test_stored_vjp_device",
+    file = "test_stored_vjp",
+    data = _STORED_VJP_DATA + [
+        "//:library",
+        "@warpline//:facts_files",
+    ],
+)
+
+cpu_test(
+    name = "test_backward_entries",
+    data = [
         "//:pyproject.toml",
+        "//csrc/fsla/src/carry_backward_plan/tests:oracle_pair",
+        "//csrc/fsla/src/carry_backward_read/tests:oracle_pair",
+        "//csrc/fsla/src/carry_backward_write/tests:oracle_pair",
+        "//csrc/fsla/src/intra_backward/tests:oracle_pair",
+        "//csrc/fsla/src/produce_prefill_backward/tests:oracle_pair",
+        "//csrc/fsla/src/readout_backward/tests:oracle_pair",
+        "//fsla/ops:_ext",
+        "//fsla/ops:backward",
+        "//fsla/ops:produce",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
         "//tests:conftest.py",
-        "//tests/integration:test_production_levels.py",
-        "//tests/oracle:cells.py",
-        "//tests/oracle:reference.py",
-        "//tests/oracle:stored_vjp.py",
         "//tests/oracle:tolerances.py",
     ],
 )

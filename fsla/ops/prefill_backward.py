@@ -1,0 +1,78 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Fused-layer attention pullback. Both traversal orders share these segment operations."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+
+from fsla.ops import backward
+from fsla.ops._ext import device_index
+from fsla.ops.produce import Produced
+
+
+@dataclass(frozen=True, slots=True)
+class SavedAttention:
+    made: Produced
+    num: torch.Tensor
+    den: torch.Tensor
+    order: tuple[int, ...]
+    logical_channels: int
+    logical_tokens: int
+
+
+def _seeds(saved, dy, segmented):
+    """A logical vector cotangent can have arbitrary strides. Only this segment is packed."""
+    made, c = saved.made, saved.logical_channels
+    padded = torch.zeros_like(made.values)
+    padded[:, :dy.shape[1], :, :c].copy_(dy[..., :c])
+    dn, dd = torch.empty_like(saved.num), torch.empty_like(saved.den)
+    backward.bind_readout_backward(saved.num, saved.den, padded, dn, dd, made=made, order=saved.order,
+                                    logical_tokens=dy.shape[1], segmented=segmented)()
+    return dn, dd
+
+
+def _factor_grads(blocks):
+    return tuple(torch.zeros_like(block.data, dtype=torch.float32) for block in blocks)
+
+
+def _scan(saved, seeds, logical, ascending, boundary):
+    """Each native carry call plans for its own consumer and runs one dependent scan."""
+    made = saved.made
+    if ascending:
+        dr = _factor_grads(made.routes.read)
+        backward.bind_carry_backward_read(made, *seeds, dr, boundary, order=saved.order, logical_tokens=logical)()
+        return dr
+    dw = _factor_grads(made.routes.write)
+    dv = torch.zeros_like(made.values, dtype=torch.float32)
+    backward.bind_carry_backward_write(made, *seeds, dw, dv, boundary, order=saved.order, logical_tokens=logical)()
+    return dw, dv
+
+
+def _finish(saved, seeds, logical, dr, write, segmented):
+    """Intra adds to both scan destinations once. Mask value padding before projection."""
+    dw, dv = write
+    backward.bind_intra_backward(saved.made, *seeds, dr, dw, dv, order=saved.order, logical_tokens=logical,
+                                 segmented=segmented)()
+    if saved.logical_channels < dv.shape[-1]:
+        dv[..., saved.logical_channels:].zero_()
+    return dr, dw, dv
+
+
+def prefill_backward(saved: SavedAttention, d_vectors: torch.Tensor, *, read_first: bool) -> tuple:
+    """One complete writer block without external state. Split blocks use the same private passes."""
+    r = saved.made.routes
+    b, _, h, c = saved.made.values.shape
+    logical = saved.logical_tokens
+    if (not isinstance(d_vectors, torch.Tensor) or d_vectors.shape != (b, logical, h, c)
+            or d_vectors.dtype != torch.bfloat16
+            or d_vectors.device != r.device or not 0 < saved.logical_channels <= c):
+        raise ValueError("attention cotangent must match the logical BF16 vector destination")
+    backward.attention_descriptor(r.topology.padded_widths, b, h, r.read_terms, c, logical, False,
+                                  saved.order, device_index(r.device))
+    seeds = _seeds(saved, d_vectors, False)
+    first = _scan(saved, seeds, logical, read_first, None)
+    second = _scan(saved, seeds, logical, not read_first, None)
+    dr, write = (first, second) if read_first else (second, first)
+    return _finish(saved, seeds, logical, dr, write, False)

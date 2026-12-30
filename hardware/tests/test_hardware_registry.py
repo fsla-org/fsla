@@ -116,7 +116,9 @@ def test_every_file_of_the_registry_holds_its_schema():
 
 
 def test_the_registry_holds_a_registry_each_kernel_and_the_prefill_fact_is_nowhere():
-    assert registry.kernels() == ["decode", "prefill", "produce_decode", "produce_prefill"]
+    assert registry.kernels() == [
+        "decode", "prefill", "prefill_backward", "produce_decode", "produce_prefill", "produce_prefill_backward",
+    ]
     assert tuple(registry.kernel_schema("decode")) == DECODE_CALL
     assert tuple(registry.kernel_schema("prefill")) == PREFILL_CALL
     assert tuple(registry.kernel_schema("produce_prefill")) == (*PRODUCE_CALL, "residues")

@@ -12,7 +12,7 @@ from fsla._state import dense_state, format_of
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import HeadBlock, _shape, _StepShape
 from fsla.execution.memory import step_bytes
-from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst
+from fsla.execution.strategies import ExecutionStrategy, HeadFirst, TokenFirst, TrainingStrategy
 from fsla.ops.prefill import _prefill_into
 from fsla.ops.produce import produce_prefill
 from fsla.routing.projection import ProducerWeights
@@ -32,10 +32,15 @@ def _observe_execution():
         _observer.reset(token)
 
 
-def execute(layer, context: ExecutionContext, x, state):
+def select(layer, context: ExecutionContext, state):
     """Select once, validate the whole call, and dispatch the requested traversal."""
     strategy = layer.execution(context)
-    shape = _shape(context, strategy)
+    if context.training is not None:
+        if not isinstance(strategy, TrainingStrategy):
+            raise TypeError("training requires a TrainingStrategy")
+        shape = _shape(context, strategy.forward)
+    else:
+        shape = _shape(context, strategy)
     if context.device.type == "cuda":
         # Also cover explicit choices. Every smaller block and tail fits the same index bounds.
         step_bytes(shape.block_context(context), shape.tokens)
@@ -45,6 +50,11 @@ def execute(layer, context: ExecutionContext, x, state):
     if observer is not None:
         observer.append((context, strategy, shape))
 
+    return strategy, shape
+
+
+def execute(layer, context: ExecutionContext, x, state):
+    strategy, shape = select(layer, context, state)
     weights = layer._weights(x)
     match strategy:
         case HeadFirst():

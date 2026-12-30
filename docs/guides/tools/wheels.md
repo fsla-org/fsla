@@ -62,6 +62,8 @@ bazel test --config=gate --repo_env=FSLA_WHEEL_DIR="$WHEEL_DIR" --test_output=al
 bazel test --gpu_work --jobs=1 --repo_env=FSLA_WHEEL_DIR="$WHEEL_DIR" --test_output=all //tests/integration:installed_device
 ```
 
-The release selection includes integration tests, kernel and composed prefill oracles, the carry
-planner oracle, sanitizer tests and the installed device test. Source tests can carry instrumentation
+The release selection includes integration tests, kernel and composed oracles, the carry
+planner oracle, the training reference and device checks, sanitizer tests and the installed device test.
+A declared missing kernel must produce its expected refusal. Report those cases separately
+from numerical passes. Only forward inference is supported. Source tests can carry instrumentation
 or a different descriptor set. Keep their results separate from the installed archive checks.

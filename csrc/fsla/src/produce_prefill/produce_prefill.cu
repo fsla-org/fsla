@@ -51,8 +51,8 @@ void encode_weights(CUtensorMap* maps, const Tensor& weights, I64 heads, I64 col
 void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain_bias, Tensor v_W,
          std::vector<Tensor> digits, std::vector<Tensor> scales, std::vector<Tensor> masks,
          Tensor values, Tensor density, Tensor counts, std::vector<Tensor> lo,
-         std::optional<Tensor> gains, std::vector<I64> widths, std::vector<I64> codes,
-         std::vector<I64> gain_slots, std::vector<I64> descriptor) {
+         std::optional<Tensor> gains, std::optional<Tensor> maxima, std::vector<I64> widths,
+         std::vector<I64> codes, std::vector<I64> gain_slots, std::vector<I64> descriptor) {
   const auto device = check_arch_table(x, "the producer's hidden states");
   const DeviceGuard guard(device);
   const auto& card = card_of(device);
@@ -80,8 +80,9 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
     }
   }
   STD_TORCH_CHECK(
-      static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0) && gains.has_value() == with_lo,
-      "the producer's lo planes and gains must match the descriptor's residues");
+      static_cast<I64>(lo.size()) == (with_lo ? 2 * levels : 0) && gains.has_value() == with_lo
+          && maxima.has_value() == with_lo,
+      "the producer's lo planes, gains and maxima must match the descriptor's residues");
   //: The descriptor and hidden map describe the input. Output planes share the requested stride.
   const I64 tokens = values.dim() == 4 ? values.size(1) : 0;
   STD_TORCH_CHECK(
@@ -139,9 +140,13 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
         !destination.masked || args.level[destination.level].mask[destination.side != 0] != nullptr,
         "a level that can make zeros takes its mask");
   }
-  if (with_lo)
+  if (with_lo) {
+    args.maximum_count = checked.maximum_slots(args.maximum_slot);
     operand(*gains, device, Dtype::Float, {batch, heads, gain_count, tokens},
             "the producer's gains");
+    operand(*maxima, device, Dtype::Float, {batch, heads, args.maximum_count, tokens},
+            "the producer's maxima", alignof(float));
+  }
 
   OperandRanges storage;
   storage.add_hidden(x, input);
@@ -153,6 +158,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   storage.add(density, true);
   storage.add(counts, true);
   if (gains) storage.add(*gains, true);
+  if (maxima) storage.add(*maxima, true);
   for (const auto* planes : {&digits, &scales, &masks, &lo})
     for (const auto& plane : *planes) storage.add(plane, true);
 
@@ -167,6 +173,7 @@ void run(Tensor x, Tensor route_W, std::optional<Tensor> route_bias, Tensor gain
   args.gain_bias = gain_bias.const_data_ptr<float>();
   args.values = static_cast<__nv_bfloat16*>(values.mutable_data_ptr());
   args.gains = with_lo ? gains->mutable_data_ptr<float>() : nullptr;
+  args.maxima = with_lo ? maxima->mutable_data_ptr<float>() : nullptr;
   args.counts = reinterpret_cast<std::uint64_t*>(counts.mutable_data_ptr<I64>());
   args.density = density.mutable_data_ptr<std::uint8_t>();
   args.batch = static_cast<int>(batch);

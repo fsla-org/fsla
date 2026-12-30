@@ -53,6 +53,7 @@ REGISTRATION_TU = REPO / "csrc" / "fsla" / "fsla_api.cpp"
 
 #: The device translation units an entry's definition may live in.
 DEVICE_TUS = tuple(sorted(SRC.glob("*/*.cu")))
+OWED_BINDINGS = SRC / "common" / "plan" / "backward.cu"
 
 #: THE ENTRIES THAT ISSUE NO LAUNCH OF THEIR OWN, each with the reason it issues none.
 #: Named rather than pattern-matched: "it looked like a query" is how an entry that
@@ -170,18 +171,29 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     """
     namespace, _, entry = entry.rpartition("::")
     match = None
-    for path in (*DEVICE_TUS, REGISTRATION_TU):
+    for path in (*DEVICE_TUS, REGISTRATION_TU, OWED_BINDINGS):
         # Several families register a function called run.
-        if namespace and f"namespace {namespace} {{" not in path.read_text():
+        text = path.read_text()
+        if namespace:
+            _, _, text = text.partition(f"namespace {namespace} {{")
+        if not text:
             continue
         #: a definition at namespace scope: its line starts at the margin, so an indented call of the same name is no match
         match = re.search(rf"^[\w:<>,&*][\w:<>,\s&*]*?\b{entry}\(.*?\)\s*\{{\n(.*?)\n^\}}",
-                          path.read_text(), re.M | re.S)
+                          text, re.M | re.S)
         if match:
             break
     assert match, (
         f"cannot find the definition of {entry}; it is registered as an operator, so it is "
         f"a named function in a device translation unit or in {REGISTRATION_TU.name}")
+    if path == OWED_BINDINGS:
+        # The whole body must be a single call to the matching descriptor refusal.
+        # Once a real entry replaces its stub it must pass the ordinary launch guard.
+        serving = name.removesuffix("_bytes")
+        kernel = "produce_prefill_backward" if serving == "produce_prefill_backward" else "prefill_backward"
+        body = " ".join(match.group(1).split())
+        assert body == f'plan::match_owed<plan::{kernel}::Kernel>(descriptor, "{serving}");'
+        return
     first, guard = [line.strip() for line in match.group(1).splitlines() if line.strip()][:2]
     assert guard == "const DeviceGuard guard(device);", f"{name} must select the admitted device"
     assert "current_stream(device)" in match.group(1), f"{name} must use the admitted device stream"
