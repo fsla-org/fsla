@@ -7,11 +7,11 @@ load("//bazel/private:selfcheck.bzl", "header_selfcheck_sources")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 
 #: the directories of `src/`, each its own package
-SRC_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "readout", "readout/blackwell"]
+SRC_DIRS = ["carry", "carry/blackwell", "carry_backward_plan", "carry_backward_read", "carry_backward_write", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "intra_backward", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "produce_prefill_backward", "readout", "readout/blackwell", "readout_backward"]
 
 #: the directories of `src/` that hold headers, each with its headers' self-check units: a family whose kernel is not built holds its
 #: `arms.bzl` alone
-HEADER_DIRS = ["carry", "carry/blackwell", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "readout", "readout/blackwell"]
+HEADER_DIRS = ["carry", "carry/blackwell", "carry_backward_plan", "carry_backward_read", "carry_backward_write", "carry_plan", "carry_plan/blackwell", "common", "common/atoms", "common/plan", "common/produce", "decode", "decode/blackwell", "intra", "intra/blackwell", "intra_backward", "produce_decode", "produce_decode/blackwell", "produce_prefill", "produce_prefill/blackwell", "produce_prefill_backward", "readout", "readout/blackwell", "readout_backward"]
 
 #: All CUDA units use the FSLA, planner, generated, Python and PyTorch headers.
 UNIT_DEPS = [

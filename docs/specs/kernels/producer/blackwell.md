@@ -95,12 +95,14 @@ time, and within a stage the pair's live blocks.
    tile and a thread holds its tokens' gains for the head's other tiles. A [tied](../../interface/routing.md#tied-copies)
    level's digits are the write level's, stored again in the term's plane with the term's own scale. A level whose
    activation can make exact zeros also gets its [mask](../../interface/masks.md#mask-bit): one ballot a digit column
-   across the warp's 32 tokens is the mask word. The arm with the [lo plane](../../precision/lo-plane.md) stores each
-   digit's signed residual beside it and the gains it applied.
+   across the warp's 32 tokens is the mask word. A valid token contributes a bit if its centered
+   logit exceeds the final threshold, before squaring and rounding. The arm with the
+   [lo plane](../../precision/lo-plane.md) saves signed residuals, gains and the ungained maximum
+   of each level-zero solve with gains on every use.
 6. **Values.** The value columns ride in one of the head's tiles and take no solve. Their sums round once to BF16 and
    are stored from registers, token-major.
 7. **Density.** Each sequence and write head has its own counters. For each masked row a
-   solver warp adds its live digit count after rounding. Each CTA signals completion once.
+   solver warp adds the count of active bits in its structural mask. Each CTA signals completion once.
    Warp zero of the last CTA for that writer writes the writer's [density](../../interface/density.md#rows)
    matrix in parallel. A level [without a mask](../../interface/masks.md#no-mask-dense) takes its
    byte from the declaration. A tied read shares the write count.

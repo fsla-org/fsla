@@ -1,0 +1,35 @@
+{
+  "name": "depth3",
+  "doc": "Depth 3 of the backward call. Unused positions are zero.",
+  "facts": {
+    "levels": {
+      "value": 3,
+      "declared_by": "the depth of the call's routing, 1 to 4 (common/plan/produce_geometry.h kMaxLevels)"
+    },
+    "width_1": {
+      "value": {
+        "lo": 1,
+        "hi": 256
+      },
+      "declared_by": "level 1's logical width, as the routing declares it, 1 to 256 (common/plan/produce_geometry.h kTileColumns), any width: the aligned width the kernels read is the one shared padding function's (fsla/routing/topology.py padded_level_width), never a fact; 0 for a level beyond the call's `levels`"
+    },
+    "width_2": {
+      "value": {
+        "lo": 1,
+        "hi": 256
+      },
+      "declared_by": "level 2's logical width, as the routing declares it, 1 to 256 (common/plan/produce_geometry.h kTileColumns), any width: the aligned width the kernels read is the one shared padding function's (fsla/routing/topology.py padded_level_width), never a fact; 0 for a level beyond the call's `levels`"
+    },
+    "width_3": {
+      "value": {
+        "lo": 1,
+        "hi": 256
+      },
+      "declared_by": "level 3's logical width, as the routing declares it, 1 to 256 (common/plan/produce_geometry.h kTileColumns), any width: the aligned width the kernels read is the one shared padding function's (fsla/routing/topology.py padded_level_width), never a fact; 0 for a level beyond the call's `levels`"
+    },
+    "width_4": {
+      "value": 0,
+      "declared_by": "level 4's logical width, as the routing declares it, 1 to 256 (common/plan/produce_geometry.h kTileColumns), any width: the aligned width the kernels read is the one shared padding function's (fsla/routing/topology.py padded_level_width), never a fact; 0 for a level beyond the call's `levels`"
+    }
+  }
+}

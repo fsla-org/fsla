@@ -70,8 +70,8 @@ struct OperandRanges {
     std::size_t bytes;
   };
 
-  //: FIXED by five inputs, values, density, counts, gains and four pairs of planes per level.
-  Range ranges[5 + 4 + 4 * 2 * Layout::kMaxLevels];
+  //: FIXED by five inputs, values, density, counts, gains, maxima and four pairs per level.
+  Range ranges[5 + 5 + 4 * 2 * Layout::kMaxLevels];
   int used = 0;
 
   //: Include the gaps so even an output in the last sequence is checked before any write.
@@ -113,6 +113,21 @@ struct Routing {
   int rows = 0, gain_count = 0;
   I64 routing = 0;
   HiddenLayout input;
+
+  //: One extra maximum per distinct level-zero solve lacking an ungained scale on every use.
+  int maximum_slots(std::int8_t* slots) const {
+    const auto tied = target[0].tied;
+    bool save_write = gain_slot[0] >= 0;
+    for (int g = 0; g < call.read_terms; ++g)
+      if ((tied & (1u << g)) && gain_slot[g + 1] < 0) save_write = false;
+    int count = 0;
+    slots[0] = save_write ? static_cast<std::int8_t>(count++) : -1;
+    for (int g = 0; g < call.read_terms; ++g) {
+      const bool save = !(tied & (1u << g)) && gain_slot[g + 1] >= 0;
+      slots[g + 1] = save ? static_cast<std::int8_t>(count++) : -1;
+    }
+    return count;
+  }
 };
 
 inline Routing checked_routing(const Tensor& x, const Tensor& route_W,

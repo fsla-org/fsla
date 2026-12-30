@@ -50,6 +50,9 @@ def test_a_cells_arms_are_the_subjects_it_takes(binary):
 def test_a_layer_cells_arms_are_the_layer_subjects_its_facts_take(binary):
     names = set(provider.arms(by_name(LAYER_DECODE)))
     assert names == {
+        "kernel_readout_backward", "kernel_carry_backward_read", "kernel_carry_backward_write",
+        "kernel_carry_backward_plan", "kernel_carry_backward_plan_write",
+        "kernel_intra_backward", "kernel_produce_prefill_backward",
         "kernel_produce_prefill", "kernel_produce_decode", "projected_decode_empty", "projected_decode_populated",
         "projected_prefill_stateless", "projected_prefill_retaining",
         "op_prefill_stateless", "op_prefill_retaining", "op_decode_empty", "op_decode_populated", "layer_decode_populated",

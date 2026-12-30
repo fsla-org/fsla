@@ -16,6 +16,8 @@
 #include "plan/decode_arms.h"
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
+#include "plan/prefill_backward/contract.h"
+#include "plan/produce_prefill_backward/contract.h"
 #include "plan/prefill_arms.h"
 #include "plan/produce_decode/contract.h"
 #include "plan/produce_decode_arms.h"
@@ -60,6 +62,36 @@ struct ProduceDecode {
 struct ProducePrefill {
   static constexpr std::string_view name = "produce_prefill";
   using Kernels = std::tuple<produce_prefill::Kernel>;
+};
+
+struct CarryBackwardPlan {
+  static constexpr std::string_view name = "carry_backward_plan";
+  using Kernels = std::tuple<prefill_backward::Kernel>;
+};
+
+struct CarryBackwardRead {
+  static constexpr std::string_view name = "carry_backward_read";
+  using Kernels = std::tuple<prefill_backward::Kernel>;
+};
+
+struct CarryBackwardWrite {
+  static constexpr std::string_view name = "carry_backward_write";
+  using Kernels = std::tuple<prefill_backward::Kernel>;
+};
+
+struct IntraBackward {
+  static constexpr std::string_view name = "intra_backward";
+  using Kernels = std::tuple<prefill_backward::Kernel>;
+};
+
+struct ProducePrefillBackward {
+  static constexpr std::string_view name = "produce_prefill_backward";
+  using Kernels = std::tuple<produce_prefill_backward::Kernel>;
+};
+
+struct ReadoutBackward {
+  static constexpr std::string_view name = "readout_backward";
+  using Kernels = std::tuple<prefill_backward::Kernel>;
 };
 
 }  // namespace family
@@ -245,5 +277,48 @@ struct ArmFamily<family::ProducePrefill> {
     return arm(d).residues == produce_prefill::Reader::residues(d).lo;
   }
 };
+
+//: An owed entry has no compiled key. The arm generator must report a coverage gap if
+//: a descriptor starts serving this entry before its owner supplies the numerical matcher.
+template <typename K>
+struct OwedMatcher {
+  using Facts = typename K::Descriptor;
+  using Arm = std::array<int, 0>;
+  using Reach = fsla::plan::Reach<Arm, 1>;
+  static constexpr std::array<const char*, 0> fields{};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/kernel_arms.h";
+
+  static constexpr Arm key(const Arm& a) { return a; }
+
+  static constexpr Reach reach(const Facts&) {
+    Reach result;
+    result.hole();
+    return result;
+  }
+
+  static constexpr Arm arm(const Facts& d) { return reach(d).one(); }
+
+  static std::string read(const Facts& d) { return spell<K>(d); }
+
+  static bool launch_reflects(const Facts&) { return false; }
+};
+
+template <>
+struct ArmFamily<family::CarryBackwardPlan> : OwedMatcher<prefill_backward::Kernel> {};
+
+template <>
+struct ArmFamily<family::CarryBackwardRead> : OwedMatcher<prefill_backward::Kernel> {};
+
+template <>
+struct ArmFamily<family::CarryBackwardWrite> : OwedMatcher<prefill_backward::Kernel> {};
+
+template <>
+struct ArmFamily<family::IntraBackward> : OwedMatcher<prefill_backward::Kernel> {};
+
+template <>
+struct ArmFamily<family::ProducePrefillBackward> : OwedMatcher<produce_prefill_backward::Kernel> {};
+
+template <>
+struct ArmFamily<family::ReadoutBackward> : OwedMatcher<prefill_backward::Kernel> {};
 
 }  // namespace fsla::plan

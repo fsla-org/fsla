@@ -18,6 +18,13 @@ SUBJECTS = {
     "kernel_readout": ("carry", False, False),
     "kernel_produce_prefill": ("layer", False, False),
     "kernel_produce_decode": ("layer", False, False),
+    "kernel_readout_backward": ("layer", False, False),
+    "kernel_carry_backward_plan": ("layer", False, False),
+    "kernel_carry_backward_plan_write": ("layer", False, False),
+    "kernel_carry_backward_read": ("layer", False, False),
+    "kernel_carry_backward_write": ("layer", False, False),
+    "kernel_intra_backward": ("layer", False, False),
+    "kernel_produce_prefill_backward": ("layer", False, False),
     "projected_prefill_stateless": ("layer", False, False),
     "projected_prefill_retaining": ("layer", False, False),
     "op_prefill_stateless": ("layer", False, False),
@@ -72,7 +79,7 @@ def entry_name(arm, cell):
     return "%s_%s" % (arm, cell)
 
 def timing_entries():
-    """One timing entry an arm and a cell (`measure.provider:timed`, the arm its `params` name); returns the names."""
+    """Declare every timing entry. Return just the forward names for the inference memory session."""
     names = []
     for arm, (kind, decodes, continues) in SUBJECTS.items():
         for cell, fields in sorted(CELLS.items()):
@@ -87,7 +94,8 @@ def timing_entries():
                 executor = "measure.provider:timed",
                 params = json.encode({"arm": arm, "scope": arm.split("_")[0]}),
             )
-            names.append(entry_name(arm, cell))
+            if "backward" not in arm.split("_"):
+                names.append(entry_name(arm, cell))
     return names
 
 def diff_sides():

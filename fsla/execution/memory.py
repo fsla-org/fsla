@@ -3,9 +3,21 @@
 """Peak live storage at the selected prefill boundary."""
 from __future__ import annotations
 
+from math import prod
+
 from fsla.execution.context import ExecutionContext
 from fsla.execution.geometry import _block_floor, _physical, _shape, _StepShape
-from fsla.execution.strategies import ExecutionStrategy, HeadFirst, InfeasibleStrategy, TokenFirst, _positive
+from fsla.execution.strategies import (
+    ExecutionStrategy,
+    ForwardStrategy,
+    HeadFirst,
+    InfeasibleStrategy,
+    ReadFirst,
+    TokenFirst,
+    TrainingStrategy,
+    WriteFirst,
+    _positive,
+)
 from fsla.ops.produce import hidden_copy_bytes
 
 
@@ -39,7 +51,13 @@ def step_bytes(context: ExecutionContext, tokens: int) -> tuple[int, int]:
 
 def working_memory_bytes(context: ExecutionContext, strategy: ExecutionStrategy) -> int:
     """Peak live tensor bytes allocated by this call, including its result and excluding caller storage."""
-    return _peak(context, strategy, _shape(context, strategy))
+    if context.training is not None:
+        if not isinstance(strategy, TrainingStrategy):
+            raise TypeError("training requires a TrainingStrategy")
+        shape = _shape(context, strategy.forward)
+        forward, read, write = training_bytes(context, strategy.forward, shape)
+        return max(forward, read if isinstance(strategy.backward, ReadFirst) else write)
+    return max(_phase_bytes(context, strategy, _shape(context, strategy)))
 
 
 def _input_bytes(c: ExecutionContext, sequences: int, length: int) -> int:
@@ -71,11 +89,100 @@ def _step_storage(context, shape, sizes):
     return sizes[shape]
 
 
-def _peak(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes=None) -> int:
-    return max(_phase_bytes(c, strategy, p, sizes))
+def _scan_peak(c, p, read_first):
+    """Peak additional bytes of one block. Only the first visit retains destinations.
+
+    Equal full segments have increasing retention on pass one and decreasing retention on
+    pass two. Evaluate the maximum of each run, plus the tail, in traversal order.
+    """
+    writers = p.block_sequences * p.block_heads
+    width, channels = sum(c.widths), c.value_width
+    per_read = 4 * writers * c.read_terms * width
+    per_write = 4 * writers * (width + channels)
+    replay = writers * c.state_bytes_per_head if p.steps > 1 else 0
+    reverse = 4 * writers * prod(c.widths) * (channels + 1) if p.steps > 1 else 0
+    groups = []
+    if p.steps > 1:
+        groups.append((p.tokens, p.steps - 1))
+    groups.append((c.length - (p.steps - 1) * p.tokens, 1))
+    retained = peak = 0
+    for first, ascending in ((True, read_first), (False, not read_first)):
+        state = replay if ascending else reverse
+        for length, count in (groups if ascending else reversed(groups)):
+            physical = _physical(length)
+            own = physical * (per_read if ascending else per_write)
+            other = physical * (per_write if ascending else per_read)
+            seeds = 4 * writers * physical * (channels + 1)
+            cotangent = 2 * writers * physical * channels
+            if first:
+                retained += own * (count - 1)
+            if first or p.steps > 1:
+                peak = max(peak, state + retained + seeds + cotangent)
+            peak = max(peak, state + retained + own + seeds)
+            if first:
+                retained += own
+            else:
+                dx = 4 * p.block_sequences * length * c.hidden_width if c.training.edges & 1 else 0
+                copy = _input_bytes(c, p.block_sequences, length)
+                peak = max(peak, state + retained + own + dx + copy)
+                retained -= count * other
+    return peak
 
 
-def _phase_bytes(c: ExecutionContext, strategy: ExecutionStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
+def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
+    """Forward, read-first backward and write-first backward allocation bounds.
+
+    Include all saves even during the last forward step and retained-graph backward. Each owner
+    includes new numerical scratch here when admitting the first context that requires it.
+    """
+    training = c.training
+    if training is None:
+        raise ValueError("expected a training context")
+    writers = p.block_sequences * p.block_heads
+    total = c.batch * c.write_heads
+    rows = writers * _physical(p.tokens)
+    full_rows = total * _physical(c.length)
+    width, levels, terms = sum(c.widths), len(c.widths), c.read_terms
+    workspace, inputs = _step_storage(c, p, sizes)
+    factors = 4 * rows * (1 + terms * (levels > 1))
+    operands = inputs - factors - c.aliased_mask_digits * rows // 8
+    joint = 4 * rows * (c.value_width + 1)
+    density = (1 + terms) * levels
+    counts = 8 * writers * (1 + c.producer_rows)
+    copy = _input_bytes(c, p.block_sequences, p.tokens)
+    vectors = 2 * total * c.length * c.value_width
+    result = c.batch * c.length * c.hidden_width * 2 if c.output == "full" else 0
+    state = c.state_bytes_per_head if p.steps > 1 else 0
+    forward_state = (total if isinstance(strategy, TokenFirst) else writers) * state
+    if training.edges:
+        extra = (terms + 1) * width + 4 * (c.gain_columns + training.maxima)
+        retained = full_rows * ((operands + joint) // rows + extra) + total * p.steps * density
+        live = retained
+    else:
+        retained = 0
+        live = operands + joint + writers * density
+    forward = vectors + max(live + forward_state + max(counts + copy, workspace + factors), retained + result)
+    projection = vectors + result + training.output_weight
+    if not training.edges:
+        return forward, projection, projection
+    fixed = retained + projection + vectors + training.accumulation
+    read_first = fixed + max(_scan_peak(c, p, True), training.returned)
+    write_first = fixed + max(_scan_peak(c, p, False), training.returned)
+    return forward, read_first, write_first
+
+
+def _priced(c: ExecutionContext, strategy: ForwardStrategy, sizes) -> tuple[int, ExecutionStrategy]:
+    """Return the complete strategy that attains this candidate's peak."""
+    p = _shape(c, strategy)
+    if c.training is None:
+        return max(_phase_bytes(c, strategy, p, sizes)), strategy
+    forward, read, write = training_bytes(c, strategy, p, sizes)
+    if max(forward, read) <= max(forward, write):
+        return max(forward, read), TrainingStrategy(strategy, ReadFirst())
+    return max(forward, write), TrainingStrategy(strategy, WriteFirst())
+
+
+def _phase_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
     """Bytes live at producer, attention and output projection, in order.
 
     A single token range takes the head-first path in either order. The regular step bounds
@@ -165,7 +272,7 @@ def _largest_fitting_tokens(context, budget, order, max_heads, sizes, minimum=1)
     def fits(tokens):
         choice = _candidate(context, order, max_heads, tokens)
         try:
-            return _peak(context, choice, _shape(context, choice), sizes) <= budget
+            return _priced(context, choice, sizes)[0] <= budget
         except _StepTooLarge:
             return False
 
@@ -175,6 +282,10 @@ def _largest_fitting_tokens(context, budget, order, max_heads, sizes, minimum=1)
     if minimum >= context.length:
         return None
     hi = _split_windows(context)
+    if context.training is not None:
+        # A short last range changes retention at the second traversal's first visit.
+        return next((span for span in range(hi * context.window, minimum - 1, -context.window)
+                     if fits(span)), None)
     # Growing the span past the batch pitch adds a copy that every larger regular span also needs.
     lo = (minimum - 1) // context.window
     while lo < hi:

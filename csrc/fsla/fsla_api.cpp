@@ -14,6 +14,12 @@
 #include <vector>
 
 #include "carry/api.cuh"
+#include "carry_backward_plan/api.cuh"
+#include "carry_backward_read/api.cuh"
+#include "carry_backward_write/api.cuh"
+#include "intra_backward/api.cuh"
+#include "produce_prefill_backward/api.cuh"
+#include "readout_backward/api.cuh"
 #include "carry_plan/api.cuh"
 #include "decode/api.cuh"
 #include "produce_decode/api.cuh"
@@ -40,13 +46,42 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def(
       "produce_prefill(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor(a!)[] digits, Tensor(b!)[] scales, Tensor(c!)[] masks, Tensor(d!) values, "
-      "Tensor(e!) density, Tensor(f!) counts, Tensor(g!)[] lo, Tensor(h!)? gains, int[] widths, int[] codes, "
-      "int[] gain_slots, int[] descriptor) -> ()");
+      "Tensor(e!) density, Tensor(f!) counts, Tensor(g!)[] lo, Tensor(h!)? gains, Tensor(i!)? maxima, "
+      "int[] widths, int[] codes, int[] gain_slots, int[] descriptor) -> ()");
 
   m.def(
       "carry(Tensor(a!) num, Tensor(b!) den, Tensor(c!) workspace, Tensor density, "
       "Tensor[] masks, int[] slots, Tensor[] read, Tensor[] write, Tensor writer, Tensor reader, "
       "Tensor values, Tensor(d)? entry, Tensor(d!)? exit, int[] descriptor, bool prepared) -> ()");
+
+  //: Backward entry schemas. The same descriptor check covers the layer and raw calls.
+  m.def(
+      "carry_backward_plan_bytes(int device, int[] masked, int[] widths, str consumer, int[] descriptor) -> int");
+  m.def(
+      "carry_backward_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, "
+      "int[] widths, str consumer, int[] descriptor) -> ()");
+  m.def(
+      "readout_backward(Tensor num, Tensor den, Tensor dy, Tensor(a!) dn, Tensor(b!) dd, "
+      "float eps, int[] descriptor) -> ()");
+  m.def(
+      "carry_backward_read(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
+      "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dn, Tensor dd, "
+      "Tensor(a!)[] d_read, Tensor(b!)? state, Tensor(c!) workspace, int[] descriptor) -> ()");
+  m.def(
+      "carry_backward_write(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
+      "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dn, Tensor dd, "
+      "Tensor(a!)[] d_write, Tensor(b!) d_values, Tensor(c!)? adjoint, Tensor(d!) workspace, int[] descriptor) -> ()");
+  m.def(
+      "intra_backward(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
+      "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dn, Tensor dd, "
+      "Tensor(a!)[] d_read, Tensor(b!)[] d_write, Tensor(c!) d_values, int[] descriptor) -> ()");
+  m.def(
+      "produce_prefill_backward(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
+      "Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, Tensor[] masks, int[] slots, "
+      "Tensor[] read_lo, Tensor[] write_lo, Tensor gains, Tensor maxima, Tensor[] d_read, Tensor[] d_write, "
+      "Tensor d_values, Tensor(a!)? dx, Tensor(b!)? d_route_W, Tensor(c!)? d_route_bias, "
+      "Tensor(d!)? d_gain_bias, Tensor(e!)? d_v_W, int[] widths, int[] codes, int[] gain_slots, "
+      "int[] descriptor) -> ()");
 
   // ---- the planner: the descriptors (host only) ------------
   m.def("fsla_carry_arms() -> int[][]");
@@ -75,6 +110,13 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 }
 
 STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
+  m.impl("carry_backward_plan_bytes", TORCH_BOX(&fsla::carry_backward_plan::bytes));
+  m.impl("carry_backward_plan", TORCH_BOX(&fsla::carry_backward_plan::run));
+  m.impl("readout_backward", TORCH_BOX(&fsla::readout_backward::run));
+  m.impl("carry_backward_read", TORCH_BOX(&fsla::carry_backward_read::run));
+  m.impl("carry_backward_write", TORCH_BOX(&fsla::carry_backward_write::run));
+  m.impl("intra_backward", TORCH_BOX(&fsla::intra_backward::run));
+  m.impl("produce_prefill_backward", TORCH_BOX(&fsla::produce_prefill_backward::run));
   m.impl("carry_plan", TORCH_BOX(&fsla::carry_plan::run));
   m.impl("carry", TORCH_BOX(&fsla::carry::run));
   m.impl("fsla_carry_arms", TORCH_BOX(&fsla::carry::arms));

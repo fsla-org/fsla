@@ -37,7 +37,7 @@ hidden width, its logical widths, its gains and its value width, and the launch 
 
 ## Publishing writer densities
 
-A run belongs to one writer. Each solver warp adds its post-rounding live count to the
+A run belongs to one writer. Each solver warp adds its structural support count to the
 writer's row using the same predicate as the mask ballot. The counter array is contiguous
 int64 `[B, H_w, rows + 1]`. The final slot holds the completion count. The launch clears the
 array once on its stream before the kernel. Tied read rows need no additional counter.
@@ -201,6 +201,16 @@ Width 16 writes immediately. At larger widths an odd chunk writes the pair at th
 offset. `store_zeros` continues the same sequence, so a partial even chunk is emitted with its
 zero neighbor. Only the digit and residue stores are paired. Each chunk keeps its ballots and live count.
 The last store happens before the accumulator release for an in-place row.
+
+The final sparse sweep compares the centered logits with the final threshold. Each group
+of four digits carries four support predicates alongside the four rounded values. The ballot
+and live count share the predicates with the input tail excluded. This leaves the ballot
+independent of the normalized excess, its square and both byte conversions.
+
+In the saved variant, the host assigns one extra column to each level-zero solve that
+lacks an ungained use. Its solver stores the FP32 maximum once per token before applying
+any gain. This adds four bytes per selected solve and physical token. Tied reads still
+get separate weighted scales. No additional projection, launch or synchronization is needed.
 
 Each component's line is stated here before its code: who executes it, how often, and what a trip issues.
 

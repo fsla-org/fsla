@@ -14,6 +14,7 @@ from fsla.execution.context import ExecutionContext, context_of
 from fsla.execution.prefill import execute
 from fsla.execution.selectors import default_execution
 from fsla.execution.strategies import ExecutionStrategy
+from fsla.execution.training import train_prefill
 from fsla.ops.decode import run_step
 from fsla.ops.prefill import op_value_width
 from fsla.ops.produce import produce_decode, require_bf16_hidden
@@ -134,10 +135,10 @@ class FSLA(nn.Module):
     ) -> tuple[torch.Tensor, LayerContinuation]:
         """Map BF16 hidden states to BF16 outputs and return the caller's continuation."""
         state = _unpack_continuation(continuation)
-        if self.training:
-            raise BackwardNotImplemented("FSLA requires eval mode for inference. Call layer.eval() before forward.")
         if not isinstance(hidden_states, torch.Tensor) or hidden_states.ndim != 3:
             raise ValueError("FSLA expects hidden states shaped [batch, tokens, hidden]")
+        if self.training and state is not None:
+            raise BackwardNotImplemented("Training takes no supplied continuation. Use eval mode for stateful inference.")
         if hidden_states.shape[1] == 1 and state is not None:
             y = self._decode(hidden_states, state, output="full")
         else:
@@ -152,7 +153,7 @@ class FSLA(nn.Module):
             raise ValueError(f"output projection is on {self.o_proj.weight.device}, hidden states are on {x.device}")
         if output == "full" and self.o_proj.weight.dtype != torch.bfloat16:
             raise TypeError("FSLA inference requires torch.bfloat16 output projection weights")
-        if output == "full" and requires_backward(self.o_proj.weight):
+        if not self.training and output == "full" and requires_backward(self.o_proj.weight):
             raise BackwardNotImplemented("FSLA inference has no reverse pass. Run under torch.no_grad().")
 
     def _decode(self, x: torch.Tensor, state, *, output: str) -> torch.Tensor:
@@ -164,6 +165,13 @@ class FSLA(nn.Module):
 
     def _prefill(self, x: torch.Tensor, state, *, output: str):
         self._check_call(x, output)
+        if self.training:
+            if state is not None or not x.is_cuda:
+                raise BackwardNotImplemented("Training requires stateless CUDA prefill. Use eval mode for inference.")
+            with torch.cuda.device(x.device):
+                if torch.cuda.is_current_stream_capturing():
+                    raise BackwardNotImplemented("Training graph capture is unsupported")
+            return train_prefill(self, context_of(self, x, stateful=False, output=output), x), None
         context = context_of(self, x, stateful=state is not None, output=output)
         return execute(self, context, x, state), state
 

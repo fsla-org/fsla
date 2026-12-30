@@ -17,12 +17,21 @@ The prefill's published math is over the rows and the values. The fp64 oracle ta
 row is zero (if it is not, the result may be wrong); a bit of 1 guarantees nothing. How the kernels use the bits is not
 exposed: <a id="suggestion"></a>the masks are a suggestion the kernels may take. Decode takes no mask: its step ballots the digits it loads.
 
-<a id="mask-bit"></a>The producer emits the prefill's masks, its bit saying the quantized u8 digit is nonzero (balloted in the epilogue that
-writes it). <a id="no-mask-dense"></a>A write level or read term's level whose declared activation cannot make exact zeros has no mask (absent, dense) and the density
-byte of its logical over its aligned width (255 where they are one), from the declaration and never from the data; one that can make zeros always gets its mask from the producer. The helpers
-`fsla.masks_and_density(routes)` and `fsla.density_of_masks(routes, masks)` build them on the operands' device with no
-host read. For custom inputs the helper computes each mask from its own stored digits, even when the
-topology describes a shared solve. <a id="known-dense"></a>A caller of `fsla.masks_and_density` can name the levels it knows are dense, its optional argument
+<a id="mask-bit"></a>The prefill producer records the structural support of each sparse solve. A logical
+digit is active exactly when its centered logit strictly exceeds the solver's final threshold. Ties
+are inactive. This decision precedes normalization, squaring, byte rounding and gains. The computed
+threshold depends on solver precision. A positive activation can round to zero in both saved bytes
+and still have an active bit. Tied reads reuse the write mask, including when their gains differ.
+The producer uses this same rule with and without saved residuals.
+
+<a id="no-mask-dense"></a>Softmax has no mask. Its density is the logical width divided by the aligned
+width. The producer clears sparse bits for both token and digit padding.
+
+For custom operands, `fsla.masks_and_density(routes)` computes each mask from its own stored digits.
+These masks suffice for forward execution. Only the producer's structural masks certify activation
+support for differentiation. A direct floating input can have a nonzero derivative at a zero entry.
+`fsla.density_of_masks(routes, masks)` counts the supplied bits on device for either kind of mask.
+<a id="known-dense"></a>A caller of `fsla.masks_and_density` can name the levels it knows are dense, its optional argument
 `dense`: they get no mask. Nothing is skipped where there is no mask, so naming a level that has zeros costs time and
 changes no result.
 

@@ -1,0 +1,55 @@
+{
+  "name": "call",
+  "doc": "Backward prefill block geometry. Validate tile multiples and related extents at binding.",
+  "facts": {
+    "d_v": {
+      "value": {
+        "lo": 8,
+        "hi": 128
+      },
+      "declared_by": "the value width of the call's state"
+    },
+    "tokens": {
+      "value": {
+        "lo": 64,
+        "hi": 2147483584
+      },
+      "declared_by": "Physical tokens in the segment, including final tile padding."
+    },
+    "batch_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 536870911
+      },
+      "declared_by": "B times H_w times G, the flat term count: the extent the kernels' queues and grids are sized by"
+    },
+    "stateful": {
+      "value": {
+        "lo": 0,
+        "hi": 1
+      },
+      "declared_by": "Private replay or adjoint boundary for a segmented call."
+    },
+    "read_terms": {
+      "value": {
+        "lo": 1,
+        "hi": 16
+      },
+      "declared_by": "Read products summed per writer before normalization."
+    },
+    "write_heads": {
+      "value": {
+        "lo": 1,
+        "hi": 536870911
+      },
+      "declared_by": "Write heads per sequence in this block."
+    },
+    "logical_tokens": {
+      "value": {
+        "lo": 1,
+        "hi": 2147483647
+      },
+      "declared_by": "Input tokens in this segment before the final routing tile is filled."
+    }
+  }
+}

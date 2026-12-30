@@ -459,6 +459,12 @@ def _roster() -> dict[str, tuple[str, bool, bool]]:
 _ROSTER = _roster()
 
 
+def _backward(fx, *, kernel):
+    from measure.backward import prepare
+
+    return prepare(kernel, fx).launch()
+
+
 def _subjects() -> dict[str, Subject]:
     """Keep the exported names and the callable boundaries in one-to-one correspondence."""
     builders = {
@@ -473,6 +479,10 @@ def _subjects() -> dict[str, Subject]:
         "op_prefill_synthetic_stateless": prefill_op,
         "op_prefill_synthetic_retaining": op_prefill_synthetic_retaining,
     }
+    for kernel in ("readout_backward", "carry_backward_plan", "carry_backward_plan_write",
+                   "carry_backward_read", "carry_backward_write",
+                   "intra_backward", "produce_prefill_backward"):
+        builders[f"kernel_{kernel}"] = partial(_backward, kernel=kernel)
     for scope in ("op", "projected", "layer"):
         for mode in ("stateless", "retaining", "continued"):
             builders[f"{scope}_prefill_{mode}"] = partial(

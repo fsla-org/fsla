@@ -5,13 +5,13 @@
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/density.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/execution.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
-{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "bbd2c90cdc599106", "target": "docs/specs/precision/formats.md#scale-range"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "e2014a1332f8316c", "target": "docs/specs/precision/formats.md#scale-range"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/state/format.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "fsla/__init__.py"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "f02f35b309ebfb4d", "target": "fsla/__init__.py::FSLAState"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "ba66081bbebd7f49", "target": "fsla/__init__.py::InfeasibleStrategy"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "f37428efaffb8ff6", "target": "fsla/__init__.py::LayerContinuation"}
-{"pinned_at": "168c22eee544", "reviewed": true, "sha256": "cdfa6b1c6b9beba2", "target": "fsla/__init__.py::__all__"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "884de79af33cffdc", "target": "fsla/__init__.py::__all__"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "tests/integration/cpu_reference.py"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "tests/integration/low_level.py"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "tests/integration/stateful_layer.py"}

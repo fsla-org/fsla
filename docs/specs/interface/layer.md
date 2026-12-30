@@ -1,6 +1,6 @@
 ---
 id: interface/layer
-spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, execution)` owns the projections, refuses training mode, and always returns its continuation.
+spec: The layer `FSLA(routing, *, hidden_size, num_heads, d_v, execution)` owns the projections, checks descriptor coverage and returns its continuation.
 applies-to:
   - "fsla/layer.py"
   - "fsla/projections.py"
@@ -33,7 +33,9 @@ Each `RoutingTerm` controls its own gain. The layer has no global gain flag.
 `v_proj` and `o_proj` are bf16 GEMMs with cuBLAS's fp32 compute type; `v_proj`'s bf16 output is the value operand as it is,
 narrowed once at the projection. The op returns `y` in bf16 and `o_proj` reads it directly, even under fp16 autocast. Decode
 is one token of a carried sequence with no host read inside -- the producer's launch, the decode step, the output
-projection -- capturable in a CUDA graph. `self.training` refuses, independently of gradient reachability.
+projection -- capturable in a CUDA graph. Training requires the complete
+[backward contract](../kernels/prefill-backward.md). An owed descriptor refuses the entire call
+before the first projection, including under no_grad. Training never advances a supplied continuation.
 Evaluation also refuses gradient-bearing operands, including a trainable output weight when the call
 uses it. Run inference under `torch.no_grad()` or with all participating operands frozen.
 Token-first projection writes each range into its slice of the final output. In a batch, consecutive
@@ -48,6 +50,8 @@ input and any supplied continuation.
 
 ```python
 def choose(context: fsla.ExecutionContext) -> fsla.ExecutionStrategy:
+    if context.training is not None:
+        return fsla.default_execution(context)
     if context.length <= 65_536:
         return fsla.HeadFirst()
     choices = (fsla.HeadFirst(max_tokens=65_536), fsla.TokenFirst(max_tokens=65_536))

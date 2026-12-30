@@ -45,8 +45,8 @@ def _rebuilt(block, lo, logical):
 
 def planes(made, again) -> dict:
     """``made``'s planes as slots -- each level-side's scale, digits and levels as the rows dequantize them, the values --
-    and its identities asserted (each fails the arm): no nonzero byte in a padded token or digit, a mask bit set exactly
-    where its digit is nonzero, the density the masks' own, and ``again`` (a second launch) the same bytes."""
+    and its identities asserted (each fails the arm): zero padding, structural support covering every nonzero
+    digit, density computed from the masks, and the same bytes across launches."""
     routes, out = made.routes, {}
     dequantized = dict(zip(("read", "write"), routes.dequantized(), strict=True))
     for side in ("read", "write"):
@@ -66,7 +66,7 @@ def planes(made, again) -> dict:
             if used:
                 assert not (words[..., -1, :] >> used).any(), f"padded token bit at row {row}, level {level}"
             live = made.masks.live(routes, row, level)
-            assert torch.equal(live, mask_digits(routes, row, level) != 0), f"mask mismatch at row {row}, level {level}"
+            assert not ((mask_digits(routes, row, level) != 0) & ~live).any(), f"mask omitted digit at {row}, {level}"
     assert torch.equal(made.density, density_of_masks(routes, made.masks))
     out["values"] = made.values
     for first, second in zip(_planes(made), _planes(again), strict=True):
@@ -82,6 +82,13 @@ def subject(call: Call) -> dict[str, torch.Tensor]:
         again = launch_prefill(x, declared, weights)
         lo_made = launch_prefill(x, declared, weights, lo=True)
     out = planes(made, again)
+    for plain, saved in zip(_planes(made), _planes(lo_made), strict=True):
+        assert torch.equal(plain, saved), "saving solves changed a forward operand"
+    layout = declared.layout()
+    for slot, side in enumerate(layout.maximum_sides):
+        scale = made.routes.write[0].scale if side == 0 else made.routes.read[0].scale[:, side - 1::layout.read_terms]
+        gain = lo_made.gain[:, :, layout.gain_offsets[side]]
+        assert torch.equal(lo_made.maxima[:, :, slot] * gain, scale), "saved maximum and gain disagree with scale"
     for side, lo_planes in zip(("read", "write"), lo_made.lo, strict=True):
         for level, lo in enumerate(lo_planes):
             logical = call.levels[0 if side == "read" else 1][level].shape[-1]

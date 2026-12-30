@@ -3,4 +3,4 @@
 {"pinned_at": "21c48514faa1", "reviewed": true, "sha256": "7d3f77edad359bd9", "target": "docs/rules/kernels/pipelines.md#where-an-operand-waits"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/intra.md"}
 {"pinned_at": "f13a5723e488", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/window.md"}
-{"pinned_at": "132fa81fc862", "reviewed": true, "sha256": "de14231581ce9388", "target": "docs/specs/precision/formats.md#cut-int8"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "9c8f6079c530237a", "target": "docs/specs/precision/formats.md#cut-int8"}

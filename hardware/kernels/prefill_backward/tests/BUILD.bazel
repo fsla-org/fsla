@@ -1,0 +1,42 @@
+"""Composed backward operation checks on the same cells as the individual kernels."""
+
+load("@fsla_tree//:tree.bzl", "TRACKED")
+load("//bazel:defs.bzl", "tree_part")
+load("//bazel:oracle.bzl", "arm", "kernel_oracle")
+load("//measure:backward.bzl", "BACKWARD_ORACLE")
+
+filegroup(
+    name = "oracle_pair",
+    srcs = [
+        "oracle_pair.py",
+        "//fsla/ops:constants",
+        "//fsla/ops:prefill",
+        "//fsla/ops:prefill_backward",
+        "//measure:backward",
+        "//tests/oracle:backward_inputs",
+        "//tests/oracle:backward_reference.py",
+        "//tests/oracle:reference.py",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+kernel_oracle(
+    name = "oracle",
+    visibility = ["//:__subpackages__"],
+    pair = "hardware.kernels.prefill_backward.tests.oracle_pair:composed",
+    arms = [
+        arm(
+            cell,
+            owed = "The composed training operation requires all its numerical entries",
+            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
+            timeout_s = 180,
+        )
+        for cell in BACKWARD_ORACLE
+    ],
+    data = [":oracle_pair"],
+)
+
+tree_part(
+    name = "tracked",
+    files = TRACKED[package_name()],
+)

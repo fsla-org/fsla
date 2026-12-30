@@ -69,6 +69,17 @@ A descriptor cache hit alone cannot establish that a plan is reusable.
 SELECTION IS GENERIC AND SWAPPABLE: descriptor, then matcher, then arm; the dispatch consumes the arm alone, so a
 matcher's logic -- a cost model among them -- is replaced without its callers changing.
 
+### First derivatives
+
+The [training node](../kernels/prefill-backward.md) uses two independent families. The
+`prefill_backward` registry serves the backward planner, both carry scans, intra and readout. It receives the aligned
+widths, state order, physical and logical length, value width, term count, writer geometry
+and presence of a private boundary. The `produce_prefill_backward` registry takes the logical
+producer geometry, both lengths and requested gradient bits in floating input order.
+Both registries start with owed contexts. A composed call uses the whole family. An isolated
+measurement requests its own entry with `serving`. Move a context to active coverage only when
+all its entries are built. The forward matchers read neither registry.
+
 ## Why
 
 Blake (2026-08-05): selection stays generic and swappable, so his own re-derivation of the heuristics later is a swap;

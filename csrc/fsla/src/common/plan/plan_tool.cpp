@@ -13,6 +13,8 @@
 #include "plan/kernel_arms.h"
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
+#include "plan/prefill_backward/contract.h"
+#include "plan/produce_prefill_backward/contract.h"
 #include "plan/step_memory.h"
 
 namespace {
@@ -152,7 +154,7 @@ int main(int argc, char** argv) {
   }
   if (argc % 2 == 0 || kernel.empty() || device_text.empty() || call_text.empty()) {
     refuse(
-        "usage: plan_tool --kernel decode|prefill|produce_decode|produce_prefill --device name=v,... --call name=v,... "
+        "usage: plan_tool --kernel FAMILY --device name=v,... --call name=v,... "
         "[--model text] [--serving kernel] (the kernel's descriptor of the call, and the producer's arm) | "
         "plan_tool --step tokens,sms,batch_terms,writers,channels,hidden,gains,read_mask,write_mask,widths...");
   }
@@ -165,13 +167,20 @@ int main(int argc, char** argv) {
     print_descriptor<Decode>(device_facts, call_facts, model, serving);
   } else if (kernel == "prefill") {
     print_descriptor<Prefill>(device_facts, call_facts, model, serving);
+  } else if (kernel == "prefill_backward") {
+    print_descriptor<fsla::plan::prefill_backward::Kernel>(device_facts, call_facts, model,
+                                                           serving);
+  } else if (kernel == "produce_prefill_backward") {
+    print_descriptor<fsla::plan::produce_prefill_backward::Kernel>(device_facts, call_facts, model,
+                                                                   serving);
   } else if (kernel == "produce_decode") {
     print_produce_decode(device_facts, call_facts, model);
   } else if (kernel == "produce_prefill") {
     print_produce_prefill(device_facts, call_facts, model);
   } else {
-    refuse("no kernel '" + kernel
-           + "': the kernels are decode, prefill, produce_decode and produce_prefill");
+    refuse(
+        "no kernel '" + kernel
+        + "': the kernels are decode, prefill, produce_decode, produce_prefill, prefill_backward and produce_prefill_backward");
   }
   return 0;
 }

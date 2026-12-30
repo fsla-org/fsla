@@ -1,6 +1,6 @@
 # Copyright 2026 Blake Bottum
 # SPDX-License-Identifier: Apache-2.0
-"""The fp64 reference for R4's reverse pass, split on the forward's own window edge.
+"""The FP64 reference for prefill backward, split on the forward's own window edge.
 
 Two routes to one number, as ``reference.py`` has for the forward: the CARRY route
 (:func:`carry_backward_reference`, the cross-window pairs, which is what the two
@@ -75,7 +75,7 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
     """The CROSS-WINDOW half of every gradient -- what Scan A and Scan B compute.
 
     Returns ``(d_read, d_write, d_v, d_state_in)`` with ``d_read``/``d_write``
-    tuples of ``[B,T,H,width_l]``, ``d_v`` ``[B,T,H,d_v]`` and ``d_state_in``
+    tuples of ``[B,T,H*G,width_l]`` and ``[B,T,H,width_l]``, ``d_v`` ``[B,T,H,d_v]`` and ``d_state_in``
     ``[B,H,N,cols]`` in CANONICAL leaf order. The producer folds gains into the read and write levels
     (docs/specs/interface/operands.md), so gradients flow through those weighted levels.
     """
@@ -86,7 +86,8 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
     vt = deposit_value(v)
     dn = torch.cat((d_num.double(), d_den.double()[..., None]), dim=-1)  # [B,T,H,cols]
 
-    d_read = [torch.zeros(Bn, T, H, w, device=dev, dtype=torch.float64) for w in widths]
+    G = read_levels[0].shape[2] // H
+    d_read = [torch.zeros(Bn, T, H * G, w, device=dev, dtype=torch.float64) for w in widths]
     d_write = [torch.zeros(Bn, T, H, w, device=dev, dtype=torch.float64) for w in widths]
     d_value = torch.zeros(Bn, T, H, d_v, device=dev, dtype=torch.float64)
 
@@ -96,8 +97,10 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
     for t0 in range(0, T, window):
         sl = slice(t0, min(t0 + window, T))
         dR = torch.einsum("bthc,bhnc->bthn", dn[:, sl], state)
-        for l in range(D):
-            d_read[l][:, sl] = _scatter_digits(dR * _loo(read_levels, widths, l, sl), widths, l)
+        for g in range(G):
+            term = tuple(r[:, sl, g::G] for r in read_levels)
+            for l in range(D):
+                d_read[l][:, sl, g::G] = _scatter_digits(dR * _loo(term, widths, l), widths, l)
         Wm = leaf_product(write_levels, widths, sl)
         state = state + torch.einsum("bthn,bthc->bhnc", Wm, vt[:, sl])
         del dR, Wm
@@ -113,7 +116,8 @@ def carry_backward_reference(read_levels, write_levels, v, widths, window,
             d_write[l][:, sl] = _scatter_digits(dW * _loo(write_levels, widths, l, sl), widths, l)
         acc = torch.einsum("bthn,bhnc->bthc", U, adjoint)
         d_value[:, sl] = acc[..., :d_v]
-        R = leaf_product(read_levels, widths, sl)
+        # All terms share one writer's seed. Sum their products before depositing it once.
+        R = sum(leaf_product(tuple(r[:, sl, g::G] for r in read_levels), widths) for g in range(G))
         adjoint = adjoint + torch.einsum("bthn,bthc->bhnc", R, dn[:, sl])
         del U, dW, acc, R
 
@@ -130,37 +134,28 @@ def intra_backward_reference(read_levels, write_levels, v, widths, window,
     D = len(widths)
     dev = v.device
 
-    d_read = [torch.zeros(Bn, T, H, w, device=dev, dtype=torch.float64) for w in widths]
+    G = read_levels[0].shape[2] // H
+    d_read = [torch.zeros(Bn, T, H * G, w, device=dev, dtype=torch.float64) for w in widths]
     d_write = [torch.zeros(Bn, T, H, w, device=dev, dtype=torch.float64) for w in widths]
     d_value = torch.zeros(Bn, T, H, d_v, device=dev, dtype=torch.float64)
 
     for t0 in range(0, T, window):
         sl = slice(t0, min(t0 + window, T))
         n = sl.stop - sl.start
-        grams = [torch.einsum("brhe,bche->bhrc", read_levels[l][:, sl].double(),
-                              write_levels[l][:, sl].double()) for l in range(D)]
-        prod = grams[0].clone()
-        for l in range(1, D):
-            prod = prod * grams[l]
         mask = torch.tril(torch.ones(n, n, device=dev, dtype=torch.float64))
-        #: Gd'[t,j] = <dn[t,:], vt[j,:]>, the ONE new pairwise object the backward needs.
         gd = (torch.einsum("brhv,bchv->bhrc", d_num[:, sl].double(), v[:, sl].double())
               + d_den[:, sl].double().permute(0, 2, 1)[..., None])
         dA = gd * mask
-        A = prod * mask
-        d_value[:, sl] += torch.einsum("bhrc,brhv->bchv", A, d_num[:, sl].double())
-        for l in range(D):
-            #: the leave-one-out over LEVELS, as a product and never as A / G_l:
-            #: G_l is exactly zero wherever the two supports are disjoint.
-            loo = torch.ones_like(prod)
-            for l2 in range(D):
-                if l2 != l:
-                    loo = loo * grams[l2]
-            dG = dA * loo
-            d_read[l][:, sl] += torch.einsum("bhrc,bche->brhe", dG,
-                                             write_levels[l][:, sl].double())
-            d_write[l][:, sl] += torch.einsum("bhrc,brhe->bche", dG,
-                                              read_levels[l][:, sl].double())
-        del grams, prod, gd, dA, A
+        write = tuple(w[:, sl].double() for w in write_levels)
+        for g in range(G):
+            read = tuple(r[:, sl, g::G].double() for r in read_levels)
+            grams = [torch.einsum("brhe,bche->bhrc", read[l], write[l]) for l in range(D)]
+            A = math.prod(grams) * mask
+            d_value[:, sl] += torch.einsum("bhrc,brhv->bchv", A, d_num[:, sl].double())
+            for l in range(D):
+                # Omit the differentiated Gram even when its value is zero.
+                dG = dA * math.prod(grams[:l] + grams[l + 1:])
+                d_read[l][:, sl, g::G] = torch.einsum("bhrc,bche->brhe", dG, write[l])
+                d_write[l][:, sl] += torch.einsum("bhrc,brhe->bche", dG, read[l])
 
     return tuple(d_read), tuple(d_write), d_value

@@ -46,6 +46,10 @@ pad, and the density counts the aligned width; kernel-boundary tests call the la
 value width off the piece and assert the refusal (`csrc/fsla/src/carry/tests/test_carry_contract.py`), and a call not of whole 64-token
 tiles is refused by the carry's `refuses` arms.
 
+The derivative uses these same aligned token, digit and channel axes. The layer clears
+the cotangent of physical padding and returns logical input shapes. The additional signed
+mass channel in the [adjoint](../kernels/prefill-backward.md) is part of the recurrence.
+
 ## Why
 
 Blake (approved 2026-12-01): "Padding happens once, on the host, so every kernel sees only its exact shape and refuses

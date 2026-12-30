@@ -210,7 +210,17 @@ class _PrefillNode(torch.autograd.Function):
         raise BackwardNotImplemented("FSLA prefill has no reverse pass.")
 
 
-def _launch(ctx, descriptor, workspace, plane, out=None):
+def training_forward(made, state, order, out: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Retain the joint FP32 sums from this forward, before normalization and narrowing."""
+    ctx = PrefillContext(made.routes, made.values, made.masks, made.density, state=state, order=order)
+    validate_context(ctx)
+    _check_launch_layout(ctx.routes, ctx.values, ctx.masks)
+    desc = descriptor_of(ctx)
+    plane = None if state is None else state._entry(ctx.routes, d_v=ctx.values.shape[-1])
+    return _launch(ctx, desc, _build_workspace(ctx.routes, ctx.masks), plane, out, save_sums=True)
+
+
+def _launch(ctx, descriptor, workspace, plane, out=None, *, save_sums=False):
     """Prepare shared operands once before binding the ordered carry, intra and readout launches."""
     routes, values = ctx.routes, ctx.values
     y = values.new_empty(values.shape, dtype=torch.bfloat16) if out is None else out
@@ -225,6 +235,6 @@ def _launch(ctx, descriptor, workspace, plane, out=None):
         carry()
         intra()
         readout()
-        return y
+        return (num, den) if save_sums else y
 
     return call_passes(descriptor, run)

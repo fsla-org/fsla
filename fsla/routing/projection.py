@@ -49,6 +49,13 @@ class RouterLayout:
         columns = {term: offset for offset, term in enumerate(self.gain_terms)}
         return tuple(columns.get(i) for i in range(1 + self.read_terms))
 
+    @cached_property
+    def maximum_sides(self) -> tuple[int, ...]:
+        """Level-zero solves with no ungained scale, in projection order (write 0, read g + 1)."""
+        tied = self.tied_terms(0)
+        write = (0,) if 0 in self.gain_terms and all(g + 1 in self.gain_terms for g in tied) else ()
+        return write + tuple(g + 1 for g in range(self.read_terms) if g not in tied and g + 1 in self.gain_terms)
+
     @property
     def read_terms(self) -> int:
         return len(self.terms)

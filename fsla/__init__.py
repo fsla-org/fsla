@@ -41,7 +41,8 @@ and the op decides how it runs, inside the call.
 | scaled blocks | `ScaledBlock` (a routing level-side's rows) | STABLE |
 | layer | `FSLA`, `LayerContinuation` | STABLE |
 | state | `dense_state(...)`, `FSLAState` | STABLE |
-| execution | `ExecutionContext`, `ExecutionStrategy`, `HeadFirst`, `TokenFirst`, `default_execution`,
+| execution | `ExecutionContext`, `ExecutionStrategy`, `ForwardStrategy`, `BackwardStrategy`, `TrainingStrategy`,
+`HeadFirst`, `TokenFirst`, `ReadFirst`, `WriteFirst`, `default_execution`,
 `InfeasibleStrategy`, `working_memory_bytes(context, strategy)`, `heads_for_full_grid`, `minimum_efficient_tokens`,
 `largest_fitting_tokens`, `maximize_tokens_within_budget`, `minimize_working_memory` | STABLE |
 | configuration | `Topology`, `RoutingTerm`, `softmax()`, `entmax(alpha)`, `tied()` | STABLE |
@@ -81,6 +82,11 @@ _EXPORTS = {
     "tied": "fsla.routing.types",
     "ExecutionContext": "fsla.execution.context",
     "ExecutionStrategy": "fsla.execution.strategies",
+    "BackwardStrategy": "fsla.execution.strategies",
+    "ForwardStrategy": "fsla.execution.strategies",
+    "ReadFirst": "fsla.execution.strategies",
+    "TrainingStrategy": "fsla.execution.strategies",
+    "WriteFirst": "fsla.execution.strategies",
     "working_memory_bytes": "fsla.execution.memory",
     "HeadFirst": "fsla.execution.strategies",
     "TokenFirst": "fsla.execution.strategies",
@@ -104,10 +110,15 @@ if TYPE_CHECKING:
     )
     from fsla.execution.selectors import default_execution, maximize_tokens_within_budget, minimize_working_memory
     from fsla.execution.strategies import (
+        BackwardStrategy,
         ExecutionStrategy,
+        ForwardStrategy,
         HeadFirst,
         InfeasibleStrategy,
+        ReadFirst,
         TokenFirst,
+        TrainingStrategy,
+        WriteFirst,
     )
     from fsla.layer import FSLA, LayerContinuation
     from fsla.operands.factors import RouteFactors
@@ -159,6 +170,11 @@ __all__ = [
     # Prefill execution
     "ExecutionContext",
     "ExecutionStrategy",
+    "BackwardStrategy",
+    "ForwardStrategy",
+    "ReadFirst",
+    "TrainingStrategy",
+    "WriteFirst",
     "working_memory_bytes",
     "HeadFirst",
     "TokenFirst",

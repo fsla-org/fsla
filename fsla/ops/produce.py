@@ -11,7 +11,7 @@ import torch.nn.functional as F
 
 from fsla.operands import quant
 from fsla.operands.factors import RouteFactors
-from fsla.operands.masks import PREFILL, Masks, density_of_masks, stored_mask
+from fsla.operands.masks import PREFILL, Masks, aligned_words, density_of_masks, pack_tokens
 from fsla.ops._ext import device_index, extension
 from fsla.ops.descriptor import Descriptor, descriptor
 from fsla.ops.validation import BackwardNotImplemented, requires_backward
@@ -45,7 +45,8 @@ def produce_prefill(
     if _fused(x):
         made = launch_prefill(x, routing, weights, whole_tiles=whole_tiles)
         return made.routes, made.values, made.masks, made.density
-    routes, v, _read, _write = compose(x, routing, layout, weights)
+    support = {}
+    routes, v, _read, _write = compose(x, routing, layout, weights, support=support)
     if whole_tiles:
         # The reference already has zero digit lines. Extend the remaining planes and pack the resulting masks.
         rest = _tile_tokens(routes.write[0].data) - x.shape[1]
@@ -56,10 +57,18 @@ def produce_prefill(
 
             routes = replace(routes, read=tuple(map(extend, routes.read)), write=tuple(map(extend, routes.write)))
             v = F.pad(v, (0, 0, 0, 0, 0, rest))
-    # Composition shares tied digits before gains, exactly as the native producer does.
-    present = layout.mask_rows
-    write = tuple(stored_mask(routes, routes.read_terms, i) if live else None for i, live in enumerate(present[-1]))
-    read = tuple(tuple(write[i] if type(entry) is Tied else stored_mask(routes, g, i) if present[g][i] else None
+
+    def mask(side, level):
+        if not layout.mask_rows[side - 1][level]:
+            return None
+        live = support[side, level]
+        bits = live.reshape(routes.batch, routes.write_heads, x.shape[1], -1).transpose(1, 2)
+        if routes.tokens > x.shape[1]:
+            bits = F.pad(bits, (0, 0, 0, 0, 0, routes.tokens - x.shape[1]))
+        return aligned_words(pack_tokens(bits), layout.topology.padded_widths[level])
+
+    write = tuple(mask(0, i) for i in range(layout.D))
+    read = tuple(tuple(write[i] if type(entry) is Tied else mask(g + 1, i)
                        for i, entry in enumerate(term)) for g, term in enumerate(layout.terms))
     masks = Masks(PREFILL, read, write)
     return routes, v, masks, density_of_masks(routes, masks)
@@ -119,7 +128,7 @@ def _code(entry) -> int:
 
 @dataclass(frozen=True)
 class Produced:
-    """Prefill outputs, including the optional saved low-order planes and gains."""
+    """Prefill outputs, including optional residuals, gains and ungained level-zero maxima."""
 
     routes: RouteFactors
     values: torch.Tensor
@@ -127,6 +136,7 @@ class Produced:
     density: torch.Tensor
     lo: tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]] | None
     gain: torch.Tensor | None
+    maxima: torch.Tensor | None
 
 
 @dataclass(frozen=True)
@@ -265,10 +275,10 @@ def launch_decode(x: torch.Tensor, routing: Routing, weights: ProducerWeights, *
     return Decoded(_bundle(layout, digits, scales), values)
 
 
-def launch_prefill(  #: reserved: the training oracle requests lo until the backward reads the saved planes
+def launch_prefill(
     x: torch.Tensor, routing: Routing, weights: ProducerWeights, *, lo: bool = False, whole_tiles: bool = False,
 ) -> Produced:
-    """Write full routing tiles, masks, density and values. Training forward can also save residues and gains."""
+    """Write routing tiles, masks, density and values. Training can also save residuals, gains and maxima."""
     made = prefill_descriptor(x, routing, weights, lo=lo)
     _require_forward(x, weights)
     layout = routing.layout()
@@ -311,12 +321,13 @@ def launch_prefill(  #: reserved: the training oracle requests lo until the back
     density = torch.empty((B, H_w, 1 + G, D), dtype=torch.uint8, device=device)
     counts = torch.empty((B, H_w, counted), dtype=torch.int64, device=device)
     gain = torch.empty((B, H_w, layout.gain_columns, T), dtype=torch.float32, device=device) if lo else None
+    maxima = torch.empty((B, H_w, len(layout.maximum_sides), T), dtype=torch.float32, device=device) if lo else None
     extension().produce_prefill(*_inputs(x, weights), digits, scales, masks, values, density, counts, residues, gain,
-                                 widths, codes, slots, list(made.words))
+                                 maxima, widths, codes, slots, list(made.words))
 
     write_masks = tuple(masks[2 * level] if zeros[G][level] else None for level in range(D))
     read_masks = tuple(tuple(write_masks[level] if tied[g][level] else masks[2 * level + 1][g] if zeros[g][level] else None
                              for level in range(D)) for g in range(G))
     lo_planes = (tuple(residues[1::2]), tuple(residues[0::2])) if lo else None
     return Produced(_bundle(layout, digits, scales), values, Masks(PREFILL, read_masks, write_masks),
-                    density, lo_planes, gain)
+                    density, lo_planes, gain, maxima)

@@ -12,7 +12,9 @@ applies-to:
 
 The public operations accept ready operands. The layer selects the traversal. Each operation validates
 its own inputs, checks gradient reachability and obtains a descriptor from the device and call metadata.
-No host decision reads a device tensor value.
+No host decision reads a device tensor value. The fused training path
+[preflights all ranges](../kernels/prefill-backward.md) before entering its custom autograd node.
+The direct operations do not participate in that graph.
 
 A prefill processes one segment. Its state plane is absent for a stateless call. A supplied state
 provides the same plane for reading and writing. The operation prepares workspace and scale products

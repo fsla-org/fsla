@@ -31,7 +31,7 @@ tree's bundle (`bundle`: the Python below, the library, the arm tables laid out 
 `diff_side` a surface of `tests/oracle/sides.py` (`side_oracle`, `side_producer`, `side_carry-kernel`) in the sides'
 bundle. Each `device_session` is a session over entries,
 measured and stored by `bazel build`, a device action (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`: the producer launch on the pinned layer cell),
-and `memory` is every entry's memory pass. fsla-bench consumes these entries and sides of two commits as bundles
+and `memory` covers the forward entries. fsla-bench consumes these entries and sides of two commits as bundles
 (docs/guides/measurement.md#bundles). `oracle_tier` is an instrument on the device (`oracle_tier.py`: the oracle battery's
 counts, failed cases and margins), and each `results_store` records a build output or an instrument:
 `store_static_manifest` the library's static manifests (`//:static_manifest`), `store_oracle_tier` the oracle tier, a
@@ -69,3 +69,27 @@ Prompt length and batch size leave all three matrices fixed. A different grid or
 count can resize the router while preserving the other two matrices. Prefix and new-token
 inputs have separate streams. Compare identical shapes and the same draw protocol when
 checking for identical data. The layer's ordinary initialization remains unchanged.
+
+## Prefill backward
+
+Each of `readout_backward`, `carry_backward_read`, `carry_backward_write`, `intra_backward`
+and `produce_prefill_backward` owns a `:time_climb`, `:time` and `:oracle.<cell>` in its kernel package.
+The two carry scans include planning. Measure `carry_backward_plan` independently under the
+same labels for a read consumer and under `:time_write_climb`, `:time_write` and
+`:oracle_write.<cell>` for a write consumer. Its oracle checks the logical projection of each
+writer's structural mask. The planner owner supplies the record decoder with its first layout.
+An owed descriptor refuses timing at setup. Its oracle arm expects that specific missing
+kernel and reports the comparison as owed. Once an owner serves a cell, remove its owed
+expectation and derive the numerical allowances for that kernel. The initial exact rule
+is a diagnostic and grants no numerical error budget. Add the compiled kernel check
+as a prerequisite for storing measurements before publishing any timing.
+
+The suite in `backward.bzl` uses registered layer cells. The fast pair varies dense and
+mixed routing at the same four-level shape. The full timing suite also includes the partial
+third window and longer sequences. `backward.py` prepares saved operands and seeded synthetic
+cotangents outside timing. Carry starts with empty boundaries. Intra starts with cleared
+destinations. The producer receives supported gradients on each individual use of a solve.
+Only the selected bound call is timed. The scans need their planner and no sibling scan.
+Each reset clears the output accumulators. The comparison path also tests routing biases,
+physical tails and the results of the FP64 reference on the same saved operands.
+These entries do not measure a training step, state exchange between segments, or peak training memory.

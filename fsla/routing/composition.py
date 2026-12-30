@@ -50,10 +50,11 @@ class _SortedEntmaxFn(torch.autograd.Function):
         s = torch.where(
             support, values.clamp(min=0.0).pow(2.0 - float(alpha)), torch.zeros_like(values))
         ctx.save_for_backward(s)
-        return values
+        ctx.mark_non_differentiable(support)
+        return values, support
 
     @staticmethod
-    def backward(ctx, dp):
+    def backward(ctx, dp, _support):
         (s,) = ctx.saved_tensors
         num = (s * dp).sum(dim=-1, keepdim=True)
         den = s.sum(dim=-1, keepdim=True)
@@ -61,22 +62,25 @@ class _SortedEntmaxFn(torch.autograd.Function):
         return s * (dp - num / den), None
 
 
-def _activation(logits: torch.Tensor, activation) -> torch.Tensor:
-    if isinstance(activation, SoftmaxActivation):
-        return torch.softmax(logits, dim=-1)
-    return _SortedEntmaxFn.apply(logits, activation.alpha)
-
-
 def _solve(
-    logits: torch.Tensor, layout: RouterLayout,
+    logits: torch.Tensor, layout: RouterLayout, support: dict[tuple[int, int], torch.Tensor] | None,
 ) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
+    def solve(side, level, columns, activation):
+        z = logits[..., columns]
+        if isinstance(activation, SoftmaxActivation):
+            return torch.softmax(z, dim=-1)
+        values, live = _SortedEntmaxFn.apply(z, activation.alpha)
+        if support is not None:
+            support[side, level] = live
+        return values
+
     reads, writes = [], []
     for index in range(layout.D):
-        write_factor = _activation(logits[..., layout.write_columns(index)], layout.write[index])
+        write_factor = solve(0, index, layout.write_columns(index), layout.write[index])
         terms = []
         for g, entries in enumerate(layout.terms):
             columns = layout.read_columns(g, index)
-            terms.append(write_factor if columns is None else _activation(logits[..., columns], entries[index]))
+            terms.append(write_factor if columns is None else solve(g + 1, index, columns, entries[index]))
         reads.append(_interleaved(terms))
         writes.append(write_factor)
     return tuple(reads), tuple(writes)
@@ -88,7 +92,8 @@ def _interleaved(terms: list[torch.Tensor]) -> torch.Tensor:
     return terms[0] if len(terms) == 1 else torch.stack(terms, dim=1).flatten(0, 1)
 
 
-def routing_levels(logits: torch.Tensor, layout: RouterLayout):
+def routing_levels(logits: torch.Tensor, layout: RouterLayout, *,
+                   support: dict[tuple[int, int], torch.Tensor] | None = None):
     """Solve the packed logits in torch for CPU and FP64 calls."""
     if type(layout) is not RouterLayout:
         raise TypeError(f"layout must be a RouterLayout, got {type(layout).__name__}")
@@ -98,15 +103,16 @@ def routing_levels(logits: torch.Tensor, layout: RouterLayout):
         raise TypeError("the CUDA torch composition requires float64 logits")
     if logits.ndim == 4:
         logits = logits.permute(0, 2, 1, 3).flatten(0, 1)
-    return _solve(logits, layout)
+    return _solve(logits, layout, support)
 
 
-def compose(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: ProducerWeights, *, decode: bool = False):
-    """Compute the stored bundle and raw values alongside the floating levels used by the oracle."""
+def compose(x: torch.Tensor, routing: Routing, layout: RouterLayout, weights: ProducerWeights, *, decode: bool = False,
+            support: dict[tuple[int, int], torch.Tensor] | None = None):
+    """Produce the bundle, values and floating levels. Prefill collects each sparse solve's strict support."""
     B, T, _ = x.shape
     H_w, d_v = geometry(x, weights)
     logits, gain_logits = route_logits(x, routing, weights)
-    read_bh, write_bh = routing_levels(logits, layout)
+    read_bh, write_bh = routing_levels(logits, layout, support=support)
 
     read_levels = _public(read_bh, B=B, H=H_w * layout.read_terms)
     write_levels = _public(write_bh, B=B, H=H_w)

@@ -12,6 +12,8 @@
 #include "plan/environment.h"
 #include "plan/plan_api.cuh"
 #include "plan/prefill/contract.h"
+#include "plan/prefill_backward/contract.h"
+#include "plan/produce_prefill_backward/contract.h"
 #include "plan/prefill_arms.h"
 #include "plan/produce_decode_arms.h"
 #include "plan/produce_decode/contract.h"
@@ -87,13 +89,17 @@ const typename K::Descriptor& kernel_device(int device) {
 //: THE KERNELS the planner serves: `run` is called with the definition of the one named `kernel`
 template <typename Run>
 auto with_kernel(const std::string& kernel, Run run) {
+  if (kernel == prefill_backward::Kernel::name) return run(prefill_backward::Kernel{});
+  if (kernel == produce_prefill_backward::Kernel::name)
+    return run(produce_prefill_backward::Kernel{});
   if (kernel == decode::Kernel::name) return run(decode::Kernel{});
   if (kernel == produce_decode::Kernel::name) return run(produce_decode::Kernel{});
   if (kernel == produce_prefill::Kernel::name) return run(produce_prefill::Kernel{});
   STD_TORCH_CHECK(kernel == prefill::Kernel::name, "no kernel '", kernel,
                   "' is planned: the kernels are ", decode::Kernel::name, ", ",
                   prefill::Kernel::name, ", ", produce_decode::Kernel::name, ", ",
-                  produce_prefill::Kernel::name);
+                  produce_prefill::Kernel::name, ", ", prefill_backward::Kernel::name, ", ",
+                  produce_prefill_backward::Kernel::name);
   return run(prefill::Kernel{});
 }
 
@@ -141,6 +147,11 @@ typename K::Descriptor checked_descriptor(const std::vector<std::int64_t>& words
   return planned.descriptor;
 }
 
+template prefill_backward::Kernel::Descriptor checked_descriptor<prefill_backward::Kernel>(
+    const std::vector<std::int64_t>&, int, std::string_view);
+template produce_prefill_backward::Kernel::Descriptor
+checked_descriptor<produce_prefill_backward::Kernel>(const std::vector<std::int64_t>&, int,
+                                                     std::string_view);
 template decode::Kernel::Descriptor descriptor_of<decode::Kernel>(int, const Named&,
                                                                   std::string_view);
 template decode::Kernel::Descriptor checked_descriptor<decode::Kernel>(

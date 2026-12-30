@@ -1,0 +1,12 @@
+{
+  "name": "blackwell_produce_prefill_backward_d2",
+  "gpus": "B200",
+  "compose": [
+    "device/blackwell_sm100a",
+    "call",
+    "depth2"
+  ],
+  "owed": [
+    "produce_prefill_backward"
+  ]
+}

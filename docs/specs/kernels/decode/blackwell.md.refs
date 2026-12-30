@@ -1,5 +1,5 @@
 {"python": "3.11"}
-{"pinned_at": "e27a1f8c6ef6", "reviewed": true, "sha256": "edef7580dc423787", "target": "docs/specs/interface/operands.md#term-factor"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "9dbbdc62ab49404c", "target": "docs/specs/interface/operands.md#term-factor"}
 {"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/decode.md"}
 {"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "83d3d7f188366010", "target": "docs/specs/kernels/intra.md#readout"}
 {"pinned_at": "41666a9a5aa2", "reviewed": true, "sha256": "", "target": "docs/specs/semantics/recurrence.md"}

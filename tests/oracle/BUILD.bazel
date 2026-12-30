@@ -26,6 +26,21 @@ filegroup(
 )
 
 filegroup(
+    name = "backward_inputs",
+    srcs = [
+        "backward_inputs.py",
+        "producer.py",
+        "tolerances.py",
+        "//fsla:topology",
+        "//fsla/ops:window",
+        "//fsla/routing:composition",
+        "//measure:backward",
+        "//measure/cells:layer",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
     name = "routing_reference",
     srcs = ["routing.py", ":entmax_reference", "//fsla/routing:projection"],
     visibility = ["//:__subpackages__"],
@@ -197,6 +212,8 @@ DATA = {
         "//tests:conftest.py",
     ],
     "test_prefill_backward_reference": [
+        "//fsla/oracle:naive",
+        "//fsla:topology",
         "//fsla/ops:_ext",
         "//fsla/ops:carry",
         "//fsla/ops:constants",

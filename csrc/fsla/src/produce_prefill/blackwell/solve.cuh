@@ -209,6 +209,11 @@ struct Row {
     }
   };
 
+  struct Coefficient {
+    float unit;
+    bool active;
+  };
+
   //: @region quantize
   //: Sixteen values of a row's largest as 1, four at a time: their digits, the token's residues and, of a level that
   //: can make zeros, each digit's mask word of the warp, stored as it is made.
@@ -219,9 +224,12 @@ struct Row {
     static_for<kChunk / 4>([&](auto g) {
       constexpr int kGroup = decltype(g)::value, kAt = 4 * kGroup;
       float d[4];
+      bool active[4];
       static_for<4>([&](auto i) {
         constexpr int kOf = decltype(i)::value;
-        const float y = value(std::integral_constant<int, kAt + kOf>{});
+        const auto coefficient = value(std::integral_constant<int, kAt + kOf>{});
+        const float y = coefficient.unit;
+        if constexpr (Masked) active[kOf] = coefficient.active && at.digits != 0.0f;
         d[kOf] = rounded_digit(y, at.digits);
         if constexpr (Residues != 0) {
           const float r = fmaf(fmaf(y, at.digits, kRound - d[kOf]), kResidues, kRoundSigned);
@@ -233,7 +241,7 @@ struct Row {
       if constexpr (Masked) {
         unsigned word[4];
         static_for<4>([&](auto i) {
-          const bool on = d[decltype(i)::value] >= kRound + 1.0f;
+          const bool on = active[decltype(i)::value];
           word[decltype(i)::value] = ops::lane_ballot(on);
           out.live += on ? 1u : 0u;
         });
@@ -307,6 +315,15 @@ struct Row {
   __device__ __forceinline__ static void scale(const Arguments& args, const Job& job,
                                                const Token& at, const Held& held, float value) {
     const auto& level = args.level[job.target.level];
+    if constexpr (Residues != 0) {
+      const int slot = args.maximum_slot[job.target.side];
+      if (job.target.level == 0 && slot >= 0) {
+        const unsigned index = (at.plane * args.maximum_count + slot) * args.tokens + at.token;
+        ops::store_global_u32_if(ops::gather_wide(args.maxima, index, sizeof(float)),
+                                 __float_as_uint(at.token < args.input_tokens ? value : 0.0f),
+                                 at.output);
+      }
+    }
     each_side(job, [&](int side) {
       const auto plane = Plane::of(args, at, side);
       const float gain = job.target.level == 0 ? held.factor(args.gain_slot[side]) : 1.0f;
@@ -349,7 +366,7 @@ struct Row {
           constexpr int kAt = decltype(i)::value;
           const float y = ops::exp2_approx((x.values[kAt] - most) * kLog2e);
           sum[kAt % 4] += y;
-          return y;
+          return Coefficient{y, true};
         });
         store(args, job, at, out, j, previous);
       });
@@ -385,8 +402,9 @@ struct Row {
       access.each(job, [&](Chunk& x, int j) {
         const float most = sparse_origin(), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
-          const float t = fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
-          return t * t;
+          const float centered = x.values[decltype(i)::value] - most;
+          const float t = fmaxf(centered - cut, 0.0f) * unit;
+          return Coefficient{t * t, centered > cut};
         });
         store(args, job, at, out, j, previous);
       });
@@ -415,7 +433,8 @@ struct Row {
       access.each(job, [&](Chunk& x, int j) {
         const float most = sparse_origin(), cut = ops::opaque(threshold);
         quantize<true>(at, Words::of(args, job, at, j), out, [&](auto i) {
-          return fmaxf(x.values[decltype(i)::value] - most - cut, 0.0f) * unit;
+          const float centered = x.values[decltype(i)::value] - most;
+          return Coefficient{fmaxf(centered - cut, 0.0f) * unit, centered > cut};
         });
         store(args, job, at, out, j, previous);
       });

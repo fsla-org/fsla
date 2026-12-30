@@ -35,6 +35,10 @@ applies-to:
    The sums cover all G terms of one head's read. A zero factor contributes zero. When all G factors are
    zero the output is zero. No step divides by a term factor.
 
+The [training node](../kernels/prefill-backward.md) transports cotangents to weighted floating
+levels. Each use has its own destination until the producer combines tied solves. Physical
+padding contributes zero. Integer buffers and planning facts are private data.
+
 ## Why
 
 Blake (2026-12-21), on decode's term factors: "basicalyl we fold all g into one sum? yeah thats right".
