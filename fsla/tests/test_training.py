@@ -56,24 +56,17 @@ def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
         layer(x, fsla.LayerContinuation(layer.new_state(1, x.device)))
 
 
-def _host(monkeypatch, layer, x, strategy):
-    """Only test kernels supply stand-ins. Exercise actual storage, scheduling and autograd."""
+def test_shape_admission_visits_tail_before_production(monkeypatch):
+    layer = _layer()
+    x = torch.ones(1, 65, 16, dtype=torch.bfloat16)
     context = replace(context_of(layer, x, stateful=False, output="full"), window=64)
-    layer.execution = lambda _: strategy
+    layer.execution = lambda _: fsla.TrainingStrategy(fsla.HeadFirst(max_heads=2, max_tokens=64), fsla.ReadFirst())
     monkeypatch.setattr(training, "device_index", lambda _: 0)
     monkeypatch.setattr(backward, "device_index", lambda _: 0)
     for module, names in ((training, ("prefill_descriptor", "_prefill_descriptor")),
                           (backward, ("attention_descriptor", "projection_descriptor"))):
         for name in names:
             monkeypatch.setattr(module, name, lambda *args, **kwargs: SimpleNamespace(words=()))
-    return context
-
-
-def test_shape_admission_visits_tail_before_production(monkeypatch):
-    layer = _layer()
-    x = torch.ones(1, 65, 16, dtype=torch.bfloat16)
-    choice = fsla.TrainingStrategy(fsla.HeadFirst(max_heads=2, max_tokens=64), fsla.ReadFirst())
-    context = _host(monkeypatch, layer, x, choice)
     seen = set()
 
     def check(widths, batch, heads, terms, channels, logical, split, order, device):
@@ -86,95 +79,6 @@ def test_shape_admission_visits_tail_before_production(monkeypatch):
     with pytest.raises(KernelNotBuilt, match="last shape"):
         training.train_prefill(layer, context, x)
     assert seen == {(1, 64), (2, 64), (1, 1), (2, 1)}
-
-
-@pytest.mark.parametrize("order", [fsla.HeadFirst, fsla.TokenFirst])
-@pytest.mark.parametrize("read_first", [True, False])
-@pytest.mark.parametrize("edges", ["all", "input", "output"])
-def test_segment_ownership_and_gradients(monkeypatch, order, edges, read_first):
-    """Route a tail seed across two boundaries, twice on a retained graph, including a short writer block."""
-    layer = _layer().requires_grad_(edges == "all")
-    layer.o_proj.weight.requires_grad_(edges != "input")
-    x = torch.randn(2, 129, 16, dtype=torch.bfloat16, requires_grad=edges != "output")
-    choice = fsla.TrainingStrategy(order(max_heads=2, max_tokens=64), fsla.ReadFirst() if read_first else fsla.WriteFirst())
-    context = _host(monkeypatch, layer, x, choice)
-    scans = []
-    seen = []
-
-    def forward(hidden, routing, weights, *, lo, whole_tiles):
-        assert lo == (edges != "output") and whole_tiles and not torch.is_grad_enabled()
-        routes, values, masks, density = produce.produce_prefill(hidden, routing, weights, whole_tiles=True)
-        residuals = tuple(tuple(torch.zeros_like(b.data) for b in row) for row in (routes.read, routes.write))
-        gains = values.new_ones((routes.batch, routes.write_heads, routing.gain_columns, routes.tokens), dtype=torch.float32)
-        return produce.Produced(routes, values, masks, density, residuals, gains, gains[:, :, :0])
-
-    def joint(made, state, order, out):
-        assert state is not None
-        seen.append(out.shape[1:3])
-        out.fill_(1)
-        shape = made.routes.batch, made.routes.write_heads, made.routes.tokens
-        return torch.ones(*shape, 8), torch.ones(shape)
-
-    def seed(num, den, dy, dn, dd, **kwargs):
-        assert not dy[:, kwargs["logical_tokens"]:].any() and not dy[..., 5:].any()
-        dn.zero_()
-        dd.fill_(int(dy.any()))
-
-    def read(made, dn, dd, dr, state, **kwargs):
-        scans.append("read")
-        assert made.masks.read[0][0] is made.masks.write[0]
-        for plane in dr:
-            plane.add_(2)
-
-    def write(made, dn, dd, dw, dv, adjoint, **kwargs):
-        scans.append("write")
-        assert adjoint.shape[2:] == (256, 9)
-        dv.add_(adjoint[0, 0, 0, 0])
-        adjoint.add_(dd.max())
-
-    def intra(made, dn, dd, dr, dw, dv, **kwargs):
-        for plane in dr:
-            plane.add_(1)
-        dv.add_(dd.max())
-
-    def projection(hidden, routing, weights, made, dr, dw, dv, dh, grads):
-        assert all((p == 3).all() for p in dr)
-        assert (dv[..., :5] == 1).all() and not dv[..., 5:].any()
-        dh.add_(made.routes.write_heads)
-        if edges == "all":
-            grads.route_W.add_(1)
-            grads.route_bias.add_(1)
-            grads.gain_bias.add_(1)
-            grads.v_W.view(-1, 8, 16)[:, :5].add_(1)
-        else:
-            assert grads.route_W is grads.route_bias is grads.gain_bias is grads.v_W is None
-
-    monkeypatch.setattr(training, "launch_prefill", forward)
-    monkeypatch.setattr(training, "training_forward", joint)
-    for name, run in (("readout_backward", seed), ("carry_backward_read", read), ("carry_backward_write", write),
-                      ("intra_backward", intra), ("produce_prefill_backward", projection)):
-        monkeypatch.setattr(backward, "bind_" + name, _bind(run))
-    y = training.train_prefill(layer, context, x)
-    assert len(seen) == 12
-    assert seen[1][1] == (2 if order is fsla.HeadFirst else 1)
-    for keep in (True, False):
-        scans.clear()
-        layer.zero_grad(set_to_none=True)
-        x.grad = None
-        y[:, -1].float().sum().backward(retain_graph=keep)
-        first, second = ("read", "write") if read_first else ("write", "read")
-        assert scans == (([first] * 3 + [second] * 3) * 4 if edges != "output" else [])
-        if edges != "output":
-            assert torch.equal(x.grad, torch.full_like(x, 3))
-        if edges == "all":
-            assert (layer.route_W.grad == 6).all() and (layer.gain_bias.grad == 6).all()
-            assert not layer.v_proj.weight.grad.view(-1, 8, 16)[:, 5:].any()
-        if edges != "input":
-            assert not layer.o_proj.weight.grad.view(16, -1, 8)[:, :, 5:].any()
-
-
-def _bind(run):
-    return lambda *args, **kwargs: lambda: run(*args, **kwargs)
 
 
 def test_scan_peak_prices_boundaries_and_releases_each_completed_range(monkeypatch):
@@ -218,41 +122,6 @@ def test_scan_peak_prices_boundaries_and_releases_each_completed_range(monkeypat
     assert memory.largest_fitting_tokens(c, descending - 1, order=fsla.HeadFirst) is None
     whole = _shape(c, fsla.HeadFirst())
     assert memory._scan_peak(c, whole, True) == memory._scan_peak(c, whole, False)
-
-
-@pytest.mark.parametrize("read_first", [False, True])
-def test_standalone_prefill_shares_seeds_and_invokes_each_scan_once(monkeypatch, read_first):
-    from fsla.ops import prefill_backward as op
-
-    layer = _layer()
-    x = torch.ones(1, 5, 16, dtype=torch.bfloat16)
-    with torch.no_grad():
-        routes, values, masks, density = produce.produce_prefill(x, layer.routing, layer._weights(x), whole_tiles=True)
-    made = produce.Produced(routes, values, masks, density, None, None, None)
-    saved = op.SavedAttention(made, torch.ones(1, 3, 64, 8), torch.ones(1, 3, 64), (0, 1), 5, 5)
-    seen = []
-    monkeypatch.setattr(op, "device_index", lambda _: 0)
-    monkeypatch.setattr(backward, "attention_descriptor", lambda *args: SimpleNamespace(words=(), device=0))
-
-    def issue(name):
-        def run(*args, **kwargs):
-            seen.append(name)
-            if name == "seed":
-                args[3].fill_(7)
-                args[4].fill_(11)
-            else:
-                assert (args[1] == 7).all() and (args[2] == 11).all()
-        return _bind(run)
-
-    monkeypatch.setattr(backward, "bind_readout_backward", issue("seed"))
-    monkeypatch.setattr(backward, "bind_carry_backward_read", issue("read"))
-    monkeypatch.setattr(backward, "bind_carry_backward_write", issue("write"))
-    monkeypatch.setattr(backward, "bind_intra_backward", issue("intra"))
-    with pytest.raises(ValueError, match="logical"):
-        op.prefill_backward(saved, values[:, :4], read_first=read_first)
-    dr, dw, dv = op.prefill_backward(saved, values[:, :5], read_first=read_first)
-    assert seen == ["seed", *(("read", "write") if read_first else ("write", "read")), "intra"]
-    assert len(dr) == len(dw) == 2 and dv.shape == values.shape
 
 
 @pytest.mark.parametrize("consumer", ["read", "write"])

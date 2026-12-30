@@ -15,8 +15,16 @@ applies-to:
 The training surface is a BF16 CUDA layer call without caller state. It uses the additive
 recurrence with first derivatives only. The [descriptor contract](../interface/descriptors.md)
 withholds training until the six entries below serve the call. The library continues to support
-inference independently. Direct packed operations, live continuation, decode, higher derivatives
-and training capture are outside this contract.
+inference independently. Direct packed operations, live continuation, decode and higher
+derivatives are outside this contract.
+
+For fixed shapes and requested gradients the three training measurements use CUDA graph
+replay. Warm up the public call before capturing forward with saves, a pullback on retained
+saves, or the complete forward and pullback. The selector runs at capture. Replay uses the
+same tensor addresses and segment geometry. Initialize each private boundary and gradient
+destination on every call. Only a retained pullback reuses the previous forward's saves.
+A missing descriptor prevents setup before capture. A newly served context must reproduce
+eager outputs and gradients with changed input data and cotangents on repeated replays.
 
 ### Floating boundary
 

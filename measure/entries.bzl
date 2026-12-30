@@ -33,6 +33,9 @@ SUBJECTS = {
     "op_decode_empty": ("layer", True, False),
     "op_decode_populated": ("layer", True, False),
     "layer_prefill_stateless": ("layer", False, False),
+    "layer_training_forward_stateless": ("layer", False, False),
+    "layer_training_backward_stateless": ("layer", False, False),
+    "layer_training_step_stateless": ("layer", False, False),
     "layer_prefill_retaining": ("layer", False, False),
     "layer_prefill_continued": ("layer", False, True),
     "layer_decode_empty": ("layer", True, False),
@@ -94,7 +97,7 @@ def timing_entries():
                 executor = "measure.provider:timed",
                 params = json.encode({"arm": arm, "scope": arm.split("_")[0]}),
             )
-            if "backward" not in arm.split("_"):
+            if "backward" not in arm.split("_") and not arm.startswith("layer_training_"):
                 names.append(entry_name(arm, cell))
     return names
 

@@ -189,8 +189,10 @@ def test_every_launching_entry_passes_the_gate_first(name: str, entry: str):
     if path == OWED_BINDINGS:
         # The whole body must be a single call to the matching descriptor refusal.
         # Once a real entry replaces its stub it must pass the ordinary launch guard.
-        family = "".join(word.title() for word in name.removesuffix("_bytes").split("_"))
-        assert match.group(1).strip() == f"plan::match_owed<plan::family::{family}>(descriptor);"
+        serving = name.removesuffix("_bytes")
+        kernel = "produce_prefill_backward" if serving == "produce_prefill_backward" else "prefill_backward"
+        body = " ".join(match.group(1).split())
+        assert body == f'plan::match_owed<plan::{kernel}::Kernel>(descriptor, "{serving}");'
         return
     first, guard = [line.strip() for line in match.group(1).splitlines() if line.strip()][:2]
     assert guard == "const DeviceGuard guard(device);", f"{name} must select the admitted device"

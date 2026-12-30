@@ -53,6 +53,9 @@ ORACLES = {
     "projected_decode_empty": _FORWARD,
     "projected_decode_populated": _FORWARD,
     "layer_prefill_stateless": _FORWARD,
+    "layer_training_forward_stateless": "//tests/oracle:oracle_training.results",
+    "layer_training_backward_stateless": "//tests/oracle:oracle_training.results",
+    "layer_training_step_stateless": "//tests/oracle:oracle_training.results",
     "layer_prefill_retaining": _FORWARD,
     "layer_prefill_continued": _FORWARD,
     "layer_decode_empty": _FORWARD,
@@ -178,6 +181,10 @@ def prepare(subject, fx: dict) -> tuple:
     """Record the setup prefix separately from the measured boundary. Neither needs a second selection."""
     with _observe_execution() as prefixes:
         launch = subject.build(fx)
+    if subject.name.startswith("layer_training_"):
+        from measure.training import describe
+
+        return describe(subject, fx, launch, prefixes)
     return _describe(subject, fx, launch, prefixes)
 
 

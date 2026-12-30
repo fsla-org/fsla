@@ -168,9 +168,6 @@ class FSLA(nn.Module):
         if self.training:
             if state is not None or not x.is_cuda:
                 raise BackwardNotImplemented("Training requires stateless CUDA prefill. Use eval mode for inference.")
-            with torch.cuda.device(x.device):
-                if torch.cuda.is_current_stream_capturing():
-                    raise BackwardNotImplemented("Training graph capture is unsupported")
             return train_prefill(self, context_of(self, x, stateful=False, output=output), x), None
         context = context_of(self, x, stateful=state is not None, output=output)
         return execute(self, context, x, state), state

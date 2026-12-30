@@ -465,6 +465,12 @@ def _backward(fx, *, kernel):
     return prepare(kernel, fx).launch()
 
 
+def _training(fx, *, phase):
+    from measure.training import build
+
+    return build(fx, phase=phase)
+
+
 def _subjects() -> dict[str, Subject]:
     """Keep the exported names and the callable boundaries in one-to-one correspondence."""
     builders = {
@@ -483,6 +489,8 @@ def _subjects() -> dict[str, Subject]:
                    "carry_backward_read", "carry_backward_write",
                    "intra_backward", "produce_prefill_backward"):
         builders[f"kernel_{kernel}"] = partial(_backward, kernel=kernel)
+    for phase in ("forward", "backward", "step"):
+        builders[f"layer_training_{phase}_stateless"] = partial(_training, phase=phase)
     for scope in ("op", "projected", "layer"):
         for mode in ("stateless", "retaining", "continued"):
             builders[f"{scope}_prefill_{mode}"] = partial(

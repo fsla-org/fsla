@@ -3,6 +3,8 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@fsla_cells//:cells.bzl", "CELLS")
 load("//bazel:defs.bzl", "arm", "comparison", "relation", "results_store", "tree_part")
+load("//bazel:oracle.bzl", "kernel_oracle")
+load("//measure:backward.bzl", "BACKWARD_ORACLE")
 load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "dir_device_test")
 
 package(default_visibility = ["//tests:__pkg__"])
@@ -354,6 +356,46 @@ results_store(
     src = ":forward.results",
     inputs = _FORWARD_INPUTS,
     visibility = ["//:__subpackages__"],
+)
+
+_TRAINING_INPUTS = [
+    ":layer_training.py",
+    ":backward_inputs",
+    ":backward_reference.py",
+    ":reference.py",
+    ":stored_vjp.py",
+    ":tolerances.py",
+    "//fsla:init",
+    "//fsla:layer",
+    "//fsla/ops:constants",
+    "//fsla/ops:prefill",
+    "//fsla/ops:produce",
+    "//fsla/ops:window",
+    "//fsla/routing:projection",
+    "//fsla/routing:types",
+]
+
+dir_device_test(
+    name = "test_training_reference",
+    dir = "oracle",
+    data = _TRAINING_INPUTS + ["//tests:conftest.py"],
+    timeout = "long",
+)
+
+kernel_oracle(
+    name = "oracle_training",
+    visibility = ["//:__subpackages__"],
+    pair = "tests.oracle.layer_training:training",
+    arms = [
+        arm(
+            cell,
+            owed = "Layer autograd requires complete attention and producer backward coverage",
+            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
+            timeout_s = 180,
+        )
+        for cell in BACKWARD_ORACLE
+    ],
+    data = _TRAINING_INPUTS,
 )
 
 #: this package's part of the tree the checks read

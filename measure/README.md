@@ -95,3 +95,28 @@ Only the selected bound call is timed. The scans need their planner and no sibli
 Each reset clears the output accumulators. The comparison path also tests routing biases,
 physical tails and the results of the FP64 reference on the same saved operands.
 These entries do not measure a training step, state exchange between segments, or peak training memory.
+
+## Whole-layer training
+
+`//measure:training_climb` and `//measure:training` use the same dense and mixed short suite
+and full registered layer suite as the backward entries. Each cell has three stateless phases.
+All start with one untimed, grad-enabled public call to verify descriptor admission and record
+the actual forward traversal and backward scan order.
+
+* `layer_training_forward_stateless` runs a fresh forward with the producer saves and output projection.
+* `layer_training_backward_stateless` differentiates the retained setup output on every sample.
+* `layer_training_step_stateless` runs a fresh forward and differentiates it once. This measures
+  the combined work directly. Both pullbacks use the same seeded output cotangent and request
+  the input and parameter gradients with `torch.autograd.grad`. Neither accumulates into
+  existing parameter gradients or updates weights.
+
+`//measure:training_memory` uses the standard allocator pass for all three phases. For backward
+alone, the retained forward graph is already live in the baseline. Compare the absolute peak
+and the incremental allocation separately. The setup inventory lists explicit inputs, parameters
+and retained output storage. The allocator sees autograd's internal saves too. The reported strategy
+estimates describe live working tensors before allocator rounding. They exclude optimizer state.
+
+The training descriptors are owed. These targets propagate missing coverage at eager setup.
+All three phases use the standard independent timing protocol with CUDA graph replay.
+Before admitting a numerical implementation, check replay against eager calls with changing
+inputs or cotangents. No training entry uses the inference memory session.

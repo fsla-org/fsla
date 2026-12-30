@@ -155,6 +155,23 @@ cpu_test(
 )
 
 device_test(
+    name = "test_training_layer",
+    file = "test_training_layer",
+    data = [
+        "//fsla/ops:backward",
+        "//fsla/ops:window",
+        "//:library",
+        "//:pyproject.toml",
+        "//fsla:init",
+        "//fsla:layer",
+        "//fsla/ops:_ext",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+)
+
+device_test(
     name = "test_examples_device",
     file = "test_examples",
     data = [

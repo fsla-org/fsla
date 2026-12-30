@@ -3,7 +3,7 @@
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/prefill-backward.md"}
 {"pinned_at": "532297126c1a", "reviewed": true, "sha256": "93200e9d9436b893", "target": "docs/specs/state/format.md#stored-width"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "1a294cb986e44110", "target": "docs/specs/state/format.md#two-topologies"}
-{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "695de95daaedd6ef", "target": "fsla/__init__.py::FSLA"}
+{"pinned_at": "d67ed5e77305", "reviewed": true, "sha256": "c59eb0227443bdd8", "target": "fsla/__init__.py::FSLA"}
 {"pinned_at": "0694e0dd40b7", "reviewed": true, "sha256": "fa6a9c9c3eba8bd2", "target": "fsla/__init__.py::dense_state"}
 {"pinned_at": "36ca19d27580", "reviewed": true, "sha256": "dcf263e71ffde5b9", "target": "fsla/ops/prefill.py::VALUE_PIECE"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "", "target": "tests/integration/test_padding_seam.py"}
