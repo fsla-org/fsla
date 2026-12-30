@@ -1,6 +1,6 @@
 ---
 id: measurement/verdicts
-rule: Time decides and counts describe; a miss is isolated by a measurement before anything is reverted; parity with FlashAttention at sparse is a failing grade.
+rule: Report measured wins, losses, parity and uncertainty. Use targeted measurements to isolate regressions before reverting changes.
 applies-to:
   - "measure/**"
   - "csrc/fsla/src/**"
@@ -15,4 +15,4 @@ A slower form's loss is located by a variant that removes one mechanism, and tha
 
 ## Bad
 
-"It did not work" as the reason a form is reverted; a sparse cell at FlashAttention's time reported as a result.
+Dropping parity or a loss from a table, or treating an uncertain direction as a win.

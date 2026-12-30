@@ -16,12 +16,13 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from fsla.ops.constants import READOUT_EPS
 from fsla.ops.produce import produce_decode, produce_prefill
 from measure import forward_facts
 from measure.cells import by_name
 from measure.cells.layer import build
 from measure.subjects import SUBJECTS
-from measure.tests.test_forward_oracle import _reference, _replay
+from measure.tests.test_forward_oracle import _reference, _replay, _stored
 from tests.oracle.metrics import errors
 from tests.oracle.tolerances import BF16_RTOL
 
@@ -68,6 +69,37 @@ def _prefix_mass(layer, x):
     return total
 
 
+def _late_rows(count, tokens):
+    return sorted({i for i in (count, 4095, 4096, 4097, tokens // 2, tokens - 2, tokens - 1) if count <= i < tokens})
+
+
+def _sampled(layer, x, rows, *, block=4096):
+    """Contract each read term against all causal writes, without materializing the Cartesian slot space."""
+    def operands(start):
+        part = x[:, start:start + block].contiguous()
+        return _stored(*produce_prefill(part, layer.routing, layer._weights(part)))
+
+    # Gather reads from real producer tiles. Keep only the requested rows while streaming the writes.
+    levels = []
+    for start in sorted({i // block * block for i in rows}):
+        indices = [i - start for i in rows if start <= i < start + block]
+        levels.append([r[:, indices] for r in operands(start)[1]])
+    queries = [torch.cat(parts, dim=1).unflatten(2, (-1, layer.read_terms)) for parts in zip(*levels, strict=True)]
+    stops = torch.tensor(rows, device=x.device)[:, None]
+    numerator = mass = 0
+    for start in range(0, max(rows) + 1, block):
+        value, _, writes = operands(start)
+        scores = 1
+        for read, write in zip(queries, writes, strict=True):
+            scores = scores * torch.einsum("brhgd,bthd->bhgrt", read, write)
+        positions = torch.arange(start, start + value.size(1), device=x.device)
+        scores = scores.sum(2).masked_fill_(positions > stops, 0)
+        numerator = numerator + torch.einsum("bhrt,bthd->brhd", scores, value)
+        mass = mass + scores.sum(-1).transpose(1, 2)
+    y = numerator / (mass.unsqueeze(-1) + READOUT_EPS)
+    return y[..., :layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
+
+
 @torch.no_grad()
 def _observe(name, draw):
     cell, subject = by_name(draw), SUBJECTS[name]
@@ -94,17 +126,26 @@ def _observe(name, draw):
     y, state, _ = _reference(layer, operands, "op", entry, tokens=count)
     target = y[..., :layer.d_v].flatten(2) @ layer.state_dict()["o_proj.weight"].double().T
     raw = {"output": _screen(actual[:, :count], target)}
-    if states:
+    rows = _late_rows(count, x.size(1))
+    if rows:
+        if prefix:
+            raise ValueError("sampled stateless reference cannot consume a prefix")
+        late = _sampled(layer, x, rows)
+        for i, position in enumerate(rows):
+            raw[f"output_{position}"] = _screen(actual[:, position], late[:, i])
+    if states and count == x.size(1):
         observed = states[0].materialize().double()
         raw["numerator"] = _screen(observed[..., :-1], state[..., :-1])
         raw["mass"] = _screen(observed[..., -1], state[..., -1])
     if prefix:
         expected = _prefix_mass(layer, fx["x"][:, :prefix])
         raw["prefix_mass"] = _screen(entry[..., -1].sum(dim=-1), expected)
-    finite = bool(actual.isfinite().all())
+    finite = all(bool(part.isfinite().all()) for part in actual.split(1024, dim=1))
     passed = finite and all(row["passed"] for row in raw.values())
     return {"status": "passed" if passed else "failed", "errors": raw, "built": built,
-            "checked_output_tokens": count, "finite_whole_output": finite, "execution": "graph",
+            "checked_output_tokens": count + len(rows), "checked_prefix_tokens": count, "rows": rows,
+            "checked_state_endpoint": prefix + count if states and count == x.size(1) else None,
+            "finite_whole_output": finite, "execution": "graph",
             "rule": {"relative_l2": BF16_RTOL, "zero_reference": "exact"},
             "reference": "stored factors and values through FP64 recurrence and logical output map"}
 

@@ -51,10 +51,12 @@ subject. The public prefill op pays for both launches. `provider.py` is fsla's r
 it offers the subjects this binary runs on it, or refuses the cell by a
 fact of the cell or the binary, never by its name; each entry runs in its bundle's environment.
 
-**A timing session** interleaves timing entries of fsla checkouts, and of other libraries, call by call under one
-stopwatch, a device action whose worker holds the card, at the card's own clocks, which it records
-(`fsla_devtools.timing.session`, `docs/guides/measurement.md`), and stores the raw
-ordered samples; whether a stored difference is a regression is `bazel run //:checks.results -- verdict`.
+**A timing session** runs entries sequentially on one exclusive card at its own clocks.
+The `independent/v1` protocol starts a fresh process for each entry and cell on each pass.
+Development uses one pass. fsla-bench uses two, reversing the shuffled order on the second pass.
+Each worker warms up and stops independently. The session records the samples, observed clocks
+and worker outcomes. Each member's time is the median of its worker medians.
+See `fsla_devtools.timing.session` and the [measurement guide](../docs/guides/measurement.md#sessions).
 
 ```bash
 bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048

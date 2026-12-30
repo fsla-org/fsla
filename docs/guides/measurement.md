@@ -10,16 +10,16 @@ stored with its provenance at the label of the target that produced it. This doc
 | timing targets | `measure/BUILD.bazel`, `measure/entries.bzl` (fsla-devtools' `bazel/defs.bzl`: `timing_bundle`, `timing_entry`, `device_session`, `diff_side`) | WHAT IS TIMED: each entry an arm on a cell in this tree's bundle, each session or memory pass a device action over entries (`bazel build`); each diff side a surface on its cells |
 | instruments and stores | `measure/BUILD.bazel` (fsla-devtools' `bazel/defs.bzl`: `instrument`, `results_store`) | WHAT IS RECORDED of a build: a build output (the static manifests) or an instrument's JSON (the oracle tier on the device), each a store target that `bazel build` stores through the store step unless the store holds it |
 | bundles | fsla-devtools' `bundle` tag and `exported_entry`, fsla-bench's `measure/` | WHAT fsla-bench RUNS: this package's entries and sides of two commits, each built in its own workspace by its own pins, in the bench's sessions and diffs |
-| method | fsla-devtools' `fsla_devtools.timing.session` (`interleave`, the session program) | HOW: interleaved call by call, one call at a time, in a fresh random order each rep |
+| method | fsla-devtools' `fsla_devtools.timing.session` | one fresh process for each configuration on each pass |
 | preconditions | the session program, `measure/provider.py` | what the box and the binary must be first |
-| statistics | fsla-devtools' `fsla_devtools.results.verdict` | whether a difference is real |
+| statistics | the session's worker summaries | how to compare times under the recorded protocol |
 | record | `fsla_devtools.results` (the measurements store) over the data repository, fsla-results | where a number lives afterwards, and which stored samples are a baseline |
 
 fsla times itself with `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048` and records its instruments with their store targets
 (`bazel build --gpu_work //measure:store_oracle_tier`, `bazel build //measure:store_static_manifest`); fsla-bench consumes this
 package's entries of two commits as BUNDLES -- each commit built in its own workspace by its own pins -- and times them
-beside its attention reference in sessions of the same rules. Every session runs one program
-(`fsla_devtools.timing.session`): a number taken either way is the same measurement.
+beside its attention reference. Both use `fsla_devtools.timing.session`. The number of processes per member
+depends on the target.
 
 ## <a id="entries"></a>Timing entries and their bundles
 
@@ -39,45 +39,43 @@ on. `fsla` and the extension must load from inside the bundle (its `binds`), whi
 
 ## <a id="sessions"></a>The method
 
-A session is a device action (`device_session`, fsla-devtools' README.md#timing): `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`
-builds every bundle and runs the session program (`fsla_devtools.timing.session`) on the platform its needs route it
-to (`TIMING_NEEDS`: the timing architecture and the device to itself), and its store step stores the sample; nothing
-outlives the run. Its entries --
-a tree's arm on a central cell, selected from `measure/entries.bzl` or the bench's references, including `flash` and
-`linear` — are set up in worker processes, `processes_per_bundle` a bundle (one unless the session says more), each on
-the bundle's interpreter
-with the bundle as its whole import path, behind a barrier: nothing is timed until every entry has set up. A worker that
-draws a cell with other code than the cell's description names, or loads a bound module from outside its bundle, fails
-that member. Each member is warmed (`warmup`, 10 calls, the program's floor), and then every rep of every round calls
-every member once, in a fresh random order, one call at a time: the next call is sent only when the last has replied.
-Each sample is one launch on the entry's own stopwatch, taken inside its worker, so the pipe between processes is never
-in a sample; an entry whose launch changes what its next call reads (a carried state, a decode step) is reset between
-two calls, untimed and never before the first, restoring only what a call changed to what the first call saw, so every
-call does the same work on the same data. A session runs at least its declared rounds
-(8 of 11 reps) and then rounds until every member's noise settles; reps are odd, so a round's median is one of its samples. The session keeps every sample in the order
-taken, with its round, rep and position; which entry is the reference is chosen when the samples are read, never when
-they are taken. Each rep's order is drawn from a seed of the run's own identity, stored with the session, so two runs
-never walk one order. An entry that cannot set up (a kernel this binary lacks), or that fails a call, is recorded in the
-session and the rest are timed; two stopwatches in one session fail it, and so does a session in which nothing set up,
-naming the first refusal.
+Run `bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048` to build the bundle,
+measure the producer on its cell and store the sample. The `device_session` target runs the timing program
+in one device action on an exclusive card. The device action holds the card until the session ends.
 
-The session is stored as ONE sample at its own label (`@fsla//measure:session.kernel-produce-prefill-h512-t2048`): its semantics are what ran --
-each entry's executor, parameters, cells, bundle digest and environment, the rounds, reps and warm-up, the claim, the
-clock it ran at, and the machine's devices -- and its provenance each bundle's stamp and the host it ran on; a session
-that fails stores nothing.
+**One process per configuration and pass.** Under `independent/v1`, a member is one entry on one cell.
+The run seed shuffles the member order once. Alternate passes reverse that order to balance drift.
+The `processes_per_member` setting gives the number of passes. Development uses one and fsla-bench
+uses two. Each member starts a fresh process on each pass. That process finishes setup, warmup,
+timing and checks, then exits before the next starts. Even entries sharing a bundle run separately.
+Each process uses the bundle's interpreter and import path. A different cell draw implementation
+or a bound module loaded outside the bundle fails the member.
 
-PROCESSES PER BUNDLE (`device_session(processes_per_bundle = N)`, default 1; Blake, 2026-11-30): each entry's calls
-are spread over N processes of its bundle and pooled, and the record holds each member's pooled time and its spread
-across the processes; the verdict refuses a difference between two bundles' members no larger than that spread
-(`within_spread`). fsla-bench compares at 2; this tree's sessions compare rows of one bundle and run at 1. The record
-also splits the run's wall time (start, cell, warm-up, timed calls, resets), and a reset restores only what a call
-changed, between two calls and never before the first. A MEMORY PASS (`device_session(memory = True)`, `bazel build --gpu_work //measure:memory`)
-takes each entry on each cell alone: the caching allocator's peak over its calls and what it holds outside it, stored at
-its own label (`@fsla//measure:memory`).
+**Warmup and sampling.** The stopwatch runs ten eager warmup calls before graph capture. Each worker
+then discards at least ten replay calls (`warmup`). Between calls the entry restores any state the
+previous call changed. Reset and host dispatch stay outside the measured interval.
+The default adaptive run starts with eight rounds of eleven attempts each. Every worker tracks its own
+accepted samples, throttled calls and noise history. After the minimum rounds, a worker stops at a round
+boundary when it meets the sampling and noise criteria or reaches its own 15-second timing budget.
+Setup and warmup are outside this budget. The action timeout covers the entire session.
+A stable noise estimate can still describe wide variation. Read the spread and exit reason together.
 
-Call by call, because the effects measured are the size of this host's clock drift: within one rep every member meets
-the same clock, where blocks let a clock change land between arms and a fixed order charges drift to one arm. For a reported comparison use samples interleaved in one session.
-For working decisions during a climb see the [comparison rule](../rules/measurement/comparisons.md).
+**Reading a session.** The output and semantics both name `independent/v1`. Each sample identifies its
+member, process, round and rep. Round numbers are local to a worker. There is no interleaved position.
+Read each member's `workers` for execution order, realized build and plan, call counts, timing breakdown
+and outcome. Check that every required worker succeeded and measured the same configuration before
+using the member's time. A failed member can leave successful peers in the record.
+
+Each worker contributes the median GPU time of its accepted calls. The member's `pooled.gpu_ms` is
+the median of those medians, so a worker that took more calls has the same weight as the others.
+A single worker gives no estimate of variation across processes. For two workers report both medians
+and their spread. Use the [comparison rule](../rules/measurement/comparisons.md) for working decisions.
+
+**Storage and memory.** The session is one sample at its target label. Its semantics include the entries,
+cells, bundle digests, environments, timer, sampling settings, clock policy and device facts.
+Its provenance identifies the builds and host. The separate memory pass
+(`device_session(memory = True)`, `bazel build --gpu_work //measure:memory`) measures each entry
+and cell alone and stores its result at `@fsla//measure:memory`.
 
 ## <a id="preconditions"></a>Preconditions, which the session's worker and program hold
 
@@ -96,19 +94,18 @@ program do each of these, and no flag skips one.
 
 ## The host a measurement runs on
 
-A session runs on a rented B200 through the router; its worker holds the card to itself. The rules below are the ones a
-session follows; sizing a cell to fit is the same arithmetic there.
+The router reserves an exclusive B200 for the session.
 
-* **A session's whole member set fits the card, with headroom.** A session sets up every entry before timing and holds
-  them all resident at once, each in its bundle's worker, so what must fit is every arm on every cell of the session. A
-  near-full card pages and corrupts every time in the session without a message. Estimate each cell's peak footprint on
-  paper before launch; the test tiers cap their process's share of the card (`tests/conftest.py`), a session's workers set
-  no cap. Each entry's peak memory is a memory pass's sample (`bazel build --gpu_work //measure:memory`, fsla-bench's
-  `memory.<group>`), read beside its times. Each cell and member gets its own process. The entry's
-  `inventory` counts backing bytes once across state, inputs, parameters, outputs, workspace and reset snapshots.
-  The execution estimate and the allocator's observed peak have different scopes. Inspect the eager samples
-  after reset, capture residency, replay samples and teardown separately. To fill a grid, raise the CTA count without raising memory (more heads or
-  batch at a shorter `L`).
+* **Size each configuration separately.** A single worker must have room for its fixture, graph,
+  workspace and reset snapshots. Each process releases its allocations before the next configuration
+  starts. Estimate each peak before launch and allow headroom. The test tiers cap their process's share
+  of the card (`tests/conftest.py`). Timing workers have no such cap.
+  Inspect each member's memory pass (`bazel build --gpu_work //measure:memory` or fsla-bench's
+  `memory.<group>`) alongside its timing. The `inventory` counts backing bytes once across state,
+  inputs, parameters, outputs, workspace and reset snapshots. The execution estimate and the allocator's
+  observed peak have different scopes. Inspect eager samples after reset, capture residency, replay
+  samples and teardown separately. To fill a grid, increase the number of heads or the batch at a shorter
+  sequence length.
 * **A foreign consumer of the card inflates every number.** Another context time-slices the card and stretches wall time
   and `clock64` cycles alike (the counter runs while ours is preempted); the clock lock proves the SM clock, not that
   our context owns the device. Before reading an absolute number, and whenever a whole run shifts uniformly, read the
@@ -120,7 +117,7 @@ session follows; sizing a cell to fit is the same arithmetic there.
 
 Use `kernel` for one isolated launch. Time carry planning and carry separately. The three forward scopes
 below share the same layer workload.
-The verdict checks `Subject.level` before pairing two members.
+Check `Subject.level` before comparing members.
 
 The subject prefix gives both `scope` and `level`. Export the scope alongside the arm
 so a cross-build session can check its boundary before admitting an entry. Compare the same
@@ -137,8 +134,8 @@ Time every head block, token range, intermediate transfer and output assembly in
 | Decode after prefill | `op_decode_populated` | `projected_decode_populated` | `layer_decode_populated` |
 | Decode from zero | `op_decode_empty` | `projected_decode_empty` | `layer_decode_empty` |
 
-For populated calls production prefill runs once outside timing. Every independent sample starts with the exact
-same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
+For populated FSLA calls each worker runs production prefill once outside timing. Each replay starts with
+the same state, restored in place outside timing. The layer's retaining calls use its own allocated continuation.
 A one-token call with live state uses decode. A populated result requires numerical carry.
 The isolated `kernel_carry` times one numerical launch over an already prepared plan.
 See the [carry guide](blackwell/carry.md#measurement-boundaries) for its current scope.
@@ -175,12 +172,11 @@ as diagnostics. A ratio also requires passing evidence for the other member.
 
 ## The reference
 
-For a published carry comparison against FlashAttention, measure both at the same point in one interleaved session. Use
-fsla-bench's attention entry (`fsla_bench/measure/attention.py`) on the group's QKV cell, causal, width `dv`, bf16,
-through torch's flash backend: Dao's FlashAttention-2 compiled into torch, or FA3 (Hopper) and FA4 (Blackwell), which
-the entry's `impl` activates through `torch.nn.attention.activate_flash_attention_impl`. The backend is forced, so torch
-refuses a call flash cannot take rather than timing its math or memory-efficient backend, and the entry records torch's
-version and the implementation.
+For a published comparison against FlashAttention, measure both implementations at the same point
+in one independent timing session. Match causal scope, dtype, width, prefix length, populated storage
+and timed updates. Record the state source for each method. FSLA runs production prefill and FA4
+uses a drawn KV cache. Record the actual backend and dispatch path. Native FA4 uses the CuTe interface.
+Torch-dispatched controls check the configured FlashAttention implementation before timing.
 
 <a id="incremental"></a>
 THE INCREMENTAL CELL is the headline (Blake, 2026-10-18): the time to process `c` NEW tokens given `T` tokens already
@@ -225,27 +221,19 @@ Never infer a complete call’s latency by summing component times.
   (`docs/rules/measurement/comparisons.md`). The small cell is the SMOKE cell, never "flagship"; a conclusion drawn on toy cells
   alone is labelled cell-bound. A small state is a depth-1 cell (Blake, 2026-09-14: "If you want small, just use depth
   1"), never a sub-floor depth-2 rung.
-- RECORDS FOLLOW THE DECLARATION: when a refactor changes what a record means, the change is re-baselined and the old
-  records deleted rather than kept readable through compatibility code (Blake, 2026-09-15: "its ok to just delete old
-  records if its too much work to maintain compatability"); anything large is archived
-  outside the store first.
+- Retain the original commit for each measurement. Report losses, parity and unresolved comparisons.
 
 ## The stopwatch
 
-There is one, it is named, and its name travels with every number.
+The session records the devtools stopwatch, `cuda_graph_stamps+l2_flush+blocking`.
+Each timed call is one replay of a captured CUDA graph. The worker clears the stamp slots, flushes
+L2 and blocks the stream while queuing the replay. Two timestamps inside the graph bracket the launch.
+They give its GPU time and SM clock. The `trace` option adds per-kernel windows from separate traced
+replays (`fsla_devtools.timing.stopwatch`).
 
-**The stopwatch is devtools', `cuda_graph_replay+l2_flush`.** Every timed call is one replay of the entry's launch captured into a
-CUDA graph, against a flushed L2, between two CUDA events: its one time is their span, its GPU time, the device's time from the
-replay's start to its end with the host's dispatch none of it (done once, at capture). A session that states `trace` adds each
-member's per-kernel breakdown from separate traced replays (`measure/provider.py`; `fsla_devtools.timing.stopwatch`,
-specified in fsla-devtools' docs/specs/measurement/timing.md).
-
-Every timed entry is timed by devtools' one stopwatch, which no entry replaces, and a session's record names it. ONE BARE-TIMING PATH (Blake, 2026-11-29): a
-launch's time is a session's sample and nothing else's -- a stamped run reads only a kernel's own clocks (a warp's
-cycles, a span, a `%globaltimer` mark), attribution as warpline's stamps are; a stamped or profiled run is
-judged beside its plain twin, never as a time of its own. A duration under `ncu` (a profiled run's,
-replayed, caches flushed) reads above the event time and is a counter's instrument, never a
-cross-check of a session's.
+Use plain replay time for latency. Warpline stamps attribute cycles, spans and waits within the kernel.
+Read a stamped or profiled run beside its plain twin. Profiling under `ncu` introduces replay and
+cache effects that change duration.
 
 <a id="comparing-two-builds"></a>
 ## Comparing two builds
@@ -259,65 +247,22 @@ holds both bundles' entries of its arms (below, [bundles](#bundles)):
 bazel build --gpu_work //measure:session.<group> --repo_env=FSLA_CANDIDATE=<this checkout>    # in fsla-bench
 ```
 
-Each session interleaves both commits' entries call by call, so the ratio between them is read from one session's
-samples (`bazel run //:checks.results -- verdict --reference @baseline`). Times from two separate runs are never compared:
-the verdict pairs members inside one session only. The verdict reads a session whatever its clock state: the state is
-in the session's semantics and its clock reads in `timing_members`, where a reader holds it. Two builds are compared at the
-card's own clocks (`docs/guides/pipelining.md`): no session target needs `gpu_clock_lock`, so each runs at the card's own clocks
-and records them, and a locked clock is for isolation
-work (a kernel's `:inspect.<mhz>`), never a claim about real-world performance. One launch's cycles each
-under `ncu` (`sm__cycles_elapsed.max`) compare two builds without a session where the question is one kernel's cycles.
+Run both builds at the card's own clocks. The session records the clock policy in its semantics
+and the observed clocks with the samples. Reserve locked clocks for isolation work such as
+`:inspect.<mhz>`. For a question about cycles, inspect `sm__cycles_elapsed.max` for each launch
+under `ncu`.
 
-## The flagging rule: three gates, all must fire
+## Comparing independent timings
 
-`fsla_devtools.results.verdict` judges a candidate against a reference timed in the same sessions; which stored sessions and
-which reference it is given is the store's query (below). Timing compares only within the session that interleaved it,
-so every gate reads within-session quantities: `session(candidate, reference)` takes the two members' samples by round
-and gives, per round, each member's median, their RATIO and their DIFFERENCE.
+For `independent/v1`, divide the candidate's
+`pooled.gpu_ms` by the reference's for a latency ratio. For speedup, divide the reference time by
+the candidate time. Check both members' workload, scope, validation, builds, device, timer and
+worker coverage. Keep raw timings and the reasons for excluding a comparison when correctness
+or coverage is unresolved.
 
-1. **Effect size** — `ratio_limit`: the session's median ratio over `1 + 3·IQR/1.349` of its own per-round ratios.
-   `ALARM_SIGMA = 3.0` is the only free choice, and it is stated as a false-alarm rate (~0.1 % one-sided per cell per
-   session), never as a percentage of anything.
-2. **Significance** — `paired_verdict`: an exact Wilcoxon signed-rank test over the session's per-round differences,
-   candidate minus reference, at `ALPHA = 0.01`. **The round floor is derived, not chosen**: the smallest two-sided
-   exact p reachable with `n` non-zero differences is `2/2ⁿ`, so below `MIN_ROUNDS = ceil(log2(2/ALPHA)) = 8` no outcome
-   can be significant and the test is undefined rather than underpowered. Sessions run 8 rounds; fewer, or fewer
-   non-zero differences, report `insufficient_data`.
-3. **Persistence** — `persistence`: a regression needs a trailing run of at least two sessions over their own limits, at
-   the same code on both sides. One thermally unlucky session on a box with logged power capping is not a kernel change.
-   A run of two that has since healed is `suspicious`, which is not a merge blocker and is not silence either.
-
-`insufficient_data` is a distinct answer from `no_regression` everywhere: the first says the design cannot decide, the
-second says it decided. A violation the other gates do not confirm is `flagged_not_confirmed`.
-
-**THE SPREAD IS THE SPREAD OF THE QUANTITY JUDGED.** Reps taken back to back on one warm fixture spread less than a
-comparison that crosses processes, and a reference's medians across sessions carry the host's drift. What is judged is
-the paired ratio inside one session, so the limit is that ratio's own round-to-round spread, drift both members share
-cancels in it, and the one thing the ratio crosses that its spread cannot see -- two bundles' worker processes -- is
-held by the members' spread across the processes of each bundle (`processes_per_bundle`), under which the verdict
-judges nothing.
-
-**AND NEVER A SPREAD SMALLER THAN THE STOPWATCH RESOLVES.** The device-event timer quantizes, so a small kernel's calls
-can land on one value, a recorded spread of `0.0000 ms`, and a limit at the median the next tick exceeds. The spread
-used is `max(IQR, resolution)`, where the resolution is the smallest gap between the distinct values one member's
-samples hold, relative to the reference's median -- measured on every judgement, because it is a property of the
-stopwatch and the box -- and the verdict says when it bound (`floored_at_resolution`). Where neither member shows a
-resolution (each member's calls all on one value), the gap between the two members is the only floor and the pair is
-`cannot_resolve`, never judged.
-
-## Which samples are judged
-
-    bazel run //:checks.results -- verdict --reference LABEL [--candidate LABEL] [--cell C] [--arm A] [--json]
-
-reads the stored timing sessions (the `timing_members` and `timing_samples` views). A member's label is its entry's
-repository or package (`@baseline`, `@candidate`, `//measure`) and its arm the entry's name. In every session that timed
-the reference label's arm on a cell, each other label's member of that arm on that cell is paired with it and judged
-inside the session. A unit is the arm, the cell, the two labels, the level, the device and the code each ran (its
-commit, the tree clean: [a stored number names a commit](#a-commit)); its sessions, oldest first, are the runs, and the newest is judged. A member whose provenance names
-no commit is not read; a pair of two levels is a refused row of its own; a pair whose medians differ by no more than
-the larger of its members' spreads across processes is `within_spread`, never judged. Nothing is stored: a verdict is a
-reading of the records, taken again whenever it is asked for. `bazel run //:checks.results -- dashboard --out FILE --reference
-LABEL` is one run as a page.
+Report the worker medians and flag uncertainty if the difference is within process spread or
+the direction depends on the worker. A descriptive ratio alone cannot establish a regression.
+Workers stop independently, so matching round numbers across members have no statistical meaning.
 
 ## SASS
 
@@ -337,12 +282,12 @@ bound is a tool that can report a number nobody ships.
   fsla-bench's over two commits runs it: two methods are how a harness comes to disagree with itself.
 * **A committed SQLite database.** A binary blob has no diff and cannot be reviewed. Any query artifact is
   derived and ignored — see the record below, which is exactly this design.
-* **A flat percentage threshold.** The IQR-derived line is better than every rule in the surveyed field; replacing it
-  would reintroduce the invented number the derivation exists to avoid.
+* **A flat percentage threshold.** Read a measured difference alongside worker variation,
+  coverage and timer resolution.
 
 ## <a id="bundles"></a>Two commits in one session: bundles
 
-A timing compares only inside the session that interleaved it, so two commits are entries of ONE run. fsla-bench names
+A published comparison uses entries from both commits in one session. fsla-bench names
 two BUNDLES (fsla-devtools' `bundle` tag): `baseline`, a commit of this repository a run names (`--repo_env=FSLA_BASELINE=<checkout or sha>`, else the head of
 fsla's master), and
 `candidate`, the checkout a run names (`--repo_env=FSLA_CANDIDATE=PATH`). Each is built in ITS OWN workspace through
@@ -438,13 +383,13 @@ a binary's manifest or file digest, the cells, the counts, the device's software
 named by its run and written once; the KEY is sha256 over its semantics, so the same measurement taken again is another
 sample of the same key and a changed input is another key. A sample is the raw output or the
 failure, when, how long, and its PROVENANCE (the checkouts by directory name, branch and commit, the run, the host).
-Every sample is kept, failures included. Nothing relational is stored: a ratio against a baseline is the reader's,
-and a timing only compares within the session that interleaved it.
+Every sample is kept, failures included. The reader computes ratios from comparable members
+under the recorded timing protocol.
 
 | label | writer | the semantics | a sample's output |
 |---|---|---|---|
 | `@fsla//measure:store_static_manifest` | `bazel build //measure:store_static_manifest` (the store step) | the source, the manifest's name (its architecture) and the content digests of the library and warpline's checker | the manifest |
-| `@fsla//measure:session.kernel-produce-prefill-h512-t2048`, `@fsla_bench//measure:session.<group>` (a session's own) | the session program (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, the timing parameters, the claim, the clock's state, the machine's devices | every sample in order with its round, rep and position, each member's status, the seed, the clock reads, each bundle's manifest |
+| `@fsla//measure:session.kernel-produce-prefill-h512-t2048`, `@fsla_bench//measure:session.<group>` (a session's own) | the session program (`bazel build --gpu_work //measure:session.kernel-produce-prefill-h512-t2048`, fsla-bench's sessions) | every entry's label, executor, parameters, cells, bundle digest and environment, protocol, process count, timing parameters, claim, clock policy and device facts | protocol, seed, worker order and outcomes, accepted samples by member, process, round and rep, clock readings and bundle manifests |
 | `@fsla//measure:memory`, `@fsla_bench//measure:memory.<group>` | the session program's memory pass | every entry's label, executor, parameters, cells, bundle digest and environment, the calls, the machine's devices | isolated setup, eager, graph capture and replay peaks by entry and cell |
 | `@fsla//measure:store_oracle_tier` | `bazel build --gpu_work //measure:store_oracle_tier` (the store step) | the instrument, its arguments and the content digests of its tool, the library, the tree and the environment | the counts, the failed cases, the margins; or the refusal, as a failed sample |
 | `@fsla_bench//measure:store_diff_<surface>` | fsla-bench's `store_diff_<surface>` over a `diff_verdict` | the content digests of both sides' bundles, the rule and its environment | the verdict per cell and quantity, never a tensor |
@@ -459,7 +404,7 @@ terminal print.
 `bazel run //:checks.results -- sql "..."` queries every label through a derived SQLite index in the machine's cache
 (`history` and `latest` for one label; views flatten the stored outputs: `cells`, `diff_cells`,
 `instrument_metrics`, `memory_rows`, `timing_members`, `timing_samples`);
-`bazel run //:checks.results -- verdict` is the regression judgement above; `bazel run //:checks.results -- check` holds every
+`bazel run //:checks.results -- check` holds every
 sample to its label's folder and its key; `bazel run //:checks.results -- commit -m <message>` commits the records, after that
 check. Pushing is the owner's act.
 

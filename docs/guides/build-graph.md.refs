@@ -29,7 +29,7 @@
 {"pinned_at": "b82fb3928208", "reviewed": true, "sha256": "1b961c95bf18972b", "target": "docs/guides/building.md#wheels"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/census.md"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "a7c7eadb4f0b384a", "target": "docs/guides/measurement.md#instruments"}
-{"pinned_at": "c6357cbd734d", "reviewed": true, "sha256": "8c863791f48330f6", "target": "docs/guides/measurement.md#sessions"}
+{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "643e846cdb5d76c6", "target": "docs/guides/measurement.md#sessions"}
 {"pinned_at": "99e8733a5975", "reviewed": true, "sha256": "58fad4861d00c93f", "target": "docs/guides/measurement.md#the-diffs"}
 {"pinned_at": "5cac1224083e", "reviewed": true, "sha256": "", "target": "docs/guides/ptxas-signatures.md"}
 {"pinned_at": "f0c97df16604", "reviewed": true, "sha256": "34c01b5a70eca1fc", "target": "docs/guides/setup.md#the-build-limit"}
