@@ -76,3 +76,26 @@ def test_decode_reference_preserves_fp64_readout():
     result, _ = decode.reference(call)
     assert result["y"].dtype == torch.float64
     assert not torch.equal(result["y"], result["y"].float().double())
+
+
+@pytest.mark.parametrize("fraction", [0.0, 0.5])
+def test_reference_encoding_changes_only_the_factors(monkeypatch, fraction: float) -> None:
+    monkeypatch.setattr(forward, "window_of", lambda: 64)
+    v = torch.tensor([1.0000001, -2.25], dtype=torch.float64).view(1, 2, 1, 1)
+    levels = torch.tensor([[1.0, fraction], [0.0, 1.0]], dtype=torch.float64).view(1, 2, 1, 2)
+    read, write = (levels * 2,), (levels * 4,)
+    encoded = forward.fsla.RouteFactors.from_levels(forward.fsla.Topology((2,)), read, write)
+    entry = torch.ones(1, 1, 2, 2, dtype=torch.float64)
+    call = forward.Call(cell=None, routes=None, values=v.bfloat16(), masks=None, density=None, entry=entry,
+                        entry_plane=None, floating=(v, read, write), reference_routes=encoded)
+    a, _ = forward.fp64_producer_fp64_recurrence(call)
+    q, _ = forward.encoded_producer_fp64_recurrence(call)
+    reconstructed = levels.clone()
+    if fraction:
+        reconstructed[..., 0, 0, 1] = torch.tensor(128 / 255, dtype=torch.float32)
+    expected = forward.recurrence(v, (reconstructed * 2,), (reconstructed * 4,), (2,), entry=entry)
+    torch.testing.assert_close(q["state"], expected.state, rtol=0, atol=0)
+    assert torch.equal(q["mass"], expected.mass)
+    assert torch.equal(q["y"], expected.y())
+    for field in ("y", "mass", "state_values", "state_mass"):
+        assert torch.equal(a[field], q[field]) == (fraction == 0)

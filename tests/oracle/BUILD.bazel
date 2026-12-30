@@ -274,7 +274,7 @@ dir_device_test(
     timeout = "long",
 )
 
-#: A uses floating FP64 operands, B dequantizes the producer's bundle, C uses the production op.
+#: A and Q share FP64 values. Q encodes A's factors. B dequantizes the actual producer's bundle and C runs the op.
 _FORWARD_INPUTS = [
     "//:library",
     "@warpline//:facts_files",
@@ -306,19 +306,21 @@ comparison(
     prepare = "tests.oracle.forward:prepare",
     paths = {
         "A": "tests.oracle.forward:fp64_producer_fp64_recurrence",
+        "Q": "tests.oracle.forward:encoded_producer_fp64_recurrence",
         "B": "tests.oracle.forward:gpu_producer_fp64_recurrence",
         "C": "tests.oracle.forward:gpu_op",
         "chained": "tests.oracle.forward:gpu_op_chained",
     },
     relations = [
         relation("B", "C", rules = "tests.oracle.forward:PREFILL_RULES", fields = ["y", "state"]),
+        relation("A", "Q", measure = True, fields = ["y", "mass", "state_values", "state_mass"]),
         relation("A", "B", measure = True, fields = ["y", "mass", "state_values", "state_mass"]),
         relation("A", "C", measure = True, fields = ["y", "state_values", "state_mass"]),
         relation("A", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
         relation("B", "chained", measure = True, fields = ["y", "state_values", "state_mass"]),
     ],
     arms = [
-        arm("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401", paths = ["A", "B", "C"], timeout_s = 480),
+        arm("layer-alt-entmax1.5-16x16x16x16-T65536-w2048-q4-h4-g4-s7401", paths = ["A", "Q", "B", "C"], timeout_s = 480),
         arm("layer-alt-entmax1.5-16x16x16-T8256-w2048-q4-h4-g4-s7605", timeout_s = 120),
         arm("carry-alt-k4-16x16x16-T8256-q4-h4-s7604", paths = ["A", "B", "C"], timeout_s = 120),
         arm("carry-dense-64x64-T12288-carried-s7601", paths = ["A", "B", "C"], timeout_s = 120),

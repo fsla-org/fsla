@@ -5,20 +5,22 @@ once, whose relations the `forward` comparison (tests/oracle/BUILD.bazel) judges
 
     A         the fp64 producer's floating levels and values (`fsla.routing.composition.compose`, before the u8 rounding),
               then the fp64 recurrence in chunks (`tests/oracle/chunked.py`)
+    Q         the same layer reference with just its factors encoded and reconstructed (fp32 scales, u8 digits and
+              fp32 reconstruction), with A's fp64 values and recurrence
     B         the actual producer's bundle, dequantized and its bf16 values widened, then the same recurrence
     C         the same bundle through the op (`fsla.prefill`), one stateful call from the entry state the cell binds
     chained   the same bundle through the op as chained stateful calls of at most one window each (4,096 + 4,096 + 64
               tokens for 8,256), with a state of its own
 
 A layer cell's input is the timing fixture's (`measure.cells.layer.build`): its hidden states and its layer, whose one
-producer call makes the bundle B and C share and whose weights, widened to fp64, A's composition reads. A carry cell
-has no hidden state: A is the cell's floating levels and values (the write gain folded into level 0 as the bundle is
-built), B and C the bundle `measure.subjects.bundle_of` makes of them, so A against B is the u8 rounding of the
+producer call makes the bundle B and C share and whose weights, widened to fp64, the reference producer reads.
+A carry cell has no hidden state: A is the cell's floating levels and values (the write gain folded into level 0 as the
+bundle is built), B and C the bundle `measure.subjects.bundle_of` makes of them, so A against B is the u8 rounding of the
 factors alone. Every path has its own mutable state.
 
 A path's fields: ``y`` the normalized readout ``[B, T, H_w, d_v]`` (before the output projection), ``state`` the final
-state in canonical leaf order ``[B, H_w, N, d_v + 1]`` and its two parts ``state_values`` and ``state_mass``, and for A
-and B ``mass``, the readout's denominator before the epsilon. B's cells carry the prefill's tolerance cells
+state in canonical leaf order ``[B, H_w, N, d_v + 1]`` and its two parts ``state_values`` and ``state_mass``, and for A,
+Q and B ``mass``, the readout's denominator before the epsilon. B's cells carry the prefill's tolerance cells
 (`prefill_cells`), streamed in the same chunks.
 """
 from __future__ import annotations
@@ -66,8 +68,8 @@ def cells():
 @dataclass
 class Call:
     """A cell's call, drawn once: the actual bundle B and C share (``routes``, ``values``, ``masks``, ``density``), the state
-    the cell binds as the actual state holds it (``entry``, canonical; None where it binds none), A's floating operands where
-    the cell carries them (``floating``: ``(v, read, write)``, else computed by A from the layer)."""
+    the cell binds as the actual state holds it (``entry``, canonical; None where it binds none), A's ``floating`` operands
+    ``(v, read, write)`` and, for layers, Q's factors encoded by the same reference composition."""
 
     cell: Any
     routes: Any
@@ -76,8 +78,8 @@ class Call:
     density: torch.Tensor
     entry: torch.Tensor | None
     entry_plane: torch.Tensor | None
-    floating: tuple | None
-    fixture: Any
+    floating: tuple
+    reference_routes: fsla.RouteFactors | None = None
 
 
 def prepare(cell, params) -> Call:
@@ -113,7 +115,7 @@ def _carry_call(cell) -> Call:
     floating = (values.double(), tuple(x.double() for x in drawn.read), tuple(write))
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
-                entry_plane=None if entry is None else entry._plane.clone(), floating=floating, fixture=None)
+                entry_plane=None if entry is None else entry._plane.clone(), floating=floating)
 
 
 def _layer_call(cell) -> Call:
@@ -122,23 +124,15 @@ def _layer_call(cell) -> Call:
     weights = layer._weights(x)
     routes, values, masks, density = produce_prefill(x, layer.routing, weights)
     entry = _bound_state(cell, routes, values, None)
+    bias = None if weights.route_bias is None else weights.route_bias.double()
+    wide = ProducerWeights(route_W=weights.route_W.double(), route_bias=bias,
+                           gain_bias=weights.gain_bias.double(), v_W=weights.v_W.double())
+    x64 = x.double()
+    reference_routes, v, read, write = compose(x64, layer.routing, _admitted(x64, layer.routing, wide), wide)
     return Call(cell=cell, routes=routes, values=values, masks=masks, density=density,
                 entry=None if entry is None else entry.materialize().double(),
-                entry_plane=None if entry is None else entry._plane.clone(), floating=None, fixture=fixture)
-
-
-def _floating(call: Call):
-    """A's operands ``(v, read, write)`` in fp64: the carry cell's floating draw, or the layer's fp64 composition on its
-    own weights widened (`fsla.routing.composition.compose`, which keeps the levels `produce_prefill` drops)."""
-    if call.floating is not None:
-        return call.floating
-    layer, x = call.fixture["layer"], call.fixture["x"][:, :call.cell.tokens]
-    w = layer._weights(x)
-    wide = ProducerWeights(route_W=w.route_W.double(), route_bias=None if w.route_bias is None else w.route_bias.double(),
-                           gain_bias=w.gain_bias.double(), v_W=w.v_W.double())
-    x64 = x.double()
-    _routes, v, read, write = compose(x64, layer.routing, _admitted(x64, layer.routing, wide), wide)
-    return v, read, write
+                entry_plane=None if entry is None else entry._plane.clone(), floating=(v, read, write),
+                reference_routes=reference_routes)
 
 
 def _layout(*, score: bool = False) -> Layout:
@@ -154,9 +148,17 @@ def _fields(rec, *, mass: bool) -> dict[str, torch.Tensor]:
 def fp64_producer_fp64_recurrence(call: Call):
     """Path A: the floating operands through the fp64 recurrence, its layout cells."""
     with torch.no_grad():
-        v, read, write = _floating(call)
+        v, read, write = call.floating
         rec = recurrence(v, read, write, tuple(x.shape[-1] for x in write), entry=call.entry)
         return _fields(rec, mass=True), {"y": Cell(layout=_layout()), "mass": Cell(layout=_layout(score=True))}
+
+
+def encoded_producer_fp64_recurrence(call: Call):
+    """Path Q: the reference factors already include the gains. The recurrence widens each logical chunk to fp64."""
+    with torch.no_grad():
+        read, write = call.reference_routes.dequantized()
+        rec = recurrence(call.floating[0], read, write, tuple(x.shape[-1] for x in write), entry=call.entry)
+        return _fields(rec, mass=True), {}
 
 
 def prefill_cells(read, write, v, y, state, entry, read_terms) -> dict[str, Cell]:
