@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 def main() -> None:
-    source = Path(sys.argv[3]).parent
+    source = Path(os.environ["FSLA_WHEEL_INPUTS"])
     if not (source / "build.json").is_file():
         raise ValueError("supply the wheel directory with --repo_env=FSLA_WHEEL_DIR")
     manifest = json.loads((source / "build.json").read_bytes())

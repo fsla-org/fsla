@@ -149,9 +149,10 @@ _INSTALLED = ["installed.py", "cpu_reference.py", "//fsla:init"]
 
 pytest_tier(
     name = "installed_host",
-    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "host", "{build.json}"],
+    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "host"],
     data = _INSTALLED,
-    tools = {"@uv//:uv": "uv", "@fsla_wheels//:pair": "build.json"},
+    repos = {"@fsla_wheels//:pair": "FSLA_WHEEL_INPUTS"},
+    tools = {"@uv//:uv": "uv"},
     venv = VENV,
     size = "medium",
     tags = ["manual", "integration", "wheel"],
@@ -160,9 +161,10 @@ pytest_tier(
 device_lane(
     name = "installed_device",
     needs = ["card_b200", "gpu_exclusive"],
-    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "device", "{build.json}"],
+    cmd = ["python3", "-I", "-u", "tests/integration/installed.py", "{uv}", "device"],
     data = _INSTALLED + ["stateful_layer.py", "low_level.py"],
-    tools = {"@uv//:uv": "uv", "@fsla_wheels//:pair": "build.json"},
+    repos = {"@fsla_wheels//:pair": "FSLA_WHEEL_INPUTS"},
+    tools = {"@uv//:uv": "uv"},
     venv = VENV,
     size = "large",
     timeout = "moderate",
