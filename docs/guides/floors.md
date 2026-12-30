@@ -47,11 +47,12 @@ Each package declares its measurements over central cells in its own `BUILD.baze
 For inspection and floors the bare target selects the first cell. For timing it selects the
 entire session. Every cell, including the first, has a `<name>.<cell>` target.
 
-`:time` is ONE devtools timing session (`kernel_time`,
-bazel/measurements.bzl: `device_session(..., members = ..., split_store = True)`) whose members are the kernel's timing entries
-on its cells (`//measure:<arm>_<cell>`), interleaved in one device action on a card to itself at its own clock, which the
-session records -- one box start, one staging, one process for every cell; Modal or a box runs it, whichever the router places
-it on. devtools' one stopwatch gives every call its GPU time (the span of one CUDA graph replay of it) and, where the session
+`:time` runs one devtools timing session over the kernel's entries (`//measure:<arm>_<cell>`).
+The `kernel_time` macro in `bazel/measurements.bzl` uses `device_session(..., members = ..., split_store = True)`.
+One device action holds the card exclusively at its own clocks. Each cell runs in a fresh process
+that exits before the next cell starts. Development uses one pass, so the time the floor reads from
+`pooled.gpu_ms` is that worker's median. The session also records the observed SM clock.
+The stopwatch gives every call its GPU time (the span of one CUDA graph replay of it) and, where the session
 traces, its breakdown (each kernel's window in a traced replay's span, and where the device idled). `bazel
 build --gpu_work :time` measures and prints them for every cell, its rounds' spread, the clock and the box, storing nothing, so a tree
 with uncommitted changes is measured; `:time.<cell>` is the cell's own record of that one session (a CPU slice of its sample,

@@ -22,12 +22,13 @@ unacceptable devloop. We need to stop until we know what the hell is going in"; 
 For a working decision follow the [comparison rule](../rules/measurement/comparisons.md).
 Use the same inputs and settings in the fast timing sessions. Record the GPU and spread.
 Separate sessions on the same GPU model can guide iteration. If noise could reverse the
-decision, repeat the affected measurements or interleave them. A timing comparison guides
-the climb. The canonical suite is required for acceptance.
+decision, repeat the affected measurements. The canonical suite is required for acceptance.
 
-For a published comparison of builds, use one interleaved session with the baseline and
-candidate bundles. Record the card's own clocks alongside each member's samples. Use locked
-clocks only to isolate mechanisms.
+For a published comparison of builds, measure the baseline and candidate bundles in one
+[independent timing session](measurement.md#sessions) on the same card. Each configuration
+runs in a fresh process on each pass. Compare the median of each configuration's worker medians
+and report the spread across workers. Record the card's own clocks alongside each member's
+samples. Use locked clocks only to isolate mechanisms.
 
 - The comparison is valid only with the same grid and block (`launch__grid_size`), the baseline run with its own
   schedule for the cell, `smsp__inst_executed`, `sm__cycles_active` and `sm__cycles_elapsed` beside the time (idle SMs

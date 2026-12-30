@@ -62,7 +62,7 @@ def _kernel_time_impl(name, visibility, arm, cells, climb_cells, requires):
 
 kernel_time = macro(
     doc = """`:time`, the iterative run and the canonical time: ONE timing session (devtools' `device_session`, `split_store`) whose members are
-    the kernel's subject `arm` on each of `cells`, interleaved in one device action on one box. `bazel build --gpu_work :time` measures and prints every
+    the kernel's subject `arm` on each of `cells`, each in a fresh process in one device action on one box. `bazel build --gpu_work :time` measures and prints every
     cell; `:time.store` stores the session once, at `@fsla//<package>:time`; `:time.<cell>` is each cell's own record of that one session (a CPU
     slice of `:time.measured`), what the cell's `:floor` reads. A `_breakdown` suite adds separate CUDA traces. Every target is `manual`: a pattern never measures.""",
     implementation = _kernel_time_impl,

@@ -223,7 +223,7 @@ def _device_session_impl(name, visibility, **kwargs):
     _device_session(name = name, visibility = visibility, workspace = native.module_name(), venv = VENV, **_given(kwargs))
 
 device_session = macro(
-    doc = """An interleaved session over timing entries or a memory pass, a device action routed by its needs and stored by its
+    doc = """An independent timing session or a memory pass, a device action routed by its needs and stored by its
     store step at its own label (`bazel build`: docs/guides/measurement.md#sessions).""",
     implementation = _device_session_impl,
     inherit_attrs = _device_session,
