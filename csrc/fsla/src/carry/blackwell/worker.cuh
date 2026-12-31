@@ -3,26 +3,14 @@
 // One persistent four-warp worker per instruction stream.
 #pragma once
 
-#include "carry/blackwell/fold_worker.cuh"
+#include "common/carry/fold_issue.cuh"
+#include "common/carry/expansion.cuh"
+#include "common/resource/stage.cuh"
 #include "carry/blackwell/schedule.cuh"
 #include "carry/blackwell/image.cuh"
 #include "carry/blackwell/read_worker.cuh"
 
 namespace fsla::carry::blackwell {
-
-struct Snapshot {
-  unsigned record;
-
-  __device__ unsigned field(unsigned run, unsigned column) const {
-    return ops::lane_broadcast(record, InstructionBatch::index(run, column));
-  }
-
-  ops::SmemAddr payload;
-
-  __device__ unsigned pair(unsigned column, unsigned index, bool live) const {
-    return ops::load_shared_u32_if(payload + 4 * TokenPayload::word(column, index), live);
-  }
-};
 
 template <int Levels, unsigned Share>
 struct Worker {
@@ -56,39 +44,12 @@ struct Worker {
          ids.first | (ids.shift << 8)}};
     const auto owner = team & (route.workers - 1);
     const auto partial =
-        arena.tensor + FoldTiles::partial_column(shard_index(owner, Shape::kPartialSlots), Share);
+        arena.tensor
+        + FoldTiles::partial_column(resource::shard_index(owner, Shape::kPartialSlots), Share);
     scratch.read[rank] = {{base + route.landing(team, rank, true), coords, raw_done, partial},
                           {arena.tensor + input, ops::smem_addr(&stage.read_done), rank ^ owner,
                            unsigned(ops::last_set(min(route.read, Shape::kSegment)))}};
   }
-
-  //: Panel origins and mass geometry are fixed through the run. Only packet
-  //: validity and the mass substep change the issue operands.
-  struct FoldIssue {
-    unsigned base, dest, value, input, panel, second, mass, selectors, steps, stride;
-    unsigned mass_slot;
-
-    __device__ static FoldIssue bind(const plan::CarryRoute& route, unsigned destination,
-                                     unsigned tensor, unsigned input, unsigned panel,
-                                     unsigned selectors) {
-      const unsigned n = route.fragment;
-      const auto panel_line = ops::MatrixDescriptor::local_line(panel);
-      const auto selector_line = ops::MatrixDescriptor::local_line(selectors);
-      const auto mass_rows = n == 16 ? 64u : 128u;
-      const auto value = ops::TensorInstruction::bf16_shared(n, 128).value | 4u | (1u << 16);
-      return {tensor,
-              tensor + n * destination,
-              value,
-              input,
-              panel_line,
-              panel_line + 4 * n,
-              ops::TensorInstruction::bf16_shared(8, mass_rows).value | (3u << 15),
-              selector_line + 16 * (destination / 4),
-              max(1u, min(kBanks, n / 32)),
-              n < 64 ? 16u : 32u,
-              destination % Layout::kSchedulers};
-    }
-  };
 
   __device__ bool operands_ready(bool owns_issue, unsigned id, unsigned threads) const {
     ops::before_tensor_handoff();
@@ -99,36 +60,6 @@ struct Worker {
       ops::rendezvous_arrive(id, threads);
     }
     return owns_issue;
-  }
-
-  //: @region fold_issue
-  __device__ void accumulate(const FoldRun& run, const FoldIssue& mma, unsigned first,
-                             ops::SmemAddr completion) {
-    const auto operand = ops::MatrixDescriptor::mn<0>(mma.panel, 8, 32);
-    const unsigned a = run.length(0) > first ? 0u : ~0u;
-    const unsigned b = run.length(1) > first ? 0u : ~0u;
-    const auto mask = make_uint4(a, b, kBanks == 2 ? a : ~0u, kBanks == 2 ? b : ~0u);
-    ops::accumulate_sparse({mma.dest}, {mma.input}, operand, {mma.base + FoldTiles::kState},
-                           {mma.value}, mask, issuer & ((a & b) == 0));
-    if constexpr (kBanks == 4) {
-      const unsigned c = run.length(2) > first ? 0u : ~0u;
-      const unsigned d = run.length(3) > first ? 0u : ~0u;
-      const auto second = ops::MatrixDescriptor::mn<0>(mma.second, 8, 32);
-      ops::accumulate_sparse({mma.dest}, {mma.input}, second, {mma.base + FoldTiles::kState},
-                             {mma.value}, make_uint4(~0u, ~0u, c, d), issuer & ((c & d) == 0));
-    }
-    if (slice == 0) {
-#pragma unroll 1
-      for (unsigned m = 0; m < mma.steps; ++m) {
-        const auto a =
-            ops::MatrixDescriptor::mn<0>(mma.panel + 16 * (m % 2) + 512 * (m / 2), 8, mma.stride);
-        const auto b =
-            ops::MatrixDescriptor::mn<0>(mma.selectors + 16 * MassCell::selector(m), 8, 16);
-        ops::tensor_mma_shared({mma.base + FoldTiles::mass_column(mma.mass_slot)}, a, b, {mma.mass},
-                               true, issuer);
-      }
-    }
-    ops::commit_tensor(completion, issuer);
   }
 
   //: @region fold_run
@@ -194,20 +125,20 @@ struct Worker {
     expansion.bind(layout, transfer, digits, token, identity);
     expansion.place(route, lead, k, owner.leaf(u, span, route.split), bank,
                     panel + 64 * (offset + n * (bank / 2)));
-    auto mma = FoldIssue::bind(route, run.destination, arena.tensor, input, panel,
-                               ops::smem_addr(&arena) + FoldTiles::kSelectors);
+    auto mma = FoldIssue<kBanks>::bind(route, run.destination, arena.tensor, input, panel,
+                                       ops::smem_addr(&arena) + FoldTiles::kSelectors);
     const bool owns_issue = ops::lane_all(rank == team);
     const auto ready = ops::taken_here(1 + 2 * team);
     const auto done_base = phase.control.y;
     const auto target = ops::taken_here(input + (rank << 21));
-    auto delta = Stages<2>::stage(folded) * route.panel_bytes;
+    auto delta = resource::Stages<2>::stage(folded) * route.panel_bytes;
     typename Expansion<Levels, Share>::Captured captured{};
     FoldPacket next{};
     if (rounds > 1) next = packet(1, at + InstructionBatch::kPacket);
 #pragma unroll 1
     for (unsigned i = 0; i < rounds; ++i) {
-      const auto key = Stages<2>::stage(folded);
-      const auto parity = Stages<2>::parity(folded) ^ 1;
+      const auto key = resource::Stages<2>::stage(folded);
+      const auto parity = resource::Stages<2>::parity(folded) ^ 1;
       const auto done = done_base + 8 * key;
       const auto free = ops::mbar_test(done, parity);
       //: Consume the current scale before the refill can reuse its
@@ -239,7 +170,7 @@ struct Worker {
         port.input += 8 * key;
         port.panel += delta / 16;
         port.second += delta / 16;
-        accumulate(run, port, at, done);
+        FoldIssue<kBanks>::accumulate(run, port, at, done, slice, issuer);
       }
       delta ^= route.panel_bytes;
       ++folded;
@@ -424,7 +355,7 @@ struct Worker {
           }
           if (operands_ready(owns_issue, ready, 128)) {
             if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
-              if (!k && gate) StripeTurn::acquire(gate, 1u ^ (team / StripeTurn::kPairs));
+              if (!k && gate) StripeTurn::acquire(gate, 1u ^ (team / kTurnPairs));
             }
             const auto b = ops::MatrixDescriptor::mn<2 * Share>(descriptor, 0, Share);
             ops::tensor_mma<0>({partial}, {inputs}, b, step, {}, k != 0, issuer, 1);
@@ -505,13 +436,13 @@ struct Worker {
       if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
         if (!arena.route.concurrent()) {
           join_team();
-          if (!rank) arena.turns[team].finish(team / StripeTurn::kPairs, lane);
+          if (!rank) arena.turns[team].finish(team / kTurnPairs, lane);
         }
       }
     } else {
       const auto last = folded - 1;
-      ops::mbar_wait_suspended(phase.control.y + 8 * Stages<2>::stage(last),
-                               Stages<2>::parity(last));
+      ops::mbar_wait_suspended(phase.control.y + 8 * resource::Stages<2>::stage(last),
+                               resource::Stages<2>::parity(last));
       ops::after_tensor_handoff();
     }
   }
@@ -547,7 +478,7 @@ struct Worker {
         if (concurrent) join_publishers();
         ops::after_tensor_handoff();
         owner.publish(arena, route);
-        arena.publication.image.ready.publish(lane);
+        arena.publication.image.publish(lane);
         if (concurrent)
           join_publishers();
         else

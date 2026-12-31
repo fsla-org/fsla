@@ -8,8 +8,12 @@ import torch
 from fsla_devtools.compare import assert_slots_close
 
 import fsla
+from fsla.execution.prefill import _observe_execution
 from fsla.ops import backward
 from fsla.ops.window import window_of
+from measure.cells import by_name
+from measure.cells.layer import build
+from measure.training import TrainingCall, fixture
 from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
 
 pytestmark = pytest.mark.cuda
@@ -62,43 +66,98 @@ def test_tail_reaches_earlier_writes_and_parameter_update(forward, backward):
     assert torch.isfinite(layer.v_proj.weight).all()
 
 
-@_OWED
-@pytest.mark.parametrize("phase", ["forward", "backward", "step"])
-def test_replay_reinitializes_training_storage(phase):
-    """Use one stream for setup, capture and eager checks, including the retained pullback."""
-    torch.manual_seed(265)
-    stream = torch.cuda.Stream()
-    with torch.cuda.stream(stream):
+def _replay_fixture(terms):
+    if terms == 2:
+        # Keep the short tail and both writer blocks in the forced traversal.
         term = fsla.RoutingTerm((fsla.softmax(), fsla.softmax()), gain=True)
         routing = fsla.Routing((16, 16), term, (term, term), bias=True)
         choice = fsla.TrainingStrategy(fsla.TokenFirst(max_tokens=4096, max_heads=1), fsla.WriteFirst())
         layer = fsla.FSLA(routing, hidden_size=128, num_heads=2, d_v=64, execution=lambda _: choice).cuda().train()
         x = torch.randn(1, 4160, 128, device="cuda", dtype=torch.bfloat16, requires_grad=True)
-        dy = torch.randn_like(x)
-        targets = x, *layer.parameters()
-        initial = layer(x)[0] if phase == "backward" else None
+        return TrainingCall(layer, x, torch.randn_like(x))
+    group = "-q4" if terms == 4 else ""
+    cell = by_name(f"layer-alt-entmax1.5-16x16x16x16-T8192-w2048{group}-h4-g4-s7401")
+    return fixture(build(cell))
 
-        def run():
-            y = initial if initial is not None else layer(x)[0]
-            if phase == "forward":
-                return (y,)
-            gradients = torch.autograd.grad(y, targets, dy, retain_graph=initial is not None)
-            return gradients if initial is not None else (y, *gradients)
 
-        for _ in range(3):
-            run()
-        graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(graph, stream=stream):
-            captured = run()
-        for _ in range(2):
-            with torch.no_grad():
-                if initial is None:
-                    x.neg_()
-                dy.neg_()
-            expected = run()
-            graph.replay()
-            for i, (got, want) in enumerate(zip(captured, expected, strict=True)):
-                assert_slots_close(got.detach(), want.detach(), rule=BACKWARD_DIAGNOSTIC, what=f"{phase}.{i}")
+def _compare(actual, expected, label):
+    assert actual.keys() == expected.keys()
+    for name, value in actual.items():
+        assert_slots_close(value.detach(), expected[name].detach(), rule=BACKWARD_DIAGNOSTIC, what=f"{label}.{name}")
+
+
+def _replay(call, phase, stream):
+    targets = call.targets()
+    saved = []
+
+    def snapshot(tensor):
+        # CUDA writes can change a saved plane without changing its PyTorch version.
+        value = tensor.detach()
+        saved.append((value, value.clone()))
+        return value
+
+    initial = None
+    if phase == "backward":
+        with torch.autograd.graph.saved_tensors_hooks(snapshot, lambda value: value):
+            initial = call.forward()
+        assert saved
+
+    def run(retained=None):
+        y = call.forward() if retained is None else retained
+        results = {"output": y}
+        if phase != "forward":
+            gradients = torch.autograd.grad(y, tuple(targets.values()), call.dy, retain_graph=retained is not None)
+            results.update(zip(targets, gradients, strict=True))
+        return results
+
+    for _ in range(3):
+        run(initial)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph, stream=stream):
+        captured = run(initial)
+    x, dy = call.x.detach().clone(), call.dy.clone()
+    for shift in (1, 2, 0):
+        with torch.no_grad():
+            if initial is None:
+                call.x.copy_(x.roll(shift, dims=1))
+            if phase != "forward":
+                call.dy.copy_(dy.roll(-shift, dims=1))
+        # Always rebuild the eager forward. A corrupt retained graph cannot be its own reference.
+        expected = run()
+        if initial is not None:
+            _compare(run(initial), expected, "retained")
+        graph.replay()
+        _compare(captured, expected, phase)
+        assert all(value.grad is None for value in targets.values())
+        for i, (value, original) in enumerate(saved):
+            assert torch.equal(value, original), f"retained forward save {i} changed"
+
+
+@_OWED
+@pytest.mark.parametrize("terms,split", [(1, False), (4, False), (4, True), (2, True)],
+                         ids=["default-one", "default-four", "segmented-four", "segmented-tail"])
+@pytest.mark.parametrize("phase", ["forward", "backward", "step"])
+def test_replay_reinitializes_training_storage(phase, terms, split):
+    """Use one stream for setup, capture and eager checks, including the retained pullback."""
+    torch.manual_seed(265)
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream):
+        call = _replay_fixture(terms)
+        if split and terms == 4:
+            choice = fsla.TrainingStrategy(fsla.HeadFirst(max_tokens=window_of()), fsla.ReadFirst())
+            call.layer.execution = lambda _: choice
+        with _observe_execution() as executions:
+            call.forward()
+        (context, strategy, shape), = executions
+        assert context.read_terms == terms and context.length > context.window
+        assert isinstance(strategy, fsla.TrainingStrategy)
+        if terms != 2:
+            assert context.logical_widths == (16,) * 4
+        if split:
+            assert shape.steps > 1
+        else:
+            assert call.layer.execution is fsla.default_execution
+        _replay(call, phase, stream)
 
 
 def _observe_bindings(monkeypatch):
@@ -109,9 +168,15 @@ def _observe_bindings(monkeypatch):
         bind = getattr(backward, "bind_" + name)
 
         def record(*args, **kwargs):
-            planes = args[3:5] if name == "readout_backward" else args[1:3]
-            seeds = None if name == "produce_prefill_backward" else tuple(t.data_ptr() for t in planes)
-            seen.append((name, seeds))
+            if name == "readout_backward":
+                planes = args[2:6]
+            elif name == "intra_backward":
+                planes = args[1:4]
+            elif name == "produce_prefill_backward":
+                planes = ()
+            else:
+                planes = args[1:3]
+            seen.append((name, tuple(None if t is None else t.data_ptr() for t in planes)))
             return bind(*args, **kwargs)
         return record
 
@@ -153,9 +218,62 @@ def test_retained_pullback_uses_only_requested_edges(monkeypatch, segments, edge
         assert [name for name, _ in calls] == ([] if edges == "output" else steps)
         assert (x.grad is not None) == x.requires_grad
         assert all((p.grad is not None) == p.requires_grad for p in layer.parameters())
-        if segments == 1 and calls:
-            assert len({seeds for _, seeds in calls[:-1]}) == 1
+        visits = 0
+        for name, pointers in calls:
+            if name == "readout_backward":
+                dy, dn, dd, r = pointers
+                assert (r is not None) == (segments == 1 or visits >= segments)
+                visits += 1
+            elif name == "intra_backward":
+                assert pointers == (dy, r, dd)
+            elif name in (first, second):
+                assert pointers == (dn, dd)
         if edges == "all":
             assert not layer.v_proj.weight.grad.view(3, 8, 16)[:, 5:].any()
         if edges != "input":
             assert not layer.o_proj.weight.grad.view(16, 3, 8)[:, :, 5:].any()
+
+
+@_OWED
+@pytest.mark.parametrize("forward", [fsla.HeadFirst, fsla.TokenFirst])
+@pytest.mark.parametrize("scan", [fsla.ReadFirst, fsla.WriteFirst])
+def test_training_peak_covers_requested_bytes_and_unique_workspace_storage(monkeypatch, forward, scan):
+    """Warm first. Measure actual allocations for a partial last range and short writer block."""
+    window = window_of()
+    choice = fsla.TrainingStrategy(forward(max_heads=2, max_tokens=window), scan())
+    term = fsla.RoutingTerm((fsla.entmax(1.5), fsla.softmax()))
+    tied = fsla.RoutingTerm((fsla.tied(), fsla.softmax()))
+    routing = fsla.Routing((16, 16), term, (tied, term), bias=True)
+    layer = fsla.FSLA(routing, hidden_size=64, num_heads=3, d_v=29, execution=lambda _: choice).cuda().train()
+    x = torch.randn(1, window + 17, 64, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    dy = torch.randn_like(x)
+    inputs = (x, *layer.parameters())
+
+    def run():
+        y, _ = layer(x)
+        return y, torch.autograd.grad(y, inputs, dy, retain_graph=True)
+
+    with _observe_execution() as observed:
+        run()
+    (context, strategy, shape), = observed
+    assert strategy == choice and shape.steps == 2 and shape.block_heads == 2
+    budget = fsla.working_memory_bytes(context, choice)
+    allocate = backward.Workspace.allocate
+    samples = []
+
+    def watch(spec, device):
+        storage = allocate(spec, device)
+        spec.check(storage, device)
+        assert storage.untyped_storage().nbytes() == spec.reserved
+        samples.append(torch.cuda.memory_stats(device)["requested_bytes.all.current"])
+        return storage
+
+    monkeypatch.setattr(backward.Workspace, "allocate", watch)
+    torch.cuda.synchronize(x.device)
+    baseline = torch.cuda.memory_stats(x.device)["requested_bytes.all.current"]
+    torch.cuda.reset_peak_memory_stats(x.device)
+    y, grads = run()
+    peak = torch.cuda.memory_stats(x.device)["requested_bytes.all.peak"] - baseline
+    unique = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in (y, *grads)}
+    assert samples and max(samples) - baseline <= peak
+    assert sum(unique.values()) <= peak <= budget, (peak, budget)

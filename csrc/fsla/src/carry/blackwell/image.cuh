@@ -4,34 +4,11 @@
 #pragma once
 
 #include "carry/blackwell/schedule.cuh"
+#include "common/carry/fold_tiles.cuh"
 #include "common/atoms/math.cuh"
 #include "common/atoms/tensor.cuh"
 
 namespace fsla::carry::blackwell {
-
-//: The selector MMA scatters the banks over rows and columns. The second partial
-//: lives eight rows away on narrow fragments and four columns away on wide ones.
-struct MassCell {
-  unsigned leaf;
-  bool owner;
-
-  __host__ __device__ static constexpr unsigned selector(unsigned step) {
-    return step / 2 + 2 * (step % 2);
-  }
-
-  __host__ __device__ static constexpr MassCell at(unsigned n, unsigned team, unsigned rank,
-                                                   unsigned lane, unsigned col,
-                                                   unsigned banks = 4) {
-    const unsigned row = 32 * rank + lane;
-    const unsigned k = n == 16   ? (lane & 7) + 8 * (rank & 1)
-                       : n == 32 ? (lane & 7) + 8 * ((row % 64) / 16)
-                                 : row % 64;
-    const unsigned bank = banks * (team + 4 * (col / 2)) + 2 * (rank / 2) + col % 2;
-    const bool keep = n == 16 ? lane < 8 : n == 32 ? !(lane & 8) : true;
-    return n == Layout::kMaxFragment ? MassCell{(banks * team + col) * n + row, col < banks}
-                                     : MassCell{bank * n + k, keep && rank < banks};
-  }
-};
 
 //: A row occupies one swizzle line. Consecutive segments share the
 //: extra mass octet. The descriptor stride is constant within a segment.
@@ -91,34 +68,6 @@ struct ReadImage {
     ops::store_shared_u32(base + kTable + 8 * x, v);
     ops::store_shared_u32(base + kTable + 8 * x + 4, ready);
     ops::store_shared_u32(base + kMassTable + 4 * x, m);
-  }
-};
-
-struct MassLane {
-  unsigned owner, slot;
-
-  __host__ __device__ constexpr float select(float a, float b, float c, float d) const {
-    return slot >= 2 ? (slot == 3 ? d : c) : (slot == 1 ? b : a);
-  }
-
-  __host__ __device__ static constexpr MassLane at(unsigned n, unsigned lane) {
-    return {n == 16   ? lane & 7
-            : n == 32 ? (lane & 7) + 2 * (lane & 8)
-                      : lane,
-            n == 16   ? lane >> 3
-            : n == 32 ? lane >> 4
-                      : 0u};
-  }
-};
-
-//: Four publishers keep disjoint source columns even if only two
-//: workers update them. An N128 interval is copied in two equal ranges.
-struct PublicationRange {
-  unsigned first, offset, count;
-
-  __host__ __device__ static constexpr PublicationRange of(unsigned n, unsigned team) {
-    const bool split = n == Layout::kMaxFragment;
-    return {split ? team % 2 : team, split ? (team / 2) * (n / 2) : 0, split ? n / 2 : n};
   }
 };
 

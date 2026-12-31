@@ -195,9 +195,29 @@ of the factors. These contribute to the first write stage's barrier as before.
 
 ## Hand-offs
 
-Every barrier is a transaction barrier in the controls tile. A waiter counts its own uses of a barrier to know the phase it
-waits for. Each asynchronous write has both edges: the release is its issue edge, the full or stored barrier its completion.
-For a warp's arrival, each lane fences its accesses, then the warp synchronizes before its leader signals the barrier.
+The walk assigns a read block, term group and write tile to each visit. Those determine the work even
+when the rings wrap. The four lane quarters and two column halves have disjoint portions of each score
+and weight tile. All eight scale warps participate in every transfer of that tile. A single issuer
+accumulates the read block, so there is no turn between competing issuers.
+
+The [shared resource cursors](../pipelining.md#sharing-a-resource) track physical uses. The write ring
+advances once per write stage and the values ring once per tile pair. Their depths are fixed for the
+call. The values lane also tracks the first write stage of each tile pair because both copies signal
+that stage. Fixed-depth stages use the ordinal of the level pair for scores, the tile pair for
+weights and the actual swapped slice for swap slots. The group and block count uses of the resident
+slices and accumulator respectively. A short group advances only the stages it uses.
+
+The controls tile holds detached credits because the operands occupy separate shared and tensor
+memory ranges. The hand-off table assigns the barrier indices and arrival counts. A producer reserves
+storage on the preceding free phase and a reader waits on the current ready phase. A copy completes
+on its transaction barrier. Tensor operations signal by hardware commit. A warp publishing tensor
+stores or widened rows waits for the required completion, fences its accesses and joins before its
+leader signals readiness. The last reader returns the credit, including the last hardware read.
+The write and values rings have separate release events even when their copies share a ready event.
+
+These credits cover one CTA. The drain releases the accumulator after register capture and can
+continue reducing those registers into the global planes. The dependent launch wait at kernel exit
+orders completion with carry. The caller keeps both planes live for readout.
 
 | Barrier | Completes on | Waited on by |
 | --- | --- | --- |

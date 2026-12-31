@@ -10,7 +10,7 @@
 #include "common/static_for.cuh"
 #include "plan/carry_layout.h"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 //: The instruction and its prepared coordinates occupy separate uint4 planes.
 //: Each rank returns its credit after its last use of the record and token IDs.
@@ -146,4 +146,4 @@ struct ReadAssignment {
   }
 };
 
-}  // namespace fsla::carry::blackwell
+}  // namespace fsla::carry

@@ -28,31 +28,32 @@ struct Issue {
   }
 
   //: A tile pair's four value steps into the read block's accumulator, the block's first overwriting it.
-  __device__ __forceinline__ void value(const Visit& at, Ring& values) const {
+  __device__ __forceinline__ void value(const Visit& at, resource::Ring& values) const {
     constexpr auto kStep =
         ops::TensorInstruction::bf16<Channels + Layout::kMass>(Layout::kReadBlock);
     constexpr int kSteps = Layout::kValueSteps;
-    constexpr unsigned kSets = S::layout().weight_sets();
-    const unsigned set = Handoffs::kWeights + at.index % kSets;
-    const unsigned stage = Handoffs::kValues + values.index;
-    Turn{at.index / kSets}.wait(ready(edges, set));
-    if (at.first_of_block) Turn{at.block}.acquire(released(edges, Handoffs::kAccumulator));
+    using Weights = resource::Stages<S::layout().weight_sets()>;
+    const unsigned set = Handoffs::kWeights + Weights::stage(at.index);
+    const unsigned stage = Handoffs::kValues + values.stage();
+    edges.credit[set].acquire(Weights::parity(at.index));
+    if (at.first_of_block)
+      edges.credit[Handoffs::kAccumulator].reserve(resource::Stages<1>::parity(at.block));
     ops::after_tensor_handoff();
 
     //: a step's sixteen tokens are a fixed number of lines on from the step before: one descriptor, then adds
     constexpr unsigned kLines = Layout::kStepTokens * Layout::kLineBytes / S::kLineBytes;
-    const ops::MatrixDescriptor first = S::lines(S::values(values.index));
+    const ops::MatrixDescriptor first = S::lines(S::values(values.stage()));
     const ops::TensorAddress sums = column(S::layout().accumulator());
-    const ops::TensorAddress weights = column(S::layout().weights(at.index % kSets));
+    const ops::TensorAddress weights = column(S::layout().weights(Weights::stage(at.index)));
 #pragma unroll
     for (int step = 0; step < kSteps; ++step)
       ops::tensor_mma<0>(sums, weights + step * Layout::kStepColumns,
                          ops::MatrixDescriptor{first.value + step * kLines}, kStep, uint4{},
                          step > 0 || !at.first_of_block, lead, 1);
 
-    commit(released(edges, set));
-    commit(released(edges, stage));
-    if (at.last_of_block) commit(ready(edges, Handoffs::kAccumulator));
+    commit(edges.credit[set].free);
+    commit(edges.credit[stage].free);
+    if (at.last_of_block) commit(edges.credit[Handoffs::kAccumulator].ready);
     values.advance(args.fit.depth);
   }
 
@@ -121,29 +122,30 @@ struct Issue {
     if constexpr (kSwaps) {
 #pragma unroll 1
       for (int step = held; step < level.steps; ++step, ++swap) {
-        const unsigned slot = Handoffs::kSwap + (swap & 1u);
-        const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
-        Turn{swap >> 1}.wait(ready(edges, slot));
+        const unsigned stage = SwapStages::stage(swap);
+        const unsigned slot = Handoffs::kSwap + stage;
+        const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(stage);
+        edges.credit[slot].acquire(SwapStages::parity(swap));
         ops::after_tensor_handoff();
         score(scores, column(S::layout().slice(place)), word, level.upper, step, true);
-        commit(released(edges, slot));
+        commit(edges.credit[slot].free);
       }
     }
   }
 
   //: What the Grams count over the CTA: the write ring's place, the pairs of levels and the swapped slices.
   struct Count {
-    Ring write;
+    resource::Ring write;
     unsigned pair, swap, stages, lines;
   };
 
   __device__ __forceinline__ void open(const Count& at) const {
     //: the stage's copies landed or, where the arm widens them, its rows widened
-    Turn{at.write.lap}.wait(ready(edges, (kNarrow ? Handoffs::kWidened : 0) + at.write.index));
+    edges.credit[(kNarrow ? Handoffs::kWidened : 0) + at.write.stage()].acquire(at.write.parity());
   }
 
   __device__ __forceinline__ void close(Count& at) const {
-    commit(released(edges, at.write.index));
+    commit(edges.credit[at.write.stage()].free);
     at.write.advance(at.stages);
   }
 
@@ -161,17 +163,17 @@ struct Issue {
       } else if constexpr (!kSecond) {
         if (alone) open(at);
       }
-      constexpr unsigned kSets = S::layout().score_sets();
-      const unsigned set = Depth > 2 ? l / 2 % kSets : at.pair % kSets;
+      using Scores = resource::Stages<S::layout().score_sets()>;
+      const unsigned set = Depth > 2 ? Scores::stage(l / 2) : Scores::stage(at.pair);
       if constexpr (!kSecond) {
-        Turn{at.pair / kSets}.acquire(released(edges, Handoffs::kScore + set));
+        edges.credit[Handoffs::kScore + set].reserve(Scores::parity(at.pair));
         ops::after_tensor_handoff();
       }
       gram<kSwaps>(level[l], Layout::kScoreTiles * set + (kSecond ? 1 : 0),
-                   level[l].word + at.write.index * at.lines * level[l].slope,
+                   level[l].word + at.write.stage() * at.lines * level[l].slope,
                    slice + level[l].before, resident, at.swap);
       if constexpr (kSecond || kLast) {
-        commit(ready(edges, Handoffs::kScore + set));
+        commit(edges.credit[Handoffs::kScore + set].ready);
         ++at.pair;
       }
       if constexpr (kLast) {
@@ -201,11 +203,11 @@ struct Issue {
                 static_cast<unsigned>(fit.stage_bytes) / S::kLineBytes};
 
     unsigned group = 0;
-    Ring values{};
+    resource::Ring values{};
     Visit before{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
       if (at.first_of_group) {
-        Turn{group}.wait(ready(edges, Handoffs::kSlices));
+        edges.credit[Handoffs::kSlices].acquire(resource::Stages<1>::parity(group));
         ops::after_tensor_handoff();
       }
       int slice = 0;
@@ -220,7 +222,7 @@ struct Issue {
         slice += fit.term_slices;
       }
       if (at.last_of_group) {
-        commit(released(edges, Handoffs::kSlices));
+        commit(edges.credit[Handoffs::kSlices].free);
         ++group;
       }
       if (at.index) value(before, values);

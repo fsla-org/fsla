@@ -1,60 +1,19 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// A producer reads its own projections. Four words per lane span the window.
+// Per-stream mask coordinates and intersections from projected token words.
 #pragma once
 
-#include <cmath>
-#include <type_traits>
-
-#include "carry/blackwell/fold_worker.cuh"
-#include "carry/blackwell/packet.cuh"
-#include "common/atoms/barrier.cuh"
+#include "common/carry/packet.cuh"
 #include "common/atoms/copy.cuh"
-#include "common/atoms/math.cuh"
-#include "common/atoms/memory.cuh"
-#include "common/atoms/warp.cuh"
+#include "common/static_for.cuh"
 #include "plan/carry_plan.h"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 //: Two views of the planner's existing storage. The allocation sets both addresses.
 //: Only the device traversal determines which one supplies a level.
 struct MaskSource {
   const unsigned *original, *projected;
-};
-
-struct ScheduleInputs {
-  const plan::CarryPlan* records;
-  unsigned box_bits;
-  MaskSource masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
-  unsigned widths[plan::kCarryMaxLevels];
-  unsigned terms, tokens, cluster;
-  const unsigned char* entry;
-  unsigned char* exit;
-  unsigned storage_shift;
-  unsigned leaf_bits;
-  FoldInputs writers;
-  DigitMaps readers;
-  const float* reader_products;
-  float *numerator, *denominator;
-  float byte_unit;
-
-  //: Read factors contain only unscaled digits. Move the raw BF16 byte exponent
-  //: into the unit once. Every nonzero product remains normal at depths 1..4.
-  static float read_unit(int levels) {
-    const auto unit = static_cast<float>(std::pow(255.0, -levels));
-    return std::ldexp(unit, 127 + ops::kByteScaleBits);
-  }
-
-  __host__ __device__ constexpr unsigned words() const {
-    return (tokens + InstructionBatch::kActions - 1) / InstructionBatch::kActions;
-  }
-
-  __host__ __device__ constexpr unsigned valid_bits(unsigned word) const {
-    const unsigned full = tokens / InstructionBatch::kActions;
-    const unsigned tail = tokens % InstructionBatch::kActions;
-    return word < full ? ~0u : word == full ? (1u << tail) - 1 : 0u;
-  }
 };
 
 //: Grid x selects the writer and box. All channel slices use the same origins.
@@ -79,8 +38,8 @@ struct MaskBox {
 #endif
   }
 
-  template <int Levels, bool Read, class Log>
-  __host__ __device__ static MaskBox at(const ScheduleInputs& args, const plan::CarryPlan& plan,
+  template <int Levels, bool Read, class Log, class Inputs>
+  __host__ __device__ static MaskBox at(const Inputs& args, const plan::CarryPlan& plan,
                                         unsigned block, Log log) {
     const auto& side = Read ? plan.read : plan.fold;
     const auto* box = Read ? plan.read_box : plan.fold_box;
@@ -152,7 +111,8 @@ struct PendingMasks {
   unsigned common[4];
   bool paired, present;
 
-  __device__ MaskBatch intersect(const ScheduleInputs& args, unsigned at, unsigned width) const {
+  template <class Inputs>
+  __device__ MaskBatch intersect(const Inputs& args, unsigned at, unsigned width) const {
     MaskBatch out;
     static_for<4>([&](auto j) {
       uint4 x = columns[j];
@@ -165,8 +125,9 @@ struct PendingMasks {
   }
 };
 
+template <class Inputs>
 struct MaskSupply {
-  const ScheduleInputs& args;
+  const Inputs& args;
   const MaskBox& box;
   unsigned at;
 
@@ -256,4 +217,5 @@ struct MaskSupply {
             1u << pitch, at < words ? words - at : 0u};
   }
 };
-}  // namespace fsla::carry::blackwell
+
+}  // namespace fsla::carry

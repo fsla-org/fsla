@@ -49,18 +49,18 @@ struct Widen {
     const auto& fit = args.fit;
     const int stages = walk.visits(fit) * fit.pair_stages;
     const int step = fit.in_hand == 1 ? 2 : Depth;
-    Ring ring{};
+    resource::Ring ring{};
     int level = 0;
 #pragma unroll 1
     for (int stage = 0; stage < stages; ++stage) {
-      Turn{ring.lap}.wait(ready(edges, ring.index));
-      const ops::SmemAddr rows = S::write(fit, ring.index);
+      edges.credit[ring.stage()].acquire(ring.parity());
+      const ops::SmemAddr rows = S::write(fit, ring.stage());
       const int past = level + step < Depth ? level + step : Depth;
 #pragma unroll 1
       for (; level < past; ++level) widen(rows + args.level[level].lines * S::kLineBytes);
       if (level == Depth) level = 0;
       ops::async_fence();
-      arrive(ready(edges, Handoffs::kWidened + ring.index), lead);
+      arrive(edges.credit[Handoffs::kWidened + ring.stage()].ready, lead);
       ring.advance(fit.depth * fit.pair_stages);
     }
   }

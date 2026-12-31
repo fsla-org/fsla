@@ -3,6 +3,8 @@
 """End-to-end prefill training subjects through the public layer and first-order autograd."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import torch
 from fsla_devtools.cells.streams import Stream
 
@@ -10,43 +12,65 @@ from measure.cells.layer import seeded_layer
 from measure.subjects import Launch
 
 
-@torch.enable_grad()
-def build(fx: dict, *, phase: str) -> Launch:
-    """One untimed public forward verifies the training path and prepares the backward-only graph."""
-    cell = fx["cell"]
-    x = fx["x"][:, :cell.tokens].detach().clone(memory_format=torch.contiguous_format).requires_grad_()
-    # Build fresh trainable parameters rather than changing the shared inference fixture's frozen weights.
-    layer = fx["training_layer"] = seeded_layer(cell, x.device, bias=True).train()
-    targets = (x, *layer.parameters())
+@dataclass(frozen=True)
+class TrainingCall:
+    """The ordinary layer draw shared by timing and numerical comparison."""
 
-    def forward():
-        y, continuation = layer(x)
-        if continuation.state is not None or y.shape != x.shape or y.grad_fn is None:
+    layer: torch.nn.Module
+    x: torch.Tensor
+    dy: torch.Tensor | None
+
+    def targets(self) -> dict[str, torch.Tensor]:
+        """Expose requested gradient edges in the order used by autograd and timing records."""
+        return {"hidden_states": self.x, **_parameters(self.layer)}
+
+    def forward(self) -> torch.Tensor:
+        y, continuation = self.layer(self.x)
+        if continuation.state is not None or y.shape != self.x.shape or y.grad_fn is None:
             raise RuntimeError("a training subject requires a stateless differentiable layer output")
         return y
 
-    initial = forward()
-    if phase == "forward":
-        return Launch(call=torch.enable_grad()(forward), inputs=(x,))
 
-    dy = torch.randn(initial.shape, generator=Stream.QUERY.generator(cell.seed, x.device),
-                     device=x.device, dtype=initial.dtype)
+def _parameters(layer):
+    return {name: p for name, p in layer.named_parameters() if p.requires_grad and p.numel()}
+
+
+def fixture(fx: dict, *, with_dy: bool = True) -> TrainingCall:
+    """Use the logical hidden slice, a fresh trainable layer and a separate draw for every output token."""
+    cell = fx["cell"]
+    x = fx["x"][:, :cell.tokens].detach().clone(memory_format=torch.contiguous_format).requires_grad_()
+    layer = fx["training_layer"] = seeded_layer(cell, x.device, bias=True).train()
+    dy = None
+    if with_dy:
+        dy = torch.randn(x.shape, generator=Stream.QUERY.generator(cell.seed, x.device), device=x.device, dtype=x.dtype)
+    return TrainingCall(layer, x, dy)
+
+
+@torch.enable_grad()
+def build(fx: dict, *, phase: str) -> Launch:
+    """One untimed public forward verifies the training path and prepares the backward-only graph."""
+    call = fixture(fx, with_dy=phase != "forward")
+    initial = call.forward()
+    if phase == "forward":
+        return Launch(call=torch.enable_grad()(call.forward), inputs=(call.x,))
+
+    targets = tuple(call.targets().values())
 
     @torch.enable_grad()
     def pullback(y, retain):
-        return torch.autograd.grad(y, targets, grad_outputs=dy, retain_graph=retain)
+        return torch.autograd.grad(y, targets, grad_outputs=call.dy, retain_graph=retain)
 
     if phase == "backward":
-        return Launch(call=lambda: pullback(initial, True), inputs=(x, dy), outputs=(initial,))
+        return Launch(call=lambda: pullback(initial, True), inputs=(call.x, call.dy), outputs=(initial,))
     if phase != "step":
         raise ValueError(f"unknown training phase {phase!r}")
 
     @torch.enable_grad()
     def step():
-        y = forward()
+        y = call.forward()
         return y, *pullback(y, False)
 
-    return Launch(call=step, inputs=(x, dy))
+    return Launch(call=step, inputs=(call.x, call.dy))
 
 
 def describe(subject, fx: dict, launch: Launch, selections: list) -> tuple[Launch, dict]:
@@ -81,7 +105,14 @@ def describe(subject, fx: dict, launch: Launch, selections: list) -> tuple[Launc
         "edges": context.training.edges, "output_projection": True, "input_projection": True,
         "setup": "retained eager forward" if retained else "untimed eager admission",
         "cotangents": None if phase == "forward" else "synthetic",
-        "gradient_targets": ["hidden_states", *(k for k, p in layer.named_parameters() if p.requires_grad)],
+        "gradient_targets": ["hidden_states", *_parameters(layer)],
+        "parameters": {name: dict(shape=list(t.shape), elements=t.numel(), dtype=str(t.dtype))
+                       for name, t in _parameters(layer).items()},
+        "streams": {s.name: s.seed(cell.seed) for s in (Stream.HIDDEN, Stream.ROUTER, Stream.VALUE_WEIGHT,
+                                                      Stream.OUTPUT_WEIGHT, Stream.QUERY) if phase != "forward"
+                    or s != Stream.QUERY},
+        "dy_stream": None if phase == "forward" else Stream.QUERY.name,
+        "dy_seed": None if phase == "forward" else Stream.QUERY.seed(cell.seed),
         "inventory": inventory(inputs=launch.inputs, parameters=tuple(layer.parameters()), outputs=launch.outputs),
         "oracle": oracle_requirement(subject, cell), "cell_fields": asdict(cell), "draw_protocol": PROTOCOL,
         "decode": False, "causal": True, "batch": cell.B, "tokens": cell.tokens, "hidden": cell.hidden_size,

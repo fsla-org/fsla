@@ -1,8 +1,9 @@
 """THE MEASUREMENT SUITE'S UNIT TESTS beside it (docs/rules/testing/tiers.md; tests/tier.bzl): the runner, the central cells' reading, the decode subjects and the timing entries, each file's CPU rows `<file>`."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//tests:tier.bzl", "cpu_test", "device_test", "numerical_evidence")
-load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "device_test", "numerical_evidence")
+load("//bazel:defs.bzl", "instrument", "results_store", "tree_part")
+load("@fsla_cells//:cells.bzl", "CELLS")
 
 package(default_visibility = ["//tests:__pkg__"])
 
@@ -69,6 +70,7 @@ cpu_test(
         "//measure/cells:init",
         "//measure/cells:layer",
         "//tests:conftest.py",
+        "//tests/oracle:layer_training",
         "//tests/oracle:tolerances.py",
     ],
 )
@@ -221,3 +223,31 @@ tree_part(
     name = "tracked",
     files = TRACKED[package_name()],
 )
+
+_TRAINING_CASES = {
+    "training.fsla.%s.%s" % (phase, cell): [cell, phase]
+    for cell, fields in CELLS.items()
+    if fields["kind"] == "layer" and fields["context"] == 0
+    for phase in ("step", "forward", "backward")
+}
+
+[
+    instrument(
+        name = name,
+        tool = "training_checks.py",
+        arguments = args,
+        data = _BENCH_DATA + ["//measure:bundle", "//measure:training.py", "//tests/oracle:layer_training", "//:library"],
+        needs = DEVICE_NEEDS,
+        timeout_s = 900,
+        tags = ["manual"],
+    )
+    for name, args in _TRAINING_CASES.items()
+]
+
+[
+    results_store(
+        name = "store_" + name,
+        src = ":" + name,
+    )
+    for name in _TRAINING_CASES
+]

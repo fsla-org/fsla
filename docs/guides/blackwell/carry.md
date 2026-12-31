@@ -7,6 +7,18 @@ The workers import any entry state and cooperatively capture the old state at fo
 They update FP32 state and reduce the snapshot's read stripes, concurrently or in that
 order according to the plan. They export the final state when requested.
 
+## Shared carry components
+
+The headers under `csrc/fsla/src/common/carry/` define the instruction and packet formats,
+page credits, projected mask walk, digit transfers, expansion, fold issue, physical state mapping,
+publication credits and channel transpose. The planner uses the same package for level ranking,
+visit probabilities and range reductions. It owns the scoring policy and the final plan.
+
+The Blackwell kernel owns its launch operands, stream assignment, phase transitions, pipeline
+layout and completion order. Its physical storage uses the [resource helpers](../pipelining.md#sharing-a-resource).
+A page credit, an operand completion and a turn on a shared result advance on different events.
+Keep the counters separate even when two resources use the same depth.
+
 ## Measurement boundaries
 
 Use `carry_plan:time` for the planner. The carry package declares `carry:time_climb` for five

@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "common/atoms/address.cuh"
+#include "common/resource/stage.cuh"
 #include "common/select.cuh"
 #include "common/smem_layout.cuh"
 #include "decode/blackwell/join.cuh"
@@ -63,14 +64,15 @@ __global__ __launch_bounds__(kThreads, 1) void decode_kernel(
   //: The cut and job selection use only the arguments. The first copy reads producer outputs.
   ops::dependency_wait();
   L::stage(args, base, task, thread, stretch.head);
+  static_assert(kTurns >= 2, "the next token must land outside the current table");
   unsigned turn = 0;
 #pragma unroll 1
   do {
     const Stretch next = stretch.next(args);
     const ops::SmemAddr table = base + turn * args.at.bytes;
     L::run(args, table, task, thread, stretch, trace);
-    turn ^= 1u;
-    if (next.left != 0) L::stage(args, base + turn * args.at.bytes, task, thread, next.head);
+    const unsigned following = resource::Stages<kTurns>::stage(turn + 1);
+    if (next.left != 0) L::stage(args, base + following * args.at.bytes, task, thread, next.head);
 
     const ops::SmemAddr joined =
         ops::smem_addr(Tiles<Bt>::template get<Staging>() + kTurns * args.at.bytes);
@@ -79,7 +81,9 @@ __global__ __launch_bounds__(kThreads, 1) void decode_kernel(
     static_assert(kWarps * J::kRow <= W::kSums);
     J::publish(joined, thread, sums);
     if (ops::lane_any(thread < kLanes)) J::finish(args, stretch, joined, thread);
-    //: The next visit's mask barrier precedes reuse of the warp rows.
+    //: Join::publish retires all readers of this table. The next mask barrier
+    //: prevents reuse of the sums until warp zero has finished.
+    turn = following;
     stretch = next;
   } while (stretch.left != 0);
   if constexpr (Stamp > 0) {

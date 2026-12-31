@@ -47,7 +47,7 @@ __global__ __launch_bounds__(kThreads, 1) void carry_kernel(
   arena.ring.initialize(scratch, thread);
   if (thread < Layout::kSchedulers) arena.stage[thread].initialize();
   if constexpr (Shape::kPartialSlots < Layout::kSchedulers) {
-    if (thread < StripeTurn::kPairs) arena.turns[thread].initialize();
+    if (thread < kTurnPairs) arena.turns[thread].initialize();
   }
 
   ops::dependency_wait();

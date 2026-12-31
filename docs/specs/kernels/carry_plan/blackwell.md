@@ -4,6 +4,8 @@ spec: The Blackwell planning launch balances reuse across a full state box, sele
 applies-to:
   - "fsla/ops/carry_plan.py"
   - "csrc/fsla/src/carry_plan/**"
+  - "csrc/fsla/src/common/carry/geometry.cuh"
+  - "csrc/fsla/src/common/carry/ranges.cuh"
   - "csrc/fsla/src/common/plan/carry_plan.h"
   - "csrc/fsla/src/common/plan/carry_layout.h"
   - "csrc/fsla/src/common/plan/prefill_arms.h"

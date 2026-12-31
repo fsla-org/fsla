@@ -3,10 +3,10 @@
 // Check the planner's probability table and bank layout on the host.
 #include <cmath>
 
-#include "carry_plan/blackwell/geometry.cuh"
+#include "common/carry/geometry.cuh"
 
 bool probabilities() {
-  using Table = fsla::carry_plan::blackwell::Probability;
+  using Table = fsla::carry::planning::Probability;
   Table table{};
   for (int i = 1; i <= 256; ++i) {
     table.fill(0, i);

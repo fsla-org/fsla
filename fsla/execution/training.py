@@ -11,6 +11,7 @@ import torch
 from fsla._state import dense_state
 from fsla.execution.context import TrainingStorage
 from fsla.execution.geometry import HeadBlock, _physical, _StepShape
+from fsla.execution.memory import _workspace
 from fsla.execution.prefill import block_weights, select
 from fsla.execution.strategies import ReadFirst, TokenFirst, TrainingStrategy
 from fsla.operands.masks import PREFILL, Masks
@@ -44,7 +45,7 @@ class TrainingPlan:
         return self.routing.layout().preferred_order
 
 
-def _check_segments(plan, x, weights):
+def _check_segments(plan, context, x, weights):
     """Resolve all required descriptors, including both tails, before the first forward allocation."""
     device = device_index(x.device)
     routing, shape = plan.routing, plan.shape
@@ -57,9 +58,7 @@ def _check_segments(plan, x, weights):
             part = block_weights(weights, block, plan.channels)
             for length in {shape.tokens, x.shape[1] % shape.tokens or shape.tokens}:
                 hidden = x[:batch, :length]
-                backward.attention_descriptor(widths, batch, count, routing.read_terms, plan.channels,
-                                              length, split, plan.order, device)
-                backward.projection_descriptor(hidden, routing, part, plan.edges)
+                _workspace(context, batch, count, length, split)
                 prefill_descriptor(hidden, routing, part, lo=bool(plan.edges))
                 _prefill_descriptor(widths, plan.channels, _physical(length), batch * count * routing.read_terms,
                                     split, plan.order, device, 0)
@@ -162,7 +161,7 @@ def _backward_block(node, tensors, block, dy, dx, weights, dweights):
             length = bounds[1] - bounds[0]
             saved = SavedAttention(made, num, den, plan.order, plan.logical_channels, length)
             if split:
-                seeds = _seeds(saved, dy[indices], True)
+                seeds, local = _seeds(saved, dy[indices], True, finish=not first)
                 if first:
                     pending[bounds] = _scan(saved, seeds, length, ascending, boundary)
                     del seeds
@@ -170,17 +169,16 @@ def _backward_block(node, tensors, block, dy, dx, weights, dweights):
                 current = _scan(saved, seeds, length, ascending, boundary)
                 previous = pending.pop(bounds)
                 dr, write = (current, previous) if ascending else (previous, current)
-                gradients = _finish(saved, seeds, length, dr, write, True)
-                del seeds, current, previous, dr, write
+                del seeds
+                gradients = _finish(saved, local, length, dr, write, True)
+                del local, current, previous, dr, write
             else:
                 gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first)
 
             hidden = x[indices[:2]]
-            dh = None if dx is None else hidden.new_zeros(hidden.shape, dtype=torch.float32)
+            dh = None if dx is None else dx[indices[:2]]
             produce_prefill_backward(hidden, plan.routing, part, made, *gradients,
                                      edges=plan.edges, accumulators=(dh, part_grads))
-            if dx is not None:
-                dx[indices[:2]].add_(dh)
             del gradients, dh
         del boundary
         if not split:
@@ -233,7 +231,7 @@ def train_prefill(layer, context, x) -> torch.Tensor:
         raise TypeError("training requires FP32 biases")
     requested = [t for i, t in enumerate(inputs) if edges & (1 << i)]
     storage = TrainingStorage(
-        maxima=len(layer.routing.layout().maximum_sides), edges=edges,
+        layout=layer.routing.layout(), edges=edges,
         accumulation=4 * sum(t.numel() for t in requested),
         returned=sum(t.nbytes for t in requested if t.dtype != torch.float32),
         output_weight=layer.o_proj.weight.nbytes if context.output == "full" and torch.is_grad_enabled()
@@ -242,6 +240,6 @@ def train_prefill(layer, context, x) -> torch.Tensor:
     strategy, shape = select(layer, context, None)
     plan = TrainingPlan(layer.routing, shape, strategy, context.value_width,
                         context.logical_value_width, edges)
-    _check_segments(plan, x, weights)
+    _check_segments(plan, context, x, weights)
     vectors = TrainingPrefill.apply(*inputs, plan)
     return layer.o_proj.project(vectors.flatten(2)) if context.output == "full" else vectors

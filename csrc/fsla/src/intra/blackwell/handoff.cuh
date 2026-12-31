@@ -11,6 +11,8 @@
 #include "common/atoms/registers.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/atoms/warp.cuh"
+#include "common/resource/credit.cuh"
+#include "common/resource/stage.cuh"
 #include "plan/intra_layout.h"
 
 namespace fsla::intra::blackwell {
@@ -61,10 +63,7 @@ __device__ __forceinline__ void take_registers() {
 
 using Signal = std::uint64_t;
 
-//: What a producer completes and what its consumer gives back.
-struct Exchange {
-  Signal ready, released;
-};
+using SwapStages = resource::Stages<Layout::kSwapSlots>;
 
 //: Every exchange of the CTA: the write ring's stages from index zero, two a tile pair, then the values ring's.
 //: `kWidened` are the write stages again, full once their rows are widened, in the arms that widen.
@@ -79,7 +78,7 @@ struct Handoffs {
   static constexpr int kWidened = kAccumulator + 1;
   static constexpr int kCount = kWidened + 2 * Layout::kMaxDepth;
 
-  Exchange edge[kCount];
+  resource::Credit credit[kCount];
   std::uint32_t tensor_base;
 
   //: The arrivals that complete an exchange's two barriers: a commit, a copy lane or a tick is one, a role one a warp.
@@ -98,27 +97,10 @@ struct Handoffs {
 
 static_assert(Handoffs::kCount <= kThreads);
 
-//: A waiter's own count of its uses of an exchange gives the phase it waits for.
-struct Turn {
-  unsigned uses;
-
-  __host__ __device__ constexpr unsigned phase() const { return uses & 1u; }
-
-  __device__ __forceinline__ void wait(Signal& ready) const {
-    ops::mbar_wait_suspended(ops::smem_addr(&ready), phase());
-  }
-
-  __device__ __forceinline__ void acquire(Signal& released) const {
-    ops::mbar_wait_suspended(ops::smem_addr(&released), phase() ^ 1u);
-  }
-};
-
 __device__ inline void init_handoffs(Handoffs& edges, int thread, int pair_stages) {
   if (thread < Handoffs::kCount) {
-    ops::mbar_init(ops::smem_addr(&edges.edge[thread].ready),
-                   Handoffs::ready_arrivals(thread, pair_stages));
-    ops::mbar_init(ops::smem_addr(&edges.edge[thread].released),
-                   Handoffs::released_arrivals(thread));
+    edges.credit[thread].initialize(Handoffs::ready_arrivals(thread, pair_stages),
+                                    Handoffs::released_arrivals(thread));
   }
 }
 

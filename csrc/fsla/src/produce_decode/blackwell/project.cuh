@@ -94,18 +94,19 @@ struct DecodeProject {
                                               DecodeControlBlock& edges, ops::SmemAddr slot,
                                               const DecodeUnit& unit, int head, int octet,
                                               int first, int lane, bool high, float origin,
-                                              DecodeRing& ring, Stamps& stamps, bool marked) {
+                                              resource::Ring& ring, Stamps& stamps, bool marked) {
     if constexpr (Count == 0) {
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
-        auto& edge = edges.stage[ring.at];
+        auto& edge = edges.stage[ring.stage()];
         stamps.stamp(warpline::kWaitBegin, DecodeStamps::kCopy,
                      marked && copy < DecodeStamps::kCopiesStamped);
-        ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        edge.acquire(ring.parity());
         stamps.stamp(warpline::kWaitEnd, DecodeStamps::kCopy,
                      marked && copy < DecodeStamps::kCopiesStamped);
-        ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
-        ring.advance(args);
+        //: An idle warp owes an arrival but has no shared reads to retire.
+        ops::mbar_arrive_if(ops::smem_addr(&edge.free), lane == 0);
+        ring.advance(args.ring);
       }
     } else {
       constexpr int kChains = chains(Count);
@@ -115,18 +116,18 @@ struct DecodeProject {
       int left = args.stages;
 #pragma unroll 1
       for (int copy = 0; copy < args.copies; ++copy) {
-        auto& edge = edges.stage[ring.at];
+        auto& edge = edges.stage[ring.stage()];
         stamps.stamp(warpline::kWaitBegin, DecodeStamps::kCopy,
                      marked && copy < DecodeStamps::kCopiesStamped);
-        ops::mbar_wait_suspended(ops::smem_addr(&edge.ready), ring.lap & 1u);
+        edge.acquire(ring.parity());
         stamps.stamp(warpline::kWaitEnd, DecodeStamps::kCopy,
                      marked && copy < DecodeStamps::kCopiesStamped);
-        const ops::SmemAddr base = S::stage(args, ring.at);
+        const ops::SmemAddr base = S::stage(args, ring.stage());
         const int live = left < args.stride ? left : args.stride;
         //: Each lane holds the same column pair for its two sequences. Read both shifts before
         //: releasing the first copy, then add them after reducing the chains in their original order.
         if (copy == 0 && unit.kind != F::kValues) {
-          const auto box = S::bias(args, ring.at);
+          const auto box = S::bias(args, ring.stage());
           const int route =
               (args.route_start + head * args.routing_columns + unit.source) % F::kBiasGroup;
           const int gains = (args.gain_start + head * args.gain_columns) % F::kBiasGroup;
@@ -161,10 +162,9 @@ struct DecodeProject {
         steps<Count, kChains>(even, sums);
         //: All lanes finish their shared reads before lane zero lets the next tensor copy reuse the slot.
         ops::async_fence();
-        ops::warp_sync();
-        ops::mbar_arrive_if(ops::smem_addr(&edge.released), lane == 0);
+        edge.release(lane == 0);
         left -= live;
-        ring.advance(args);
+        ring.advance(args.ring);
       }
 
       static_for<Count>([&](auto i) {
@@ -200,7 +200,7 @@ struct DecodeProject {
   template <class Stamps>
   __device__ __forceinline__ static void run(const DecodeArguments& args, DecodeControlBlock& edges,
                                              const DecodeUnit& unit, ops::SmemAddr slot, int head,
-                                             int warp, int lane, bool high, DecodeRing& ring,
+                                             int warp, int lane, bool high, resource::Ring& ring,
                                              Stamps& stamps, bool marked) {
     //: A row may span several bias boxes. Each projector uses the same maximum across all its passes.
     float origin = 0.0f;

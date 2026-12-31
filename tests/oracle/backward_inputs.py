@@ -6,40 +6,34 @@ from __future__ import annotations
 from functools import partial
 
 import torch
-from fsla_devtools.cells.streams import Stream
 from fsla_devtools.compare.pair import Pair
 
 from fsla.ops.window import window_of
 from fsla.topology import MAX_ROUTING_DEPTH
 from measure.backward import Call, prepare
-from measure.cells.layer import build, seeded_layer
-from tests.oracle.producer import BIAS_STD, layer_cells
+from measure.cells.layer import build
+from tests.oracle.producer import layer_cells
 from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
 
 
-@torch.no_grad()
 def saved_fixture(cell) -> dict:
-    """One independently seeded layer, including biases, shared by the training comparisons."""
-    fx = build(cell)
-    layer = fx["layer"] = seeded_layer(cell, "cuda", bias=True)
-    layer.route_bias.normal_(std=BIAS_STD, generator=Stream.ROUTE_BIAS.generator(cell.seed, "cuda"))
-    layer.gain_bias.normal_(std=BIAS_STD, generator=Stream.GAIN_BIAS.generator(cell.seed, "cuda"))
-    return fx
+    """Let the measured entry prepare the same layer, biases and upstream draws for both callers."""
+    return build(cell)
 
 
-def _prepare(kernel, cell, params):
+def _prepare(kernel, boundary, cell, params):
     if params:
         raise ValueError(f"{kernel} takes no extra parameters, got {sorted(params)}")
-    return prepare(kernel, saved_fixture(cell))
+    return prepare(kernel, saved_fixture(cell), boundary=boundary)
 
 
 @torch.no_grad()
 def _subject(call):
     call.launch().call()
-    return call.outputs
+    return call.results()
 
 
-def pair(kernel: str, reference, slots: tuple[str, ...]) -> Pair:
+def pair(kernel: str, reference, slots: tuple[str, ...], *, boundary: bool = False) -> Pair:
     """Expand each per-level output into the slots exposed by the native binding."""
     keys = []
     for slot in slots:
@@ -47,16 +41,33 @@ def pair(kernel: str, reference, slots: tuple[str, ...]) -> Pair:
             keys.extend(f"{slot}.{i}" for i in range(MAX_ROUTING_DEPTH))
         else:
             keys.append(slot)
-    return Pair(name=kernel, cells=layer_cells, prepare=partial(_prepare, kernel), subject=_subject,
+    return Pair(name=kernel, cells=layer_cells, prepare=partial(_prepare, kernel, boundary), subject=_subject,
                 reference=reference, slots=dict.fromkeys(keys, BACKWARD_DIAGNOSTIC))
+
+
+def high_levels(made, tokens: int) -> tuple:
+    """Decode stored digits and scales directly in FP64, excluding digit and token padding."""
+    routes = made.routes
+
+    def level(block, width):
+        digits = block.data[:, :, :tokens, :width].double()
+        scale = block.scale[:, :, :tokens].double().unsqueeze(-1)
+        return (digits / block.form.top * scale).transpose(1, 2)
+
+    return tuple(tuple(level(block, width) for block, width in zip(side, routes.topology.widths, strict=True))
+                 for side in (routes.read, routes.write))
 
 
 def attention_inputs(call: Call) -> tuple:
     """Exclude tail tokens, use exactly the dequantized high planes seen by attention."""
-    read, write = call.made.routes.dequantized()
     t = call.tokens
-    levels = (tuple(x[:, :t] for x in side) for side in (read, write))
-    dn, dd = (call.inputs[key].transpose(1, 2)[:, :t] for key in ("d_num", "d_den"))
+    levels = high_levels(call.made, t)
+    dd = call.inputs["d_den"].transpose(1, 2)[:, :t]
+    if "r" in call.inputs:
+        r = call.inputs["r"].transpose(1, 2)[:, :t].double()
+        dn = call.inputs["dy"][:, :t].double() * r.unsqueeze(-1)
+    else:
+        dn = call.inputs["d_num"].transpose(1, 2)[:, :t]
     return (*levels, call.made.values[:, :t], call.made.routes.topology.widths, window_of(), dn, dd)
 
 

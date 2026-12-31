@@ -2,6 +2,7 @@
 id: kernels/carry/blackwell
 spec: A Blackwell CTA owns one leaf box and one 32- or 64-channel slice and folds writer packets into persistent FP32 tensor memory.
 applies-to:
+  - "csrc/fsla/src/common/carry/**"
   - "fsla/ops/carry.py"
   - "csrc/fsla/src/carry/blackwell/**"
 guide: docs/guides/blackwell/carry.md

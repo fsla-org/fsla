@@ -3,13 +3,13 @@
 // Local prefix positions and natural-order packet storage.
 #pragma once
 
-#include "carry/blackwell/program.cuh"
+#include "common/carry/program.cuh"
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/memory.cuh"
 #include "common/atoms/math.cuh"
 #include "common/atoms/warp.cuh"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 struct alignas(128) IdStage {
   //: FIXED by two 32-packet payloads and the 128-byte alignment skew.
@@ -137,4 +137,4 @@ struct MaskBatch {
     return totals;
   }
 };
-}  // namespace fsla::carry::blackwell
+}  // namespace fsla::carry

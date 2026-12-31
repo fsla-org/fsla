@@ -10,7 +10,9 @@ from tests.oracle.backward_reference import readout_seeds
 def reference(call) -> tuple:
     args = call.inputs
     dn, dd = readout_seeds(args["num"], args["den"], args["dy"].transpose(1, 2), READOUT_EPS)
-    return {"d_num": dn, "d_den": dd}, {}
+    r = (args["den"].double() + READOUT_EPS).reciprocal()
+    r[:, :, call.tokens:] = 0
+    return {"d_num": dn, "d_den": dd, "r": r}, {}
 
 
-readout_backward = pair("readout_backward", reference, ("d_num", "d_den"))
+readout_backward = pair("readout_backward", reference, ("d_num", "d_den", "r"))

@@ -90,10 +90,13 @@ The suite in `backward.bzl` uses registered layer cells. The fast pair varies de
 mixed routing at the same four-level shape. The full timing suite also includes the partial
 third window and longer sequences. `backward.py` prepares saved operands and seeded synthetic
 cotangents outside timing. Carry starts with empty boundaries. Intra starts with cleared
-destinations. The producer receives supported gradients on each individual use of a solve.
+destinations and receives a padded BF16 vector cotangent, an FP32 reciprocal and the
+denominator gradient. The readout measurement includes publication of that reciprocal. The producer receives supported gradients on each individual use of a solve.
 Only the selected bound call is timed. The scans need their planner and no sibling scan.
-Each reset clears the output accumulators. The comparison path also tests routing biases,
-physical tails and the results of the FP64 reference on the same saved operands.
+Each reset clears the output accumulators. The ordinary oracle uses the same seeded layer,
+saved operands and cotangents as timing. Each carry scan also has an `:oracle_boundary.<cell>`
+case. It starts from a nonempty replay state or a signed state gradient, restores the input
+before each launch and compares the resulting boundary alongside the local gradients.
 These entries do not measure a training step, state exchange between segments, or peak training memory.
 
 ## Whole-layer training
@@ -116,7 +119,21 @@ and the incremental allocation separately. The setup inventory lists explicit in
 and retained output storage. The allocator sees autograd's internal saves too. The reported strategy
 estimates describe live working tensors before allocator rounding. They exclude optimizer state.
 
+The ordinary `//tests/oracle:oracle_training.<cell>` comparison runs one public step on the same
+logical inputs and seeded BF16 output gradient over all tokens. Its FP64 reference uses the
+observed execution plan. Tests with forced scan orders, perturbed biases and final-window
+losses exercise separate stress cases.
+
 The training descriptors are owed. These targets propagate missing coverage at eager setup.
 All three phases use the standard independent timing protocol with CUDA graph replay.
 Before admitting a numerical implementation, check replay against eager calls with changing
 inputs or cotangents. No training entry uses the inference memory session.
+
+For each zero-context layer cell, the instrument
+`//measure/tests:training.fsla.<phase>.<cell>` checks full-size graph replay against eager
+execution and records finiteness for the selected phase. Its separate FP64 comparison
+applies the layer oracle to early, middle and late inputs gathered into a short causal
+sequence. This checks the stored-operand derivative on a representative sequence. It
+does not establish long-range numerical accuracy. The matching `store_training.fsla`
+target preserves failed admission and numerical results as diagnostics. Require separate
+evidence of the forward and the individual numerical components before drawing conclusions.

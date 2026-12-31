@@ -18,6 +18,7 @@ from fsla.execution.strategies import (
     WriteFirst,
     _positive,
 )
+from fsla.ops import backward
 from fsla.ops.produce import hidden_copy_bytes
 
 
@@ -89,13 +90,27 @@ def _step_storage(context, shape, sizes):
     return sizes[shape]
 
 
+def _workspace(c, sequences, heads, logical, segmented):
+    from fsla.ops._ext import device_index
+
+    return backward.workspace_for(c.training.layout, c.masked, sequences, heads, c.hidden_width,
+                                  c.value_width, logical, segmented, c.training.edges, device_index(c.device))
+
+
 def _scan_peak(c, p, read_first):
+    """A short writer block can select an arm with a larger scratch requirement."""
+    return max(_block_peak(c, p, read_first, b, h)
+               for b in {p.block_sequences, c.batch % p.block_sequences or p.block_sequences}
+               for h in {p.block_heads, c.write_heads % p.block_heads or p.block_heads})
+
+
+def _block_peak(c, p, read_first, sequences, heads):
     """Peak additional bytes of one block. Only the first visit retains destinations.
 
     Equal full segments have increasing retention on pass one and decreasing retention on
     pass two. Evaluate the maximum of each run, plus the tail, in traversal order.
     """
-    writers = p.block_sequences * p.block_heads
+    writers = sequences * heads
     width, channels = sum(c.widths), c.value_width
     per_read = 4 * writers * c.read_terms * width
     per_write = 4 * writers * (width + channels)
@@ -109,22 +124,28 @@ def _scan_peak(c, p, read_first):
     for first, ascending in ((True, read_first), (False, not read_first)):
         state = replay if ascending else reverse
         for length, count in (groups if ascending else reversed(groups)):
+            scratch = _workspace(c, sequences, heads, length, p.steps > 1)
             physical = _physical(length)
             own = physical * (per_read if ascending else per_write)
             other = physical * (per_write if ascending else per_read)
             seeds = 4 * writers * physical * (channels + 1)
             cotangent = 2 * writers * physical * channels
+            finish = not first or p.steps == 1
+            reciprocal = 4 * writers * physical if finish else 0
             if first:
                 retained += own * (count - 1)
+            live = state + retained
             if first or p.steps > 1:
-                peak = max(peak, state + retained + seeds + cotangent)
-            peak = max(peak, state + retained + own + seeds)
+                peak = max(peak, live + seeds + cotangent + reciprocal + scratch.readout)
+            scan = scratch.read if ascending else scratch.write
+            local = cotangent + reciprocal if finish else 0
+            peak = max(peak, live + own + seeds + local + scan)
             if first:
                 retained += own
             else:
-                dx = 4 * p.block_sequences * length * c.hidden_width if c.training.edges & 1 else 0
-                copy = _input_bytes(c, p.block_sequences, length)
-                peak = max(peak, state + retained + own + dx + copy)
+                copy = _input_bytes(c, sequences, length)
+                peak = max(peak, live + own + local + 4 * writers * physical + scratch.intra,
+                           live + own + copy + scratch.producer)
                 retained -= count * other
     return peak
 
@@ -132,8 +153,8 @@ def _scan_peak(c, p, read_first):
 def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape, sizes=None) -> tuple[int, int, int]:
     """Forward, read-first backward and write-first backward allocation bounds.
 
-    Include all saves even during the last forward step and retained-graph backward. Each owner
-    includes new numerical scratch here when admitting the first context that requires it.
+    Include all saves even during the last forward step and retained-graph backward.
+    The same host queries size scratch for the corresponding numerical bindings.
     """
     training = c.training
     if training is None:
@@ -155,7 +176,7 @@ def training_bytes(c: ExecutionContext, strategy: ForwardStrategy, p: _StepShape
     state = c.state_bytes_per_head if p.steps > 1 else 0
     forward_state = (total if isinstance(strategy, TokenFirst) else writers) * state
     if training.edges:
-        extra = (terms + 1) * width + 4 * (c.gain_columns + training.maxima)
+        extra = (terms + 1) * width + 4 * (c.gain_columns + len(training.layout.maximum_sides))
         retained = full_rows * ((operands + joint) // rows + extra) + total * p.steps * density
         live = retained
     else:

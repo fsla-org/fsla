@@ -20,20 +20,20 @@ struct Supply {
   __device__ __forceinline__ void write() const {
     const auto& fit = args.fit;
     const unsigned first = walk.plane * args.tokens + walk.token;
-    Ring ring{};
+    resource::Ring ring{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
 #pragma unroll 1
       for (int stage = 0; stage < fit.pair_stages; ++stage) {
         const int from = fit.in_hand == 1 ? 2 * stage : 0;
         const int past = fit.in_hand == 1 && from + 2 < Depth ? from + 2 : Depth;
-        const ops::SmemAddr full = ops::smem_addr(&ready(edges, ring.index));
-        Turn{ring.lap}.acquire(released(edges, ring.index));
+        const ops::SmemAddr full = ops::smem_addr(&edges.credit[ring.stage()].ready);
+        edges.credit[ring.stage()].reserve(ring.parity());
         unsigned bytes = 0;
 #pragma unroll 1
         for (int l = from; l < past; ++l) bytes += args.widths[l] * Layout::kWriteTile;
         if (lead) ops::mbar_expect_bytes(full, {bytes});
 
-        ops::SmemAddr to = S::write(fit, ring.index);
+        ops::SmemAddr to = S::write(fit, ring.stage());
 #pragma unroll 1
         for (int l = from; l < past; ++l) {
           const unsigned width = args.widths[l];
@@ -65,15 +65,15 @@ struct Supply {
     const int head = walk.plane % args.heads;
     const int line = walk.plane / args.heads * args.tokens + walk.token;
     //: the tile pair's first write stage: its barrier is the values' too
-    Ring ring{}, write{};
+    resource::Ring ring{}, write{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
-      const unsigned stage = Handoffs::kValues + ring.index;
-      const ops::SmemAddr full = ops::smem_addr(&ready(edges, write.index));
+      const unsigned stage = Handoffs::kValues + ring.stage();
+      const ops::SmemAddr full = ops::smem_addr(&edges.credit[write.stage()].ready);
       const int token = at.tile * Layout::kWriteTile;
-      Turn{ring.lap}.acquire(released(edges, stage));
+      edges.credit[stage].reserve(ring.parity());
       if (lead) ops::mbar_expect_bytes(full, {kCopied});
 
-      const ops::SmemAddr to = S::values(ring.index);
+      const ops::SmemAddr to = S::values(ring.stage());
 #pragma unroll
       for (int slice = 0; slice < kSlices; ++slice)
         if (lead)

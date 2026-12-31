@@ -3,10 +3,10 @@
 // Fold batch ownership is independent of the number of contributing tokens.
 #pragma once
 
-#include "carry/blackwell/fold.cuh"
-#include "carry/blackwell/pages.cuh"
+#include "common/carry/fold.cuh"
+#include "common/carry/pages.cuh"
 
-namespace fsla::carry::blackwell {
+namespace fsla::carry {
 
 struct FoldProgram {
   FoldGeometry geometry;
@@ -43,4 +43,4 @@ struct FoldProgram {
     }
   }
 };
-}  // namespace fsla::carry::blackwell
+}  // namespace fsla::carry
