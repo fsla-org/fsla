@@ -5,6 +5,48 @@ state, what it waits on, what is in flight ahead of use and the registers that h
 token block, a row, a column tile, a group and a stage. A stage is the steady-state window of the supply and the issuer, a
 tile that of the solver warps.
 
+## Work and storage
+
+The [resource protocol](../pipelining.md#sharing-a-resource) separates a unit of work
+from a reusable address. Changing the copy depth leaves the equations, tile ownership
+and output locations unchanged.
+
+- In prefill, a run assigns token pairs to one head. The projection tile ordinal advances
+  across pair boundaries. Each hidden slice consumes one visit of the runtime copy ring.
+  The bias alternates between two stages once per tile. Each block owns one tensor
+  accumulator, reused on every tile. These counters advance at different rates.
+- In decode, the unit owns its rows and output. The supply warp and projectors advance
+  the copy ring once per copy across passes, counting the initial fill exactly once.
+  The sum slot depends only on the unit ordinal. The projectors publish sums with a
+  named barrier, and solvers return the slot after register capture. The named barriers
+  park the waiting cohort and include inactive sequences in the handoff.
+
+A detached credit pairs readiness with permission to reuse a copy or accumulator.
+The copy engine signals readiness after the expected bytes arrive. The issuer returns
+a prefill copy or bias stage through tensor completion after the last asynchronous read.
+Each prefill solver warp returns its share of the accumulator after its tensor loads
+and fence, before solving held rows. Bias stores cross the async proxy before publication.
+Decode projectors also fence the proxy after reading a copy and synchronize their warp
+before releasing it. A projector with no assigned octets still owes an arrival and has
+no shared reads to fence. These hardware events remain at the point of last use.
+
+### Across kernel calls
+
+Training gives each writer block and token range its own forward operands. The
+[training contract](../../specs/kernels/prefill-backward.md) governs their lifetime.
+The layer holds immutable operands and joint sums for every retained pullback.
+A tied mask can share backing storage. Gradients for the individual uses remain
+distinct until the producer combines them.
+
+The first scan retains its destinations per range. The complementary scan completes
+each range in its own traversal order. Carry uses both joint gradients, then intra
+uses the denominator gradient and the readout reciprocal with the original padded
+cotangent. Release the numerator gradient after the final carry use, and the other
+seeds after intra. The producer then consumes the completed gradients and adds to
+the layer's FP32 destinations. Reuse within this sequence follows caller-stream order,
+including under graph replay. CTA barriers cannot establish that order across kernels.
+Early launch of a dependent grid does not end an operand's lifetime.
+
 ## Hidden input slices
 
 The prefill map uses the slice pointer and dimensions `[hidden, input_tokens, batch]`, fastest

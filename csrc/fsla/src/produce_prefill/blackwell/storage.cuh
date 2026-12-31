@@ -11,18 +11,18 @@
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/atoms/warp.cuh"
+#include "common/resource/credit.cuh"
+#include "common/resource/stage.cuh"
 #include "common/smem_layout.cuh"
 #include "plan/produce_layout.h"
 #include "produce_prefill/blackwell/launch.cuh"
 
 namespace fsla::produce_prefill::blackwell {
 
-using Signal = std::uint64_t;
-
-//: A tenant's two edges: its contents ready for their reader, and released by it.
-struct Exchange {
-  Signal ready, released;
-};
+//: FIXED by the producer's one-tile lookahead, with one current and one incoming bias tile.
+inline constexpr int kBiasStages = 2;
+using BiasStages = resource::Stages<kBiasStages>;
+using Accumulator = resource::Stages<1>;
 
 //: FIXED by the roles of the family spec: eight solver warps, the issuing warp, the supply warp and two with none.
 inline constexpr int kSolvers = 8, kIssuer = 8, kSupply = 9, kWarps = 12;
@@ -35,15 +35,15 @@ inline constexpr int kTensorColumns = Layout::kMaxBlocks * Layout::kTileColumns;
 inline constexpr int kSolverRegisters = 232, kLaneRegisters = 32;
 
 struct ControlBlock {
-  Exchange slot[Layout::kMaxRing];
-  Exchange bias[2], accumulator[Layout::kMaxBlocks];
+  resource::Credit slot[Layout::kMaxRing];
+  resource::Credit bias[kBiasStages], accumulator[Layout::kMaxBlocks];
   std::uint32_t tensor_base, reserved;
 };
 
 //: The bias step's operands in 16-byte lines: a line's first elements its value, the step's second K half the zeros.
 struct OperandBlock {
   uint4 ones[Layout::kBlockTokens];
-  uint4 bias[2][Layout::kTileColumns];
+  uint4 bias[kBiasStages][Layout::kTileColumns];
   uint4 zeros[Layout::kTileColumns];
 };
 
@@ -72,7 +72,6 @@ struct Storage {
   using Tiles = SmemLayout<Bt, 1, One<Controls, ControlBlock>, One<Operands, OperandBlock>,
                            Rest<Stages, std::uint8_t>>;
 
-  //: The stages tile from its first swizzle period on.
   static constexpr int kStageBytes =
       static_cast<int>(Tiles::template kCount<Stages>) - (kPeriod - kLine);
   static_assert(Tiles::kOwnBytes + Tiles::kBytes == Tiles::kBudget);
@@ -94,22 +93,11 @@ struct Storage {
   }
 };
 
-//: A tenant is handed over by one arrival, and an accumulator released by its block's four solver warps.
 __device__ __forceinline__ void init_handoffs(ControlBlock& edges, int thread) {
-  const auto init = [](Signal& signal, int arrivals) {
-    ops::mbar_init(ops::smem_addr(&signal), arrivals);
-  };
-  if (thread < Layout::kMaxRing) {
-    init(edges.slot[thread].ready, 1);
-    init(edges.slot[thread].released, 1);
-  }
+  if (thread < Layout::kMaxRing) edges.slot[thread].initialize(1, 1);
   const int i = thread - Layout::kMaxRing;
-  if (i >= 0 && i < Layout::kMaxBlocks) {
-    init(edges.bias[i].ready, 1);
-    init(edges.bias[i].released, 1);
-    init(edges.accumulator[i].ready, 1);
-    init(edges.accumulator[i].released, kBlockWarps);
-  }
+  if (i >= 0 && i < kBiasStages) edges.bias[i].initialize(1, 1);
+  if (i >= 0 && i < Layout::kMaxBlocks) edges.accumulator[i].initialize(1, kBlockWarps);
 }
 
 }  // namespace fsla::produce_prefill::blackwell

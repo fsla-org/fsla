@@ -116,33 +116,32 @@ struct Supply {
     const ops::SmemAddr stages = S::stages();
     const unsigned slot_bytes = args.layout.slot_bytes(args.blocks);
     //: `g` counts the run's tiles, pair after pair.
-    unsigned index = 0, lap = 0, g = 0;
+    unsigned g = 0;
+    resource::Ring ring;
 #pragma unroll 1
     for (int p = 0; p < run.pairs; ++p) {
       const Place at = run.pair(args, p);
 #pragma unroll 1
       for (int c = 0; c < args.layout.tiles; ++c, ++g) {
         const auto& tile = args.layout.tile[c];
-        auto& lines = edges.bias[g & 1];
-        if (g >= 2) ops::mbar_wait_suspended(ops::smem_addr(&lines.released), ((g >> 1) - 1) & 1);
+        auto& lines = edges.bias[BiasStages::stage(g)];
+        if (g >= kBiasStages) lines.reserve(BiasStages::parity(g));
         //: A run stays on one head. With one or two tiles each buffer keeps its tile's lines
         //: across pairs. Without routing bias both buffers keep zeros.
-        if (g < 2 || (args.route_bias != nullptr && args.layout.tiles > 2))
-          bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[g & 1]), lane);
+        if (g < kBiasStages || (args.route_bias != nullptr && args.layout.tiles > kBiasStages))
+          bias_lines(args, tile, at.head, ops::smem_addr(operands.bias[BiasStages::stage(g)]),
+                     lane);
         ops::async_fence();
         ops::warp_sync();
         ops::mbar_arrive_if(ops::smem_addr(&lines.ready), leader);
         const unsigned bytes = args.blocks * S::kBlockBytes + tile.n * Layout::kLineBytes;
 #pragma unroll 1
         for (int s = 0; s < args.stages; ++s) {
-          auto& slot_edges = edges.slot[index];
-          if (lap) ops::mbar_wait_suspended(ops::smem_addr(&slot_edges.released), (lap - 1) & 1);
-          slot(args, tile, at, stages + index * slot_bytes, ops::smem_addr(&slot_edges.ready), s,
-               bytes, leader);
-          if (++index == static_cast<unsigned>(args.ring)) {
-            index = 0;
-            ++lap;
-          }
+          auto& slot_edges = edges.slot[ring.stage()];
+          if (ring.lap) slot_edges.reserve(ring.parity());
+          slot(args, tile, at, stages + ring.stage() * slot_bytes,
+               ops::smem_addr(&slot_edges.ready), s, bytes, leader);
+          ring.advance(args.ring);
         }
       }
     }
