@@ -11,12 +11,12 @@ package(default_visibility = ["//:__subpackages__"])
 
 filegroup(
     name = "sources",
-    srcs = ["api.cuh"],
+    srcs = ["api.cuh", "panel.h"],
 )
 
 filegroup(
     name = "headers",
-    srcs = ["api.cuh"],
+    srcs = ["api.cuh", "panel.h"],
 )
 
 filegroup(

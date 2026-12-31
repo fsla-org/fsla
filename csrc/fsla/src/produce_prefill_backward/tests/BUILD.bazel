@@ -1,7 +1,103 @@
 """Inputs to the isolated backward comparison."""
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
-load("//bazel:defs.bzl", "tree_part")
+load("@fsla_devtools//bazel:defs.bzl", "timing_entry")
+load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_bundle", "tree_part")
+load("//measure:backward.bzl", "BACKWARD_CLIMB")
+load("//bazel:measurements.bzl", "SANITIZE_DATA", "SANITIZE_MEMORY_GB", "TIME_NEEDS")
+load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "device_test")
+
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
+
+cpu_test(
+    name = "test_activation",
+    data = [
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_activation_device",
+    file = "test_activation_device",
+    timeout = "short",
+    data = [
+        ":test_activation.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "@warpline//:facts_files",
+        "//tests:activation_atom.so",
+        "//tests:pullback_probe.so",
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+cpu_test(
+    name = "test_panel",
+    data = [
+        "//:pyproject.toml",
+        "//fsla/ops:workspace",
+        "//tests:conftest.py",
+        "//tests:producer_panel",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+timing_bundle(
+    name = "activation_bundle",
+    binds = ["fsla", "fsla_cu13._C"],
+    data = [
+        ":activation_subject.py",
+        "//:library",
+        "//measure:bundle_code",
+        "//tests:pullback_probe.so",
+    ],
+)
+
+[timing_entry(
+    name = "activation_" + cell,
+    bundle = ":activation_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.activation_subject:timed",
+    params = json.encode({"arm": "producer_activation_bias"}),
+    tags = ["manual"],
+) for cell in BACKWARD_CLIMB]
+
+device_session(
+    name = "time_activation",
+    members = {cell: ":activation_" + cell for cell in BACKWARD_CLIMB},
+    needs = TIME_NEEDS,
+    split_store = True,
+)
+
+device_sanitize(
+    name = "sanitize_activation",
+    tests = [
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_saved_planes[routing6]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_saved_planes[routing7]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_activation_device.py::test_bias_refill_and_tail[9]",
+    ],
+    needs = DEVICE_NEEDS,
+    memory_gb = SANITIZE_MEMORY_GB,
+    timeout = "moderate",
+    data = SANITIZE_DATA + ["//tests:pullback_probe.so"],
+)
 
 filegroup(
     name = "oracle_pair",

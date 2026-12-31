@@ -430,3 +430,80 @@ fourth stamp nothing, so a row holds a tile of any length. A solver's wait is at
 the wait follows `warpline::after_wait()`. The three projector warps' arrivals are the release of a unit's sums, and a
 copy's landing is what a projector's wait for it ends on. The stamped arm's solver threads take 80 registers, the eight
 more holding the cursor beside a row.
+
+## Prefill activation and bias pullback
+
+The private activation fixture isolates the first part of the
+[producer pullback](../../specs/kernels/prefill-backward.md#support-and-precision).
+It has no public numerical descriptor. The measured call covers activation and
+bias reduction, excluding copies used to inspect intermediate gradients. The
+full producer measurement requires the hidden and weight contractions too.
+
+### Storage and panel sizing
+
+Let R be all packed columns per writer, including enabled gain columns. Let P be
+the number of requested route and gain bias columns per writer. For H writers,
+one physical tile contains 64 tokens from one sequence. Its BF16 gradient rows
+have a pitch of H times R rounded up to 16 columns. They are absent when neither
+the hidden nor the routing weight gradient is requested. Each tile also has H
+times P FP32 partials. A value-weight-only request uses neither region.
+
+The activation binding keeps all BF16 rows first and all bias partials after
+them in one private allocation. The row region, when present, is a multiple of
+128 bytes. The allocation needs 128-byte base alignment with rows, float
+alignment with partials alone and no alignment overhead when empty.
+
+`PanelLayout::select` chooses the minimum number of panels that fit the backing
+allowance after alignment. For T tiles, capacity limit L and N equal to the
+ceiling of T divided by L, it charges only C equal to the ceiling of T divided
+by N. Split the tiles into N contiguous ranges, the first T modulo N ranges
+one tile longer than the rest. Because C is at most L and N times C is at
+least T, using C in place of L gives the same N. `PanelLayout::recover` uses
+that identity to validate and reconstruct the schedule from the payload view.
+Tiles from consecutive sequences may share a panel. The physical token index
+of a plane resets at each batch boundary.
+
+### Activation workers
+
+`Program::add` assigns each distinct solve one output span and one launch group
+by aligned digit width. The write owns its tied reads. Each gained use owns its
+own trailing gain column. The maximum source can be an ungained tied reader or
+an independently saved maximum. Selecting it precedes filtering for gain-only
+requests. The host binds the first contributing gradient plane and writer
+stride. Subsequent uses of this solve can only be reads.
+
+One CTA takes a solve, a writer and a tile. Four warps divide each warp into
+subgroups of min(32, aligned width / 4) lanes. Each lane takes four consecutive
+digits at a time. The widest rows use two such vectors, 128 digits apart.
+With 16 digits each subgroup owns two tokens 32 apart. With 256 digits a
+subgroup occupies a warp and owns 16 tokens four apart. A lane loads each of
+its token support words once per 32 tokens. The vector loads require 16-byte
+alignment of gradient and mask rows. The four-byte digit and residual loads
+use the existing aligned producer planes.
+
+Reconstruct the ungained probability once, consuming the residual as signed.
+Mask the incoming cotangent before scaling. A supported sparsemax digit whose
+stored probability is zero still participates. Softmax and entmax 1.5 give
+that digit zero Jacobian weight. Reduce each gain dot as its use passes, then
+apply one Jacobian to the weighted sum of incoming uses. The local tree folds
+the far half of a lane's vector into its near half before XOR exchanges within
+the subgroup. Every lane participates through the last shuffle. Accumulate
+bias in FP32 before publishing BF16. A width-5 solve reads an aligned vector
+but writes only five logical columns. The final solve on the last writer
+alone clears the row pitch tail.
+
+### Bias exchange and lifetime
+
+Each group publishes bias partials once to its own shared rows. A routing
+store covers four consecutive words per lane. Eight lanes fill 32 consecutive
+banks. Gain side s maps to s XOR the group's starting lane in the warp.
+For a fixed store, groups use disjoint bank intervals. For a fixed read, XOR
+permutes the side indices. The same map reverses the permutation. The
+`disjoint_gains` check covers every group size and side, including side 16.
+
+A single CTA barrier orders all stores before the final column owners read
+these rows. No subsequent writer reuses the exchange. Only requested partials
+are written or consumed. After the last width launch, one thread per bias
+column reduces four interleaved FP32 sums over the panel's tiles. It adds the
+prior destination once. Caller-stream ordering protects panel reuse across
+launches and graph replays. No CTA barrier is used for a cross-launch lifetime.
