@@ -17,6 +17,7 @@
 #include "plan/planner.h"
 #include "plan/prefill/contract.h"
 #include "plan/prefill_backward/contract.h"
+#include "plan/prefill_backward_arms.h"
 #include "plan/produce_prefill_backward/contract.h"
 #include "plan/prefill_arms.h"
 #include "plan/produce_decode/contract.h"
@@ -319,6 +320,28 @@ template <>
 struct ArmFamily<family::ProducePrefillBackward> : OwedMatcher<produce_prefill_backward::Kernel> {};
 
 template <>
-struct ArmFamily<family::ReadoutBackward> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::ReadoutBackward> {
+  using Arm = SeedArm;
+  using Reach = SeedReach;
+  using Facts = prefill_backward::Facts;
+  using Read = prefill_backward::Reader;
+
+  static constexpr std::array<const char*, 1> fields = {"lanes"};
+  static constexpr const char* matcher = "csrc/fsla/src/common/plan/prefill_backward_arms.h";
+
+  static constexpr Arm key(const Arm& a) { return a; }
+
+  static constexpr Reach reach(const Facts& d) { return seed_reach(d); }
+
+  static constexpr Arm arm(const Facts& d) { return reach(d).one(); }
+
+  static std::string read(const Facts& d) { return "d_v=" + spell_interval(Read::d_v(d)); }
+
+  static bool launch_reflects(const Facts& d) {
+    const auto channels = Read::d_v(d).lo;
+    const auto lanes = arm(d)[0];
+    return channels > 2 * lanes && channels <= 4 * lanes;
+  }
+};
 
 }  // namespace fsla::plan

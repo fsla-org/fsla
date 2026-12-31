@@ -114,6 +114,31 @@ For an already contiguous, 16-byte-aligned cotangent covering the physical tile
 and all channels, readout uses the supplied rows directly. Otherwise the layer
 packs the current segment with zero token and channel padding.
 
+### Readout backward
+
+The Blackwell entry serves the isolated normalization derivative at each depth. Other unavailable
+entries still withhold a composed pullback. There is no external workspace. Each row belongs to
+one subgroup of 2, 4, 8, 16 or 32 lanes, the smallest that covers C at four channels per lane.
+The 128-thread CTA processes consecutive tokens of one writer. Groups never share a row.
+All lanes take part in the subgroup reduction, including lanes with a zero contribution.
+
+The joint planes, packed cotangent and outputs are contiguous. Vector bases require 16-byte
+alignment and scalar bases FP32 alignment. Outputs must be disjoint from one another and all
+inputs. Ignore saved rows beyond the logical length. A logical row with zero mass still gives
+d_num = dy / epsilon. The reciprocal plane uses exactly the same FP32 inverse as both seeds.
+
+The [warp program](../../guides/blackwell/readout.md) reconstructs the FP32 quotient from immutable
+sums and uses the forward reciprocal. With finite FP32 intermediates and nonnegative mass, let
+u = 2^-24, q = 2^-149, m = den + epsilon, and gamma(n) = n u / (1 − n u). The FP64 comparison
+charges at most four u for the rounded reciprocal even at the largest finite mass, two for epsilon
+and the addition, and rounding of the products. Use gamma(6) times |r| for the reciprocal.
+Use gamma(9) times |d_num| plus q/2 on nonzero
+cotangents. For d_den charge both reciprocal uses, the quotient and dot products, two local additions,
+up to five shuffle additions and the final multiplication. Use gamma(24) times sum(|dy num|) / m².
+Allow q (1 + (sum |dy| + 2 C) / m) for underflow in the reconstructed quotient, products, tree
+and result. An identically zero product magnitude requires exact zero. These bounds apply to
+individual seeds before either scan. They do not bound overflow or the composed gradient.
+
 ### Planner binding
 
 Both native carry entries launch the planner directly before their dependent numerical work.

@@ -249,6 +249,20 @@ CARRY_STATE = Rule("carry state", clauses=(), derive=_derive_carry_state)
 #: rounded once): every slot EQUAL, an allowance of zero.
 READOUT_MODEL = Rule("readout model", clauses=(Clause(atol=0.0),))
 
+
+#: A rounded FP32 reciprocal costs at most four unit roundoffs even at the largest finite mass.
+#: Include the FP32 epsilon and addition. The mass seed uses the reciprocal twice, multiplies,
+#: a four-channel partial and at most five shuffle additions (docs/specs/kernels/prefill-backward.md).
+def _seed_allowance(reference, cell):
+    assert cell.magnitudes is not None
+    unit = 2.0 ** -24
+    steps = 9 if reference.ndim == 4 else 24
+    return (Clause(atol=(steps * unit / (1.0 - steps * unit)) * cell.magnitudes),)
+
+
+READOUT_RECIPROCAL = Rule("readout reciprocal", clauses=(Clause(rtol=6 / (2**24 - 6)),))
+READOUT_SEEDS = Rule("readout seeds", clauses=(), derive=_seed_allowance)
+
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
 BACKWARD_DIAGNOSTIC = Rule("backward diagnostic", clauses=(Clause(atol=0.0),))
 
@@ -273,6 +287,8 @@ RULES = (
     PREFILL_READOUT,
     PREFILL_STATE,
     READOUT_MODEL,
+    READOUT_SEEDS,
+    READOUT_RECIPROCAL,
     BACKWARD_DIAGNOSTIC,
     CARRY_NUM,
     CARRY_DEN,

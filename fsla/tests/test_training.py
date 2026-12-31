@@ -43,6 +43,21 @@ def test_native_backward_descriptors_withhold_every_unimplemented_entry(family):
             assert run.returncode and "OWED" in run.stderr and all(k in run.stderr for k in kernels), run.stderr
 
 
+def test_readout_backward_is_served_independently_at_every_depth():
+    tool = Path(__file__).resolve().parents[2] / "csrc/fsla/plan_tool"
+    device = ",".join(f"{k}={v}" for k, v in registry.device_point().items())
+    for ctx, kernels in registry.owed("prefill_backward"):
+        assert "readout_backward" not in kernels
+        facts = {k: ctx.facts[k][0] for k in registry.kernel_schema("prefill_backward")}
+        for width in range(8, 129, 8):
+            facts["d_v"] = width
+            call = ",".join(f"{k}={v}" for k, v in facts.items())
+            run = subprocess.run([str(tool), "--kernel", "prefill_backward", "--device", device,
+                                  "--call", call, "--serving", "readout_backward"],
+                                 text=True, capture_output=True, timeout=30)
+            assert run.returncode == 0, run.stderr
+
+
 @pytest.mark.cuda
 @pytest.mark.parametrize("length", [1, 65, 4160])
 def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
@@ -268,6 +283,8 @@ def test_readout_cotangent_storage(monkeypatch, case, finish):
     saved = SavedAttention(SimpleNamespace(values=values), torch.empty(0), torch.empty(0),
                            (0,), channels, length)
 
+    calls = []
+
     def inspect(num, den, packed, dn, dd, r, **kwargs):
         assert (r is not None) == finish
         if finish:
@@ -276,8 +293,13 @@ def test_readout_cotangent_storage(monkeypatch, case, finish):
         assert packed.is_contiguous() and packed.data_ptr() % 16 == 0
         assert packed.shape == shape and packed[:, :length, :, :channels].eq(1).all()
         assert not packed[:, length:].any() and not packed[..., channels:].any()
-        raise KernelNotBuilt("inspected readout input")
+        return lambda: calls.append((packed, dn, dd, r))
 
     monkeypatch.setattr(backward, "bind_readout_backward", inspect)
-    with pytest.raises(KernelNotBuilt, match="inspected readout input"):
-        _seeds(saved, dy, True, finish=finish)
+    seeds, local = _seeds(saved, dy, True, finish=finish)
+    (packed, dn, dd, r), = calls
+    assert seeds[0] is dn and seeds[1] is dd
+    if finish:
+        assert local[0] is packed and local[1] is r and local[2] is dd
+    else:
+        assert local is None

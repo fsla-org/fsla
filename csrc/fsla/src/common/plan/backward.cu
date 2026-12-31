@@ -10,7 +10,6 @@
 #include "carry_backward_write/api.cuh"
 #include "intra_backward/api.cuh"
 #include "produce_prefill_backward/api.cuh"
-#include "readout_backward/api.cuh"
 #include "plan/prefill_backward/contract.h"
 #include "plan/produce_prefill_backward/contract.h"
 #include "plan/planner.h"
@@ -108,16 +107,3 @@ void run(Tensor, Tensor, std::optional<Tensor>, Tensor, Tensor, std::vector<Tens
 }
 
 }  // namespace fsla::produce_prefill_backward
-
-namespace fsla::readout_backward {
-
-std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t> descriptor) {
-  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "readout_backward");
-}
-
-void run(Tensor, Tensor, Tensor, Tensor, Tensor, std::optional<Tensor>, double, Tensor,
-         std::vector<std::int64_t> descriptor) {
-  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "readout_backward");
-}
-
-}  // namespace fsla::readout_backward

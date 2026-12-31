@@ -1,5 +1,6 @@
 {"python": "3.11"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "csrc/fsla/fsla_api.cpp"}
+{"pinned_at": "b8d0de840937", "reviewed": true, "sha256": "", "target": "docs/guides/blackwell/readout.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/bundle.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/descriptors.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/interface/execution.md"}
