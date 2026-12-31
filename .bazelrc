@@ -41,3 +41,12 @@ build:gate --//bazel:cuda_archs=compute_100a:sm_100a
 # Nightly compares the executed outputs by path. Sorting the entire JSON log in the Bazel
 # server at command completion uses heap proportional to the graph's repeated input manifests.
 build:gate --noexecution_log_sort
+
+# The release driver supplies the full tag query, including explicitly selected manual tests.
+build:release --//bazel:cuda_archs=compute_100a:sm_100a
+build:release --lockfile_mode=error
+test:release --test_tag_filters=release
+test:release --nocache_test_results
+test:release --runs_per_test=1
+test:release --flaky_test_attempts=1
+test:release --test_output=all

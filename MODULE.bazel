@@ -135,3 +135,7 @@ oci.pull(
     platforms = ["linux/amd64"],
 )
 use_repo(oci, "devbox_base", "devbox_base_linux_amd64")
+
+#: The installed-package checks consume artifacts from a separate, completed wheel build.
+qualification_wheels = use_repo_rule("//bazel/repo:qualification.bzl", "qualification_wheels")
+qualification_wheels(name = "fsla_wheels")

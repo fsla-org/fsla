@@ -58,6 +58,7 @@ device_test(
     name = "test_carry_plan_oracle",
     file = "test_carry_plan_oracle",
     tier = "oracle",
+    tags = ["release"],
     data = _PLAN_DATA,
 )
 

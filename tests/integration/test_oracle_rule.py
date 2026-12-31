@@ -16,6 +16,7 @@ from fsla_devtools.compare import Cell, Clause, Rule, allowances, assert_slots_c
 
 from fsla.ops.constants import READOUT_EPS
 from fsla.state_format import bytes_equal, decode_pages, encode_pages
+from tests.integration.segmentation import publication_error
 from tests.oracle.cells import ReadoutCell, state_rounded, stored_step
 from tests.oracle.tolerances import (
     CARRY_DEN,
@@ -155,6 +156,41 @@ def _stored(logical):
     padded = torch.cat([logical[:, :d_v], torch.zeros(logical.shape[0], DV - d_v), logical[:, d_v:]], -1)
     out = decode_pages(encode_pages(padded.reshape(-1, 16, DV + 1)), DV).reshape(-1, DV + 1)
     return torch.cat([out[:, :d_v], out[:, DV:]], -1)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("odd", [False, True])
+def test_publication_bounds_a_store_onto_either_bf16_midpoint(sign, odd):
+    """Half an s24 step reaches a tie. The adjacent bf16 values are a full step apart."""
+    live = torch.zeros(16, 3)
+    midpoint = 1 + (3 if odd else 1) * 2 ** -8
+    live[0, 0] = sign * (midpoint + (-1 if odd else 1) * 2 ** -23)
+    live[0, 1:] = 1
+    stored = _stored(live)
+    assert stored[0, 0] == sign * midpoint
+    step = (live.bfloat16().double() - stored.bfloat16().double()).abs()
+    assert step[0, 0] == 2 ** -7
+    # Two terms share a head. Only one token reads the affected leaf.
+    read = torch.zeros(1, 2, 2, 16)
+    read[0, 0, :, 0] = torch.tensor([0.25, 0.5])
+    read[0, 1, :, 1] = 1
+    state = stored.reshape(1, 1, 16, 3)
+    bound = publication_error(state, state, reloaded=True, read=(read,), output=torch.zeros(1, 2, 1, 2))
+    expected = torch.zeros_like(bound)
+    expected[0, 0, 0, 0] = 0.75 * step[0, 0] * (1 + readout_share(2)) / (1 - readout_share(2))
+    torch.testing.assert_close(bound, expected, rtol=1e-14, atol=0)
+
+
+def test_a_later_window_reads_a_live_prefix_on_both_paths():
+    """A shared write can move a split prefix back to a midpoint between stores."""
+    split = torch.ones(1, 1, 1, 2)
+    split[..., 0] += 2 ** -8
+    whole = split.clone()
+    whole[..., 0] -= 2 ** -19
+    read = (torch.ones(1, 1, 1, 1),)
+    output = torch.ones(1, 1, 1, 1)
+    assert publication_error(whole, split, reloaded=True, read=read, output=output).item() == 0
+    assert publication_error(whole, split, reloaded=False, read=read, output=output).item() >= 2 ** -7
 
 
 def _deposit(stored, w, v):

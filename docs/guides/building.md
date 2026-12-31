@@ -234,7 +234,7 @@ For locally built candidates, start in the directory containing both wheels and 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-v=0.1.0
+v=0.2.0
 base="https://github.com/fsla-org/fsla/releases/download/v$v"
 core="fsla-$v-py3-none-any.whl"
 plugin="fsla_cu13-$v-cp310-abi3-linux_x86_64.whl"
@@ -255,12 +255,14 @@ python -m pip check
 Install the two exact files together. Their metadata requires a matching pair.
 
 ```bash
-curl -fLO "$base/$plugin"
-sha256sum -c SHA256SUMS
 python -m pip install --index-url https://download.pytorch.org/whl/cu130 torch==2.14.0+cu130
-python -m pip install "./$core" "./$plugin"
+python -m pip install -r "$base/b200.txt"
 python -m pip check
 ```
+
+The requirements file pins both GitHub downloads by SHA256. For a local pair, verify the two
+wheel lines in SHA256SUMS and install the files together with
+`python -m pip install "./$core" "./$plugin"` in place of the remote requirements command.
 
 Use examples from the same version. See the [README](../../README.md).
 The plugin targets B200 with native sm_100a code assembled by CUDA 13.5. It ships no PTX.
