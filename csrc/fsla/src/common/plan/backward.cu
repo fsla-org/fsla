@@ -5,7 +5,6 @@
 #include <stdexcept>
 #include <string_view>
 #include <vector>
-#include "carry_backward_plan/api.cuh"
 #include "carry_backward_read/api.cuh"
 #include "carry_backward_write/api.cuh"
 #include "intra_backward/api.cuh"
@@ -27,20 +26,6 @@ template <class K>
 }
 
 }  // namespace fsla::plan
-
-namespace fsla::carry_backward_plan {
-
-std::vector<std::int64_t> bytes(std::int64_t, std::vector<std::int64_t>, std::vector<std::int64_t>,
-                                std::string, std::vector<std::int64_t> descriptor) {
-  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_plan");
-}
-
-void run(Tensor, Tensor, std::vector<Tensor>, std::vector<std::int64_t>, std::vector<std::int64_t>,
-         std::string, std::vector<std::int64_t> descriptor) {
-  plan::match_owed<plan::prefill_backward::Kernel>(descriptor, "carry_backward_plan");
-}
-
-}  // namespace fsla::carry_backward_plan
 
 namespace fsla::carry_backward_read {
 

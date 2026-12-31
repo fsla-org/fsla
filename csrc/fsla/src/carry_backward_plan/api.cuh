@@ -10,6 +10,8 @@
 
 namespace fsla::carry_backward_plan {
 
+std::vector<std::vector<std::int64_t>> arms();
+
 std::vector<std::int64_t> bytes(std::int64_t device, std::vector<std::int64_t> masked,
                                 std::vector<std::int64_t> widths, std::string consumer,
                                 std::vector<std::int64_t> descriptor);

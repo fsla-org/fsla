@@ -8,6 +8,7 @@ load("//bazel:arms.bzl", "CONTRACT_FAMILIES", "KERNELS", "arm_plan", "kernel_arm
 load("//hardware:contract.bzl", "registry_header")
 load("//bazel:defs.bzl", "committed_file", "csrc_stamp", "include_root", "fsla_headers", "lint_test", "package_hermetic_test", "tool_test", "tree_part", "unit_lint_test")
 load("//csrc/fsla/src/carry/blackwell:arms.bzl", "CARRY_KERNEL", "CARRY_KEY")
+load("//csrc/fsla/src/carry_backward_plan/blackwell:arms.bzl", "CARRY_BACKWARD_PLAN_KERNEL", "CARRY_BACKWARD_PLAN_KEY")
 load("//csrc/fsla/src/carry_plan/blackwell:arms.bzl", "CARRY_PLAN_KERNEL", "CARRY_PLAN_KEY")
 load("//csrc/fsla/src/decode/blackwell:arms.bzl", "DECODE_KERNEL", "DECODE_KEY")
 load("//csrc/fsla/src/intra/blackwell:arms.bzl", "INTRA_KERNEL", "INTRA_KEY")
@@ -135,6 +136,22 @@ cc_binary(
 ]
 
 #: The cooperative planning launch has a compilation unit per matched descriptor arm.
+kernel_arms(
+    name = "carry_backward_plan",
+    arms_file = ":carry_backward_plan_arm_plan",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "carry_backward_plan/carry_backward_plan.cu and the planning arm units",
+    kernel = CARRY_BACKWARD_PLAN_KERNEL,
+    key = CARRY_BACKWARD_PLAN_KEY,
+    unit = json.encode({
+        "arm_header": "carry_backward_plan/blackwell/carry_backward_plan_arm.cuh",
+        "define": "FSLA_CARRY_BACKWARD_PLAN_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": UNIT_DEPS,
+    }),
+)
+
 kernel_arms(
     name = "carry_plan",
     arms_file = ":carry_plan_arm_plan",

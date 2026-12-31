@@ -66,6 +66,8 @@ _LAUNCHLESS = {
     "(common/plan/environment.cu); no device work",
     "fsla_call_facts": "names a kernel's call facts; no device work",
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
+    "fsla_carry_backward_plan_arms": "returns the compiled backward planning keys, no device work",
+    "carry_backward_plan_bytes": "checked workspace calculation from the scan descriptor, no device work",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
     "fsla_decode_arms": "returns the compiled decode arm keys on the host, no device work",
     "fsla_readout_arms": "returns the compiled readout arm keys on the host, no device work",

@@ -35,8 +35,8 @@ inline constexpr int kStampLevels = 3;
 using CarryReach = Reach<CarryArm, CarryLayout::kMaxLevels * 2 * kStampLevels>;
 
 //: A window is four pages of one token mask word per lane. It is common to all arms of one prefill.
-constexpr int prefill_window(const prefill::Facts& d) {
-  using R = prefill::Reader;
+template <class R, class Facts>
+constexpr int carry_window(const Facts& d) {
   using L = CarryLayout;
   constexpr int window = 4 * L::kPage;
   const auto fits = all(ge(R::smem_per_cta_optin(d), CarryBlock::kRequiredBytes),
@@ -44,6 +44,8 @@ constexpr int prefill_window(const prefill::Facts& d) {
                         ge(R::regs_per_sm(d), CarryBlock::kWarps * 32 * CarryBlock::kRegisters));
   return fits == Truth::kYes ? window : 0;
 }
+
+constexpr int prefill_window(const prefill::Facts& d) { return carry_window<prefill::Reader>(d); }
 
 template <bool Planner>
 constexpr CarryReach carry_reach(const prefill::Facts& d) {
@@ -106,9 +108,8 @@ struct CarryCall {
 };
 
 //: A point descriptor has one stored permutation, reversed here for innermost-first traversal.
-constexpr CarryCall carry_call(const prefill::Facts& d) {
-  using R = prefill::Reader;
-  const auto arm = carry_reach<true>(d).one();
+template <class R, class Facts>
+constexpr CarryCall carry_geometry(const Facts& d, CarryArm arm) {
   const Interval widths[] = {R::width_bits_1(d), R::width_bits_2(d), R::width_bits_3(d),
                              R::width_bits_4(d)};
   const Interval order[] = {R::stored_level_1(d), R::stored_level_2(d), R::stored_level_3(d),
@@ -131,6 +132,10 @@ constexpr CarryCall carry_call(const prefill::Facts& d) {
     call.total_bits += static_cast<int>(widths[i].lo);
   }
   return call;
+}
+
+constexpr CarryCall carry_call(const prefill::Facts& d) {
+  return carry_geometry<prefill::Reader>(d, carry_reach<true>(d).one());
 }
 
 //: THE INTRA'S ARM (docs/specs/kernels/intra/blackwell.md): the stored value width, a value's 32-channel groups, the

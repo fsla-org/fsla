@@ -13,6 +13,7 @@ RUNTIME_UNITS = [
 #: test reads (`tests/integration/test_scoped_units.py`, which derives the units the scope decides from these); `tests/integration/test_units_list.py` holds this list to the sources
 HAND_UNITS = [
     "src/carry/carry.cu",
+    "src/carry_backward_plan/carry_backward_plan.cu",
     "src/carry_plan/dispatch.cu",
     "src/common/arch_runtime.cu",
     "src/common/build_stamp.cu",

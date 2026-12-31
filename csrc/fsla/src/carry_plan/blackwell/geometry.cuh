@@ -47,10 +47,35 @@ struct Reuse {
   }
 };
 
-template <int Depth, int Share, int Window, class Bt, class Policy = Reuse>
-__device__ __forceinline__ void select_geometry(const Arguments& args, unsigned index, int lane) {
-  using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
-  Probability& table = *Tiles::template get<ProbabilityTile>();
+struct Local {
+  AccessOrder fold, read;
+  Shape box;
+  Work best;
+  int target;
+};
+
+struct Placement {
+  AccessOrder fold, read;
+  Shape box, read_box, ft, rt;
+  unsigned group, volume;
+
+  template <int Depth>
+  __device__ __forceinline__ void publish(plan::CarryPlan& out) const {
+    static_for<Depth>([&](auto i) {
+      out.fold_box[i] = 1 << exponent(box, i);
+      out.read_box[i] = 1 << exponent(read_box, i);
+      out.fold.order[i] = fold.level(i);
+      out.read.order[i] = read.level(i);
+      out.fold.extent[i] = 1 << exponent(ft, i);
+      out.read.extent[i] = 1 << exponent(rt, i);
+    });
+    out.group = group;
+  }
+};
+
+template <int Depth, int Share, class Policy>
+__device__ __forceinline__ Local grow(const Arguments& args, unsigned index, int lane,
+                                      Probability& table, Policy policy) {
   using Storage = plan::CarryShapeLayout<Share>;
   constexpr int kLevels = plan::kCarryMaxLevels;
 
@@ -83,7 +108,6 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned 
   const int storage = args.order[level % Depth];
   const AccessOrder fold = rank_levels<Depth>(w, storage, lane);
   const AccessOrder read = rank_levels<Depth>(sum, storage, lane);
-  const Policy policy{2 * args.channels, 4 * (args.channels + 1)};
   const auto base_address = ops::taken_here(ops::smem_addr(&table));
   const Candidates<Depth, Policy> choices{table,  base_address, fold, read,
                                           policy, read_terms,   lane};
@@ -114,6 +138,18 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned 
     box = ops::lane_broadcast(next, winner);
     best = {candidate.fold.from(winner), candidate.read.from(winner)};
   }
+
+  return {fold, read, box, best, target};
+}
+
+template <int Depth, int Share, int Window>
+__device__ __forceinline__ Placement forward(const Arguments& args, int lane,
+                                             const Probability& table, Reuse policy, Local local) {
+  using Storage = plan::CarryShapeLayout<Share>;
+  constexpr int kLevels = plan::kCarryMaxLevels;
+  const int read_terms = args.read_terms;
+  const auto base_address = ops::taken_here(ops::smem_addr(&table));
+  auto [fold, read, box, best, target] = local;
 
   //: One lane per pair of disjoint topology prefixes. Their union covers an
   //: aligned group and each side retains the low digits of the other prefix.
@@ -165,23 +201,25 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned 
       group = 1u << cut;
     }
   }
-  const auto fold_axes = ops::warp_uniform(ops::prmt(best.fold.tile, 0, fold.forward));
-  const auto read_axes = ops::warp_uniform(ops::prmt(best.read.tile, 0, read.forward));
+  return {fold, read, box, read_box, best.fold.tile, best.read.tile, group, 1u << target};
+}
+
+template <int Depth, int Share, int Window, class Bt>
+__device__ __forceinline__ void select_geometry(const Arguments& args, unsigned index, int lane) {
+  using Tiles = SmemLayout<Bt, 1, One<ProbabilityTile, Probability>>;
+  Probability& table = *Tiles::template get<ProbabilityTile>();
+  const Reuse policy{2 * args.channels, 4 * (args.channels + 1)};
+  const auto local = grow<Depth, Share>(args, index, lane, table, policy);
+  const auto pick = forward<Depth, Share, Window>(args, lane, table, policy, local);
+  const auto fold_axes = ops::warp_uniform(ops::prmt(pick.ft, 0, pick.fold.forward));
+  const auto read_axes = ops::warp_uniform(ops::prmt(pick.rt, 0, pick.read.forward));
   //: Retire all probability reads before another writer reuses the table.
   ops::warp_sync();
   if (lane == 0) {
     static_assert(Bt::kTraits.caps.smem_per_cta_optin >= plan::CarryBlock::kRequiredBytes);
     auto& out = args.records[index];
-    static_for<Depth>([&](auto i) {
-      out.fold_box[i] = 1 << exponent(box, i);
-      out.read_box[i] = 1 << exponent(read_box, i);
-      out.fold.order[i] = fold.level(i);
-      out.read.order[i] = read.level(i);
-      out.fold.extent[i] = 1 << exponent(best.fold.tile, i);
-      out.read.extent[i] = 1 << exponent(best.read.tile, i);
-    });
-    out.group = group;
-    out.route = plan::carry_route<Depth, Share>(1u << target, fold_axes, read_axes);
+    pick.template publish<Depth>(out);
+    out.route = plan::carry_route<Depth, Share>(pick.volume, fold_axes, read_axes);
   }
 }
 

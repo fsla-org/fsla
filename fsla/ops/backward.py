@@ -175,6 +175,7 @@ def _plan_descriptor(made, order, logical_tokens, consumer, segmented):
     if consumer not in ("read", "write"):
         raise ValueError("a backward plan serves the read or write scan")
     r = made.routes
+    made.masks.check(r)
     if r.tokens != _length(logical_tokens):
         raise ValueError("the plan must cover the physical segment")
     return attention_descriptor(r.topology.padded_widths, r.batch, r.write_heads, r.read_terms, made.values.shape[-1],
