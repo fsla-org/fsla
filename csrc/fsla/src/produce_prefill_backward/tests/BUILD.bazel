@@ -3,11 +3,20 @@
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("@fsla_devtools//bazel:defs.bzl", "timing_entry")
 load("//bazel:defs.bzl", "device_sanitize", "device_session", "timing_bundle", "tree_part")
-load("//measure:backward.bzl", "BACKWARD_CLIMB")
+load("//measure:backward.bzl", "BACKWARD_CLIMB", "BACKWARD_TIMING")
 load("//bazel:measurements.bzl", "SANITIZE_DATA", "SANITIZE_MEMORY_GB", "TIME_NEEDS")
 load("//tests:tier.bzl", "DEVICE_NEEDS", "cpu_test", "device_test")
 
 exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
+
+cpu_test(
+    name = "test_weight",
+    data = [
+        "//:pyproject.toml",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
 
 cpu_test(
     name = "test_hidden",
@@ -169,6 +178,76 @@ device_sanitize(
         "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case4]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case5]",
         "csrc/fsla/src/produce_prefill_backward/tests/test_hidden_device.py::test_hidden[case7]",
+    ],
+    needs = DEVICE_NEEDS,
+    memory_gb = SANITIZE_MEMORY_GB,
+    timeout = "moderate",
+    data = SANITIZE_DATA + ["//tests:pullback_probe.so"],
+)
+
+device_test(
+    name = "test_weight_device",
+    file = "test_weight_device",
+    timeout = "short",
+    data = [
+        ":test_weight.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:backward",
+        "//measure/cells:init",
+        "//measure/cells:layer",
+        "@warpline//:facts_files",
+        ":weight_subject.py",
+        "//tests:pullback_probe.so",
+        "//:pyproject.toml",
+        "//fsla/operands:masks",
+        "//fsla/ops:produce",
+        "//fsla/routing:producer",
+        "//fsla/routing:types",
+        "//tests:conftest.py",
+        "//tests/oracle:stored_vjp.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+timing_bundle(
+    name = "weight_bundle",
+    binds = ["fsla", "fsla_cu13._C"],
+    data = [
+        ":weight_subject.py",
+        ":activation_subject.py",
+        "//:library",
+        "//measure:bundle_code",
+        "//tests:pullback_probe.so",
+    ],
+)
+
+_WEIGHT_CELLS = BACKWARD_CLIMB + [BACKWARD_TIMING[-1]]
+
+[timing_entry(
+    name = "weight_%d_" % width + cell,
+    bundle = ":weight_bundle",
+    cells = ["@fsla_cells//:" + cell],
+    executor = "csrc.fsla.src.produce_prefill_backward.tests.weight_subject:timed",
+    params = json.encode({"width": width}),
+    tags = ["manual"],
+) for width in [64, 128] for cell in _WEIGHT_CELLS]
+
+[device_session(
+    name = "time_weight_%d" % width,
+    members = {cell: ":weight_%d_" % width + cell for cell in _WEIGHT_CELLS},
+    needs = TIME_NEEDS,
+    split_store = True,
+) for width in [64, 128]]
+
+device_sanitize(
+    name = "sanitize_weight",
+    tests = [
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-64-case1]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case0]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-64-case5]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[2-128-case1]",
+        "csrc/fsla/src/produce_prefill_backward/tests/test_weight_device.py::test_weight[3-128-case6]",
     ],
     needs = DEVICE_NEEDS,
     memory_gb = SANITIZE_MEMORY_GB,

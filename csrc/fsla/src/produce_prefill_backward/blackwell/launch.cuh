@@ -49,6 +49,14 @@ struct Hidden {
   unsigned first, rows, logical, hidden, values, route_stages, value_stages;
 };
 
+struct Weight {
+  CUtensorMap z, x;
+  const float* dv;
+  float *route, *value;
+  RowDivisor columns, sequence_tiles;
+  unsigned first_tile, tiles, route_tiles, routed, hidden, values;
+};
+
 struct Bias {
   const float* partials;
   float* route;

@@ -1,0 +1,84 @@
+# Copyright 2026 Blake Bottum
+# SPDX-License-Identifier: Apache-2.0
+"""Isolated weight projection with the same packed input as the hidden projection."""
+import ctypes
+from pathlib import Path
+
+import torch
+
+from csrc.fsla.src.produce_prefill_backward.tests.activation_subject import bind, image_launch
+
+
+def projection(x, z, dv, dr, dw, width, capacity, routed):
+    image = Path(__file__).resolve().parents[5] / "tests" / "pullback_probe.so"
+    run = ctypes.CDLL(str(image)).weight_pullback
+    run.restype = ctypes.c_char_p
+    run.argtypes = [ctypes.c_void_p, ctypes.c_int64] + [ctypes.c_void_p] * 6
+    b, logical, hidden = x.shape
+    tokens, pitch = z.shape[1:]
+    values = dv.flatten(2).shape[-1]
+    if (min(capacity, b, logical, hidden, values, routed) < 1 or width not in (64, 128)
+            or max(b * tokens, logical, hidden, routed, values, pitch) >= 2 ** 31
+            or tokens != (logical + 63) // 64 * 64 or not x.is_cuda or x.dtype != torch.bfloat16 or x.stride(-1) != 1
+            or (logical > 1 and x.stride(1) != hidden) or x.data_ptr() % 16 or z.data_ptr() % 16
+            or z.shape[0] != b or dv.shape[:2] != (b, tokens) or z.dtype != x.dtype
+            or dv.dtype != torch.float32 or not z.is_contiguous() or not dv.is_contiguous()
+            or z.device != x.device or dv.device != x.device):
+        raise ValueError("invalid projection sources")
+    sources = [x, z, dv]
+    for dst, rows in ((dr, routed), (dw, values)):
+        if dst is None:
+            continue
+        if (dst.device != x.device or not dst.is_contiguous() or dst.dtype != torch.float32
+                or dst.numel() != rows * hidden
+                or any(dst.untyped_storage().data_ptr() == t.untyped_storage().data_ptr() for t in sources)):
+            raise ValueError("invalid weight accumulator")
+        sources.append(dst)
+    stride = x.stride(0) if b > 1 else logical * hidden
+    calls = []
+    for first in range(0, b * tokens // 64, capacity):
+        count = min(capacity, b * tokens // 64 - first)
+        args = (ctypes.c_int * 9)(b, logical, hidden, routed, values, pitch, first, count, width)
+        calls.append((args, stride, z.data_ptr() + first * 64 * pitch * z.element_size(),
+                      x.data_ptr(), dv.data_ptr(), None if dr is None else dr.data_ptr(),
+                      None if dw is None else dw.data_ptr()))
+
+    def call():
+        stream = torch.cuda.current_stream(sources[0].device).cuda_stream
+        for args in calls:
+            error = run(*args, stream)
+            if error:
+                raise RuntimeError(error.decode())
+
+    return call
+
+
+def timed(cell, params):
+    from fsla_devtools.timing import Timed
+
+    from measure.backward import prepare
+    from measure.cells.layer import build
+
+    with torch.no_grad():
+        entry = prepare("produce_prefill_backward", build(cell))
+    inputs = entry.inputs
+    gradients = [v for pair in zip(inputs["write"], inputs["read"], strict=True) for v in pair]
+    b, t = entry.made.values.shape[:2]
+    capacity = b * t // 64
+    activate, scratch, _, _, _, _ = bind(image_launch(), inputs["routing"], entry.made,
+                                        gradients, entry.tokens, 15, capacity, verify=False)
+    activate()
+    dr, dw = entry.outputs["route_W"], entry.outputs["v_W"]
+    routed = dr.numel() // dr.shape[-1]
+    pitch = (routed + 15) // 16 * 16
+    z = scratch[:2 * b * t * pitch].view(torch.bfloat16).view(b, t, pitch)
+    call = projection(inputs["x"], z, inputs["values"], dr, dw, params["width"], capacity, routed)
+
+    def reset():
+        dr.zero_()
+        dw.zero_()
+
+    reset()
+    facts = dict(subject="producer_weight", cell=cell.name, width=params["width"],
+                 device=torch.cuda.get_device_name(), torch=torch.__version__)
+    return Timed(launch=call, built=facts, reset=reset)

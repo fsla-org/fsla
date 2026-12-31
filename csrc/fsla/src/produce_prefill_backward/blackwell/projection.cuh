@@ -1,7 +1,9 @@
 // Copyright 2026 Blake Bottum
 // SPDX-License-Identifier: Apache-2.0
-// Hidden pullback ownership and lifetimes in docs/guides/blackwell/producer.md.
+// Projection pullback ownership and lifetimes in docs/guides/blackwell/producer.md.
 #pragma once
+
+#include <type_traits>
 
 #include "common/atoms/barrier.cuh"
 #include "common/atoms/copy.cuh"
@@ -18,10 +20,10 @@
 
 namespace fsla::produce_prefill_backward::blackwell {
 
-template <class Card>
-struct HiddenTile {
+template <class Card, unsigned Columns>
+struct ProjectionTile {
   using Layout = plan::ProduceLayout;
-  static constexpr unsigned kRows = Layout::kBlockTokens, kColumns = kRows;
+  static constexpr unsigned kRows = Layout::kBlockTokens, kColumns = Columns;
   static constexpr unsigned kK = Layout::kStageK, kStep = Layout::kStepK;
   static constexpr unsigned kLanes = ops::kBallotLanes;
   static constexpr unsigned kWorkers = kRows / kLanes;
@@ -30,10 +32,10 @@ struct HiddenTile {
   //: FIXED by the 128-byte swizzle, eight 16-byte vectors in each of eight rows.
   static constexpr unsigned kVector = sizeof(uint4), kLine = Layout::kLineBytes;
   static constexpr unsigned kGroups = kLine / kVector, kPeriod = kGroups * kLine;
-  static constexpr unsigned kOperand = kRows * kLine, kPair = 2 * kOperand;
+  static constexpr unsigned kOperand = kRows * kLine, kPair = kOperand + kColumns * kLine;
   static constexpr unsigned kWords = kVector / sizeof(float);
   static constexpr unsigned kStride = kLanes / kGroups;
-  static_assert(kColumns == 2 * kK && kLanes * sizeof(float) == kLine);
+  static_assert((kColumns == kK || kColumns == 2 * kK) && kLanes * sizeof(float) == kLine);
 
   struct Completion {
     std::uint64_t issued, done;
@@ -87,13 +89,38 @@ struct HiddenTile {
     }
   }
 
+  //: @region weight_supply
+  __device__ __forceinline__ void supply(const Weight& a, Edges& e, bool route, bool leader) const {
+    resource::Visit<kDepth> cursor;
+#pragma unroll 1
+    for (unsigned j = 0; j < a.tiles; ++j) {
+      const unsigned flat = a.first_tile + j;
+      const unsigned batch = a.sequence_tiles.quotient(flat);
+      const unsigned token = (flat - batch * a.sequence_tiles.size) * kK;
+      auto& slot = e.copy[cursor.stage()];
+      const auto address = base + cursor.stage() * kPair;
+      const auto ready = ops::smem_addr(&slot.ready);
+      slot.reserve(cursor.parity());
+      ops::mbar_expect_bytes_if(ready, ops::ByteCount{route ? kPair : kPair - kOperand}, leader);
+      static_for<kRows / kK>([&](auto i) {
+        ops::stage_box_3d_if(address + i * kK * kLine, &a.z, row + i * kK, j * kK, 0, ready,
+                             leader && route);
+      });
+      static_for<kColumns / kK>([&](auto i) {
+        ops::stage_box_3d_if(address + kOperand + i * kK * kLine, &a.x, column + i * kK, token,
+                             batch, ready, leader);
+      });
+      cursor.advance();
+    }
+  }
+
   //: @region issue
-  template <bool Route>
-  __device__ __forceinline__ void issue(const Hidden& a, Edges& e, resource::Visit<kDepth>& cursor,
+  template <bool Route, bool Parameter = false>
+  __device__ __forceinline__ void issue(unsigned count, Edges& e, resource::Visit<kDepth>& cursor,
                                         bool leader, ops::TensorAddress result) const {
-    constexpr auto instruction = ops::TensorInstruction::bf16<kColumns>(kRows);
+    constexpr auto instruction = Parameter ? ops::TensorInstruction::bf16_mn<kColumns>(kRows)
+                                           : ops::TensorInstruction::bf16<kColumns>(kRows);
     constexpr unsigned kLines = kLine / kVector;
-    const unsigned count = Route ? a.route_stages : a.value_stages;
     resource::Visit<kDepth> values;
 #pragma unroll 1
     for (unsigned j = 0; j < count; ++j) {
@@ -106,10 +133,14 @@ struct HiddenTile {
       }
       static_for<kK / kStep>([&](auto i) {
         const auto left =
-            ops::MatrixDescriptor::k(start + i * kStep * sizeof(std::uint16_t) / kVector);
+            Parameter
+                ? ops::MatrixDescriptor::mn<kLine>(start + i * kStep * kLines, kK * kLines,
+                                                   kGroups * kLines)
+                : ops::MatrixDescriptor::k(start + i * kStep * sizeof(std::uint16_t) / kVector);
         const auto right = ops::MatrixDescriptor::mn<kLine>(
             start + kOperand / kVector + i * kStep * kLines, kK * kLines, kGroups * kLines);
-        ops::tensor_mma_shared(result, left, right, instruction, !Route || j || i, leader);
+        ops::tensor_mma_shared(result, left, right, instruction, (!Parameter && !Route) || j || i,
+                               leader);
       });
       ops::commit_tensor(ops::smem_addr(&slot.free), leader);
       cursor.advance();
@@ -136,23 +167,37 @@ struct HiddenTile {
   }
 
   //: @region convert
-  template <int Words>
-  __device__ __forceinline__ void convert(const Hidden& a, Edges& e, unsigned warp,
+  template <int Words, class Input>
+  __device__ __forceinline__ void convert(const Input& a, Edges& e, unsigned warp,
                                           unsigned lane) const {
     using Ring = resource::Stages<kDepth>;
     constexpr unsigned kRuns = kK / kWords;
     constexpr unsigned kRowsPerLoad = kLanes / kRuns;
     const unsigned first = warp * kLanes + lane / kRuns;
     const unsigned group = lane % kRuns;
-    //: A panel always ends on a 64-row boundary. The entire warp is present or absent.
-    const bool present = row + first < a.rows;
-    const unsigned origin = present ? a.first + row + first : 0;
+    constexpr bool kParameter = std::is_same_v<Input, Weight>;
+    unsigned count, skipped, origin, channel;
+    bool present;
+    if constexpr (kParameter) {
+      count = a.tiles;
+      skipped = 0;
+      origin = a.first_tile * kK + first % kK;
+      channel = row + first / kK * kK;
+      present = true;
+    } else {
+      count = a.value_stages;
+      skipped = a.route_stages;
+      present = row + first < a.rows;
+      origin = present ? a.first + row + first : 0;
+      channel = 0;
+    }
     const auto* rows = ops::pin_address(a.dv + std::int64_t{origin} * a.values);
     uint4 raw[kRuns];
     auto fetch = [&](unsigned j) {
-      const unsigned start = j * kK + group * kWords;
+      const unsigned start = channel + (kParameter ? 0 : j * kK) + group * kWords;
       const unsigned valid = present && start < a.values ? a.values - start : 0;
-      const auto* src = rows + (valid ? start : 0);
+      const auto* src =
+          rows + (kParameter ? std::int64_t{j * kK} * a.values : 0) + (valid ? start : 0);
       static_for<kRuns>([&](auto i) {
         const auto offset = std::int64_t{i * kRowsPerLoad} * a.values;
         raw[i] = load<Words>(src + offset, valid);
@@ -162,13 +207,14 @@ struct HiddenTile {
     fetch(0);
     resource::Visit<kDepth> values;
 #pragma unroll 1
-    for (unsigned j = 0; j < a.value_stages; ++j) {
-      const unsigned visit = a.route_stages + j;
+    for (unsigned j = 0; j < count; ++j) {
+      const unsigned visit = skipped + j;
       uint2 data[kRuns];
       static_for<kRuns>([&](auto i) { data[i] = pack(raw[i]); });
-      if (j + 1 < a.value_stages) fetch(j + 1);
+      if (j + 1 < count) fetch(j + 1);
       //: Join only after all routing issues. Otherwise a skipped lap can have the same parity.
-      if (!j) ops::mbar_wait_suspended(ops::smem_addr(&e.completion.issued), 0);
+      if constexpr (!kParameter)
+        if (!j) ops::mbar_wait_suspended(ops::smem_addr(&e.completion.issued), 0);
       e.copy[Ring::stage(visit)].reserve(Ring::parity(visit));
       const auto address = base + Ring::stage(visit) * kPair;
       static_for<kRuns>([&](auto i) {
@@ -202,12 +248,9 @@ struct HiddenTile {
 
   //: @region drain
   template <int Words>
-  __device__ __forceinline__ void drain(const Hidden& a, Edges& e, unsigned tensor, unsigned warp,
-                                        unsigned lane) const {
-    const unsigned first = row + warp * kLanes;
-    const unsigned batch = a.sequence.quotient(a.first + first);
-    const unsigned token = a.first + first - batch * a.sequence.size;
-    auto* batch_base = ops::pin_address(a.dx + (first < a.rows ? batch * a.batch_stride : 0));
+  __device__ __forceinline__ void drain(float* batch_base, bool present, unsigned token,
+                                        unsigned logical, unsigned hidden, Edges& e,
+                                        unsigned tensor, unsigned warp, unsigned lane) const {
     const unsigned group = lane % kGroups;
     const unsigned u = lane / kGroups;
     const ops::TensorAddress source{tensor + ((warp * kLanes) << 16)};
@@ -223,11 +266,11 @@ struct HiddenTile {
       float* dest[kBatch][kGroups];
       static_for<kBatch>([&](auto b) {
         const unsigned col = column + j + b * kLanes + group * kWords;
-        const bool valid = first < a.rows && col < a.hidden;
+        const bool valid = present && col < hidden;
         static_for<kGroups>([&](auto i) {
           const unsigned t = token + u + i * kStride;
-          const bool live = valid && t < a.logical;
-          dest[b][i] = batch_base + (live ? std::int64_t{t} * a.hidden + col : 0);
+          const bool live = valid && t < logical;
+          dest[b][i] = batch_base + (live ? std::int64_t{t} * hidden + col : 0);
           old[b][i] = load<Words>(dest[b][i], live ? kWords : 0);
         });
       });
@@ -238,7 +281,7 @@ struct HiddenTile {
       }
       static_for<kBatch>([&](auto b) {
         const unsigned col = column + j + b * kLanes + group * kWords;
-        const bool valid = first < a.rows && col < a.hidden;
+        const bool valid = present && col < hidden;
         const auto fragment = ops::read_tensor_words(source + j + b * kLanes);
         ops::tensor_reads_done();
         static_for<kGroups>([&](auto i) {
@@ -255,7 +298,7 @@ struct HiddenTile {
         ops::warp_sync();
         static_for<kGroups>([&](auto i) {
           accumulate<Words>(dest[b][i], old[b][i], result[i],
-                            valid && token + u + i * kStride < a.logical);
+                            valid && token + u + i * kStride < logical);
         });
       });
     }
@@ -263,17 +306,24 @@ struct HiddenTile {
   }
 
   //: @region entry
-  template <int Words>
-  __device__ __forceinline__ static void run(const Hidden& a) {
+  template <int Words, class Input>
+  __device__ __forceinline__ static void run(const Input& a) {
     static_assert(Words == 1 || Words == kWords);
     auto& e = *Tiles::template get<Control>();
     const unsigned thread = threadIdx.x;
     const unsigned warp = ops::warp_uniform(thread / kLanes);
     const unsigned lane = thread % kLanes;
-    const unsigned row = a.columns.quotient(blockIdx.x);
+    constexpr bool kParameter = std::is_same_v<Input, Weight>;
+    const unsigned tile_row = a.columns.quotient(blockIdx.x);
+    unsigned row = tile_row;
+    bool route = false;
+    if constexpr (kParameter) {
+      route = tile_row < a.route_tiles;
+      if (!route) row -= a.route_tiles;
+    }
     const auto start = ops::smem_addr(Tiles::template get<Pairs>());
-    const HiddenTile tile{row * kRows, (blockIdx.x - row * a.columns.size) * kColumns,
-                          (start + kPeriod - 1) & ~(kPeriod - 1)};
+    const ProjectionTile tile{row * kRows, (blockIdx.x - tile_row * a.columns.size) * kColumns,
+                              (start + kPeriod - 1) & ~(kPeriod - 1)};
     const bool issues = warp == kIssue;
     if (issues) ops::reserve_tensor<kColumns>(ops::smem_addr(&e.completion.tensor));
     if (thread < kDepth) {
@@ -286,21 +336,43 @@ struct HiddenTile {
     }
     ops::async_fence();
     ops::rendezvous();
+
     const unsigned tensor = e.completion.tensor;
     resource::Visit<kDepth> cursor;
     if (warp == kSupply) {
       const bool leader = ops::elect_issuer();
-      tile.supply<true>(a, e, cursor, leader);
-      tile.supply<false>(a, e, cursor, leader);
+      if constexpr (kParameter)
+        tile.supply(a, e, route, leader);
+      else {
+        tile.supply<true>(a, e, cursor, leader);
+        tile.supply<false>(a, e, cursor, leader);
+      }
     } else if (issues) {
       const bool leader = ops::elect_issuer();
-      tile.issue<true>(a, e, cursor, leader, {tensor});
-      ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
-      tile.issue<false>(a, e, cursor, leader, {tensor});
+      if constexpr (kParameter) {
+        if (route)
+          tile.issue<true, true>(a.tiles, e, cursor, leader, {tensor});
+        else
+          tile.issue<false, true>(a.tiles, e, cursor, leader, {tensor});
+      } else {
+        tile.issue<true>(a.route_stages, e, cursor, leader, {tensor});
+        ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
+        tile.issue<false>(a.value_stages, e, cursor, leader, {tensor});
+      }
       ops::commit_tensor(ops::smem_addr(&e.completion.done), leader);
     } else {
-      tile.convert<Words>(a, e, warp, lane);
-      tile.drain<Words>(a, e, tensor, warp, lane);
+      const unsigned first = tile.row + warp * kLanes;
+      if constexpr (kParameter) {
+        if (!route) tile.convert<Words>(a, e, warp, lane);
+        tile.drain<Words>(route ? a.route : a.value, true, first, route ? a.routed : a.values,
+                          a.hidden, e, tensor, warp, lane);
+      } else {
+        tile.convert<Words>(a, e, warp, lane);
+        const unsigned batch = a.sequence.quotient(a.first + first);
+        const unsigned token = a.first + first - batch * a.sequence.size;
+        auto* dst = ops::pin_address(a.dx + (first < a.rows ? batch * a.batch_stride : 0));
+        tile.drain<Words>(dst, first < a.rows, token, a.logical, a.hidden, e, tensor, warp, lane);
+      }
     }
     ops::rendezvous();
     if (issues) ops::release_tensor<kColumns>(tensor);

@@ -580,3 +580,30 @@ and reuse. Each lane adds and stores a contiguous quartet. A scalar
 access arm covers weaker alignment, odd batch pitches and even
 value widths that end inside a vector. All warps join before the
 issuing warp returns the tensor allocation.
+
+## Prefill weight gradients
+
+The private weight projection shares the hidden projection's tensor issue,
+value conversion and additive drain. Its grid covers disjoint routing and
+value parameter rows. Each CTA owns 128 parameter rows and 64 or 128 hidden
+columns. Value rows restart at zero after the last routing tile. A disabled
+family occupies no tiles. Each owner reduces all physical token tiles in the
+current panel before adding once to its FP32 destination. Caller stream
+order preserves the additions across panels.
+
+The contraction visits 64 tokens per stage. Both operands use MN-major
+descriptors. The packed routing gradient occupies two swizzled 64 by 64
+slabs. The hidden operand uses one or two such slabs. The supplier maps
+the physical tile index to a batch and token offset. The hidden tensor
+map retains the input batch stride and stops at the logical token count,
+so the padded rows of the reduction multiply zero. The routing gradient
+starts at the panel origin. Each output family guards its own final row.
+
+For a value tile the four converter warps replace the routing copies.
+Warps zero and one cover both halves of the token range for the first
+64 channels. Warps two and three cover the next 64 channels. Each lane
+reads four adjacent FP32 values from a row and writes the corresponding
+BF16 half-vector. Conversion starts on the first visit, so its publication
+and reuse phases follow the same ordinal as supply and issue. Routing
+tiles have no conversion dependency. The final tensor commit releases
+the accumulator for the same warp-private relayout as the hidden gradient.

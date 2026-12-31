@@ -6,7 +6,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "kernel_arms")
-load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_BIAS_KEY", "PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY", "PRODUCE_PREFILL_BACKWARD_KEY")
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_BIAS_KEY", "PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY", "PRODUCE_PREFILL_BACKWARD_KEY", "PRODUCE_PREFILL_BACKWARD_WEIGHT_KEY")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "runfiles_files", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -231,9 +231,11 @@ cc_library(
         ":activation_probe_selection",
         ":bias_probe_selection",
         ":hidden_probe_selection",
+        ":weight_probe_selection",
         "//tests/integration/fixtures:producer_activation_arm.cuh",
         "//tests/integration/fixtures:producer_bias_arm.cuh",
         "//tests/integration/fixtures:producer_hidden_arm.cuh",
+        "//tests/integration/fixtures:producer_weight_arm.cuh",
     ],
     includes = ["generated", "integration/fixtures"],
     deps = ["//csrc/fsla:headers"],
@@ -328,6 +330,44 @@ fixture_arms_checks(
     family = "hidden_probe",
 )
 
+kernel_arms(
+    name = "weight_probe",
+    arms_file = "//tests/integration/fixtures:weight_probe_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward weight probe",
+    key = PRODUCE_PREFILL_BACKWARD_WEIGHT_KEY,
+    unit = json.encode({
+        "arm_header": "producer_weight_arm.cuh",
+        "define": "FSLA_WEIGHT_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+write_file(
+    name = "weight_probe_declarations",
+    out = "weight_probe.declarations.json",
+    content = [json.encode({
+        "strict": True,
+        "declarations": [
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::weight_kernel<",
+                "rule": "expansion_slow_call",
+                "allow": 2,
+                "reason": "The two compiler TMEM deallocation traps are on the error paths at CTA exit.",
+            },
+        ],
+    })],
+)
+
+fixture_arms_checks(
+    name = "weight_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":weight_probe_declarations",
+    family = "weight_probe",
+)
+
 cuda_unit(
     name = "activation_atom_unit",
     srcs = ["//tests/integration/fixtures:activation_atom_probe.cu"],
@@ -360,6 +400,7 @@ cc_binary(
         ":activation_probe_arm_set",
         ":bias_probe_arm_set",
         ":hidden_probe_arm_set",
+        ":weight_probe_arm_set",
         "@cuda_tools//:cuda_runtime_static",
     ],
 )

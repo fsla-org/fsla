@@ -9,6 +9,7 @@
 #include "activation_probe_selection.inc"
 #include "bias_probe_selection.inc"
 #include "hidden_probe_selection.inc"
+#include "weight_probe_selection.inc"
 #include "common/tensor_map.cuh"
 #include "common/arm_switch.cuh"
 #include "produce_prefill_backward/blackwell/schedule.cuh"
@@ -16,6 +17,9 @@
 namespace fsla::produce_prefill_backward::blackwell {
 template <int Width>
 cudaError_t launch_activation(const Activation& args, cudaStream_t stream);
+
+template <int Words, int Width>
+cudaError_t launch_weight(const Weight& args, unsigned blocks, cudaStream_t stream);
 
 template <int Words>
 cudaError_t launch_hidden(const Hidden& args, unsigned blocks, cudaStream_t stream);
@@ -32,6 +36,7 @@ namespace bw = fsla::produce_prefill_backward::blackwell;
 FSLA_DEFINE_ARM_SET(ActivationSet, ACTIVATION_PROBE);
 FSLA_DEFINE_ARM_SET(BiasSet, BIAS_PROBE);
 FSLA_DEFINE_ARM_SET(HiddenSet, HIDDEN_PROBE);
+FSLA_DEFINE_ARM_SET(WeightSet, WEIGHT_PROBE);
 
 void check(cudaError_t status) {
   if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
@@ -149,6 +154,60 @@ extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, vo
         (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dx)) % 16 == 0;
     fsla::arm_switch<HiddenSet>({vector ? 4 : 1}, [&](auto arm) {
       check(bw::launch_hidden<decltype(arm)::values[0]>(args, static_cast<unsigned>(blocks), stream));
+    });
+    return nullptr;
+  } catch (const std::exception& e) {
+    error = e.what();
+    return error.c_str();
+  }
+}
+
+//: The two parameter families share a grid but never a destination row.
+extern "C" const char* weight_pullback(const int* shape, std::int64_t stride, void* z,
+                                       void* x, const float* dv, float* dr, float* dw,
+                                       cudaStream_t stream) {
+  static thread_local std::string error;
+  try {
+    using Layout = fsla::plan::ProduceLayout;
+    const auto [batch, logical, hidden, routed, values, pitch, first, tiles, width] =
+        std::array<int, 9>{shape[0], shape[1], shape[2], shape[3], shape[4],
+                           shape[5], shape[6], shape[7], shape[8]};
+    const auto tokens = Layout::tiled_tokens(logical);
+    if (logical < 1 || batch < 1 || tokens * batch > INT32_MAX || !Layout::valid_hidden(hidden)
+        || first < 0 || tiles < 1 || std::int64_t{first} + tiles > batch * tokens / Layout::kRowTokens
+        || values < 2 || values % 2 || routed < 1 || routed > INT32_MAX - Layout::kStepK
+        || pitch != Layout::rounded(routed, Layout::kStepK)
+        || stride < std::int64_t{logical} * hidden || stride % Layout::kColumnGranule
+        || stride > Layout::kMaxMapStride / 2 || (!dr && !dw) || width <= 0)
+      return "invalid weight geometry";
+    bw::Weight args{};
+    if (dr)
+      fsla::encode_map_3d(&args.z, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, z, pitch,
+                          tiles * Layout::kRowTokens, 1, Layout::kStageK, Layout::kStageK,
+                          CU_TENSOR_MAP_SWIZZLE_128B);
+    fsla::encode_map_3d(&args.x, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, x, hidden, logical,
+                        batch, Layout::kStageK, Layout::kStageK, CU_TENSOR_MAP_SWIZZLE_128B,
+                        1, 2 * stride);
+    args.first_tile = first;
+    args.tiles = tiles;
+    args.hidden = hidden;
+    args.routed = routed;
+    args.values = values;
+    args.route = dr;
+    args.value = dw;
+    args.dv = dv;
+    args.sequence_tiles = fsla::RowDivisor::of(tokens / Layout::kRowTokens);
+    args.columns = fsla::RowDivisor::of(1 + (hidden - 1) / width);
+    args.route_tiles = dr ? 1 + (routed - 1) / Layout::kBlockTokens : 0;
+    const unsigned value_tiles = dw ? 1 + (values - 1) / Layout::kBlockTokens : 0;
+    const auto blocks = std::int64_t{args.columns.size} * (args.route_tiles + value_tiles);
+    if (blocks > INT32_MAX) return "weight grid too large";
+    const bool vector = (!dw || values % 4 == 0) &&
+        (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dr)
+         | reinterpret_cast<std::uintptr_t>(dw)) % 16 == 0;
+    fsla::arm_switch<WeightSet>({vector ? 4 : 1, width}, [&](auto arm) {
+      check(bw::launch_weight<decltype(arm)::values[0], decltype(arm)::values[1]>(
+          args, static_cast<unsigned>(blocks), stream));
     });
     return nullptr;
   } catch (const std::exception& e) {

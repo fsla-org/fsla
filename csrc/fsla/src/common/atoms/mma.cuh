@@ -61,6 +61,12 @@ struct TensorInstruction {
             | ((rows >> 4) << 24)};
   }
 
+  //: Both operands expose contiguous output coordinates. Bit 15 selects MN-major A.
+  template <int N>
+  __host__ __device__ static constexpr TensorInstruction bf16_mn(unsigned rows) {
+    return {bf16<N>(rows).value | (1u << 15)};
+  }
+
   __host__ __device__ static constexpr TensorInstruction bf16_shared(unsigned columns,
                                                                      unsigned rows) {
     return {(1u << 4) | (1u << 7) | (1u << 10) | ((columns >> 3) << 17) | ((rows >> 4) << 24)};

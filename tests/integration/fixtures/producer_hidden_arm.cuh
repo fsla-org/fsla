@@ -3,12 +3,12 @@
 #pragma once
 
 #include "common/stamp_rows.cuh"
-#include "produce_prefill_backward/blackwell/hidden.cuh"
+#include "produce_prefill_backward/blackwell/projection.cuh"
 
 namespace fsla::produce_prefill_backward::blackwell {
 
 template <int Cc>
-using HiddenProgram = HiddenTile<arch::BuildTag<arch::Build{Cc}>>;
+using HiddenProgram = ProjectionTile<arch::BuildTag<arch::Build{Cc}>, plan::ProduceLayout::kBlockTokens>;
 
 template <int Cc, int Words>
 __global__ __launch_bounds__(HiddenProgram<Cc>::kThreads, 2) void hidden_kernel(const __grid_constant__ Hidden a) {
