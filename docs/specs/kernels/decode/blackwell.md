@@ -82,12 +82,25 @@ There is no tensor step. A head's read is one vector, so a step would hold one l
 
 ### Hand-offs
 
-- Each staging warp waits for its own copies. One CTA rendezvous publishes the masks and counts. A second
-  publishes the lists, containment words and shares before the walk.
-- A piece landed: the warp's own copies, waited for by that warp alone.
-- A slot free: the warp's own last read of it.
-- A visit's sums: one CTA rendezvous between the last piece and the join.
-- A head's sums: its global arrival count, whose last arrival orders every CTA's reductions before the load.
+`Stretch` selects the head and its share. `Walk::deal` assigns pieces to warps. The stage indices below
+select storage only. Neither the table turn nor the ring slot affects which visit owns a state update.
+
+- **Token and lists.** `decode_kernel` waits for the producer before the first copy. For a following visit
+  it uses `resource::Stages<kTurns>` to stage the token in the other table while the walk reads the current
+  one. Each issuer waits for its copies with `stage_wait<0>`. The first CTA rendezvous publishes masks
+  and counts. The second publishes lists, containment words and shares. The rendezvous in `Join::publish`
+  puts every walker's last table read before the CTA can refill that table two visits later.
+- **State pieces.** Each warp owns a four-slot ring. `Walk::Slots` maps the piece index within a batch
+  to a slot. Full batches of 4, 8 or 16 pieces end on a ring boundary. The last two pieces stay in flight
+  as the next batch starts. Empty commits drain a short batch without writing a slot. `stage_wait<2>`
+  makes the oldest piece readable. Each lane reads its own storage before reuse and the leaf's first
+  lane broadcasts the tail from registers. No other warp needs to return a credit.
+- **Warp sums.** `Join::publish` makes the rows visible to warp zero. The next visit's mask rendezvous
+  prevents any warp from reusing those rows until warp zero has finished reading. The last visit has no reuse.
+- **Split heads.** Each contributing warp joins its lanes before the leader's device-wide acquire-release
+  arrival and again afterwards. The last arrival reads the joint row, synchronizes its lanes and clears
+  the row and count. Other CTAs leave without waiting. Reusing the state and scratch on the next step
+  requires stream order or an explicit dependency across streams. Allocator tracking alone cannot order steps.
 
 ### Registers and shared memory
 

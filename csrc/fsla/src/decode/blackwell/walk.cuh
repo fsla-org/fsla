@@ -3,6 +3,7 @@
 // A warp's pieces of a visit, from the tables to the lane's sums and the updated state.
 #pragma once
 
+#include "common/resource/stage.cuh"
 #include "common/state_page.cuh"
 #include "common/static_for.cuh"
 #include "decode/blackwell/lists.cuh"
@@ -23,6 +24,7 @@ struct Walk {
   //: Each lane has a private hi, lo and tail slot. Only a leaf's first lane copies its tail.
   static constexpr unsigned kHi = kLanes * 16, kLo = kLanes * 8, kSlot = kHi + 2 * kLo;
   static constexpr unsigned kSlots = 4, kAhead = 2, kRing = kSlots * kSlot;
+  using Slots = resource::Stages<kSlots>;
   static constexpr unsigned kSums = kThreads * sizeof(Sums);
 
   struct Deal {
@@ -311,8 +313,9 @@ struct Walk {
     const ops::SmemAddr ring = rings + warp * kRing;
     void* state = args.state + ((static_cast<std::uint64_t>(head) * Page::kAtom) << args.atom_bits);
 
-    //: A full batch ends on a ring boundary. Each issue uses a slot distinct
-    //: from the oldest pending piece.
+    //: Each warp owns its ring. Full batches end on a ring boundary, so the
+    //: piece index within a batch selects the stage even across a carried pair.
+    //: Empty commits advance the copy queue without writing a stage.
     static_assert(kGroup % kSlots == 0 && kAhead < kSlots);
     Leaf previous{};
     Weights held{};
@@ -328,11 +331,11 @@ struct Walk {
       for (unsigned j = 0; j < kAhead; ++j) {
         bool live = true;
         if (j != 0) live = ops::lane_any(j < count);
-        if (live) issue(ring + j * kSlot, lane, j, leaf);
+        if (live) issue(ring + Slots::stage(j) * kSlot, lane, j, leaf);
         ops::stage_commit();
         if (begin != 0) {
           const unsigned last = kGroup - kAhead + j;
-          consume(ring + last % kSlots * kSlot, lane, last, previous, held, values, sums);
+          consume(ring + Slots::stage(last) * kSlot, lane, last, previous, held, values, sums);
         }
       }
 
@@ -342,9 +345,9 @@ struct Walk {
 #pragma unroll 2
       do {
         const unsigned next = j + kAhead;
-        if (ops::lane_any(next < count)) issue(ring + next % kSlots * kSlot, lane, next, leaf);
+        if (ops::lane_any(next < count)) issue(ring + Slots::stage(next) * kSlot, lane, next, leaf);
         ops::stage_commit();
-        consume(ring + j % kSlots * kSlot, lane, j, leaf, coeff, values, sums);
+        consume(ring + Slots::stage(j) * kSlot, lane, j, leaf, coeff, values, sums);
         ++j;
       } while (ops::lane_any(j < stop));
       previous = leaf;

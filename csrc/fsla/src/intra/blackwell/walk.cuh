@@ -23,15 +23,6 @@ struct Following {
   int read, term, in_hand;
 };
 
-//: A stage's place in a ring whose depth is the call's.
-struct Ring {
-  unsigned index, lap;
-
-  __host__ __device__ constexpr void advance(unsigned depth) {
-    if (++index == depth) index = 0, ++lap;
-  }
-};
-
 //: The tile pairs of the CTA's two read blocks, the shorter first, zero where a block holds no token; the two
 //: blocks' numbers and the window's tokens; its first token and tile on the call's axis; the write plane, a
 //: sequence's heads together.
@@ -124,15 +115,7 @@ __host__ __device__ constexpr int level_steps(int width) {
   return (width + Layout::kSliceDigits - 1) / Layout::kSliceDigits;
 }
 
-__device__ __forceinline__ Signal& ready(Handoffs& edges, unsigned index) {
-  return edges.edge[index].ready;
-}
-
-__device__ __forceinline__ Signal& released(Handoffs& edges, unsigned index) {
-  return edges.edge[index].released;
-}
-
-//: The leader publishes the whole warp's work after every lane has fenced its accesses.
+//: Every lane fences its tensor or async-proxy accesses before this warp signals ready or free.
 __device__ __forceinline__ void arrive(Signal& signal, bool lead) {
   ops::warp_sync();
   if (lead) ops::mbar_arrive(ops::smem_addr(&signal));
