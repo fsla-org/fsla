@@ -226,7 +226,7 @@ struct Drain {
   __device__ __forceinline__ void announce() const {
     ops::tensor_writes_done();
     ops::before_tensor_handoff();
-    arrive(ready(edges, Handoffs::kSlices), lead);
+    arrive(edges.credit[Handoffs::kSlices].ready, lead);
   }
 
   //: A slice's 32 bytes a lane of tensor memory: its two digit blocks, a 16-digit level's second zero, or, in an arm
@@ -257,14 +257,15 @@ struct Drain {
       //: the issuer starts the group's Grams on its resident slices, and they free the slots
       if (!told) drain.announce();
       told = true;
-      const unsigned slot = Handoffs::kSwap + (swap & 1u);
-      const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(swap & 1u);
-      Turn{swap >> 1}.acquire(released(drain.edges, slot));
+      const unsigned stage = SwapStages::stage(swap);
+      const unsigned slot = Handoffs::kSwap + stage;
+      const int place = S::layout().room() - Layout::kSwapSlots + static_cast<int>(stage);
+      drain.edges.credit[slot].reserve(SwapStages::parity(swap));
       ops::after_tensor_handoff();
       ops::write_tensor_words(drain.column(S::layout().slice(place)), words);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
-      arrive(ready(drain.edges, slot), drain.lead);
+      arrive(drain.edges.credit[slot].ready, drain.lead);
       ++swap;
     }
   };
@@ -276,7 +277,7 @@ struct Drain {
     const auto& fit = args.fit;
     const int resident = fit.in_hand * fit.term_slices - fit.swapped;
     if (at.first_of_group) {
-      Turn{group}.acquire(released(edges, Handoffs::kSlices));
+      edges.credit[Handoffs::kSlices].reserve(resource::Stages<1>::parity(group));
       ops::after_tensor_handoff();
     }
     bool told = !at.first_of_group;
@@ -301,7 +302,7 @@ struct Drain {
     held.live = token(read) < walk.held;
     held.out =
         args.num + std::uint64_t{static_cast<unsigned>(at)} * static_cast<unsigned>(args.channels);
-    Turn{block}.wait(ready(edges, Handoffs::kAccumulator));
+    edges.credit[Handoffs::kAccumulator].acquire(resource::Stages<1>::parity(block));
     ops::after_tensor_handoff();
     const auto mass = ops::read_tensor_octet(column(base + Channels));
     ops::tensor_reads_done();
@@ -314,7 +315,7 @@ struct Drain {
       part[i] = ops::read_tensor_words(column(base + i * ops::kBallotLanes));
     ops::tensor_reads_done();
     ops::before_tensor_handoff();
-    arrive(released(edges, Handoffs::kAccumulator), lead);
+    arrive(edges.credit[Handoffs::kAccumulator].free, lead);
     //: a lane past the window's tokens holds zeros: its adds change nothing
 #pragma unroll
     for (int i = 0; i < kLoads; ++i) {
@@ -377,12 +378,12 @@ struct Drain {
       Row first;
       accumulator(0, walk.sooner, first);
       //: one reduction, then a pace asleep, until the later block's last value group has committed
-      const ops::SmemAddr ended = ops::smem_addr(&ready(edges, Handoffs::kAccumulator));
+      const ops::SmemAddr ended = ops::smem_addr(&edges.credit[Handoffs::kAccumulator].ready);
       const int live = live_groups();
       int next = 0;
 #pragma unroll 1
       for (; next < live; ++next) {
-        if (ops::lane_all(ops::mbar_test(ended, Turn{1}.phase()))) break;
+        if (ops::lane_all(ops::mbar_test(ended, resource::Stages<1>::parity(1)))) break;
         uniform_switch<kGroups>(next, [&](auto at) { reduce<decltype(at)::value>(first); });
         ops::nap(kPace);
       }

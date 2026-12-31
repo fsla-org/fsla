@@ -17,8 +17,8 @@ struct Scale {
   static constexpr int kHalf = Layout::kWriteTile / 2;
   static constexpr int kQuads = kHalf / 4;
   static constexpr int kPairs = kHalf / 2;
-  static constexpr unsigned kScoreSets = S::layout().score_sets();
-  static constexpr unsigned kWeightSets = S::layout().weight_sets();
+  using Scores = resource::Stages<S::layout().score_sets()>;
+  using Weights = resource::Stages<S::layout().weight_sets()>;
 
   Handoffs& edges;
   const Arguments& args;
@@ -37,7 +37,7 @@ struct Scale {
 
   //: A pair of levels' commit: after it the two tiles' loads are issued together.
   __device__ __forceinline__ void taken(unsigned pair, unsigned set) const {
-    Turn{pair / kScoreSets}.wait(ready(edges, Handoffs::kScore + set));
+    edges.credit[Handoffs::kScore + set].acquire(Scores::parity(pair));
     ops::after_tensor_handoff();
   }
 
@@ -45,7 +45,7 @@ struct Scale {
   __device__ __forceinline__ void given(unsigned& pair, unsigned set) const {
     ops::tensor_reads_done();
     ops::before_tensor_handoff();
-    arrive(released(edges, Handoffs::kScore + set), lead);
+    arrive(edges.credit[Handoffs::kScore + set].free, lead);
     ++pair;
   }
 
@@ -60,7 +60,7 @@ struct Scale {
   //: The product of a pair of levels' scores, or of a term's odd last alone.
   template <int Level>
   __device__ __forceinline__ void product(float (&out)[kHalf], unsigned& pair) const {
-    const unsigned set = Depth > 2 ? Level / 2 % kScoreSets : pair % kScoreSets;
+    const unsigned set = Depth > 2 ? Scores::stage(Level / 2) : Scores::stage(pair);
     taken(pair, set);
     const auto first = scores(Layout::kScoreTiles * set);
     if constexpr (Level + 1 < Depth) {
@@ -102,7 +102,7 @@ struct Scale {
     const auto& fit = args.fit;
     const int plane = walk.plane * args.read_terms;
     unsigned pair = 0;
-    Ring values{};
+    resource::Ring values{};
     walk.each(fit, args.read_terms, [&](const Visit& at) {
       //: a read token past the window's tokens takes its tile's row a tile back: loaded, never reduced
       const int token = at.read * Layout::kReadBlock + quarter * ops::kBallotLanes + lane;
@@ -126,9 +126,9 @@ struct Scale {
       }
 
       //: the write factors ride the values stage, landed before the tile pair's first Gram was issued
-      mass(S::values(values.index));
+      mass(S::values(values.stage()));
       const ops::SmemAddr factors =
-          S::values(values.index) + S::layout().factors() + half * kHalf * sizeof(float);
+          S::values(values.stage()) + S::layout().factors() + half * kHalf * sizeof(float);
       values.advance(fit.depth);
       uint4 write[kQuads];
 #pragma unroll
@@ -154,15 +154,15 @@ struct Scale {
       for (int i = 0; i < kPairs; ++i)
         packed.values[i] = ops::pack_bf16x2(sum[2 * i], sum[2 * i + 1]);
 
-      const unsigned set = Handoffs::kWeights + at.index % kWeightSets;
-      const unsigned column = S::layout().weights(at.index % kWeightSets) + half * kHalf / 2;
-      Turn{at.index / kWeightSets}.acquire(released(edges, set));
+      const unsigned set = Handoffs::kWeights + Weights::stage(at.index);
+      const unsigned column = S::layout().weights(Weights::stage(at.index)) + half * kHalf / 2;
+      edges.credit[set].reserve(Weights::parity(at.index));
       ops::after_tensor_handoff();
       ops::write_tensor_words(
           own_column(base, static_cast<unsigned>(quarter * ops::kBallotLanes), column), packed);
       ops::tensor_writes_done();
       ops::before_tensor_handoff();
-      arrive(ready(edges, set), lead);
+      arrive(edges.credit[set].ready, lead);
     });
   }
 };
