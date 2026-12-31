@@ -507,3 +507,21 @@ are written or consumed. After the last width launch, one thread per bias
 column reduces four interleaved FP32 sums over the panel's tiles. It adds the
 prior destination once. Caller-stream ordering protects panel reuse across
 launches and graph replays. No CTA barrier is used for a cross-launch lifetime.
+
+### Packed gradient stores
+
+Each worker retains the FP32 bias contribution before rounding the projection
+gradient. A lane holding one four-digit vector publishes aligned BF16 pairs
+inside that vector. The row pitch is a multiple of 16 elements. The writer
+and solve offsets determine whether the first digit has an even or odd
+element address. An even start permits two adjacent word stores. An odd
+start uses a leading halfword, a word for the middle two digits and a final
+halfword. Each store is limited to the logical span. A last unpaired digit
+uses its own halfword. No store crosses a solve or writer boundary.
+The resulting row retains the packed projection order and the existing pitch.
+
+For a two-vector lane, repeating pair selection and edge checks across both
+vectors costs more issue work. Each digit retires directly with its own
+predicate instead. Both choices use the same subgroup assignment, reduction
+order and FP32 bias exchange. The launch selects the worker from the aligned
+width alone.

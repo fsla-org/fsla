@@ -154,16 +154,16 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
   };
   //: One vector fits across turns alongside the Jacobian. A second
   //: vector would exceed the register budget of the widest worker.
-  constexpr bool kLookahead = kDigits == 4;
+  constexpr bool kSingleVector = kDigits == 4;
   Use held;
-  if constexpr (kLookahead) held = first_use(first + group);
+  if constexpr (kSingleVector) held = first_use(first + group);
 
 #pragma unroll 1
   for (unsigned turn = 0; turn < kRows / kGroups; ++turn) {
     const unsigned row = turn * kGroups + group;
     //: @region restore
     const unsigned token = first + row;
-    if constexpr (!kLookahead) held = first_use(token);
+    if constexpr (!kSingleVector) held = first_use(token);
     const bool live = token < a.logical;
     const auto base = std::int64_t{plane * a.tokens + token} * Width + lane * 4;
     const auto scale = writer * s.maximum_stride * a.tokens + token;
@@ -234,7 +234,7 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
     consume(held);
     //: The subgroup has captured every side. Reuse its input registers for the
     //: next row while this row finishes the Jacobian and publishes its digits.
-    if constexpr (kLookahead) {
+    if constexpr (kSingleVector) {
       if (turn + 1 < kRows / kGroups) held = first_use(token + kGroups);
     }
 
@@ -256,13 +256,37 @@ __device__ __forceinline__ void activation_worker(const Activation& a) {
         if (sparse) total += ops::lane_xor(total, kDistance);
       });
       if (sparse) mean *= ops::rcp_rn_positive(total > 0.f ? total : 1.f);
+      //: One quartet can publish aligned pairs with one edge check.
+      //: With two quartets the extra packing and edge instructions cost
+      //: more than the stores they save. Publish each digit as it retires.
       auto* destination = project ? ops::pin_address(a.z + out + column) : nullptr;
+      float dz[kDigits];
       static_for<kDigits>([&](auto j) {
-        const unsigned digit = (lane + (j / 4) * kLanes) * 4 + j % 4;
-        const float dz = active[j] ? weight[j] * (dp[j] - mean) : 0.f;
-        if (route) bias[j] += dz;
-        if (project && digit < s.width) destination[digit] = ops::pack_bf16x2(dz, dz);
+        dz[j] = active[j] ? weight[j] * (dp[j] - mean) : 0.f;
+        if (route) bias[j] += dz[j];
+        if constexpr (!kSingleVector) {
+          const unsigned digit = (lane + (j / 4) * kLanes) * 4 + j % 4;
+          if (project && digit < s.width) destination[digit] = ops::pack_bf16x2(dz[j], dz[j]);
+        }
       });
+      if constexpr (kSingleVector) {
+        if (ops::lane_any(project)) {
+          constexpr unsigned kKeep = 0x3210u, kShift = 0x5432u;
+          const unsigned digit = lane * 4;
+          const unsigned odd = (head_offset + column) & 1u;
+          const auto low = ops::pack_bf16x2(dz[0], dz[1]);
+          const auto high = ops::pack_bf16x2(dz[2], dz[3]);
+          const auto pair = ops::prmt(low, high, odd ? kShift : kKeep);
+          const unsigned start = digit + odd;
+          if (odd && digit < s.width) destination[digit] = low;
+          if (start + 1 < s.width) *reinterpret_cast<std::uint32_t*>(destination + start) = pair;
+          if (start + 1 == s.width) destination[start] = pair;
+          const bool whole = !odd && digit + 3 < s.width;
+          const bool single = odd ? digit + 3 < s.width : digit + 3 == s.width;
+          if (whole) *reinterpret_cast<std::uint32_t*>(destination + digit + 2) = high;
+          if (single) destination[start + 2] = odd ? high >> 16 : high;
+        }
+      }
       if (project && s.clears_tail && head + 1 == a.heads) {
         constexpr int kTail = PanelLayout::kStep;
         static_for<(kTail + kLanes - 1) / kLanes>([&](auto j) {

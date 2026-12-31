@@ -30,6 +30,9 @@ def _cases():
     yield Routing((16,), RoutingTerm((sparse,), gain=False), (RoutingTerm((tied(),), gain=True),))
     for kind in (dense, root):
         yield Routing((15,), RoutingTerm((kind,)), (RoutingTerm((kind,)),), bias=True)
+    # Both parities of every column span, including the second vector at 128.
+    spans = RoutingTerm((dense, root, dense))
+    yield Routing((6, 7, 130), spans, (spans,), bias=True)
 
 
 def _fixture(routing, logical):

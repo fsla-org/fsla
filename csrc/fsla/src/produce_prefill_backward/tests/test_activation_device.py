@@ -101,14 +101,15 @@ def _hardware_root(x):
     return out.cpu()
 
 
-@pytest.mark.parametrize("kind", ["dense-softmax", "alt-entmax1.5"])
+@pytest.mark.parametrize("kind", ["dense-softmax", "alt-entmax1.5", "wide"])
 def test_saved_cell(launch, kind, capsys):
     from csrc.fsla.src.produce_prefill_backward.tests.test_activation import _replay
     from measure.backward import prepare
     from measure.cells import by_name
     from measure.cells.layer import build
 
-    spec = by_name(f"layer-{kind}-16x16x16x16-T16384-w2048-q4-h4-g4-dec1-s7430")
+    spec = by_name("layer-alt-entmax1.5-256x256-T65536-w256-h4-g16-s11" if kind == "wide" else
+                   f"layer-{kind}-16x16x16x16-T16384-w2048-q4-h4-g4-dec1-s7430")
     with torch.no_grad():
         entry = prepare("produce_prefill_backward", build(spec))
     inputs = entry.inputs
