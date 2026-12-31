@@ -117,13 +117,12 @@ struct Solver {
       if (!tiled) break;
       const Place place = run.pair(args, pair);
       const auto& tile = args.layout.tile[c];
-      ops::mbar_wait_suspended(ops::smem_addr(&accumulator.ready), g & 1);
+      accumulator.acquire(Accumulator::parity(g));
       at = Token::of(args, place, warp, lane);
       live = block < place.live;
       if (ops::lane_all(live)) take(args, place, at, quarter, tile, c, held);
       //: Every lane must finish its tensor fence before lane zero releases the quarter.
-      ops::warp_sync();
-      ops::mbar_arrive_if(ops::smem_addr(&accumulator.released), lane == 0);
+      accumulator.release(lane == 0);
       next = tile.first_row;
       end = tile.first_row + tile.rows;
       if (++c == args.layout.tiles) {

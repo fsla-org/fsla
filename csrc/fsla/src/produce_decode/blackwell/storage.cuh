@@ -4,14 +4,12 @@
 #pragma once
 
 #include "common/atoms/address.cuh"
+#include "common/resource/credit.cuh"
+#include "common/resource/stage.cuh"
 #include "common/smem_layout.cuh"
 #include "produce_decode/blackwell/launch.cuh"
 
 namespace fsla::produce_decode::blackwell {
-
-struct Exchange {
-  std::uint64_t ready, released;
-};
 
 //: Named barriers: a slot's sums ready for the solvers, and released; the entry, the copies' barriers made.
 struct DecodeEdge {
@@ -24,7 +22,7 @@ struct DecodeEdge {
 
 //: A copy of the ring: landed for the projectors, and released by them.
 struct DecodeControlBlock {
-  Exchange stage[DecodeForm::kMaxRing];
+  resource::Credit stage[DecodeForm::kMaxRing];
 };
 
 struct DecodeControls;
