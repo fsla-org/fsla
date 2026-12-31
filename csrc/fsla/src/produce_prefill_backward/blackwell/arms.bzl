@@ -1,4 +1,5 @@
-"""The pullback has one worker shape per aligned width and one bias reduction shape."""
+"""Arm keys for the components of the Blackwell producer pullback."""
 
 PRODUCE_PREFILL_BACKWARD_KEY = ("width",)
 PRODUCE_PREFILL_BACKWARD_BIAS_KEY = ("threads",)
+PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY = ("words",)

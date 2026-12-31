@@ -8,12 +8,17 @@
 
 #include "activation_probe_selection.inc"
 #include "bias_probe_selection.inc"
+#include "hidden_probe_selection.inc"
+#include "common/tensor_map.cuh"
 #include "common/arm_switch.cuh"
 #include "produce_prefill_backward/blackwell/schedule.cuh"
 
 namespace fsla::produce_prefill_backward::blackwell {
 template <int Width>
 cudaError_t launch_activation(const Activation& args, cudaStream_t stream);
+
+template <int Words>
+cudaError_t launch_hidden(const Hidden& args, unsigned blocks, cudaStream_t stream);
 
 template <int Threads>
 cudaError_t launch_bias(const Bias& args, cudaStream_t stream);
@@ -26,6 +31,7 @@ namespace bw = fsla::produce_prefill_backward::blackwell;
 
 FSLA_DEFINE_ARM_SET(ActivationSet, ACTIVATION_PROBE);
 FSLA_DEFINE_ARM_SET(BiasSet, BIAS_PROBE);
+FSLA_DEFINE_ARM_SET(HiddenSet, HIDDEN_PROBE);
 
 void check(cudaError_t status) {
   if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
@@ -89,6 +95,61 @@ extern "C" const char* pullback(const int* shape, const int* widths, const int* 
         check(cudaMemcpyAsync(trace + span.first * PanelLayout::kRows * layout.pitch, scratch,
                               layout.z_bytes(span.count), cudaMemcpyDeviceToDevice, stream));
     }
+    return nullptr;
+  } catch (const std::exception& e) {
+    error = e.what();
+    return error.c_str();
+  }
+}
+
+//: Private projection over one packed panel. The Z origin is panel-local, while
+//: the value and output origins remain at the segment's first batch.
+extern "C" const char* hidden_pullback(const int* shape, std::int64_t stride, void* z,
+                                       void* wr, void* wv, const float* dv, float* dx,
+                                       cudaStream_t stream) {
+  static thread_local std::string error;
+  try {
+    using Layout = fsla::plan::ProduceLayout;
+    const auto [tokens, logical, routed, values, hidden, pitch, first, rows, batch] =
+        std::array<int, 9>{shape[0], shape[1], shape[2], shape[3], shape[4],
+                           shape[5], shape[6], shape[7], shape[8]};
+    if (logical < 1 || batch < 1 || tokens != Layout::tiled_tokens(logical)
+        || !Layout::valid_hidden(hidden) || std::int64_t{batch} * tokens > INT32_MAX
+        || std::int64_t{first} + rows > std::int64_t{batch} * tokens
+        || routed < 1 || values < 2 || values % 2 || first < 0 || rows <= 0
+        || rows % Layout::kRowTokens || first % Layout::kRowTokens
+        || routed > INT32_MAX - (Layout::kStepK - 1)
+        || pitch != Layout::rounded(routed, Layout::kStepK)
+        || (batch > 1 && stride < std::int64_t{logical} * hidden))
+      return "invalid hidden geometry";
+    bw::Hidden args{};
+    const auto map = [](CUtensorMap& out, void* ptr, int width, int extent, int height) {
+      fsla::encode_map_3d(&out, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, sizeof(std::uint16_t),
+                          ptr, width, extent, 1, Layout::kStageK, height,
+                          CU_TENSOR_MAP_SWIZZLE_128B);
+    };
+    map(args.z, z, pitch, rows, Layout::kBlockTokens);
+    map(args.route, wr, hidden, routed, Layout::kStageK);
+    map(args.value, wv, hidden, values, Layout::kStageK);
+    args.dv = dv;
+    args.dx = dx;
+    args.batch_stride = stride;
+    args.first = first;
+    args.rows = rows;
+    args.logical = logical;
+    args.hidden = hidden;
+    args.values = values;
+    args.route_stages = Layout::stages(routed);
+    args.value_stages = Layout::stages(values);
+    args.columns = fsla::RowDivisor::of(1 + (hidden - 1) / Layout::kBlockTokens);
+    args.sequence = fsla::RowDivisor::of(tokens);
+    const auto blocks = std::int64_t{args.columns.size} * (1 + (rows - 1) / Layout::kBlockTokens);
+    if (blocks > INT32_MAX) return "hidden grid too large";
+    const bool vector = values % 4 == 0 && stride % 4 == 0 &&
+        (reinterpret_cast<std::uintptr_t>(dv) | reinterpret_cast<std::uintptr_t>(dx)) % 16 == 0;
+    fsla::arm_switch<HiddenSet>({vector ? 4 : 1}, [&](auto arm) {
+      check(bw::launch_hidden<decltype(arm)::values[0]>(args, static_cast<unsigned>(blocks), stream));
+    });
     return nullptr;
   } catch (const std::exception& e) {
     error = e.what();

@@ -1,0 +1,310 @@
+// Copyright 2026 Blake Bottum
+// SPDX-License-Identifier: Apache-2.0
+// Hidden pullback ownership and lifetimes in docs/guides/blackwell/producer.md.
+#pragma once
+
+#include "common/atoms/barrier.cuh"
+#include "common/atoms/copy.cuh"
+#include "common/atoms/math.cuh"
+#include "common/atoms/memory.cuh"
+#include "common/atoms/mma.cuh"
+#include "common/atoms/tensor.cuh"
+#include "common/atoms/warp.cuh"
+#include "common/resource/credit.cuh"
+#include "common/resource/stage.cuh"
+#include "common/smem_layout.cuh"
+#include "common/static_for.cuh"
+#include "produce_prefill_backward/blackwell/launch.cuh"
+
+namespace fsla::produce_prefill_backward::blackwell {
+
+template <class Card>
+struct HiddenTile {
+  using Layout = plan::ProduceLayout;
+  static constexpr unsigned kRows = Layout::kBlockTokens, kColumns = kRows;
+  static constexpr unsigned kK = Layout::kStageK, kStep = Layout::kStepK;
+  static constexpr unsigned kLanes = ops::kBallotLanes;
+  static constexpr unsigned kWorkers = kRows / kLanes;
+  static constexpr unsigned kIssue = kWorkers, kSupply = kIssue + 1;
+  static constexpr unsigned kThreads = (kSupply + 1) * kLanes;
+  //: FIXED by the 128-byte swizzle, eight 16-byte vectors in each of eight rows.
+  static constexpr unsigned kVector = sizeof(uint4), kLine = Layout::kLineBytes;
+  static constexpr unsigned kGroups = kLine / kVector, kPeriod = kGroups * kLine;
+  static constexpr unsigned kOperand = kRows * kLine, kPair = 2 * kOperand;
+  static constexpr unsigned kWords = kVector / sizeof(float);
+  static constexpr unsigned kStride = kLanes / kGroups;
+  static_assert(kColumns == 2 * kK && kLanes * sizeof(float) == kLine);
+
+  struct Completion {
+    std::uint64_t issued, done;
+    unsigned tensor;
+  };
+
+  struct Control;
+  struct Pairs;
+  //: Deduct alignment slack, two one-shot barriers and the tensor base.
+  //: Each stage then costs one pair, its copy credit and its converter barrier.
+  static constexpr unsigned kSlack = kPeriod / kVector - 1;
+  using Envelope = SmemLayout<Card, 2, Reserved<Pairs, uint4, kSlack>, One<Control, Completion>>;
+  static constexpr unsigned kDepth =
+      Envelope::kSpare / (kPair + sizeof(resource::Credit) + sizeof(std::uint64_t));
+
+  struct Edges {
+    resource::Credit copy[kDepth];
+    std::uint64_t converted[kDepth];
+    Completion completion;
+  };
+
+  using Tiles = SmemLayout<Card, 2, One<Control, Edges>,
+                           Reserved<Pairs, uint4, kDepth * kPair / kVector + kSlack>>;
+
+  unsigned row, column;
+  ops::SmemAddr base;
+
+  __device__ __forceinline__ static unsigned line(unsigned row, unsigned group) {
+    return row * kLine + (group ^ (row % kGroups)) * kVector;
+  }
+
+  //: @region supply
+  template <bool Route>
+  __device__ __forceinline__ void supply(const Hidden& a, Edges& e, resource::Visit<kDepth>& cursor,
+                                         bool leader) const {
+    const auto* weights = Route ? &a.route : &a.value;
+    const unsigned count = Route ? a.route_stages : a.value_stages;
+#pragma unroll 1
+    for (unsigned j = 0; j < count; ++j) {
+      auto& slot = e.copy[cursor.stage()];
+      const auto address = base + cursor.stage() * kPair;
+      const auto ready = ops::smem_addr(&slot.ready);
+      slot.reserve(cursor.parity());
+      ops::mbar_expect_bytes_if(ready, ops::ByteCount{Route ? kPair : kOperand}, leader);
+      if constexpr (Route) ops::stage_box_3d_if(address, &a.z, j * kK, row, 0, ready, leader);
+      static_for<kColumns / kK>([&](auto i) {
+        ops::stage_box_3d_if(address + kOperand + i * kK * kLine, weights, column + i * kK, j * kK,
+                             0, ready, leader);
+      });
+      cursor.advance();
+    }
+  }
+
+  //: @region issue
+  template <bool Route>
+  __device__ __forceinline__ void issue(const Hidden& a, Edges& e, resource::Visit<kDepth>& cursor,
+                                        bool leader, ops::TensorAddress result) const {
+    constexpr auto instruction = ops::TensorInstruction::bf16<kColumns>(kRows);
+    constexpr unsigned kLines = kLine / kVector;
+    const unsigned count = Route ? a.route_stages : a.value_stages;
+    resource::Visit<kDepth> values;
+#pragma unroll 1
+    for (unsigned j = 0; j < count; ++j) {
+      auto& slot = e.copy[cursor.stage()];
+      const unsigned start = ops::MatrixDescriptor::local_line(base + cursor.stage() * kPair);
+      slot.acquire(cursor.parity());
+      if constexpr (!Route) {
+        ops::mbar_wait_suspended(ops::smem_addr(&e.converted[values.stage()]), values.parity());
+        values.advance();
+      }
+      static_for<kK / kStep>([&](auto i) {
+        const auto left =
+            ops::MatrixDescriptor::k(start + i * kStep * sizeof(std::uint16_t) / kVector);
+        const auto right = ops::MatrixDescriptor::mn<kLine>(
+            start + kOperand / kVector + i * kStep * kLines, kK * kLines, kGroups * kLines);
+        ops::tensor_mma_shared(result, left, right, instruction, !Route || j || i, leader);
+      });
+      ops::commit_tensor(ops::smem_addr(&slot.free), leader);
+      cursor.advance();
+    }
+  }
+
+  template <int Words>
+  __device__ __forceinline__ static uint4 load(const float* src, unsigned valid) {
+    if constexpr (Words == kWords) {
+      return ops::load_global_vector_if(src, valid != 0);
+    } else {
+      const auto* p = reinterpret_cast<const unsigned*>(src);
+      const auto* second = valid > 2 ? p + 2 : p;
+      return {ops::load_global_u32_if(p, valid > 0, 0),
+              ops::load_global_u32_if(p + 1, valid > 0, 0),
+              ops::load_global_u32_if(second, valid > 2, 0),
+              ops::load_global_u32_if(second + 1, valid > 2, 0)};
+    }
+  }
+
+  __device__ __forceinline__ static uint2 pack(uint4 v) {
+    return {ops::pack_bf16x2(__uint_as_float(v.x), __uint_as_float(v.y)),
+            ops::pack_bf16x2(__uint_as_float(v.z), __uint_as_float(v.w))};
+  }
+
+  //: @region convert
+  template <int Words>
+  __device__ __forceinline__ void convert(const Hidden& a, Edges& e, unsigned warp,
+                                          unsigned lane) const {
+    using Ring = resource::Stages<kDepth>;
+    constexpr unsigned kRuns = kK / kWords;
+    constexpr unsigned kRowsPerLoad = kLanes / kRuns;
+    const unsigned first = warp * kLanes + lane / kRuns;
+    const unsigned group = lane % kRuns;
+    //: A panel always ends on a 64-row boundary. The entire warp is present or absent.
+    const bool present = row + first < a.rows;
+    const unsigned origin = present ? a.first + row + first : 0;
+    const auto* rows = ops::pin_address(a.dv + std::int64_t{origin} * a.values);
+    uint4 raw[kRuns];
+    auto fetch = [&](unsigned j) {
+      const unsigned start = j * kK + group * kWords;
+      const unsigned valid = present && start < a.values ? a.values - start : 0;
+      const auto* src = rows + (valid ? start : 0);
+      static_for<kRuns>([&](auto i) {
+        const auto offset = std::int64_t{i * kRowsPerLoad} * a.values;
+        raw[i] = load<Words>(src + offset, valid);
+      });
+    };
+
+    fetch(0);
+    resource::Visit<kDepth> values;
+#pragma unroll 1
+    for (unsigned j = 0; j < a.value_stages; ++j) {
+      const unsigned visit = a.route_stages + j;
+      uint2 data[kRuns];
+      static_for<kRuns>([&](auto i) { data[i] = pack(raw[i]); });
+      if (j + 1 < a.value_stages) fetch(j + 1);
+      //: Join only after all routing issues. Otherwise a skipped lap can have the same parity.
+      if (!j) ops::mbar_wait_suspended(ops::smem_addr(&e.completion.issued), 0);
+      e.copy[Ring::stage(visit)].reserve(Ring::parity(visit));
+      const auto address = base + Ring::stage(visit) * kPair;
+      static_for<kRuns>([&](auto i) {
+        const unsigned at = line(first + i * kRowsPerLoad, group / 2) + (group % 2) * sizeof(uint2);
+        ops::store_shared_u64_if(address + at, data[i].x, data[i].y, true);
+      });
+      ops::async_fence();
+      ops::warp_sync();
+      ops::mbar_arrive_if(ops::smem_addr(&e.converted[values.stage()]), lane == 0);
+      values.advance();
+    }
+  }
+
+  __device__ __forceinline__ static unsigned add(unsigned a, unsigned b) {
+    return __float_as_uint(__uint_as_float(a) + __uint_as_float(b));
+  }
+
+  template <int Words>
+  __device__ __forceinline__ static void accumulate(float* dst, uint4 old, uint4 delta, bool live) {
+    const uint4 sum{add(old.x, delta.x), add(old.y, delta.y), add(old.z, delta.z),
+                    add(old.w, delta.w)};
+    if constexpr (Words == kWords) {
+      ops::store_global_u128_if(dst, sum, live);
+    } else {
+      ops::store_global_u32_if(dst, sum.x, live);
+      ops::store_global_u32_if(dst + 1, sum.y, live);
+      ops::store_global_u32_if(dst + 2, sum.z, live);
+      ops::store_global_u32_if(dst + 3, sum.w, live);
+    }
+  }
+
+  //: @region drain
+  template <int Words>
+  __device__ __forceinline__ void drain(const Hidden& a, Edges& e, unsigned tensor, unsigned warp,
+                                        unsigned lane) const {
+    const unsigned first = row + warp * kLanes;
+    const unsigned batch = a.sequence.quotient(a.first + first);
+    const unsigned token = a.first + first - batch * a.sequence.size;
+    auto* batch_base = ops::pin_address(a.dx + (first < a.rows ? batch * a.batch_stride : 0));
+    const unsigned group = lane % kGroups;
+    const unsigned u = lane / kGroups;
+    const ops::TensorAddress source{tensor + ((warp * kLanes) << 16)};
+    //: After the last MMA, the first A operand becomes four warp-private relayout pages.
+    const auto page = base + warp * kLanes * kLine;
+    //: FIXED by the pair of independent destination reads per row, before either tensor load.
+    constexpr unsigned kBatch = 2;
+    constexpr unsigned kWidth = kBatch * kLanes;
+    static_assert(kColumns % kWidth == 0);
+#pragma unroll 1
+    for (unsigned j = 0; j < kColumns; j += kWidth) {
+      uint4 old[kBatch][kGroups];
+      float* dest[kBatch][kGroups];
+      static_for<kBatch>([&](auto b) {
+        const unsigned col = column + j + b * kLanes + group * kWords;
+        const bool valid = first < a.rows && col < a.hidden;
+        static_for<kGroups>([&](auto i) {
+          const unsigned t = token + u + i * kStride;
+          const bool live = valid && t < a.logical;
+          dest[b][i] = batch_base + (live ? std::int64_t{t} * a.hidden + col : 0);
+          old[b][i] = load<Words>(dest[b][i], live ? kWords : 0);
+        });
+      });
+
+      if (!j) {
+        ops::mbar_wait_suspended(ops::smem_addr(&e.completion.done), 0);
+        ops::after_tensor_handoff();
+      }
+      static_for<kBatch>([&](auto b) {
+        const unsigned col = column + j + b * kLanes + group * kWords;
+        const bool valid = first < a.rows && col < a.hidden;
+        const auto fragment = ops::read_tensor_words(source + j + b * kLanes);
+        ops::tensor_reads_done();
+        static_for<kGroups>([&](auto i) {
+          constexpr int k = decltype(i)::value * kWords;
+          const auto& v = fragment.values;
+          ops::store_shared_u128_if(page + line(lane, i), {v[k], v[k + 1], v[k + 2], v[k + 3]},
+                                    true);
+        });
+        ops::warp_sync();
+        uint4 result[kGroups];
+        static_for<kGroups>([&](auto i) {
+          result[i] = ops::load_shared_u128(page + line(u + i * kStride, group));
+        });
+        ops::warp_sync();
+        static_for<kGroups>([&](auto i) {
+          accumulate<Words>(dest[b][i], old[b][i], result[i],
+                            valid && token + u + i * kStride < a.logical);
+        });
+      });
+    }
+    ops::before_tensor_handoff();
+  }
+
+  //: @region entry
+  template <int Words>
+  __device__ __forceinline__ static void run(const Hidden& a) {
+    static_assert(Words == 1 || Words == kWords);
+    auto& e = *Tiles::template get<Control>();
+    const unsigned thread = threadIdx.x;
+    const unsigned warp = ops::warp_uniform(thread / kLanes);
+    const unsigned lane = thread % kLanes;
+    const unsigned row = a.columns.quotient(blockIdx.x);
+    const auto start = ops::smem_addr(Tiles::template get<Pairs>());
+    const HiddenTile tile{row * kRows, (blockIdx.x - row * a.columns.size) * kColumns,
+                          (start + kPeriod - 1) & ~(kPeriod - 1)};
+    const bool issues = warp == kIssue;
+    if (issues) ops::reserve_tensor<kColumns>(ops::smem_addr(&e.completion.tensor));
+    if (thread < kDepth) {
+      e.copy[thread].initialize(1, 1);
+      ops::mbar_init(ops::smem_addr(&e.converted[thread]), kWorkers);
+    }
+    if (!thread) {
+      ops::mbar_init(ops::smem_addr(&e.completion.issued), 1);
+      ops::mbar_init(ops::smem_addr(&e.completion.done), 1);
+    }
+    ops::async_fence();
+    ops::rendezvous();
+    const unsigned tensor = e.completion.tensor;
+    resource::Visit<kDepth> cursor;
+    if (warp == kSupply) {
+      const bool leader = ops::elect_issuer();
+      tile.supply<true>(a, e, cursor, leader);
+      tile.supply<false>(a, e, cursor, leader);
+    } else if (issues) {
+      const bool leader = ops::elect_issuer();
+      tile.issue<true>(a, e, cursor, leader, {tensor});
+      ops::mbar_arrive_if(ops::smem_addr(&e.completion.issued), leader);
+      tile.issue<false>(a, e, cursor, leader, {tensor});
+      ops::commit_tensor(ops::smem_addr(&e.completion.done), leader);
+    } else {
+      tile.convert<Words>(a, e, warp, lane);
+      tile.drain<Words>(a, e, tensor, warp, lane);
+    }
+    ops::rendezvous();
+    if (issues) ops::release_tensor<kColumns>(tensor);
+  }
+};
+
+}  // namespace fsla::produce_prefill_backward::blackwell

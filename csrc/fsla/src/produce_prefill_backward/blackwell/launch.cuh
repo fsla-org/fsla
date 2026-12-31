@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cuda.h>
 #include <cuda_runtime.h>
 
 #include <cstdint>
@@ -37,6 +38,15 @@ struct Activation {
   unsigned first_tile, count, tokens, logical, heads, terms;
   unsigned routed, gain_count, route_bias, gain_bias;
   std::int64_t pitch;
+};
+
+struct Hidden {
+  CUtensorMap z, route, value;
+  const float* dv;
+  float* dx;
+  std::int64_t batch_stride;
+  RowDivisor columns, sequence;
+  unsigned first, rows, logical, hidden, values, route_stages, value_stages;
 };
 
 struct Bias {

@@ -6,7 +6,7 @@ load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:flags.bzl", "BUILT_ARCHS", "NVCC_FLAGS")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel:arms.bzl", "kernel_arms")
-load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_BIAS_KEY", "PRODUCE_PREFILL_BACKWARD_KEY")
+load("//csrc/fsla/src/produce_prefill_backward/blackwell:arms.bzl", "PRODUCE_PREFILL_BACKWARD_BIAS_KEY", "PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY", "PRODUCE_PREFILL_BACKWARD_KEY")
 load("//bazel:cuda.bzl", "cuda_unit")
 load("//bazel:defs.bzl", "host_toolchain_test", "pytest_tier", "runfiles_files", "tool_test", "tree_part")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
@@ -230,8 +230,10 @@ cc_library(
     hdrs = [
         ":activation_probe_selection",
         ":bias_probe_selection",
+        ":hidden_probe_selection",
         "//tests/integration/fixtures:producer_activation_arm.cuh",
         "//tests/integration/fixtures:producer_bias_arm.cuh",
+        "//tests/integration/fixtures:producer_hidden_arm.cuh",
     ],
     includes = ["generated", "integration/fixtures"],
     deps = ["//csrc/fsla:headers"],
@@ -282,6 +284,50 @@ fixture_arms_checks(
     family = "bias_probe",
 )
 
+kernel_arms(
+    name = "hidden_probe",
+    arms_file = "//tests/integration/fixtures:hidden_probe_arm_rows.json",
+    built_archs = BUILT_ARCHS,
+    impls = ["blackwell"],
+    includer = "the producer backward hidden probe",
+    key = PRODUCE_PREFILL_BACKWARD_HIDDEN_KEY,
+    unit = json.encode({
+        "arm_header": "producer_hidden_arm.cuh",
+        "define": "FSLA_HIDDEN_ARM_DEFINE",
+        "copts": NVCC_FLAGS,
+        "deps": [":pullback_headers"],
+    }),
+)
+
+write_file(
+    name = "hidden_probe_declarations",
+    out = "hidden_probe.declarations.json",
+    content = [json.encode({
+        "strict": True,
+        "declarations": [
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::hidden_kernel<",
+                "rule": "expansion_slow_call",
+                "allow": 2,
+                "reason": "The two compiler TMEM deallocation traps are on the error paths at CTA exit.",
+            },
+            {
+                "kernel": "fsla::produce_prefill_backward::blackwell::hidden_kernel<",
+                "rule": "expansion_wide_integer",
+                "allow": 1,
+                "reason": "One batch offset per drain warp for a parent gradient pitch that can exceed 32 bits.",
+            },
+        ],
+    })],
+)
+
+fixture_arms_checks(
+    name = "hidden_probe_check",
+    archs = BUILT_ARCHS,
+    declarations = ":hidden_probe_declarations",
+    family = "hidden_probe",
+)
+
 cuda_unit(
     name = "activation_atom_unit",
     srcs = ["//tests/integration/fixtures:activation_atom_probe.cu"],
@@ -301,7 +347,10 @@ cc_binary(
 
 cc_binary(
     name = "pullback_probe.so",
-    srcs = ["//tests/integration/fixtures:activation_probe.cpp"],
+    srcs = [
+        "//tests/integration/fixtures:activation_probe.cpp",
+        "//bazel:torch_libraries",
+    ],
     copts = ["-std=c++20"],
     linkshared = True,
     deps = [
@@ -310,6 +359,7 @@ cc_binary(
         "//bazel:torch_headers",
         ":activation_probe_arm_set",
         ":bias_probe_arm_set",
+        ":hidden_probe_arm_set",
         "@cuda_tools//:cuda_runtime_static",
     ],
 )

@@ -525,3 +525,58 @@ vectors costs more issue work. Each digit retires directly with its own
 predicate instead. Both choices use the same subgroup assignment, reduction
 order and FP32 bias exchange. The launch selects the worker from the aligned
 width alone.
+
+## Prefill hidden gradient
+
+The private hidden projection uses the same packed panel as activation.
+A CTA owns 128 physical rows by 128 hidden columns. One tensor accumulator
+holds the routing product followed by the value product. The final add
+uses the layer's FP32 destination. The token rows are dense. The batch
+stride can span a larger parent. A warp owns 32 adjacent physical rows,
+so it stays within one sequence even when a CTA crosses the boundary.
+Only logical token rows and live hidden columns receive the sum. Caller
+stream order serializes writes by successive writer blocks.
+
+### Supply and tensor issue
+
+Warps four and five handle issue and supply independently. Each stage
+covers 64 contracting columns. Three 32 KiB slots leave room for two CTAs
+per SM and allow two later loads to overlap the current contraction.
+A fourth slot would exceed the two-CTA shared budget. The supply warp
+copies a 128-row BF16 panel and two 64-row by 64-column weight slabs.
+The panel has K-major rows. The slabs have contiguous hidden columns
+and an MN-major tensor descriptor. Both use 128-byte swizzling.
+The packed panel ends at the pitch, with a cleared tail. The weight
+maps end at the true contraction widths. Tensor copies zero-fill
+overhangs in K, hidden columns and physical panel rows.
+
+For values the supplier copies only the weights. Warps zero through
+three load the FP32 value gradients and round pairs once to BF16.
+Sixteen lanes cover a value row, four floats each. Adjacent lanes
+share a 32-byte sector and supply the two halves of one shared vector.
+After packing the current values, the workers load the next set before
+waiting for their slot. The first two sets can overlap routing. The issuer signals when every
+routing stage has issued. The converters join the reuse sequence
+there, so a free phase from an earlier lap cannot authorize a write.
+Both supplier and converters wait for the previous tensor read of
+their slot. Copy completion publishes the TMA operands. A separate
+barrier counts the four converter warps after their proxy fences.
+The issuer waits for both publications on value stages. It issues
+four 16-wide steps per stage and releases that slot by tensor commit.
+The physical slot follows the combined ordinal. The converter
+barrier follows the value ordinal alone.
+
+### Final addition
+
+A final tensor commit permits both reading the accumulated result
+and reusing the first operand slot as four warp-private pages.
+Each warp issues destination loads for two 32-column groups together.
+It reads 32 columns per lane from its tensor rows at a time. The page
+permutes eight 16-byte vectors by XOR with the low three row bits.
+The writing wavefront spans eight rows at one vector index. The
+reading wavefront spans eight vector indices at one row. Both
+cover the eight vector banks once. Warp joins protect publication
+and reuse. Each lane adds and stores a contiguous quartet. A scalar
+access arm covers weaker alignment, odd batch pitches and even
+value widths that end inside a vector. All warps join before the
+issuing warp returns the tensor allocation.
