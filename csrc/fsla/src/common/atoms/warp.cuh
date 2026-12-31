@@ -12,6 +12,13 @@
 namespace fsla {
 namespace ops {
 
+//: Rematerialize the warp-local lane at its use without carrying it across a long pipeline.
+__device__ __forceinline__ unsigned lane_index() {
+  unsigned index;
+  asm volatile("mov.u32 %0, %%laneid;" : "=r"(index));
+  return index;
+}
+
 //: Elect one thread of a converged warp for a sequence of single-thread tensor instructions.
 __device__ __forceinline__ bool elect_issuer() {
   unsigned leader;

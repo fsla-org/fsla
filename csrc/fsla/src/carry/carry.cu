@@ -11,6 +11,7 @@
 #include "carry_plan/api.cuh"
 #include "carry_plan/blackwell/launch.cuh"
 #include "common/arch_runtime.cuh"
+#include "common/carry/operands.cuh"
 #include "common/select.cuh"
 #include "common/state_page.cuh"
 #include "plan/environment.h"
@@ -81,31 +82,6 @@ void DigitMaps::encode(unsigned level, void* base, unsigned width, std::uint64_t
 namespace {
 using I64 = std::int64_t;
 
-struct Range {
-  const char* name;
-  std::uintptr_t start, end;
-
-  static Range of(const Tensor& t, const char* name) {
-    const auto p = reinterpret_cast<std::uintptr_t>(t.const_data_ptr());
-    return {name, p, p + t.numel() * t.element_size()};
-  }
-
-  void disjoint(const Range& b) const {
-    STD_TORCH_CHECK(end <= b.start || b.end <= start, name, " overlaps ", b.name);
-  }
-};
-
-Range validate(const Tensor& t, int device, Dtype dtype, Shape expected, const char* name,
-               unsigned alignment = alignof(uint4)) {
-  check_operand(t, dtype, device, name);
-  const auto dims = t.sizes();
-  STD_TORCH_CHECK(
-      dims.size() == expected.size() && std::equal(dims.begin(), dims.end(), expected.begin()),
-      name, " needs ", shape(expected), ", got ", shape(dims));
-  const auto range = Range::of(t, name);
-  STD_TORCH_CHECK(range.start % alignment == 0, name, " requires ", alignment, "-byte alignment");
-  return range;
-}
 }  // namespace
 
 void run(Tensor num, Tensor den, Tensor workspace, Tensor density, std::vector<Tensor> masks,

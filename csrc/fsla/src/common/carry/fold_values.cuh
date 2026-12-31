@@ -63,7 +63,8 @@ struct FoldValues {
   };
 
   //: @region fold_values
-  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet) {
+  template <class Product>
+  __device__ static FoldValues fetch(const Rows& rows, FoldPacket packet, Product product_at) {
     const unsigned even = packet.pair & 65535, odd = packet.pair >> 16;
     const auto address = [&](unsigned id) {
       return ops::gather_wide_here(rows.base, rows.first + id * rows.heads, rows.stride);
@@ -74,15 +75,12 @@ struct FoldValues {
     const bool live = rows.scale < packet.count;
     const unsigned id = (rows.scale & 1) ? odd : even;
     const auto offset = rows.origin + id;
-    const auto* scale =
-        static_cast<const unsigned*>(ops::gather_wide_here(rows.products, offset, 4u));
-
-    const unsigned product = ops::load_global_u32_if(scale, live, 0);
+    const auto product = product_at(rows.products, offset, live);
     const bool x = rows.value < packet.count;
     const bool y = rows.value + 1 < packet.count;
     const auto lo = ops::load_global_vector_if(a, x);
     const auto hi = ops::load_global_vector_if(b, y);
-    return {lo, hi, __uint_as_float(product), PacketRows::coordinate(rows.origin, id, live)};
+    return {lo, hi, product, PacketRows::coordinate(rows.origin, id, live)};
   }
 
   __device__ void transpose() {

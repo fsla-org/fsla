@@ -3,7 +3,10 @@
 // Four independent producers. Each stream closes every phase, including empty ones.
 #pragma once
 
+#include <type_traits>
+
 #include "carry/blackwell/inputs.cuh"
+#include "common/carry/scan.cuh"
 #include "common/carry/read_schedule.cuh"
 #include "common/carry/publication.cuh"
 #include "common/carry/state_map.cuh"
@@ -40,7 +43,12 @@ struct CarryPrefix {
   unsigned tensor, value_origin;
   DigitLayout layouts[2], paired_fold;
   uint4 bands[64];
-  unsigned descriptors[64];
+
+  union {
+    unsigned descriptors[64];
+    plan::ScanLayout scan;
+  };
+
   uint4 fold_origins[16];
   resource::Shards<StripeTurn, kTurnPairs> turns;
 };
@@ -53,9 +61,9 @@ struct Scheduler {
   PageWriter writer;
 
   //: @region packet_extraction
-  template <unsigned Rows>
+  template <unsigned Rows, bool Gradient>
   __device__ void produce(MaskBatch& batch, bool unrestricted, unsigned origin, bool read,
-                          FoldProgram fold, ReadProgram<Rows> stripe, unsigned width) {
+                          FoldProgram fold, ReadProgram<Rows, Gradient> stripe, unsigned width) {
     auto& ids = arena.ids[writer.warp];
     WordRun runs[4];
     uint4 counts{};
@@ -115,8 +123,8 @@ struct Scheduler {
   }
 
   //: @region mask_supply
-  template <int Levels>
-  __device__ void phase(const ScheduleInputs& args, FoldGeometry geometry, unsigned position,
+  template <int Levels, class Inputs>
+  __device__ void phase(const Inputs& args, FoldGeometry geometry, unsigned position,
                         unsigned local, unsigned workers) {
     const bool read = position % 2 != 0;
     constexpr unsigned rows = Layout::kReadRows;
@@ -129,29 +137,35 @@ struct Scheduler {
     const auto step = read ? assignment.step : workers;
     unsigned at = read ? assignment.first : local;
     const unsigned y = box.writer * args.tokens + window * Layout::kWindow;
-    const MaskSupply<ScheduleInputs> supply{args, box,
-                                            window * Layout::kMaskWords + 4 * writer.lane};
+    const MaskSupply<Inputs> supply{args, box, window * Layout::kMaskWords + 4 * writer.lane};
     const auto term = [&](unsigned i) { return read ? i >> box.tile_bits : args.terms; };
     const auto list = [&](unsigned i) { return read ? i : geometry.list(i, 0); };
-    const bool full = window + 1 <= args.tokens / Layout::kWindow;
+
+    constexpr bool gradient = !std::is_same_v<Inputs, ScheduleInputs>;
+    unsigned valid = args.tokens;
+    if constexpr (gradient) {
+      if (read) valid = args.logical;
+    }
+    const bool full = window + 1 <= valid / Layout::kWindow;
     if (at < limit) {
       const auto key = box.common_bits<Levels>(width);
-      auto pending = supply.start<Levels>(term(at), list(at), width, {}, false);
+      auto pending = supply.template start<Levels>(term(at), list(at), width, {}, false);
 #pragma unroll 1
       for (; at < limit; at += step) {
         const bool identity = full && !pending.present;
-        auto current = pending.intersect(args, supply.at, width);
+        auto current = pending.intersect(MaskLimit{valid}, supply.at, width);
         if (at + step < limit) {
           const unsigned next = at + step;
           const bool reuse = term(at) == term(next) && !((list(at) ^ list(next)) & key);
-          pending = supply.start<Levels>(term(next), list(next), width, pending, reuse);
+          pending = supply.template start<Levels>(term(next), list(next), width, pending, reuse);
         }
         const auto origins = read ? uint4{} : arena.fold_origins[at];
         const auto source =
             (box.writer * args.terms + term(at)) * args.tokens + window * Layout::kWindow;
         const unsigned shift = ops::last_set(arena.route.read) - ops::last_set(arena.route.band);
-        produce<rows>(current, identity, y, read, {geometry, at, origins},
-                      {assignment, at, box.tile_bits, source, y, shift, arena.bands}, width);
+        produce<rows, gradient>(current, identity, y, read, {geometry, at, origins},
+                                {assignment, at, box.tile_bits, source, y, shift, arena.bands},
+                                width);
       }
     }
     writer.close();

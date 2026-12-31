@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The byte query and launch validate the same physical scan and logical tail.
 #include "carry_backward_plan/api.cuh"
+#include "carry_backward_plan/host.cuh"
 
 #include <algorithm>
 #include <limits>
@@ -25,37 +26,29 @@ FSLA_DEFINE_ARM_SET(CarryBackwardPlanArmSet, CARRY_BACKWARD_PLAN);
 
 std::vector<std::vector<std::int64_t>> arms() { return CarryBackwardPlanArmSet::rows(); }
 
-namespace {
 using I64 = std::int64_t;
 
-struct Binding {
-  plan::CarryCall call;
-  I64 writers, heads;
-  unsigned logical;
-  bool reverse;
-
-  I64 size(const std::vector<I64>& masked) const {
-    const auto& c = call;
-    STD_TORCH_CHECK(masked.size() == 2, "expected masked read and write level bits");
-    I64 bits = 0;
-    for (int side = 0; side < 2; ++side) {
-      STD_TORCH_CHECK(masked[side] >= 0 && masked[side] < (1 << c.arm.levels),
-                      "backward plan mask bits exceed the level count");
-      const auto rows = side ? writers : c.batch_terms;
-      for (int j = 0; j < c.arm.levels; ++j) {
-        if ((masked[side] >> j) & 1) bits += rows * c.widths[j] * (1 + int(side == int(reverse)));
-      }
+I64 Binding::size(const std::vector<I64>& masked) const {
+  const auto& c = call;
+  STD_TORCH_CHECK(masked.size() == 2, "expected masked read and write level bits");
+  I64 bits = 0;
+  for (int side = 0; side < 2; ++side) {
+    STD_TORCH_CHECK(masked[side] >= 0 && masked[side] < (1 << c.arm.levels),
+                    "backward plan mask bits exceed the level count");
+    const auto rows = side ? writers : c.batch_terms;
+    for (int j = 0; j < c.arm.levels; ++j) {
+      if ((masked[side] >> j) & 1) bits += rows * c.widths[j] * (1 + int(side == int(reverse)));
     }
-    //: token_rows_fit bounds the full product including duplicated support.
-    return writers * sizeof(plan::BackwardPlan) + bits * (c.tokens / 32) * sizeof(std::uint32_t);
   }
-};
+  //: token_rows_fit bounds the full product including duplicated support.
+  return writers * sizeof(plan::BackwardPlan) + bits * (c.tokens / 32) * sizeof(std::uint32_t);
+}
 
 Binding binding_of(int device, const std::vector<I64>& widths, const std::string& consumer,
-                   const std::vector<I64>& descriptor) {
+                   const std::vector<I64>& descriptor, std::string_view serving) {
   STD_TORCH_CHECK(consumer == "read" || consumer == "write", "invalid carry scan consumer");
-  const auto facts = plan::checked_descriptor<plan::prefill_backward::Kernel>(
-      descriptor, device, "carry_backward_plan");
+  const auto facts =
+      plan::checked_descriptor<plan::prefill_backward::Kernel>(descriptor, device, serving);
   const auto [call, logical, terms, heads] = plan::backward_carry_call(facts);
   if constexpr (plan::prefill::Kernel::narrowed) {
     const auto arms = carry::arms();
@@ -82,7 +75,6 @@ Binding binding_of(int device, const std::vector<I64>& widths, const std::string
   return {call, call.batch_terms / terms, heads, static_cast<unsigned>(logical),
           consumer == "write"};
 }
-}  // namespace
 
 std::vector<I64> bytes(I64 device, std::vector<I64> masked, std::vector<I64> widths,
                        std::string consumer, std::vector<I64> descriptor,
@@ -101,6 +93,13 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
   const auto device = check_arch_table(density, "carry_backward_plan density");
   const DeviceGuard guard(device);
   const auto binding = binding_of(device, widths, consumer, descriptor);
+  const auto args = prepare(binding, device, workspace, density, masks, slots);
+  dispatch(binding.call, args, card_of(device).sms, current_stream(device));
+}
+
+blackwell::Arguments prepare(const Binding& binding, int device, Tensor& workspace,
+                             const Tensor& density, const std::vector<Tensor>& masks,
+                             const std::vector<std::int64_t>& slots) {
   const auto& call = binding.call;
   const auto terms = call.batch_terms / binding.writers;
   STD_TORCH_CHECK(density.sizes().size() == 4 && density.sizes()[1] == binding.heads,
@@ -139,12 +138,17 @@ void run(Tensor workspace, Tensor density, std::vector<Tensor> masks, std::vecto
     }
   }
 
-  const auto stream = current_stream(device);
+  args.capacity = source.cluster;
+  return args;
+}
+
+void dispatch(const plan::CarryCall& call, const blackwell::Arguments& args, int sms,
+              cudaStream_t stream) {
   const auto& arm = call.arm;
   arm_switch<CarryBackwardPlanArmSet>({arm.levels, arm.share, arm.window}, [&](auto key) {
     using Row = decltype(key);
-    FSLA_CUDA_CHECK((blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(
-        args, card_of(device).sms, stream)));
+    FSLA_CUDA_CHECK(
+        (blackwell::launch<Row::values[0], Row::values[1], Row::values[2]>(args, sms, stream)));
   });
 }
 

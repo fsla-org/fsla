@@ -3,8 +3,7 @@
 // One persistent four-warp worker per instruction stream.
 #pragma once
 
-#include "common/carry/fold_issue.cuh"
-#include "common/carry/expansion.cuh"
+#include "common/carry/deposit.cuh"
 #include "common/resource/stage.cuh"
 #include "carry/blackwell/schedule.cuh"
 #include "carry/blackwell/image.cuh"
@@ -62,120 +61,12 @@ struct Worker {
     return owns_issue;
   }
 
-  //: @region fold_run
   __device__ void fold(const Snapshot& item, unsigned row, const PhaseRecord& phase) {
-    const auto& route = arena.route;
-    const auto origin = item.field(0, 0);
-    const auto run =
-        FoldRun::decode({origin, item.field(0, 1), item.field(0, 2), item.field(0, 3)});
-    const unsigned rounds = ops::warp_uniform(run.rounds);
-    const unsigned n = route.fragment;
-    const unsigned span = route.span();
-    const unsigned part = rank / kBanks;
-    const unsigned bank = phase.control.z;
-    const unsigned length = run.length(bank);
-    const bool identity = length == Layout::kWindow;
-    const auto owner = FoldPartition::of(route.banks, part, identity);
-    const auto offset = owner.paired ? 0 : part * span;
-    const bool contributes = ops::lane_all(offset < n);
-    const unsigned digits = item.field(0, 4 + (owner.paired ? bank : rank));
-    const auto& layout = owner.paired ? arena.paired_fold : arena.layouts[0];
-    DigitProjection<Levels, 16> projection{};
-    projection.use(layout, phase.address.y, digits);
-    DigitTransfer<Levels> transfer{};
-    transfer.bind(projection, args.writers.maps, identity);
-    unsigned x[Levels];
-    static_for<Levels>([&](auto i) { x[i] = ops::taken_here(projection.source[i].panel.x); });
-    auto rows = FoldValues::Rows::bind(args.writers, lane, slice * kParts + part, origin, row);
-    if (!owner.supplies(lane)) rows.scale = InstructionBatch::kPacket;
-    const unsigned coords = phase.address.z;
-    const unsigned bar = phase.address.w;
-    const auto coord = ops::taken_here(coords + 4 * (rows.scale >> owner.paired));
-    const bool writes = ops::taken_here((rows.scale < InstructionBatch::kPacket) & !identity);
-    const auto start = [&](const FoldValues& v, FoldPacket pkt, unsigned count) {
-      ops::store_shared_u32_if(coord, v.coordinate, writes);
-      ops::async_fence();
-      ops::warp_sync();
-      if (contributes && count && issuer)
-        transfer.start(x, count, identity, origin + pkt.first, coords, bar);
-      ops::warp_sync();
+    const auto product = [](const unsigned* plane, unsigned offset, bool live) {
+      const auto* scale = static_cast<const unsigned*>(ops::gather_wide_here(plane, offset, 4u));
+      return __uint_as_float(ops::load_global_u32_if(scale, live, 0));
     };
-    const FoldPackets ids{phase.control.w & 255, phase.control.w >> 8};
-    const auto initial = ops::taken_here(FoldPacket::consecutive(run.first, lane));
-    const auto packet = [&](unsigned turn, unsigned at) {
-      const auto count = min(InstructionBatch::kPacket, max(at, length) - at);
-      unsigned pair = FoldPacket::advance(initial, turn);
-      if (!identity && count) pair = item.pair(ids.packet(turn), lane >> 2, true);
-      return FoldPacket{pair, at, count};
-    };
-    unsigned at = run.first * InstructionBatch::kPacket;
-    const auto first = packet(0, at);
-    auto current = FoldValues::fetch(rows, first);
-    unsigned count = owner.rows(first.count);
-    start(current, first, count);
-
-    const auto panel = phase.address.x;
-    const auto input = phase.control.x;
-    const auto lead = layout.axes[Levels - 1] & 127;
-    const auto u = FoldPartition::expand_lane(lane, lead + 1, route.split);
-    const auto k = owner.k(u);
-    const auto src = ops::taken_here(FoldPacket::owner(k));
-    const auto token = ops::taken_here(owner.row(u));
-    Expansion<Levels, Share> expansion{};
-    expansion.bind(layout, transfer, digits, token, identity);
-    expansion.place(route, lead, k, owner.leaf(u, span, route.split), bank,
-                    panel + 64 * (offset + n * (bank / 2)));
-    auto mma = FoldIssue<kBanks>::bind(route, run.destination, arena.tensor, input, panel,
-                                       ops::smem_addr(&arena) + FoldTiles::kSelectors);
-    const bool owns_issue = ops::lane_all(rank == team);
-    const auto ready = ops::taken_here(1 + 2 * team);
-    const auto done_base = phase.control.y;
-    const auto target = ops::taken_here(input + (rank << 21));
-    auto delta = resource::Stages<2>::stage(folded) * route.panel_bytes;
-    typename Expansion<Levels, Share>::Captured captured{};
-    FoldPacket next{};
-    if (rounds > 1) next = packet(1, at + InstructionBatch::kPacket);
-#pragma unroll 1
-    for (unsigned i = 0; i < rounds; ++i) {
-      const auto key = resource::Stages<2>::stage(folded);
-      const auto parity = resource::Stages<2>::parity(folded) ^ 1;
-      const auto done = done_base + 8 * key;
-      const auto free = ops::mbar_test(done, parity);
-      //: Consume the current scale before the refill can reuse its
-      //: scoreboard. Keep the transpose independent of the pending LDGs.
-      const auto product = ops::lane_broadcast(current.product, src);
-      auto transposed = current;
-      transposed.transpose();
-      if (i + 1 < rounds) current = FoldValues::fetch(rows, next);
-      if (contributes) {
-        if (count) {
-          ops::mbar_wait_suspended(bar, loaded);
-          loaded ^= 1;
-        }
-        expansion.capture(captured, token < count);
-      }
-      if (i + 1 < rounds) {
-        count = owner.rows(next.count);
-        start(current, next, count);
-        if (i + 2 < rounds) next = packet(i + 2, at + 2 * InstructionBatch::kPacket);
-      }
-      ops::mbar_wait_asked(free, done, parity);
-      ops::after_tensor_handoff();
-      transposed.publish({target + 8 * key});
-      if (contributes) expansion.publish(captured, span, product, delta, span >= 16 || lane < 16);
-      ops::async_fence();
-      ops::tensor_writes_done();
-      if (operands_ready(owns_issue, ready + key, 128)) {
-        auto port = mma;
-        port.input += 8 * key;
-        port.panel += delta / 16;
-        port.second += delta / 16;
-        FoldIssue<kBanks>::accumulate(run, port, at, done, slice, issuer);
-      }
-      delta ^= route.panel_bytes;
-      ++folded;
-      at += InstructionBatch::kPacket;
-    }
+    deposit<Levels, Share>(*this, item, row, phase, FoldTiles::kSelectors, product);
   }
 
   //: A private slot needs no turn barrier. Only the result is shared.

@@ -14,6 +14,7 @@ RUNTIME_UNITS = [
 HAND_UNITS = [
     "src/carry/carry.cu",
     "src/carry_backward_plan/carry_backward_plan.cu",
+    "src/carry_backward_read/carry_backward_read.cu",
     "src/carry_plan/dispatch.cu",
     "src/common/arch_runtime.cu",
     "src/common/build_stamp.cu",

@@ -5,7 +5,7 @@
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/density.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/execution.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/interface/op.md"}
-{"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "e2014a1332f8316c", "target": "docs/specs/precision/formats.md#scale-range"}
+{"pinned_at": "7a236e5f0e5d", "reviewed": true, "sha256": "a008c49c4529ddb7", "target": "docs/specs/precision/formats.md#scale-range"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "docs/specs/state/format.md"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "", "target": "fsla/__init__.py"}
 {"pinned_at": "168c22eee544", "reviewed": true, "sha256": "f02f35b309ebfb4d", "target": "fsla/__init__.py::FSLAState"}

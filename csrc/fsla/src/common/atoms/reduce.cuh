@@ -60,6 +60,49 @@ __device__ __forceinline__ void red_global_add_v4_f32(float* p, float x, float y
       : "memory");
 }
 
+//: Four-bit membership. A full group issues one aligned vector. The other
+//: cases share suffixes and never touch an inactive scalar.
+__device__ __forceinline__ void red_global_add_masked4(float* p, unsigned bits, float x, float y,
+                                                       float z, float w) {
+  asm volatile(
+      "{\n"
+      "mask_%=: .branchtargets end_%=, m1_%=, m2_%=, m3_%=, m4_%=, m5_%=, m6_%=, m7_%=, m8_%=, m9_%=, m10_%=, m11_%=, m12_%=, m13_%=, m14_%=, m15_%=;\n"
+      "brx.idx %1, mask_%=;\n"
+      "m1_%=: red.global.add.noftz.f32 [%0+0], %2;\n"
+      "bra end_%=;\n"
+      "m2_%=: red.global.add.noftz.f32 [%0+4], %3;\n"
+      "bra end_%=;\n"
+      "m3_%=: red.global.add.noftz.f32 [%0+4], %3;\n"
+      "bra m1_%=;\n"
+      "m4_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra end_%=;\n"
+      "m5_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m1_%=;\n"
+      "m6_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m2_%=;\n"
+      "m7_%=: red.global.add.noftz.f32 [%0+8], %4;\n"
+      "bra m3_%=;\n"
+      "m8_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra end_%=;\n"
+      "m9_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m1_%=;\n"
+      "m10_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m2_%=;\n"
+      "m11_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m3_%=;\n"
+      "m12_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m4_%=;\n"
+      "m13_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m5_%=;\n"
+      "m14_%=: red.global.add.noftz.f32 [%0+12], %5;\n"
+      "bra m6_%=;\n"
+      "m15_%=: red.global.add.noftz.v4.f32 [%0], {%2,%3,%4,%5};\n"
+      "end_%=: }"
+      :
+      : "l"(__cvta_generic_to_global(p)), "r"(bits), "f"(x), "f"(y), "f"(z), "f"(w)
+      : "memory");
+}
+
 //: At most two rows per lane. Each row has the same prefix of one to
 //: four vectors, spaced eight channels apart. An empty lane skips both.
 __host__ __device__ constexpr unsigned row_prefix_index(unsigned vectors, bool low, bool high) {

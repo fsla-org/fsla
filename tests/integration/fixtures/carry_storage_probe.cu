@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <string_view>
 #include <vector>
 
 #include "common/carry/fold.cuh"
@@ -415,7 +416,7 @@ bool boundaries() {
     args.tokens = tokens;
     unsigned total = 0;
     for (unsigned w = 0; w <= args.words(); ++w) {
-      const auto mask = args.valid_bits(w);
+      const auto mask = bw::blackwell::MaskLimit{tokens}.valid_bits(w);
       total += std::popcount(mask);
       if (mask && (w >= args.words() || (mask & (mask + 1)))) return false;
     }
@@ -1266,9 +1267,41 @@ bool schedule() {
   }
   return true;
 }
+bool scan_geometry() {
+  using namespace fsla::carry;
+  for (unsigned lines = 1; lines <= 16; lines *= 2)
+    for (unsigned h = 1; h <= 16; h *= 2) {
+      if (lines * h * 16 > CarryBlock::kVolume) continue;
+      const Rectangle rect{lines, h};
+      for (unsigned x = 0; x < CarryBlock::kVolume; ++x) {
+        const auto y = rect.place(x);
+        const auto first = rect.origin(y / (16 * h));
+        const auto back = first + (y / 16 % h) * 16 * lines + y % 16;
+        if (y >= CarryBlock::kVolume || back != x) return false;
+      }
+    }
+  for (unsigned windows = 1; windows <= 17; ++windows)
+    for (bool boundary : {false, true})
+      for (unsigned workers : {2u, 4u})
+        for (unsigned team = 0; team < 4; ++team) {
+          const ScanClock clock{windows, boundary};
+          const auto stream = PhaseStream::of(team, workers, !boundary);
+          std::vector<unsigned> phases;
+          for (auto p = stream.first; p < 2 * windows; p = stream.next(p, !boundary))
+            if (clock.active(p)) phases.push_back(p);
+          std::vector<unsigned> consumed;
+          for (unsigned w = 0; w < windows; ++w) {
+            if (team < workers && (boundary || w + 1 < windows)) consumed.push_back(2 * w);
+            if (team >= 4 - workers && (boundary || w)) consumed.push_back(2 * w + 1);
+          }
+          if (phases != consumed) return false;
+        }
+  return true;
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "scan") return scan_geometry() ? 0 : 18;
   if (!product_order() || !prefix_lifetime()) return 17;
   if (!run_pages<128>() || !run_pages<128, 1>() || !run_pages<128, 3>() || !run_pages<128, 8>()
       || !phases())

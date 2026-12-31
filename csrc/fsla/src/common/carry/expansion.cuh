@@ -68,7 +68,7 @@ struct DigitPrefix {
 
 //: Bind the lane's physical K and the rank's digit origins once. Compress the
 //: outside products from the slowest varying digit to the fastest.
-template <int Levels, unsigned Share>
+template <int Levels, unsigned Share, bool Pair = false>
 struct Expansion {
   static constexpr unsigned kMaxSpan =
       (2 * Share) * plan::CarryShapeLayout<Share>::kBanks / plan::CarryBlock::kStreamWarps;
@@ -93,6 +93,8 @@ struct Expansion {
   __host__ __device__ void bind(const DigitLayout& layout, const DigitTransfer<Levels>& transfer,
                                 unsigned digits, unsigned position, bool identity) {
     const unsigned gap = identity ? 0 : (position & ~3u) * 16;
+    if constexpr (Pair && Levels > 2)
+      picks[0] = unsigned(identity || plan::CarryShapeLayout<Share>::kBanks == 4) << 27;
     static_for<Levels>([&](auto i) {
       const auto shape = layout.axes[i];
       const auto origin = transfer.raw[i] + ((digits >> (8 * i)) & 15);
@@ -109,7 +111,7 @@ struct Expansion {
   struct Captured {
     uint2 first, second;
     uint4 more[kVectors > 1 ? kVectors - 1 : 1];
-    uint2 digits[Levels > 1 ? Levels - 1 : 1];
+    std::conditional_t<Pair, unsigned, uint2> digits[Levels > 1 ? Levels - 1 : 1];
   };
 
   unsigned pitch;
@@ -124,19 +126,42 @@ struct Expansion {
     rotation = FoldTiles::rotation(k, octets);
     dst = ops::taken_here(target + 16 * FoldTiles::line(leaf, k, rank));
     leading = ops::taken_here(leading + (leaf & lead_mask) + rotation);
+    //: Each outside line has two byte selectors, one octet bit per level
+    //: and a shared pitch flag for eight or sixteen token rows.
+    unsigned choices = 0;
+    if constexpr (Pair && Levels > 2) choices = picks[0];
     static_for<Levels - 1>([&](auto i) {
       auto& src = other[i];
       src.base = ops::taken_here(src.base + ((leaf >> src.shift) & src.mask));
-      picks[i] = ops::taken_here(src.selectors(ops::last_set(step)));
+      const auto select = src.selectors(ops::last_set(step));
+      if constexpr (Pair) {
+        choices |= (select & 255) << (8 * i);
+        choices |= ((src.base >> 3) & 1) << (24 + i);
+      } else
+        picks[i] = ops::taken_here(select);
       src.base = ops::taken_here(src.base & ~7u);
     });
+    if constexpr (Pair && Levels > 1) {
+      picks[0] = ops::taken_here(choices);
+    }
   }
 
   //: Capture and publication use the same run-invariant octet count.
   //: A masked load supplies zero. An absent vector is never read.
   __device__ void capture(Captured& raw, bool live) const {
-    static_for<Levels - 1>(
-        [&](auto i) { raw.digits[i] = ops::load_shared_u64_if(other[i].base, live); });
+    static_for<Levels - 1>([&](auto i) {
+      auto addr = other[i].base;
+      if constexpr (Pair && i > 0) {
+        const auto choices = ops::taken_here(picks[0]);
+        const auto stride = 256u << ((choices >> 27) & 1);
+        addr = (other[0].base & ~15u) + i * stride + ((choices >> (21 + i)) & 8);
+      }
+      const auto v = ops::load_shared_u64_if(addr, live);
+      if constexpr (Pair)
+        raw.digits[i] = ops::taken_here(ops::prmt(v.x, v.y, ops::taken_here(picks[0]) >> (8 * i)));
+      else
+        raw.digits[i] = v;
+    });
     if (octets == 1) {
       raw.first = ops::load_shared_u64_if(leading, live);
       raw.second = {};
@@ -154,7 +179,10 @@ struct Expansion {
                              DigitPrefix<Levels>& prefix) const {
     const auto f = prefix.product(leaf, seed, [&](auto i) {
       const auto x = raw.digits[i];
-      return static_cast<float>(ops::prmt(x.x, x.y, picks[i] >> (tuple * 4)) & 255);
+      if constexpr (Pair)
+        return static_cast<float>((x >> (8 * tuple)) & 255);
+      else
+        return static_cast<float>(ops::prmt(x.x, x.y, picks[i] >> (tuple * 4)) & 255);
     });
     return ops::pack_bf16x2(f, f);
   }

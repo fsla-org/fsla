@@ -31,8 +31,9 @@ struct WorkerScratch {
   PhaseRecord fold[plan::CarryBlock::kStreamWarps];
   PhaseRecord read[plan::CarryBlock::kStreamWarps];
   Page next;
-  std::uint8_t
-      padding[plan::CarryBlock::kScratchBytes - plan::CarryBlock::kPhaseBytes - sizeof(Page)];
+  uint4 issue[4];
+  std::uint8_t padding[plan::CarryBlock::kScratchBytes - plan::CarryBlock::kPhaseBytes
+                       - sizeof(Page) - sizeof(issue)];
 };
 
 static_assert(offsetof(WorkerScratch, next) == plan::CarryBlock::kPhaseBytes);

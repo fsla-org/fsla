@@ -12,7 +12,7 @@ struct Arguments {
   carry_plan::blackwell::Arguments source;
   plan::BackwardPlan* records;
   std::uint32_t* support[(plan::kMaxReadTerms + 1) * plan::kCarryMaxLevels];
-  unsigned logical;
+  unsigned logical, capacity;
   float mean_rows;
   bool reverse;
 };

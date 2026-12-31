@@ -10,8 +10,9 @@
 
 namespace fsla::carry::blackwell {
 
-struct ScheduleInputs {
-  const plan::CarryPlan* records;
+template <class Record>
+struct ResidentInputs {
+  const Record* records;
   unsigned box_bits;
   MaskSource masks[plan::kMaxReadTerms + 1][plan::kCarryMaxLevels];
   unsigned widths[plan::kCarryMaxLevels];
@@ -22,6 +23,23 @@ struct ScheduleInputs {
   unsigned leaf_bits;
   FoldInputs writers;
   DigitMaps readers;
+
+  __host__ __device__ constexpr unsigned words() const {
+    return (tokens + InstructionBatch::kActions - 1) / InstructionBatch::kActions;
+  }
+};
+
+struct MaskLimit {
+  unsigned tokens;
+
+  __host__ __device__ constexpr unsigned valid_bits(unsigned word) const {
+    const unsigned full = tokens / InstructionBatch::kActions;
+    const unsigned tail = tokens % InstructionBatch::kActions;
+    return word < full ? ~0u : word == full ? (1u << tail) - 1 : 0u;
+  }
+};
+
+struct ScheduleInputs : ResidentInputs<plan::CarryPlan> {
   const float* reader_products;
   float *numerator, *denominator;
   float byte_unit;
@@ -31,16 +49,6 @@ struct ScheduleInputs {
   static float read_unit(int levels) {
     const auto unit = static_cast<float>(std::pow(255.0, -levels));
     return std::ldexp(unit, 127 + ops::kByteScaleBits);
-  }
-
-  __host__ __device__ constexpr unsigned words() const {
-    return (tokens + InstructionBatch::kActions - 1) / InstructionBatch::kActions;
-  }
-
-  __host__ __device__ constexpr unsigned valid_bits(unsigned word) const {
-    const unsigned full = tokens / InstructionBatch::kActions;
-    const unsigned tail = tokens % InstructionBatch::kActions;
-    return word < full ? ~0u : word == full ? (1u << tail) - 1 : 0u;
   }
 };
 

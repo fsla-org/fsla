@@ -28,7 +28,7 @@ kernel_oracle(
         arm(
             cell,
             owed = "The composed training operation requires all its numerical entries",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_read",
+            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_write",
             timeout_s = 180,
         )
         for cell in BACKWARD_ORACLE

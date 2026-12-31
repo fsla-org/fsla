@@ -71,10 +71,9 @@ struct ReadImage {
   }
 };
 
-template <unsigned Share>
+template <unsigned Share, class Image = ReadImage<Share>>
 struct StateOwner {
   using Shape = plan::CarryShapeLayout<Share>;
-  using Image = ReadImage<Share>;
   static constexpr unsigned kBanks = Shape::kBanks;
   unsigned team, rank, lane, slice;
 
@@ -135,9 +134,13 @@ struct StateOwner {
 
   __device__ void publish_mass(unsigned table, unsigned x, unsigned value, bool distributed,
                                bool live) const {
-    const auto index = x & (Shape::kVolume - 1);
+    const auto index = live ? x : 0u;
     const auto addr =
         ops::load_shared_u32_if(table + sizeof(uint2) * Shape::kVolume + index * 4, true);
+    if constexpr (!std::is_same_v<Image, ReadImage<Share>>) {
+      Image::publish_mass(table, index, addr, value << 16, distributed, live);
+      return;
+    }
     const auto data = make_uint4(value, 0, 0, 0);
     if (distributed) {
       const auto ready = ops::load_shared_u32_if(table + index * 8 + 4, true);

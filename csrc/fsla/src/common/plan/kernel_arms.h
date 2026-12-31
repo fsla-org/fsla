@@ -305,8 +305,7 @@ struct OwedMatcher {
   static bool launch_reflects(const Facts&) { return false; }
 };
 
-template <>
-struct ArmFamily<family::CarryBackwardPlan> {
+struct BackwardCarryMatcher {
   using Facts = prefill_backward::Facts;
   using Read = prefill_backward::Reader;
   using Arm = BackwardCarryArm;
@@ -332,7 +331,10 @@ struct ArmFamily<family::CarryBackwardPlan> {
 };
 
 template <>
-struct ArmFamily<family::CarryBackwardRead> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::CarryBackwardPlan> : BackwardCarryMatcher {};
+
+template <>
+struct ArmFamily<family::CarryBackwardRead> : BackwardCarryMatcher {};
 
 template <>
 struct ArmFamily<family::CarryBackwardWrite> : OwedMatcher<prefill_backward::Kernel> {};

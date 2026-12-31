@@ -92,7 +92,7 @@ __device__ __forceinline__ Placement descending(const Arguments& args, int lane,
   const int remote_bits = int(Storage::kVolumeBits) + cut - min(size, 7);
   const int rb = cut ? min(8, max(kSeedBits, remote_bits)) : fb;
   bool allowed = cut == 0
-                 || ((1u << cut) <= source.cluster && size <= 7 && remote_bits == rb
+                 || ((1u << cut) <= args.capacity && size <= 7 && remote_bits == rb
                      && local.target == int(Storage::kVolumeBits));
   Shape topology = 0;
   bool masked = false;
@@ -146,9 +146,16 @@ __device__ __forceinline__ void select_geometry(const Arguments& args, unsigned 
   const Reuse policy = args.reverse ? Reuse{4 * (Share + 1), 2 * Share}
                                     : Reuse{2 * source.channels, 4 * (source.channels + 1)};
   const auto local = carry_plan::blackwell::grow<Depth, Share>(source, writer, lane, table, policy);
-  const auto pick = args.reverse ? descending<Depth, Share>(args, lane, table, local)
-                                 : carry_plan::blackwell::forward<Depth, Share, Window>(
-                                       source, lane, table, policy, local);
+  auto pick = args.reverse ? descending<Depth, Share>(args, lane, table, local)
+                           : carry_plan::blackwell::forward<Depth, Share, Window>(
+                                 source, lane, table, policy, local);
+  //: Ascending deposits must match forward even if the scan admits a smaller group.
+  if (pick.group > args.capacity) {
+    pick.read_box = pick.box;
+    pick.read = pick.fold;
+    pick.rt = pick.ft;
+    pick.group = 1;
+  }
   const auto f = ops::warp_uniform(ops::prmt(pick.ft, 0, pick.fold.forward));
   const auto r = ops::warp_uniform(ops::prmt(pick.rt, 0, pick.read.forward));
   ops::warp_sync();

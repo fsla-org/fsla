@@ -97,6 +97,7 @@ STABLE_TORCH_LIBRARY(fsla, m) {
   m.def("fsla_produce_decode_arms() -> int[][]");
   m.def("fsla_produce_prefill_arms() -> int[][]");
   m.def("fsla_carry_backward_plan_arms() -> int[][]");
+  m.def("fsla_carry_backward_read_arms() -> int[][]");
   m.def("fsla_carry_plan_arms() -> int[][]");
   m.def("fsla_readout_arms() -> int[][]");
   m.def("fsla_readout_backward_arms() -> int[][]");
@@ -141,6 +142,7 @@ STABLE_TORCH_LIBRARY_IMPL(fsla, CompositeExplicitAutograd, m) {
   m.impl("fsla_produce_decode_arms", TORCH_BOX(&fsla::produce_decode::arms));
   m.impl("fsla_produce_prefill_arms", TORCH_BOX(&fsla::produce_prefill::arms));
   m.impl("fsla_carry_backward_plan_arms", TORCH_BOX(&fsla::carry_backward_plan::arms));
+  m.impl("fsla_carry_backward_read_arms", TORCH_BOX(&fsla::carry_backward_read::arms));
   m.impl("fsla_carry_plan_arms", TORCH_BOX(&fsla::carry_plan::arms));
   m.impl("fsla_intra_arms", TORCH_BOX(&fsla::intra::arms));
   m.impl("intra", TORCH_BOX(&fsla::intra::run));

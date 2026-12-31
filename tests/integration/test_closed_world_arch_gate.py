@@ -68,6 +68,8 @@ _LAUNCHLESS = {
     "fsla_carry_arms": "returns the compiled carry arm keys on the host, no device work",
     "fsla_carry_backward_plan_arms": "returns the compiled backward planning keys, no device work",
     "carry_backward_plan_bytes": "checked workspace calculation from the scan descriptor, no device work",
+    "fsla_carry_backward_read_arms": "returns the compiled ascending scan keys",
+    "carry_backward_read_bytes": "checked numerical scratch size from descriptor facts",
     "fsla_carry_plan_arms": "returns the compiled planning arm keys on the host, no device work",
     "fsla_decode_arms": "returns the compiled decode arm keys on the host, no device work",
     "fsla_readout_backward_arms": "returns the compiled readout backward arm keys on the host",

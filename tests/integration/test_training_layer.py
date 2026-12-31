@@ -17,7 +17,7 @@ from measure.training import TrainingCall, fixture
 from tests.oracle.tolerances import BACKWARD_DIAGNOSTIC
 
 pytestmark = pytest.mark.cuda
-_OWED = pytest.mark.requires_kernel("carry_backward_read", "carry_backward_write",
+_OWED = pytest.mark.requires_kernel("carry_backward_write",
                                     "intra_backward", "produce_prefill_backward")
 
 

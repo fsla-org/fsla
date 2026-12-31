@@ -66,3 +66,57 @@ writes the record. All four warps participate in grid publication, including CTA
 without a writer or active mask. The ascending result lies below the four persistent
 mass octets at columns 480 through 511. The tensor end is the exclusive upper address
 including those octets. The reverse output uses its own signed-mass intervals.
+
+## Ascending replay
+
+The [read gradient](../../specs/kernels/carry_backward_read/blackwell.md) uses the writer
+product from forward. Multiply the first FP32 scale by the rounded reciprocal of 255
+to the power of the depth, then multiply by the remaining scales in declaration order.
+Keep the forward packet membership even if the physical padding fills a window.
+Contraction lists use logical support. Producer and worker calculate the same active
+phase positions. A zero-count page ends every visited phase, including an empty list.
+
+Reserve a single image generation. Publish the value vectors in channel order and the
+mass as the rounded BF16 value widened into an FP32 word. Put the high bits of the
+leading digit above the low bits of the secondary digit in the receiving leaf ordinal.
+This exchanges two bit fields inside a tile. It leaves the peer CTA and tile index
+unchanged. The contraction walks the inverse permutation to derive digit coordinates.
+Only the receiver's final readers return the source credit.
+
+All sixteen worker warps finish reading the old tensor state before a deposit overwrites it.
+Keep independent producers outside that rendezvous. In sequential mode also join after
+the last deposit commit and after the final contraction captures before reusing the arena.
+A rank may start loading digits before the image arrives. Defer the image wait to the first
+dependent MMA or the empty close. Reuse the same swizzled seed slab over the stripe.
+Use the shared turn before storing to a slab with two claimants. An empty partner supplies
+its remaining turns at close. Preserve the slab through the last MMA reading it.
+
+For a rectangle, hold 16 FP32 leading accumulators. Each channel contraction returns a
+line of 16 FP32 values. Add the scalar mass term before either derivative. Hold four
+independent dot chains against the leading vector and combine them once. Multiply the
+result by the outside product for the secondary target. Accumulate the dot against the
+secondary digit before walking the remaining product in reverse. Build products directly
+so that a live zero is differentiable. The transposed support view selects active adds,
+including a live digit that rounded to zero in both stored planes.
+
+### Register lifetimes
+
+Each rank owns 64 control bytes within the existing control region. Two vectors keep
+the digit binding for the current deposit instruction. The third saves the window and
+team. Its last words hold the contraction parity and page cursor over a deposit.
+Synchronize the warp after the elected store and before reusing the window. The deposit
+issuer saves three vectors and one word in the team's scratch after the second page.
+The same issuer consumes that record before replacing it. No new storage is live
+between phases.
+
+An outside factor needs no more than two byte selectors. Keep the selector pairs
+together with one octet bit per level and the shared pitch bit. Derive each outside
+landing address from the first aligned line. Compact the selected bytes before
+refilling. This does not change which FP32 products round to BF16.
+
+A rank reloads the read scales once per stripe. Bring in the entire 16-column result
+with one tensor load. Dequantize a leading byte before multiplying it by the signed
+channel dot. Hold all sixteen sums in registers. For a partially active vector use
+its four-bit mask to address the reduction dispatch. The empty case issues no add
+and the full case issues one vector add. A group sharing a seed slab joins its four
+ranks after release, before anyone can reclaim the same parity.
