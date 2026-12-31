@@ -6,7 +6,7 @@
 #include "carry/blackwell/image.cuh"
 #include "common/carry/scan.cuh"
 
-namespace fsla::carry_backward_read::blackwell {
+namespace fsla::carry::pullback {
 
 template <unsigned Share>
 struct EntryImage {
@@ -50,4 +50,4 @@ struct EntryImage {
   }
 };
 
-}  // namespace fsla::carry_backward_read::blackwell
+}  // namespace fsla::carry::pullback

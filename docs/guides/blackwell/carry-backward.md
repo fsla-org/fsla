@@ -120,3 +120,28 @@ channel dot. Hold all sixteen sums in registers. For a partially active vector u
 its four-bit mask to address the reduction dispatch. The empty case issues no add
 and the full case issues one vector add. A group sharing a seed slab joins its four
 ranks after release, before anyone can reclaim the same parity.
+
+## Descending execution
+
+For the [write scan](../../specs/kernels/carry_backward_write/blackwell.md), keep the visit
+counter increasing for all barrier generations. Reverse the physical window index only.
+Enumerate destinations by worker and terms within each destination. The term supplies
+digit coordinates and scales. The writer supplies both signed seeds. Keep the writer's
+mask row separate from the four-bit term field, including at sixteen terms.
+
+Each selector row r draws token pair 2 floor(r/4) + (r mod 2) for a bank of parity
+((r >> 1) xor (r >> 3)) mod 2. Put both signed seeds into the bank's two columns on
+narrow fragments. On wide fragments each substep selects one half. Zero exhausted
+entries and unused columns. Issue the selector and sparse update under one commit.
+For a 16-leaf fragment the 64 logical mass rows occupy the lower sixteen lanes of
+each rank. Keep the corresponding two mass partials in separate rows for widths
+through 32 and separate columns for wider fragments. Save just the two live words
+per leaf before a sequential contraction overlays the tensor interval. Restore after
+all ranks retire the last load, before the next publication or final export.
+
+Use one lease per stripe for the value slab, writer input, channel dot and value result.
+Use the published channel rows as a K-major matrix for the dot and an MN-major matrix
+for the value gradient. Each rank supplies its own 32 token rows, including zeros for
+missing tokens. Commit before reusing the writer input. Drain the FP32 value channels
+through retired digit landing storage, transposing contiguous channel vectors to the
+token-major output. The last consuming rank returns the turn.

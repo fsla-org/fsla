@@ -3,12 +3,13 @@
 // One worker consumes a stream through both physical phase assignments.
 #pragma once
 
-#include "carry_backward_read/blackwell/gradient.cuh"
-#include "carry_backward_read/blackwell/image.cuh"
+#include "common/carry/scan_gradient.cuh"
+#include "common/carry/scan_image.cuh"
 #include "carry/blackwell/state.cuh"
 #include "common/carry/deposit.cuh"
+#include "common/carry/reduction.cuh"
 
-namespace fsla::carry_backward_read::blackwell {
+namespace fsla::carry::pullback {
 
 using carry::blackwell::Layout;
 using carry::blackwell::CarryPrefix;
@@ -27,7 +28,7 @@ using carry::ReadRun;
 using carry::ReadRows;
 using carry::InstructionBatch;
 
-template <int Depth, unsigned Share>
+template <int Depth, unsigned Share, bool Reverse>
 struct Worker {
   using Shape = plan::CarryShapeLayout<Share>;
   using Image = EntryImage<Share>;
@@ -39,7 +40,7 @@ struct Worker {
   CarryPrefix& arena;
   WorkerScratch& scratch;
   unsigned team, rank, slice;
-  const Inputs& args;
+  const std::conditional_t<Reverse, ReverseInputs, Inputs>& args;
   bool issuer;
   PageCursor page;
   unsigned folded = 0, loaded = 0, completed = 0;
@@ -68,7 +69,10 @@ struct Worker {
     const auto slab =
         base + scan.seeds + resource::shard_index(local, Shape::kPartialSlots) * scan.seed_bytes;
     scratch.read[rank] = {
-        {landing, coords, bar, arena.tensor + scan.result + local * scan.result_stride},
+        {landing, coords, bar,
+         arena.tensor + scan.result
+             + (Reverse ? resource::shard_index(local, Shape::kPartialSlots) : local)
+                   * scan.result_stride},
         {slab, ops::smem_addr(&stage.read_done), rank ^ local, scan.columns}};
   }
 
@@ -87,15 +91,15 @@ struct Worker {
     const auto product = [&](const unsigned*, unsigned offset, bool live) {
       float scale[Depth];
       static_for<Depth>([&](auto i) {
-        const auto* plane =
-            static_cast<const unsigned*>(ops::gather_wide_here(args.write_scale[i], offset, 4u));
+        const auto* plane = static_cast<const unsigned*>(ops::gather_wide_here(
+            (Reverse ? args.read_scale[i] : args.write_scale[i]), offset, 4u));
         scale[i] = __uint_as_float(ops::load_global_u32_if(plane, live, 0));
       });
       float f = args.unit;
       static_for<Depth>([&](auto i) { f = __fmul_rn(f, scale[i]); });
       return f;
     };
-    carry::deposit<Depth, Share, true>(*this, item, row, phase, Image::kControl, product);
+    carry::deposit<Depth, Share, true, Reverse>(*this, item, row, phase, Image::kControl, product);
   }
 
   __device__ ops::SmemAddr turn() const {
@@ -121,6 +125,11 @@ struct Worker {
     const auto fetch = [&](unsigned y) {
       const unsigned id = ops::lane_broadcast(token, y);
       const bool valid = (y < rows.count) & (channel < channels);
+      if constexpr (Reverse) {
+        const auto* base =
+            args.writers.values + std::uint64_t{id} * channels + (valid ? channel : 0u);
+        return Load{ops::load_global_vector_if(base, valid), {}};
+      }
       const auto* base = args.dn + (std::uint64_t{id} * channels) + (valid ? channel : 0u);
       const auto a = ops::load_global_vector_if(base, valid);
       const auto b = ops::load_global_vector_if(base + 4, valid);
@@ -131,10 +140,12 @@ struct Worker {
     const auto store = [&](unsigned y, const Load& pair) {
       const auto& a = pair.a;
       const auto& b = pair.b;
-      const auto data = make_uint4(ops::pack_bf16x2(__uint_as_float(a.x), __uint_as_float(a.y)),
-                                   ops::pack_bf16x2(__uint_as_float(a.z), __uint_as_float(a.w)),
-                                   ops::pack_bf16x2(__uint_as_float(b.x), __uint_as_float(b.y)),
-                                   ops::pack_bf16x2(__uint_as_float(b.z), __uint_as_float(b.w)));
+      const auto data =
+          Reverse ? a
+                  : make_uint4(ops::pack_bf16x2(__uint_as_float(a.x), __uint_as_float(a.y)),
+                               ops::pack_bf16x2(__uint_as_float(a.z), __uint_as_float(a.w)),
+                               ops::pack_bf16x2(__uint_as_float(b.x), __uint_as_float(b.y)),
+                               ops::pack_bf16x2(__uint_as_float(b.z), __uint_as_float(b.w)));
 
       const unsigned line = Image::Base::value(group + y) ^ (lane % kLines);
       ops::store_shared_u128_if(slab + 16 * line, data, true);
@@ -149,21 +160,58 @@ struct Worker {
     ops::async_fence();
   }
 
-  __device__ void issue(unsigned z, unsigned first, unsigned count,
-                        const PhaseRecord& phase) const {
+  __device__ void issue(unsigned z, unsigned first, unsigned count, const PhaseRecord& phase,
+                        unsigned previous, bool add) const {
     const bool elected = ops::lane_all(phase.control.z == kRanks - 1);
     if (operands_ready(elected, 1 + 2 * team, kRows * kRanks)) {
       const auto a = ops::MatrixDescriptor::local_line(phase.control.x);
       const auto b = ops::MatrixDescriptor::local_line(ops::smem_addr(&arena) + Image::kImage)
                      + first * kLines;
-      const auto step = ops::TensorInstruction::bf16_shared(count, kRanks * kRows);
-      static_for<Share / 16>([&](auto k) {
-        ops::tensor_mma_shared({z}, ops::MatrixDescriptor::k_panel<2 * Share>(a + 2 * k),
-                               ops::MatrixDescriptor::k_panel<2 * Share>(b + 2 * k), step, k != 0,
-                               issuer);
-      });
+      if constexpr (Reverse) {
+        if (previous != 0) {
+          const auto input = phase.address.w + phase.control.w;
+          const auto line =
+              ops::MatrixDescriptor::local_line(ops::smem_addr(&arena) + Image::kImage)
+              + (previous - 16) * kLines;
+          const auto image = ops::MatrixDescriptor::mn<2 * Share>(line, 0, Share);
+          const auto op = ops::TensorInstruction::bf16<Share>(kRanks * kRows);
+          ops::tensor_mma<0>({input + 8}, {input}, image, op, {}, add, issuer, 1);
+        }
+      }
+      if (!Reverse || count) {
+        const auto step = ops::TensorInstruction::bf16_shared(count, kRanks * kRows);
+        static_for<Share / 16>([&](auto k) {
+          ops::tensor_mma_shared({z}, ops::MatrixDescriptor::k_panel<2 * Share>(a + 2 * k),
+                                 ops::MatrixDescriptor::k_panel<2 * Share>(b + 2 * k), step, k != 0,
+                                 issuer);
+        });
+      }
       ops::commit_tensor(phase.control.y, issuer);
     }
+  }
+
+  //: The writer contribution is complete before the transpose borrows
+  //: the rank's retired digit landing. Values return to token-major order.
+  __device__ void drain_values(const PhaseRecord& phase, unsigned token, ReadRows rows) const {
+    const auto lane = ops::lane_index();
+    const auto width = args.writers.channels;
+    const unsigned first = slice * Share;
+    const auto result = phase.address.w + phase.control.w + 8 + (rank << 21);
+    float* out[2];
+    static_for<2>([&](auto t) {
+      const auto target = ops::lane_broadcast(token, 16 * t + lane / 2);
+      out[t] =
+          ops::pin_address(args.d_values + std::uint64_t{target} * width + first + 4 * (lane % 2));
+    });
+    static_for<Shape::kParts>([&](auto part) {
+      const unsigned start = first + 32 * part;
+      if (start < width) {
+        const auto values = ops::read_tensor_words({result + 32 * part});
+        ops::tensor_reads_done();
+        carry::ChannelDrain::reduce<decltype(part)::value>(values, phase.address.x, out, 1.0f,
+                                                           start, width, rows.count, lane, lane);
+      }
+    });
   }
 
   //: The destination is owned until every rank retires its channel dot.
@@ -185,7 +233,7 @@ struct Worker {
     const auto& box = arena.traversal[1];
     const unsigned rectangles = ops::warp_uniform(arena.scan.rectangles);
     const unsigned height = ops::warp_uniform(arena.scan.height);
-    const auto steps = min(phase.control.w, height * 16);
+    const auto steps = Reverse ? 16u : min(phase.control.w, height * 16);
     const bool implicit = ops::lane_all(run.ref >= InstructionBatch::kPackets);
     const auto table = ops::smem_addr(arena.layouts[1].axes);
     const auto repeats = ops::warp_uniform(run.repeats);
@@ -205,10 +253,15 @@ struct Worker {
       const bool active = ops::lane_any(live);
       const auto id = live ? rows.id : 0;
       const unsigned token = writer + id, source = origin + id;
-      const auto scalar = ops::load_global_u32_if(
-          reinterpret_cast<const unsigned*>(args.dd) + token, live & (slice == 0), 0);
+      const auto value_row =
+          Reverse ? arena.value_origin + (token - box.writer * args.tokens) * args.writers.heads
+                  : token;
+      const auto scalar =
+          Reverse ? __float_as_uint(float(slice == 0))
+                  : ops::load_global_u32_if(reinterpret_cast<const unsigned*>(args.dd) + token,
+                                            live & (slice == 0), 0);
       const auto launch = [&](unsigned digits) {
-        if constexpr (Depth > 1) {
+        if constexpr (Depth > 1 || Reverse) {
           ops::async_fence();
           ops::warp_sync();
           if (active && issuer) {
@@ -228,20 +281,21 @@ struct Worker {
           ops::warp_sync();
         }
       };
-      if constexpr (Depth > 1)
+      if constexpr (Depth > 1 || Reverse)
         ops::store_shared_u32_if(coords + 4 * lane, carry::PacketRows::coordinate(origin, id, live),
                                  active & !implicit);
       unsigned digits = first_digits;
       launch(digits);
       float weights[Depth];
-      if constexpr (Depth > 1) {
+      if constexpr (Depth > 1 || Reverse) {
         static_for<Depth>([&](auto j) {
-          const auto* in = args.read_scale[box.axis(j)] + source;
+          const auto axis = box.axis(j);
+          const auto* in = (Reverse ? args.write_scale[axis] : args.read_scale[axis]) + source;
           weights[j] = __uint_as_float(
               ops::load_global_u32_if(reinterpret_cast<const unsigned*>(in), live, 0));
         });
       }
-      stage(rows, token, slab, gate);
+      stage(rows, value_row, slab, gate);
       if (wait_image) arena.publication.acquire(version);
       wait_image = false;
       const auto row = raw + 16 * (live ? lane + (implicit ? 0u : (lane & ~3u)) : 0u);
@@ -250,16 +304,20 @@ struct Worker {
       for (unsigned rect = 0; rect < rectangles; ++rect) {
         const auto number = run.tile * rectangles + rect;
         const auto first = number * height * 16;
-        Gradient<Depth> gradient;
+        Gradient<Depth, Reverse> gradient;
         Target second{};
 #pragma unroll 1
         for (unsigned offset = 0; offset < height * 16; offset += steps) {
-          issue(z, first + offset, steps, phase);
+          const auto local = rect * height * 16 + offset;
+          const auto bank = z + (Reverse ? (local & (phase.control.w - 1)) : 0u);
+          issue(bank, first + offset, steps, phase, local ? first + offset : 0u, local > 16);
           if (active && !offset) {
             if constexpr (Depth > 1) {
               const auto axis = box.axis(Depth - 2);
               const auto digit = (digits >> (8 * (Depth - 2))) & 255;
               second = Target::of(args, axis, term, digit, source, token, live);
+            }
+            if constexpr (Depth > 1 || Reverse) {
               ops::mbar_wait_suspended(bar, loaded);
               loaded ^= 1;
             }
@@ -268,15 +326,20 @@ struct Worker {
           ops::mbar_wait_suspended(phase.control.y, completed);
           completed ^= 1;
           ops::after_tensor_handoff();
+          ops::TensorWords8 coefficients{};
           if (active) {
             const auto mass = ops::smem_addr(&arena) + Image::kMass + 4 * (first + offset);
 #pragma unroll 1
             for (unsigned j = 0; j < steps; j += 16) {
               const auto column = (offset + j) / 16;
-              const auto value = gradient.line(z + (rank << 21) + j, mass + 4 * j,
-                                               __uint_as_float(scalar), column);
+              const auto value = gradient.line(bank + (rank << 21) + j, mass + 4 * j,
+                                               __uint_as_float(scalar), column, coefficients);
               if constexpr (Depth > 1) second.add(column, value);
             }
+          }
+          if constexpr (Reverse) {
+            ops::write_tensor_words({z + phase.control.w + (rank << 21)}, coefficients);
+            ops::tensor_writes_done();
           }
         }
 
@@ -285,6 +348,14 @@ struct Worker {
           launch(digits);
         }
         if (active) gradient.drain(args, box, term, source, token, live);
+      }
+      if constexpr (Reverse) {
+        const auto width = rectangles * height * 16;
+        issue(z, 0, 0, phase, (run.tile + 1) * width, width > 16);
+        ops::mbar_wait_suspended(phase.control.y, completed);
+        completed ^= 1;
+        ops::after_tensor_handoff();
+        if (active) drain_values(phase, value_row, rows);
       }
       ops::before_tensor_handoff();
       if (gate) {
@@ -382,10 +453,20 @@ struct Worker {
     const auto record = ops::smem_addr(&arena) + Image::kControl + ScanControl::rank(team, rank)
                         + offsetof(RankRecord, window);
     const auto state = [&](auto input) {
-      auto plane = carry::blackwell::StatePlane::of<Depth>(args, arena.traversal[0]);
-      plane.template transfer<decltype(input)::value, Depth>(args, owner(), arena.mapping, arena);
+      if constexpr (Reverse) {
+        const auto source = owner();
+        Adjoint<Depth, Share, Image> adjoint{args, source, arena};
+        if (clock.boundary) adjoint.template channels<decltype(input)::value>();
+        if constexpr (decltype(input)::value)
+          adjoint.template mass<Action::kInit>();
+        else
+          adjoint.template mass<Action::kExit>();
+      } else {
+        auto plane = carry::blackwell::StatePlane::of<Depth>(args, arena.traversal[0]);
+        plane.template transfer<decltype(input)::value, Depth>(args, owner(), arena.mapping, arena);
+      }
     };
-    if (clock.boundary) {
+    if (clock.boundary || Reverse) {
       state(std::true_type{});
       join_workers();
     }
@@ -400,7 +481,12 @@ struct Worker {
         arena.publication.reserve(version);
         if (concurrent) join(13 + team % 2, 256);
         ops::after_tensor_handoff();
-        owner().publish(arena, route);
+        if constexpr (Reverse) {
+          const auto source = owner();
+          source.publish_values(arena, route);
+          Adjoint<Depth, Share, Image>{args, source, arena}.template mass<Action::kPublish>();
+        } else
+          owner().publish(arena, route);
         arena.publication.image.publish(ops::lane_index());
         join_workers();
       }
@@ -410,13 +496,21 @@ struct Worker {
           pad();
           ops::store_shared_u32_if(record + 16, completed, issuer);
           ops::warp_sync();
-          consume<false>(0, arena.value_origin + w * Layout::kWindow * args.writers.heads);
+          const auto first =
+              Reverse ? 0u : arena.value_origin + w * Layout::kWindow * args.writers.heads;
+          consume<false>(0, first);
           completed = ops::load_shared_u32(record + 16);
         }
         if (workers() == Layout::kSchedulers) join_workers();
       }
       const auto prior = ops::load_shared_v4(record);
       if (prior.z || prior.x) {
+        if constexpr (Reverse) {
+          if (workers() == Layout::kSchedulers && (prior.z || prior.x + 1 < prior.y)) {
+            Adjoint<Depth, Share, Image>{args, owner(), arena}.template mass<Action::kSave>();
+            join_workers();
+          }
+        }
         const auto reader_first = Layout::kSchedulers - workers();
         if (team >= reader_first) {
           consume<true>((prior.x - !prior.z) & 1);
@@ -427,7 +521,16 @@ struct Worker {
                 (retire.w - (Layout::kSchedulers - workers())) * kRanks + rank, ops::lane_index(),
                 Image::kBytes);
         }
-        if (workers() == Layout::kSchedulers) join_workers();
+        if (workers() == Layout::kSchedulers) {
+          join_workers();
+          if constexpr (Reverse) {
+            const auto restore = ops::load_shared_v4(record);
+            if (restore.z || restore.x + 1 < restore.y) {
+              Adjoint<Depth, Share, Image>{args, owner(), arena}.template mass<Action::kRestore>();
+              join_workers();
+            }
+          }
+        }
       }
       w = ops::warp_uniform(ops::load_shared_u32(record));
       ops::warp_sync();
@@ -439,4 +542,4 @@ struct Worker {
     }
   }
 };
-}  // namespace fsla::carry_backward_read::blackwell
+}  // namespace fsla::carry::pullback

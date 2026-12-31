@@ -411,7 +411,7 @@ kernel_oracle(
         arm(
             cell,
             owed = "Layer autograd requires complete attention and producer backward coverage",
-            raises = "KernelNotBuilt: .*descriptor owed to .*carry_backward_write",
+            raises = "KernelNotBuilt: .*descriptor owed to .*intra_backward",
             timeout_s = 180,
         )
         for cell in BACKWARD_ORACLE

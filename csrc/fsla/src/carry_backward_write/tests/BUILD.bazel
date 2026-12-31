@@ -2,6 +2,11 @@
 
 load("@fsla_tree//:tree.bzl", "TRACKED")
 load("//bazel:defs.bzl", "tree_part")
+load("//tests:tier.bzl", "cpu_test", "device_test")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(glob(["*.py"]), visibility = ["//:__subpackages__"])
 
 filegroup(
     name = "oracle_pair",
@@ -9,9 +14,47 @@ filegroup(
         "oracle_pair.py",
         "//tests/oracle:backward_inputs",
         "//tests/oracle:backward_reference.py",
+        "//tests/oracle:cells.py",
+        "//tests/oracle:tolerances.py",
         "//tests/oracle:reference.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+cpu_test(
+    name = "test_layout",
+    data = [
+        "//:pyproject.toml",
+        "//tests:carry_storage_probe",
+        "//tests:conftest.py",
+        "//tests/oracle:tolerances.py",
+    ],
+)
+
+device_test(
+    name = "test_scan_device",
+    file = "test_scan",
+    data = [
+        ":oracle_pair",
+        "//:library",
+        "//:pyproject.toml",
+        "//fsla:init",
+        "//fsla:_state",
+        "//fsla:state_format",
+        "//fsla:topology",
+        "//fsla/operands:factors",
+        "//fsla/operands:masks",
+        "//fsla/ops:backward",
+        "//fsla/ops:carry",
+        "//fsla/ops:prefill",
+        "//fsla/ops:produce",
+        "//measure/cells:decode",
+        "//tests:conftest.py",
+        "//tests:descriptors.py",
+        "//tests/oracle:tolerances.py",
+        "@warpline//:facts_files",
+    ],
+    timeout = "short",
 )
 
 tree_part(

@@ -1,0 +1,7 @@
+{"python": "3.11"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "8f4ee63919ef68a4", "target": "docs/specs/kernels/carry.md#oracle-rule"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_plan/blackwell.md"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "24974fe7adf19854", "target": "docs/specs/kernels/carry_backward_plan/blackwell.md#irreducible-work"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_read/blackwell.md"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "ebf51ea48e51d657", "target": "docs/specs/kernels/carry_backward_read/blackwell.md#irreducible-work"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "a008c49c4529ddb7", "target": "docs/specs/precision/formats.md#scale-range"}

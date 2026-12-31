@@ -73,7 +73,7 @@ def test_training_rejects_owed_descriptors_before_forward(monkeypatch, length):
     layer = _layer().cuda()
     x = torch.randn(1, length, 16, device="cuda", dtype=torch.bfloat16)
     monkeypatch.setattr(training, "launch_prefill", lambda *a, **kw: pytest.fail("producer reached"))
-    with pytest.raises(KernelNotBuilt, match="carry_backward_write"):
+    with pytest.raises(KernelNotBuilt, match="intra_backward"):
         layer(x)
     with pytest.raises(KernelNotBuilt, match="produce_prefill_backward"):
         backward.projection_descriptor(x, layer.routing, layer._weights(x), 1)

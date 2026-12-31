@@ -337,7 +337,7 @@ template <>
 struct ArmFamily<family::CarryBackwardRead> : BackwardCarryMatcher {};
 
 template <>
-struct ArmFamily<family::CarryBackwardWrite> : OwedMatcher<prefill_backward::Kernel> {};
+struct ArmFamily<family::CarryBackwardWrite> : BackwardCarryMatcher {};
 
 template <>
 struct ArmFamily<family::IntraBackward> : OwedMatcher<prefill_backward::Kernel> {};

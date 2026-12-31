@@ -123,7 +123,7 @@ struct Scheduler {
   }
 
   //: @region mask_supply
-  template <int Levels, class Inputs>
+  template <int Levels, bool Reverse = false, class Inputs>
   __device__ void phase(const Inputs& args, FoldGeometry geometry, unsigned position,
                         unsigned local, unsigned workers) {
     const bool read = position % 2 != 0;
@@ -131,41 +131,52 @@ struct Scheduler {
     const unsigned window = position / 2;
     const auto& box = arena.traversal[read];
     const auto tiles = 1u << box.tile_bits;
-    const auto assignment = ReadAssignment::of(tiles, args.terms, local, workers);
+    const unsigned terms = Reverse ? 1u : args.terms;
+    const unsigned supplies = Reverse && !read ? args.terms : 1u;
+    const auto assignment = ReadAssignment::of(tiles, terms, local, workers);
     const auto width = read ? assignment.width : min(geometry.lists(), tiles);
-    const auto limit = read ? tiles * args.terms : geometry.destinations();
+    const auto limit = read ? tiles * terms : geometry.destinations();
     const auto step = read ? assignment.step : workers;
     unsigned at = read ? assignment.first : local;
     const unsigned y = box.writer * args.tokens + window * Layout::kWindow;
     const MaskSupply<Inputs> supply{args, box, window * Layout::kMaskWords + 4 * writer.lane};
-    const auto term = [&](unsigned i) { return read ? i >> box.tile_bits : args.terms; };
+    const auto term = [&](unsigned i, unsigned g) {
+      if constexpr (Reverse) return read ? args.terms : g;
+      return read ? i >> box.tile_bits : args.terms;
+    };
     const auto list = [&](unsigned i) { return read ? i : geometry.list(i, 0); };
 
     constexpr bool gradient = !std::is_same_v<Inputs, ScheduleInputs>;
     unsigned valid = args.tokens;
     if constexpr (gradient) {
-      if (read) valid = args.logical;
+      if (read || Reverse) valid = args.logical;
     }
     const bool full = window + 1 <= valid / Layout::kWindow;
     if (at < limit) {
       const auto key = box.common_bits<Levels>(width);
-      auto pending = supply.template start<Levels>(term(at), list(at), width, {}, false);
+      auto pending = supply.template start<Levels>(term(at, 0), list(at), width, {}, false);
+      unsigned g = 0;
 #pragma unroll 1
-      for (; at < limit; at += step) {
+      while (at < limit) {
         const bool identity = full && !pending.present;
         auto current = pending.intersect(MaskLimit{valid}, supply.at, width);
-        if (at + step < limit) {
-          const unsigned next = at + step;
-          const bool reuse = term(at) == term(next) && !((list(at) ^ list(next)) & key);
-          pending = supply.template start<Levels>(term(next), list(next), width, pending, reuse);
+        const unsigned next_g = g + 1 < supplies ? g + 1 : 0;
+        const unsigned next = next_g ? at : at + step;
+        if (next < limit) {
+          const bool reuse = term(at, g) == term(next, next_g) && !((list(at) ^ list(next)) & key);
+          pending =
+              supply.template start<Levels>(term(next, next_g), list(next), width, pending, reuse);
         }
         const auto origins = read ? uint4{} : arena.fold_origins[at];
-        const auto source =
-            (box.writer * args.terms + term(at)) * args.tokens + window * Layout::kWindow;
+        const auto source = Reverse ? y
+                                    : (box.writer * args.terms + term(at, g)) * args.tokens
+                                          + window * Layout::kWindow;
         const unsigned shift = ops::last_set(arena.route.read) - ops::last_set(arena.route.band);
-        produce<rows, gradient>(current, identity, y, read, {geometry, at, origins},
+        produce<rows, gradient>(current, identity, y, read, {geometry, at, origins, g},
                                 {assignment, at, box.tile_bits, source, y, shift, arena.bands},
                                 width);
+        at = next;
+        g = next_g;
       }
     }
     writer.close();

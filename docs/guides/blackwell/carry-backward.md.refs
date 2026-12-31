@@ -2,3 +2,4 @@
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "4ea013f45b7227e4", "target": "docs/guides/pipelining.md#work-ownership-and-data-lifetime"}
 {"pinned_at": "79a12659acc5", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_plan/blackwell.md"}
 {"pinned_at": "7a236e5f0e5d", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_read/blackwell.md"}
+{"pinned_at": "9293e9ac43a1", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/carry_backward_write/blackwell.md"}

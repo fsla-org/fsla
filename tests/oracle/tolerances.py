@@ -309,6 +309,35 @@ CARRY_BACKWARD_READ = Rule("carry read gradient", clauses=(), derive=_derive_sca
 CARRY_REPLAY = Rule("carry replay state", clauses=(), derive=_derive_scan_state)
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReverseCell(ScanCell):
+    """Signed descending scan, one deposit list per term and one contraction per writer."""
+
+    terms: int
+    leaves: int
+
+
+def _reverse_error(cell: ReverseCell, output: str):
+    u, b = _CARRY_U, U_BF16
+    packets = cell.tokens * cell.terms // 16
+    factor = (1 + b)**3 * (1 + u)**(2 * cell.depth + 1) * (1 + 2 * u)**packets
+    if output == "write":
+        factor *= (1 + b) * (1 + 2 * u)**(cell.share // 16)
+        factor *= (1 + u)**(1 + 4 * (cell.depth - 1) + 30 + cell.pushes)
+    elif output == "values":
+        tile = min(cell.leaves, 32768 // cell.share)
+        factor *= (1 + b)**2 * (1 + 2 * u)**(tile // 16)
+        factor *= (1 + u)**(4 * cell.depth + cell.pushes)
+    steps = 2 * (cell.terms * cell.tokens + cell.leaves) + 4 * cell.share + 128
+    reference = (steps * 2.0 ** -53) / (1 - steps * 2.0 ** -53)
+    return (Clause(atol=((factor - 1 + reference) / (1 - reference)) * cell.magnitudes.double()),)
+
+
+CARRY_BACKWARD_WRITE = Rule("carry write gradient", (), lambda _, cell: _reverse_error(cell, "write"))
+CARRY_BACKWARD_VALUES = Rule("carry value gradient", (), lambda _, cell: _reverse_error(cell, "values"))
+CARRY_ADJOINT = Rule("carry signed adjoint", (), lambda _, cell: _reverse_error(cell, "state"))
+
+
 #: Backward interfaces with no approved arithmetic budget require exact equality for diagnostics.
 BACKWARD_DIAGNOSTIC = Rule("backward diagnostic", clauses=(Clause(atol=0.0),))
 
@@ -338,6 +367,9 @@ RULES = (
     BACKWARD_DIAGNOSTIC,
     CARRY_BACKWARD_READ,
     CARRY_REPLAY,
+    CARRY_BACKWARD_WRITE,
+    CARRY_BACKWARD_VALUES,
+    CARRY_ADJOINT,
     CARRY_NUM,
     CARRY_DEN,
     CARRY_STATE,

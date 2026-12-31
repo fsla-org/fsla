@@ -38,6 +38,7 @@ struct FoldIssue {
   }
 
   //: @region fold_issue
+  template <bool Reverse = false>
   __device__ static void accumulate(const FoldRun& run, const FoldIssue& mma, unsigned first,
                                     ops::SmemAddr completion, unsigned slice, bool issuer) {
     const auto operand = ops::MatrixDescriptor::mn<0>(mma.panel, 8, 32);
@@ -58,10 +59,11 @@ struct FoldIssue {
       for (unsigned m = 0; m < mma.steps; ++m) {
         const auto a =
             ops::MatrixDescriptor::mn<0>(mma.panel + 16 * (m % 2) + 512 * (m / 2), 8, mma.stride);
-        const auto b =
-            ops::MatrixDescriptor::mn<0>(mma.selectors + 16 * MassCell::selector(m), 8, 16);
-        ops::tensor_mma_shared({mma.base + FoldTiles::mass_column(mma.mass_slot)}, a, b, {mma.mass},
-                               true, issuer);
+        const auto b = ops::MatrixDescriptor::mn<0>(
+            mma.selectors + 16 * (Reverse ? m : MassCell::selector(m)), 8, 16);
+        ops::tensor_mma_shared(
+            {mma.base + (Reverse ? mma.mass_slot : FoldTiles::mass_column(mma.mass_slot))}, a, b,
+            {mma.mass}, true, issuer);
       }
     }
     ops::commit_tensor(completion, issuer);

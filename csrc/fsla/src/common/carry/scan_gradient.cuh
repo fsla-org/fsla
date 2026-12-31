@@ -3,13 +3,13 @@
 // A lane differentiates a rectangle for one token. Support is independent of its stored byte.
 #pragma once
 
-#include "carry_backward_read/blackwell/launch.cuh"
+#include "common/carry/scan_inputs.cuh"
 #include "common/atoms/reduce.cuh"
 #include "common/atoms/tensor.cuh"
 #include "common/carry/read_band.cuh"
 #include "common/carry/packet.cuh"
 
-namespace fsla::carry_backward_read::blackwell {
+namespace fsla::carry::pullback {
 
 struct Target {
   float* base;
@@ -51,7 +51,7 @@ struct Target {
   }
 };
 
-template <int Depth>
+template <int Depth, bool Reverse>
 struct Gradient {
   static constexpr int kLine = plan::CarryBlock::kPacket;
   static constexpr int kLeading = Depth - 1;
@@ -67,10 +67,12 @@ struct Gradient {
   __device__ void bind(const float (&weights)[Depth], unsigned origin, ops::SmemAddr row) {
     start = origin;
     static_for<kLine>([&](auto j) { leading[j] = 0; });
-    if constexpr (Depth > 1) {
-      constexpr unsigned stride = 32 * ops::kBallotLanes;
+    constexpr unsigned stride = 32 * ops::kBallotLanes;
+    if constexpr (Reverse || Depth > 1) {
       digits = ops::load_shared_v4(row + kLeading * stride);
       scale = weights[kLeading] * (1.0f / 255);
+    }
+    if constexpr (Depth > 1) {
       secondary_scale = weights[kLeading - 1] * (1.0f / 255);
       secondary = row + (kLeading - 1) * stride + ((origin >> (8 * (kLeading - 1))) & 15);
       product = 1;
@@ -85,7 +87,8 @@ struct Gradient {
   }
 
   //: Capture all sixteen columns together. Four dot chains use the dequantized leading digits.
-  __device__ float line(unsigned tensor, ops::SmemAddr mass, float dd, unsigned column) {
+  __device__ float line(unsigned tensor, ops::SmemAddr mass, float dd, unsigned column,
+                        ops::TensorWords8& writer) {
     float dot[4]{};
     float b = 1, multiplier = 1;
     if constexpr (Depth > 1) {
@@ -93,6 +96,13 @@ struct Gradient {
       multiplier = product * b;
     }
     const auto values = ops::read_tensor_run({tensor});
+    if constexpr (Reverse) {
+      static_for<8>([&](auto i) {
+        const auto pair = carry::member(digits, i / 2) >> ((i % 2) * 16);
+        const auto f = scale * multiplier;
+        writer.values[i] = ops::pack_bf16x2(float(pair & 255) * f, float((pair >> 8) & 255) * f);
+      });
+    }
     static_for<4>([&](auto part) {
       const auto scalar = ops::load_shared_v4(mass + 16 * part);
       if constexpr (part == 0) ops::tensor_reads_done();
@@ -129,4 +139,4 @@ struct Gradient {
   }
 };
 
-}  // namespace fsla::carry_backward_read::blackwell
+}  // namespace fsla::carry::pullback

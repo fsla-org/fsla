@@ -150,7 +150,7 @@ struct StateOwner {
   }
 
   //: @region image_publication
-  __device__ void publish(CarryPrefix& arena, plan::CarryRoute route) const {
+  __device__ void publish_values(CarryPrefix& arena, plan::CarryRoute route) const {
     const bool distributed = ops::lane_all(arena.publication.group > 1);
     const unsigned n = route.fragment;
     const auto table = ops::smem_addr(&arena) + Image::kTable;
@@ -190,6 +190,13 @@ struct StateOwner {
         }
       }
     }
+  }
+
+  __device__ void publish(CarryPrefix& arena, plan::CarryRoute route) const {
+    publish_values(arena, route);
+    const bool distributed = ops::lane_all(arena.publication.group > 1);
+    const unsigned n = route.fragment;
+    const auto table = ops::smem_addr(&arena) + Image::kTable;
     const auto m = capture_mass(arena.tensor, n);
     //: At N128 the row is the leaf offset and each bank owns a column.
     //: Smaller fragments use the packed selector rows and two output columns.

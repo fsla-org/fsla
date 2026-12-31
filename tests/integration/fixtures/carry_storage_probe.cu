@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "common/carry/fold.cuh"
+#include "common/carry/adjoint.cuh"
 #include "carry/blackwell/image.cuh"
 #include "carry/blackwell/read_worker.cuh"
 #include "common/carry/expansion.cuh"
@@ -1298,9 +1299,50 @@ bool scan_geometry() {
         }
   return true;
 }
+bool signed_rows() {
+  using namespace fsla::carry;
+  using namespace fsla::carry::pullback;
+  for (unsigned banks : {2u, 4u}) {
+    for (unsigned n = 16; n <= 256 / banks; n *= 2) {
+      for (unsigned v = n; v <= banks * 256; v *= 2) {
+        std::vector<unsigned> covered(2 * v);
+        for (unsigned d = 0; d * n * banks < v; ++d)
+          for (unsigned q = 0; q < 4; ++q)
+            for (unsigned lane = 0; lane < 32; ++lane)
+              for (unsigned b = 0; b < banks; ++b)
+                for (unsigned half = 0; half < 2; ++half) {
+                  const auto cell = SignedCell::at(n, banks, d, q, lane, b, half, v);
+                  if (!cell.live) continue;
+                  if (cell.leaf >= v || cell.leaf / n != d * banks + b) return false;
+                  const auto l = cell.leaf % n;
+                  const auto row = n <= 32 ? b / 2 * 2 * n + 16 * (l / 8) + 8 * half + l % 8
+                                           : b / 2 * n + l;
+                  const auto physical = n == 16 ? 32 * (row / 16) + row % 16 : row;
+                  if (physical != 32 * q + lane) return false;
+                  ++covered[2 * cell.leaf + half];
+                }
+        if (std::count(covered.begin(), covered.end(), 1u) != 2 * v) return false;
+      }
+    }
+    for (unsigned b = 0; b < banks; ++b)
+      for (unsigned k = 0; k < 16; ++k) {
+        const auto row = FoldTiles::line(0, k, b) % 16;
+        if (SignedSelector::parity(row) != b % 2 ||
+            2 * SignedSelector::pair(row) != (FoldPacket::position(k) & ~1u)) return false;
+      }
+  }
+
+  for (unsigned g = 0; g < 16; ++g) {
+    const FoldRun fold{15, 0, 256, 0x10001000, 0x10001000, g};
+    const auto decoded = FoldRun::decode(fold.encode(31));
+    if (decoded.term != g || decoded.rounds != 256 || decoded.destination != 15) return false;
+  }
+  return true;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "adjoint") return signed_rows() ? 0 : 19;
   if (argc == 2 && std::string_view(argv[1]) == "scan") return scan_geometry() ? 0 : 18;
   if (!product_order() || !prefix_lifetime()) return 17;
   if (!run_pages<128>() || !run_pages<128, 1>() || !run_pages<128, 3>() || !run_pages<128, 8>()

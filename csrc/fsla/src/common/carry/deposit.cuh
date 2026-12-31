@@ -8,12 +8,14 @@
 #include "common/carry/expansion.cuh"
 #include "common/carry/pages.cuh"
 #include "common/carry/scan.cuh"
+#include "common/carry/adjoint.cuh"
 #include "common/resource/stage.cuh"
 
 namespace fsla::carry {
 
 //: @region fold_run
-template <int Levels, unsigned Share, bool Compact = false, class Worker, class Product>
+template <int Levels, unsigned Share, bool Compact = false, bool Reverse = false, class Worker,
+          class Product>
 __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
                         const PhaseRecord& phase, unsigned selector_offset, Product product_at) {
   using Shape = plan::CarryShapeLayout<Share>;
@@ -32,8 +34,15 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   auto& folded = worker.folded;
   auto& loaded = worker.loaded;
   const auto& route = arena.route;
-  const auto origin = item.field(0, 0);
-  const auto run = FoldRun::decode({origin, item.field(0, 1), item.field(0, 2), item.field(0, 3)});
+  const auto writer = item.field(0, 0);
+  const auto run = FoldRun::decode({writer, item.field(0, 1), item.field(0, 2), item.field(0, 3)});
+  const unsigned origin =
+      Reverse ? writer
+                    + (ops::load_shared_u32(ops::smem_addr(&arena.traversal[0].writer))
+                           * (args.terms - 1)
+                       + run.term)
+                          * args.tokens
+              : writer;
   const unsigned rounds = ops::warp_uniform(run.rounds);
   const unsigned n = route.fragment;
   const unsigned span = route.span();
@@ -58,7 +67,8 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
     else
       x[i] = ops::taken_here(projection.source[i].panel.x);
   });
-  auto rows = FoldValues::Rows::bind(args.writers, lane, slice * kParts + part, origin, row);
+  auto rows = FoldValues::Rows::bind(args.writers, lane, slice * kParts + part, origin,
+                                     Reverse ? writer : row);
   if (!owner.supplies(lane)) rows.scale = InstructionBatch::kPacket;
   const unsigned coords = phase.address.z;
   const unsigned bar = phase.address.w;
@@ -121,7 +131,20 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   };
   unsigned at = run.first * InstructionBatch::kPacket;
   const auto first = packet(0, at);
-  auto current = FoldValues::fetch(rows, first, product_at);
+  const auto fetch = [&](FoldPacket values) {
+    if constexpr (Reverse)
+      return FoldValues::seeds(rows, values, product_at, args.dn, slice * kParts + part);
+    else
+      return FoldValues::fetch(rows, values, product_at);
+  };
+  const auto select = [&](FoldPacket values) {
+    if constexpr (Reverse) {
+      if (!slice) return pullback::SignedSelector::capture(args.dd, writer, rank, kBanks, values);
+    }
+    return 0u;
+  };
+  auto mass = select(first);
+  auto current = fetch(first);
   unsigned count = owner.rows(first.count);
   start(current, first, count);
 
@@ -132,20 +155,33 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
   const auto k = owner.k(u);
   const auto src = ops::taken_here(FoldPacket::owner(k));
   const auto token = ops::taken_here(owner.row(u));
+  const auto mapping = Reverse ? ops::taken_here(token | (src << 8)) : 0u;
   Expansion<Levels, Share, Compact> expansion{};
   expansion.bind(layout, transfer, digits, token, identity);
   expansion.place(route, lead, k, owner.leaf(u, span, route.split), bank,
                   panel + 64 * (offset + n * (bank / 2)));
   auto mma = FoldIssue<kBanks>::bind(route, run.destination, arena.tensor, input, panel,
                                      ops::smem_addr(&arena) + selector_offset);
+  if constexpr (Reverse) {
+    mma.selectors = ops::MatrixDescriptor::local_line(ops::smem_addr(&arena) + arena.scan.selectors
+                                                      + team * pullback::SignedSelector::kTeam);
+    mma.mass_slot = arena.scan.mass + 8 * run.destination;
+  }
   const bool owns_issue = ops::lane_all(rank == team);
   const auto saved = ops::smem_addr(worker.scratch.issue);
   if constexpr (Compact) {
     const bool save = owns_issue && issuer;
     ops::store_shared_u128_if(saved, {mma.base, mma.dest, mma.value, mma.input}, save);
     ops::store_shared_u128_if(saved + 16, {mma.panel, mma.second, mma.mass, mma.selectors}, save);
-    ops::store_shared_u128_if(saved + 32, {mma.steps, mma.stride, mma.mass_slot, run.ab}, save);
-    ops::store_shared_u32_if(saved + 48, run.cd, save);
+    //: Only the issuer needs the four bank counts after setup. The page
+    //: remains immutable through the run.
+    const auto counts = Reverse
+                            ? ops::load_shared_u64_if(item.payload - sizeof(InstructionBatch)
+                                                          + offsetof(InstructionBatch, work) + 8,
+                                                      save)
+                            : make_uint2(run.ab, run.cd);
+    ops::store_shared_u128_if(saved + 32, {mma.steps, mma.stride, mma.mass_slot, counts.x}, save);
+    ops::store_shared_u32_if(saved + 48, counts.y, save);
     ops::warp_sync();
   }
   const auto ready = ops::taken_here(1 + 2 * team);
@@ -163,25 +199,46 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
     const auto free = ops::mbar_test(done, parity);
     //: Consume the current scale before the refill can reuse its
     //: scoreboard. Keep the transpose independent of the pending LDGs.
-    const auto product = ops::lane_broadcast(current.product, src);
+    const auto owner_lane = Reverse ? ops::taken_here(mapping) >> 8 : src;
+    const auto product = ops::lane_broadcast(current.product, owner_lane);
     auto transposed = current;
     transposed.transpose();
-    if (i + 1 < rounds) current = FoldValues::fetch(rows, next, product_at);
+    //: A reverse refill widens two vectors per token. Retire the previous
+    //: value operand before admitting that wider register batch.
+    if constexpr (Reverse) {
+      ops::mbar_wait_asked(free, done, parity);
+      ops::after_tensor_handoff();
+      transposed.publish({target + 8 * key});
+    }
+    const auto signed_pair = mass;
+    if (i + 1 < rounds) {
+      mass = select(next);
+      current = fetch(next);
+    }
     if (contributes) {
       if (count) {
         ops::mbar_wait_suspended(bar, loaded);
         loaded ^= 1;
       }
-      expansion.capture(captured, token < count);
+      expansion.capture(captured, (Reverse ? (ops::taken_here(mapping) & 255) : token) < count);
     }
     if (i + 1 < rounds) {
       count = owner.rows(next.count);
       start(current, next, count);
       if (i + 2 < rounds) next = packet(i + 2, at + 2 * InstructionBatch::kPacket);
     }
-    ops::mbar_wait_asked(free, done, parity);
-    ops::after_tensor_handoff();
-    transposed.publish({target + 8 * key});
+    if constexpr (!Reverse) {
+      ops::mbar_wait_asked(free, done, parity);
+      ops::after_tensor_handoff();
+      transposed.publish({target + 8 * key});
+    }
+    if constexpr (Reverse) {
+      if (!slice)
+        pullback::SignedSelector::publish(ops::smem_addr(&arena) + arena.scan.selectors
+                                              + pullback::SignedSelector::kTeam * team
+                                              + pullback::SignedSelector::kStage * key,
+                                          rank, n, signed_pair);
+    }
     if (contributes) expansion.publish(captured, span, product, delta, span >= 16 || index() < 16);
     ops::async_fence();
     ops::tensor_writes_done();
@@ -202,7 +259,8 @@ __device__ void deposit(Worker& worker, const Snapshot& item, unsigned row,
       port.input += 8 * key;
       port.panel += delta / 16;
       port.second += delta / 16;
-      FoldIssue<kBanks>::accumulate(counts, port, at, done, slice, issuer);
+      if constexpr (Reverse) port.selectors += key * (pullback::SignedSelector::kStage / 16);
+      FoldIssue<kBanks>::template accumulate<Reverse>(counts, port, at, done, slice, issuer);
     }
     delta ^= route.panel_bytes;
     ++folded;
