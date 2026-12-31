@@ -56,33 +56,34 @@ STABLE_TORCH_LIBRARY(fsla, m) {
 
   //: Backward entry schemas. The same descriptor check covers the layer and raw calls.
   m.def(
-      "carry_backward_plan_bytes(int device, int[] masked, int[] widths, str consumer, int[] descriptor) -> int[]");
+      "carry_backward_plan_bytes(int device, int[] masked, int[] widths, str consumer, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "carry_backward_plan(Tensor(a!) workspace, Tensor density, Tensor[] masks, int[] slots, "
       "int[] widths, str consumer, int[] descriptor) -> ()");
-  m.def("readout_backward_bytes(int device, int[] descriptor) -> int[]");
+  m.def("readout_backward_bytes(int device, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "readout_backward(Tensor num, Tensor den, Tensor dy, Tensor(a!) dn, Tensor(b!) dd, "
       "Tensor(c!)? r, float eps, Tensor(d!) scratch, int[] descriptor) -> ()");
   m.def(
-      "carry_backward_read_bytes(int device, int[] masked, int[] widths, int[] descriptor) -> int[]");
+      "carry_backward_read_bytes(int device, int[] masked, int[] widths, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "carry_backward_read(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
       "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dn, Tensor dd, "
       "Tensor(a!)[] d_read, Tensor(b!)? state, Tensor(c!) workspace, Tensor(d!) scratch, int[] descriptor) -> ()");
   m.def(
-      "carry_backward_write_bytes(int device, int[] masked, int[] widths, int[] descriptor) -> int[]");
+      "carry_backward_write_bytes(int device, int[] masked, int[] widths, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "carry_backward_write(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
       "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dn, Tensor dd, "
       "Tensor(a!)[] d_write, Tensor(b!) d_values, Tensor(c!)? adjoint, Tensor(d!) workspace, Tensor(e!) scratch, int[] descriptor) -> ()");
-  m.def("intra_backward_bytes(int device, int[] masked, int[] widths, int[] descriptor) -> int[]");
+  m.def(
+      "intra_backward_bytes(int device, int[] masked, int[] widths, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "intra_backward(Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, "
       "Tensor[] masks, int[] slots, int[] widths, Tensor density, Tensor values, Tensor dy, Tensor r, Tensor dd, "
       "Tensor(a!)[] d_read, Tensor(b!)[] d_write, Tensor(c!) d_values, Tensor(d!) scratch, int[] descriptor) -> ()");
   m.def(
-      "produce_prefill_backward_bytes(int device, int[] widths, int[] codes, int[] gain_slots, int[] descriptor) -> int[]");
+      "produce_prefill_backward_bytes(int device, int[] widths, int[] codes, int[] gain_slots, int[] descriptor, int? allowance=None) -> int[]");
   m.def(
       "produce_prefill_backward(Tensor x, Tensor route_W, Tensor? route_bias, Tensor gain_bias, Tensor v_W, "
       "Tensor[] read, Tensor[] write, Tensor[] read_scale, Tensor[] write_scale, Tensor[] masks, int[] slots, "

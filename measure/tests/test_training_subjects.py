@@ -58,7 +58,7 @@ def test_training_phase_stays_on_the_requested_graph(monkeypatch, phase):
     launch, info = prepare(subject, fx)
     assert layer.events == ["forward"]
     assert info["phase"] == phase and info["scan_order"] == "WriteFirst" and info["forward_order"] == "HeadFirst"
-    assert info["working_memory_bytes"] == info["estimated_write_first_bytes"] == 120
+    assert info["working_memory_bytes"] == info["estimated_write_first_bytes"] == info["workspace_budget_bytes"] == 120
     assert info["retained_graph"] == (phase == "backward")
     assert info["gradient_targets"] == ["hidden_states", "scale"]
     assert info["parameters"] == {"scale": dict(shape=[], elements=1, dtype="torch.float32")}

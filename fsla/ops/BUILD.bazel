@@ -35,6 +35,7 @@ filegroup(
         ":init",
         ":prefill",
         ":produce",
+        ":workspace",
     ],
 )
 
@@ -55,6 +56,7 @@ filegroup(
         "//fsla/operands:masks",
         ":_ext",
         ":init",
+        ":workspace",
     ],
 )
 
@@ -192,6 +194,14 @@ filegroup(
     srcs = [
         "window.py",
         ":_ext",
+        ":init",
+    ],
+)
+
+filegroup(
+    name = "workspace",
+    srcs = [
+        "workspace.py",
         ":init",
     ],
 )

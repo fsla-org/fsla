@@ -98,8 +98,18 @@ the scan consumer. The producer receives logical widths, solve codes and gain sl
 Requested gradient bits are in its descriptor. Neither actual density nor device data
 can be required for sizing. An unserved descriptor must refuse the query.
 
+The final optional argument after the descriptor is an allowance in total backing
+bytes. An omitted allowance or None asks for the minimum legal allocation. A supplied
+allowance asks for the op's preferred plan within that bound. Zero is a real limit.
+The minimum must satisfy the implementation's execution requirements for this geometry.
+A fixed-size op returns the same plan for every sufficient allowance. The host refuses
+a result below the minimum or above the allowance. Account for overlapping allocations
+using the [layer policy](../interface/execution.md#workspace-allowances).
+
 Return two integers in order, the payload size in bytes and its positive power-of-two
-alignment. A served entry using no scratch returns zero bytes and alignment one.
+alignment. The descriptor, declaration facts and selected payload size must uniquely
+determine the native schedule. The kernel validates the supplied view and derives that
+schedule from its extent. A standalone binding without a layer plan uses the minimum. A served entry using no scratch returns zero bytes and alignment one.
 For a nonempty payload the binder reserves size plus alignment minus one bytes,
 then passes an aligned contiguous uint8 view of exactly the payload size. The base
 allocation stays live through the call. A scan's plan and numerical scratch are

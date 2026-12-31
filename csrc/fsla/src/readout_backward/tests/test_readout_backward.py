@@ -117,6 +117,10 @@ def test_refuse_alias_and_alignment_before_stores():
         with pytest.raises(RuntimeError, match="overlaps"):
             _launch(num, den, dy, n, d, words)
     assert extension().readout_backward_bytes(num.device.index, words) == [0, 1]
+    for limit in (0, 8192):
+        assert extension().readout_backward_bytes(num.device.index, words, limit) == [0, 1]
+    with pytest.raises(RuntimeError, match="negative workspace allowance"):
+        extension().readout_backward_bytes(num.device.index, words, -1)
     for overlap in (den, dd, dn.flatten()[:64].view_as(dd),
                     dy.view(torch.float32).flatten()[:64].view_as(dd)):
         with pytest.raises(RuntimeError, match="overlaps"):

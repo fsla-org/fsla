@@ -11,7 +11,7 @@ import torch
 from fsla._state import dense_state
 from fsla.execution.context import TrainingStorage
 from fsla.execution.geometry import HeadBlock, _physical, _StepShape
-from fsla.execution.memory import _workspace
+from fsla.execution.memory import _workspace, training_schedule
 from fsla.execution.prefill import block_weights, select
 from fsla.execution.strategies import ReadFirst, TokenFirst, TrainingStrategy
 from fsla.operands.masks import PREFILL, Masks
@@ -35,6 +35,7 @@ class TrainingPlan:
     channels: int
     logical_channels: int
     edges: int
+    visits: dict[tuple[int, int, int, bool], backward.Visit]
 
     @property
     def read_first(self):
@@ -58,7 +59,9 @@ def _check_segments(plan, context, x, weights):
             part = block_weights(weights, block, plan.channels)
             for length in {shape.tokens, x.shape[1] % shape.tokens or shape.tokens}:
                 hidden = x[:batch, :length]
-                _workspace(context, batch, count, length, split)
+                if not plan.edges:
+                    # Output-only training still requires full descriptor admission.
+                    _workspace(context, batch, count, length, split)
                 prefill_descriptor(hidden, routing, part, lo=bool(plan.edges))
                 _prefill_descriptor(widths, plan.channels, _physical(length), batch * count * routing.read_terms,
                                     split, plan.order, device, 0)
@@ -160,25 +163,28 @@ def _backward_block(node, tensors, block, dy, dx, weights, dweights):
             made, num, den = _restore(layout, rows, tensors[selection])
             length = bounds[1] - bounds[0]
             saved = SavedAttention(made, num, den, plan.order, plan.logical_channels, length)
+            visit = plan.visits[batch, heads, bounds[0], first]
             if split:
-                seeds, local = _seeds(saved, dy[indices], True, finish=not first)
+                seeds, local = _seeds(saved, dy[indices], True, finish=not first, allocation=visit.readout)
                 if first:
-                    pending[bounds] = _scan(saved, seeds, length, ascending, boundary)
+                    pending[bounds] = _scan(saved, seeds, length, ascending, boundary, visit.scan)
                     del seeds
                     continue
-                current = _scan(saved, seeds, length, ascending, boundary)
+                current = _scan(saved, seeds, length, ascending, boundary, visit.scan)
                 previous = pending.pop(bounds)
                 dr, write = (current, previous) if ascending else (previous, current)
                 del seeds
-                gradients = _finish(saved, local, length, dr, write, True)
+                gradients = _finish(saved, local, length, dr, write, True, visit.intra)
                 del local, current, previous, dr, write
             else:
-                gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first)
+                closing = plan.visits[batch, heads, bounds[0], False]
+                gradients = prefill_backward(saved, dy[indices], read_first=plan.read_first, visits=(visit, closing))
+                visit = closing
 
             hidden = x[indices[:2]]
             dh = None if dx is None else dx[indices[:2]]
             produce_prefill_backward(hidden, plan.routing, part, made, *gradients,
-                                     edges=plan.edges, accumulators=(dh, part_grads))
+                                     edges=plan.edges, accumulators=(dh, part_grads), allocation=visit.producer)
             del gradients, dh
         del boundary
         if not split:
@@ -238,8 +244,9 @@ def train_prefill(layer, context, x) -> torch.Tensor:
         and layer.o_proj.weight.requires_grad else 0)
     context = replace(context, training=storage)
     strategy, shape = select(layer, context, None)
+    _, visits = training_schedule(context, strategy, shape)
     plan = TrainingPlan(layer.routing, shape, strategy, context.value_width,
-                        context.logical_value_width, edges)
+                        context.logical_value_width, edges, visits)
     _check_segments(plan, context, x, weights)
     vectors = TrainingPrefill.apply(*inputs, plan)
     return layer.o_proj.project(vectors.flatten(2)) if context.output == "full" else vectors

@@ -17,6 +17,7 @@ import torch
 
 from fsla.operands.masks import Masks
 from fsla.ops._ext import device_index, extension
+from fsla.ops.workspace import Workspace
 
 __all__ = ["plan_carry", "plan_workspace", "present_masks"]
 
@@ -75,4 +76,4 @@ def plan_workspace(widths, masked, heads, tokens: int, device) -> torch.Tensor:
     """The planning launch's workspace for a call's shape (``widths``, each side's ``masked`` levels and batch-``heads``, its
     ``tokens``) on ``device``: uint8, zeroed. The same bound sizes the layer's steps."""
     size = extension().carry_plan_bytes(device_index(device), list(widths), list(masked), *heads, tokens)
-    return torch.zeros(size, dtype=torch.uint8, device=device)
+    return Workspace(size, 1).allocate(device).zero_()

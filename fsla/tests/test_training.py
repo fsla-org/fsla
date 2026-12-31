@@ -18,7 +18,16 @@ from fsla.ops import backward, produce
 from fsla.ops._ext import KernelNotBuilt
 from fsla.ops.prefill_backward import SavedAttention, _seeds
 from fsla.ops.validation import BackwardNotImplemented
+from fsla.ops.workspace import Requirement, Workspace, together
 from hardware import registry
+
+
+def _requirements(readout=0, read=0, write=0, intra=0, producer=0):
+    def fixed(n):
+        return Requirement(Workspace(n, 1))
+
+    return backward.BackwardWorkspace(fixed(readout), (fixed(0), fixed(read)), (fixed(0), fixed(write)),
+                                      fixed(intra), fixed(producer))
 
 
 def _layer():
@@ -87,8 +96,10 @@ def test_shape_admission_visits_tail_before_production(monkeypatch):
         seen.add((heads, logical))
         if len(seen) == 4:
             raise KernelNotBuilt("last shape")
+        return _requirements()
 
-    monkeypatch.setattr(training, "_workspace", check)
+    monkeypatch.setattr(memory, "step_bytes", lambda *_: (128, 65536))
+    monkeypatch.setattr(memory, "_workspace", check)
     monkeypatch.setattr(training, "launch_prefill", lambda *a, **kw: pytest.fail("producer reached"))
     with pytest.raises(KernelNotBuilt, match="last shape"):
         training.train_prefill(layer, context, x)
@@ -106,7 +117,7 @@ def test_scan_peak_prices_boundaries_and_releases_each_completed_range(monkeypat
     c = replace(base, window=64, write_heads=1, read_terms=1, value_width=64, widths=(256, 256),
                 state_bytes_per_head=13107200, aliased_mask_digits=0,
                 training=TrainingStorage(layer.routing.layout(), 2, 0, 0, 0))
-    monkeypatch.setattr(memory, "_workspace", lambda *_: backward.BackwardWorkspace(0, 0, 0, 0, 0))
+    monkeypatch.setattr(memory, "_workspace", lambda *_: _requirements())
     strategy = fsla.HeadFirst(max_tokens=64)
     shape = _shape(c, strategy)
     # Three equal ranges. During the second traversal both gradient families overlap once.
@@ -129,8 +140,8 @@ def test_scan_peak_prices_boundaries_and_releases_each_completed_range(monkeypat
     cheapest = fsla.TrainingStrategy(strategy, fsla.WriteFirst())
     assert memory.working_memory_bytes(c, cheapest) == descending
     assert memory.working_memory_bytes(c, fsla.TrainingStrategy(strategy, fsla.ReadFirst())) == ascending
-    assert fsla.minimize_working_memory()(c) == cheapest
-    assert fsla.maximize_tokens_within_budget(descending)(c) == cheapest
+    assert fsla.minimize_working_memory()(c) == replace(cheapest, memory_budget_bytes=descending)
+    assert fsla.maximize_tokens_within_budget(descending)(c) == replace(cheapest, memory_budget_bytes=descending)
     with pytest.raises(TypeError, match="TrainingStrategy"):
         memory.working_memory_bytes(c, strategy)
     assert memory.largest_fitting_tokens(c, descending, order=fsla.HeadFirst) == 64
@@ -152,7 +163,8 @@ def test_isolated_plan_binds_logical_widths_and_matching_consumer(monkeypatch, c
         assert args[5:] == (5, False, (0, 1), 0, "carry_backward_plan")
         return SimpleNamespace(device=0, words=(42,))
 
-    def size(device, masked, widths, scan, words):
+    def size(device, masked, widths, scan, words, allowance):
+        assert allowance is None
         assert device == 0 and masked and (widths, scan, words) == ([5, 7], consumer, [42])
         return [128, 64]
 
@@ -214,13 +226,16 @@ def test_host_queries_need_only_descriptors_and_declarations(monkeypatch):
     backward.workspace_for.cache_clear()
     try:
         sizes = backward.workspace_for(*args)
-        assert sizes == backward.BackwardWorkspace(0, 26 + 104, 26 + 118, 130, 1031)
+        parts = sizes.readout, *sizes.read, *sizes.write, sizes.intra, sizes.producer
+        assert [p.minimum.reserved for p in parts] == [0, 26, 104, 26, 118, 130, 1031]
         assert backward.workspace_for(*args) == sizes
     finally:
         backward.workspace_for.cache_clear()
     assert len(calls) == 7
-    assert [x for name, x in calls if name == "plan"] == [([1, 1], [5, 7], side, [112]) for side in ("read", "write")]
-    assert dict(calls)["projection"] == (*produce._routing(layout), [113])
+    assert [x for name, x in calls if name == "plan"] == [([1, 1], [5, 7], side, [112], None) for side in ("read", "write")]
+    assert dict(calls)["projection"] == (*produce._routing(layout), [113], None)
+    assert sizes.producer.within(8192).reserved == 1031
+    assert calls[-1] == ("projection", (*produce._routing(layout), [113], 8192))
 
 
 @pytest.mark.parametrize("first", [True, False])
@@ -238,8 +253,8 @@ def test_scan_budget_includes_only_live_scratch_and_short_writer_and_token_tails
         assert context == c and batch == 1 and segmented
         visits.add((heads, length))
         hot = heads == length == 1
-        return backward.BackwardWorkspace(*(2**24 if hot and name == phase else 0
-                                            for name in ("readout", "read", "write", "intra", "producer")))
+        return _requirements(*(2**24 if hot and name == phase else 0
+                               for name in ("readout", "read", "write", "intra", "producer")))
 
     monkeypatch.setattr(memory, "_workspace", size)
     actual = memory._scan_peak(c, shape, first)
@@ -303,3 +318,155 @@ def test_readout_cotangent_storage(monkeypatch, case, finish):
         assert local[0] is packed and local[1] is r and local[2] is dd
     else:
         assert local is None
+
+
+def test_simultaneous_allocations_reserve_later_minima_and_reject_overcommit():
+    calls = []
+
+    def planner(limit):
+        calls.append(limit)
+        return Workspace(5, 8)
+
+    def scan(limit):
+        calls.append(limit)
+        return Workspace(limit - 3, 4)
+
+    requirements = (Requirement(Workspace(1, 8), planner), Requirement(Workspace(5, 4), scan))
+    with pytest.raises(ValueError, match="simultaneous"):
+        together(15, *requirements)
+    assert together(16, *requirements) == (Workspace(1, 8), Workspace(5, 4))
+    assert not calls
+    assert together(40, *requirements) == (Workspace(5, 8), Workspace(25, 4))
+    assert calls == [32, 28]
+    assert Requirement(Workspace(17, 16)).within(1024).reserved == 32
+    for invalid in (Workspace(8, 1), Workspace(12, 16)):
+        with pytest.raises(ValueError, match="outside declared bounds"):
+            Requirement(Workspace(9, 1), lambda _, spec=invalid: spec).within(20)
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("tokens", [1, 64, 65, 128, 193])
+def test_selected_per_visit_allowances_include_live_planes_and_both_scan_buffers(monkeypatch, first, tokens):
+    from fsla.execution.geometry import _shape
+
+    x = torch.empty(1, tokens, 16, dtype=torch.bfloat16)
+    c = replace(context_of(_layer(), x, stateful=False, output="full"), window=64)
+    shape = _shape(c, fsla.HeadFirst(max_tokens=64, max_heads=2))
+    phase = Requirement(Workspace(0, 1), lambda limit: Workspace(limit, 1))
+    planner = Requirement(Workspace(9, 8))
+    pair = planner, phase
+    requests = backward.BackwardWorkspace(phase, pair, pair, phase, phase)
+    monkeypatch.setattr(memory, "_workspace", lambda *_: requests)
+    budget = 2**22
+    visits = {}
+    assert memory._scan_peak(c, shape, first, budget=budget, visits=visits) == budget
+    assert len(visits) == 4 * shape.steps
+    for heads in (1, 2):
+        read = heads * 64 * 4 * 64
+        write = heads * 64 * 4 * 40
+        seed = heads * 64 * 4 * 9
+        dy = heads * 64 * 2 * 8
+        row = heads * 64 * 4
+        kept = 0
+        for opening, ascending in ((True, first), (False, not first)):
+            state = heads * (c.state_bytes_per_head if ascending else 4 * 256 * 9) if shape.steps > 1 else 0
+            starts = range(0, tokens, 64)
+            for start in starts if ascending else reversed(starts):
+                v = visits[1, heads, start, opening]
+                finish = shape.steps == 1 or not opening
+                if opening or shape.steps > 1:
+                    assert v.readout.reserved == budget - state - kept - seed - dy - (row if finish else 0)
+                else:
+                    assert v.readout is None
+                live = state + kept + (read if ascending else write)
+                assert v.scan[0].reserved == 16
+                assert sum(s.reserved for s in v.scan) == budget - live - seed - (dy + row if finish else 0)
+                if opening:
+                    assert v.intra is None and v.producer is None
+                    kept += read if ascending else write
+                else:
+                    assert v.intra.reserved == budget - live - dy - 2 * row
+                    assert v.producer.reserved == budget - live
+                    kept -= write if ascending else read
+        assert kept == 0
+
+
+def test_selector_prices_minima_then_uses_only_selected_budget(monkeypatch):
+    from fsla.execution.context import TrainingStorage
+    from fsla.execution.geometry import _shape
+
+    layer = _layer()
+    x = torch.empty(1, 129, 16, dtype=torch.bfloat16)
+    c = replace(context_of(layer, x, stateful=False, output="full"), window=64,
+                training=TrainingStorage(layer.routing.layout(), 1, 4 * x.numel(), x.nbytes, 0))
+    calls = []
+
+    def choose(limit):
+        calls.append(limit)
+        return Workspace(limit - 7, 8)
+
+    adaptive = replace(_requirements(), producer=Requirement(Workspace(1, 8), choose))
+    monkeypatch.setattr(memory, "_workspace", lambda *_: adaptive)
+    monkeypatch.setattr(memory, "step_bytes", lambda context, length: (128, 1024 * context.write_heads * length))
+    minimum = fsla.minimize_working_memory(min_tokens=64, min_heads=2)(c)
+    forward = minimum.forward
+    shape = _shape(c, forward)
+    assert not calls
+    f, r, w = memory.training_bytes(c, forward, shape)
+    floor = max(f, min(r, w))
+    assert minimum.memory_budget_bytes == floor
+    assert memory.working_memory_bytes(c, minimum) == floor
+    assert calls and max(calls) < floor
+    calls.clear()
+    with pytest.raises(fsla.InfeasibleStrategy):
+        memory.working_memory_bytes(c, replace(minimum, memory_budget_bytes=floor - 1))
+    assert not calls
+    budget = 2**25
+    explicit = fsla.maximize_tokens_within_budget(budget)(c)
+    assert explicit.memory_budget_bytes == budget and not calls
+    peak, visits = memory.training_schedule(c, explicit, _shape(c, explicit.forward))
+    assert peak == budget and len(calls) == 1
+    assert visits[1, 3, 0, False].producer.reserved == calls[0]
+    monkeypatch.setattr(memory, "_workspace", lambda *_: _requirements(producer=8))
+    assert memory.working_memory_bytes(c, explicit) < budget
+
+
+def test_producer_can_use_released_seed_storage_without_increasing_the_peak(monkeypatch):
+    """65,536 tokens, four writers, four terms and 64 channels. Use a synthetic workspace query only."""
+    from fsla.execution.geometry import _shape
+
+    x = torch.empty(1, 65536, 16, dtype=torch.bfloat16)
+    c = replace(context_of(_layer(), x, stateful=False, output="full"), write_heads=4, read_terms=4,
+                widths=(16, 16, 16, 16), value_width=64, window=4096)
+    shape = _shape(c, fsla.HeadFirst())
+    limits = []
+    mib = 2**20
+
+    def choose(limit):
+        limits.append(limit)
+        return Workspace(82 * mib, 128)
+
+    request = Requirement(Workspace(64 * 1312 * 2, 128), choose)
+    monkeypatch.setattr(memory, "_workspace", lambda *_: replace(_requirements(), producer=request))
+    minimum = memory._scan_peak(c, shape, True)
+    assert not limits
+    visits = {}
+    actual = memory._scan_peak(c, shape, True, budget=minimum, visits=visits)
+    assert limits == [98 * mib]
+    assert visits[1, 4, 0, False].producer.reserved == 82 * mib + 127
+    assert actual == minimum
+
+
+def test_selected_carry_buffers_are_fresh_and_not_repriced(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("replay must not replan the selected scratch")
+
+    monkeypatch.setattr(backward, "_workspace", unexpected)
+    made = SimpleNamespace(values=torch.empty(1))
+    allocation = Workspace(27, 512), Workspace(129, 128)
+    first, second = [backward._scan_buffers(made, None, "write", False, (), 64, allocation) for _ in range(2)]
+    assert len({buf.untyped_storage().data_ptr() for buf in (*first, *second)}) == 4
+    for buffers in (first, second):
+        for spec, buf in zip(allocation, buffers, strict=True):
+            spec.check(buf, made.values.device)
+            assert buf.untyped_storage().nbytes() == spec.reserved

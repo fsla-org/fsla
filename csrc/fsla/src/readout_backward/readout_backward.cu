@@ -68,7 +68,9 @@ plan::SeedCall select_call(Index device, const std::vector<Index>& descriptor) {
 
 }  // namespace
 
-std::vector<Index> bytes(Index device, std::vector<Index> descriptor) {
+std::vector<Index> bytes(Index device, std::vector<Index> descriptor,
+                         std::optional<Index> allowance) {
+  STD_TORCH_CHECK(!allowance || *allowance >= 0, "negative workspace allowance");
   select_call(device, descriptor);
   return {0, 1};
 }

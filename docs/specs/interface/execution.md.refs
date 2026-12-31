@@ -1,4 +1,5 @@
 {"python": "3.11"}
 {"pinned_at": "23dbe8d31db8", "reviewed": true, "sha256": "", "target": "docs/specs/interface/continuation.md"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "docs/specs/kernels/prefill-backward.md"}
+{"pinned_at": "683240b6c035", "reviewed": true, "sha256": "8f43cd226eb9496a", "target": "docs/specs/kernels/prefill-backward.md#workspace-and-destinations"}
 {"pinned_at": "c8825e7bd7af", "reviewed": true, "sha256": "", "target": "fsla/execution/memory.py"}
